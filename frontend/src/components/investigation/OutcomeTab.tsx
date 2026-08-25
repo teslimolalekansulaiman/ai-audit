@@ -205,8 +205,8 @@ export function OutcomeTab({
       {/* The work sits below: only what still needs the auditor's decision. */}
       {view.unresolvedIssues.length ? (
         <IssueGroup
-          title={`Awaiting an auditor decision (${view.unresolvedIssues.length})`}
-          subtitle="Evidence remains insufficient, or no decision has been recorded. Each of these is a warning at finalization."
+          title={`Still open (${view.unresolvedIssues.length})`}
+          subtitle="No decision recorded, or one that defers the issue. Each of these is a warning at finalization."
           issues={view.unresolvedIssues}
           caseId={caseId}
           onRefresh={onRefresh}

@@ -38,6 +38,7 @@ from .models import (
     AuditFlag,
     Dataset,
     Finding,
+    FlagDecision,
     FlagState,
     InvestigationOutcome,
     InvestigationRound,
@@ -184,6 +185,27 @@ async def _reconciliation_summary(
             )
         )
     return rows
+
+
+async def _settled_flag_ids(session: AsyncSession, case_id: uuid.UUID) -> set[uuid.UUID]:
+    """Flags the auditor has settled, by their most recent decision.
+
+    A later decision replaces an earlier one, so only the last one counts -
+    an issue reopened with "keep under review" is open again.
+    """
+    rows = (
+        await session.execute(
+            select(FlagDecision.flag_id, FlagDecision.decision, FlagDecision.decided_at)
+            .join(AuditFlag, AuditFlag.id == FlagDecision.flag_id)
+            .where(AuditFlag.case_id == case_id)
+            .order_by(FlagDecision.flag_id, FlagDecision.decided_at.desc())
+        )
+    ).all()
+    latest: dict[uuid.UUID, AuditorDecision] = {}
+    for flag_id, decision, _ in rows:
+        latest.setdefault(flag_id, decision)
+    settling = {*_RESOLVING, AuditorDecision.CONFIRM_FINDING}
+    return {flag_id for flag_id, decision in latest.items() if decision in settling}
 
 
 async def _outstanding_evidence(session: AsyncSession, case_id: uuid.UUID) -> int:
@@ -334,12 +356,16 @@ async def build(session: AsyncSession, case_id: uuid.UUID) -> S.OutcomeView:
     performed, reviewed = await _investigation_performed(session, case_id, rounds)
     outstanding = await _outstanding_evidence(session, case_id)
 
+    # The auditor's decision is authoritative: a flag they have resolved or
+    # accepted is not open, whatever lifecycle the engine last assigned it.
+    settled_flags = await _settled_flag_ids(session, case_id)
     open_flags = [
-        (s, f) for s, f in flag_rows if s.status not in (FlagStatus.RESOLVED, FlagStatus.NOT_APPLICABLE)
+        (s, f)
+        for s, f in flag_rows
+        if s.status not in (FlagStatus.RESOLVED, FlagStatus.NOT_APPLICABLE) and f.id not in settled_flags
     ]
-    resolved_flags = [
-        (s, f) for s, f in flag_rows if s.status in (FlagStatus.RESOLVED, FlagStatus.NOT_APPLICABLE)
-    ]
+    still_open = {f.id for _, f in open_flags}
+    resolved_flags = [(s, f) for s, f in flag_rows if f.id not in still_open]
 
     # Potential impact is the sum of what can be quantified, and nothing else.
     quantifiable = [s.vat_impact for s, _ in open_flags if s.vat_impact is not None]

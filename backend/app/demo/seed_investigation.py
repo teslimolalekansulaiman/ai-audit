@@ -16,8 +16,9 @@ import sys
 import urllib.error
 import urllib.request
 import uuid
+from datetime import date, timedelta
 
-from .pack import SEED, _build_sales, generate_evidence, generate_pack
+from .pack import SEED, PackSpec, _build_sales, generate_evidence, generate_pack
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -78,6 +79,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--api", default="http://127.0.0.1:8000/api")
     parser.add_argument("--case", default=None, help=f"Case number; defaults to the {PACK_TAXPAYER} case.")
+    parser.add_argument(
+        "--full",
+        action="store_true",
+        help="Carry on past the investigation: letters, decisions, finalization and the report.",
+    )
     args = parser.parse_args()
 
     cases = _call("GET", f"{args.api}/cases")
@@ -96,12 +102,29 @@ def main() -> int:
     base = f"{args.api}/cases/{case['id']}/investigation"
     print(f"Seeding {case['case_number']} - {case['taxpayer']['name']}")
 
+    # The data belongs to the case it is attached to: the taxpayer named in the
+    # registers, the period under audit, and figures seeded from the case
+    # number, so two cases never carry identical books.
+    spec = PackSpec(
+        taxpayer=case["taxpayer"]["name"],
+        period_from=date.fromisoformat(case["tax_period_from"]),
+        period_to=date.fromisoformat(case["tax_period_to"]),
+        seed=SEED + int("".join(c for c in case["case_number"] if c.isdigit()) or 0),
+    )
+    # A quarter reads as its quarter; anything longer reads as its years.
+    if (spec.period_to - spec.period_from).days <= 100:
+        period = f"{spec.period_from.year}-Q{(spec.period_from.month - 1) // 3 + 1}"
+    elif spec.period_from.year == spec.period_to.year:
+        period = str(spec.period_from.year)
+    else:
+        period = f"{spec.period_from.year}-{spec.period_to.year}"
+
     # --- the initial pack -------------------------------------------------
-    pack = generate_pack()
+    pack = generate_pack(spec)
     for kind, filename, data in (
-        ("VAT_RETURN", "vat-return-2025-Q1.xlsx", pack.vat_return),
-        ("SALES_REGISTER", "sales-register-2025-Q1.xlsx", pack.sales_register),
-        ("PURCHASE_REGISTER", "purchase-register-2025-Q1.xlsx", pack.purchase_register),
+        ("VAT_RETURN", f"vat-return-{period}.xlsx", pack.vat_return),
+        ("SALES_REGISTER", f"sales-register-{period}.xlsx", pack.sales_register),
+        ("PURCHASE_REGISTER", f"purchase-register-{period}.xlsx", pack.purchase_register),
     ):
         result = _upload(f"{base}/documents", kind, [(filename, data)])
         assert isinstance(result, dict)
@@ -139,17 +162,38 @@ def main() -> int:
         },
     )
     assert isinstance(request, dict)
+
+    # The letter that carries the request. Left undrafted without --full, so a
+    # partly-worked case still has that step to show.
+    if args.full:
+        letter = _call(
+            "POST",
+            f"{base}/correspondence/request",
+            {
+                "request_id": request["id"],
+                "due_at": (spec.period_to + timedelta(days=180)).isoformat(),
+                "auditor_note": "Please direct any queries to the audit officer named below.",
+            },
+        )
+        assert isinstance(letter, dict)
+        _call(
+            "PATCH",
+            f"{base}/correspondence/{letter['id']}",
+            {"status": "APPROVED", "approved_by": case["team"]["officer"]},
+        )
+        print(f"  drafted and approved: {letter['subject'][:60]}")
+
     _call("PATCH", f"{base}/requests/{request['id']}", {"status": "SENT"})
     print(f"  sent {request['request_number']}")
 
     # --- the taxpayer answers, partially ---------------------------------
     # Same seed, so the evidence references invoices that are really in the register.
-    _, sales_rows, _ = _build_sales(random.Random(SEED))
+    _, sales_rows, _ = _build_sales(random.Random(spec.seed), spec)
     documents = generate_evidence(sales_rows)
     items = {item["document_kind"]: item["id"] for item in request["items"]}
     for kind, filename, data in (
         ("SALES_INVOICE", "sales-invoices-sample.xlsx", documents["sales_invoices"]),
-        ("TRIAL_BALANCE", "trial-balance-2025-Q1.xlsx", documents["trial_balance"]),
+        ("TRIAL_BALANCE", f"trial-balance-{period}.xlsx", documents["trial_balance"]),
     ):
         result = _upload(f"{base}/documents", kind, [(filename, data)], items.get(kind))
         assert isinstance(result, dict)
@@ -163,7 +207,8 @@ def main() -> int:
     assert isinstance(round2, dict)
     print(f"  round 2: {_describe(round2)}")
 
-    # --- the auditor confirms the clearest finding ------------------------
+    # --- the auditor works through the material issues --------------------
+    officer = case["team"]["officer"]
     flags = _call("GET", f"{base}/flags")
     assert isinstance(flags, dict)
     confirmable = [
@@ -182,18 +227,119 @@ def main() -> int:
                     "The reconciling difference is unexplained after the taxpayer's response. "
                     "Assessed on the reconciliation evidence on file."
                 ),
-                "decided_by": "Audit Officer",
+                "decided_by": officer,
             },
         )
         print(f"  confirmed finding on {target['flag_code']}")
 
-    assessment = _call("GET", f"{base}/assessment")
-    assert isinstance(assessment, dict)
+    if not args.full:
+        return _report_summary(base, case)
+
+    # A real audit does not leave every issue open. The rest are decided so the
+    # outcome reads as one an auditor actually worked through - some resolved
+    # by the investigation itself, some accepted, some still under review.
+    _decide_remaining(base, confirmable, officer)
+
+    # --- finalize: the warnings, then the auditor's confirmation ----------
+    warned = _call("POST", f"{base}/outcome/finalize", {"finalized_by": officer})
+    assert isinstance(warned, dict)
+    if warned.get("requires_confirmation"):
+        for warning in warned.get("warnings", []):
+            print(f"  warning: {warning['message']}")
+    finalized = _call(
+        "POST",
+        f"{base}/outcome/finalize",
+        {
+            "finalized_by": officer,
+            "acknowledge_warnings": True,
+            "note": "Concluded on the evidence held; remaining items noted for future audits.",
+        },
+    )
+    assert isinstance(finalized, dict)
+    print(f"  finalized as version {finalized['version']} by {finalized['finalized_by']}")
+
+    # --- the audit report, populated into the supplied template -----------
+    report = _call("POST", f"{base}/report", {})
+    assert isinstance(report, dict)
+    populated = sum(
+        1 for section in report["sections"] for block in section["blocks"] if block["source"] == "POPULATED"
+    )
+    total_fields = sum(len(section["blocks"]) for section in report["sections"])
+    print(
+        f"  report: {report['template_name']} - {populated}/{total_fields} fields populated, "
+        f"{report['fields_needing_input']} awaiting the auditor"
+    )
+
+    # The auditor fills two of the rows the case cannot supply.
+    for section_key, block_key, value in (
+        ("audit_case_information", "audit_case_type", "Limited Scope Audit"),
+        (
+            "audit_outcome",
+            "audit_objectives",
+            "Verify that output VAT declared for the period follows from the sales records, "
+            "and that input VAT claimed is supported and deductible.",
+        ),
+    ):
+        _call(
+            "PATCH",
+            f"{base}/report",
+            {"section_key": section_key, "block_key": block_key, "value": value},
+        )
+    print("  auditor completed 2 fields the case does not hold")
+
+    # --- the taxpayer findings communication ------------------------------
+    findings_letter = _call(
+        "POST",
+        f"{base}/correspondence/findings",
+        {
+            "due_at": (spec.period_to + timedelta(days=240)).isoformat(),
+            "auditor_note": "Please contact the audit officer named below to discuss the above.",
+        },
+    )
+    assert isinstance(findings_letter, dict)
+    print(f"  drafted: {findings_letter['subject']}")
+
+    return _report_summary(base, case)
+
+
+def _decide_remaining(base: str, confirmed: list, officer: str) -> None:
+    """Records a decision on the material issues left open.
+
+    Spread across outcomes on purpose: an audit where every flag becomes a
+    finding is not one an auditor would recognise.
+    """
+    settled = {f["flag_id"] for f in confirmed[:1]}
+    outcome = _call("GET", f"{base}/outcome")
+    assert isinstance(outcome, dict)
+
+    choices = [
+        ("RESOLVE", "Answered by the register itself once the full population was reviewed."),
+        ("ACCEPT_EXPLANATION", "The taxpayer's explanation is supported by the evidence supplied."),
+        ("KEEP_UNDER_REVIEW", "Held open pending the further documentation requested."),
+    ]
+    decided = 0
+    for index, issue in enumerate(outcome["issues"]):
+        if issue["flag_id"] in settled or issue.get("decision"):
+            continue
+        decision, rationale = choices[index % len(choices)]
+        _call(
+            "POST",
+            f"{base}/flags/{issue['flag_id']}/decision",
+            {"decision": decision, "rationale": rationale, "decided_by": officer},
+        )
+        decided += 1
+    print(f"  recorded {decided} further auditor decision(s)")
+
+
+def _report_summary(base: str, case: dict) -> int:
+    outcome = _call("GET", f"{base}/outcome")
+    assert isinstance(outcome, dict)
+    counters = outcome["counters"]
     print(
         f"Done. Open {case['case_number']} in the UI. "
-        f"Assessment: {len(assessment['issues'])} material issue(s), "
-        f"{len(assessment['findings'])} finding(s), "
-        f"confirmed VAT impact SAR {assessment['confirmed_vat_impact']}."
+        f"{outcome['status_label']}: {counters['findings']} finding(s), "
+        f"{counters['open_flags']} open flag(s), "
+        f"confirmed VAT impact SAR {counters['confirmed_vat_impact'] or '0.00'}."
     )
     return 0
 

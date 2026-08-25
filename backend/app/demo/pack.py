@@ -25,6 +25,33 @@ PERIOD_FROM = date(2025, 1, 1)
 PERIOD_TO = date(2025, 3, 31)
 STANDARD_RATE = Decimal("0.15")
 
+
+@dataclass(frozen=True, slots=True)
+class PackSpec:
+    """Whose data this is and for what period.
+
+    Defaults reproduce the original pack exactly, so a case seeded before this
+    existed still gets byte-for-byte the same figures. Give it a different
+    taxpayer, period or seed and it produces a coherent pack for that case
+    instead - the planted defects are planted relative to the period, so the
+    same fourteen appear whichever case the data belongs to.
+    """
+
+    taxpayer: str = "Al Faisaliah Retail Group"
+    period_from: date = PERIOD_FROM
+    period_to: date = PERIOD_TO
+    seed: int = SEED
+
+    @property
+    def period_label(self) -> str:
+        return f"{self.period_from.isoformat()} to {self.period_to.isoformat()}"
+
+    @property
+    def prefix_year(self) -> int:
+        """Invoice numbers carry the year the period falls in."""
+        return self.period_from.year
+
+
 PLANTED: dict[str, str] = {
     "sales_arithmetic": "13 sales invoices where base + VAT does not equal the total",
     "sales_rate": "6 sales invoices carrying roughly 5% VAT instead of 15%",
@@ -110,18 +137,21 @@ class GeneratedPack:
     purchase_totals: dict[str, Decimal]
 
 
-def _build_sales(rng: random.Random) -> tuple[bytes, list[tuple], dict[str, Decimal]]:
+def _build_sales(
+    rng: random.Random, spec: PackSpec | None = None
+) -> tuple[bytes, list[tuple], dict[str, Decimal]]:
+    spec = spec or PackSpec()
     rows: list[tuple] = []
-    day_span = (PERIOD_TO - PERIOD_FROM).days
+    day_span = (spec.period_to - spec.period_from).days
 
     for index in range(1, 1806):
         tax_id, name = rng.choice(CUSTOMERS)
-        invoice_date = PERIOD_FROM + timedelta(days=rng.randint(0, day_span))
+        invoice_date = spec.period_from + timedelta(days=rng.randint(0, day_span))
         base = money(Decimal(rng.randint(1_200, 68_000)) + Decimal(rng.randint(0, 99)) / 100)
         vat = quantise(base * STANDARD_RATE)
         rows.append(
             (
-                f"SI-2025-{index:05d}",
+                f"SI-{spec.prefix_year}-{index:05d}",
                 invoice_date,
                 tax_id,
                 name,
@@ -135,7 +165,7 @@ def _build_sales(rng: random.Random) -> tuple[bytes, list[tuple], dict[str, Deci
     def add(prefix: str, count: int, mutate) -> None:
         for offset in range(count):
             tax_id, name = rng.choice(CUSTOMERS)
-            invoice_date = PERIOD_FROM + timedelta(days=rng.randint(0, day_span))
+            invoice_date = spec.period_from + timedelta(days=rng.randint(0, day_span))
             base = money(Decimal(rng.randint(2_000, 95_000)))
             vat = quantise(base * STANDARD_RATE)
             row = [
@@ -181,7 +211,7 @@ def _build_sales(rng: random.Random) -> tuple[bytes, list[tuple], dict[str, Deci
 
     add("SI-CRN", 3, credit)
     # dated after the period end
-    add("SI-PER", 5, lambda r, g: r.__setitem__(1, PERIOD_TO + timedelta(days=g.randint(1, 9))))
+    add("SI-PER", 5, lambda r, g: r.__setitem__(1, spec.period_to + timedelta(days=g.randint(1, 9))))
 
     # exact duplicates of existing invoices
     for source in rng.sample(rows[:1800], 4):
@@ -204,7 +234,7 @@ def _build_sales(rng: random.Random) -> tuple[bytes, list[tuple], dict[str, Deci
             "VAT Amount",
             "Total Incl. VAT",
         ],
-        [["Al Faisaliah Retail Group"], ["Sales register - period 2025-01-01 to 2025-03-31"], []],
+        [[spec.taxpayer], [f"Sales register - period {spec.period_label}"], []],
     )
     sheet = workbook["Sales Register"]
     for row in rows:
@@ -243,18 +273,21 @@ def _build_sales(rng: random.Random) -> tuple[bytes, list[tuple], dict[str, Deci
     return _save(workbook), rows, totals
 
 
-def _build_purchases(rng: random.Random) -> tuple[bytes, list[tuple], dict[str, Decimal]]:
+def _build_purchases(
+    rng: random.Random, spec: PackSpec | None = None
+) -> tuple[bytes, list[tuple], dict[str, Decimal]]:
+    spec = spec or PackSpec()
     rows: list[tuple] = []
-    day_span = (PERIOD_TO - PERIOD_FROM).days
+    day_span = (spec.period_to - spec.period_from).days
 
     for index in range(1, 858):
         tax_id, name = rng.choice(SUPPLIERS)
-        invoice_date = PERIOD_FROM + timedelta(days=rng.randint(0, day_span))
+        invoice_date = spec.period_from + timedelta(days=rng.randint(0, day_span))
         base = money(Decimal(rng.randint(800, 42_000)) + Decimal(rng.randint(0, 99)) / 100)
         vat = quantise(base * STANDARD_RATE)
         rows.append(
             (
-                f"PI-2025-{index:05d}",
+                f"PI-{spec.prefix_year}-{index:05d}",
                 invoice_date,
                 tax_id,
                 name,
@@ -268,7 +301,7 @@ def _build_purchases(rng: random.Random) -> tuple[bytes, list[tuple], dict[str, 
     def add(prefix: str, count: int, mutate) -> None:
         for offset in range(count):
             tax_id, name = rng.choice(SUPPLIERS)
-            invoice_date = PERIOD_FROM + timedelta(days=rng.randint(0, day_span))
+            invoice_date = spec.period_from + timedelta(days=rng.randint(0, day_span))
             base = money(Decimal(rng.randint(1_500, 60_000)))
             vat = quantise(base * STANDARD_RATE)
             row = [
@@ -315,7 +348,7 @@ def _build_purchases(rng: random.Random) -> tuple[bytes, list[tuple], dict[str, 
             "VAT Amount",
             "Total Incl. VAT",
         ],
-        [["Al Faisaliah Retail Group"], ["Purchase register - period 2025-01-01 to 2025-03-31"], []],
+        [[spec.taxpayer], [f"Purchase register - period {spec.period_label}"], []],
     )
     sheet = workbook["Purchase Register"]
     for row in rows:
@@ -347,8 +380,10 @@ def _build_return(
     purchases: dict[str, Decimal],
     sales_rows: list[tuple],
     purchase_rows: list[tuple],
+    spec: PackSpec | None = None,
 ) -> bytes:
     """Builds a return that deliberately does not reconcile to the registers."""
+    spec = spec or PackSpec()
     zero_rated = total(r[5] for r in sales_rows if r[6] == 0)
     standard_sales_actual = quantise(sales["amount"] - zero_rated)
     output_vat_actual = sales["vat"]
@@ -374,8 +409,8 @@ def _build_return(
     workbook = Workbook()
     workbook.remove(workbook.active)
     sheet = workbook.create_sheet("VAT Return")
-    sheet.append(["Al Faisaliah Retail Group"])
-    sheet.append(["VAT Return", "Period from", PERIOD_FROM, "to", PERIOD_TO])
+    sheet.append([spec.taxpayer])
+    sheet.append(["VAT Return", "Period from", spec.period_from, "to", spec.period_to])
     sheet.append([])
     sheet.append(["Box", "Amount (SAR)", "VAT (SAR)"])
     rows = [
@@ -403,12 +438,13 @@ def _build_return(
     return _save(workbook)
 
 
-def generate_pack() -> GeneratedPack:
+def generate_pack(spec: PackSpec | None = None) -> GeneratedPack:
     """The three initial-pack workbooks, deterministically."""
-    rng = random.Random(SEED)
-    sales_bytes, sales_rows, sales_totals = _build_sales(rng)
-    purchase_bytes, purchase_rows, purchase_totals = _build_purchases(rng)
-    return_bytes = _build_return(sales_totals, purchase_totals, sales_rows, purchase_rows)
+    spec = spec or PackSpec()
+    rng = random.Random(spec.seed)
+    sales_bytes, sales_rows, sales_totals = _build_sales(rng, spec)
+    purchase_bytes, purchase_rows, purchase_totals = _build_purchases(rng, spec)
+    return_bytes = _build_return(sales_totals, purchase_totals, sales_rows, purchase_rows, spec)
     return GeneratedPack(
         vat_return=return_bytes,
         sales_register=sales_bytes,
