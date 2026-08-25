@@ -50,6 +50,10 @@ class LLMService:
     def adapter_name(self) -> str:
         return self._adapter.name
 
+    @property
+    def target_name(self) -> str:
+        return self._settings.llm_target.value
+
     def model_for(self, role: ModelRole) -> ModelSpec:
         """The model currently serving ``role``. Used by RAG to bind a corpus."""
         return self._settings.resolve_model(role)
@@ -139,10 +143,12 @@ class LLMService:
                 fallback_used = True
                 result = await self._adapter.complete(replace(request, model=spec.fallback_model))
         except Exception as error:
-            self._record(spec, context, started, error=error, fallback_used=fallback_used, omitted=omitted)
+            await self._record(
+                spec, context, started, error=error, fallback_used=fallback_used, omitted=omitted
+            )
             raise
 
-        self._record(
+        await self._record(
             spec,
             context,
             started,
@@ -178,10 +184,10 @@ class LLMService:
         try:
             result = await self._adapter.embed(request)
         except Exception as error:
-            self._record(spec, context, started, error=error)
+            await self._record(spec, context, started, error=error)
             raise
 
-        self._record(
+        await self._record(
             spec,
             context,
             started,
@@ -191,7 +197,7 @@ class LLMService:
         return result
 
     # ---------------------------------------------------------------- tracing
-    def _record(
+    async def _record(
         self,
         spec: ModelSpec,
         context: CallContext,
@@ -210,7 +216,7 @@ class LLMService:
             if input_tokens is None and output_tokens is None
             else (input_tokens or 0) + (output_tokens or 0)
         )
-        self._traces.record(
+        await self._traces.record(
             LLMTrace(
                 role=spec.role.value,
                 target=self._settings.llm_target.value,

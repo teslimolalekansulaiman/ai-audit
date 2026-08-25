@@ -10,6 +10,8 @@ interface UseCases {
   error: string | null
   reload: () => void
   createCase: (payload: NewCasePayload) => Promise<AuditCase>
+  /** Swaps in an updated case, e.g. after a status transition. */
+  replaceCase: (updated: AuditCase) => void
 }
 
 export function useCases(): UseCases {
@@ -54,5 +56,9 @@ export function useCases(): UseCases {
     return created
   }, [])
 
-  return { cases, isLoading, error, reload, createCase }
+  const replaceCase = useCallback((updated: AuditCase) => {
+    setCases((current) => current.map((item) => (item.id === updated.id ? updated : item)))
+  }, [])
+
+  return { cases, isLoading, error, reload, createCase, replaceCase }
 }

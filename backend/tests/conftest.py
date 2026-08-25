@@ -12,6 +12,10 @@ TEST_DATABASE_URL = os.environ.get(
 )
 # Must be set before app modules import, since the engine is built at import time.
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
+# The offline adapter keeps the API tests credential-free.
+os.environ.setdefault("LLM_TARGET", "echo")
+os.environ.setdefault("LLM_DEFAULT_MODEL", "offline-test-model")
+os.environ.setdefault("LLM_CAPABILITIES", "json_output,document_understanding,temperature")
 
 import psycopg  # noqa: E402
 import pytest  # noqa: E402
@@ -24,7 +28,15 @@ get_settings.cache_clear()
 
 from app.db import Base  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import AuditCase, CaseStatusEvent, Taxpayer, TaxpayerActivity  # noqa: E402,F401
+from app.models import (  # noqa: E402,F401
+    AuditCase,
+    CaseAssessment,
+    CaseDocument,
+    CaseStatusEvent,
+    LLMTraceRecord,
+    Taxpayer,
+    TaxpayerActivity,
+)
 
 _ADMIN_DSN = TEST_DATABASE_URL.replace("postgresql+psycopg://", "postgresql://")
 
@@ -54,7 +66,12 @@ def clean_tables(database) -> None:
     """Each test starts from an empty database."""
     engine = create_engine(TEST_DATABASE_URL)
     with engine.begin() as conn:
-        conn.execute(text("TRUNCATE case_status_events, audit_cases, taxpayer_activities, taxpayers CASCADE"))
+        conn.execute(
+            text(
+                "TRUNCATE llm_traces, case_assessments, case_documents, case_status_events, "
+                "audit_cases, taxpayer_activities, taxpayers CASCADE"
+            )
+        )
     engine.dispose()
     yield
 

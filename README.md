@@ -61,6 +61,22 @@ npm run dev                 # proxies /api to http://127.0.0.1:8000
 
 ## Features
 
+**Case workspace** — opening a case from the list adds it to the sidebar, where
+it stays available alongside any other open cases. Each open case carries its own
+sub-tabs:
+
+- **Documents** — the landing tab. Attach the taxpayer's Excel workbooks by drag
+  and drop or the Insert files button, several at once. Each upload is validated
+  as a real workbook (not just by extension), its worksheet names and row counts
+  are extracted, and an identical file cannot be attached to the same case twice.
+  A rejected file never discards the rest of the batch — the auditor keeps what
+  was valid and sees exactly what failed and why.
+- **Case details** — taxpayer registration, audit scope and assigned team.
+- **Status history** — the full transition trail, and the control to advance the
+  case through the workflow.
+- **AI assessments** — run an assessment and read the result, with the model that
+  produced it shown alongside it.
+
 **Audit Cases page** — sortable table of every case showing the company name,
 TIN, VAT registration number, case number, creation date, last status update and
 days since that update. Cases idle for more than 14 days are highlighted amber,
@@ -145,6 +161,14 @@ normalised to E.164.
 | `GET`   | `/api/team/roster`         | Audit staff available for assignment       |
 | `GET`   | `/api/team/auto-assign`    | A suggested audit team                     |
 | `GET`   | `/api/llm/config`          | Active LLM configuration, credentials redacted |
+| `GET`   | `/api/cases/{id}/documents` | Attached Excel workbooks                  |
+| `POST`  | `/api/cases/{id}/documents` | Attach workbooks (multipart, several at once) |
+| `GET`   | `/api/cases/{id}/documents/{doc}/download` | Download the original file |
+| `DELETE`| `/api/cases/{id}/documents/{doc}` | Remove an attachment                 |
+| `GET`   | `/api/cases/{id}/assessments` | AI assessments on the case              |
+| `POST`  | `/api/cases/{id}/assessments` | Run an assessment                       |
+| `GET`   | `/api/cases/{id}/status-history` | Every transition, oldest first       |
+| `GET`   | `/api/cases/{id}/traces`   | AI executions recorded against the case   |
 
 Interactive documentation is served at `/docs`.
 
@@ -154,10 +178,20 @@ The wire format is `snake_case`; the frontend maps it to `camelCase` in
 ## Data model
 
 ```
-taxpayers ──< taxpayer_activities        (GASTAT divisions, ordered)
+taxpayers ──< taxpayer_activities          (GASTAT divisions, ordered)
     │
-    └──< audit_cases ──< case_status_events   (append-only transition trail)
+    └──< audit_cases ──< case_status_events     (append-only transition trail)
+              │
+              ├──< case_documents              (attached Excel workbooks)
+              └──< case_assessments            (AI output + its provenance)
+
+llm_traces                                   (AI execution audit trail)
 ```
+
+`llm_traces` is written in its own transaction and references a case by its case
+number rather than a foreign key, so a trace survives a rollback of the request
+that produced it — an audit trail that disappears with the failure it should
+explain is no audit trail.
 
 A taxpayer is identified by their TIN and can be audited repeatedly, so
 registering a case for an existing TIN reuses that taxpayer and refreshes their
@@ -167,7 +201,7 @@ details rather than creating a duplicate.
 
 ```bash
 cd backend
-pytest                    # 201 tests: domain rules, API, and LLM architecture
+pytest                    # 247 tests: domain, API, workspace, LLM architecture
 ruff check . && ruff format --check .
 ```
 
@@ -187,7 +221,7 @@ npm run lint
 ```
 backend/
   app/
-    domain/         KSA identifier rules, GASTAT catalogue, statuses, roster
+    domain/         KSA identifier rules, GASTAT catalogue, statuses, Excel validation
     routers/        FastAPI endpoints
     ai/             VAT audit agents, versioned prompts, RAG - model-agnostic
     llm/            LLM infrastructure; the only place a model is named
@@ -197,7 +231,10 @@ backend/
       tracing.py    AI execution audit trail
     models.py       SQLAlchemy ORM + CHECK constraints
     schemas.py      Pydantic request/response models
-    services.py     business logic
+    services.py     case business logic
+    documents.py    Excel evidence attached to a case
+    assessments.py  AI assessments, composed from the agents
+    observability.py  wires the LLM audit trail to storage
     seed.py         demo dataset loader
   alembic/          migrations
   tests/            domain, API, and LLM architecture tests
@@ -208,6 +245,7 @@ docs/
 frontend/
   src/
     components/     sidebar, case table, create-case form
+      case/         the open-case workspace and its sub-tabs
     context/        reference data loaded once from the API
     hooks/          case list loading and mutation
     lib/            API client, KSA validation, date and case-ID helpers

@@ -282,3 +282,9 @@ def is_valid_code(code: str) -> bool:
 def unknown_codes(codes: list[str]) -> list[str]:
     """Returns the subset of codes that are not in the catalogue."""
     return [code for code in codes if code not in ACTIVITIES_BY_CODE]
+
+
+def activity_label(code: str) -> str:
+    """Renders an activity as ``46 - Wholesale trade...``, falling back to the code."""
+    activity = ACTIVITIES_BY_CODE.get(code)
+    return f"{activity.code} - {activity.label}" if activity else code

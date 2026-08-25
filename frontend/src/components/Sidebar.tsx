@@ -1,26 +1,30 @@
-import { CaseFilesIcon, ShieldIcon } from './Icons'
-
-export type NavKey = 'audit-cases'
-
-interface NavItem {
-  key: NavKey
-  label: string
-  icon: typeof CaseFilesIcon
-}
-
-/** Single entry for now; adding a section is a matter of extending this list. */
-const NAV_ITEMS: NavItem[] = [{ key: 'audit-cases', label: 'Audit Cases', icon: CaseFilesIcon }]
+import type { AuditCase } from '../types'
+import { CASE_TABS, type CaseTabKey, type View } from '../navigation'
+import { CaseFilesIcon, ChevronIcon, CloseIcon, ShieldIcon } from './Icons'
 
 interface SidebarProps {
-  active: NavKey
-  onSelect: (key: NavKey) => void
-  /** Count shown against the Audit Cases entry. */
+  view: View
   caseCount: number
+  /** Cases the auditor has opened, in the order they were opened. */
+  openCases: AuditCase[]
+  onShowCases: () => void
+  onSelectTab: (caseId: string, tab: CaseTabKey) => void
+  onCloseCase: (caseId: string) => void
 }
 
-export function Sidebar({ active, onSelect, caseCount }: SidebarProps) {
+export function Sidebar({
+  view,
+  caseCount,
+  openCases,
+  onShowCases,
+  onSelectTab,
+  onCloseCase,
+}: SidebarProps) {
+  // Narrowed once, so the tab list below can read `tab` safely.
+  const activeCase = view.kind === 'case' ? view : null
+
   return (
-    <aside className="flex w-64 shrink-0 flex-col bg-sidebar text-slate-300">
+    <aside className="flex w-72 shrink-0 flex-col overflow-y-auto bg-sidebar text-slate-300">
       <div className="flex items-center gap-3 px-5 py-5">
         <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-600 text-white">
           <ShieldIcon />
@@ -35,36 +39,95 @@ export function Sidebar({ active, onSelect, caseCount }: SidebarProps) {
 
       <nav className="flex-1 px-3 py-4" aria-label="Main">
         <p className="px-2 pb-2 text-[11px] font-semibold tracking-wider text-slate-500 uppercase">Workspace</p>
-        <ul className="space-y-1">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon
-            const isActive = item.key === active
-            return (
-              <li key={item.key}>
-                <button
-                  type="button"
-                  onClick={() => onSelect(item.key)}
-                  aria-current={isActive ? 'page' : undefined}
-                  className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition ${
-                    isActive
-                      ? 'bg-sidebar-active text-white shadow-sm'
-                      : 'text-slate-300 hover:bg-sidebar-hover hover:text-white'
-                  }`}
-                >
-                  <Icon className="h-5 w-5 shrink-0" />
-                  <span className="flex-1 text-left">{item.label}</span>
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
-                      isActive ? 'bg-white/15 text-white' : 'bg-white/10 text-slate-300'
-                    }`}
-                  >
-                    {caseCount}
-                  </span>
-                </button>
-              </li>
-            )
-          })}
-        </ul>
+        <button
+          type="button"
+          onClick={onShowCases}
+          aria-current={view.kind === 'cases' ? 'page' : undefined}
+          className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition ${
+            view.kind === 'cases'
+              ? 'bg-sidebar-active text-white shadow-sm'
+              : 'text-slate-300 hover:bg-sidebar-hover hover:text-white'
+          }`}
+        >
+          <CaseFilesIcon className="h-5 w-5 shrink-0" />
+          <span className="flex-1 text-left">Audit Cases</span>
+          <span
+            className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
+              view.kind === 'cases' ? 'bg-white/15 text-white' : 'bg-white/10 text-slate-300'
+            }`}
+          >
+            {caseCount}
+          </span>
+        </button>
+
+        {openCases.length > 0 ? (
+          <div className="mt-6">
+            <p className="px-2 pb-2 text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
+              Open cases
+            </p>
+            <ul className="space-y-1">
+              {openCases.map((auditCase) => {
+                const isActive = activeCase?.caseId === auditCase.id
+                return (
+                  <li key={auditCase.id}>
+                    <div
+                      className={`group flex items-center gap-1 rounded-lg pr-1 transition ${
+                        isActive ? 'bg-white/5' : ''
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onSelectTab(auditCase.id, activeCase && isActive ? activeCase.tab : 'documents')}
+                        className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-3 py-2 text-left transition hover:bg-sidebar-hover"
+                      >
+                        <ChevronIcon
+                          className={`h-3.5 w-3.5 shrink-0 text-slate-500 transition ${isActive ? '' : '-rotate-90'}`}
+                        />
+                        <span className="min-w-0">
+                          <span className="block font-mono text-xs font-semibold text-white">
+                            {auditCase.caseNumber}
+                          </span>
+                          <span className="block truncate text-[11px] text-slate-400">
+                            {auditCase.taxpayer.name}
+                          </span>
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onCloseCase(auditCase.id)}
+                        aria-label={`Close ${auditCase.caseNumber}`}
+                        className="rounded p-1 text-slate-500 opacity-0 transition group-hover:opacity-100 hover:bg-white/10 hover:text-white focus-visible:opacity-100"
+                      >
+                        <CloseIcon className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    {isActive && activeCase ? (
+                      <ul className="mt-1 mb-2 ml-6 space-y-0.5 border-l border-white/10 pl-2">
+                        {CASE_TABS.map((tab) => (
+                          <li key={tab.key}>
+                            <button
+                              type="button"
+                              onClick={() => onSelectTab(auditCase.id, tab.key)}
+                              aria-current={activeCase.tab === tab.key ? 'page' : undefined}
+                              className={`w-full rounded-md px-3 py-1.5 text-left text-[13px] transition ${
+                                activeCase.tab === tab.key
+                                  ? 'bg-brand-600/90 font-medium text-white'
+                                  : 'text-slate-400 hover:bg-sidebar-hover hover:text-white'
+                              }`}
+                            >
+                              {tab.label}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
+                  </li>
+                )
+              })}
+            </ul>
+          </div>
+        ) : null}
       </nav>
 
       <div className="border-t border-white/10 px-5 py-4">

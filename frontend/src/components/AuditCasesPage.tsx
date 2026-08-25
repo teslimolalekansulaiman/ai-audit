@@ -12,11 +12,19 @@ interface AuditCasesPageProps {
   error: string | null
   onReload: () => void
   onCreateCase: () => void
+  onOpenCase: (caseId: string) => void
 }
 
 const ALL_STATUSES = 'all'
 
-export function AuditCasesPage({ cases, isLoading, error, onReload, onCreateCase }: AuditCasesPageProps) {
+export function AuditCasesPage({
+  cases,
+  isLoading,
+  error,
+  onReload,
+  onCreateCase,
+  onOpenCase,
+}: AuditCasesPageProps) {
   const { statuses } = useReference()
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState<CaseStatus | typeof ALL_STATUSES>(ALL_STATUSES)
@@ -96,7 +104,7 @@ export function AuditCasesPage({ cases, isLoading, error, onReload, onCreateCase
         ) : isLoading ? (
           <StateNotice tone="loading" title="Loading audit cases" message="Fetching cases from the API." />
         ) : (
-          <CaseTable cases={filtered} />
+          <CaseTable cases={filtered} onOpenCase={onOpenCase} />
         )}
       </div>
     </div>

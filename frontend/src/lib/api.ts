@@ -6,9 +6,15 @@
  */
 
 import type {
+  AssessmentKind,
   AuditCase,
   AuditTeam,
+  CaseAssessment,
+  CaseDocument,
   CaseStatus,
+  DocumentUploadResult,
+  LlmTrace,
+  StatusEvent,
   GastatActivity,
   GastatSection,
   NewCasePayload,
@@ -113,10 +119,12 @@ function parseIssues(detail: WireValidationIssue[]): FieldIssue[] {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const isFormData = init?.body instanceof FormData
   let response: Response
   try {
     response = await fetch(`${BASE_URL}${path}`, {
-      headers: { 'Content-Type': 'application/json' },
+      // Let the browser set the multipart boundary itself.
+      headers: isFormData ? undefined : { 'Content-Type': 'application/json' },
       ...init,
     })
   } catch {
@@ -258,5 +266,164 @@ export const api = {
 
   autoAssignTeam(): Promise<AuditTeam> {
     return request<AuditTeam>('/team/auto-assign')
+  },
+}
+
+
+/* ------------------------------------------------------- case workspace wire */
+
+interface WireDocument {
+  id: string
+  filename: string
+  content_type: string
+  size_bytes: number
+  sheet_names: string[]
+  total_rows: number
+  uploaded_at: string
+}
+
+interface WireAssessment {
+  id: string
+  kind: AssessmentKind
+  kind_label: string
+  content: string
+  created_at: string
+  model_role: string
+  target: string
+  adapter: string
+  model: string
+  prompt_version: string
+  trace_id: string | null
+}
+
+interface WireStatusEvent {
+  from_status: CaseStatus | null
+  to_status: CaseStatus
+  changed_at: string
+  note: string
+}
+
+interface WireTrace {
+  id: string
+  role: string
+  target: string
+  adapter: string
+  model: string
+  model_version: string | null
+  occurred_at: string
+  latency_ms: number
+  agent: string | null
+  prompt_version: string | null
+  retrieval_sources: string[]
+  input_tokens: number | null
+  output_tokens: number | null
+  total_tokens: number | null
+  fallback_used: boolean
+  error: string | null
+}
+
+function toDocument(wire: WireDocument): CaseDocument {
+  return {
+    id: wire.id,
+    filename: wire.filename,
+    contentType: wire.content_type,
+    sizeBytes: wire.size_bytes,
+    sheetNames: wire.sheet_names,
+    totalRows: wire.total_rows,
+    uploadedAt: wire.uploaded_at,
+  }
+}
+
+function toAssessment(wire: WireAssessment): CaseAssessment {
+  return {
+    id: wire.id,
+    kind: wire.kind,
+    kindLabel: wire.kind_label,
+    content: wire.content,
+    createdAt: wire.created_at,
+    modelRole: wire.model_role,
+    target: wire.target,
+    adapter: wire.adapter,
+    model: wire.model,
+    promptVersion: wire.prompt_version,
+    traceId: wire.trace_id,
+  }
+}
+
+export const caseApi = {
+  async get(caseId: string): Promise<AuditCase> {
+    return api.listCases().then((cases) => {
+      const found = cases.find((item) => item.id === caseId)
+      if (!found) throw new ApiError('Audit case not found.', 404)
+      return found
+    })
+  },
+
+  async listDocuments(caseId: string): Promise<CaseDocument[]> {
+    const wire = await request<WireDocument[]>(`/cases/${caseId}/documents`)
+    return wire.map(toDocument)
+  },
+
+  async uploadDocuments(caseId: string, files: File[]): Promise<DocumentUploadResult> {
+    const form = new FormData()
+    for (const file of files) form.append('files', file)
+    const wire = await request<{ accepted: WireDocument[]; rejected: { filename: string; reason: string }[] }>(
+      `/cases/${caseId}/documents`,
+      { method: 'POST', body: form },
+    )
+    return { accepted: wire.accepted.map(toDocument), rejected: wire.rejected }
+  },
+
+  deleteDocument(caseId: string, documentId: string): Promise<void> {
+    return request<void>(`/cases/${caseId}/documents/${documentId}`, { method: 'DELETE' })
+  },
+
+  downloadUrl(caseId: string, documentId: string): string {
+    return `${BASE_URL}/cases/${caseId}/documents/${documentId}/download`
+  },
+
+  async listAssessments(caseId: string): Promise<CaseAssessment[]> {
+    const wire = await request<WireAssessment[]>(`/cases/${caseId}/assessments`)
+    return wire.map(toAssessment)
+  },
+
+  async createAssessment(caseId: string, kind: AssessmentKind, documentText = ''): Promise<CaseAssessment> {
+    const wire = await request<WireAssessment>(`/cases/${caseId}/assessments`, {
+      method: 'POST',
+      body: JSON.stringify({ kind, document_text: documentText }),
+    })
+    return toAssessment(wire)
+  },
+
+  async statusHistory(caseId: string): Promise<StatusEvent[]> {
+    const wire = await request<WireStatusEvent[]>(`/cases/${caseId}/status-history`)
+    return wire.map((event) => ({
+      fromStatus: event.from_status,
+      toStatus: event.to_status,
+      changedAt: event.changed_at,
+      note: event.note,
+    }))
+  },
+
+  async traces(caseId: string): Promise<LlmTrace[]> {
+    const wire = await request<WireTrace[]>(`/cases/${caseId}/traces`)
+    return wire.map((trace) => ({
+      id: trace.id,
+      role: trace.role,
+      target: trace.target,
+      adapter: trace.adapter,
+      model: trace.model,
+      modelVersion: trace.model_version,
+      occurredAt: trace.occurred_at,
+      latencyMs: trace.latency_ms,
+      agent: trace.agent,
+      promptVersion: trace.prompt_version,
+      retrievalSources: trace.retrieval_sources,
+      inputTokens: trace.input_tokens,
+      outputTokens: trace.output_tokens,
+      totalTokens: trace.total_tokens,
+      fallbackUsed: trace.fallback_used,
+      error: trace.error,
+    }))
   },
 }

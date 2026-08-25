@@ -66,7 +66,10 @@ class TestMissingConfiguration:
             LLMSettings(llm_target="humain").endpoint()
 
     def test_missing_model_lists_every_way_to_set_it(self):
-        settings = LLMSettings(llm_target="openai_compatible", openai_compatible_base_url="https://x/v1")
+        # Explicitly blank, so an ambient LLM_DEFAULT_MODEL cannot satisfy it.
+        settings = LLMSettings(
+            llm_target="openai_compatible", openai_compatible_base_url="https://x/v1", llm_default_model=""
+        )
         with pytest.raises(LLMConfigurationError) as error:
             settings.resolve_model(ModelRole.AUDIT_REASONING)
         message = str(error.value)

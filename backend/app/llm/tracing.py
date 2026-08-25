@@ -50,13 +50,15 @@ class LLMTrace:
 
 
 class TraceSink(Protocol):
-    def record(self, trace: LLMTrace) -> None: ...
+    """Recording is async so a sink can durably persist the trace."""
+
+    async def record(self, trace: LLMTrace) -> None: ...
 
 
 class LoggingTraceSink:
     """Writes one structured JSON line per call."""
 
-    def record(self, trace: LLMTrace) -> None:
+    async def record(self, trace: LLMTrace) -> None:
         payload = {k: list(v) if isinstance(v, tuple) else v for k, v in trace.as_dict().items()}
         logger.info("llm_call %s", json.dumps(payload, default=str, sort_keys=True))
 
@@ -67,7 +69,7 @@ class InMemoryTraceSink:
 
     traces: list[LLMTrace] = field(default_factory=list)
 
-    def record(self, trace: LLMTrace) -> None:
+    async def record(self, trace: LLMTrace) -> None:
         self.traces.append(trace)
 
     def clear(self) -> None:

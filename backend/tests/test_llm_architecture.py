@@ -32,10 +32,15 @@ AI_LAYER = sorted((APP / "ai").glob("*.py"))
 #: The VAT audit business logic and its API surface.
 VAT_LAYER = [
     APP / "services.py",
+    APP / "assessments.py",
+    APP / "documents.py",
+    APP / "observability.py",
     APP / "models.py",
     APP / "schemas.py",
     APP / "routers" / "cases.py",
     APP / "routers" / "reference.py",
+    APP / "routers" / "documents.py",
+    APP / "routers" / "assessments.py",
     *sorted((APP / "domain").glob("*.py")),
 ]
 

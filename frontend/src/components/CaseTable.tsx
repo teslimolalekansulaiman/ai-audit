@@ -53,7 +53,12 @@ function ageTone(days: number): string {
   return 'bg-slate-100 text-slate-600 ring-slate-200'
 }
 
-export function CaseTable({ cases }: { cases: AuditCase[] }) {
+interface CaseTableProps {
+  cases: AuditCase[]
+  onOpenCase: (caseId: string) => void
+}
+
+export function CaseTable({ cases, onOpenCase }: CaseTableProps) {
   const { activityByCode, activityLabel } = useReference()
   const [sortKey, setSortKey] = useState<SortKey>('age')
   const [direction, setDirection] = useState<SortDirection>('desc')
@@ -134,9 +139,23 @@ export function CaseTable({ cases }: { cases: AuditCase[] }) {
               const primaryActivity = activityByCode(auditCase.taxpayer.activityCodes[0])
               const extraActivities = auditCase.taxpayer.activityCodes.length - 1
               return (
-                <tr key={auditCase.id} className="transition hover:bg-slate-50/80">
-                  <td className="px-3 py-3 font-mono text-[11px] font-semibold whitespace-nowrap text-brand-700">
-                    {auditCase.caseNumber}
+                <tr
+                  key={auditCase.id}
+                  onClick={() => onOpenCase(auditCase.id)}
+                  className="cursor-pointer transition hover:bg-slate-50/80"
+                >
+                  <td className="px-3 py-3">
+                    {/* The row is clickable; this keeps it reachable by keyboard. */}
+                    <button
+                      type="button"
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        onOpenCase(auditCase.id)
+                      }}
+                      className="rounded font-mono text-[11px] font-semibold whitespace-nowrap text-brand-700 hover:underline"
+                    >
+                      {auditCase.caseNumber}
+                    </button>
                   </td>
                   <td className="px-3 py-3">
                     <span className="block truncate font-medium text-slate-900" title={auditCase.taxpayer.name}>

@@ -14,6 +14,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -22,11 +23,12 @@ from sqlalchemy import (
 from sqlalchemy import (
     Enum as SAEnum,
 )
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import UUID as PgUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
-from .domain.status import CaseStatus, PlaceOfAudit, TaxpayerSize, TaxType
+from .domain.status import AssessmentKind, CaseStatus, PlaceOfAudit, TaxpayerSize, TaxType
 
 
 def _uuid_pk() -> Mapped[uuid.UUID]:
@@ -184,3 +186,122 @@ class CaseStatusEvent(Base):
     note: Mapped[str] = mapped_column(Text, nullable=False, default="")
 
     case: Mapped[AuditCase] = relationship(back_populates="status_events")
+
+
+class LLMTraceRecord(Base):
+    """Durable record of one model call.
+
+    Written in its own transaction so the trace survives even when the business
+    request that triggered it rolls back - an audit trail that disappears with
+    the failure it should explain is no audit trail.
+
+    The case is referenced by its case number rather than a foreign key, for the
+    same reason: the trace must be writable before, or independently of, the row
+    it relates to.
+
+    Carries no API keys, prompt bodies or taxpayer content by construction.
+    """
+
+    __tablename__ = "llm_traces"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+
+    #: What the application asked for, and what actually served it.
+    role: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    target: Mapped[str] = mapped_column(String(32), nullable=False)
+    adapter: Mapped[str] = mapped_column(String(64), nullable=False)
+    model: Mapped[str] = mapped_column(String(128), nullable=False)
+    model_version: Mapped[str | None] = mapped_column(String(128), nullable=True)
+
+    occurred_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), index=True
+    )
+    latency_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+    #: Business provenance.
+    agent: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    case_reference: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)
+    prompt_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    retrieval_sources: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, default=list)
+
+    #: Cost and outcome.
+    input_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    output_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    total_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    fallback_used: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    omitted_parameters: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, default=list)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class CaseAssessment(Base):
+    """AI-produced assessment attached to a case.
+
+    Provenance is stored alongside the content, not looked up later: a finding
+    has to state which model produced it, under which prompt version, on which
+    platform. That record must stay correct even after the configuration moves
+    on to a different model.
+    """
+
+    __tablename__ = "case_assessments"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    case_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("audit_cases.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    kind: Mapped[AssessmentKind] = mapped_column(
+        SAEnum(AssessmentKind, name="assessment_kind", native_enum=True), nullable=False
+    )
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+
+    #: Provenance, captured at the moment of generation.
+    model_role: Mapped[str] = mapped_column(String(64), nullable=False)
+    target: Mapped[str] = mapped_column(String(32), nullable=False)
+    adapter: Mapped[str] = mapped_column(String(64), nullable=False)
+    model: Mapped[str] = mapped_column(String(128), nullable=False)
+    prompt_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    #: Set when the corresponding trace was persisted; traces are written
+    #: independently, so this is advisory rather than a foreign key.
+    trace_id: Mapped[uuid.UUID | None] = mapped_column(PgUUID(as_uuid=True), nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    case: Mapped[AuditCase] = relationship()
+
+
+class CaseDocument(Base):
+    """An Excel workbook attached to a case by the auditor.
+
+    Bytes are kept in the database so evidence travels with the case and needs
+    no separate object store for the PoC. The checksum makes attaching the same
+    workbook twice to one case an explicit conflict rather than a silent
+    duplicate in the evidence trail.
+    """
+
+    __tablename__ = "case_documents"
+    __table_args__ = (
+        UniqueConstraint("case_id", "sha256", name="uq_case_document_checksum"),
+        CheckConstraint("size_bytes > 0", name="ck_case_document_size"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    case_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("audit_cases.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(128), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+
+    #: Extracted on upload so the attachment list is informative.
+    sheet_names: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, default=list)
+    total_rows: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+    data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    uploaded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    case: Mapped[AuditCase] = relationship()

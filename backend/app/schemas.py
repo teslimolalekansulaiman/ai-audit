@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, mo
 
 from .domain import ksa
 from .domain.gastat import unknown_codes
-from .domain.status import CaseStatus, PlaceOfAudit, TaxpayerSize, TaxType
+from .domain.status import AssessmentKind, CaseStatus, PlaceOfAudit, TaxpayerSize, TaxType
 
 
 # --------------------------------------------------------------- reference data
@@ -191,3 +191,75 @@ class CaseNumberOut(BaseModel):
 
 class ErrorOut(BaseModel):
     detail: str
+
+
+# ------------------------------------------------------------------ documents
+class CaseDocumentOut(BaseModel):
+    """Attachment metadata. File bytes are served by the download endpoint."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    filename: str
+    content_type: str
+    size_bytes: int
+    sheet_names: list[str]
+    total_rows: int
+    uploaded_at: datetime
+
+
+class DocumentRejection(BaseModel):
+    filename: str
+    reason: str
+
+
+class DocumentUploadResult(BaseModel):
+    """Per-file outcome, so one bad workbook does not discard a whole batch."""
+
+    accepted: list[CaseDocumentOut]
+    rejected: list[DocumentRejection]
+
+
+# ---------------------------------------------------------------- assessments
+class AssessmentRequest(BaseModel):
+    kind: AssessmentKind
+    #: Required for DOCUMENT_ANALYSIS; ignored otherwise.
+    document_text: str = ""
+
+
+class CaseAssessmentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    kind: AssessmentKind
+    kind_label: str
+    content: str
+    created_at: datetime
+    #: Provenance recorded when the assessment was produced.
+    model_role: str
+    target: str
+    adapter: str
+    model: str
+    prompt_version: str
+    trace_id: uuid.UUID | None
+
+
+class LLMTraceOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    role: str
+    target: str
+    adapter: str
+    model: str
+    model_version: str | None
+    occurred_at: datetime
+    latency_ms: int
+    agent: str | None
+    prompt_version: str | None
+    retrieval_sources: list[str]
+    input_tokens: int | None
+    output_tokens: int | None
+    total_tokens: int | None
+    fallback_used: bool
+    error: str | None

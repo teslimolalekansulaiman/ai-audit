@@ -121,3 +121,71 @@ export interface NewCasePayload {
   taxPeriodTo: string
   team: AuditTeam
 }
+
+/* ------------------------------------------------------------ case workspace */
+
+export type AssessmentKind = 'DOCUMENT_ANALYSIS' | 'INVESTIGATION' | 'REPORT_DRAFT'
+
+/** An Excel workbook attached to a case as evidence. */
+export interface CaseDocument {
+  id: string
+  filename: string
+  contentType: string
+  sizeBytes: number
+  /** Worksheet names, extracted when the file was attached. */
+  sheetNames: string[]
+  totalRows: number
+  uploadedAt: string
+}
+
+export interface DocumentRejection {
+  filename: string
+  reason: string
+}
+
+/** Per-file outcome: one bad workbook does not discard the rest of a batch. */
+export interface DocumentUploadResult {
+  accepted: CaseDocument[]
+  rejected: DocumentRejection[]
+}
+
+export interface CaseAssessment {
+  id: string
+  kind: AssessmentKind
+  kindLabel: string
+  content: string
+  createdAt: string
+  /** Provenance recorded when the assessment was produced. */
+  modelRole: string
+  target: string
+  adapter: string
+  model: string
+  promptVersion: string
+  traceId: string | null
+}
+
+export interface StatusEvent {
+  fromStatus: CaseStatus | null
+  toStatus: CaseStatus
+  changedAt: string
+  note: string
+}
+
+export interface LlmTrace {
+  id: string
+  role: string
+  target: string
+  adapter: string
+  model: string
+  modelVersion: string | null
+  occurredAt: string
+  latencyMs: number
+  agent: string | null
+  promptVersion: string | null
+  retrievalSources: string[]
+  inputTokens: number | null
+  outputTokens: number | null
+  totalTokens: number | null
+  fallbackUsed: boolean
+  error: string | null
+}

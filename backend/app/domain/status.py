@@ -56,3 +56,18 @@ TAXPAYER_SIZE_LABELS: dict[TaxpayerSize, str] = {
     TaxpayerSize.MEDIUM: "Medium",
     TaxpayerSize.LARGE: "Large",
 }
+
+
+class AssessmentKind(StrEnum):
+    """What an AI-produced assessment covers."""
+
+    DOCUMENT_ANALYSIS = "DOCUMENT_ANALYSIS"
+    INVESTIGATION = "INVESTIGATION"
+    REPORT_DRAFT = "REPORT_DRAFT"
+
+
+ASSESSMENT_KIND_LABELS: dict[AssessmentKind, str] = {
+    AssessmentKind.DOCUMENT_ANALYSIS: "Document Analysis",
+    AssessmentKind.INVESTIGATION: "Investigation",
+    AssessmentKind.REPORT_DRAFT: "Report Draft",
+}

@@ -1,10 +1,13 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { AuditCasesPage } from './components/AuditCasesPage'
 import { NewCaseModal } from './components/NewCaseModal'
-import { Sidebar, type NavKey } from './components/Sidebar'
+import { Sidebar } from './components/Sidebar'
 import { StateNotice } from './components/StateNotice'
+import { CaseWorkspace } from './components/case/CaseWorkspace'
 import { ReferenceProvider } from './context/ReferenceProvider'
 import { useCases } from './hooks/useCases'
+import { DEFAULT_CASE_TAB, type CaseTabKey, type View } from './navigation'
+import type { AuditCase } from './types'
 
 /** Full-page fallback shown before the reference data is available. */
 function BootScreen({ children }: { children: React.ReactNode }) {
@@ -16,28 +19,80 @@ function BootScreen({ children }: { children: React.ReactNode }) {
 }
 
 function Workspace() {
-  const { cases, isLoading, error, reload, createCase } = useCases()
-  const [activeNav, setActiveNav] = useState<NavKey>('audit-cases')
+  const { cases, isLoading, error, reload, createCase, replaceCase } = useCases()
+  const [view, setView] = useState<View>({ kind: 'cases' })
   const [isCreateOpen, setIsCreateOpen] = useState(false)
+  /** Cases the auditor has opened, in the order they were opened. */
+  const [openCaseIds, setOpenCaseIds] = useState<string[]>([])
+
+  const openCase = useCallback((caseId: string, tab: CaseTabKey = DEFAULT_CASE_TAB) => {
+    setOpenCaseIds((current) => (current.includes(caseId) ? current : [...current, caseId]))
+    setView({ kind: 'case', caseId, tab })
+  }, [])
+
+  const closeCase = useCallback((caseId: string) => {
+    setOpenCaseIds((current) => current.filter((id) => id !== caseId))
+    // Closing the case being viewed returns to the list rather than a blank page.
+    setView((current) => (current.kind === 'case' && current.caseId === caseId ? { kind: 'cases' } : current))
+  }, [])
+
+  const handleCreated = useCallback(
+    async (payload: Parameters<typeof createCase>[0]) => {
+      const created = await createCase(payload)
+      setIsCreateOpen(false)
+      openCase(created.id)
+      return created
+    },
+    [createCase, openCase],
+  )
+
+  const activeCase: AuditCase | undefined =
+    view.kind === 'case' ? cases.find((item) => item.id === view.caseId) : undefined
 
   return (
     <div className="flex min-h-screen">
-      <Sidebar active={activeNav} onSelect={setActiveNav} caseCount={cases.length} />
+      <Sidebar
+        view={view}
+        caseCount={cases.length}
+        openCases={openCaseIds
+          .map((id) => cases.find((item) => item.id === id))
+          .filter((item): item is AuditCase => item !== undefined)}
+        onShowCases={() => setView({ kind: 'cases' })}
+        onSelectTab={openCase}
+        onCloseCase={closeCase}
+      />
 
       <main className="min-w-0 flex-1">
-        {activeNav === 'audit-cases' ? (
+        {view.kind === 'cases' ? (
           <AuditCasesPage
             cases={cases}
             isLoading={isLoading}
             error={error}
             onReload={reload}
             onCreateCase={() => setIsCreateOpen(true)}
+            onOpenCase={openCase}
           />
-        ) : null}
+        ) : activeCase ? (
+          <CaseWorkspace
+            auditCase={activeCase}
+            tab={view.tab}
+            onSelectTab={(tab) => openCase(activeCase.id, tab)}
+            onCaseChanged={replaceCase}
+          />
+        ) : (
+          <div className="mx-auto w-full max-w-md px-6 py-16">
+            <StateNotice
+              tone={isLoading ? 'loading' : 'error'}
+              title={isLoading ? 'Opening case' : 'Case unavailable'}
+              message={isLoading ? 'Loading case data.' : 'This case is no longer in the list.'}
+              action={isLoading ? undefined : { label: 'Back to cases', onClick: () => setView({ kind: 'cases' }) }}
+            />
+          </div>
+        )}
       </main>
 
       {isCreateOpen ? (
-        <NewCaseModal onCreate={createCase} onClose={() => setIsCreateOpen(false)} />
+        <NewCaseModal onCreate={handleCreated} onClose={() => setIsCreateOpen(false)} />
       ) : null}
     </div>
   )
