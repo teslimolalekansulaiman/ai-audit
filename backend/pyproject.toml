@@ -1,0 +1,43 @@
+[project]
+name = "ai-e-audit-backend"
+version = "0.1.0"
+description = "Backend API for the AI E-Audit Platform (ZATCA VAT desk audits)"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "sqlalchemy[asyncio]>=2.0.30",
+    "psycopg[binary]>=3.2",
+    "alembic>=1.13",
+    "pydantic[email]>=2.7",
+    "pydantic-settings>=2.3",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+    "httpx>=0.27",
+    "ruff>=0.6",
+]
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+# Generated reference/demo data: long string literals are not worth wrapping.
+"app/domain/gastat.py" = ["E501"]
+"app/seed_data.py" = ["E501"]
+# Depends()/Query() in argument defaults is FastAPI's dependency-injection idiom.
+"app/routers/*.py" = ["B008"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]

@@ -1,0 +1,64 @@
+"""Audit case endpoints."""
+
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import status as http_status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from .. import services
+from ..db import get_session
+from ..domain.status import CaseStatus
+from ..schemas import AuditCaseCreate, AuditCaseOut, CaseNumberOut, CaseStatusUpdate
+
+router = APIRouter(prefix="/cases", tags=["cases"])
+
+
+@router.get("", response_model=list[AuditCaseOut])
+async def list_cases(
+    session: AsyncSession = Depends(get_session),
+    status: CaseStatus | None = Query(default=None, description="Filter by workflow status"),
+    search: str | None = Query(default=None, description="Match company, case number, TIN or VAT number"),
+) -> list[AuditCaseOut]:
+    cases = await services.list_cases(session, status=status, search=search)
+    return [services.serialize_case(case) for case in cases]
+
+
+# Declared before /{case_id} so the literal path is not parsed as a UUID.
+@router.get("/next-number", response_model=CaseNumberOut)
+async def next_case_number(session: AsyncSession = Depends(get_session)) -> CaseNumberOut:
+    """Next audit case ID available for the current year."""
+    return CaseNumberOut(case_number=await services.allocate_case_number(session))
+
+
+@router.get("/{case_id}", response_model=AuditCaseOut)
+async def get_case(case_id: uuid.UUID, session: AsyncSession = Depends(get_session)) -> AuditCaseOut:
+    case = await services.get_case(session, case_id)
+    if case is None:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Audit case not found.")
+    return services.serialize_case(case)
+
+
+@router.post("", response_model=AuditCaseOut, status_code=http_status.HTTP_201_CREATED)
+async def create_case(payload: AuditCaseCreate, session: AsyncSession = Depends(get_session)) -> AuditCaseOut:
+    try:
+        case = await services.create_case(session, payload)
+    except services.ConflictError as error:
+        raise HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail=str(error)) from error
+    return services.serialize_case(case)
+
+
+@router.patch("/{case_id}/status", response_model=AuditCaseOut)
+async def update_case_status(
+    case_id: uuid.UUID,
+    payload: CaseStatusUpdate,
+    session: AsyncSession = Depends(get_session),
+) -> AuditCaseOut:
+    case = await services.get_case(session, case_id)
+    if case is None:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Audit case not found.")
+    try:
+        case = await services.update_status(session, case, payload.status, payload.note)
+    except services.ConflictError as error:
+        raise HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail=str(error)) from error
+    return services.serialize_case(case)
