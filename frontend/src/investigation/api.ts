@@ -261,6 +261,31 @@ export const investigationApi = {
     })
   },
 
+  /**
+   * Fetches the report as a Word document and hands it to the browser.
+   *
+   * Requested rather than linked, so a failure surfaces as a message instead
+   * of navigating the auditor away to an error page.
+   */
+  async downloadReport(caseId: string): Promise<void> {
+    const response = await fetch(`${BASE_URL}/cases/${caseId}/investigation/report/export`)
+    if (!response.ok) {
+      const body = await response.json().catch(() => null)
+      const detail = typeof body?.detail === 'string' ? body.detail : 'Could not export the report.'
+      throw new ApiError(detail, response.status)
+    }
+    const disposition = response.headers.get('Content-Disposition') ?? ''
+    const match = /filename="([^"]+)"/.exec(disposition)
+    const url = URL.createObjectURL(await response.blob())
+    const link = document.createElement('a')
+    link.href = url
+    link.download = match?.[1] ?? 'audit-report.docx'
+    document.body.append(link)
+    link.click()
+    link.remove()
+    URL.revokeObjectURL(url)
+  },
+
   updateReport(caseId: string, payload: Record<string, unknown>): Promise<AuditReport> {
     return request(`/cases/${caseId}/investigation/report`, {
       method: 'PATCH',

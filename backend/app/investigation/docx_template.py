@@ -12,6 +12,7 @@ holds whatever options or hint it offers.
 
 from __future__ import annotations
 
+import io
 import re
 import unicodedata
 import xml.etree.ElementTree as ET
@@ -50,6 +51,138 @@ def normalise(label: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9]+", " ", text.lower()).split())
 
 
+def walk(table: ET.Element):
+    """Yields (row, kind, label) for every row, so parsing and filling agree.
+
+    ``kind`` is "title", "section", "field" or "spacer". Both reading a template
+    and writing values back into it go through here, so a row can never be
+    identified one way when read and another when written.
+    """
+    seen_title = False
+    for row in table.findall("w:tr", NS):
+        cells = row.findall("w:tc", NS)
+        if not cells:
+            continue
+        left = _paragraphs(cells[0])
+        if not left:
+            yield row, "spacer", ""
+            continue
+        label = left[0].rstrip(":").strip()
+        if _is_bold(cells[0]):
+            if not seen_title:
+                seen_title = True
+                yield row, "title", label
+            else:
+                yield row, "section", label
+            continue
+        yield row, "field", label
+
+
+def _register_prefixes(xml: bytes) -> None:
+    """Teaches ElementTree the document's own prefixes.
+
+    Without this it invents ns0, ns1 and so on when writing, and Word will not
+    open the result. Registration is global and idempotent, and the prefixes
+    come from the document rather than from a list kept here.
+    """
+    opening = re.search(rb"<\w+:document\b[^>]*>", xml)
+    if opening is None:
+        return
+    for prefix, uri in re.findall(rb'xmlns:([A-Za-z0-9_-]+)="([^"]+)"', opening.group(0)):
+        ET.register_namespace(prefix.decode(), uri.decode())
+
+
+def _table_of(xml: bytes) -> tuple[ET.Element, ET.Element]:
+    _register_prefixes(xml)
+    root = ET.fromstring(xml)
+    body = root.find("w:body", NS)
+    if body is None:
+        raise TemplateError("The document has no body.")
+    table = body.find("w:tbl", NS)
+    if table is None:
+        raise TemplateError("The template needs a table of sections and fields.")
+    return root, table
+
+
+def fill(template: bytes, values: dict[str, str]) -> bytes:
+    """Writes values into a copy of the template, keeping its own formatting.
+
+    The document that comes out is the client's template with the value cells
+    filled, not a document of our own that happens to look similar. A field with
+    no value keeps whatever the template had there - usually its list of options
+    - so an unfilled row still reads as the template intended.
+    """
+    with zipfile.ZipFile(io.BytesIO(template)) as archive:
+        names = archive.namelist()
+        contents = {name: archive.read(name) for name in names}
+
+    original = contents["word/document.xml"]
+    root, table = _table_of(original)
+    for row, kind, label in walk(table):
+        if kind != "field":
+            continue
+        value = values.get(slug(label))
+        if not value:
+            continue
+        cells = row.findall("w:tc", NS)
+        if len(cells) < 2:
+            continue
+        _write_cell(cells[1], value)
+
+    contents["word/document.xml"] = _serialise(root, original)
+
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name in names:
+            # A deleted-item leftover in the source is unreferenced, and Word
+            # reports a document carrying one as corrupt.
+            if name.startswith("[trash]/"):
+                continue
+            archive.writestr(name, contents[name])
+    return out.getvalue()
+
+
+def _serialise(root: ET.Element, original: bytes) -> bytes:
+    """Re-emits the document keeping the original root tag verbatim.
+
+    ElementTree writes only the namespace declarations it sees used, which
+    drops the w14/w15/w16* prefixes that mc:Ignorable names - and Word calls
+    the result corrupt. Splicing the original opening tag back in keeps every
+    declaration exactly as the template had it.
+    """
+    opening = re.search(rb"<w:document\b[^>]*>", original)
+    body = ET.tostring(root, encoding="UTF-8", xml_declaration=True)
+    if opening is None:
+        return body
+    replacement = re.sub(rb"<(?:\w+:)?document\b[^>]*>", opening.group(0), body, count=1)
+    # The closing tag must match the prefix the opening one uses.
+    return re.sub(rb"</(?:\w+:)?document>\s*$", b"</w:document>", replacement)
+
+
+def _write_cell(cell: ET.Element, value: str) -> None:
+    """Replaces a cell's paragraphs with the value, one paragraph per line."""
+    template_paragraph = cell.find("w:p", NS)
+    properties = None
+    if template_paragraph is not None:
+        found = template_paragraph.find("w:pPr", NS)
+        if found is not None:
+            properties = ET.tostring(found)
+
+    for paragraph in cell.findall("w:p", NS):
+        cell.remove(paragraph)
+
+    # A table cell must end with at least one paragraph, so a blank value still
+    # leaves one behind rather than producing a document Word will not open.
+    for line in value.split("\n") or [""]:
+        paragraph = ET.SubElement(cell, f"{{{W}}}p")
+        if properties is not None:
+            paragraph.append(ET.fromstring(properties))
+        run = ET.SubElement(paragraph, f"{{{W}}}r")
+        text = ET.SubElement(run, f"{{{W}}}t")
+        text.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+        text.text = line
+
+
 def parse(data: bytes, *, sources: dict[str, str] | None = None) -> tuple[str, list[dict]]:
     """Returns the document title and its sections.
 
@@ -58,18 +191,12 @@ def parse(data: bytes, *, sources: dict[str, str] | None = None) -> tuple[str, l
     """
     lookup = sources or {}
     try:
-        with zipfile.ZipFile(data if hasattr(data, "read") else _buffer(data)) as archive:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
             xml = archive.read("word/document.xml")
     except (zipfile.BadZipFile, KeyError) as error:
         raise TemplateError("That file is not a readable Word document.") from error
 
-    body = ET.fromstring(xml).find("w:body", NS)
-    if body is None:
-        raise TemplateError("The document has no body.")
-    table = body.find("w:tbl", NS)
-    if table is None:
-        raise TemplateError("The template needs a table of sections and fields.")
-
+    _, table = _table_of(xml)
     title = ""
     sections: list[dict] = []
     current: dict | None = None
@@ -115,9 +242,3 @@ def parse(data: bytes, *, sources: dict[str, str] | None = None) -> tuple[str, l
     if not sections:
         raise TemplateError("No sections were found in the template table.")
     return title or "Audit report", sections
-
-
-def _buffer(data: bytes):
-    import io
-
-    return io.BytesIO(data)

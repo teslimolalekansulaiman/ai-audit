@@ -271,6 +271,11 @@ rating, audit case type, rulings, penalties) are not held on the case, so they
 come back empty, carrying the template's own hint. Every block is editable and
 an edited one is marked as the auditor's.
 
+**Download as Word** writes the draft back into the same `.docx`, so what comes
+out is the client's template with its value cells filled — not a document of our
+own that resembles it. The label rows, formatting and namespace declarations are
+untouched, and a field with no value keeps whatever the template had there.
+
 ### Rounds and evidence
 
 A round recommends what evidence to request, with the population, a sampling
@@ -377,6 +382,7 @@ Everything below sits under `/api/cases/{id}/investigation`:
 | `GET`   | `/report`                       | The current draft report             |
 | `POST`  | `/report`                       | Populate the template from the outcome |
 | `PATCH` | `/report`                       | Edit one field, or approve the report |
+| `GET`   | `/report/export`                | The draft as a Word document, in the supplied template |
 
 Interactive documentation is served at `/docs`.
 
@@ -428,7 +434,7 @@ details rather than creating a duplicate.
 
 ```bash
 cd backend
-pytest                    # 469 tests: domain, rules, investigation, correspondence, API, LLM architecture
+pytest                    # 486 tests: domain, rules, investigation, correspondence, API, LLM architecture
 ruff check . && ruff format --check .
 ```
 

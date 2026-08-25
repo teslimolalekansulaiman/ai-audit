@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import { formatDateTime } from '../../lib/format'
 import type { AuditReport, ReportBlock, ReportTemplate } from '../../investigation/types'
+import { DownloadIcon } from '../Icons'
 import { StateNotice } from '../StateNotice'
 import { Chip, EmptyState, Notice, Panel } from './primitives'
 import { CorrespondenceEditor } from './CorrespondenceEditor'
@@ -82,6 +83,18 @@ export function ReportTab({
     }))
   }
 
+  async function download() {
+    setBusy(true)
+    setError(null)
+    try {
+      await investigationApi.downloadReport(caseId)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not export the report.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function approve() {
     setBusy(true)
     try {
@@ -129,6 +142,13 @@ export function ReportTab({
                   className={report ? 'btn-secondary' : 'btn-primary'}>
             {busy ? 'Working…' : report ? 'Redraft from outcome' : 'Draft audit report'}
           </button>
+          {report ? (
+            <button type="button" disabled={busy} onClick={() => void download()}
+                    className="btn-secondary">
+              <DownloadIcon className="h-4 w-4" />
+              Download as Word
+            </button>
+          ) : null}
           {report && report.status !== 'APPROVED' ? (
             <button type="button" disabled={busy} onClick={() => void approve()} className="btn-primary">
               Approve report

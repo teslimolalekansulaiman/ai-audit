@@ -484,6 +484,29 @@ class TestAuditReport:
         assert block["value"].startswith("Issue an assessment")
         assert block["source"] == "AUDITOR_EDITED"
 
+    async def test_an_edit_survives_a_reload(self, client, investigated):
+        """A JSON column edited in place looks unchanged to SQLAlchemy."""
+        await _finalize(client, investigated)
+        await client.post(f"/api/cases/{investigated}/investigation/report", json={})
+        await client.patch(
+            f"/api/cases/{investigated}/investigation/report",
+            json={
+                "section_key": "audit_outcome",
+                "block_key": "audit_recommendations",
+                "value": "Re-review the following quarter.",
+            },
+        )
+        reloaded = (await client.get(f"/api/cases/{investigated}/investigation/report")).json()
+        block = next(
+            b
+            for s in reloaded["sections"]
+            if s["key"] == "audit_outcome"
+            for b in s["blocks"]
+            if b["key"] == "audit_recommendations"
+        )
+        assert block["value"] == "Re-review the following quarter."
+        assert block["source"] == "AUDITOR_EDITED"
+
     async def test_a_supplied_template_is_used_as_given(self, client, investigated):
         """The report capability takes a template; it does not invent a format."""
         from app.investigation import report as report_service
@@ -655,3 +678,120 @@ class TestSuppliedTemplate:
         assert normalise("Taxpayer TIN:") == "taxpayer tin"
         assert normalise("Documents required/obtained") == "documents required obtained"
         assert slug("Description of Audit activities") == "description_of_audit_activities"
+
+
+class TestWordExport:
+    """The draft written back into the supplied template as a Word document."""
+
+    async def test_export_needs_a_drafted_report(self, client, investigated):
+        response = await client.get(f"/api/cases/{investigated}/investigation/report/export")
+        assert response.status_code == 404
+        assert "Draft the audit report" in response.json()["detail"]
+
+    async def test_the_export_is_a_word_document_named_for_the_case(self, client, investigated):
+        await _finalize(client, investigated)
+        await client.post(f"/api/cases/{investigated}/investigation/report", json={})
+        response = await client.get(f"/api/cases/{investigated}/investigation/report/export")
+
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith(
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        )
+        assert ".docx" in response.headers["content-disposition"]
+        assert response.content[:2] == b"PK"
+
+    async def test_the_export_is_the_template_with_its_values_filled(self, client, investigated):
+        """The label cells are the template's; only the value cells are written."""
+        import zipfile
+        from io import BytesIO
+
+        from app.investigation import report as report_service
+
+        await _confirm_a_finding(client, investigated)
+        await _finalize(client, investigated)
+        await client.post(f"/api/cases/{investigated}/investigation/report", json={})
+        response = await client.get(f"/api/cases/{investigated}/investigation/report/export")
+
+        original = _rows(report_service.TEMPLATE_FILE.read_bytes())
+        filled = _rows(response.content)
+        assert len(filled) == len(original)
+        for before, after in zip(original, filled, strict=True):
+            assert before[0] == after[0], "a label cell was overwritten"
+
+        text = "\n".join(" ".join(cell) for row in filled for cell in row)
+        assert "Al Faisaliah" not in text  # the fixture case, not the demo one
+        assert "Qassim Dairy Products Co." in text
+        assert "VAT-2026-" in text
+
+        # The document survives a round trip through the parser Word would use.
+        with zipfile.ZipFile(BytesIO(response.content)) as archive:
+            assert "word/document.xml" in archive.namelist()
+            # A leftover deleted item in the source would make Word call it corrupt.
+            assert not any(n.startswith("[trash]/") for n in archive.namelist())
+
+    async def test_auditor_edits_reach_the_exported_document(self, client, investigated):
+        await _finalize(client, investigated)
+        await client.post(f"/api/cases/{investigated}/investigation/report", json={})
+        await client.patch(
+            f"/api/cases/{investigated}/investigation/report",
+            json={
+                "section_key": "audit_outcome",
+                "block_key": "audit_recommendations",
+                "value": "Issue an assessment and re-review next quarter.",
+            },
+        )
+        response = await client.get(f"/api/cases/{investigated}/investigation/report/export")
+        text = "\n".join(" ".join(cell) for row in _rows(response.content) for cell in row)
+        assert "Issue an assessment and re-review next quarter." in text
+
+    async def test_exporting_is_recorded_on_the_timeline(self, client, investigated):
+        await _finalize(client, investigated)
+        await client.post(f"/api/cases/{investigated}/investigation/report", json={})
+        await client.get(f"/api/cases/{investigated}/investigation/report/export")
+
+        entries = (await client.get(f"/api/cases/{investigated}/investigation/timeline")).json()["entries"]
+        assert any("exported to Word" in e["title"] for e in entries)
+
+    def test_a_value_with_several_lines_becomes_several_paragraphs(self):
+        from app.investigation import report as report_service
+        from app.investigation.docx_template import fill
+
+        out = fill(
+            report_service.TEMPLATE_FILE.read_bytes(),
+            {"taxpayer_contact_details": "Telephone: 1\nAddress: 2\nE-mail: 3"},
+        )
+        row = next(row for row in _rows(out) if row[0] and row[0][0].startswith("Taxpayer contact"))
+        assert row[1] == ["Telephone: 1", "Address: 2", "E-mail: 3"]
+
+    def test_a_field_with_no_value_keeps_what_the_template_had(self):
+        """An unfilled row still reads as the template intended."""
+        from app.investigation import report as report_service
+        from app.investigation.docx_template import fill
+
+        source = report_service.TEMPLATE_FILE.read_bytes()
+        untouched = _rows(fill(source, {}))
+        assert untouched == _rows(source)
+
+
+def _rows(data: bytes) -> list[list[list[str]]]:
+    """The template's table as plain text, the way Word would read it."""
+    import xml.etree.ElementTree as ET
+    import zipfile
+    from io import BytesIO
+
+    w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    ns = {"w": w}
+    with zipfile.ZipFile(BytesIO(data)) as archive:
+        xml = archive.read("word/document.xml")
+    table = ET.fromstring(xml).find("w:body", ns).find("w:tbl", ns)
+    out = []
+    for row in table.findall("w:tr", ns):
+        cells = []
+        for cell in row.findall("w:tc", ns):
+            lines = [
+                "".join(node.text or "" for node in paragraph.iter(f"{{{w}}}t")).strip()
+                for paragraph in cell.findall("w:p", ns)
+            ]
+            cells.append([line for line in lines if line])
+        out.append(cells)
+    return out

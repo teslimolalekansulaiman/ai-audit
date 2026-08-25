@@ -3,7 +3,7 @@
 import uuid
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from fastapi import status as http_status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,10 +12,10 @@ from .. import services
 from ..db import get_session
 from ..domain.documents import DocumentKind, ValidationStatus, pack_for
 from ..domain.spreadsheet import MAX_UPLOAD_BYTES, SpreadsheetError, checksum, inspect_workbook
+from ..investigation import docx_template, service
 from ..investigation import outcome as outcome_service
 from ..investigation import report as report_service
 from ..investigation import schemas as S
-from ..investigation import service
 from ..investigation.enums import (
     EventType,
     ReportStatus,
@@ -603,3 +603,39 @@ async def edit_report(
         )
     version = await service.outcome_version_for(session, record.outcome_id)
     return report_service.to_out(record, version)
+
+
+@router.get("/report/export", response_class=Response)
+async def export_report(case_id: uuid.UUID, session: AsyncSession = Depends(get_session)):
+    """The draft as a Word document, written into the supplied template.
+
+    The template's own structure and formatting come through unchanged - this
+    fills its value cells rather than producing a document of our own.
+    """
+    case = await _require_case(session, case_id)
+    record = await report_service.latest(session, case_id)
+    if record is None:
+        raise HTTPException(
+            status_code=http_status.HTTP_404_NOT_FOUND,
+            detail="Draft the audit report before exporting it.",
+        )
+    try:
+        data = report_service.export_docx(record)
+    except docx_template.TemplateError as error:
+        raise HTTPException(
+            status_code=http_status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error)
+        ) from error
+
+    filename = report_service.export_filename(record, case.case_number)
+    await service.record_event(
+        session,
+        case_id=case_id,
+        event_type=EventType.REPORT_UPDATED,
+        title="Audit report exported to Word",
+        detail={"filename": filename, "version": record.version},
+    )
+    return Response(
+        content=data,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )

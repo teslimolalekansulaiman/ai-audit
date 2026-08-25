@@ -6,6 +6,7 @@ from decimal import Decimal
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import flag_modified
 
 from ..domain.documents import (
     DOCUMENT_KIND_LABELS,
@@ -1480,6 +1481,9 @@ async def update_finding(
             setattr(record, field, value)
     if payload.supporting_evidence is not None:
         record.supporting_evidence = list(payload.supporting_evidence)
+        # A JSON column assigned a list SQLAlchemy considers equal to the one it
+        # holds would not be written; saying so explicitly removes the doubt.
+        flag_modified(record, "supporting_evidence")
     if payload.amount is not None:
         record.amount = payload.amount
     if payload.vat_impact is not None:

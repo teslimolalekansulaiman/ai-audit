@@ -19,13 +19,16 @@ and resolved in round 2 cannot reappear as a finding because it once existed.
 from __future__ import annotations
 
 import logging
+import re
 import uuid
+from copy import deepcopy
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import flag_modified
 
 from ..models import AuditCase
 from . import docx_template
@@ -542,11 +545,39 @@ async def draft(
     return record
 
 
+def export_docx(record: AuditReport) -> bytes:
+    """The draft written back into the supplied template, as a Word document.
+
+    Exports whatever the report currently holds, the auditor's edits included,
+    so what is downloaded is what is on the screen.
+    """
+    values = {
+        block["key"]: block.get("value", "")
+        for section in record.sections or []
+        for block in section.get("blocks", [])
+        if block.get("value")
+    }
+    return docx_template.fill(TEMPLATE_FILE.read_bytes(), values)
+
+
+def export_filename(record: AuditReport, case_number: str) -> str:
+    """A name that says which case and which draft this is."""
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "-", case_number).strip("-") or "case"
+    return f"audit-report-{safe}-v{record.version}.docx"
+
+
 def apply_edit(record: AuditReport, payload: S.ReportUpdate) -> bool:
-    """Writes one auditor edit into the draft. Returns whether anything changed."""
+    """Writes one auditor edit into the draft. Returns whether anything changed.
+
+    The sections are edited on a copy and assigned back, because SQLAlchemy
+    compares a JSON column against the value it already holds - which is the
+    very object an in-place edit would have changed, so the change would be
+    invisible and the edit would be lost on the next read.
+    """
     if payload.section_key is None or payload.block_key is None or payload.value is None:
         return False
-    sections = record.sections or []
+
+    sections = deepcopy(record.sections or [])
     for section in sections:
         if section["key"] != payload.section_key:
             continue
@@ -556,8 +587,8 @@ def apply_edit(record: AuditReport, payload: S.ReportUpdate) -> bool:
             block["value"] = payload.value
             block["source"] = FieldSource.AUDITOR_EDITED.value
             block["guidance"] = ""
-            # JSONB is replaced wholesale; mutating in place would not persist.
-            record.sections = list(sections)
+            record.sections = sections
+            flag_modified(record, "sections")
             record.updated_at = datetime.now(UTC)
             return True
     return False
@@ -570,6 +601,8 @@ __all__ = [
     "apply_edit",
     "draft",
     "ensure_default_template",
+    "export_docx",
+    "export_filename",
     "latest",
     "populate",
     "register_template",
