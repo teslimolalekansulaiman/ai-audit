@@ -13,7 +13,7 @@ assigned to it, and how long it has sat at its current stage.
 | Frontend  | React 19, TypeScript, Vite, Tailwind CSS v4         |
 | Backend   | Python 3.11, FastAPI, SQLAlchemy 2 (async), Pydantic v2 |
 | Database  | PostgreSQL 16, Alembic migrations                   |
-| Planned   | AI + RAG over case evidence (pgvector, same database) |
+| AI / LLM  | HUMAIN-first, provider-agnostic; LiteLLM as the model abstraction |
 
 ## Quick start
 
@@ -144,6 +144,7 @@ normalised to E.164.
 | `GET`   | `/api/taxpayer-sizes`      | Small / Medium / Large                     |
 | `GET`   | `/api/team/roster`         | Audit staff available for assignment       |
 | `GET`   | `/api/team/auto-assign`    | A suggested audit team                     |
+| `GET`   | `/api/llm/config`          | Active LLM configuration, credentials redacted |
 
 Interactive documentation is served at `/docs`.
 
@@ -166,7 +167,7 @@ details rather than creating a duplicate.
 
 ```bash
 cd backend
-pytest                    # 78 tests: domain rules + API integration
+pytest                    # 201 tests: domain rules, API, and LLM architecture
 ruff check . && ruff format --check .
 ```
 
@@ -188,13 +189,21 @@ backend/
   app/
     domain/         KSA identifier rules, GASTAT catalogue, statuses, roster
     routers/        FastAPI endpoints
-    ai/             placeholder for the AI/RAG layer
+    ai/             VAT audit agents, versioned prompts, RAG - model-agnostic
+    llm/            LLM infrastructure; the only place a model is named
+      config.py     centralized configuration and role resolution
+      service.py    LLMService - the interface application code depends on
+      adapters/     litellm_adapter.py, humain.py, echo.py
+      tracing.py    AI execution audit trail
     models.py       SQLAlchemy ORM + CHECK constraints
     schemas.py      Pydantic request/response models
     services.py     business logic
     seed.py         demo dataset loader
   alembic/          migrations
-  tests/            domain unit tests + API integration tests
+  tests/            domain, API, and LLM architecture tests
+
+docs/
+  HUMAIN-INTEGRATION.md   what is still needed from HUMAIN
 
 frontend/
   src/
@@ -204,14 +213,119 @@ frontend/
     lib/            API client, KSA validation, date and case-ID helpers
 ```
 
-## Roadmap: AI and RAG
+## AI architecture
 
-`backend/app/ai/` is a placeholder. The intended shape:
+HUMAIN is the mandatory deployment target. The architecture is built so that
+HUMAIN-specific detail stays isolated from the audit application, and so the
+system depends on *capabilities and interfaces* rather than on a model vendor.
 
-- **ingest** — chunk and embed taxpayer submissions and audit evidence
-- **retrieval** — similarity search over those chunks, using pgvector in the
-  same database as the case data
-- **agents** — assessment helpers that cite the evidence they retrieved
+```
+VAT audit agents / RAG / report generation
+        |
+        v
+LLMService                    project-owned interface: roles, capabilities, tracing
+        |
+        v
+LLMAdapter                    the only layer that knows a provider exists
+        |
+   +----+--------------------+
+   v                         v
+LiteLLM                  HUMAIN native adapter
+   |                         |
+   v                         v
+HUMAIN (OpenAI-compatible)   HUMAIN (own contract)
+or a development provider
+```
 
-The `pgvector/pgvector:pg16` image in `docker-compose.yml` is already in place
-so embeddings can live alongside the cases rather than in a separate store.
+### Logical model roles
+
+Application code never names a model. It names a role, and configuration
+decides what serves it:
+
+```
+AUDIT_REASONING_MODEL     VAT investigation and risk assessment
+DOCUMENT_ANALYSIS_MODEL   taxpayer submissions and evidence
+RAG_GENERATION_MODEL      regulatory question answering
+REPORT_GENERATION_MODEL   audit report drafting
+EMBEDDING_MODEL           corpus and query embeddings
+```
+
+Every role may point at one HUMAIN model to begin with, and at separate
+deployments later, with no change to agent code.
+
+### Two HUMAIN integration paths
+
+**Path A** - HUMAIN exposes an OpenAI-compatible API. Base URL, model id,
+credentials, API version, headers, inference parameters, timeout and retry
+policy are all configuration. No application change. This path is implemented
+and tested against a stub server.
+
+**Path B** - HUMAIN exposes its own contract. Everything HUMAIN-specific lives
+in `app/llm/adapters/humain.py`; four mapping functions are implemented and
+nothing else in the repository changes.
+
+OpenAI compatibility is treated as a *protocol*, not as an assumption that
+OpenAI hosts the model.
+
+### Capability enforcement
+
+Agents declare what they need; the infrastructure checks it against what the
+configured model declares:
+
+```python
+class DocumentAnalysisAgent(Agent):
+    spec = AgentSpec(
+        name="document_analysis",
+        role=ModelRole.DOCUMENT_ANALYSIS,
+        prompt=prompts.DOCUMENT_ANALYSIS,
+        requires=requires(Capability.JSON_OUTPUT, Capability.DOCUMENT_UNDERSTANDING),
+    )
+```
+
+A shortfall raises `UnsupportedCapabilityError` naming the missing capability
+and the variable to fix. Audit behaviour is never silently degraded.
+
+### Traceability
+
+Every model call records the logical role, target platform, adapter, model and
+returned version, timestamp, latency, token usage, agent, case ID, prompt
+version, retrieval sources, fallback use and any error. Never recorded: API
+keys, authentication headers, prompt bodies or taxpayer content.
+
+`GET /api/llm/config` returns the active configuration with credentials
+redacted, so an operator can confirm what a deployment is pointed at.
+
+### RAG portability
+
+Ingestion, chunking, embedding, storage, retrieval and generation are
+separated. `EMBEDDING_MODEL` and `RAG_GENERATION_MODEL` are configured
+independently: the generation model can be repointed freely, while a change of
+embedding model invalidates the corpus and raises
+`EmbeddingConfigurationChanged` rather than silently comparing incompatible
+vectors. The in-memory store is the PoC implementation; the production target
+is pgvector in the same database.
+
+### Architecture tests
+
+`backend/tests/test_llm_architecture.py` parses the application source and
+fails if provider knowledge leaks into it - no provider SDK imports, no direct
+LiteLLM use, no adapter imports, no hardcoded model names, endpoints or
+credentials, no provider branching, and no HUMAIN reference in code outside
+`app/llm/`. LiteLLM is asserted to be imported by exactly one file.
+
+### HUMAIN deployment
+
+See [docs/HUMAIN-INTEGRATION.md](docs/HUMAIN-INTEGRATION.md) for the checklist
+of information still required from HUMAIN. Items not yet supplied are marked
+`PENDING`; no values have been invented.
+
+```bash
+LLM_TARGET=humain
+HUMAIN_PROTOCOL=openai        # or: native
+HUMAIN_BASE_URL=...
+HUMAIN_API_KEY=...            # or HUMAIN_API_KEY_ENV to name the holding variable
+HUMAIN_MODEL=...
+```
+
+LiteLLM is installed as an extra (`pip install -e ".[llm]"`), imported lazily,
+and referenced by one file - so a HUMAIN-native deployment can run without it.

@@ -39,7 +39,7 @@ def _ensure_database() -> None:
             conn.execute(f'CREATE DATABASE "{target}"')
 
 
-@pytest.fixture(scope="session", autouse=True)
+@pytest.fixture(scope="session")
 def database() -> None:
     _ensure_database()
     engine = create_engine(TEST_DATABASE_URL)
@@ -49,7 +49,7 @@ def database() -> None:
     engine.dispose()
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture
 def clean_tables(database) -> None:
     """Each test starts from an empty database."""
     engine = create_engine(TEST_DATABASE_URL)
@@ -60,7 +60,7 @@ def clean_tables(database) -> None:
 
 
 @pytest.fixture
-async def client() -> AsyncClient:
+async def client(clean_tables) -> AsyncClient:
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
         yield ac
 

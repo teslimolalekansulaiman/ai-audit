@@ -1,0 +1,324 @@
+"""Centralized LLM configuration.
+
+This module is the *only* place in the codebase that knows about model names,
+endpoints, credentials or providers. Everything above it works in terms of
+logical roles (see :mod:`app.llm.roles`) and capabilities.
+
+Resolution order for the model behind a role:
+
+1. an explicit per-role override
+2. the target platform's model (e.g. ``HUMAIN_MODEL``)
+3. ``LLM_DEFAULT_MODEL``
+
+so every role can point at one HUMAIN model today and at separate deployments
+later, with no application change.
+"""
+
+import json
+import os
+from dataclasses import dataclass, field
+from enum import StrEnum
+from functools import lru_cache
+from typing import Any
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from .capabilities import Capability, parse_capabilities
+from .errors import LLMConfigurationError
+from .roles import ModelRole
+
+
+class LLMTarget(StrEnum):
+    """Where inference runs."""
+
+    #: The mandatory production target.
+    HUMAIN = "humain"
+    #: Any host speaking the OpenAI protocol - used for development and testing.
+    OPENAI_COMPATIBLE = "openai_compatible"
+    #: Offline deterministic stand-in. Default so tests and CI need no credentials.
+    ECHO = "echo"
+
+
+class HumainProtocol(StrEnum):
+    """Which interface the HUMAIN deployment exposes.
+
+    ``openai`` is Path A: HUMAIN fronts the model with an OpenAI-compatible API,
+    which the LiteLLM adapter drives with a configured base URL and model id.
+
+    ``native`` is Path B: HUMAIN exposes its own contract, handled entirely
+    inside the HUMAIN adapter.
+    """
+
+    OPENAI = "openai"
+    NATIVE = "native"
+
+
+@dataclass(frozen=True, slots=True)
+class EndpointConfig:
+    """Where and how to reach the configured platform."""
+
+    base_url: str | None = None
+    api_key: str | None = None
+    api_version: str | None = None
+    headers: dict[str, str] = field(default_factory=dict)
+    #: Path B only; taken from HUMAIN's specification, never guessed.
+    auth_header: str | None = None
+    auth_scheme: str | None = None
+    completions_path: str | None = None
+    embeddings_path: str | None = None
+
+    def redacted(self) -> dict[str, Any]:
+        """Safe for logs and the config endpoint: names only, never the secret."""
+        return {
+            "base_url": self.base_url,
+            "api_key": "set" if self.api_key else "not set",
+            "api_version": self.api_version,
+            "custom_headers": sorted(self.headers),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ModelSpec:
+    """Everything needed to serve one logical role."""
+
+    role: ModelRole
+    model: str
+    capabilities: frozenset[Capability] = field(default_factory=frozenset)
+    temperature: float | None = None
+    max_output_tokens: int | None = None
+    timeout_seconds: float = 60.0
+    max_retries: int = 2
+    fallback_model: str | None = None
+    context_window: int | None = None
+    #: Embedding roles only.
+    dimensions: int | None = None
+
+    def describe(self) -> dict[str, Any]:
+        return {
+            "role": self.role.value,
+            "model": self.model,
+            "capabilities": sorted(c.value for c in self.capabilities),
+            "temperature": self.temperature,
+            "max_output_tokens": self.max_output_tokens,
+            "timeout_seconds": self.timeout_seconds,
+            "max_retries": self.max_retries,
+            "fallback_model": self.fallback_model,
+            "context_window": self.context_window,
+        }
+
+
+def _parse_json_mapping(raw: str, label: str) -> dict[str, Any]:
+    if not raw or not raw.strip():
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise LLMConfigurationError(f"{label} must be valid JSON: {error}") from error
+    if not isinstance(parsed, dict):
+        raise LLMConfigurationError(f"{label} must be a JSON object.")
+    return parsed
+
+
+class LLMSettings(BaseSettings):
+    """Environment-driven LLM configuration.
+
+    Secrets are read from the environment and never written to logs, traces or
+    the config endpoint.
+    """
+
+    model_config = SettingsConfigDict(env_file=".env", env_prefix="", extra="ignore")
+
+    # --- platform -----------------------------------------------------------
+    llm_target: LLMTarget = LLMTarget.ECHO
+
+    # --- defaults shared by every role --------------------------------------
+    llm_default_model: str = ""
+    llm_capabilities: str = ""
+    llm_temperature: float | None = None
+    llm_max_output_tokens: int | None = None
+    llm_timeout_seconds: float = 60.0
+    llm_max_retries: int = 2
+    llm_fallback_model: str = ""
+    llm_context_window: int | None = None
+
+    # --- per-role model overrides -------------------------------------------
+    llm_role_audit_reasoning_model: str = ""
+    llm_role_document_analysis_model: str = ""
+    llm_role_rag_generation_model: str = ""
+    llm_role_report_generation_model: str = ""
+    llm_embedding_model: str = ""
+    llm_embedding_dimensions: int | None = None
+
+    #: JSON object keyed by role name, for overriding more than the model.
+    llm_role_overrides: str = ""
+
+    # --- OpenAI-compatible endpoint (development / testing) -----------------
+    # OpenAI compatibility is a protocol here, not a statement about who hosts
+    # the model.
+    openai_compatible_base_url: str = ""
+    openai_compatible_api_key: str = ""
+    #: Name of the environment variable holding the key, when indirection is preferred.
+    openai_compatible_api_key_env: str = ""
+    openai_compatible_api_version: str = ""
+    openai_compatible_headers: str = ""
+
+    # --- HUMAIN --------------------------------------------------------------
+    humain_protocol: HumainProtocol = HumainProtocol.OPENAI
+    humain_base_url: str = ""
+    humain_api_key: str = ""
+    humain_api_key_env: str = ""
+    humain_api_version: str = ""
+    humain_model: str = ""
+    humain_headers: str = ""
+    # Path B only. Left unset deliberately: these must come from HUMAIN's own
+    # specification rather than being guessed. See docs/HUMAIN-INTEGRATION.md.
+    humain_auth_header: str = ""
+    humain_auth_scheme: str = ""
+    humain_completions_path: str = ""
+    humain_embeddings_path: str = ""
+
+    # ------------------------------------------------------------------ helpers
+    def _resolve_secret(self, direct: str, env_name: str) -> str | None:
+        """Prefers a direct value, else reads the named environment variable."""
+        if direct:
+            return direct
+        if env_name:
+            return os.environ.get(env_name) or None
+        return None
+
+    @property
+    def is_humain(self) -> bool:
+        return self.llm_target is LLMTarget.HUMAIN
+
+    def endpoint(self) -> EndpointConfig:
+        """Connection details for the configured target."""
+        if self.llm_target is LLMTarget.ECHO:
+            return EndpointConfig()
+
+        if self.llm_target is LLMTarget.HUMAIN:
+            if not self.humain_base_url:
+                raise LLMConfigurationError(
+                    "HUMAIN_BASE_URL is required when LLM_TARGET=humain. "
+                    "See docs/HUMAIN-INTEGRATION.md for the values to obtain."
+                )
+            return EndpointConfig(
+                base_url=self.humain_base_url.rstrip("/"),
+                api_key=self._resolve_secret(self.humain_api_key, self.humain_api_key_env),
+                api_version=self.humain_api_version or None,
+                headers={
+                    str(k): str(v)
+                    for k, v in _parse_json_mapping(self.humain_headers, "HUMAIN_HEADERS").items()
+                },
+                auth_header=self.humain_auth_header or None,
+                auth_scheme=self.humain_auth_scheme or None,
+                completions_path=self.humain_completions_path or None,
+                embeddings_path=self.humain_embeddings_path or None,
+            )
+
+        if not self.openai_compatible_base_url:
+            raise LLMConfigurationError(
+                "OPENAI_COMPATIBLE_BASE_URL is required when LLM_TARGET=openai_compatible."
+            )
+        return EndpointConfig(
+            base_url=self.openai_compatible_base_url.rstrip("/"),
+            api_key=self._resolve_secret(self.openai_compatible_api_key, self.openai_compatible_api_key_env),
+            api_version=self.openai_compatible_api_version or None,
+            headers={
+                str(k): str(v)
+                for k, v in _parse_json_mapping(
+                    self.openai_compatible_headers, "OPENAI_COMPATIBLE_HEADERS"
+                ).items()
+            },
+        )
+
+    def _role_override(self, role: ModelRole) -> dict[str, Any]:
+        overrides = _parse_json_mapping(self.llm_role_overrides, "LLM_ROLE_OVERRIDES")
+        value = overrides.get(role.value, {})
+        if not isinstance(value, dict):
+            raise LLMConfigurationError(f"LLM_ROLE_OVERRIDES['{role.value}'] must be a JSON object.")
+        return value
+
+    def _role_model_env(self, role: ModelRole) -> str:
+        return {
+            ModelRole.AUDIT_REASONING: self.llm_role_audit_reasoning_model,
+            ModelRole.DOCUMENT_ANALYSIS: self.llm_role_document_analysis_model,
+            ModelRole.RAG_GENERATION: self.llm_role_rag_generation_model,
+            ModelRole.REPORT_GENERATION: self.llm_role_report_generation_model,
+            ModelRole.EMBEDDING: self.llm_embedding_model,
+        }[role]
+
+    def _platform_model(self) -> str:
+        if self.llm_target is LLMTarget.HUMAIN:
+            return self.humain_model
+        if self.llm_target is LLMTarget.ECHO:
+            return self.llm_default_model or "echo-model"
+        return ""
+
+    def resolve_model(self, role: ModelRole) -> ModelSpec:
+        """Builds the :class:`ModelSpec` serving ``role``."""
+        override = self._role_override(role)
+
+        model = str(
+            override.get("model")
+            or self._role_model_env(role)
+            or self._platform_model()
+            or self.llm_default_model
+            or ""
+        )
+        if not model:
+            raise LLMConfigurationError(
+                f"No model configured for role {role.value}. Set one of: "
+                f"LLM_ROLE_OVERRIDES['{role.value}'].model, {role.value} via its own variable, "
+                f"the platform model (e.g. HUMAIN_MODEL), or LLM_DEFAULT_MODEL."
+            )
+
+        raw_capabilities = override.get("capabilities", self.llm_capabilities)
+        try:
+            capabilities = parse_capabilities(
+                raw_capabilities if isinstance(raw_capabilities, str) else ",".join(raw_capabilities)
+            )
+        except ValueError as error:
+            raise LLMConfigurationError(f"Invalid capabilities for role {role.value}: {error}") from error
+
+        fallback = override.get("fallback_model", self.llm_fallback_model) or None
+        if fallback == model:
+            fallback = None  # A fallback identical to the primary buys nothing.
+
+        return ModelSpec(
+            role=role,
+            model=model,
+            capabilities=capabilities,
+            temperature=override.get("temperature", self.llm_temperature),
+            max_output_tokens=override.get("max_output_tokens", self.llm_max_output_tokens),
+            timeout_seconds=float(override.get("timeout_seconds", self.llm_timeout_seconds)),
+            max_retries=int(override.get("max_retries", self.llm_max_retries)),
+            fallback_model=fallback,
+            context_window=override.get("context_window", self.llm_context_window),
+            dimensions=override.get("dimensions", self.llm_embedding_dimensions),
+        )
+
+    def describe(self) -> dict[str, Any]:
+        """Redacted snapshot of the active configuration, safe to expose."""
+        roles: dict[str, Any] = {}
+        for role in ModelRole:
+            try:
+                roles[role.value] = self.resolve_model(role).describe()
+            except LLMConfigurationError as error:
+                roles[role.value] = {"role": role.value, "error": str(error)}
+
+        try:
+            endpoint = self.endpoint().redacted()
+        except LLMConfigurationError as error:
+            endpoint = {"error": str(error)}
+
+        return {
+            "target": self.llm_target.value,
+            "humain_protocol": self.humain_protocol.value if self.is_humain else None,
+            "endpoint": endpoint,
+            "roles": roles,
+        }
+
+
+@lru_cache
+def get_llm_settings() -> LLMSettings:
+    return LLMSettings()

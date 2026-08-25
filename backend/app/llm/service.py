@@ -1,0 +1,240 @@
+"""The project-owned model interface.
+
+Application code - VAT audit agents, investigation workflows, RAG orchestration,
+report generation - depends on this class and nothing below it. It never sees a
+provider, an SDK, LiteLLM, a base URL or a model name.
+
+    Agents / RAG  ->  LLMService  ->  LLMAdapter  ->  (LiteLLM | HUMAIN native)
+
+Responsibilities kept here, because they are the same whichever platform serves
+the call: resolving a logical role to a configured model, enforcing capability
+requirements, applying a fallback model, and recording the audit trace.
+Provider-specific behaviour belongs in the adapter.
+"""
+
+import time
+from dataclasses import replace
+from datetime import UTC, datetime
+from functools import lru_cache
+from typing import Any
+
+from .adapters import LLMAdapter, build_adapter
+from .capabilities import Capability, CapabilityRequirement
+from .config import LLMSettings, ModelSpec, get_llm_settings
+from .errors import LLMRequestError, UnsupportedCapabilityError
+from .roles import ModelRole
+from .tracing import LLMTrace, LoggingTraceSink, TraceSink
+from .types import (
+    CallContext,
+    CompletionRequest,
+    CompletionResult,
+    EmbeddingRequest,
+    EmbeddingResult,
+    Message,
+)
+
+
+class LLMService:
+    def __init__(
+        self,
+        settings: LLMSettings | None = None,
+        adapter: LLMAdapter | None = None,
+        trace_sink: TraceSink | None = None,
+    ) -> None:
+        self._settings = get_llm_settings() if settings is None else settings
+        self._adapter = build_adapter(self._settings) if adapter is None else adapter
+        self._traces = LoggingTraceSink() if trace_sink is None else trace_sink
+
+    # ----------------------------------------------------------- introspection
+    @property
+    def adapter_name(self) -> str:
+        return self._adapter.name
+
+    def model_for(self, role: ModelRole) -> ModelSpec:
+        """The model currently serving ``role``. Used by RAG to bind a corpus."""
+        return self._settings.resolve_model(role)
+
+    def describe(self) -> dict[str, Any]:
+        return {**self._settings.describe(), "adapter": self._adapter.name}
+
+    # ------------------------------------------------------------- validation
+    @staticmethod
+    def _check_capabilities(spec: ModelSpec, requirement: CapabilityRequirement) -> None:
+        """Fails explicitly rather than downgrading what the agent asked for."""
+        missing = requirement.capabilities - spec.capabilities
+        if missing:
+            raise UnsupportedCapabilityError(
+                f"Model '{spec.model}' configured for role {spec.role.value} does not provide "
+                f"required capability/capabilities: {', '.join(sorted(missing))}. "
+                f"Declared capabilities: {', '.join(sorted(spec.capabilities)) or 'none'}. "
+                "Set LLM_CAPABILITIES (or the per-role override) to match the deployed model, "
+                "or configure a model that supports them."
+            )
+
+        needed = requirement.min_context_window
+        if needed is not None and (spec.context_window is None or spec.context_window < needed):
+            have = spec.context_window if spec.context_window is not None else "unknown"
+            raise UnsupportedCapabilityError(
+                f"Role {spec.role.value} requires a context window of at least {needed} tokens; "
+                f"model '{spec.model}' declares {have}. Set LLM_CONTEXT_WINDOW to the deployed "
+                "model's limit, or configure a larger model."
+            )
+
+    # ------------------------------------------------------------- completion
+    async def complete(
+        self,
+        *,
+        role: ModelRole,
+        messages: list[Message],
+        requires: CapabilityRequirement | None = None,
+        json_output: bool = False,
+        tools: tuple[dict[str, Any], ...] = (),
+        temperature: float | None = None,
+        max_output_tokens: int | None = None,
+        context: CallContext | None = None,
+    ) -> CompletionResult:
+        spec = self._settings.resolve_model(role)
+        context = context or CallContext()
+
+        # What the call itself implies, on top of what the agent declared.
+        implied: set[Capability] = set()
+        if tools:
+            implied.add(Capability.TOOL_CALLING)
+        if json_output:
+            implied.add(Capability.JSON_OUTPUT)
+        if temperature is not None:
+            implied.add(Capability.TEMPERATURE)
+
+        requirement = CapabilityRequirement(frozenset(implied)).merge(requires)
+        self._check_capabilities(spec, requirement)
+
+        # A configured default temperature is dropped when unsupported, and the
+        # omission is traced. An explicitly requested one is a hard requirement
+        # and has already failed above.
+        omitted: list[str] = []
+        effective_temperature = temperature if temperature is not None else spec.temperature
+        if effective_temperature is not None and Capability.TEMPERATURE not in spec.capabilities:
+            effective_temperature = None
+            omitted.append("temperature")
+
+        request = CompletionRequest(
+            model=spec.model,
+            messages=tuple(messages),
+            temperature=effective_temperature,
+            max_output_tokens=max_output_tokens if max_output_tokens is not None else spec.max_output_tokens,
+            timeout_seconds=spec.timeout_seconds,
+            max_retries=spec.max_retries,
+            json_output=json_output,
+            tools=tools,
+        )
+
+        started = time.perf_counter()
+        fallback_used = False
+        try:
+            try:
+                result = await self._adapter.complete(request)
+            except LLMRequestError:
+                if not spec.fallback_model:
+                    raise
+                fallback_used = True
+                result = await self._adapter.complete(replace(request, model=spec.fallback_model))
+        except Exception as error:
+            self._record(spec, context, started, error=error, fallback_used=fallback_used, omitted=omitted)
+            raise
+
+        self._record(
+            spec,
+            context,
+            started,
+            result_model=result.model,
+            model_version=result.model_version,
+            input_tokens=result.usage.input_tokens,
+            output_tokens=result.usage.output_tokens,
+            fallback_used=fallback_used,
+            omitted=omitted,
+        )
+        return result
+
+    # -------------------------------------------------------------- embedding
+    async def embed(
+        self,
+        *,
+        texts: list[str],
+        role: ModelRole = ModelRole.EMBEDDING,
+        context: CallContext | None = None,
+    ) -> EmbeddingResult:
+        spec = self._settings.resolve_model(role)
+        context = context or CallContext()
+
+        request = EmbeddingRequest(
+            model=spec.model,
+            inputs=tuple(texts),
+            timeout_seconds=spec.timeout_seconds,
+            max_retries=spec.max_retries,
+            dimensions=spec.dimensions,
+        )
+
+        started = time.perf_counter()
+        try:
+            result = await self._adapter.embed(request)
+        except Exception as error:
+            self._record(spec, context, started, error=error)
+            raise
+
+        self._record(
+            spec,
+            context,
+            started,
+            result_model=result.model,
+            input_tokens=result.usage.input_tokens,
+        )
+        return result
+
+    # ---------------------------------------------------------------- tracing
+    def _record(
+        self,
+        spec: ModelSpec,
+        context: CallContext,
+        started: float,
+        *,
+        result_model: str | None = None,
+        model_version: str | None = None,
+        input_tokens: int | None = None,
+        output_tokens: int | None = None,
+        fallback_used: bool = False,
+        omitted: list[str] | None = None,
+        error: Exception | None = None,
+    ) -> None:
+        total = (
+            None
+            if input_tokens is None and output_tokens is None
+            else (input_tokens or 0) + (output_tokens or 0)
+        )
+        self._traces.record(
+            LLMTrace(
+                role=spec.role.value,
+                target=self._settings.llm_target.value,
+                adapter=self._adapter.name,
+                model=result_model or spec.model,
+                model_version=model_version,
+                timestamp=datetime.now(UTC).isoformat(),
+                latency_ms=int((time.perf_counter() - started) * 1000),
+                agent=context.agent,
+                case_id=context.case_id,
+                prompt_version=context.prompt_version,
+                retrieval_sources=context.retrieval_sources,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                total_tokens=total,
+                fallback_used=fallback_used,
+                omitted_parameters=tuple(omitted or ()),
+                # Type and message only: never the prompt or the payload.
+                error=f"{type(error).__name__}: {error}" if error else None,
+            )
+        )
+
+
+@lru_cache
+def get_llm_service() -> LLMService:
+    """Process-wide service built from the environment."""
+    return LLMService()

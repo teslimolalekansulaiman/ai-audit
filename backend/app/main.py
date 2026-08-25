@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import get_settings
-from .routers import cases, reference
+from .routers import cases, llm, reference
 
 settings = get_settings()
 
@@ -24,6 +24,7 @@ app.add_middleware(
 
 app.include_router(cases.router, prefix=settings.api_prefix)
 app.include_router(reference.router, prefix=settings.api_prefix)
+app.include_router(llm.router, prefix=settings.api_prefix)
 
 
 @app.get("/health", tags=["meta"])

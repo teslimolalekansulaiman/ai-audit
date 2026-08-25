@@ -1,0 +1,346 @@
+"""Architecture acceptance tests.
+
+These enforce the separation itself rather than any behaviour: they parse the
+source of the VAT audit application and fail if provider knowledge leaks into
+it. Comments and docstrings are excluded from the literal scans (the AST omits
+comments, and docstrings are filtered), so a file may *describe* LiteLLM or
+HUMAIN while being forbidden from *using* them.
+"""
+
+import ast
+from pathlib import Path
+
+import pytest
+
+from app.ai import DocumentAnalysisAgent, InMemoryVectorStore, RagPipeline, VatInvestigationAgent
+from app.llm import (
+    InMemoryTraceSink,
+    LLMService,
+    LLMSettings,
+    ModelRole,
+    PendingHumainSpecification,
+    UnsupportedCapabilityError,
+)
+from app.llm.adapters import build_adapter
+from app.llm.adapters.echo import EchoAdapter
+
+APP = Path(__file__).resolve().parents[1] / "app"
+
+#: The AI application layer: agents, prompts, RAG orchestration.
+AI_LAYER = sorted((APP / "ai").glob("*.py"))
+
+#: The VAT audit business logic and its API surface.
+VAT_LAYER = [
+    APP / "services.py",
+    APP / "models.py",
+    APP / "schemas.py",
+    APP / "routers" / "cases.py",
+    APP / "routers" / "reference.py",
+    *sorted((APP / "domain").glob("*.py")),
+]
+
+APPLICATION_FILES = AI_LAYER + VAT_LAYER
+
+#: SDKs and abstraction layers that must never appear above the adapter layer.
+FORBIDDEN_MODULES = {
+    "litellm",
+    "openai",
+    "anthropic",
+    "google",
+    "google.generativeai",
+    "genai",
+    "boto3",
+    "botocore",
+    "cohere",
+    "mistralai",
+    "ollama",
+    "groq",
+    "replicate",
+    "together",
+    "huggingface_hub",
+    "transformers",
+    "langchain",
+    "llama_index",
+    # Direct HTTP would mean an agent talking to a model itself.
+    "httpx",
+    "requests",
+    "aiohttp",
+    "urllib.request",
+}
+
+#: Substrings that betray a hardcoded model identifier.
+MODEL_NAME_MARKERS = (
+    "gpt-",
+    "claude-",
+    "gemini-",
+    "llama-",
+    "mistral-",
+    "text-embedding",
+    "deepseek",
+    "command-r",
+    "titan-",
+    "o1-",
+    "o3-",
+    "o4-",
+)
+
+#: Provider/platform names that must not appear as literals in application code
+#: (a literal is how `if provider == "humain":` would be written).
+PROVIDER_LITERALS = {
+    "openai",
+    "anthropic",
+    "gemini",
+    "google",
+    "bedrock",
+    "azure",
+    "litellm",
+    "humain",
+    "groq",
+    "cohere",
+    "ollama",
+}
+
+
+def parse(path: Path) -> ast.Module:
+    return ast.parse(path.read_text(), filename=str(path))
+
+
+def imported_modules(tree: ast.Module) -> set[str]:
+    """Absolute module names imported by a file (relative imports excluded)."""
+    modules: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            modules.add(node.module)
+    return modules
+
+
+def string_literals(tree: ast.Module) -> list[str]:
+    """Every string literal except docstrings."""
+    docstring_ids: set[int] = set()
+    for node in ast.walk(tree):
+        body = getattr(node, "body", None)
+        if isinstance(node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef) and body:
+            first = body[0]
+            if (
+                isinstance(first, ast.Expr)
+                and isinstance(first.value, ast.Constant)
+                and isinstance(first.value.value, str)
+            ):
+                docstring_ids.add(id(first.value))
+    return [
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstring_ids
+    ]
+
+
+def relative(path: Path) -> str:
+    return str(path.relative_to(APP.parent))
+
+
+# ---------------------------------------------------------------- 1, 2, 5, 10
+@pytest.mark.parametrize("path", APPLICATION_FILES, ids=relative)
+def test_application_layer_imports_no_provider_sdk(path: Path):
+    """(1) Agents never instantiate provider clients. (2) They never call LiteLLM."""
+    offenders = set()
+    for module in imported_modules(parse(path)):
+        root = module.split(".")[0]
+        if module in FORBIDDEN_MODULES or root in FORBIDDEN_MODULES:
+            offenders.add(module)
+    assert not offenders, f"{relative(path)} imports provider/transport modules: {sorted(offenders)}"
+
+
+@pytest.mark.parametrize("path", APPLICATION_FILES, ids=relative)
+def test_application_layer_never_imports_an_adapter(path: Path):
+    """Application code depends on LLMService, never on a concrete adapter."""
+    text = path.read_text()
+    tree = parse(path)
+    imports = imported_modules(tree)
+    assert not any("adapters" in module for module in imports), f"{relative(path)} imports an adapter module"
+    # Relative imports are not captured above, so check the source form too.
+    assert "llm.adapters" not in text and "from .adapters" not in text, (
+        f"{relative(path)} reaches into the adapter layer"
+    )
+
+
+@pytest.mark.parametrize("path", APPLICATION_FILES, ids=relative)
+def test_no_hardcoded_model_names_endpoints_or_credentials(path: Path):
+    """(11) No model names, credentials or provider URLs in business logic."""
+    for literal in string_literals(parse(path)):
+        lowered = literal.lower()
+        assert not lowered.startswith(("http://", "https://")), (
+            f"{relative(path)} hardcodes an endpoint: {literal!r}"
+        )
+        for marker in MODEL_NAME_MARKERS:
+            assert marker not in lowered, f"{relative(path)} hardcodes a model name ({marker!r}): {literal!r}"
+        assert not lowered.startswith("sk-"), f"{relative(path)} contains an API-key-shaped literal"
+
+
+@pytest.mark.parametrize("path", APPLICATION_FILES, ids=relative)
+def test_no_provider_branching_in_application_code(path: Path):
+    """(10) No `if provider == ...` anywhere in the AI or VAT layers."""
+    offenders = {
+        literal for literal in string_literals(parse(path)) if literal.strip().lower() in PROVIDER_LITERALS
+    }
+    assert not offenders, (
+        f"{relative(path)} contains provider literals (provider branching?): {sorted(offenders)}"
+    )
+
+
+def test_litellm_is_confined_to_one_file():
+    """LiteLLM stays an implementation detail: swapping it means editing one file."""
+    importers = [
+        relative(path)
+        for path in sorted(APP.rglob("*.py"))
+        if any(module.split(".")[0] == "litellm" for module in imported_modules(parse(path)))
+        or "import litellm" in path.read_text()
+    ]
+    assert importers == ["app/llm/adapters/litellm_adapter.py"], f"litellm referenced by: {importers}"
+
+
+def humain_references_in_code(tree: ast.Module) -> set[str]:
+    """HUMAIN mentions in executable code: imports, literals and identifiers.
+
+    Docstrings and comments are excluded on purpose - a module may explain that
+    HUMAIN is the deployment target while carrying no dependency on it.
+    """
+    found = {module for module in imported_modules(tree) if "humain" in module.lower()}
+    found |= {literal for literal in string_literals(tree) if "humain" in literal.lower()}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and "humain" in node.id.lower():
+            found.add(node.id)
+        elif isinstance(node, ast.Attribute) and "humain" in node.attr.lower():
+            found.add(node.attr)
+    return found
+
+
+def test_humain_specifics_are_confined_to_the_llm_layer():
+    """(7) HUMAIN integration stays inside the infrastructure layer."""
+    offenders = {
+        relative(path): sorted(references)
+        for path in sorted(APP.rglob("*.py"))
+        if not relative(path).startswith("app/llm/")
+        and (references := humain_references_in_code(parse(path)))
+    }
+    assert not offenders, f"HUMAIN referenced in code outside app/llm/: {offenders}"
+
+
+def test_only_the_adapter_registry_branches_on_target():
+    """The single permitted branch on platform lives in the adapter registry."""
+    offenders = [
+        relative(path)
+        for path in sorted((APP / "llm").rglob("*.py"))
+        if "LLMTarget." in path.read_text()
+        and relative(path)
+        not in {
+            "app/llm/config.py",
+            "app/llm/adapters/__init__.py",
+            "app/llm/service.py",
+        }
+    ]
+    assert not offenders, f"target branching leaked into: {offenders}"
+
+
+# ------------------------------------------------------------------ 3, 4, 12
+class TestConfigurationDrivesSelection:
+    @staticmethod
+    def _service(sink, **overrides) -> LLMService:
+        base = {
+            "llm_target": "echo",
+            "llm_default_model": "shared-model",
+            "llm_capabilities": "json_output,document_understanding",
+        }
+        return LLMService(LLMSettings(**{**base, **overrides}), adapter=EchoAdapter(), trace_sink=sink)
+
+    async def test_generation_model_changes_with_configuration_alone(self):
+        """(3, 4) Same agent class, different model, zero code change."""
+        traces = []
+        for model in ("humain-a", "humain-b"):
+            sink = InMemoryTraceSink()
+            agent = VatInvestigationAgent(self._service(sink, llm_role_audit_reasoning_model=model))
+            await agent.run(
+                case_id="VAT-2026-00001",
+                creation_reason="r",
+                tax_period="2025",
+                activities="46",
+                findings="f",
+            )
+            traces.append(sink.traces[0].model)
+        assert traces == ["humain-a", "humain-b"]
+
+    async def test_embedding_model_is_configured_independently(self):
+        """(5) Generation and embedding move separately."""
+        sink = InMemoryTraceSink()
+        pipeline = RagPipeline(
+            self._service(sink, llm_embedding_model="embed-x", llm_role_rag_generation_model="gen-y"),
+            InMemoryVectorStore(),
+        )
+        await pipeline.ingest([])
+        await pipeline.retrieve("q")
+        assert sink.traces[-1].model == "embed-x"
+        assert pipeline._llm.model_for(ModelRole.RAG_GENERATION).model == "gen-y"
+
+    async def test_all_roles_on_one_model_then_split(self):
+        """(12) Both configurations work against identical application code."""
+        shared = InMemoryTraceSink()
+        await DocumentAnalysisAgent(self._service(shared)).run(case_id="c", document_text="d")
+        assert shared.traces[0].model == "shared-model"
+
+        split = InMemoryTraceSink()
+        await DocumentAnalysisAgent(
+            self._service(split, llm_role_document_analysis_model="dedicated-vision")
+        ).run(case_id="c", document_text="d")
+        assert split.traces[0].model == "dedicated-vision"
+
+
+# ---------------------------------------------------------------------- 7, 9
+class TestHumainIsolation:
+    async def test_agents_are_unaware_of_the_humain_native_adapter(self):
+        """(7) Selecting Path B changes the adapter and nothing above it.
+
+        The pending-specification error surfaces through the normal LLM error
+        channel; the agent contains no HUMAIN handling of any kind.
+        """
+        settings = LLMSettings(
+            llm_target="humain",
+            humain_protocol="native",
+            humain_base_url="https://humain.example",
+            humain_model="humain-1",
+            llm_capabilities="json_output,document_understanding",
+        )
+        service = LLMService(settings, trace_sink=InMemoryTraceSink())
+        assert service.adapter_name == "humain-native"
+
+        with pytest.raises(PendingHumainSpecification) as error:
+            await DocumentAnalysisAgent(service).run(case_id="c", document_text="d")
+        assert "docs/HUMAIN-INTEGRATION.md" in str(error.value)
+
+    def test_switching_protocol_only_changes_the_adapter(self):
+        common = {
+            "llm_target": "humain",
+            "humain_base_url": "https://humain.example/v1",
+            "humain_model": "humain-1",
+        }
+        path_a = LLMSettings(**common, humain_protocol="openai")
+        path_b = LLMSettings(**common, humain_protocol="native")
+
+        assert build_adapter(path_a).name == "humain-openai"
+        assert build_adapter(path_b).name == "humain-native"
+        # The role mapping the application sees is identical either way.
+        assert {r: path_a.resolve_model(r).model for r in ModelRole} == {
+            r: path_b.resolve_model(r).model for r in ModelRole
+        }
+
+
+class TestExplicitFailures:
+    async def test_unsupported_capability_fails_rather_than_degrading(self):
+        """(9) No silent downgrade when the model cannot do what is required."""
+        service = LLMService(
+            LLMSettings(llm_target="echo", llm_default_model="m", llm_capabilities="json_output"),
+            adapter=EchoAdapter(),
+            trace_sink=InMemoryTraceSink(),
+        )
+        with pytest.raises(UnsupportedCapabilityError):
+            await DocumentAnalysisAgent(service).run(case_id="c", document_text="d")

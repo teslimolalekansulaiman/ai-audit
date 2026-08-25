@@ -1,12 +1,43 @@
-"""Placeholder for the AI and RAG layer.
+"""AI and RAG layer for VAT audits.
 
-Nothing is implemented yet. The intended shape when that work starts:
+Everything here is model-agnostic. Agents name a logical role and declare the
+capabilities they need; :class:`~app.llm.service.LLMService` resolves that to
+whatever model configuration points at - HUMAIN in production, another provider
+during development - without this package changing.
 
-* ``ingest``    - chunk and embed taxpayer submissions and audit evidence
-* ``retrieval`` - similarity search over those chunks (pgvector, same database)
-* ``agents``    - assessment helpers that cite retrieved evidence
-
-The database image in ``docker-compose.yml`` already ships the ``vector``
-extension so embeddings can live alongside the case data rather than in a
-separate store.
+    agents   VAT audit agents (document analysis, investigation, reporting)
+    prompts  versioned prompt templates
+    rag      regulatory retrieval-augmented generation
 """
+
+from .agents import Agent, AgentSpec, AuditReportAgent, DocumentAnalysisAgent, VatInvestigationAgent
+from .rag import (
+    Document,
+    EmbeddingBinding,
+    EmbeddingConfigurationChanged,
+    InMemoryVectorStore,
+    RagAnswer,
+    RagPipeline,
+    RegulatoryRagAgent,
+    RetrievedChunk,
+    VectorStore,
+    chunk_text,
+)
+
+__all__ = [
+    "Agent",
+    "AgentSpec",
+    "AuditReportAgent",
+    "Document",
+    "DocumentAnalysisAgent",
+    "EmbeddingBinding",
+    "EmbeddingConfigurationChanged",
+    "InMemoryVectorStore",
+    "RagAnswer",
+    "RagPipeline",
+    "RegulatoryRagAgent",
+    "RetrievedChunk",
+    "VatInvestigationAgent",
+    "VectorStore",
+    "chunk_text",
+]

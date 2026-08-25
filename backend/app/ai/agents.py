@@ -1,0 +1,120 @@
+"""VAT audit agents.
+
+Each agent names a logical role and declares the capabilities it needs. It has
+no idea which model, platform or provider answers - that is decided by
+configuration and resolved inside :class:`~app.llm.service.LLMService`.
+
+Deliberately absent from this module: provider SDKs, LiteLLM, model names, base
+URLs, credentials, and any branch on which platform is deployed. The
+architecture tests enforce that.
+"""
+
+from dataclasses import dataclass
+
+from ..llm import CallContext, Capability, CapabilityRequirement, LLMService, ModelRole, requires
+from . import prompts
+
+
+@dataclass(frozen=True, slots=True)
+class AgentSpec:
+    """What an agent needs from whatever model is configured for its role."""
+
+    name: str
+    role: ModelRole
+    prompt: prompts.PromptTemplate
+    requires: CapabilityRequirement
+
+
+class Agent:
+    """Shared plumbing: render the prompt, call the service, tag the trace."""
+
+    spec: AgentSpec
+
+    def __init__(self, llm: LLMService) -> None:
+        self._llm = llm
+
+    async def _complete(self, *, case_id: str | None, json_output: bool = True, **fields: object) -> str:
+        result = await self._llm.complete(
+            role=self.spec.role,
+            # case_id is both a prompt field and trace provenance.
+            messages=self.spec.prompt.render(case_id=case_id, **fields),
+            requires=self.spec.requires,
+            json_output=json_output,
+            context=CallContext(
+                agent=self.spec.name,
+                case_id=case_id,
+                prompt_version=self.spec.prompt.version,
+            ),
+        )
+        return result.text
+
+
+class DocumentAnalysisAgent(Agent):
+    """Extracts VAT-relevant facts from a taxpayer submission."""
+
+    spec = AgentSpec(
+        name="document_analysis",
+        role=ModelRole.DOCUMENT_ANALYSIS,
+        prompt=prompts.DOCUMENT_ANALYSIS,
+        requires=requires(Capability.JSON_OUTPUT, Capability.DOCUMENT_UNDERSTANDING),
+    )
+
+    async def run(self, *, case_id: str, document_text: str) -> str:
+        return await self._complete(case_id=case_id, document_text=document_text)
+
+
+class VatInvestigationAgent(Agent):
+    """Assesses compliance risk from the findings gathered so far."""
+
+    spec = AgentSpec(
+        name="vat_investigation",
+        role=ModelRole.AUDIT_REASONING,
+        prompt=prompts.VAT_INVESTIGATION,
+        requires=requires(Capability.JSON_OUTPUT),
+    )
+
+    async def run(
+        self,
+        *,
+        case_id: str,
+        creation_reason: str,
+        tax_period: str,
+        activities: str,
+        findings: str,
+    ) -> str:
+        return await self._complete(
+            case_id=case_id,
+            creation_reason=creation_reason,
+            tax_period=tax_period,
+            activities=activities,
+            findings=findings,
+        )
+
+
+class AuditReportAgent(Agent):
+    """Drafts the findings section of the audit report."""
+
+    spec = AgentSpec(
+        name="audit_report",
+        role=ModelRole.REPORT_GENERATION,
+        prompt=prompts.AUDIT_REPORT,
+        requires=CapabilityRequirement(),
+    )
+
+    async def run(
+        self,
+        *,
+        case_id: str,
+        taxpayer_name: str,
+        tax_period: str,
+        findings: str,
+        assessment: str,
+    ) -> str:
+        return await self._complete(
+            case_id=case_id,
+            json_output=False,
+            taxpayer_name=taxpayer_name,
+            tax_period=tax_period,
+            findings=findings,
+            assessment=assessment,
+        )

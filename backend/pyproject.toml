@@ -11,9 +11,16 @@ dependencies = [
     "alembic>=1.13",
     "pydantic[email]>=2.7",
     "pydantic-settings>=2.3",
+    "httpx>=0.27",
 ]
 
 [project.optional-dependencies]
+# LiteLLM is the default model-abstraction backend but is imported lazily and
+# referenced only by app/llm/adapters/litellm_adapter.py, so a HUMAIN-native
+# deployment can run without it.
+llm = [
+    "litellm>=1.55",
+]
 dev = [
     "pytest>=8",
     "pytest-asyncio>=0.24",
@@ -41,3 +48,8 @@ select = ["E", "F", "I", "UP", "B"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+filterwarnings = [
+    # LiteLLM's background logging worker is torn down after the event loop
+    # closes; the warning is from its cleanup, not from our call path.
+    "ignore:coroutine 'Logging.async_success_handler' was never awaited:RuntimeWarning",
+]
