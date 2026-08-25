@@ -257,12 +257,19 @@ auditor confirms, and what was outstanding is recorded against the version.
 Outcomes are versioned. Reopening marks the finalized version superseded and
 starts the next one; it never edits what a report was already built from.
 
-The report itself populates a **template** — a list of sections and fields, each
-naming what it draws from. A field the case cannot supply is emitted empty and
-marked as needing auditor input, so a gap reads as a gap rather than as a
-plausible sentence. Supplying a real template is registering its sections; no
-code changes. Every block is editable and an edited one is marked as the
-auditor's.
+The report itself populates the **supplied ZATCA template**, read from the Word
+document at `backend/app/investigation/templates/audit_report_template.docx`
+rather than transcribed into code: a bold cell opens a section, the first
+paragraph of a row is the field label, and the rest is the template's own
+guidance. Send a different template and the report follows it.
+
+A field's source is looked up by its label, so a template that names a field
+the same way populates without a change. Anything unrecognised is left for the
+auditor rather than guessed at — which is what makes an unfamiliar template safe
+to accept. On the demo case 20 of 35 fields populate; the other 15 (priority
+rating, audit case type, rulings, penalties) are not held on the case, so they
+come back empty, carrying the template's own hint. Every block is editable and
+an edited one is marked as the auditor's.
 
 ### Rounds and evidence
 

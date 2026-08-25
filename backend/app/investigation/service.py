@@ -1547,4 +1547,44 @@ async def report_extras(session: AsyncSession, case_id: uuid.UUID) -> dict:
         for category, count in sorted(rows, key=lambda r: r[0].value):
             label = category.value.replace("_", " ").lower()
             procedures.append(f"{count} {label} check(s) performed.")
-    return {"correspondence": correspondence, "procedures": procedures}
+    # What was asked for and what came back, for the template's documentation row.
+    documents: list[str] = []
+    requests = (
+        (
+            await session.execute(
+                select(TaxpayerRequest)
+                .where(TaxpayerRequest.case_id == case_id)
+                .order_by(TaxpayerRequest.created_at)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for request in requests:
+        items = (
+            (await session.execute(select(RequestItem).where(RequestItem.request_id == request.id)))
+            .scalars()
+            .all()
+        )
+        for item in items:
+            label = DOCUMENT_KIND_LABELS.get(item.document_kind, item.document_kind.value)
+            documents.append(f"{label} - requested {request.request_number}, {item.status.value.lower()}")
+
+    attached = (
+        (
+            await session.execute(
+                select(CaseDocument.filename)
+                .where(CaseDocument.case_id == case_id, CaseDocument.superseded_by.is_(None))
+                .order_by(CaseDocument.uploaded_at)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    documents.extend(f"{name} - obtained" for name in attached)
+
+    return {
+        "correspondence": correspondence,
+        "procedures": procedures,
+        "documents": documents,
+    }

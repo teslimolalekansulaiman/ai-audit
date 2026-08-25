@@ -427,20 +427,24 @@ class TestAuditReport:
         report = response.json()
 
         assert report["outcome_version"] == 1
-        assert [s["key"] for s in report["sections"]][:2] == ["case", "scope"]
-        case_section = report["sections"][0]
-        by_key = {b["key"]: b for b in case_section["blocks"]}
+        # The sections are the supplied template's, not one of our devising.
+        keys = [s["key"] for s in report["sections"]]
+        assert keys[0] == "taxpayer_information"
+        assert "audit_outcome" in keys and "risk_feedback" in keys
+        by_key = {b["key"]: b for b in report["sections"][0]["blocks"]}
         assert by_key["taxpayer_name"]["value"]
         assert by_key["taxpayer_name"]["source"] == "POPULATED"
 
     async def test_nothing_is_invented_for_a_field_the_case_cannot_supply(self, client, investigated):
         await _finalize(client, investigated)
         report = (await client.post(f"/api/cases/{investigated}/investigation/report", json={})).json()
-        conclusion = next(s for s in report["sections"] if s["key"] == "conclusion")
-        block = next(b for b in conclusion["blocks"] if b["key"] == "conclusion")
+        # The case records no priority rating, so the template's row stays empty.
+        section = next(s for s in report["sections"] if s["key"] == "audit_case_information")
+        block = next(b for b in section["blocks"] if b["key"] == "priority")
         assert block["value"] == ""
         assert block["source"] == "NEEDS_AUDITOR_INPUT"
-        assert block["guidance"]
+        # The template's own hint is carried through rather than discarded.
+        assert "1,2 or 3" in block["guidance"]
         assert report["fields_needing_input"] >= 1
 
     async def test_a_resolved_flag_is_not_reported_as_a_finding(self, client, investigated):
@@ -453,8 +457,8 @@ class TestAuditReport:
         )
         await _finalize(client, investigated)
         report = (await client.post(f"/api/cases/{investigated}/investigation/report", json={})).json()
-        findings_section = next(s for s in report["sections"] if s["key"] == "findings")
-        block = next(b for b in findings_section["blocks"] if b["key"] == "findings")
+        section = next(s for s in report["sections"] if s["key"] == "audit_outcome")
+        block = next(b for b in section["blocks"] if b["key"] == "audit_findings")
         assert settled["title"] not in block["value"]
 
     async def test_the_report_is_editable_and_the_edit_is_attributed(self, client, investigated):
@@ -463,9 +467,9 @@ class TestAuditReport:
         response = await client.patch(
             f"/api/cases/{investigated}/investigation/report",
             json={
-                "section_key": "conclusion",
-                "block_key": "conclusion",
-                "value": "The audit identified understated output VAT.",
+                "section_key": "audit_outcome",
+                "block_key": "audit_recommendations",
+                "value": "Issue an assessment for the period and re-review next quarter.",
             },
         )
         assert response.status_code == 200
@@ -473,11 +477,11 @@ class TestAuditReport:
         block = next(
             b
             for s in edited["sections"]
-            if s["key"] == "conclusion"
+            if s["key"] == "audit_outcome"
             for b in s["blocks"]
-            if b["key"] == "conclusion"
+            if b["key"] == "audit_recommendations"
         )
-        assert block["value"].startswith("The audit identified")
+        assert block["value"].startswith("Issue an assessment")
         assert block["source"] == "AUDITOR_EDITED"
 
     async def test_a_supplied_template_is_used_as_given(self, client, investigated):
@@ -488,8 +492,12 @@ class TestAuditReport:
         templates = (await client.get(f"/api/cases/{investigated}/investigation/report/templates")).json()
         assert any(t["is_default"] for t in templates)
         assert all(t["section_count"] > 0 for t in templates)
-        # The built-in structure is data, not code, so a real one replaces it.
-        assert report_service.DEFAULT_SECTIONS[0]["fields"]
+        # The structure is read from the supplied .docx, not written in code.
+        default = next(t for t in templates if t["is_default"])
+        assert default["source_filename"].endswith(".docx")
+        title, sections, filename = report_service.load_supplied_template()
+        assert filename.endswith(".docx")
+        assert [s["key"] for s in sections][0] == "taxpayer_information"
 
     async def test_traceability_links_a_finding_to_its_investigation(self, client, investigated):
         finding = await _confirm_a_finding(client, investigated)
@@ -597,3 +605,53 @@ async def _finalize(client, case_id) -> dict:
     )
     assert response.status_code == 201, response.text
     return response.json()
+
+
+class TestSuppliedTemplate:
+    """The report format comes from the client's Word document, not from code."""
+
+    def test_the_supplied_docx_parses_into_sections_and_fields(self):
+        from app.investigation import report as report_service
+
+        title, sections, filename = report_service.load_supplied_template()
+        assert title == "Audit report"
+        assert filename == "audit_report_template.docx"
+        assert [s["title"] for s in sections] == [
+            "Taxpayer information",
+            "Audit Case information",
+            "Assigned Audit Team information",
+            "Taxpayer documentation",
+            "Audit Outcome",
+            "Risk feedback",
+        ]
+        assert sum(len(s["fields"]) for s in sections) == 35
+
+    def test_the_templates_own_guidance_is_carried_through(self):
+        from app.investigation import report as report_service
+
+        _, sections, _ = report_service.load_supplied_template()
+        outcome = next(s for s in sections if s["key"] == "audit_outcome")
+        activities = next(f for f in outcome["fields"] if f["key"] == "description_of_audit_activities")
+        assert "records examined" in activities["guidance"]
+
+    def test_an_unrecognised_label_is_left_for_the_auditor(self):
+        """An unfamiliar template is safe to accept: nothing is guessed at."""
+        from app.investigation import report as report_service
+
+        _, sections, _ = report_service.load_supplied_template()
+        case_info = next(s for s in sections if s["key"] == "audit_case_information")
+        priority = next(f for f in case_info["fields"] if f["key"] == "priority")
+        assert priority["source"] == "auditor"
+
+    def test_a_file_that_is_not_a_template_is_refused(self):
+        from app.investigation import docx_template
+
+        with pytest.raises(docx_template.TemplateError):
+            docx_template.parse(b"not a word document")
+
+    def test_labels_normalise_to_stable_keys(self):
+        from app.investigation.docx_template import normalise, slug
+
+        assert normalise("Taxpayer TIN:") == "taxpayer tin"
+        assert normalise("Documents required/obtained") == "documents required obtained"
+        assert slug("Description of Audit activities") == "description_of_audit_activities"

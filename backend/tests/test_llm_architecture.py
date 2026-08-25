@@ -176,11 +176,23 @@ def test_application_layer_never_imports_an_adapter(path: Path):
     )
 
 
+#: XML namespace URIs identify a schema; nothing is ever fetched from them, so
+#: they are not endpoints. Named individually rather than exempting all URLs.
+XML_NAMESPACES = (
+    "http://schemas.openxmlformats.org/",
+    "http://schemas.microsoft.com/",
+    "http://www.w3.org/",
+    "http://purl.org/",
+)
+
+
 @pytest.mark.parametrize("path", APPLICATION_FILES, ids=relative)
 def test_no_hardcoded_model_names_endpoints_or_credentials(path: Path):
     """(11) No model names, credentials or provider URLs in business logic."""
     for literal in string_literals(parse(path)):
         lowered = literal.lower()
+        if lowered.startswith(XML_NAMESPACES):
+            continue
         assert not lowered.startswith(("http://", "https://")), (
             f"{relative(path)} hardcodes an endpoint: {literal!r}"
         )

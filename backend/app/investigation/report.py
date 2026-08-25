@@ -18,23 +18,62 @@ and resolved in round 2 cannot reappear as a finding because it once existed.
 
 from __future__ import annotations
 
+import logging
 import uuid
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from pathlib import Path
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models import AuditCase
+from . import docx_template
 from . import schemas as S
 from .enums import FieldSource, ReportStatus
 from .models import AuditReport, InvestigationOutcome, ReportTemplate
 
-#: The built-in structure, used until a real template is supplied. Deliberately
-#: generic: it is a placeholder for the client's template, not a proposal.
-DEFAULT_TEMPLATE_KEY = "default-vat-desk-audit"
+logger = logging.getLogger(__name__)
 
-DEFAULT_SECTIONS: list[dict] = [
+#: The supplied ZATCA template, read from the .docx rather than transcribed.
+DEFAULT_TEMPLATE_KEY = "zatca-audit-report"
+TEMPLATE_FILE = Path(__file__).parent / "templates" / "audit_report_template.docx"
+
+#: Which template label draws from what, keyed by the normalised label. A
+#: template that names a field the same way populates without a change here;
+#: anything unrecognised is left for the auditor rather than guessed at.
+FIELD_SOURCES: dict[str, str] = {
+    # Taxpayer information
+    "taxpayer name": "case.taxpayer_name",
+    "taxpayer tin": "case.tin",
+    "taxpayer contact details": "case.contact",
+    # Audit case information
+    "audit case id": "case.case_number",
+    "audit creation date": "case.created_at",
+    "case creation reason": "case.creation_reason",
+    "tax type": "case.tax_type",
+    "audit case tax period": "case.period",
+    "place of conduct of audit": "case.place_of_audit",
+    # Assigned audit team
+    "audit manager": "case.manager",
+    "audit supervisor": "case.supervisor",
+    "audit officer": "case.officer",
+    # Taxpayer documentation
+    "documents required obtained": "outcome.documents",
+    # Audit outcome
+    "description of audit activities": "outcome.procedures",
+    "audit findings": "outcome.findings",
+    "assessment": "outcome.assessment",
+    "future audits": "outcome.unresolved",
+    # Risk feedback
+    "indicators": "outcome.indicators",
+    "indicator response description": "outcome.indicator_outcomes",
+    "primary source of evidence": "outcome.evidence_reviewed",
+}
+
+#: Used only if the supplied template file cannot be read, so a case is never
+#: left without a report shape at all.
+FALLBACK_SECTIONS: list[dict] = [
     {
         "key": "case",
         "title": "Taxpayer and case information",
@@ -132,19 +171,31 @@ DEFAULT_SECTIONS: list[dict] = [
 ]
 
 
+def load_supplied_template() -> tuple[str, list[dict], str]:
+    """Reads the supplied .docx. Falls back only if the file is unreadable."""
+    try:
+        title, sections = docx_template.parse(TEMPLATE_FILE.read_bytes(), sources=FIELD_SOURCES)
+        return title, sections, TEMPLATE_FILE.name
+    except (OSError, docx_template.TemplateError):
+        logger.exception("The supplied report template could not be read.")
+        return "VAT desk audit report (fallback structure)", FALLBACK_SECTIONS, ""
+
+
 async def ensure_default_template(session: AsyncSession) -> ReportTemplate:
-    """Registers the built-in structure once, so a report always has a shape."""
+    """Registers the supplied template, so a report always has a shape.
+
+    Re-read on every call, so replacing the .docx takes effect without a
+    migration - the report format is the client's to change, not ours.
+    """
+    title, sections, filename = load_supplied_template()
     record = await session.scalar(select(ReportTemplate).where(ReportTemplate.key == DEFAULT_TEMPLATE_KEY))
     if record is None:
-        record = ReportTemplate(
-            key=DEFAULT_TEMPLATE_KEY,
-            name="VAT desk audit report (built-in placeholder)",
-            source_filename="",
-            sections=DEFAULT_SECTIONS,
-            is_default=True,
-        )
+        record = ReportTemplate(key=DEFAULT_TEMPLATE_KEY, is_default=True)
         session.add(record)
-        await session.flush()
+    record.name = title
+    record.sections = sections
+    record.source_filename = filename
+    await session.flush()
     return record
 
 
@@ -217,6 +268,53 @@ def _findings_text(findings: list[dict]) -> str:
     return "\n\n".join(blocks)
 
 
+def _assessment_text(findings: list[dict]) -> str:
+    """The proposed measures, one per confirmed finding, with its justification.
+
+    Silent where a finding could not be quantified rather than stating a figure
+    the investigation does not support.
+    """
+    if not findings:
+        return ""
+    lines = []
+    total = Decimal("0")
+    quantified = 0
+    for finding in findings:
+        impact = finding.get("vat_impact")
+        title = finding.get("title") or finding.get("flag_code", "")
+        if impact in (None, ""):
+            lines.append(
+                f"- {title}: no measure proposed - the VAT effect could not be reliably "
+                "calculated from the evidence held."
+            )
+            continue
+        total += Decimal(str(impact))
+        quantified += 1
+        justification = finding.get("rationale") or finding.get("statement") or ""
+        lines.append(f"- {title}: {_money(impact)}. {justification}".rstrip())
+    if quantified:
+        lines.append("")
+        lines.append(f"Total proposed VAT assessment: {_money(total)}.")
+    return "\n".join(lines)
+
+
+def _indicator_outcomes(snapshot: dict) -> list[str]:
+    """Each risk indicator and where the investigation left it."""
+    confirmed = {f.get("flag_id") for f in snapshot.get("findings", [])}
+    resolved = {i.get("flag_id") for i in snapshot.get("resolved_issues", [])}
+    out = []
+    for issue in snapshot.get("issues", []):
+        flag_id = issue.get("flag_id")
+        if flag_id in confirmed:
+            state = "confirmed as a finding"
+        elif flag_id in resolved:
+            state = "resolved during the investigation"
+        else:
+            state = "remained open at finalization"
+        out.append(f"{issue.get('flag_code')}: {state}")
+    return out
+
+
 def _reconciliation_text(rows: list[dict]) -> str:
     lines = []
     for row in rows:
@@ -251,6 +349,19 @@ def _resolve(source: str, case: AuditCase, snapshot: dict, extras: dict) -> str:
             if part
         ),
         "case.team_officer": lambda: case.audit_officer or "",
+        "case.manager": lambda: case.audit_manager or "",
+        "case.supervisor": lambda: case.audit_supervisor or "",
+        "case.officer": lambda: case.audit_officer or "",
+        "case.created_at": lambda: case.created_at.date().isoformat() if case.created_at else "",
+        "case.contact": lambda: "\n".join(
+            part
+            for part in (
+                f"Telephone: {case.taxpayer.contact_phone}" if case.taxpayer else "",
+                f"Address: {case.taxpayer.contact_address}" if case.taxpayer else "",
+                f"E-mail: {case.taxpayer.email}" if case.taxpayer else "",
+            )
+            if part and not part.endswith(": ")
+        ),
         "report.date": lambda: date.today().isoformat(),
         "outcome.investigation_performed": lambda: _bullets(snapshot.get("investigation_performed", [])),
         "outcome.evidence_reviewed": lambda: _bullets(snapshot.get("evidence_reviewed", [])),
@@ -273,6 +384,15 @@ def _resolve(source: str, case: AuditCase, snapshot: dict, extras: dict) -> str:
             for i in snapshot.get("unresolved_issues", [])
         ),
         "outcome.regulatory": lambda: _bullets(snapshot.get("regulatory_summary", [])),
+        # What was asked for and what came back, in one place.
+        "outcome.documents": lambda: _bullets(extras.get("documents", [])),
+        # The proposed measures, from the confirmed findings and nothing else.
+        "outcome.assessment": lambda: _assessment_text(snapshot.get("findings", [])),
+        # The risk indicators the investigation raised, and how each resolved.
+        "outcome.indicators": lambda: _bullets(
+            f"{issue.get('flag_code')}: {issue.get('title')}" for issue in snapshot.get("issues", [])
+        ),
+        "outcome.indicator_outcomes": lambda: _bullets(_indicator_outcomes(snapshot)),
         # Sections the template expects the auditor to write themselves.
         "auditor": lambda: "",
     }
@@ -291,12 +411,14 @@ def populate(
         for field in section.get("fields", []):
             source = field.get("source", "")
             value = _resolve(source, case, snapshot, extras)
+            # The template's own guidance always wins; ours only fills a gap.
+            supplied = field.get("guidance", "")
             if value:
                 state = FieldSource.POPULATED
-                guidance = ""
+                guidance = supplied
             else:
                 state = FieldSource.NEEDS_AUDITOR_INPUT
-                guidance = (
+                guidance = supplied or (
                     "The auditor writes this section."
                     if source == "auditor"
                     else "Not available from the case record - auditor input required."
@@ -442,8 +564,9 @@ def apply_edit(record: AuditReport, payload: S.ReportUpdate) -> bool:
 
 
 __all__ = [
-    "DEFAULT_SECTIONS",
     "DEFAULT_TEMPLATE_KEY",
+    "FALLBACK_SECTIONS",
+    "FIELD_SOURCES",
     "apply_edit",
     "draft",
     "ensure_default_template",
