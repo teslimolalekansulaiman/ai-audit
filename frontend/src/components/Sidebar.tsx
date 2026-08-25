@@ -1,5 +1,5 @@
 import type { AuditCase } from '../types'
-import { CASE_TABS, type CaseTabKey, type View } from '../navigation'
+import { CASE_TABS, INVESTIGATION_TABS, type TabKey, type View } from '../navigation'
 import { CaseFilesIcon, ChevronIcon, CloseIcon, ShieldIcon } from './Icons'
 
 interface SidebarProps {
@@ -8,9 +8,15 @@ interface SidebarProps {
   /** Cases the auditor has opened, in the order they were opened. */
   openCases: AuditCase[]
   onShowCases: () => void
-  onSelectTab: (caseId: string, tab: CaseTabKey) => void
+  onSelectTab: (caseId: string, tab: TabKey) => void
   onCloseCase: (caseId: string) => void
 }
+
+/** The open case's tabs, grouped the way the audit itself is organised. */
+const TAB_GROUPS = [
+  { label: 'Investigation', tabs: INVESTIGATION_TABS },
+  { label: 'Case', tabs: CASE_TABS },
+] as const
 
 export function Sidebar({
   view,
@@ -77,7 +83,9 @@ export function Sidebar({
                     >
                       <button
                         type="button"
-                        onClick={() => onSelectTab(auditCase.id, activeCase && isActive ? activeCase.tab : 'documents')}
+                        onClick={() =>
+                          onSelectTab(auditCase.id, isActive && activeCase ? activeCase.tab : 'data')
+                        }
                         className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-3 py-2 text-left transition hover:bg-sidebar-hover"
                       >
                         <ChevronIcon
@@ -103,24 +111,33 @@ export function Sidebar({
                     </div>
 
                     {isActive && activeCase ? (
-                      <ul className="mt-1 mb-2 ml-6 space-y-0.5 border-l border-white/10 pl-2">
-                        {CASE_TABS.map((tab) => (
-                          <li key={tab.key}>
-                            <button
-                              type="button"
-                              onClick={() => onSelectTab(auditCase.id, tab.key)}
-                              aria-current={activeCase.tab === tab.key ? 'page' : undefined}
-                              className={`w-full rounded-md px-3 py-1.5 text-left text-[13px] transition ${
-                                activeCase.tab === tab.key
-                                  ? 'bg-brand-600/90 font-medium text-white'
-                                  : 'text-slate-400 hover:bg-sidebar-hover hover:text-white'
-                              }`}
-                            >
-                              {tab.label}
-                            </button>
-                          </li>
+                      <div className="mt-1 mb-2 ml-6 border-l border-white/10 pl-2">
+                        {TAB_GROUPS.map((group) => (
+                          <div key={group.label} className="pb-1">
+                            <p className="px-3 pt-1 pb-1 text-[10px] font-semibold tracking-wider text-slate-500 uppercase">
+                              {group.label}
+                            </p>
+                            <ul className="space-y-0.5">
+                              {group.tabs.map((tab) => (
+                                <li key={tab.key}>
+                                  <button
+                                    type="button"
+                                    onClick={() => onSelectTab(auditCase.id, tab.key)}
+                                    aria-current={activeCase.tab === tab.key ? 'page' : undefined}
+                                    className={`w-full rounded-md px-3 py-1.5 text-left text-[13px] transition ${
+                                      activeCase.tab === tab.key
+                                        ? 'bg-brand-600/90 font-medium text-white'
+                                        : 'text-slate-400 hover:bg-sidebar-hover hover:text-white'
+                                    }`}
+                                  >
+                                    {tab.label}
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
                         ))}
-                      </ul>
+                      </div>
                     ) : null}
                   </li>
                 )

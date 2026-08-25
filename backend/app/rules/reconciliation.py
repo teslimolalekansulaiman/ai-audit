@@ -1,0 +1,256 @@
+"""Reconciliation between the VAT return and the underlying registers.
+
+The reconstruction from a register is never assumed to equal the declared
+figure. Known structural differences are added as explicit reconciling items
+first - most importantly import and reverse-charge VAT, which appears on the
+return but carries no VAT on the purchase-register line. Without that, every
+compliant importer would be flagged.
+"""
+
+from dataclasses import dataclass, field
+from decimal import Decimal
+
+from ..domain.documents import DocumentKind
+from ..domain.money import ZERO, quantise
+from ..investigation.enums import (
+    DatasetKind,
+    ExplanationCategory,
+    ReconciliationKind,
+    RuleCategory,
+    RuleStatus,
+    Severity,
+)
+from .registry import ExceptionRecord, RuleContext, RuleOutcome, RuleSpec, not_run, passed, rule
+
+SALES_PAIR = frozenset({DatasetKind.VAT_RETURN, DatasetKind.SALES_REGISTER})
+PURCHASE_PAIR = frozenset({DatasetKind.VAT_RETURN, DatasetKind.PURCHASE_REGISTER})
+
+
+@dataclass(slots=True)
+class BridgeItem:
+    category: ExplanationCategory
+    label: str
+    amount: Decimal
+    source: str
+
+
+@dataclass(slots=True)
+class Bridge:
+    """Declared → reconstructed → explained → unexplained."""
+
+    kind: ReconciliationKind
+    label: str
+    declared: Decimal | None
+    reconstructed: Decimal | None
+    declared_source: str
+    reconstructed_source: str
+    items: list[BridgeItem] = field(default_factory=list)
+
+    @property
+    def raw_difference(self) -> Decimal | None:
+        if self.declared is None or self.reconstructed is None:
+            return None
+        return quantise(self.declared - self.reconstructed)
+
+    @property
+    def explained(self) -> Decimal:
+        return quantise(sum((item.amount for item in self.items), start=Decimal(0)))
+
+    @property
+    def unexplained(self) -> Decimal | None:
+        raw = self.raw_difference
+        return None if raw is None else quantise(raw - self.explained)
+
+
+def sales_bridge(ctx: RuleContext) -> Bridge | None:
+    """Total sales: what the return declares against what the register supports."""
+    vat_return, register = ctx.vat_return(), ctx.register(DatasetKind.SALES_REGISTER)
+    if vat_return is None or register is None:
+        return None
+    return Bridge(
+        kind=ReconciliationKind.SALES,
+        label="Sales value",
+        declared=vat_return.amount("total_sales"),
+        reconstructed=register.total_amount,
+        declared_source="VAT return, total sales",
+        reconstructed_source="Sales register, sum of amounts excluding VAT",
+    )
+
+
+def output_vat_bridge(ctx: RuleContext) -> Bridge | None:
+    vat_return, register = ctx.vat_return(), ctx.register(DatasetKind.SALES_REGISTER)
+    if vat_return is None or register is None:
+        return None
+    declared = vat_return.vat("standard_rated_sales")
+    citizens = vat_return.vat("citizen_healthcare_education") or ZERO
+    return Bridge(
+        kind=ReconciliationKind.OUTPUT_VAT,
+        label="Output VAT",
+        declared=None if declared is None else quantise(declared + citizens),
+        reconstructed=register.total_vat,
+        declared_source="VAT return, output VAT boxes",
+        reconstructed_source="Sales register, sum of VAT charged",
+    )
+
+
+def purchase_bridge(ctx: RuleContext) -> Bridge | None:
+    vat_return, register = ctx.vat_return(), ctx.register(DatasetKind.PURCHASE_REGISTER)
+    if vat_return is None or register is None:
+        return None
+    return Bridge(
+        kind=ReconciliationKind.PURCHASE,
+        label="Purchase value",
+        declared=vat_return.amount("total_purchases"),
+        reconstructed=register.total_amount,
+        declared_source="VAT return, total purchases",
+        reconstructed_source="Purchase register, sum of amounts excluding VAT",
+    )
+
+
+def input_vat_bridge(ctx: RuleContext) -> Bridge | None:
+    """Input VAT, with import and reverse-charge VAT added as reconciling items.
+
+    The register records the VAT shown on the invoice. Imports cleared at
+    customs and supplies under the reverse charge carry none there, but their
+    VAT is declared on the return - so they are structural differences, not
+    exceptions.
+    """
+    vat_return, register = ctx.vat_return(), ctx.register(DatasetKind.PURCHASE_REGISTER)
+    if vat_return is None or register is None:
+        return None
+
+    standard = vat_return.vat("standard_rated_purchases")
+    customs = vat_return.vat("imports_vat_at_customs") or ZERO
+    reverse_charge = vat_return.vat("imports_reverse_charge") or ZERO
+    declared = None if standard is None else quantise(standard + customs + reverse_charge)
+
+    bridge = Bridge(
+        kind=ReconciliationKind.INPUT_VAT,
+        label="Input VAT",
+        declared=declared,
+        reconstructed=register.total_vat,
+        declared_source="VAT return, input VAT boxes",
+        reconstructed_source="Purchase register, sum of VAT charged",
+    )
+    if customs:
+        bridge.items.append(
+            BridgeItem(
+                ExplanationCategory.REVERSE_CHARGE,
+                "Import VAT paid at customs, not shown on the invoice line",
+                customs,
+                "VAT return box 8",
+            )
+        )
+    if reverse_charge:
+        bridge.items.append(
+            BridgeItem(
+                ExplanationCategory.REVERSE_CHARGE,
+                "VAT accounted for under the reverse charge",
+                reverse_charge,
+                "VAT return box 9",
+            )
+        )
+    return bridge
+
+
+BRIDGE_BUILDERS = (sales_bridge, output_vat_bridge, purchase_bridge, input_vat_bridge)
+
+
+def _outcome_for(ctx: RuleContext, bridge: Bridge | None, evidence: tuple[DocumentKind, ...]) -> RuleOutcome:
+    if bridge is None:
+        return not_run("The required datasets are not both present.")
+    if bridge.declared is None or bridge.reconstructed is None:
+        return not_run(f"{bridge.label}: the declared figure is not present in the return.")
+
+    unexplained = bridge.unexplained
+    metrics = {
+        "declared": str(bridge.declared),
+        "reconstructed": str(bridge.reconstructed),
+        "raw_difference": str(bridge.raw_difference),
+        "explained": str(bridge.explained),
+        "unexplained": str(unexplained),
+        "tolerance": str(ctx.tolerance.aggregate),
+        **{
+            f"explained_{index}": f"{item.label}: {item.amount}" for index, item in enumerate(bridge.items, 1)
+        },
+    }
+    if ctx.tolerance.within_aggregate(unexplained):
+        return passed(f"{bridge.label} reconciles within tolerance.", evaluated=1, **metrics)
+
+    vat_impact = (
+        unexplained if bridge.kind in (ReconciliationKind.OUTPUT_VAT, ReconciliationKind.INPUT_VAT) else None
+    )
+    return RuleOutcome(
+        RuleStatus.EXCEPTION,
+        f"{bridge.label}: SAR {abs(unexplained):,} remains unexplained after known reconciling items.",
+        records_evaluated=1,
+        exceptions=[ExceptionRecord(bridge.label, metrics, amount=unexplained, vat_impact=vat_impact)],
+        amount_affected=unexplained,
+        vat_impact=vat_impact,
+        metrics=metrics,
+    )
+
+
+@rule(
+    RuleSpec(
+        "RC-SAL-001",
+        "Sales value reconciles to the sales register",
+        RuleCategory.RECONCILIATION,
+        SALES_PAIR,
+        Severity.CRITICAL,
+        "Total sales declared on the return against the sum of the register.",
+        evidence_hints=(DocumentKind.GENERAL_LEDGER, DocumentKind.TRIAL_BALANCE, DocumentKind.SALES_INVOICE),
+        regulatory_tags=("taxable supplies", "output vat"),
+    )
+)
+def sales_reconciliation(ctx: RuleContext) -> RuleOutcome:
+    return _outcome_for(ctx, sales_bridge(ctx), (DocumentKind.GENERAL_LEDGER,))
+
+
+@rule(
+    RuleSpec(
+        "RC-SAL-002",
+        "Output VAT reconciles to the sales register",
+        RuleCategory.RECONCILIATION,
+        SALES_PAIR,
+        Severity.CRITICAL,
+        "Output VAT declared against the VAT charged in the register.",
+        evidence_hints=(DocumentKind.SALES_INVOICE, DocumentKind.GENERAL_LEDGER),
+        regulatory_tags=("output vat",),
+    )
+)
+def output_vat_reconciliation(ctx: RuleContext) -> RuleOutcome:
+    return _outcome_for(ctx, output_vat_bridge(ctx), (DocumentKind.SALES_INVOICE,))
+
+
+@rule(
+    RuleSpec(
+        "RC-PUR-001",
+        "Purchase value reconciles to the purchase register",
+        RuleCategory.RECONCILIATION,
+        PURCHASE_PAIR,
+        Severity.HIGH,
+        "Total purchases declared on the return against the sum of the register.",
+        evidence_hints=(DocumentKind.GENERAL_LEDGER, DocumentKind.TRIAL_BALANCE),
+        regulatory_tags=("input tax",),
+    )
+)
+def purchase_reconciliation(ctx: RuleContext) -> RuleOutcome:
+    return _outcome_for(ctx, purchase_bridge(ctx), (DocumentKind.GENERAL_LEDGER,))
+
+
+@rule(
+    RuleSpec(
+        "RC-PUR-002",
+        "Input VAT reconciles to the purchase register",
+        RuleCategory.RECONCILIATION,
+        PURCHASE_PAIR,
+        Severity.HIGH,
+        "Input VAT declared against the VAT in the register, after adding import and "
+        "reverse-charge VAT which never appears on a purchase-register line.",
+        evidence_hints=(DocumentKind.PURCHASE_INVOICE, DocumentKind.CUSTOMS_IMPORT),
+        regulatory_tags=("input tax", "reverse charge", "import"),
+    )
+)
+def input_vat_reconciliation(ctx: RuleContext) -> RuleOutcome:
+    return _outcome_for(ctx, input_vat_bridge(ctx), (DocumentKind.PURCHASE_INVOICE,))

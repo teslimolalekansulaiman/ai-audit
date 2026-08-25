@@ -118,3 +118,40 @@ class AuditReportAgent(Agent):
             findings=findings,
             assessment=assessment,
         )
+
+
+class FlagHypothesisAgent(Agent):
+    """Proposes explanations for a flag the deterministic layer raised.
+
+    Receives only the computed summary - never a register - and its output is
+    stored apart from every measured value, so a hypothesis can never be
+    mistaken for a measurement.
+    """
+
+    spec = AgentSpec(
+        name="flag_hypothesis",
+        role=ModelRole.AUDIT_REASONING,
+        prompt=prompts.FLAG_HYPOTHESIS,
+        requires=requires(Capability.JSON_OUTPUT),
+    )
+
+    async def run(
+        self,
+        *,
+        case_id: str,
+        flag_title: str,
+        observation: str,
+        why_flagged: str,
+        records_affected: int,
+        amount_affected: str,
+        supporting: str,
+    ) -> str:
+        return await self._complete(
+            case_id=case_id,
+            flag_title=flag_title,
+            observation=observation,
+            why_flagged=why_flagged,
+            records_affected=records_affected,
+            amount_affected=amount_affected,
+            supporting=supporting,
+        )

@@ -19,6 +19,7 @@ import os
 from dataclasses import dataclass, field
 from enum import StrEnum
 from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -26,6 +27,15 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from .capabilities import Capability, parse_capabilities
 from .errors import LLMConfigurationError
 from .roles import ModelRole
+
+_BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
+#: Anchored to this file so every entry point reads the same settings. Later files win.
+_ENV_FILES = (_BACKEND_DIR.parent / ".env", _BACKEND_DIR / ".env", Path(".env"))
+
+#: What the offline echo adapter genuinely emulates. Declared here rather than
+#: asked of the adapter, so the rule that capabilities are configuration holds:
+#: this is simply the configuration that ships for our own stand-in.
+ECHO_CAPABILITIES = "json_output,embeddings,temperature"
 
 
 class LLMTarget(StrEnum):
@@ -126,7 +136,7 @@ class LLMSettings(BaseSettings):
     the config endpoint.
     """
 
-    model_config = SettingsConfigDict(env_file=".env", env_prefix="", extra="ignore")
+    model_config = SettingsConfigDict(env_file=_ENV_FILES, env_prefix="", extra="ignore")
 
     # --- platform -----------------------------------------------------------
     llm_target: LLMTarget = LLMTarget.ECHO
@@ -254,6 +264,17 @@ class LLMSettings(BaseSettings):
             return self.llm_default_model or "echo-model"
         return ""
 
+    def _platform_capabilities(self) -> str:
+        """What the target is known to provide when nothing has been declared.
+
+        Only the echo adapter answers here, because it is our own code and we
+        know exactly what it emulates. A real platform stays undeclared: we
+        cannot interrogate a HUMAIN deployment, so the operator must say.
+        """
+        if self.llm_target is LLMTarget.ECHO:
+            return ECHO_CAPABILITIES
+        return ""
+
     def resolve_model(self, role: ModelRole) -> ModelSpec:
         """Builds the :class:`ModelSpec` serving ``role``."""
         override = self._role_override(role)
@@ -272,7 +293,9 @@ class LLMSettings(BaseSettings):
                 f"the platform model (e.g. HUMAIN_MODEL), or LLM_DEFAULT_MODEL."
             )
 
-        raw_capabilities = override.get("capabilities", self.llm_capabilities)
+        raw_capabilities = override.get(
+            "capabilities", self.llm_capabilities or self._platform_capabilities()
+        )
         try:
             capabilities = parse_capabilities(
                 raw_capabilities if isinstance(raw_capabilities, str) else ",".join(raw_capabilities)

@@ -1,0 +1,216 @@
+"""The rule engine.
+
+A rule is a declarative spec plus a pure function over parsed datasets. Rules
+declare the datasets they need; the executor runs those whose inputs are present
+and records the rest as ``NOT_RUN`` with the missing dataset named. A rule whose
+input is absent never produces a pass or a failure.
+
+Nothing here knows about HTTP, React or the database - the executor returns
+outcomes and the caller persists them. That is what keeps rule logic out of the
+UI, where it could not be tested.
+"""
+
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from datetime import date
+from decimal import Decimal
+from typing import Protocol
+
+from ..domain.documents import DocumentKind
+from ..domain.money import MaterialityPolicy, TolerancePolicy, standard_rate_on
+from ..investigation.enums import DatasetKind, RuleCategory, RuleStatus, Severity
+
+
+# ------------------------------------------------------------------- inputs
+@dataclass(slots=True)
+class RowView:
+    """One register line, as a rule sees it."""
+
+    row_id: object
+    row_number: int
+    invoice_number: str | None
+    invoice_date: date | None
+    counterparty_tax_id: str | None
+    counterparty_name: str | None
+    description: str | None
+    amount_excl_vat: Decimal | None
+    vat_charged: Decimal | None
+    total_incl_vat: Decimal | None
+    implied_vat_rate: Decimal | None
+
+    @property
+    def reference(self) -> str:
+        return self.invoice_number or f"row {self.row_number}"
+
+
+@dataclass(slots=True)
+class RegisterView:
+    dataset_id: object
+    kind: DatasetKind
+    rows: list[RowView]
+    missing_fields: list[str] = field(default_factory=list)
+    total_amount: Decimal = Decimal("0.00")
+    total_vat: Decimal = Decimal("0.00")
+    total_gross: Decimal = Decimal("0.00")
+
+
+@dataclass(slots=True)
+class ReturnView:
+    dataset_id: object
+    amounts: dict[str, Decimal | None]
+    vats: dict[str, Decimal | None]
+    period_from: date | None = None
+    period_to: date | None = None
+
+    def amount(self, key: str) -> Decimal | None:
+        return self.amounts.get(key)
+
+    def vat(self, key: str) -> Decimal | None:
+        return self.vats.get(key)
+
+
+@dataclass(slots=True)
+class RuleContext:
+    """Everything a rule may read. Policies are snapshotted per round."""
+
+    datasets: dict[DatasetKind, object]
+    tolerance: TolerancePolicy
+    materiality: MaterialityPolicy
+    round_number: int
+    period_from: date | None = None
+    period_to: date | None = None
+
+    def has(self, *kinds: DatasetKind) -> bool:
+        return all(kind in self.datasets for kind in kinds)
+
+    def register(self, kind: DatasetKind) -> RegisterView | None:
+        value = self.datasets.get(kind)
+        return value if isinstance(value, RegisterView) else None
+
+    def vat_return(self) -> ReturnView | None:
+        value = self.datasets.get(DatasetKind.VAT_RETURN)
+        return value if isinstance(value, ReturnView) else None
+
+    @property
+    def standard_rate(self) -> Decimal:
+        """The rate in force for the period under audit, not today's rate."""
+        anchor = self.period_to or self.period_from or date.today()
+        return standard_rate_on(anchor)
+
+
+# ------------------------------------------------------------------ outputs
+@dataclass(slots=True)
+class ExceptionRecord:
+    reference: str
+    computed: dict[str, str]
+    amount: Decimal | None = None
+    vat_impact: Decimal | None = None
+    row_id: object = None
+    dataset_id: object = None
+
+
+@dataclass(slots=True)
+class RuleOutcome:
+    status: RuleStatus
+    summary: str = ""
+    records_evaluated: int = 0
+    exceptions: list[ExceptionRecord] = field(default_factory=list)
+    amount_affected: Decimal | None = None
+    vat_impact: Decimal | None = None
+    metrics: dict[str, str] = field(default_factory=dict)
+    skipped_reason: str | None = None
+
+    @property
+    def records_affected(self) -> int:
+        return len(self.exceptions)
+
+
+def passed(summary: str, evaluated: int = 0, **metrics: str) -> RuleOutcome:
+    return RuleOutcome(RuleStatus.PASSED, summary, records_evaluated=evaluated, metrics=metrics)
+
+
+def not_run(reason: str) -> RuleOutcome:
+    return RuleOutcome(RuleStatus.NOT_RUN, summary=reason, skipped_reason=reason)
+
+
+# -------------------------------------------------------------------- specs
+@dataclass(frozen=True, slots=True)
+class RuleSpec:
+    code: str
+    name: str
+    category: RuleCategory
+    #: Datasets without which this rule cannot run.
+    requires: frozenset[DatasetKind]
+    severity: Severity
+    what_is_checked: str
+    #: Document kinds that would help resolve an exception from this rule.
+    evidence_hints: tuple[DocumentKind, ...] = ()
+    #: Tags used to retrieve regulation for flags built from this rule.
+    regulatory_tags: tuple[str, ...] = ()
+
+
+class RuleFn(Protocol):
+    def __call__(self, ctx: RuleContext) -> RuleOutcome: ...
+
+
+@dataclass(frozen=True, slots=True)
+class Rule:
+    spec: RuleSpec
+    evaluate: RuleFn
+
+
+_REGISTRY: dict[str, Rule] = {}
+
+
+def rule(spec: RuleSpec) -> Callable[[RuleFn], RuleFn]:
+    """Registers a rule. Duplicate codes are a programming error, not a warning."""
+
+    def decorator(fn: RuleFn) -> RuleFn:
+        if spec.code in _REGISTRY:
+            raise ValueError(f"Duplicate rule code {spec.code}")
+        _REGISTRY[spec.code] = Rule(spec=spec, evaluate=fn)
+        return fn
+
+    return decorator
+
+
+def all_rules() -> list[Rule]:
+    return sorted(_REGISTRY.values(), key=lambda r: r.spec.code)
+
+
+def get_rule(code: str) -> Rule | None:
+    return _REGISTRY.get(code)
+
+
+# ----------------------------------------------------------------- executor
+@dataclass(slots=True)
+class ExecutedRule:
+    rule: Rule
+    outcome: RuleOutcome
+
+
+def execute(ctx: RuleContext, rules: Iterable[Rule] | None = None) -> list[ExecutedRule]:
+    """Runs every rule whose inputs are present; records the others as not run."""
+    results: list[ExecutedRule] = []
+    for candidate in rules if rules is not None else all_rules():
+        missing = [kind for kind in candidate.spec.requires if kind not in ctx.datasets]
+        if missing:
+            names = ", ".join(sorted(kind.value.replace("_", " ").title() for kind in missing))
+            results.append(
+                ExecutedRule(candidate, not_run(f"Requires {names}, which has not been provided."))
+            )
+            continue
+        try:
+            results.append(ExecutedRule(candidate, candidate.evaluate(ctx)))
+        except Exception as error:  # noqa: BLE001 - one bad rule must not stop a round
+            results.append(
+                ExecutedRule(
+                    candidate,
+                    RuleOutcome(
+                        RuleStatus.NOT_RUN,
+                        summary=f"Rule did not complete: {type(error).__name__}: {error}",
+                        skipped_reason=f"Rule error: {type(error).__name__}",
+                    ),
+                )
+            )
+    return results

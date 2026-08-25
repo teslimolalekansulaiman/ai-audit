@@ -1,0 +1,581 @@
+"""Sales and purchase register rules.
+
+Both registers share a shape, so the checks are written once and registered for
+each side with its own code and severities. Where the two genuinely differ they
+diverge: a missing customer tax ID is ordinary on a retail sale but notable on a
+purchase, and only purchases carry the non-deductible-input indicator.
+"""
+
+import re
+from collections import Counter, defaultdict
+from decimal import Decimal
+
+from ..domain.documents import DocumentKind
+from ..domain.money import quantise
+from ..domain.money import total as sum_money
+from ..investigation.enums import DatasetKind, RuleCategory, RuleStatus, Severity
+from .registry import ExceptionRecord, RegisterView, RuleContext, RuleOutcome, RuleSpec, not_run, passed, rule
+
+#: Descriptions that suggest input VAT which may not be deductible. An
+#: indicator for the auditor, never a conclusion - the register has no
+#: tax-treatment field to confirm it.
+_BLOCKED_HINTS = re.compile(
+    r"\b(entertain\w*|catering|restaurant|hospitality|staff\s+meal|club|leisure)\b", re.IGNORECASE
+)
+_IMPORT_HINTS = re.compile(r"\b(import\w*|customs|shipment|freight\s+inbound)\b", re.IGNORECASE)
+
+
+def _view(ctx: RuleContext, kind: DatasetKind) -> RegisterView:
+    return ctx.register(kind)
+
+
+def _exception(
+    row, computed: dict[str, str], view: RegisterView, *, amount=None, vat=None
+) -> ExceptionRecord:
+    return ExceptionRecord(
+        reference=row.reference,
+        computed=computed,
+        amount=amount,
+        vat_impact=vat,
+        row_id=row.row_id,
+        dataset_id=view.dataset_id,
+    )
+
+
+def _register_rules(kind: DatasetKind, prefix: str, side: str, tax_id_severity: Severity) -> None:
+    """Registers the shared catalogue for one register."""
+    requires = frozenset({kind})
+    category = RuleCategory.SALES if side == "sales" else RuleCategory.PURCHASE
+    counterparty = "customer" if side == "sales" else "supplier"
+    invoice_evidence = DocumentKind.SALES_INVOICE if side == "sales" else DocumentKind.PURCHASE_INVOICE
+
+    def spec(code: str, name: str, severity: Severity, checked: str, **kw) -> RuleSpec:
+        return RuleSpec(f"{prefix}-{code}", name, category, requires, severity, checked, **kw)
+
+    @rule(
+        spec(
+            "STR-001",
+            f"{side.title()} register has the required columns",
+            Severity.CRITICAL,
+            "Every required field was mapped to a column in the uploaded workbook.",
+        )
+    )
+    def structure(ctx: RuleContext) -> RuleOutcome:
+        view = _view(ctx, kind)
+        if not view.missing_fields:
+            return passed("All required columns mapped.", evaluated=1)
+        return RuleOutcome(
+            RuleStatus.EXCEPTION,
+            f"{len(view.missing_fields)} required column(s) could not be mapped: "
+            f"{', '.join(view.missing_fields)}.",
+            records_evaluated=1,
+            exceptions=[
+                ExceptionRecord(
+                    "Column mapping", {"missing": ", ".join(view.missing_fields)}, dataset_id=view.dataset_id
+                )
+            ],
+        )
+
+    @rule(
+        spec(
+            "CMP-001",
+            f"{side.title()} invoices have an invoice number",
+            Severity.HIGH,
+            "Every line carries an invoice reference.",
+        )
+    )
+    def invoice_numbers(ctx: RuleContext) -> RuleOutcome:
+        view = _view(ctx, kind)
+        bad = [r for r in view.rows if not r.invoice_number]
+        if not bad:
+            return passed("All lines carry an invoice number.", evaluated=len(view.rows))
+        return RuleOutcome(
+            RuleStatus.EXCEPTION,
+            f"{len(bad)} line(s) have no invoice number.",
+            records_evaluated=len(view.rows),
+            exceptions=[
+                _exception(r, {"row": str(r.row_number)}, view, amount=r.amount_excl_vat) for r in bad
+            ],
+            amount_affected=sum_money(r.amount_excl_vat for r in bad),
+        )
+
+    @rule(
+        spec(
+            "CMP-002",
+            f"{side.title()} invoices have a date",
+            Severity.HIGH,
+            "Every line carries a readable invoice date.",
+        )
+    )
+    def invoice_dates(ctx: RuleContext) -> RuleOutcome:
+        view = _view(ctx, kind)
+        bad = [r for r in view.rows if r.invoice_date is None]
+        if not bad:
+            return passed("All lines carry an invoice date.", evaluated=len(view.rows))
+        return RuleOutcome(
+            RuleStatus.EXCEPTION,
+            f"{len(bad)} line(s) have no readable invoice date.",
+            records_evaluated=len(view.rows),
+            exceptions=[
+                _exception(r, {"row": str(r.row_number)}, view, amount=r.amount_excl_vat) for r in bad
+            ],
+            amount_affected=sum_money(r.amount_excl_vat for r in bad),
+        )
+
+    @rule(
+        spec(
+            "CMP-003",
+            f"{counterparty.title()} tax ID present",
+            tax_id_severity,
+            f"Lines carry a {counterparty} tax identifier."
+            + (" Retail sales to unregistered customers legitimately have none." if side == "sales" else ""),
+            evidence_hints=(invoice_evidence,),
+        )
+    )
+    def tax_ids(ctx: RuleContext) -> RuleOutcome:
+        view = _view(ctx, kind)
+        bad = [r for r in view.rows if not r.counterparty_tax_id]
+        if not bad:
+            return passed(f"All lines carry a {counterparty} tax ID.", evaluated=len(view.rows))
+        status = (
+            RuleStatus.WARNING if tax_id_severity in (Severity.INFO, Severity.LOW) else RuleStatus.EXCEPTION
+        )
+        note = " Expected for sales to unregistered customers." if side == "sales" else ""
+        return RuleOutcome(
+            status,
+            f"{len(bad)} line(s) have no {counterparty} tax ID.{note}",
+            records_evaluated=len(view.rows),
+            exceptions=[
+                _exception(
+                    r,
+                    {"name": r.counterparty_name or "", "row": str(r.row_number)},
+                    view,
+                    amount=r.amount_excl_vat,
+                )
+                for r in bad
+            ],
+            amount_affected=sum_money(r.amount_excl_vat for r in bad),
+        )
+
+    @rule(
+        spec(
+            "ARI-001",
+            f"{side.title()} invoice arithmetic",
+            Severity.HIGH,
+            "Amount excluding VAT plus VAT equals the stated total, within the line tolerance.",
+            evidence_hints=(invoice_evidence,),
+            regulatory_tags=("invoice", "tax invoice"),
+        )
+    )
+    def arithmetic(ctx: RuleContext) -> RuleOutcome:
+        view = _view(ctx, kind)
+        exceptions, evaluated = [], 0
+        for row in view.rows:
+            if row.amount_excl_vat is None or row.vat_charged is None or row.total_incl_vat is None:
+                continue
+            evaluated += 1
+            expected = quantise(row.amount_excl_vat + row.vat_charged)
+            difference = quantise(row.total_incl_vat - expected)
+            if ctx.tolerance.within_line(difference):
+                continue
+            exceptions.append(
+                _exception(
+                    row,
+                    {
+                        "amount_excl_vat": str(row.amount_excl_vat),
+                        "vat_charged": str(row.vat_charged),
+                        "expected_total": str(expected),
+                        "stated_total": str(row.total_incl_vat),
+                        "difference": str(difference),
+                        "tolerance": str(ctx.tolerance.line),
+                    },
+                    view,
+                    amount=difference,
+                )
+            )
+        if not exceptions:
+            return passed(
+                "Invoice arithmetic agrees within tolerance.",
+                evaluated=evaluated,
+                tolerance=str(ctx.tolerance.line),
+            )
+        return RuleOutcome(
+            RuleStatus.EXCEPTION,
+            f"{len(exceptions)} invoice(s) where base plus VAT does not equal the stated total.",
+            records_evaluated=evaluated,
+            exceptions=exceptions,
+            # Value of the transactions in question; the arithmetic difference
+            # itself is far smaller and is carried in the metrics.
+            amount_affected=sum_money(
+                row.amount_excl_vat for row in view.rows if any(e.row_id == row.row_id for e in exceptions)
+            ),
+            metrics={
+                "tolerance": str(ctx.tolerance.line),
+                "total_difference": str(sum_money(e.amount for e in exceptions)),
+            },
+        )
+
+    @rule(
+        spec(
+            "RAT-001",
+            f"{side.title()} implied VAT rate is within an expected band",
+            Severity.HIGH,
+            "VAT divided by the base falls within the standard rate band. Zero-VAT lines are "
+            "assessed separately because the register carries no tax-treatment field.",
+            evidence_hints=(invoice_evidence,),
+            regulatory_tags=("tax rate", "standard rate"),
+        )
+    )
+    def rate_band(ctx: RuleContext) -> RuleOutcome:
+        view = _view(ctx, kind)
+        standard = ctx.standard_rate
+        exceptions, evaluated = [], 0
+        for row in view.rows:
+            if row.amount_excl_vat in (None, 0) or row.vat_charged is None or row.vat_charged == 0:
+                continue
+            evaluated += 1
+            implied = row.implied_vat_rate
+            if implied is None or ctx.tolerance.rate_matches(implied, standard):
+                continue
+            expected = quantise(row.amount_excl_vat * standard)
+            exceptions.append(
+                _exception(
+                    row,
+                    {
+                        "amount_excl_vat": str(row.amount_excl_vat),
+                        "vat_charged": str(row.vat_charged),
+                        "implied_rate": f"{implied:.4%}",
+                        "expected_rate": f"{standard:.2%}",
+                        "expected_vat": str(expected),
+                        "band": str(ctx.tolerance.rate_band),
+                    },
+                    view,
+                    amount=row.amount_excl_vat,
+                    vat=quantise(expected - row.vat_charged),
+                )
+            )
+        if not exceptions:
+            return passed(
+                "Implied VAT rates are within the expected band.",
+                evaluated=evaluated,
+                expected_rate=f"{standard:.2%}",
+            )
+        return RuleOutcome(
+            RuleStatus.EXCEPTION,
+            f"{len(exceptions)} invoice(s) carry a VAT rate outside the expected band.",
+            records_evaluated=evaluated,
+            exceptions=exceptions,
+            amount_affected=sum_money(e.amount for e in exceptions),
+            vat_impact=sum_money(e.vat_impact for e in exceptions),
+            metrics={"expected_rate": f"{standard:.2%}", "band": str(ctx.tolerance.rate_band)},
+        )
+
+    @rule(
+        spec(
+            "ZRO-001",
+            f"Zero-VAT {side} lines require tax-treatment validation",
+            Severity.HIGH,
+            "Lines carrying no VAT are counted and valued. They cannot be classified as zero-rated, "
+            "exempt, export or out of scope because the register has no tax-treatment field.",
+            evidence_hints=(invoice_evidence, DocumentKind.EXPORT_DOCUMENTATION, DocumentKind.CONTRACT),
+            regulatory_tags=("zero rated", "exempt", "export"),
+        )
+    )
+    def zero_vat(ctx: RuleContext) -> RuleOutcome:
+        view = _view(ctx, kind)
+        zero = [
+            r
+            for r in view.rows
+            if r.vat_charged is not None and r.vat_charged == 0 and r.amount_excl_vat not in (None, 0)
+        ]
+        if not zero:
+            return passed("No zero-VAT lines.", evaluated=len(view.rows))
+        value = sum_money(r.amount_excl_vat for r in zero)
+        hypothetical = quantise(value * ctx.standard_rate)
+        return RuleOutcome(
+            RuleStatus.WARNING,
+            f"{len(zero)} line(s) carry no VAT, totalling SAR {value:,}. Treatment requires validation.",
+            records_evaluated=len(view.rows),
+            exceptions=[
+                _exception(
+                    r,
+                    {
+                        "amount_excl_vat": str(r.amount_excl_vat),
+                        "description": r.description or "",
+                        "treatment": "REQUIRES VALIDATION",
+                    },
+                    view,
+                    amount=r.amount_excl_vat,
+                )
+                for r in zero
+            ],
+            amount_affected=value,
+            # Deliberately not a VAT impact: it is only an impact if the
+            # treatment turns out to be wrong, which evidence has not shown.
+            metrics={
+                "value_at_standard_rate_if_taxable": str(hypothetical),
+                "treatment_status": "UNVALIDATED",
+            },
+        )
+
+    @rule(
+        spec(
+            "DUP-001",
+            f"Duplicate {side} invoices",
+            Severity.HIGH,
+            "Lines matching on invoice number, counterparty and amount. Matching on the number "
+            "alone produces noise, since numbers legitimately recur across counterparties.",
+            evidence_hints=(invoice_evidence,),
+        )
+    )
+    def duplicates(ctx: RuleContext) -> RuleOutcome:
+        view = _view(ctx, kind)
+        groups: dict[tuple, list] = defaultdict(list)
+        for row in view.rows:
+            if not row.invoice_number:
+                continue
+            key = (
+                row.invoice_number.strip().upper(),
+                (row.counterparty_tax_id or row.counterparty_name or "").strip().upper(),
+                str(row.amount_excl_vat),
+            )
+            groups[key].append(row)
+        duplicated = [rows for rows in groups.values() if len(rows) > 1]
+        if not duplicated:
+            return passed("No duplicate invoices detected.", evaluated=len(view.rows))
+        exceptions = []
+        for rows in duplicated:
+            for row in rows[1:]:
+                exceptions.append(
+                    _exception(
+                        row,
+                        {
+                            "invoice_number": row.invoice_number or "",
+                            "counterparty": row.counterparty_name or "",
+                            "amount_excl_vat": str(row.amount_excl_vat),
+                            "occurrences": str(len(rows)),
+                            "match_key": "invoice number + counterparty + amount",
+                        },
+                        view,
+                        amount=row.amount_excl_vat,
+                        vat=row.vat_charged,
+                    )
+                )
+        return RuleOutcome(
+            RuleStatus.EXCEPTION,
+            f"{len(exceptions)} duplicated invoice line(s) detected.",
+            records_evaluated=len(view.rows),
+            exceptions=exceptions,
+            amount_affected=sum_money(e.amount for e in exceptions),
+            vat_impact=sum_money(e.vat_impact for e in exceptions),
+        )
+
+    @rule(
+        spec(
+            "NEG-001",
+            f"Negative {side} lines",
+            Severity.MEDIUM,
+            "Negative lines are identified. They are most likely credit notes, not errors - "
+            "the register has no document-type field to confirm it.",
+            evidence_hints=(DocumentKind.CREDIT_NOTE,),
+            regulatory_tags=("credit note", "adjustment"),
+        )
+    )
+    def negatives(ctx: RuleContext) -> RuleOutcome:
+        view = _view(ctx, kind)
+        negative = [r for r in view.rows if r.amount_excl_vat is not None and r.amount_excl_vat < 0]
+        if not negative:
+            return passed("No negative lines.", evaluated=len(view.rows))
+        return RuleOutcome(
+            RuleStatus.WARNING,
+            f"{len(negative)} negative line(s), most likely credit notes.",
+            records_evaluated=len(view.rows),
+            exceptions=[
+                _exception(
+                    r,
+                    {
+                        "amount_excl_vat": str(r.amount_excl_vat),
+                        "vat_charged": str(r.vat_charged),
+                        "description": r.description or "",
+                        "likely_type": "credit note",
+                    },
+                    view,
+                    amount=r.amount_excl_vat,
+                    vat=r.vat_charged,
+                )
+                for r in negative
+            ],
+            amount_affected=sum_money(r.amount_excl_vat for r in negative),
+        )
+
+    @rule(
+        spec(
+            "PER-001",
+            f"{side.title()} invoices fall within the return period",
+            Severity.MEDIUM,
+            "Invoice dates lie inside the period under audit. A line outside it may be a timing "
+            "difference rather than an error - the tax point cannot be determined from the register.",
+            evidence_hints=(invoice_evidence, DocumentKind.CONTRACT),
+            regulatory_tags=("tax point", "time of supply"),
+        )
+    )
+    def period(ctx: RuleContext) -> RuleOutcome:
+        view = _view(ctx, kind)
+        if ctx.period_from is None or ctx.period_to is None:
+            return not_run("The period under audit could not be determined from the VAT return.")
+        outside = [
+            r
+            for r in view.rows
+            if r.invoice_date and not (ctx.period_from <= r.invoice_date <= ctx.period_to)
+        ]
+        if not outside:
+            return passed(
+                "All invoice dates fall within the period.",
+                evaluated=len(view.rows),
+                period=f"{ctx.period_from} to {ctx.period_to}",
+            )
+        return RuleOutcome(
+            RuleStatus.WARNING,
+            f"{len(outside)} invoice(s) dated outside {ctx.period_from} to {ctx.period_to}.",
+            records_evaluated=len(view.rows),
+            exceptions=[
+                _exception(
+                    r,
+                    {
+                        "invoice_date": str(r.invoice_date),
+                        "period_from": str(ctx.period_from),
+                        "period_to": str(ctx.period_to),
+                        "amount_excl_vat": str(r.amount_excl_vat),
+                        "note": "may be a timing difference",
+                    },
+                    view,
+                    amount=r.amount_excl_vat,
+                    vat=r.vat_charged,
+                )
+                for r in outside
+            ],
+            amount_affected=sum_money(r.amount_excl_vat for r in outside),
+            vat_impact=sum_money(r.vat_charged for r in outside),
+        )
+
+    @rule(
+        spec(
+            "CON-001",
+            f"{counterparty.title()} concentration",
+            Severity.INFO,
+            f"Share of value attributable to the largest {counterparty}.",
+        )
+    )
+    def concentration(ctx: RuleContext) -> RuleOutcome:
+        view = _view(ctx, kind)
+        if not view.rows:
+            return passed("No rows to analyse.", evaluated=0)
+        totals = Counter()
+        for row in view.rows:
+            if row.amount_excl_vat:
+                totals[row.counterparty_name or "Unidentified"] += row.amount_excl_vat
+        if not totals:
+            return passed("No values to analyse.", evaluated=len(view.rows))
+        grand = sum(totals.values())
+        name, value = totals.most_common(1)[0]
+        share = (value / grand) if grand else Decimal(0)
+        return passed(
+            f"Largest {counterparty} is {share:.1%} of value.",
+            evaluated=len(view.rows),
+            largest=name,
+            largest_value=str(quantise(value)),
+            share=f"{share:.2%}",
+        )
+
+
+_register_rules(DatasetKind.SALES_REGISTER, "SR", "sales", Severity.INFO)
+_register_rules(DatasetKind.PURCHASE_REGISTER, "PR", "purchase", Severity.MEDIUM)
+
+
+# ------------------------------------------------- purchase-specific indicators
+@rule(
+    RuleSpec(
+        "PR-BLK-001",
+        "Purchases suggesting non-deductible input VAT",
+        RuleCategory.PURCHASE,
+        frozenset({DatasetKind.PURCHASE_REGISTER}),
+        Severity.MEDIUM,
+        "Descriptions mentioning entertainment, catering or similar. An indicator only: the "
+        "register has no field confirming deductibility, so this cannot be a conclusion.",
+        evidence_hints=(DocumentKind.PURCHASE_INVOICE, DocumentKind.CONTRACT),
+        regulatory_tags=("input tax", "non-deductible", "blocked expenses"),
+    )
+)
+def blocked_input_vat(ctx: RuleContext) -> RuleOutcome:
+    view = ctx.register(DatasetKind.PURCHASE_REGISTER)
+    hits = [r for r in view.rows if r.description and _BLOCKED_HINTS.search(r.description)]
+    if not hits:
+        return passed("No descriptions suggesting non-deductible input VAT.", evaluated=len(view.rows))
+    vat = sum_money(r.vat_charged for r in hits)
+    return RuleOutcome(
+        RuleStatus.WARNING,
+        f"{len(hits)} purchase(s) described in terms that often indicate non-deductible input VAT.",
+        records_evaluated=len(view.rows),
+        exceptions=[
+            ExceptionRecord(
+                r.reference,
+                {
+                    "description": r.description or "",
+                    "amount_excl_vat": str(r.amount_excl_vat),
+                    "vat_charged": str(r.vat_charged),
+                    "status": "INDICATOR ONLY",
+                },
+                amount=r.amount_excl_vat,
+                vat_impact=r.vat_charged,
+                row_id=r.row_id,
+                dataset_id=view.dataset_id,
+            )
+            for r in hits
+        ],
+        amount_affected=sum_money(r.amount_excl_vat for r in hits),
+        vat_impact=vat,
+    )
+
+
+@rule(
+    RuleSpec(
+        "PR-IMP-001",
+        "Zero-VAT purchases that may be imports",
+        RuleCategory.PURCHASE,
+        frozenset({DatasetKind.PURCHASE_REGISTER}),
+        Severity.INFO,
+        "Purchase lines carrying no VAT. Imports and reverse-charge supplies legitimately carry "
+        "none on the invoice, with the VAT accounted for on the return instead.",
+        evidence_hints=(DocumentKind.CUSTOMS_IMPORT,),
+        regulatory_tags=("import", "reverse charge"),
+    )
+)
+def import_indicators(ctx: RuleContext) -> RuleOutcome:
+    view = ctx.register(DatasetKind.PURCHASE_REGISTER)
+    zero = [r for r in view.rows if r.vat_charged is not None and r.vat_charged == 0 and r.amount_excl_vat]
+    if not zero:
+        return passed("No zero-VAT purchase lines.", evaluated=len(view.rows))
+    likely_import = [r for r in zero if r.description and _IMPORT_HINTS.search(r.description)]
+    value = sum_money(r.amount_excl_vat for r in zero)
+    return RuleOutcome(
+        RuleStatus.WARNING,
+        f"{len(zero)} purchase line(s) carry no VAT, totalling SAR {value:,}; "
+        f"{len(likely_import)} are described as imports.",
+        records_evaluated=len(view.rows),
+        exceptions=[
+            ExceptionRecord(
+                r.reference,
+                {
+                    "amount_excl_vat": str(r.amount_excl_vat),
+                    "description": r.description or "",
+                    "likely_import": str(bool(r.description and _IMPORT_HINTS.search(r.description))),
+                },
+                amount=r.amount_excl_vat,
+                row_id=r.row_id,
+                dataset_id=view.dataset_id,
+            )
+            for r in zero
+        ],
+        amount_affected=value,
+        metrics={"described_as_import": str(len(likely_import))},
+    )

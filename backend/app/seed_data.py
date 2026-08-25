@@ -130,7 +130,7 @@ SEED_CASES: list[dict[str, Any]] = [
         "previous_findings": "2020 audit: closed with no material adjustment; minor invoice formatting observations raised.",
         "creation_reason": "Significant drop in declared taxable supplies against the prior-year trend.",
         "tax_period_from": "2025-01-01",
-        "tax_period_to": "2025-06-30",
+        "tax_period_to": "2025-03-31",
         "manager": "Abdulrahman Al-Otaibi",
         "supervisor": "Reem Al-Ghamdi",
         "officer": "Jawaher Al-Amri",

@@ -27,6 +27,7 @@ from app.config import get_settings  # noqa: E402
 get_settings.cache_clear()
 
 from app.db import Base  # noqa: E402
+from app.investigation import models as investigation_models  # noqa: E402,F401
 from app.main import app  # noqa: E402
 from app.models import (  # noqa: E402,F401
     AuditCase,
@@ -63,15 +64,15 @@ def database() -> None:
 
 @pytest.fixture
 def clean_tables(database) -> None:
-    """Each test starts from an empty database."""
+    """Each test starts from an empty database.
+
+    Every mapped table, not a hand-kept list: the investigation schema grows,
+    and a table missed here leaks rows into the next test.
+    """
     engine = create_engine(TEST_DATABASE_URL)
+    tables = ", ".join(f'"{table.name}"' for table in Base.metadata.sorted_tables)
     with engine.begin() as conn:
-        conn.execute(
-            text(
-                "TRUNCATE llm_traces, case_assessments, case_documents, case_status_events, "
-                "audit_cases, taxpayer_activities, taxpayers CASCADE"
-            )
-        )
+        conn.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
     engine.dispose()
     yield
 

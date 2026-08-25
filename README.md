@@ -51,6 +51,21 @@ python -m app.seed          # load 10 demo cases (--reset to wipe and reload)
 uvicorn app.main:app --reload
 ```
 
+**The investigation demo**
+
+With the API running, load a complete two-round investigation into one case:
+
+```bash
+python -m app.demo.seed_investigation
+```
+
+It uploads a generated VAT return and sales/purchase registers (1,877 and 918
+rows, with fourteen documented defects planted in them), runs the initial
+round, approves two evidence recommendations, raises and sends a taxpayer
+request, receives a deliberately partial response, and runs an enhanced round
+over the enlarged evidence base. The other nine cases stay empty, so both the
+populated and the empty state are visible.
+
 **Frontend**
 
 ```bash
@@ -62,20 +77,44 @@ npm run dev                 # proxies /api to http://127.0.0.1:8000
 ## Features
 
 **Case workspace** — opening a case from the list adds it to the sidebar, where
-it stays available alongside any other open cases. Each open case carries its own
-sub-tabs:
+it stays available alongside any other open cases. Each open case carries the
+investigation workspace and the case's own context:
 
-- **Documents** — the landing tab. Attach the taxpayer's Excel workbooks by drag
-  and drop or the Insert files button, several at once. Each upload is validated
-  as a real workbook (not just by extension), its worksheet names and row counts
-  are extracted, and an identical file cannot be attached to the same case twice.
-  A rejected file never discards the rest of the batch — the auditor keeps what
-  was valid and sees exactly what failed and why.
+*Investigation*
+
+- **Data & Documents** — the landing tab. Attach the taxpayer's Excel workbooks
+  by drag and drop or the Insert files button, several at once, into typed
+  slots (VAT return, sales register, purchase register, and evidence kinds).
+  Each upload is validated as a real workbook rather than by extension, headers
+  are detected and mapped with a confidence score, worksheet names and row
+  counts are extracted, and an identical file cannot be attached twice. A
+  rejected file never discards the rest of the batch. The tab states plainly
+  which analyses will run on what is present and which will be skipped, before
+  a round is started.
+- **Validation & Calculations** — every rule that ran, grouped by dataset, with
+  its status, the records it evaluated and the exceptions it raised down to the
+  invoice line and the arithmetic behind each one.
+- **Reconciliation** — declared against reconstructed, for sales, purchases,
+  output VAT and input VAT, with each reconciling item categorised and the
+  remainder left explicitly unexplained.
+- **Audit Flags** — consolidated findings-in-waiting, each carrying the rules
+  that raised it, its lifecycle since the previous round, the amount affected
+  and the VAT impact where one can be calculated.
+- **Evidence Requests** — what to ask the taxpayer for, with a stated sampling
+  method and sample, an approval step, and the request as it was sent.
+- **Tax & Regulatory Analysis** — for each flag, the facts established, the
+  conditions still to establish, and passages retrieved from the regulatory
+  corpus. Nothing is cited that retrieval did not return.
+- **Auditor Assessment** — issues above materiality, with the decision control
+  that is the only route from a flag to a finding.
+- **Investigation History** — every round, upload, request and decision, in
+  order, with any earlier round readable exactly as it stood.
+
+*Case*
+
 - **Case details** — taxpayer registration, audit scope and assigned team.
 - **Status history** — the full transition trail, and the control to advance the
   case through the workflow.
-- **AI assessments** — run an assessment and read the result, with the model that
-  produced it shown alongside it.
 
 **Audit Cases page** — sortable table of every case showing the company name,
 TIN, VAT registration number, case number, creation date, last status update and
@@ -107,6 +146,65 @@ Cases move through six stages, in order:
 
 Every transition is appended to `case_status_events`, so a case carries a full
 audit trail and `days since last status update` is derived from real events.
+
+## VAT investigation
+
+The workspace runs an audit in rounds. Each round reads whatever data is on the
+case, records what it could and could not check, and adds to the case without
+replacing anything an earlier round produced.
+
+### Three layers, kept apart
+
+**Deterministic** — Python and SQL compute every figure. All money is `Decimal`,
+converted through `str()` so a float read out of a spreadsheet keeps the value
+the sheet displayed rather than acquiring binary noise. Tolerances are explicit
+and snapshotted into the round: ±0.02 on an invoice line, ±1.00 on an aggregate,
+±0.0015 on an implied VAT rate — wide enough that 15% of SAR 33.33 rounding to
+SAR 5.00 is not an exception, narrow enough that 5% charged instead of 15% is.
+**No arithmetic is ever asked of a model.**
+
+**AI investigation** — proposes explanations for a flag the deterministic layer
+already raised. It receives aggregates, never a register, and its output is
+stored in its own table, labelled in the UI as a hypothesis, and never mixed
+with a measured value.
+
+**Regulatory** — retrieves passages from an ingested corpus and cites what it
+retrieved, with the corpus named. When no corpus is loaded the tab says so.
+**A regulation is never recalled from a model's memory**, because a fabricated
+article number is worse than none.
+
+### Rule, flag, finding
+
+Three distinct things, in the data model and in the UI:
+
+| | What it is | Who creates it |
+| --- | --- | --- |
+| **Rule** | One deterministic check with a code, its required inputs and its tolerance | The engine, every round |
+| **Audit flag** | A concern consolidated from several rules, with a lifecycle across rounds | The engine, from rule outcomes |
+| **Finding** | An assessed position on the case | **Only an auditor's decision** |
+
+Rules live in `app/rules/` as a declarative `RuleSpec` plus a pure evaluation
+function, registered by decorator — never in a React component. A rule whose
+required dataset is absent is recorded as `NOT_RUN` with the missing dataset
+named. **A result is never fabricated for a check that could not run.**
+
+### Reconciling items, not false positives
+
+Import VAT and reverse charge appear on the return but not in the purchase
+register, so a naive comparison would raise a difference against every importer.
+They are computed as explicit reconciling items on the input VAT bridge, leaving
+only the genuinely unexplained remainder — the demo pack's 38 zero-VAT imports
+reconcile to nil while its planted sales variance does not.
+
+### Rounds and evidence
+
+A round recommends what evidence to request, with the population, a sampling
+method and a named sample. The auditor approves what they want, a request is
+raised and sent, and the taxpayer's response is attached against the request
+item that asked for it. The next round runs over the enlarged evidence base and
+records, per flag, whether the new evidence resolved it, partially resolved it,
+left it unchanged, or was insufficient — with the amount the evidence explained
+carried alongside the amount still outstanding.
 
 ## KSA tax identifier rules
 
@@ -170,6 +268,27 @@ normalised to E.164.
 | `GET`   | `/api/cases/{id}/status-history` | Every transition, oldest first       |
 | `GET`   | `/api/cases/{id}/traces`   | AI executions recorded against the case   |
 
+Everything below sits under `/api/cases/{id}/investigation`:
+
+| Method  | Path                            | Purpose                              |
+| ------- | ------------------------------- | ------------------------------------ |
+| `GET`   | `/summary`                      | Pack slots, rounds, and what will run |
+| `POST`  | `/documents`                    | Attach a typed document; supersedes an earlier one |
+| `POST`  | `/rounds`                       | Run an investigation round           |
+| `GET`   | `/validation`                   | Rule results; `?round=` pins a round |
+| `GET`   | `/validation/{rule}/exceptions` | The lines a rule excepted            |
+| `GET`   | `/reconciliation`               | Declared vs reconstructed, with items |
+| `GET`   | `/flags`                        | Consolidated flags and their lifecycle |
+| `GET`   | `/flags/{flag}`                 | One flag: rules, transactions, hypothesis |
+| `POST`  | `/flags/{flag}/decision`        | The auditor's decision on a flag     |
+| `GET`   | `/evidence`                     | Recommendations and taxpayer requests |
+| `PATCH` | `/recommendations/{id}`         | Approve, reprioritise or resize a sample |
+| `POST`  | `/requests`                     | Raise a request from approved recommendations |
+| `PATCH` | `/requests/{id}`                | Move a request through its lifecycle |
+| `GET`   | `/regulatory`                   | Retrieved passages, per flag         |
+| `GET`   | `/assessment`                   | Material issues, findings, confirmed impact |
+| `GET`   | `/timeline`                     | Every event on the case, in order    |
+
 Interactive documentation is served at `/docs`.
 
 The wire format is `snake_case`; the frontend maps it to `camelCase` in
@@ -182,11 +301,27 @@ taxpayers ──< taxpayer_activities          (GASTAT divisions, ordered)
     │
     └──< audit_cases ──< case_status_events     (append-only transition trail)
               │
-              ├──< case_documents              (attached Excel workbooks)
-              └──< case_assessments            (AI output + its provenance)
+              ├──< case_documents ──< datasets ──< register_rows / vat_return_boxes
+              │                          └──< column_mappings   (header match + confidence)
+              ├──< case_assessments             (AI output + its provenance)
+              ├──< investigation_rounds ──< round_inputs        (datasets pinned by checksum)
+              │         ├──< rule_results ──< rule_exceptions   (per line, with the arithmetic)
+              │         ├──< reconciliations ──< reconciliation_items
+              │         └──< flag_states ──< flag_narratives    (AI hypothesis, kept apart)
+              │                    └──< regulatory_citations    (retrieved, never recalled)
+              ├──< audit_flags ──< flag_rule_links
+              │         ├──< flag_decisions ──< findings        (the only route to a finding)
+              │         └──< evidence_recommendations ──< recommendation_samples
+              └──< taxpayer_requests ──< request_items ──< evidence_submissions
 
+investigation_events                         (the case timeline)
 llm_traces                                   (AI execution audit trail)
 ```
+
+An investigation round is append-only. A round pins the datasets it read by
+checksum, so its result can always be re-read against the exact inputs and
+policies it was produced under; re-uploading a register supersedes it for future
+rounds without touching what an earlier round analysed.
 
 `llm_traces` is written in its own transaction and references a case by its case
 number rather than a foreign key, so a trace survives a rollback of the request
@@ -201,7 +336,7 @@ details rather than creating a duplicate.
 
 ```bash
 cd backend
-pytest                    # 247 tests: domain, API, workspace, LLM architecture
+pytest                    # 416 tests: domain, rules, investigation, API, LLM architecture
 ruff check . && ruff format --check .
 ```
 
@@ -221,7 +356,11 @@ npm run lint
 ```
 backend/
   app/
-    domain/         KSA identifier rules, GASTAT catalogue, statuses, Excel validation
+    domain/         KSA identifier rules, GASTAT catalogue, statuses, money, VAT return schema
+    ingest/         header detection and mapping, register and return parsing
+    rules/          45 declarative VAT rules; pure functions over a snapshotted context
+    investigation/  rounds, reconciliation, flags, evidence, the tab views
+    demo/           the generated audit pack and the illustrative regulatory corpus
     routers/        FastAPI endpoints
     ai/             VAT audit agents, versioned prompts, RAG - model-agnostic
     llm/            LLM infrastructure; the only place a model is named
@@ -245,9 +384,11 @@ docs/
 frontend/
   src/
     components/     sidebar, case table, create-case form
-      case/         the open-case workspace and its sub-tabs
+      case/         the open case: section switcher, details, status history
+      investigation/  the eight investigation tabs and their shared primitives
     context/        reference data loaded once from the API
     hooks/          case list loading and mutation
+    investigation/  investigation API client, view types, display formatting
     lib/            API client, KSA validation, date and case-ID helpers
 ```
 
@@ -330,6 +471,13 @@ returned version, timestamp, latency, token usage, agent, case ID, prompt
 version, retrieval sources, fallback use and any error. Never recorded: API
 keys, authentication headers, prompt bodies or taxpayer content.
 
+Running without credentials, `LLM_TARGET=echo` answers every call from an
+offline stand-in that names itself in its reply, so a placeholder is never
+mistaken for analysis. It declares the capabilities it genuinely emulates
+(`json_output`, `embeddings`, `temperature`) and nothing more, so an agent
+requiring tool calling or vision still fails explicitly. A real platform
+declares nothing until an operator sets `LLM_CAPABILITIES`.
+
 `GET /api/llm/config` returns the active configuration with credentials
 redacted, so an operator can confirm what a deployment is pointed at.
 
@@ -343,13 +491,22 @@ embedding model invalidates the corpus and raises
 vectors. The in-memory store is the PoC implementation; the production target
 is pgvector in the same database.
 
+The regulatory corpus is ingested once at startup. For the demo that is a small
+set of illustrative passages which the UI labels as such on every citation;
+`LOAD_DEMO_REGULATORY_CORPUS=false` turns it off, and the Tax & Regulatory
+Analysis tab then reports that no corpus is loaded rather than falling back on
+what a model happens to remember.
+
 ### Architecture tests
 
 `backend/tests/test_llm_architecture.py` parses the application source and
 fails if provider knowledge leaks into it - no provider SDK imports, no direct
 LiteLLM use, no adapter imports, no hardcoded model names, endpoints or
 credentials, no provider branching, and no HUMAIN reference in code outside
-`app/llm/`. LiteLLM is asserted to be imported by exactly one file.
+`app/llm/`. LiteLLM is asserted to be imported by exactly one file. The scan
+covers the agents, the VAT domain, the rule engine, the ingest layer, the
+investigation workspace and the routers - the whole application above the
+adapter boundary.
 
 ### HUMAIN deployment
 

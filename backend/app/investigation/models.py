@@ -1,0 +1,601 @@
+"""Investigation ORM models.
+
+Two decisions carry most of the weight here:
+
+* **Datasets are versioned and pinned to a round.** ``round_inputs`` records the
+  exact dataset and checksum a round analysed, so replacing a file later cannot
+  retroactively change what an earlier round concluded.
+* **A flag has a stable identity and one immutable state per round.**
+  ``audit_flags`` is the identity, ``flag_states`` is the history. Nothing is
+  updated in place, so the trail of how an issue moved is never lost.
+"""
+
+import uuid
+from datetime import date, datetime
+from decimal import Decimal
+
+from sqlalchemy import (
+    Boolean,
+    Date,
+    DateTime,
+    ForeignKey,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy import (
+    Enum as SAEnum,
+)
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.dialects.postgresql import UUID as PgUUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from ..db import Base
+from ..domain.documents import DocumentKind
+from .enums import (
+    Applicability,
+    AuditorDecision,
+    ClassifiedBy,
+    DatasetKind,
+    EventType,
+    EvidenceStatus,
+    ExplanationCategory,
+    FlagStatus,
+    LifecycleTransition,
+    ParseStatus,
+    Priority,
+    RecommendationOrigin,
+    RecommendationStatus,
+    ReconciliationKind,
+    RequestItemStatus,
+    RequestStatus,
+    RoundStatus,
+    RoundTrigger,
+    RuleCategory,
+    RuleStatus,
+    Severity,
+)
+
+
+def _pk() -> Mapped[uuid.UUID]:
+    return mapped_column(PgUUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+
+
+def _money(**kw) -> Mapped[Decimal | None]:
+    """Numeric(18,2) — exact, never float."""
+    return mapped_column(Numeric(18, 2), **kw)
+
+
+def _now() -> Mapped[datetime]:
+    return mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+# ------------------------------------------------------------------ datasets
+class Dataset(Base):
+    """A parsed, versioned view of one uploaded document."""
+
+    __tablename__ = "datasets"
+    __table_args__ = (UniqueConstraint("case_id", "kind", "version", name="uq_dataset_version"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("audit_cases.id", ondelete="CASCADE"), index=True)
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("case_documents.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[DatasetKind] = mapped_column(SAEnum(DatasetKind, name="dataset_kind"), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    #: Content hash of the source file: what makes a round's inputs provable.
+    checksum: Mapped[str] = mapped_column(String(64), nullable=False)
+    parse_status: Mapped[ParseStatus] = mapped_column(
+        SAEnum(ParseStatus, name="parse_status"), nullable=False
+    )
+    sheet_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    header_row: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    row_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    skipped_rows: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    missing_fields: Mapped[list] = mapped_column(ARRAY(Text), nullable=False, default=list)
+    parse_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    period_from: Mapped[date | None] = mapped_column(Date, nullable=True)
+    period_to: Mapped[date | None] = mapped_column(Date, nullable=True)
+    #: Totals computed arithmetically at parse time, never by a model.
+    total_amount: Mapped[Decimal | None] = _money(nullable=True)
+    total_vat: Mapped[Decimal | None] = _money(nullable=True)
+    total_gross: Mapped[Decimal | None] = _money(nullable=True)
+    is_current: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, index=True)
+    created_at: Mapped[datetime] = _now()
+
+    mappings: Mapped[list["ColumnMapping"]] = relationship(cascade="all, delete-orphan", lazy="selectin")
+
+
+class ColumnMapping(Base):
+    """Which spreadsheet column supplied which canonical field."""
+
+    __tablename__ = "column_mappings"
+
+    id: Mapped[uuid.UUID] = _pk()
+    dataset_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("datasets.id", ondelete="CASCADE"), index=True)
+    field: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_header: Mapped[str] = mapped_column(String(255), nullable=False)
+    column_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    confidence: Mapped[Decimal] = mapped_column(Numeric(4, 3), nullable=False)
+    confirmed_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
+
+
+class VatReturnBox(Base):
+    __tablename__ = "vat_return_boxes"
+    __table_args__ = (UniqueConstraint("dataset_id", "box_key", name="uq_return_box"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    dataset_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("datasets.id", ondelete="CASCADE"), index=True)
+    box_code: Mapped[str] = mapped_column(String(8), nullable=False)
+    box_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    label: Mapped[str] = mapped_column(String(255), nullable=False)
+    section: Mapped[str] = mapped_column(String(32), nullable=False)
+    amount: Mapped[Decimal | None] = _money(nullable=True)
+    vat: Mapped[Decimal | None] = _money(nullable=True)
+    raw_label: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+
+
+class RegisterRow(Base):
+    """One invoice line from a sales or purchase register.
+
+    Sales and purchase registers share a shape, so they share a table; the
+    dataset's kind says which side it is. ``raw`` keeps the original cell values
+    beside the normalised ones so a parse can be audited.
+    """
+
+    __tablename__ = "register_rows"
+
+    id: Mapped[uuid.UUID] = _pk()
+    dataset_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("datasets.id", ondelete="CASCADE"), index=True)
+    row_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    invoice_number: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
+    invoice_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
+    counterparty_tax_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    counterparty_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    amount_excl_vat: Mapped[Decimal | None] = _money(nullable=True)
+    vat_charged: Mapped[Decimal | None] = _money(nullable=True)
+    total_incl_vat: Mapped[Decimal | None] = _money(nullable=True)
+    implied_vat_rate: Mapped[Decimal | None] = mapped_column(Numeric(10, 6), nullable=True)
+    raw: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+
+
+# -------------------------------------------------------------------- rounds
+class InvestigationRound(Base):
+    __tablename__ = "investigation_rounds"
+    __table_args__ = (UniqueConstraint("case_id", "round_number", name="uq_round_number"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("audit_cases.id", ondelete="CASCADE"), index=True)
+    round_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    trigger: Mapped[RoundTrigger] = mapped_column(SAEnum(RoundTrigger, name="round_trigger"), nullable=False)
+    status: Mapped[RoundStatus] = mapped_column(SAEnum(RoundStatus, name="round_status"), nullable=False)
+    started_at: Mapped[datetime] = _now()
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: The tolerance and materiality policy this round ran under.
+    policy: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    #: Headline counts, so the timeline needs no aggregation query.
+    summary: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+
+class RoundInput(Base):
+    """Pins exactly which dataset version a round analysed."""
+
+    __tablename__ = "round_inputs"
+    __table_args__ = (UniqueConstraint("round_id", "dataset_id", name="uq_round_input"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    round_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("investigation_rounds.id", ondelete="CASCADE"), index=True
+    )
+    dataset_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("datasets.id", ondelete="RESTRICT"))
+    kind: Mapped[DatasetKind] = mapped_column(SAEnum(DatasetKind, name="dataset_kind", create_type=False))
+    checksum: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+class RuleResult(Base):
+    __tablename__ = "rule_results"
+    __table_args__ = (UniqueConstraint("round_id", "rule_code", name="uq_rule_result"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    round_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("investigation_rounds.id", ondelete="CASCADE"), index=True
+    )
+    rule_code: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    rule_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    category: Mapped[RuleCategory] = mapped_column(SAEnum(RuleCategory, name="rule_category"), nullable=False)
+    status: Mapped[RuleStatus] = mapped_column(
+        SAEnum(RuleStatus, name="rule_status"), nullable=False, index=True
+    )
+    severity: Mapped[Severity] = mapped_column(SAEnum(Severity, name="severity"), nullable=False)
+    records_evaluated: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    records_affected: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    amount_affected: Mapped[Decimal | None] = _money(nullable=True)
+    vat_impact: Mapped[Decimal | None] = _money(nullable=True)
+    #: Named figures behind the result, e.g. declared / reconstructed / tolerance.
+    metrics: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    #: Set only when status is NOT_RUN; names the dataset that was missing.
+    skipped_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+    exceptions: Mapped[list["RuleException"]] = relationship(cascade="all, delete-orphan")
+
+
+class RuleException(Base):
+    """One record that failed one rule."""
+
+    __tablename__ = "rule_exceptions"
+
+    id: Mapped[uuid.UUID] = _pk()
+    rule_result_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("rule_results.id", ondelete="CASCADE"), index=True
+    )
+    dataset_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("datasets.id", ondelete="CASCADE"), nullable=True
+    )
+    register_row_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("register_rows.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    reference: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    #: The computed values behind the exception, for the drill-down table.
+    computed: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    amount: Mapped[Decimal | None] = _money(nullable=True)
+    vat_impact: Mapped[Decimal | None] = _money(nullable=True)
+
+
+# ------------------------------------------------------------ reconciliation
+class Reconciliation(Base):
+    __tablename__ = "reconciliations"
+    __table_args__ = (UniqueConstraint("round_id", "kind", name="uq_reconciliation"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    round_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("investigation_rounds.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[ReconciliationKind] = mapped_column(
+        SAEnum(ReconciliationKind, name="reconciliation_kind"), nullable=False
+    )
+    label: Mapped[str] = mapped_column(String(160), nullable=False)
+    declared: Mapped[Decimal | None] = _money(nullable=True)
+    reconstructed: Mapped[Decimal | None] = _money(nullable=True)
+    explained: Mapped[Decimal] = _money(nullable=False, default=0)
+    unexplained: Mapped[Decimal | None] = _money(nullable=True)
+    declared_source: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    reconstructed_source: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+
+    items: Mapped[list["ReconciliationItem"]] = relationship(cascade="all, delete-orphan", lazy="selectin")
+
+
+class ReconciliationItem(Base):
+    """A line in the difference bridge. Never classified automatically."""
+
+    __tablename__ = "reconciliation_items"
+
+    id: Mapped[uuid.UUID] = _pk()
+    reconciliation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("reconciliations.id", ondelete="CASCADE"), index=True
+    )
+    category: Mapped[ExplanationCategory] = mapped_column(
+        SAEnum(ExplanationCategory, name="explanation_category"), nullable=False
+    )
+    label: Mapped[str] = mapped_column(String(255), nullable=False)
+    amount: Mapped[Decimal] = _money(nullable=False)
+    classified_by: Mapped[ClassifiedBy] = mapped_column(
+        SAEnum(ClassifiedBy, name="classified_by"), nullable=False
+    )
+    source: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+
+# --------------------------------------------------------- flags & findings
+class AuditFlag(Base):
+    """A consolidated issue's stable identity across rounds.
+
+    The discriminator matters: keyed on code alone, two genuinely separate
+    instances of the same issue - say a difference in each of two periods -
+    would collapse into one and corrupt each other's history.
+    """
+
+    __tablename__ = "audit_flags"
+    __table_args__ = (UniqueConstraint("case_id", "flag_code", "discriminator", name="uq_flag_identity"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("audit_cases.id", ondelete="CASCADE"), index=True)
+    flag_code: Mapped[str] = mapped_column(String(48), nullable=False)
+    discriminator: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    first_raised_round: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = _now()
+
+    states: Mapped[list["FlagState"]] = relationship(
+        back_populates="flag", cascade="all, delete-orphan", order_by="FlagState.round_number"
+    )
+
+
+class FlagState(Base):
+    """One immutable assessment of a flag, for one round."""
+
+    __tablename__ = "flag_states"
+    __table_args__ = (UniqueConstraint("flag_id", "round_id", name="uq_flag_state_round"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    flag_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("audit_flags.id", ondelete="CASCADE"), index=True)
+    round_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("investigation_rounds.id", ondelete="CASCADE"), index=True
+    )
+    round_number: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    severity: Mapped[Severity] = mapped_column(
+        SAEnum(Severity, name="severity", create_type=False), nullable=False
+    )
+    status: Mapped[FlagStatus] = mapped_column(
+        SAEnum(FlagStatus, name="flag_status"), nullable=False, index=True
+    )
+    transition: Mapped[LifecycleTransition] = mapped_column(
+        SAEnum(LifecycleTransition, name="lifecycle_transition"), nullable=False
+    )
+    evidence_status: Mapped[EvidenceStatus] = mapped_column(
+        SAEnum(EvidenceStatus, name="evidence_status"), nullable=False
+    )
+
+    records_affected: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    amount_affected: Mapped[Decimal | None] = _money(nullable=True)
+    #: Omitted, never zeroed, when it cannot reasonably be calculated.
+    vat_impact: Mapped[Decimal | None] = _money(nullable=True)
+    #: For a partial resolution: what the evidence explained, and what remains.
+    explained_amount: Mapped[Decimal | None] = _money(nullable=True)
+
+    observation: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    why_flagged: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    recommended_step: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    evidence_available: Mapped[list] = mapped_column(ARRAY(Text), nullable=False, default=list)
+    evidence_missing: Mapped[list] = mapped_column(ARRAY(Text), nullable=False, default=list)
+    created_at: Mapped[datetime] = _now()
+
+    flag: Mapped[AuditFlag] = relationship(back_populates="states")
+    rule_links: Mapped[list["FlagRuleLink"]] = relationship(cascade="all, delete-orphan", lazy="selectin")
+
+
+class FlagRuleLink(Base):
+    """Which rule results support a flag in a given round."""
+
+    __tablename__ = "flag_rule_links"
+    __table_args__ = (UniqueConstraint("flag_state_id", "rule_result_id", name="uq_flag_rule"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    flag_state_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("flag_states.id", ondelete="CASCADE"), index=True
+    )
+    rule_result_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("rule_results.id", ondelete="CASCADE"))
+
+
+class FlagNarrative(Base):
+    """An AI hypothesis about a flag. Never a deterministic field.
+
+    Stored apart from every computed value so a hypothesis can never be mistaken
+    for a measurement, and carrying its own provenance so it stays attributable
+    after the model configuration moves on.
+    """
+
+    __tablename__ = "flag_narratives"
+
+    id: Mapped[uuid.UUID] = _pk()
+    flag_state_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("flag_states.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[str] = mapped_column(String(48), nullable=False, default="HYPOTHESIS")
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    model_role: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    target: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    adapter: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    model: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    prompt_version: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    trace_id: Mapped[uuid.UUID | None] = mapped_column(PgUUID(as_uuid=True), nullable=True)
+    created_at: Mapped[datetime] = _now()
+
+
+class RegulatoryCitation(Base):
+    """A retrieved regulatory passage. Only ever from an ingested corpus."""
+
+    __tablename__ = "regulatory_citations"
+
+    id: Mapped[uuid.UUID] = _pk()
+    flag_state_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("flag_states.id", ondelete="CASCADE"), index=True
+    )
+    source_document: Mapped[str] = mapped_column(String(255), nullable=False)
+    article: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    extract: Mapped[str] = mapped_column(Text, nullable=False)
+    relevance: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    applicability: Mapped[Applicability] = mapped_column(
+        SAEnum(Applicability, name="applicability"), nullable=False
+    )
+    retrieval_score: Mapped[Decimal | None] = mapped_column(Numeric(6, 4), nullable=True)
+    corpus_name: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    created_at: Mapped[datetime] = _now()
+
+
+class FlagDecision(Base):
+    """The auditor's conclusion. Authoritative."""
+
+    __tablename__ = "flag_decisions"
+
+    id: Mapped[uuid.UUID] = _pk()
+    flag_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("audit_flags.id", ondelete="CASCADE"), index=True)
+    round_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    decision: Mapped[AuditorDecision] = mapped_column(
+        SAEnum(AuditorDecision, name="auditor_decision"), nullable=False
+    )
+    rationale: Mapped[str] = mapped_column(Text, nullable=False)
+    decided_by: Mapped[str] = mapped_column(String(120), nullable=False, default="Auditor")
+    decided_at: Mapped[datetime] = _now()
+
+
+class Finding(Base):
+    """Created only by a CONFIRM_FINDING decision. Never by the engine."""
+
+    __tablename__ = "findings"
+
+    id: Mapped[uuid.UUID] = _pk()
+    case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("audit_cases.id", ondelete="CASCADE"), index=True)
+    flag_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("audit_flags.id", ondelete="CASCADE"), unique=True)
+    decision_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("flag_decisions.id", ondelete="CASCADE"))
+    round_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    statement: Mapped[str] = mapped_column(Text, nullable=False)
+    vat_impact: Mapped[Decimal | None] = _money(nullable=True)
+    created_at: Mapped[datetime] = _now()
+
+
+# --------------------------------------------------------- evidence workflow
+class EvidenceRecommendation(Base):
+    __tablename__ = "evidence_recommendations"
+
+    id: Mapped[uuid.UUID] = _pk()
+    round_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("investigation_rounds.id", ondelete="CASCADE"), index=True
+    )
+    flag_state_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("flag_states.id", ondelete="CASCADE"), index=True
+    )
+    document_kind: Mapped[DocumentKind] = mapped_column(
+        SAEnum(DocumentKind, name="document_kind"), nullable=False
+    )
+    proves: Mapped[str] = mapped_column(Text, nullable=False)
+    rationale: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    population_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    population_value: Mapped[Decimal | None] = _money(nullable=True)
+    sample_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    sample_value: Mapped[Decimal | None] = _money(nullable=True)
+    #: How the sample was chosen, so it can be reproduced and defended later.
+    sampling_method: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    sampling_criteria: Mapped[list] = mapped_column(ARRAY(Text), nullable=False, default=list)
+    priority: Mapped[Priority] = mapped_column(SAEnum(Priority, name="priority"), nullable=False)
+    status: Mapped[RecommendationStatus] = mapped_column(
+        SAEnum(RecommendationStatus, name="recommendation_status"), nullable=False
+    )
+    origin: Mapped[RecommendationOrigin] = mapped_column(
+        SAEnum(RecommendationOrigin, name="recommendation_origin"), nullable=False
+    )
+    auditor_comment: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[datetime] = _now()
+
+    samples: Mapped[list["RecommendationSample"]] = relationship(
+        cascade="all, delete-orphan", lazy="selectin"
+    )
+
+
+class RecommendationSample(Base):
+    """A transaction selected for a sample, and why it was selected."""
+
+    __tablename__ = "recommendation_samples"
+
+    id: Mapped[uuid.UUID] = _pk()
+    recommendation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("evidence_recommendations.id", ondelete="CASCADE"), index=True
+    )
+    register_row_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("register_rows.id", ondelete="CASCADE"), nullable=True
+    )
+    reference: Mapped[str] = mapped_column(String(160), nullable=False)
+    amount: Mapped[Decimal | None] = _money(nullable=True)
+    vat_amount: Mapped[Decimal | None] = _money(nullable=True)
+    selection_reason: Mapped[str] = mapped_column(String(255), nullable=False)
+    rank: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class TaxpayerRequest(Base):
+    __tablename__ = "taxpayer_requests"
+    __table_args__ = (UniqueConstraint("case_id", "request_number", name="uq_request_number"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("audit_cases.id", ondelete="CASCADE"), index=True)
+    request_number: Mapped[str] = mapped_column(String(24), nullable=False)
+    status: Mapped[RequestStatus] = mapped_column(
+        SAEnum(RequestStatus, name="request_status"), nullable=False
+    )
+    created_at: Mapped[datetime] = _now()
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    due_at: Mapped[date | None] = mapped_column(Date, nullable=True)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+    items: Mapped[list["RequestItem"]] = relationship(cascade="all, delete-orphan", lazy="selectin")
+
+
+class RequestItem(Base):
+    __tablename__ = "request_items"
+
+    id: Mapped[uuid.UUID] = _pk()
+    request_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("taxpayer_requests.id", ondelete="CASCADE"), index=True
+    )
+    recommendation_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("evidence_recommendations.id", ondelete="SET NULL"), nullable=True
+    )
+    flag_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("audit_flags.id", ondelete="SET NULL"), nullable=True
+    )
+    document_kind: Mapped[DocumentKind] = mapped_column(
+        SAEnum(DocumentKind, name="document_kind", create_type=False), nullable=False
+    )
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    period_from: Mapped[date | None] = mapped_column(Date, nullable=True)
+    period_to: Mapped[date | None] = mapped_column(Date, nullable=True)
+    transaction_refs: Mapped[list] = mapped_column(ARRAY(Text), nullable=False, default=list)
+    status: Mapped[RequestItemStatus] = mapped_column(
+        SAEnum(RequestItemStatus, name="request_item_status"), nullable=False
+    )
+
+
+class EvidenceSubmission(Base):
+    """Links a received document to what was asked for. Received ≠ sufficient."""
+
+    __tablename__ = "evidence_submissions"
+
+    id: Mapped[uuid.UUID] = _pk()
+    request_item_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("request_items.id", ondelete="CASCADE"), index=True
+    )
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("case_documents.id", ondelete="CASCADE"), index=True
+    )
+    received_at: Mapped[datetime] = _now()
+    sufficiency: Mapped[str] = mapped_column(String(32), nullable=False, default="PENDING_REVIEW")
+    reviewed_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    review_note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+
+class InvestigationEvent(Base):
+    """Append-only timeline behind Investigation History."""
+
+    __tablename__ = "investigation_events"
+
+    id: Mapped[uuid.UUID] = _pk()
+    case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("audit_cases.id", ondelete="CASCADE"), index=True)
+    round_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    event_type: Mapped[EventType] = mapped_column(SAEnum(EventType, name="event_type"), nullable=False)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    detail: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    actor: Mapped[str] = mapped_column(String(120), nullable=False, default="System")
+    occurred_at: Mapped[datetime] = _now()
+
+
+class EvidenceRow(Base):
+    """A row from an additional-evidence dataset.
+
+    Evidence types differ too much in shape to share fixed columns the way the
+    two registers do, so rows are held as JSON with the canonical keys the
+    parser mapped. The evidence rules read named keys, not positions.
+    """
+
+    __tablename__ = "evidence_rows"
+
+    id: Mapped[uuid.UUID] = _pk()
+    dataset_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("datasets.id", ondelete="CASCADE"), index=True)
+    row_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    data: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)

@@ -1,24 +1,34 @@
 /** Workspace navigation: the case list, or one open case on one of its tabs. */
 
-import type { CaseFilesIcon } from './components/Icons'
-
-export interface CaseTab {
-  key: CaseTabKey
-  label: string
-}
-
-/** Documents is first: attaching the taxpayer's workbooks starts the desk audit. */
-export const CASE_TABS = [
-  { key: 'documents', label: 'Documents' },
-  { key: 'details', label: 'Case details' },
-  { key: 'status', label: 'Status history' },
-  { key: 'assessments', label: 'AI assessments' },
+/**
+ * Investigation tabs, in the order the audit actually proceeds. Documents is
+ * first because attaching the pack is what starts the investigation.
+ */
+export const INVESTIGATION_TABS = [
+  { key: 'data', label: 'Data & Documents' },
+  { key: 'validation', label: 'Validation & Calculations' },
+  { key: 'reconciliation', label: 'Reconciliation' },
+  { key: 'flags', label: 'Audit Flags' },
+  { key: 'evidence', label: 'Evidence Requests' },
+  { key: 'regulatory', label: 'Tax & Regulatory Analysis' },
+  { key: 'assessment', label: 'Auditor Assessment' },
+  { key: 'history', label: 'Investigation History' },
 ] as const
 
+/** Case context sits beside the investigation, not inside it. */
+export const CASE_TABS = [
+  { key: 'details', label: 'Case details' },
+  { key: 'status', label: 'Status history' },
+] as const
+
+export type InvestigationTabKey = (typeof INVESTIGATION_TABS)[number]['key']
 export type CaseTabKey = (typeof CASE_TABS)[number]['key']
+export type TabKey = InvestigationTabKey | CaseTabKey
 
-export const DEFAULT_CASE_TAB: CaseTabKey = 'documents'
+export const DEFAULT_CASE_TAB: TabKey = 'data'
 
-export type View = { kind: 'cases' } | { kind: 'case'; caseId: string; tab: CaseTabKey }
+export function isInvestigationTab(tab: TabKey): tab is InvestigationTabKey {
+  return INVESTIGATION_TABS.some((entry) => entry.key === tab)
+}
 
-export type IconComponent = typeof CaseFilesIcon
+export type View = { kind: 'cases' } | { kind: 'case'; caseId: string; tab: TabKey }

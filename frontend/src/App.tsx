@@ -6,7 +6,7 @@ import { StateNotice } from './components/StateNotice'
 import { CaseWorkspace } from './components/case/CaseWorkspace'
 import { ReferenceProvider } from './context/ReferenceProvider'
 import { useCases } from './hooks/useCases'
-import { DEFAULT_CASE_TAB, type CaseTabKey, type View } from './navigation'
+import { DEFAULT_CASE_TAB, type TabKey, type View } from './navigation'
 import type { AuditCase } from './types'
 
 /** Full-page fallback shown before the reference data is available. */
@@ -25,7 +25,7 @@ function Workspace() {
   /** Cases the auditor has opened, in the order they were opened. */
   const [openCaseIds, setOpenCaseIds] = useState<string[]>([])
 
-  const openCase = useCallback((caseId: string, tab: CaseTabKey = DEFAULT_CASE_TAB) => {
+  const openCase = useCallback((caseId: string, tab: TabKey = DEFAULT_CASE_TAB) => {
     setOpenCaseIds((current) => (current.includes(caseId) ? current : [...current, caseId]))
     setView({ kind: 'case', caseId, tab })
   }, [])

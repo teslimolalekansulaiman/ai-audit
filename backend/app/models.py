@@ -28,6 +28,7 @@ from sqlalchemy.dialects.postgresql import UUID as PgUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
+from .domain.documents import DocumentKind, DocumentPack, ValidationStatus
 from .domain.status import AssessmentKind, CaseStatus, PlaceOfAudit, TaxpayerSize, TaxType
 
 
@@ -289,6 +290,24 @@ class CaseDocument(Base):
     case_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("audit_cases.id", ondelete="CASCADE"), nullable=False, index=True
     )
+
+    #: What this document is. Drives which slot it fills and which rules it enables.
+    document_kind: Mapped[DocumentKind] = mapped_column(
+        SAEnum(DocumentKind, name="document_kind"), nullable=False, default=DocumentKind.OTHER, index=True
+    )
+    pack: Mapped[DocumentPack] = mapped_column(
+        SAEnum(DocumentPack, name="document_pack"),
+        nullable=False,
+        default=DocumentPack.ADDITIONAL,
+        index=True,
+    )
+    validation_status: Mapped[ValidationStatus] = mapped_column(
+        SAEnum(ValidationStatus, name="document_validation_status"),
+        nullable=False,
+        default=ValidationStatus.UPLOADED,
+    )
+    #: Set when this document is superseded by a re-upload of the same slot.
+    superseded_by: Mapped[uuid.UUID | None] = mapped_column(PgUUID(as_uuid=True), nullable=True)
 
     filename: Mapped[str] = mapped_column(String(255), nullable=False)
     content_type: Mapped[str] = mapped_column(String(128), nullable=False)

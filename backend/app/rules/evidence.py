@@ -1,0 +1,264 @@
+"""Evidence-enabled rules.
+
+These stay dormant until the taxpayer supplies the dataset they need. Until
+then the executor records them as NOT_RUN, naming what is missing, so the
+auditor can see what an analysis would become rather than assuming it was done.
+"""
+
+from decimal import Decimal
+
+from ..domain.documents import DocumentKind
+from ..domain.money import ZERO, quantise
+from ..domain.money import total as sum_money
+from ..investigation.enums import DatasetKind, RuleCategory, RuleStatus, Severity
+from .registry import ExceptionRecord, RuleContext, RuleOutcome, RuleSpec, not_run, passed, rule
+
+#: Treatments a sampled invoice may evidence. Anything else is not accepted as
+#: resolving the question - an unrecognised label is not evidence.
+_ACCEPTED_TREATMENTS = {"EXPORT", "ZERO_RATED", "EXEMPT", "OUT_OF_SCOPE", "STANDARD_RATED"}
+
+
+@rule(
+    RuleSpec(
+        "EV-INV-001",
+        "Sampled sales invoices establish the tax treatment of zero-VAT sales",
+        RuleCategory.EVIDENCE,
+        frozenset({DatasetKind.SALES_REGISTER, DatasetKind.SALES_INVOICE}),
+        Severity.HIGH,
+        "Each zero-VAT register line is matched to a supplied invoice, and the treatment it "
+        "evidences is recorded. Lines with no matching invoice remain unresolved.",
+        evidence_hints=(DocumentKind.SALES_INVOICE, DocumentKind.EXPORT_DOCUMENTATION),
+        regulatory_tags=("zero rated", "export", "exempt"),
+    )
+)
+def invoice_treatment(ctx: RuleContext) -> RuleOutcome:
+    register = ctx.register(DatasetKind.SALES_REGISTER)
+    evidence = ctx.datasets.get(DatasetKind.SALES_INVOICE)
+    rows = getattr(evidence, "rows", [])
+
+    supported: dict[str, dict] = {}
+    for item in rows:
+        data = item if isinstance(item, dict) else getattr(item, "data", {})
+        reference = str(data.get("invoice_number") or "").strip().upper()
+        treatment = str(data.get("tax_treatment") or "").strip().upper().replace(" ", "_")
+        if reference and treatment in _ACCEPTED_TREATMENTS:
+            supported[reference] = {
+                "treatment": treatment,
+                "evidence_ref": str(data.get("evidence_reference") or ""),
+            }
+
+    zero_rows = [
+        r for r in register.rows if r.vat_charged is not None and r.vat_charged == 0 and r.amount_excl_vat
+    ]
+    if not zero_rows:
+        return passed("No zero-VAT sales to establish.", evaluated=0)
+
+    resolved, unresolved = [], []
+    for row in zero_rows:
+        key = (row.invoice_number or "").strip().upper()
+        (resolved if key in supported else unresolved).append(row)
+
+    resolved_value = sum_money(r.amount_excl_vat for r in resolved)
+    unresolved_value = sum_money(r.amount_excl_vat for r in unresolved)
+    metrics = {
+        "zero_vat_lines": str(len(zero_rows)),
+        "evidenced": str(len(resolved)),
+        "unevidenced": str(len(unresolved)),
+        "evidenced_value": str(resolved_value),
+        "unevidenced_value": str(unresolved_value),
+    }
+
+    if not unresolved:
+        return passed(
+            f"All {len(zero_rows)} zero-VAT sales are evidenced.", evaluated=len(zero_rows), **metrics
+        )
+
+    return RuleOutcome(
+        RuleStatus.EXCEPTION,
+        f"{len(unresolved)} of {len(zero_rows)} zero-VAT sales remain unevidenced "
+        f"(SAR {unresolved_value:,} of SAR {quantise(resolved_value + unresolved_value):,}).",
+        records_evaluated=len(zero_rows),
+        exceptions=[
+            ExceptionRecord(
+                r.reference,
+                {
+                    "amount_excl_vat": str(r.amount_excl_vat),
+                    "description": r.description or "",
+                    "treatment": "STILL UNVALIDATED",
+                },
+                amount=r.amount_excl_vat,
+                row_id=r.row_id,
+                dataset_id=register.dataset_id,
+            )
+            for r in unresolved
+        ],
+        amount_affected=unresolved_value,
+        metrics=metrics,
+    )
+
+
+@rule(
+    RuleSpec(
+        "EV-INV-002",
+        "Sampled invoice amounts agree with the register",
+        RuleCategory.EVIDENCE,
+        frozenset({DatasetKind.SALES_REGISTER, DatasetKind.SALES_INVOICE}),
+        Severity.HIGH,
+        "Where an invoice was supplied, its amount matches the register line.",
+        evidence_hints=(DocumentKind.SALES_INVOICE,),
+    )
+)
+def invoice_amounts(ctx: RuleContext) -> RuleOutcome:
+    register = ctx.register(DatasetKind.SALES_REGISTER)
+    evidence = ctx.datasets.get(DatasetKind.SALES_INVOICE)
+    rows = getattr(evidence, "rows", [])
+    by_reference = {(r.invoice_number or "").strip().upper(): r for r in register.rows}
+
+    exceptions, evaluated = [], 0
+    for item in rows:
+        data = item if isinstance(item, dict) else getattr(item, "data", {})
+        reference = str(data.get("invoice_number") or "").strip().upper()
+        row = by_reference.get(reference)
+        amount = data.get("amount_excl_vat")
+        if row is None or amount is None:
+            continue
+        evaluated += 1
+        supplied = Decimal(str(amount))
+        difference = quantise(supplied - (row.amount_excl_vat or ZERO))
+        if ctx.tolerance.within_line(difference):
+            continue
+        exceptions.append(
+            ExceptionRecord(
+                reference,
+                {
+                    "register_amount": str(row.amount_excl_vat),
+                    "invoice_amount": str(supplied),
+                    "difference": str(difference),
+                    "tolerance": str(ctx.tolerance.line),
+                },
+                amount=difference,
+                row_id=row.row_id,
+                dataset_id=register.dataset_id,
+            )
+        )
+
+    if not evaluated:
+        return not_run("No supplied invoice could be matched to a register line.")
+    if not exceptions:
+        return passed(f"All {evaluated} supplied invoices agree with the register.", evaluated=evaluated)
+    return RuleOutcome(
+        RuleStatus.EXCEPTION,
+        f"{len(exceptions)} supplied invoice(s) disagree with the register.",
+        records_evaluated=evaluated,
+        exceptions=exceptions,
+        amount_affected=sum_money(e.amount for e in exceptions),
+    )
+
+
+@rule(
+    RuleSpec(
+        "EV-TB-001",
+        "Trial balance revenue agrees with declared sales",
+        RuleCategory.EVIDENCE,
+        frozenset({DatasetKind.VAT_RETURN, DatasetKind.TRIAL_BALANCE}),
+        Severity.HIGH,
+        "Revenue per the trial balance against total sales on the return.",
+        evidence_hints=(DocumentKind.TRIAL_BALANCE, DocumentKind.GENERAL_LEDGER),
+        regulatory_tags=("taxable supplies",),
+    )
+)
+def trial_balance_revenue(ctx: RuleContext) -> RuleOutcome:
+    vat_return = ctx.vat_return()
+    trial = ctx.datasets.get(DatasetKind.TRIAL_BALANCE)
+    rows = getattr(trial, "rows", [])
+
+    revenue = Decimal(0)
+    for item in rows:
+        data = item if isinstance(item, dict) else getattr(item, "data", {})
+        category = str(data.get("category") or "").strip().upper()
+        if category != "REVENUE":
+            continue
+        credit = Decimal(str(data.get("credit") or 0))
+        debit = Decimal(str(data.get("debit") or 0))
+        revenue += credit - debit
+
+    revenue = quantise(revenue)
+    declared = vat_return.amount("total_sales")
+    if declared is None:
+        return not_run("Total sales is not present in the return.")
+    if revenue == 0:
+        return not_run("No revenue accounts were identified in the trial balance.")
+
+    difference = quantise(declared - revenue)
+    metrics = {
+        "declared_sales": str(declared),
+        "trial_balance_revenue": str(revenue),
+        "difference": str(difference),
+        "tolerance": str(ctx.tolerance.aggregate),
+    }
+    if ctx.tolerance.within_aggregate(difference):
+        return passed("Declared sales agree with trial balance revenue.", evaluated=1, **metrics)
+    return RuleOutcome(
+        RuleStatus.EXCEPTION,
+        f"Declared sales differ from trial balance revenue by SAR {abs(difference):,}.",
+        records_evaluated=1,
+        exceptions=[ExceptionRecord("Revenue", metrics, amount=difference)],
+        amount_affected=difference,
+        metrics=metrics,
+    )
+
+
+@rule(
+    RuleSpec(
+        "EV-TB-002",
+        "Trial balance output VAT account agrees with the return",
+        RuleCategory.EVIDENCE,
+        frozenset({DatasetKind.VAT_RETURN, DatasetKind.TRIAL_BALANCE}),
+        Severity.HIGH,
+        "The output VAT control account against output VAT declared on the return.",
+        evidence_hints=(DocumentKind.TRIAL_BALANCE, DocumentKind.GENERAL_LEDGER),
+        regulatory_tags=("output vat", "vat control account"),
+    )
+)
+def trial_balance_output_vat(ctx: RuleContext) -> RuleOutcome:
+    vat_return = ctx.vat_return()
+    trial = ctx.datasets.get(DatasetKind.TRIAL_BALANCE)
+    rows = getattr(trial, "rows", [])
+
+    control = Decimal(0)
+    found = False
+    for item in rows:
+        data = item if isinstance(item, dict) else getattr(item, "data", {})
+        if str(data.get("category") or "").strip().upper() != "OUTPUT_VAT":
+            continue
+        found = True
+        control += Decimal(str(data.get("credit") or 0)) - Decimal(str(data.get("debit") or 0))
+
+    if not found:
+        return not_run("No output VAT control account was identified in the trial balance.")
+
+    control = quantise(control)
+    declared = vat_return.vat("standard_rated_sales")
+    if declared is None:
+        return not_run("Output VAT is not present in the return.")
+
+    difference = quantise(declared - control)
+    metrics = {
+        "declared_output_vat": str(declared),
+        "control_account": str(control),
+        "difference": str(difference),
+        "tolerance": str(ctx.tolerance.aggregate),
+    }
+    if ctx.tolerance.within_aggregate(difference):
+        return passed("Output VAT agrees with the control account.", evaluated=1, **metrics)
+    return RuleOutcome(
+        RuleStatus.EXCEPTION,
+        f"Output VAT differs from the control account by SAR {abs(difference):,}.",
+        records_evaluated=1,
+        exceptions=[
+            ExceptionRecord("Output VAT control account", metrics, amount=difference, vat_impact=difference)
+        ],
+        amount_affected=difference,
+        vat_impact=difference,
+        metrics=metrics,
+    )

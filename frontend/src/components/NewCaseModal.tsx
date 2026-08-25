@@ -3,6 +3,7 @@ import { useReference } from '../context/reference'
 import { ApiError, api } from '../lib/api'
 import { isValidCaseId } from '../lib/caseId'
 import { isRangeValid } from '../lib/dates'
+import { useModalDismiss } from '../hooks/useModalDismiss'
 import {
   normaliseDigits,
   validateEmail,
@@ -72,20 +73,10 @@ export function NewCaseModal({ onCreate, onClose }: NewCaseModalProps) {
   const [isSubmitting, setIsSubmitting] = useState(false)
   const firstFieldRef = useRef<HTMLInputElement>(null)
 
+  useModalDismiss(onClose)
   useEffect(() => {
     firstFieldRef.current?.focus()
-    const { overflow } = document.body.style
-    document.body.style.overflow = 'hidden'
-
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') onClose()
-    }
-    document.addEventListener('keydown', onKeyDown)
-    return () => {
-      document.removeEventListener('keydown', onKeyDown)
-      document.body.style.overflow = overflow
-    }
-  }, [onClose])
+  }, [])
 
   // Pre-fill the case ID from the server so the form opens ready to submit.
   // The field stays editable and Generate re-fetches the next free number.

@@ -10,7 +10,14 @@ during development - without this package changing.
     rag      regulatory retrieval-augmented generation
 """
 
-from .agents import Agent, AgentSpec, AuditReportAgent, DocumentAnalysisAgent, VatInvestigationAgent
+from .agents import (
+    Agent,
+    AgentSpec,
+    AuditReportAgent,
+    DocumentAnalysisAgent,
+    FlagHypothesisAgent,
+    VatInvestigationAgent,
+)
 from .rag import (
     Document,
     EmbeddingBinding,
@@ -30,6 +37,7 @@ __all__ = [
     "AuditReportAgent",
     "Document",
     "DocumentAnalysisAgent",
+    "FlagHypothesisAgent",
     "EmbeddingBinding",
     "EmbeddingConfigurationChanged",
     "InMemoryVectorStore",

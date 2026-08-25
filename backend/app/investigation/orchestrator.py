@@ -1,0 +1,490 @@
+"""Running an investigation round.
+
+A round is an immutable analysis of a pinned set of inputs:
+
+1. pin the current dataset versions and snapshot the policy
+2. execute every rule whose inputs are present; record the rest as not run
+3. build the reconciliation bridges
+4. consolidate rule results into flags, and compare with the previous round
+5. recommend evidence for the flags still open
+6. record the timeline
+
+Running a new round never modifies an earlier one.
+"""
+
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from decimal import Decimal
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ..domain.money import MaterialityPolicy, TolerancePolicy, quantise
+from ..rules import RegisterView, ReturnView, RowView, RuleContext, execute
+from ..rules.registry import ExecutedRule
+from .enums import (
+    DatasetKind,
+    EventType,
+    EvidenceStatus,
+    FlagStatus,
+    LifecycleTransition,
+    RecommendationOrigin,
+    RecommendationStatus,
+    RoundStatus,
+    RoundTrigger,
+    RuleStatus,
+)
+from .flags import ConsolidatedFlag, consolidate, transition_for
+from .models import (
+    AuditFlag,
+    Dataset,
+    EvidenceRecommendation,
+    EvidenceRow,
+    FlagRuleLink,
+    FlagState,
+    InvestigationEvent,
+    InvestigationRound,
+    RecommendationSample,
+    RegisterRow,
+    RoundInput,
+    RuleException,
+    RuleResult,
+    VatReturnBox,
+)
+from .reconciliation import build_bridges, persist_bridges
+from .sampling import select_sample
+
+#: Dataset kinds that are registers, and so become a RegisterView.
+_REGISTER_KINDS = (DatasetKind.SALES_REGISTER, DatasetKind.PURCHASE_REGISTER)
+
+
+@dataclass(slots=True)
+class EvidenceRowsView:
+    """Evidence datasets are read as named keys, not fixed columns."""
+
+    dataset_id: uuid.UUID
+    rows: list[dict]
+
+
+async def _current_datasets(session: AsyncSession, case_id: uuid.UUID) -> list[Dataset]:
+    result = await session.execute(
+        select(Dataset).where(Dataset.case_id == case_id, Dataset.is_current.is_(True))
+    )
+    return list(result.scalars())
+
+
+async def _build_views(session: AsyncSession, datasets: list[Dataset]) -> dict[DatasetKind, object]:
+    views: dict[DatasetKind, object] = {}
+    for dataset in datasets:
+        if dataset.parse_status.value == "FAILED":
+            continue
+
+        if dataset.kind is DatasetKind.VAT_RETURN:
+            boxes = (
+                await session.execute(select(VatReturnBox).where(VatReturnBox.dataset_id == dataset.id))
+            ).scalars()
+            amounts, vats = {}, {}
+            for box in boxes:
+                amounts[box.box_key] = box.amount
+                vats[box.box_key] = box.vat
+            views[dataset.kind] = ReturnView(
+                dataset.id, amounts, vats, dataset.period_from, dataset.period_to
+            )
+
+        elif dataset.kind in _REGISTER_KINDS:
+            rows = (
+                await session.execute(
+                    select(RegisterRow)
+                    .where(RegisterRow.dataset_id == dataset.id)
+                    .order_by(RegisterRow.row_number)
+                )
+            ).scalars()
+            views[dataset.kind] = RegisterView(
+                dataset_id=dataset.id,
+                kind=dataset.kind,
+                rows=[
+                    RowView(
+                        r.id,
+                        r.row_number,
+                        r.invoice_number,
+                        r.invoice_date,
+                        r.counterparty_tax_id,
+                        r.counterparty_name,
+                        r.description,
+                        r.amount_excl_vat,
+                        r.vat_charged,
+                        r.total_incl_vat,
+                        r.implied_vat_rate,
+                    )
+                    for r in rows
+                ],
+                missing_fields=list(dataset.missing_fields or []),
+                total_amount=dataset.total_amount or Decimal("0.00"),
+                total_vat=dataset.total_vat or Decimal("0.00"),
+                total_gross=dataset.total_gross or Decimal("0.00"),
+            )
+        else:
+            rows = (
+                await session.execute(
+                    select(EvidenceRow)
+                    .where(EvidenceRow.dataset_id == dataset.id)
+                    .order_by(EvidenceRow.row_number)
+                )
+            ).scalars()
+            views[dataset.kind] = EvidenceRowsView(dataset.id, [row.data for row in rows])
+    return views
+
+
+async def _flags_with_received_evidence(session: AsyncSession, case_id: uuid.UUID) -> set[str]:
+    """Flag codes for which a requested document has actually been received."""
+    from ..models import CaseDocument
+    from .models import EvidenceSubmission, RequestItem
+
+    result = await session.execute(
+        select(AuditFlag.flag_code)
+        .join(RequestItem, RequestItem.flag_id == AuditFlag.id)
+        .join(EvidenceSubmission, EvidenceSubmission.request_item_id == RequestItem.id)
+        .join(CaseDocument, CaseDocument.id == EvidenceSubmission.document_id)
+        .where(AuditFlag.case_id == case_id)
+    )
+    return set(result.scalars())
+
+
+async def _previous_states(
+    session: AsyncSession, case_id: uuid.UUID, round_number: int
+) -> dict[str, FlagState]:
+    """The most recent state of every flag before this round."""
+    result = await session.execute(
+        select(FlagState, AuditFlag)
+        .join(AuditFlag, AuditFlag.id == FlagState.flag_id)
+        .where(AuditFlag.case_id == case_id, FlagState.round_number < round_number)
+        .order_by(FlagState.round_number)
+    )
+    latest: dict[str, FlagState] = {}
+    for state, flag in result.all():
+        latest[flag.flag_code] = state
+    return latest
+
+
+async def run_round(
+    session: AsyncSession,
+    case_id: uuid.UUID,
+    *,
+    trigger: RoundTrigger = RoundTrigger.INITIAL,
+    tolerance: TolerancePolicy | None = None,
+    materiality: MaterialityPolicy | None = None,
+) -> InvestigationRound:
+    """Executes one complete investigation round."""
+    tolerance = tolerance or TolerancePolicy()
+    materiality = materiality or MaterialityPolicy()
+
+    previous_count = await session.scalar(
+        select(func.count(InvestigationRound.id)).where(InvestigationRound.case_id == case_id)
+    )
+    round_number = (previous_count or 0) + 1
+
+    round_ = InvestigationRound(
+        case_id=case_id,
+        round_number=round_number,
+        trigger=trigger,
+        status=RoundStatus.RUNNING,
+        policy={"tolerance": tolerance.describe(), "materiality": materiality.describe()},
+    )
+    session.add(round_)
+    await session.flush()
+
+    # 1 - pin the inputs
+    datasets = await _current_datasets(session, case_id)
+    for dataset in datasets:
+        session.add(
+            RoundInput(
+                round_id=round_.id, dataset_id=dataset.id, kind=dataset.kind, checksum=dataset.checksum
+            )
+        )
+    views = await _build_views(session, datasets)
+
+    vat_return = views.get(DatasetKind.VAT_RETURN)
+    ctx = RuleContext(
+        datasets=views,
+        tolerance=tolerance,
+        materiality=materiality,
+        round_number=round_number,
+        period_from=getattr(vat_return, "period_from", None),
+        period_to=getattr(vat_return, "period_to", None),
+    )
+
+    # 2 - execute
+    executed = execute(ctx)
+    result_ids: dict[str, uuid.UUID] = {}
+    exception_ids: dict[str, list[uuid.UUID]] = {}
+    for item in executed:
+        record = RuleResult(
+            round_id=round_.id,
+            rule_code=item.rule.spec.code,
+            rule_name=item.rule.spec.name,
+            category=item.rule.spec.category,
+            status=item.outcome.status,
+            severity=item.rule.spec.severity,
+            records_evaluated=item.outcome.records_evaluated,
+            records_affected=item.outcome.records_affected,
+            amount_affected=item.outcome.amount_affected,
+            vat_impact=item.outcome.vat_impact,
+            metrics=dict(item.outcome.metrics),
+            skipped_reason=item.outcome.skipped_reason,
+            summary=item.outcome.summary,
+        )
+        session.add(record)
+        await session.flush()
+        result_ids[item.rule.spec.code] = record.id
+
+        ids: list[uuid.UUID] = []
+        for exception in item.outcome.exceptions:
+            entry = RuleException(
+                rule_result_id=record.id,
+                dataset_id=exception.dataset_id if isinstance(exception.dataset_id, uuid.UUID) else None,
+                register_row_id=exception.row_id if isinstance(exception.row_id, uuid.UUID) else None,
+                reference=exception.reference[:160],
+                computed=exception.computed,
+                amount=exception.amount,
+                vat_impact=exception.vat_impact,
+            )
+            session.add(entry)
+            await session.flush()
+            ids.append(entry.id)
+        exception_ids[item.rule.spec.code] = ids
+
+    # 3 - reconciliation bridges
+    await persist_bridges(session, round_, build_bridges(ctx))
+
+    # 4 - consolidate into flags
+    consolidated = consolidate(executed)
+    previous = await _previous_states(session, case_id, round_number)
+    # Which flags evidence actually arrived for - a flag nobody was asked about
+    # has not had "insufficient" evidence.
+    flags_with_evidence = await _flags_with_received_evidence(session, case_id)
+
+    states: list[tuple[ConsolidatedFlag, FlagState]] = []
+    for flag_data in consolidated:
+        definition = flag_data.definition
+        flag = await session.scalar(
+            select(AuditFlag).where(AuditFlag.case_id == case_id, AuditFlag.flag_code == definition.code)
+        )
+        if flag is None:
+            flag = AuditFlag(
+                case_id=case_id,
+                flag_code=definition.code,
+                discriminator="",
+                title=definition.title,
+                first_raised_round=round_number,
+            )
+            session.add(flag)
+            await session.flush()
+
+        prior = previous.get(definition.code)
+        transition = transition_for(prior, flag_data, definition.code in flags_with_evidence)
+        explained = None
+        if (
+            transition is LifecycleTransition.PARTIALLY_RESOLVED
+            and prior
+            and prior.amount_affected is not None
+        ):
+            explained = quantise(
+                (prior.amount_affected or Decimal(0)) - (flag_data.amount_affected or Decimal(0))
+            )
+
+        status = flag_data.status
+        if transition is LifecycleTransition.EVIDENCE_INSUFFICIENT:
+            status = FlagStatus.EVIDENCE_REQUIRED
+        elif definition.strategies:
+            status = FlagStatus.EVIDENCE_REQUIRED if prior is None else flag_data.status
+
+        state = FlagState(
+            flag_id=flag.id,
+            round_id=round_.id,
+            round_number=round_number,
+            severity=flag_data.severity,
+            status=status,
+            transition=transition,
+            evidence_status=flag_data.evidence_status,
+            records_affected=flag_data.records_affected,
+            amount_affected=flag_data.amount_affected,
+            vat_impact=flag_data.vat_impact,
+            explained_amount=explained,
+            observation=definition.observation,
+            why_flagged=definition.why_flagged,
+            recommended_step=definition.recommended_step,
+            evidence_available=[f"{r.rule.spec.code}: {r.outcome.summary}" for r in flag_data.supporting],
+            evidence_missing=list(definition.evidence_missing),
+        )
+        session.add(state)
+        await session.flush()
+        for supporting in flag_data.supporting:
+            session.add(
+                FlagRuleLink(flag_state_id=state.id, rule_result_id=result_ids[supporting.rule.spec.code])
+            )
+        states.append((flag_data, state))
+
+        session.add(
+            InvestigationEvent(
+                case_id=case_id,
+                round_number=round_number,
+                event_type=EventType.FLAG_RAISED if prior is None else EventType.FLAG_UPDATED,
+                title=f"{definition.title} — {transition.value.replace('_', ' ').lower()}",
+                detail={
+                    "flag_code": definition.code,
+                    "severity": flag_data.severity.value,
+                    "amount_affected": str(flag_data.amount_affected or ""),
+                    "vat_impact": str(flag_data.vat_impact or ""),
+                },
+            )
+        )
+
+    # A flag that fired before and does not now has been resolved by the evidence.
+    for code, prior in previous.items():
+        if any(f.definition.code == code for f in consolidated):
+            continue
+        flag = await session.scalar(
+            select(AuditFlag).where(AuditFlag.case_id == case_id, AuditFlag.flag_code == code)
+        )
+        if flag is None:
+            continue
+        session.add(
+            FlagState(
+                flag_id=flag.id,
+                round_id=round_.id,
+                round_number=round_number,
+                severity=prior.severity,
+                status=FlagStatus.RESOLVED,
+                transition=LifecycleTransition.RESOLVED,
+                evidence_status=EvidenceStatus.RECEIVED,
+                records_affected=0,
+                amount_affected=Decimal("0.00"),
+                vat_impact=None,
+                explained_amount=prior.amount_affected,
+                observation=prior.observation,
+                why_flagged=prior.why_flagged,
+                recommended_step=(
+                    "No further action: the evidence supplied explains the original observation."
+                ),
+                evidence_available=prior.evidence_available,
+                evidence_missing=[],
+            )
+        )
+
+    # 5 - evidence recommendations for what is still open
+    recommendations = await _recommend_evidence(session, round_, states, exception_ids, result_ids)
+
+    # 6 - close the round
+    counts = _summarise(executed, states)
+    counts["recommendations"] = recommendations
+    round_.summary = counts
+    round_.status = RoundStatus.COMPLETED
+    round_.finished_at = datetime.now(UTC)
+
+    session.add(
+        InvestigationEvent(
+            case_id=case_id,
+            round_number=round_number,
+            event_type=EventType.ROUND_COMPLETED,
+            title=f"Investigation Round {round_number}",
+            detail=counts,
+        )
+    )
+    await session.flush()
+    return round_
+
+
+def _summarise(executed: list[ExecutedRule], states) -> dict:
+    statuses = [item.outcome.status for item in executed]
+    open_flags = [
+        s
+        for _, s in states
+        if s.status in (FlagStatus.OPEN, FlagStatus.EVIDENCE_REQUIRED, FlagStatus.UNDER_REVIEW)
+    ]
+    impact = quantise(sum((s.vat_impact or Decimal(0) for _, s in states), start=Decimal(0)))
+    return {
+        "rules_executed": len([s for s in statuses if s is not RuleStatus.NOT_RUN]),
+        "rules_passed": statuses.count(RuleStatus.PASSED),
+        "rules_warning": statuses.count(RuleStatus.WARNING),
+        "rules_exception": statuses.count(RuleStatus.EXCEPTION),
+        "rules_not_run": statuses.count(RuleStatus.NOT_RUN),
+        "flags_total": len(states),
+        "flags_open": len(open_flags),
+        "flags_resolved": len([s for _, s in states if s.status is FlagStatus.RESOLVED]),
+        "vat_impact_under_review": str(impact),
+    }
+
+
+async def _recommend_evidence(session, round_, states, exception_ids, result_ids) -> int:
+    """Turns each open flag's strategies into a targeted, sampled request."""
+    created = 0
+    for flag_data, state in states:
+        if state.status in (FlagStatus.RESOLVED, FlagStatus.NOT_APPLICABLE):
+            continue
+        for strategy in flag_data.definition.strategies:
+            source_rules = strategy.population_rules or tuple(r.rule.spec.code for r in flag_data.supporting)
+            population: list[RuleException] = []
+            for code in source_rules:
+                for exception_id in exception_ids.get(code, []):
+                    entry = await session.get(RuleException, exception_id)
+                    if entry is not None:
+                        population.append(entry)
+
+            population_value = quantise(
+                sum((abs(e.amount or Decimal(0)) for e in population), start=Decimal(0))
+            )
+            sample = select_sample(population, strategy.sampling.criteria, strategy.sampling.max_items)
+            sample_value = quantise(
+                sum((abs(item.exception.amount or Decimal(0)) for item in sample), start=Decimal(0))
+            )
+
+            recommendation = EvidenceRecommendation(
+                round_id=round_.id,
+                flag_state_id=state.id,
+                document_kind=strategy.document_kind,
+                proves=strategy.proves,
+                rationale=f"Raised by {flag_data.definition.title}. "
+                f"{len(population)} affected transaction(s) identified.",
+                population_count=len(population),
+                population_value=population_value or None,
+                sample_count=len(sample),
+                sample_value=sample_value or None,
+                sampling_method=strategy.sampling.method,
+                sampling_criteria=list(strategy.sampling.criteria),
+                priority=strategy.priority,
+                status=RecommendationStatus.PROPOSED,
+                origin=RecommendationOrigin.SYSTEM,
+            )
+            session.add(recommendation)
+            await session.flush()
+
+            for item in sample:
+                session.add(
+                    RecommendationSample(
+                        recommendation_id=recommendation.id,
+                        register_row_id=item.exception.register_row_id,
+                        reference=item.exception.reference,
+                        amount=item.exception.amount,
+                        vat_amount=item.exception.vat_impact,
+                        selection_reason=item.reason,
+                        rank=item.rank,
+                    )
+                )
+            created += 1
+
+            session.add(
+                InvestigationEvent(
+                    case_id=round_.case_id,
+                    round_number=round_.round_number,
+                    event_type=EventType.EVIDENCE_RECOMMENDED,
+                    title=f"Recommended: {strategy.document_kind.value.replace('_', ' ').title()}",
+                    detail={
+                        "flag": flag_data.definition.code,
+                        "population": len(population),
+                        "sample": len(sample),
+                        "priority": strategy.priority,
+                    },
+                )
+            )
+    return created

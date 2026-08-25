@@ -86,3 +86,27 @@ AUDIT_REPORT = PromptTemplate(
         "Assessment:\n{assessment}"
     ),
 )
+
+
+FLAG_HYPOTHESIS = PromptTemplate(
+    name="flag_hypothesis",
+    version="1.0.0",
+    system_prompt=(
+        f"{_AUDITOR_ROLE}\n\n"
+        "You are given the result of deterministic checks that have already been "
+        "computed. Do not recompute or restate any figure, and do not perform "
+        "arithmetic. Offer possible explanations for what was detected, clearly "
+        "as hypotheses to be tested, and say what evidence would confirm or "
+        "eliminate each one. Return a JSON object with keys: hypotheses (an "
+        "array of objects with explanation and evidence_that_would_settle_it), "
+        "and priority_question."
+    ),
+    user_prompt=(
+        "Case {case_id}. Audit flag: {flag_title}\n"
+        "Observation: {observation}\n"
+        "Why it was flagged: {why_flagged}\n"
+        "Transactions affected: {records_affected}\n"
+        "Amount affected: SAR {amount_affected}\n"
+        "Supporting checks:\n{supporting}"
+    ),
+)

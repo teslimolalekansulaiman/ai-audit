@@ -6,6 +6,7 @@ a model behind it. Never intended for production use.
 """
 
 import hashlib
+import json
 
 from ..types import CompletionRequest, CompletionResult, EmbeddingRequest, EmbeddingResult, TokenUsage
 from .base import LLMAdapter
@@ -13,19 +14,24 @@ from .base import LLMAdapter
 #: Fixed width for the pseudo-embeddings below.
 ECHO_DIMENSIONS = 16
 
+#: Said in full wherever an echo reply is displayed, so a placeholder is never
+#: mistaken for analysis.
+STAND_IN_NOTE = "No model was called. This is the offline stand-in adapter."
+
 
 class EchoAdapter(LLMAdapter):
     name = "echo"
 
     async def complete(self, request: CompletionRequest) -> CompletionResult:
-        last_user = next(
-            (message.content for message in reversed(request.messages) if message.role == "user"),
-            "",
-        )
+        # A digest rather than the prompt itself: the reply is stored and shown,
+        # and the prompt carries case figures that do not belong in either.
+        digest = hashlib.sha256(
+            "\n".join(f"{m.role}:{m.content}" for m in request.messages).encode()
+        ).hexdigest()[:12]
         text = (
-            f'{{"echo": "{last_user[:120]}"}}'
+            json.dumps({"stand_in": True, "note": STAND_IN_NOTE, "prompt_digest": digest})
             if request.json_output
-            else f"[echo:{request.model}] {last_user[:400]}"
+            else f"[{self.name}:{request.model}] {STAND_IN_NOTE} (prompt {digest})"
         )
         return CompletionResult(
             text=text,

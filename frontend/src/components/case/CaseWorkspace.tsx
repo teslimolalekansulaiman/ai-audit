@@ -1,19 +1,30 @@
-import { CASE_TABS, type CaseTabKey } from '../../navigation'
+import { CASE_TABS, DEFAULT_CASE_TAB, isInvestigationTab, type TabKey } from '../../navigation'
 import type { AuditCase } from '../../types'
 import { StatusBadge } from '../StatusBadge'
-import { AssessmentsTab } from './AssessmentsTab'
+import { InvestigationWorkspace } from '../investigation/InvestigationWorkspace'
 import { DetailsTab } from './DetailsTab'
-import { DocumentsTab } from './DocumentsTab'
 import { StatusTab } from './StatusTab'
 
 interface CaseWorkspaceProps {
   auditCase: AuditCase
-  tab: CaseTabKey
-  onSelectTab: (tab: CaseTabKey) => void
+  tab: TabKey
+  onSelectTab: (tab: TabKey) => void
   onCaseChanged: (updated: AuditCase) => void
 }
 
+/**
+ * Top level of the case: the investigation, or the case's own context. The
+ * investigation owns its eight sub-tabs, so this only switches between the two.
+ */
+const SECTIONS = [
+  { key: 'investigation', label: 'Investigation' },
+  ...CASE_TABS.map((entry) => ({ key: entry.key, label: entry.label })),
+] as const
+
 export function CaseWorkspace({ auditCase, tab, onSelectTab, onCaseChanged }: CaseWorkspaceProps) {
+  const investigating = isInvestigationTab(tab)
+  const activeSection = investigating ? 'investigation' : tab
+
   return (
     <div className="mx-auto w-full max-w-[1200px] px-6 py-8 lg:px-8">
       <header className="flex flex-wrap items-start justify-between gap-4">
@@ -29,32 +40,33 @@ export function CaseWorkspace({ auditCase, tab, onSelectTab, onCaseChanged }: Ca
         <StatusBadge status={auditCase.status} label={auditCase.statusLabel} />
       </header>
 
-      {/* Mirrors the sidebar sub-tabs, so the case reads the same from either. */}
-      <div className="mt-6 border-b border-slate-200">
-        <nav className="-mb-px flex flex-wrap gap-1" aria-label="Case sections">
-          {CASE_TABS.map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              onClick={() => onSelectTab(item.key)}
-              aria-current={tab === item.key ? 'page' : undefined}
-              className={`border-b-2 px-3 py-2 text-sm font-medium transition ${
-                tab === item.key
-                  ? 'border-brand-600 text-brand-700'
-                  : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-700'
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
-        </nav>
-      </div>
+      {/* Mirrors the sidebar's two groups, so the case reads the same from either. */}
+      <nav className="mt-6 inline-flex rounded-lg bg-slate-100 p-1" aria-label="Case sections">
+        {SECTIONS.map((section) => (
+          <button
+            key={section.key}
+            type="button"
+            onClick={() => onSelectTab(section.key === 'investigation' ? DEFAULT_CASE_TAB : section.key)}
+            aria-current={activeSection === section.key ? 'page' : undefined}
+            className={`rounded-md px-3 py-1.5 text-sm font-medium transition ${
+              activeSection === section.key
+                ? 'bg-white text-slate-900 shadow-sm'
+                : 'text-slate-500 hover:text-slate-700'
+            }`}
+          >
+            {section.label}
+          </button>
+        ))}
+      </nav>
 
       <div className="mt-6">
-        {tab === 'documents' ? <DocumentsTab auditCase={auditCase} /> : null}
-        {tab === 'details' ? <DetailsTab auditCase={auditCase} /> : null}
-        {tab === 'status' ? <StatusTab auditCase={auditCase} onCaseChanged={onCaseChanged} /> : null}
-        {tab === 'assessments' ? <AssessmentsTab auditCase={auditCase} /> : null}
+        {investigating ? (
+          <InvestigationWorkspace caseId={auditCase.id} tab={tab} onSelectTab={onSelectTab} />
+        ) : tab === 'details' ? (
+          <DetailsTab auditCase={auditCase} />
+        ) : (
+          <StatusTab auditCase={auditCase} onCaseChanged={onCaseChanged} />
+        )}
       </div>
     </div>
   )

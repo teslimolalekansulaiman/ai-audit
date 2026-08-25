@@ -40,7 +40,13 @@ target-version = "py311"
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
 
+[tool.ruff.format]
+# Alembic writes these; keep them as autogenerate produced them.
+exclude = ["alembic/versions/*.py"]
+
 [tool.ruff.lint.per-file-ignores]
+# Alembic writes these; reformatting them obscures what autogenerate produced.
+"alembic/versions/*.py" = ["E501", "I001"]
 # Generated reference/demo data: long string literals are not worth wrapping.
 "app/domain/gastat.py" = ["E501"]
 "app/seed_data.py" = ["E501"]

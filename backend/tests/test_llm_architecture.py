@@ -41,7 +41,13 @@ VAT_LAYER = [
     APP / "routers" / "reference.py",
     APP / "routers" / "documents.py",
     APP / "routers" / "assessments.py",
+    APP / "routers" / "investigation.py",
     *sorted((APP / "domain").glob("*.py")),
+    # The investigation workspace and its rule engine: the largest body of
+    # business logic, and the one most likely to reach for a model directly.
+    *sorted((APP / "investigation").glob("*.py")),
+    *sorted((APP / "rules").glob("*.py")),
+    *sorted((APP / "ingest").glob("*.py")),
 ]
 
 APPLICATION_FILES = AI_LAYER + VAT_LAYER

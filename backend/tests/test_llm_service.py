@@ -71,10 +71,30 @@ class TestCapabilityEnforcement:
             )
 
     async def test_json_output_implies_json_capability(self):
+        # A real platform declares nothing until the operator says so, so an
+        # undeclared model must refuse rather than assume.
+        undeclared = service(
+            llm_target="openai_compatible", llm_capabilities="", llm_default_model="test-model"
+        )
         with pytest.raises(UnsupportedCapabilityError, match="json_output"):
-            await service(llm_capabilities="").complete(
-                role=ModelRole.AUDIT_REASONING, messages=[user("hi")], json_output=True
-            )
+            await undeclared.complete(role=ModelRole.AUDIT_REASONING, messages=[user("hi")], json_output=True)
+
+    async def test_echo_target_declares_what_it_emulates(self, monkeypatch):
+        """The offline stand-in ships usable defaults; a real platform does not."""
+        # conftest declares capabilities for the suite; this is about the default.
+        monkeypatch.delenv("LLM_CAPABILITIES", raising=False)
+        spec = LLMSettings(llm_target="echo", llm_capabilities="").resolve_model(ModelRole.AUDIT_REASONING)
+        assert Capability.JSON_OUTPUT in spec.capabilities
+        assert Capability.EMBEDDINGS in spec.capabilities
+        # Still not everything: what echo cannot do must keep failing loudly.
+        assert Capability.TOOL_CALLING not in spec.capabilities
+        assert Capability.VISION not in spec.capabilities
+
+    async def test_declared_capabilities_override_the_echo_default(self):
+        spec = LLMSettings(llm_target="echo", llm_capabilities="vision").resolve_model(
+            ModelRole.AUDIT_REASONING
+        )
+        assert spec.capabilities == frozenset({Capability.VISION})
 
     async def test_context_window_shortfall_fails(self):
         with pytest.raises(UnsupportedCapabilityError, match="context window"):
