@@ -1,0 +1,456 @@
+"""Audit report drafting from a finalized investigation outcome.
+
+The report is populated into a *template*, never invented. A template is a list
+of sections, each a list of fields, and each field names the thing in the case
+it draws from. Supplying a different template - the real ZATCA one, when it
+arrives - is a matter of registering its sections; no code here changes.
+
+Two rules the population obeys:
+
+Nothing is fabricated. A field whose source the case does not hold is emitted
+with an empty value and marked as needing auditor input, so a gap in the case
+reads as a gap in the draft rather than as a plausible sentence.
+
+Nothing comes from the analysis directly. Every finding in the report comes
+from the finalized outcome the auditor approved, so a flag raised in round 1
+and resolved in round 2 cannot reappear as a finding because it once existed.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, date, datetime
+from decimal import Decimal
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ..models import AuditCase
+from . import schemas as S
+from .enums import FieldSource, ReportStatus
+from .models import AuditReport, InvestigationOutcome, ReportTemplate
+
+#: The built-in structure, used until a real template is supplied. Deliberately
+#: generic: it is a placeholder for the client's template, not a proposal.
+DEFAULT_TEMPLATE_KEY = "default-vat-desk-audit"
+
+DEFAULT_SECTIONS: list[dict] = [
+    {
+        "key": "case",
+        "title": "Taxpayer and case information",
+        "guidance": "Identifying details of the taxpayer and the audit case.",
+        "fields": [
+            {"key": "taxpayer_name", "label": "Taxpayer name", "source": "case.taxpayer_name"},
+            {"key": "tin", "label": "Tax identification number", "source": "case.tin"},
+            {"key": "vat_number", "label": "VAT registration number", "source": "case.vat_number"},
+            {"key": "case_number", "label": "Audit case number", "source": "case.case_number"},
+            {"key": "tax_type", "label": "Tax type", "source": "case.tax_type"},
+            {"key": "place_of_audit", "label": "Place of audit", "source": "case.place_of_audit"},
+            {"key": "audit_period", "label": "Audit period", "source": "case.period"},
+            {"key": "audit_team", "label": "Audit team", "source": "case.team"},
+            {"key": "report_date", "label": "Report date", "source": "report.date"},
+        ],
+    },
+    {
+        "key": "scope",
+        "title": "Scope of review",
+        "guidance": "What the audit covered and why the case was raised.",
+        "fields": [
+            {"key": "creation_reason", "label": "Reason for audit", "source": "case.creation_reason"},
+            {"key": "period_covered", "label": "Period covered", "source": "case.period"},
+            {"key": "prior_audit", "label": "Previous audit history", "source": "case.previous_findings"},
+        ],
+    },
+    {
+        "key": "information",
+        "title": "Information reviewed",
+        "guidance": "The records and evidence the conclusions rest on.",
+        "fields": [
+            {
+                "key": "records_reviewed",
+                "label": "Records reviewed",
+                "source": "outcome.investigation_performed",
+            },
+            {
+                "key": "evidence_reviewed",
+                "label": "Supporting evidence",
+                "source": "outcome.evidence_reviewed",
+            },
+            {"key": "correspondence", "label": "Correspondence issued", "source": "outcome.correspondence"},
+        ],
+    },
+    {
+        "key": "procedures",
+        "title": "Audit procedures performed",
+        "guidance": "The checks and analysis carried out.",
+        "fields": [
+            {"key": "procedures", "label": "Procedures performed", "source": "outcome.procedures"},
+            {"key": "rounds", "label": "Investigation rounds", "source": "outcome.rounds"},
+        ],
+    },
+    {
+        "key": "reconciliation",
+        "title": "Reconciliation results",
+        "guidance": "Declared amounts against the records, with differences.",
+        "fields": [
+            {"key": "reconciliation", "label": "Reconciliation summary", "source": "outcome.reconciliation"},
+        ],
+    },
+    {
+        "key": "findings",
+        "title": "Findings",
+        "guidance": "Confirmed findings only. Resolved issues are not findings.",
+        "fields": [
+            {"key": "findings", "label": "Confirmed findings", "source": "outcome.findings"},
+            {"key": "vat_impact", "label": "Total VAT impact", "source": "outcome.confirmed_vat_impact"},
+            {"key": "resolved", "label": "Matters resolved during the audit", "source": "outcome.resolved"},
+            {
+                "key": "unresolved",
+                "label": "Matters outstanding at finalization",
+                "source": "outcome.unresolved",
+            },
+        ],
+    },
+    {
+        "key": "regulatory",
+        "title": "Applicable VAT requirements",
+        "guidance": "Regulatory references associated with the findings.",
+        "fields": [
+            {"key": "references", "label": "References", "source": "outcome.regulatory"},
+        ],
+    },
+    {
+        "key": "conclusion",
+        "title": "Conclusion",
+        "guidance": "The auditor's conclusion. Written by the auditor.",
+        "fields": [
+            {"key": "conclusion", "label": "Conclusion", "source": "auditor"},
+            {"key": "recommendations", "label": "Recommendations", "source": "auditor"},
+            {"key": "signed_by", "label": "Signed by", "source": "case.team_officer"},
+        ],
+    },
+]
+
+
+async def ensure_default_template(session: AsyncSession) -> ReportTemplate:
+    """Registers the built-in structure once, so a report always has a shape."""
+    record = await session.scalar(select(ReportTemplate).where(ReportTemplate.key == DEFAULT_TEMPLATE_KEY))
+    if record is None:
+        record = ReportTemplate(
+            key=DEFAULT_TEMPLATE_KEY,
+            name="VAT desk audit report (built-in placeholder)",
+            source_filename="",
+            sections=DEFAULT_SECTIONS,
+            is_default=True,
+        )
+        session.add(record)
+        await session.flush()
+    return record
+
+
+async def templates(session: AsyncSession) -> list[S.TemplateOut]:
+    await ensure_default_template(session)
+    records = (await session.execute(select(ReportTemplate).order_by(ReportTemplate.created_at))).scalars()
+    return [
+        S.TemplateOut(
+            key=r.key,
+            name=r.name,
+            source_filename=r.source_filename,
+            is_default=r.is_default,
+            section_count=len(r.sections or []),
+        )
+        for r in records
+    ]
+
+
+async def register_template(
+    session: AsyncSession, *, key: str, name: str, sections: list[dict], source_filename: str = ""
+) -> ReportTemplate:
+    """Stores a supplied template. Replaces one already registered under the key."""
+    record = await session.scalar(select(ReportTemplate).where(ReportTemplate.key == key))
+    if record is None:
+        record = ReportTemplate(key=key, name=name, is_default=False)
+        session.add(record)
+    record.name = name
+    record.sections = sections
+    record.source_filename = source_filename
+    await session.flush()
+    return record
+
+
+# --------------------------------------------------------------- population
+def _money(value) -> str:
+    if value in (None, ""):
+        return ""
+    return f"SAR {Decimal(str(value)):,.2f}"
+
+
+def _period(case: AuditCase) -> str:
+    if case.tax_period_from and case.tax_period_to:
+        return f"{case.tax_period_from.isoformat()} to {case.tax_period_to.isoformat()}"
+    return ""
+
+
+def _bullets(items) -> str:
+    return "\n".join(f"- {item}" for item in items if item)
+
+
+def _findings_text(findings: list[dict]) -> str:
+    """One block per confirmed finding, in the auditor's recorded wording."""
+    blocks = []
+    for index, finding in enumerate(findings, start=1):
+        lines = [f"Finding {index} - {finding.get('title') or finding.get('flag_code', '')}"]
+        if finding.get("statement"):
+            lines.append(finding["statement"])
+        amount, impact = _money(finding.get("amount")), _money(finding.get("vat_impact"))
+        if amount:
+            lines.append(f"Amount concerned: {amount}")
+        if impact:
+            lines.append(f"VAT impact: {impact}")
+        if finding.get("regulatory_reference"):
+            lines.append(f"Relevant requirement: {finding['regulatory_reference']}")
+        if finding.get("supporting_evidence"):
+            lines.append("Supporting evidence: " + ", ".join(finding["supporting_evidence"]))
+        if finding.get("auditor_comment"):
+            lines.append(f"Auditor comment: {finding['auditor_comment']}")
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
+
+
+def _reconciliation_text(rows: list[dict]) -> str:
+    lines = []
+    for row in rows:
+        state = "reconciles" if row.get("reconciles") else f"unexplained {_money(row.get('unexplained'))}"
+        lines.append(
+            f"- {row.get('label', row.get('kind', ''))}: declared {_money(row.get('declared'))}, "
+            f"per records {_money(row.get('reconstructed'))} - {state}"
+        )
+    return "\n".join(lines)
+
+
+def _resolve(source: str, case: AuditCase, snapshot: dict, extras: dict) -> str:
+    """The value for one template field, or "" when the case does not hold it."""
+    counters = snapshot.get("counters") or {}
+    resolvers = {
+        "case.taxpayer_name": lambda: case.taxpayer.name if case.taxpayer else "",
+        "case.tin": lambda: case.taxpayer.tin if case.taxpayer else "",
+        "case.vat_number": lambda: case.taxpayer.vat_number if case.taxpayer else "",
+        "case.case_number": lambda: case.case_number,
+        "case.tax_type": lambda: case.tax_type,
+        "case.place_of_audit": lambda: str(case.place_of_audit).replace("_", " ").title(),
+        "case.period": lambda: _period(case),
+        "case.creation_reason": lambda: case.creation_reason or "",
+        "case.previous_findings": lambda: case.previous_findings or "",
+        "case.team": lambda: ", ".join(
+            part
+            for part in (
+                f"{case.audit_manager} (Manager)" if case.audit_manager else "",
+                f"{case.audit_supervisor} (Supervisor)" if case.audit_supervisor else "",
+                f"{case.audit_officer} (Officer)" if case.audit_officer else "",
+            )
+            if part
+        ),
+        "case.team_officer": lambda: case.audit_officer or "",
+        "report.date": lambda: date.today().isoformat(),
+        "outcome.investigation_performed": lambda: _bullets(snapshot.get("investigation_performed", [])),
+        "outcome.evidence_reviewed": lambda: _bullets(snapshot.get("evidence_reviewed", [])),
+        "outcome.correspondence": lambda: _bullets(extras.get("correspondence", [])),
+        "outcome.procedures": lambda: _bullets(extras.get("procedures", [])),
+        "outcome.rounds": lambda: (
+            f"{counters.get('investigation_rounds', 0)} round(s) executed."
+            if counters.get("investigation_rounds")
+            else ""
+        ),
+        "outcome.reconciliation": lambda: _reconciliation_text(snapshot.get("reconciliation_summary", [])),
+        "outcome.findings": lambda: _findings_text(snapshot.get("findings", [])),
+        "outcome.confirmed_vat_impact": lambda: _money(counters.get("confirmed_vat_impact")),
+        "outcome.resolved": lambda: _bullets(
+            f"{i.get('title')} - resolved during the investigation."
+            for i in snapshot.get("resolved_issues", [])
+        ),
+        "outcome.unresolved": lambda: _bullets(
+            f"{i.get('title')} - evidence remained insufficient at finalization."
+            for i in snapshot.get("unresolved_issues", [])
+        ),
+        "outcome.regulatory": lambda: _bullets(snapshot.get("regulatory_summary", [])),
+        # Sections the template expects the auditor to write themselves.
+        "auditor": lambda: "",
+    }
+    resolver = resolvers.get(source)
+    return (resolver() if resolver else "") or ""
+
+
+def populate(
+    template: ReportTemplate, case: AuditCase, outcome: InvestigationOutcome, extras: dict
+) -> list[dict]:
+    """Fills the template, marking anything the case cannot supply."""
+    snapshot = outcome.snapshot or {}
+    sections = []
+    for section in template.sections or []:
+        blocks = []
+        for field in section.get("fields", []):
+            source = field.get("source", "")
+            value = _resolve(source, case, snapshot, extras)
+            if value:
+                state = FieldSource.POPULATED
+                guidance = ""
+            else:
+                state = FieldSource.NEEDS_AUDITOR_INPUT
+                guidance = (
+                    "The auditor writes this section."
+                    if source == "auditor"
+                    else "Not available from the case record - auditor input required."
+                )
+            blocks.append(
+                {
+                    "key": field["key"],
+                    "label": field["label"],
+                    "value": value,
+                    "source": state.value,
+                    "guidance": guidance,
+                }
+            )
+        sections.append(
+            {
+                "key": section["key"],
+                "title": section["title"],
+                "guidance": section.get("guidance", ""),
+                "blocks": blocks,
+            }
+        )
+    return sections
+
+
+def traceability(snapshot: dict) -> dict:
+    """Finding -> the internal chain behind it, for the auditor only.
+
+    The taxpayer-facing report never shows this; the platform keeps it so an
+    auditor can walk a report line back to the transactions it came from.
+    """
+    chain = {}
+    issues = {i.get("flag_id"): i for i in snapshot.get("issues", [])}
+    for finding in snapshot.get("findings", []):
+        issue = issues.get(finding.get("flag_id"), {})
+        chain[str(finding.get("id"))] = {
+            "flag_id": finding.get("flag_id"),
+            "flag_code": finding.get("flag_code"),
+            "round_number": finding.get("round_number"),
+            "rules": issue.get("investigation_performed", []),
+            "reconciliation": issue.get("reconciliation"),
+            "evidence_requested": issue.get("evidence_requested", []),
+            "evidence_received": issue.get("evidence_received", []),
+            "regulatory": issue.get("regulatory", []),
+        }
+    return chain
+
+
+def to_out(record: AuditReport, outcome_version: int) -> S.ReportOut:
+    sections = [
+        S.ReportSection(
+            key=s["key"],
+            title=s["title"],
+            guidance=s.get("guidance", ""),
+            blocks=[S.ReportBlock(**b) for b in s.get("blocks", [])],
+        )
+        for s in record.sections or []
+    ]
+    needing = sum(1 for s in sections for b in s.blocks if b.source == FieldSource.NEEDS_AUDITOR_INPUT.value)
+    return S.ReportOut(
+        id=record.id,
+        outcome_id=record.outcome_id,
+        outcome_version=outcome_version,
+        template_key=record.template_key,
+        template_name=record.template_name,
+        status=record.status,
+        version=record.version,
+        sections=sections,
+        traceability=record.traceability or {},
+        fields_needing_input=needing,
+        approved_by=record.approved_by,
+        approved_at=record.approved_at,
+        created_at=record.created_at,
+        updated_at=record.updated_at,
+    )
+
+
+async def latest(session: AsyncSession, case_id: uuid.UUID) -> AuditReport | None:
+    return await session.scalar(
+        select(AuditReport)
+        .where(AuditReport.case_id == case_id, AuditReport.status != ReportStatus.SUPERSEDED)
+        .order_by(AuditReport.version.desc())
+        .limit(1)
+    )
+
+
+async def draft(
+    session: AsyncSession,
+    case: AuditCase,
+    outcome: InvestigationOutcome,
+    *,
+    template_key: str | None = None,
+    extras: dict | None = None,
+) -> AuditReport:
+    """Produces a new draft from the finalized outcome, superseding any earlier one."""
+    await ensure_default_template(session)
+    key = template_key or DEFAULT_TEMPLATE_KEY
+    template = await session.scalar(select(ReportTemplate).where(ReportTemplate.key == key))
+    if template is None:
+        template = await ensure_default_template(session)
+
+    existing = await latest(session, case.id)
+    if existing is not None:
+        existing.status = ReportStatus.SUPERSEDED
+
+    version = (
+        await session.scalar(select(func.max(AuditReport.version)).where(AuditReport.case_id == case.id))
+    ) or 0
+
+    record = AuditReport(
+        case_id=case.id,
+        outcome_id=outcome.id,
+        template_key=template.key,
+        template_name=template.name,
+        status=ReportStatus.DRAFT,
+        version=version + 1,
+        sections=populate(template, case, outcome, extras or {}),
+        traceability=traceability(outcome.snapshot or {}),
+    )
+    session.add(record)
+    await session.flush()
+    return record
+
+
+def apply_edit(record: AuditReport, payload: S.ReportUpdate) -> bool:
+    """Writes one auditor edit into the draft. Returns whether anything changed."""
+    if payload.section_key is None or payload.block_key is None or payload.value is None:
+        return False
+    sections = record.sections or []
+    for section in sections:
+        if section["key"] != payload.section_key:
+            continue
+        for block in section.get("blocks", []):
+            if block["key"] != payload.block_key:
+                continue
+            block["value"] = payload.value
+            block["source"] = FieldSource.AUDITOR_EDITED.value
+            block["guidance"] = ""
+            # JSONB is replaced wholesale; mutating in place would not persist.
+            record.sections = list(sections)
+            record.updated_at = datetime.now(UTC)
+            return True
+    return False
+
+
+__all__ = [
+    "DEFAULT_SECTIONS",
+    "DEFAULT_TEMPLATE_KEY",
+    "apply_edit",
+    "draft",
+    "ensure_default_template",
+    "latest",
+    "populate",
+    "register_template",
+    "templates",
+    "to_out",
+    "traceability",
+]

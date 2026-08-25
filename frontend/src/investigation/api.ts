@@ -2,9 +2,10 @@
 
 import { ApiError } from '../lib/api'
 import type {
-  AssessmentView, AuditorDecisionKind, EvidenceView, FlagDetail, FlagsView,
-  InvestigationSummary, ReconciliationView, RuleExceptionRow, RegulatoryView,
-  RoundSummary, TimelineEntry, ValidationView,
+  AssessmentView, AuditReport, AuditorDecisionKind, Correspondence, CorrespondenceView,
+  EvidenceView, Finding, FlagDetail, FlagsView, InvestigationSummary, OutcomeView,
+  ReconciliationView, RegulatoryView, ReportTemplate, RoundSummary, RuleExceptionRow,
+  TimelineEntry, ValidationView,
 } from './types'
 
 const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/api'
@@ -16,7 +17,7 @@ const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/api'
  */
 const OPAQUE_KEYS = new Set([
   'metrics', 'computed', 'detail', 'summary', 'totals', 'readiness',
-  'materiality', 'raw', 'mapping_confidence',
+  'materiality', 'raw', 'mapping_confidence', 'provenance', 'traceability',
 ])
 
 function toCamel(key: string): string {
@@ -152,6 +153,118 @@ export const investigationApi = {
     return request(`/cases/${caseId}/investigation/flags/${flagId}/decision`, {
       method: 'POST',
       body: JSON.stringify({ decision, rationale }),
+    })
+  },
+
+  /* --------------------------------------- recommendations the auditor edits */
+  addRecommendation(caseId: string, payload: Record<string, unknown>): Promise<unknown> {
+    return request(`/cases/${caseId}/investigation/recommendations`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+  },
+
+  removeRecommendation(caseId: string, recommendationId: string): Promise<void> {
+    return request(`/cases/${caseId}/investigation/recommendations/${recommendationId}`, {
+      method: 'DELETE',
+    })
+  },
+
+  /* ------------------------------------------------ taxpayer correspondence */
+  correspondence(caseId: string): Promise<CorrespondenceView> {
+    return request(`/cases/${caseId}/investigation/correspondence`)
+  },
+
+  draftRequestLetter(
+    caseId: string,
+    payload: { request_id: string; due_at?: string | null; auditor_note?: string },
+  ): Promise<Correspondence> {
+    return request(`/cases/${caseId}/investigation/correspondence/request`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+  },
+
+  draftFindingsLetter(
+    caseId: string,
+    payload: { due_at?: string | null; auditor_note?: string; finding_ids?: string[] },
+  ): Promise<Correspondence> {
+    return request(`/cases/${caseId}/investigation/correspondence/findings`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+  },
+
+  updateCorrespondence(
+    caseId: string,
+    correspondenceId: string,
+    payload: Record<string, unknown>,
+  ): Promise<Correspondence> {
+    return request(`/cases/${caseId}/investigation/correspondence/${correspondenceId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    })
+  },
+
+  /* ---------------------------------------------------- investigation outcome */
+  outcome(caseId: string): Promise<OutcomeView> {
+    return request(`/cases/${caseId}/investigation/outcome`)
+  },
+
+  finalize(
+    caseId: string,
+    payload: { finalized_by?: string; acknowledge_warnings?: boolean; note?: string },
+  ): Promise<{
+    finalized: boolean
+    /** Returned camelCase like every other response - the client camelizes. */
+    requiresConfirmation?: boolean
+    warnings?: { code: string; message: string; count: number }[]
+    version?: number
+  }> {
+    return request(`/cases/${caseId}/investigation/outcome/finalize`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+  },
+
+  reopen(caseId: string, payload: { reason: string; reopened_by?: string }): Promise<unknown> {
+    return request(`/cases/${caseId}/investigation/outcome/reopen`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+  },
+
+  updateFinding(
+    caseId: string,
+    findingId: string,
+    payload: Record<string, unknown>,
+  ): Promise<Finding> {
+    return request(`/cases/${caseId}/investigation/findings/${findingId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    })
+  },
+
+  /* --------------------------------------------------------- audit report */
+  reportTemplates(caseId: string): Promise<ReportTemplate[]> {
+    return request(`/cases/${caseId}/investigation/report/templates`)
+  },
+
+  report(caseId: string): Promise<AuditReport | null> {
+    return request(`/cases/${caseId}/investigation/report`)
+  },
+
+  draftReport(caseId: string, templateKey?: string): Promise<AuditReport> {
+    return request(`/cases/${caseId}/investigation/report`, {
+      method: 'POST',
+      body: JSON.stringify({ template_key: templateKey ?? null }),
+    })
+  },
+
+  updateReport(caseId: string, payload: Record<string, unknown>): Promise<AuditReport> {
+    return request(`/cases/${caseId}/investigation/report`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
     })
   },
 }

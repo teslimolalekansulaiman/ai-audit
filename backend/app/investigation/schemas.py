@@ -10,14 +10,18 @@ from ..domain.documents import DocumentKind, ValidationStatus
 from .enums import (
     Applicability,
     AuditorDecision,
+    CorrespondenceStatus,
+    CorrespondenceType,
     EvidenceStatus,
     ExplanationCategory,
     FlagStatus,
     LifecycleTransition,
+    OutcomeStatus,
     ParseStatus,
     Priority,
     RecommendationStatus,
     ReconciliationKind,
+    ReportStatus,
     RequestItemStatus,
     RequestStatus,
     RoundStatus,
@@ -335,10 +339,31 @@ class RunRoundRequest(BaseModel):
 
 
 class RecommendationUpdate(BaseModel):
+    """Any part of a recommendation the auditor may change before approving."""
+
     status: RecommendationStatus | None = None
     priority: Priority | None = None
     sample_count: int | None = None
     auditor_comment: str | None = None
+    #: What the item is asking the taxpayer to produce.
+    proves: str | None = None
+    document_kind: DocumentKind | None = None
+    #: A narrowing or widening of the ask, in the auditor's words.
+    scope_note: str | None = None
+    #: Replaces the sampled transaction references outright.
+    sample_references: list[str] | None = None
+
+
+class RecommendationCreate(BaseModel):
+    """An item the auditor adds that the system did not recommend."""
+
+    document_kind: DocumentKind
+    proves: str
+    flag_id: uuid.UUID | None = None
+    priority: Priority = Priority.MEDIUM
+    scope_note: str = ""
+    sample_references: list[str] = []
+    auditor_comment: str = ""
 
 
 class CreateRequestBody(BaseModel):
@@ -354,3 +379,219 @@ class DecisionBody(BaseModel):
     decision: AuditorDecision
     rationale: str
     decided_by: str = "Auditor"
+
+
+# --------------------------------------------------------------- findings
+class FindingOut(Model):
+    """A confirmed finding as the auditor has left it."""
+
+    id: uuid.UUID
+    flag_id: uuid.UUID
+    flag_code: str
+    round_number: int
+    title: str
+    statement: str
+    rationale: str
+    amount: Decimal | None
+    vat_impact: Decimal | None
+    regulatory_reference: str
+    supporting_evidence: list[str]
+    auditor_comment: str
+    auditor_edited: bool
+    updated_at: datetime
+
+
+class FindingUpdate(BaseModel):
+    """Every reportable attribute is the auditor's to set."""
+
+    title: str | None = None
+    statement: str | None = None
+    rationale: str | None = None
+    amount: Decimal | None = None
+    vat_impact: Decimal | None = None
+    regulatory_reference: str | None = None
+    supporting_evidence: list[str] | None = None
+    auditor_comment: str | None = None
+    #: Clears the amount or VAT impact rather than leaving a stale figure.
+    clear_amount: bool = False
+    clear_vat_impact: bool = False
+
+
+# --------------------------------------------------------- correspondence
+class CorrespondenceOut(Model):
+    id: uuid.UUID
+    kind: CorrespondenceType
+    kind_label: str
+    status: CorrespondenceStatus
+    version: int
+    round_number: int | None
+    subject: str
+    body: str
+    generated_body: str
+    due_at: date | None
+    auditor_edited: bool
+    approved_by: str
+    approved_at: datetime | None
+    request_id: uuid.UUID | None
+    request_number: str
+    outcome_id: uuid.UUID | None
+    #: What the draft was composed from - the audit trail for the wording.
+    provenance: dict
+    #: Flags the request behind this letter relates to. Internal only.
+    related_flags: list[str]
+    created_at: datetime
+    updated_at: datetime
+
+
+class CorrespondenceView(Model):
+    items: list[CorrespondenceOut]
+
+
+class DraftRequestBody(BaseModel):
+    """Draft a letter for one already-created taxpayer request."""
+
+    request_id: uuid.UUID
+    due_at: date | None = None
+    auditor_note: str = ""
+
+
+class DraftFindingsBody(BaseModel):
+    """Draft the findings letter from the finalized outcome."""
+
+    due_at: date | None = None
+    auditor_note: str = ""
+    #: Confirmed findings to include. Empty means every confirmed finding.
+    finding_ids: list[uuid.UUID] = []
+
+
+class CorrespondenceUpdate(BaseModel):
+    subject: str | None = None
+    body: str | None = None
+    due_at: date | None = None
+    status: CorrespondenceStatus | None = None
+    approved_by: str | None = None
+
+
+# ---------------------------------------------------- investigation outcome
+class OutcomeCounters(Model):
+    open_flags: int
+    resolved_flags: int
+    findings: int
+    outstanding_evidence: int
+    potential_vat_impact: Decimal | None
+    confirmed_vat_impact: Decimal | None
+    investigation_rounds: int
+
+
+class ReconciliationSummaryRow(Model):
+    kind: ReconciliationKind
+    label: str
+    declared: Decimal | None
+    reconstructed: Decimal | None
+    explained: Decimal | None
+    unexplained: Decimal | None
+    reconciles: bool
+
+
+class FinalizeWarning(Model):
+    """A reason to pause before finalizing. Never a hard block on its own."""
+
+    code: str
+    message: str
+    count: int
+
+
+class OutcomeView(Model):
+    status: OutcomeStatus
+    status_label: str
+    version: int
+    round_number: int
+    materiality: dict
+    counters: OutcomeCounters
+    #: What was reviewed: datasets, rounds and evidence received.
+    investigation_performed: list[str]
+    reconciliation_summary: list[ReconciliationSummaryRow]
+    #: Material issues, split by where the investigation left them.
+    issues: list[AssessmentIssue]
+    resolved_issues: list[AssessmentIssue]
+    unresolved_issues: list[AssessmentIssue]
+    findings: list[FindingOut]
+    regulatory_summary: list[str]
+    evidence_reviewed: list[str]
+    warnings: list[FinalizeWarning]
+    can_finalize: bool
+    finalized_by: str
+    finalized_at: datetime | None
+    #: Earlier finalized versions, newest first. Never overwritten.
+    history: list[dict]
+
+
+class FinalizeBody(BaseModel):
+    """Explicit confirmation. Warnings are shown first, then acknowledged."""
+
+    finalized_by: str = "Auditor"
+    #: Must be true when warnings are outstanding.
+    acknowledge_warnings: bool = False
+    note: str = ""
+
+
+class ReopenBody(BaseModel):
+    reason: str
+    reopened_by: str = "Auditor"
+
+
+# ------------------------------------------------------------- audit report
+class ReportBlock(Model):
+    key: str
+    label: str
+    value: str
+    source: str
+    #: Set when the template asks for something the case does not hold.
+    guidance: str = ""
+
+
+class ReportSection(Model):
+    key: str
+    title: str
+    guidance: str
+    blocks: list[ReportBlock]
+
+
+class TemplateOut(Model):
+    key: str
+    name: str
+    source_filename: str
+    is_default: bool
+    section_count: int
+
+
+class ReportOut(Model):
+    id: uuid.UUID
+    outcome_id: uuid.UUID
+    outcome_version: int
+    template_key: str
+    template_name: str
+    status: ReportStatus
+    version: int
+    sections: list[ReportSection]
+    #: Finding id -> flag, rules, transactions, evidence, regulation.
+    traceability: dict
+    fields_needing_input: int
+    approved_by: str
+    approved_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ReportDraftBody(BaseModel):
+    template_key: str | None = None
+
+
+class ReportUpdate(BaseModel):
+    """One edited block, or a status change."""
+
+    section_key: str | None = None
+    block_key: str | None = None
+    value: str | None = None
+    status: ReportStatus | None = None
+    approved_by: str | None = None

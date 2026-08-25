@@ -5,6 +5,7 @@ import type { EvidenceView, Recommendation } from '../../investigation/types'
 import { ChevronIcon, SparkIcon } from '../Icons'
 import { StateNotice } from '../StateNotice'
 import { Chip, EmptyState, Figure, Notice, Panel } from './primitives'
+import { CorrespondenceEditor } from './CorrespondenceEditor'
 import { formatDateTime } from '../../lib/format'
 
 const REQUEST_FLOW = ['DRAFT', 'APPROVED', 'SENT', 'PARTIALLY_RECEIVED', 'RECEIVED', 'CLOSED'] as const
@@ -71,6 +72,14 @@ export function EvidenceTab({
                   sample_count: recommendation.populationCount, auditor_comment: 'Full population requested.',
                 }), recommendation.id)
               }
+              onEdit={(payload) =>
+                act(() => investigationApi.updateRecommendation(caseId, recommendation.id, payload),
+                    recommendation.id)
+              }
+              onRemove={() =>
+                act(() => investigationApi.removeRecommendation(caseId, recommendation.id),
+                    recommendation.id)
+              }
             />
           ))}
         </ul>
@@ -136,6 +145,19 @@ export function EvidenceTab({
                       </li>
                     ))}
                   </ul>
+
+                  {/* The letter for this request, kept beside the ask it came from. */}
+                  <div className="mt-4">
+                    <CorrespondenceEditor
+                      caseId={caseId}
+                      mode="request"
+                      requestId={request.id}
+                      requestNumber={request.requestNumber}
+                      title="Taxpayer correspondence"
+                      subtitle="Drafted from the approved items above. Editable, and never sent by the platform."
+                      onChanged={onRefresh}
+                    />
+                  </div>
                 </div>
               </Panel>
             ))}
@@ -152,14 +174,20 @@ export function EvidenceTab({
 }
 
 function RecommendationCard({
-  recommendation, busy, onSetStatus, onRequestFull,
+  recommendation, busy, onSetStatus, onRequestFull, onEdit, onRemove,
 }: {
   recommendation: Recommendation
   busy: boolean
   onSetStatus: (status: string) => void
   onRequestFull: () => void
+  onEdit: (payload: Record<string, unknown>) => void
+  onRemove: () => void
 }) {
   const [showSample, setShowSample] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const [proves, setProves] = useState(recommendation.proves)
+  const [scope, setScope] = useState('')
+  const [sampleCount, setSampleCount] = useState(String(recommendation.sampleCount))
   const decided = recommendation.status !== 'PROPOSED'
 
   return (
@@ -239,8 +267,56 @@ function RecommendationCard({
         <button type="button" className="btn-secondary py-1 text-xs" disabled={busy}
                 onClick={onRequestFull}>Request full population</button>
         <button type="button" className="btn-secondary py-1 text-xs" disabled={busy}
+                onClick={() => setEditing(!editing)}>{editing ? 'Cancel edit' : 'Edit'}</button>
+        <button type="button" className="btn-secondary py-1 text-xs" disabled={busy}
                 onClick={() => onSetStatus('REJECTED')}>Reject</button>
+        {recommendation.origin === 'AUDITOR' ? (
+          <button type="button" className="btn-secondary py-1 text-xs" disabled={busy}
+                  onClick={onRemove}>Remove</button>
+        ) : null}
       </div>
+
+      {/* Anything the system proposed, the auditor may rewrite before asking. */}
+      {editing ? (
+        <div className="mt-3 space-y-2 rounded-lg bg-slate-50 px-4 py-3">
+          <label className="block">
+            <span className="text-[11px] font-medium text-slate-600">What is being asked for</span>
+            <textarea value={proves} rows={2} onChange={(event) => setProves(event.target.value)}
+                      className="field-input mt-1 resize-y text-sm" />
+          </label>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <label className="block">
+              <span className="text-[11px] font-medium text-slate-600">
+                Sample size (population {recommendation.populationCount})
+              </span>
+              <input type="number" min={0} max={recommendation.populationCount} value={sampleCount}
+                     onChange={(event) => setSampleCount(event.target.value)}
+                     className="field-input mt-1 text-sm" />
+            </label>
+            <label className="block">
+              <span className="text-[11px] font-medium text-slate-600">Scope note (optional)</span>
+              <input value={scope} onChange={(event) => setScope(event.target.value)}
+                     placeholder="Narrow or widen what is being asked for."
+                     className="field-input mt-1 text-sm" />
+            </label>
+          </div>
+          <button
+            type="button"
+            className="btn-primary py-1 text-xs"
+            disabled={busy}
+            onClick={() => {
+              onEdit({
+                proves,
+                scope_note: scope,
+                sample_count: Number(sampleCount) || 0,
+              })
+              setEditing(false)
+            }}
+          >
+            Save changes
+          </button>
+        </div>
+      ) : null}
     </li>
   )
 }

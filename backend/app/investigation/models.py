@@ -39,17 +39,21 @@ from .enums import (
     Applicability,
     AuditorDecision,
     ClassifiedBy,
+    CorrespondenceStatus,
+    CorrespondenceType,
     DatasetKind,
     EventType,
     EvidenceStatus,
     ExplanationCategory,
     FlagStatus,
     LifecycleTransition,
+    OutcomeStatus,
     ParseStatus,
     Priority,
     RecommendationOrigin,
     RecommendationStatus,
     ReconciliationKind,
+    ReportStatus,
     RequestItemStatus,
     RequestStatus,
     RoundStatus,
@@ -437,7 +441,12 @@ class FlagDecision(Base):
 
 
 class Finding(Base):
-    """Created only by a CONFIRM_FINDING decision. Never by the engine."""
+    """Created only by a CONFIRM_FINDING decision. Never by the engine.
+
+    Every reportable attribute is the auditor's to write. The system seeds them
+    from the flag it was confirmed on; from that point the recorded values are
+    authoritative and the engine never writes over them.
+    """
 
     __tablename__ = "findings"
 
@@ -446,9 +455,137 @@ class Finding(Base):
     flag_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("audit_flags.id", ondelete="CASCADE"), unique=True)
     decision_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("flag_decisions.id", ondelete="CASCADE"))
     round_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    #: The short title the report and the taxpayer letter both use.
+    title: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
     statement: Mapped[str] = mapped_column(Text, nullable=False)
+    #: Why the auditor reached it. Internal; never sent to the taxpayer.
+    rationale: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    amount: Mapped[Decimal | None] = _money(nullable=True)
     vat_impact: Mapped[Decimal | None] = _money(nullable=True)
+    regulatory_reference: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    supporting_evidence: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
+    auditor_comment: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    #: True once the auditor has changed any field the system seeded.
+    auditor_edited: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     created_at: Mapped[datetime] = _now()
+    updated_at: Mapped[datetime] = _now()
+
+
+# ------------------------------------------------------- taxpayer correspondence
+class Correspondence(Base):
+    """A drafted letter to the taxpayer, always editable and never auto-sent.
+
+    Kept apart from the structured TaxpayerRequest it was drafted from, so the
+    ask and its wording can each change without disturbing the other, and so a
+    findings communication - which has no request behind it - fits the same shape.
+    """
+
+    __tablename__ = "correspondence"
+
+    id: Mapped[uuid.UUID] = _pk()
+    case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("audit_cases.id", ondelete="CASCADE"), index=True)
+    #: The request this letter asks for, when it is a request letter.
+    request_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("taxpayer_requests.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    #: The finalized outcome this letter reports, when it is a findings letter.
+    outcome_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("investigation_outcomes.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    kind: Mapped[CorrespondenceType] = mapped_column(
+        SAEnum(CorrespondenceType, name="correspondence_type"), nullable=False
+    )
+    status: Mapped[CorrespondenceStatus] = mapped_column(
+        SAEnum(CorrespondenceStatus, name="correspondence_status"),
+        nullable=False,
+        default=CorrespondenceStatus.DRAFT,
+    )
+    round_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    subject: Mapped[str] = mapped_column(Text, nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    #: The composed draft as first generated, so auditor edits stay visible.
+    generated_body: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    due_at: Mapped[date | None] = mapped_column(Date, nullable=True)
+    #: What the draft was built from, for the audit trail.
+    provenance: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+    auditor_edited: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    approved_by: Mapped[str] = mapped_column(String(120), nullable=False, server_default="")
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = _now()
+    updated_at: Mapped[datetime] = _now()
+
+
+# --------------------------------------------------- finalized investigation
+class InvestigationOutcome(Base):
+    """The auditor-approved position the audit report is built from.
+
+    Versioned rather than mutated: reopening a finalized investigation leaves
+    the finalized version intact and starts the next one, so what a report was
+    generated from can always be recovered.
+    """
+
+    __tablename__ = "investigation_outcomes"
+    __table_args__ = (UniqueConstraint("case_id", "version", name="uq_outcome_version"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("audit_cases.id", ondelete="CASCADE"), index=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[OutcomeStatus] = mapped_column(
+        SAEnum(OutcomeStatus, name="outcome_status"), nullable=False, default=OutcomeStatus.FINALIZED
+    )
+    round_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    #: The consolidated position, frozen at finalization.
+    snapshot: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+    #: What was still open when the auditor chose to conclude anyway.
+    unresolved: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
+    finalized_by: Mapped[str] = mapped_column(String(120), nullable=False, server_default="")
+    finalized_at: Mapped[datetime] = _now()
+    reopened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reopened_reason: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    created_at: Mapped[datetime] = _now()
+
+
+class ReportTemplate(Base):
+    """A supplied audit-report structure. The system populates it; it never
+    invents a report format of its own."""
+
+    __tablename__ = "report_templates"
+
+    id: Mapped[uuid.UUID] = _pk()
+    key: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    source_filename: Mapped[str] = mapped_column(String(255), nullable=False, server_default="")
+    #: Ordered section definitions: key, title, guidance, field list.
+    sections: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
+    is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    created_at: Mapped[datetime] = _now()
+
+
+class AuditReport(Base):
+    """A draft report populated from one finalized outcome, and editable."""
+
+    __tablename__ = "audit_reports"
+
+    id: Mapped[uuid.UUID] = _pk()
+    case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("audit_cases.id", ondelete="CASCADE"), index=True)
+    outcome_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("investigation_outcomes.id", ondelete="CASCADE"), index=True
+    )
+    template_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    template_name: Mapped[str] = mapped_column(String(200), nullable=False, server_default="")
+    status: Mapped[ReportStatus] = mapped_column(
+        SAEnum(ReportStatus, name="report_status"), nullable=False, default=ReportStatus.DRAFT
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    #: Populated sections: key, title, blocks, each block carrying its source.
+    sections: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
+    #: Finding id -> the internal chain it traces back to.
+    traceability: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+    approved_by: Mapped[str] = mapped_column(String(120), nullable=False, server_default="")
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = _now()
+    updated_at: Mapped[datetime] = _now()
 
 
 # --------------------------------------------------------- evidence workflow
@@ -478,6 +615,8 @@ class EvidenceRecommendation(Base):
     status: Mapped[RecommendationStatus] = mapped_column(
         SAEnum(RecommendationStatus, name="recommendation_status"), nullable=False
     )
+    #: An auditor note narrowing or widening what is being asked for.
+    scope_note: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
     origin: Mapped[RecommendationOrigin] = mapped_column(
         SAEnum(RecommendationOrigin, name="recommendation_origin"), nullable=False
     )

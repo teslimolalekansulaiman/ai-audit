@@ -1,6 +1,7 @@
 """The VAT investigation workspace API."""
 
 import uuid
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi import status as http_status
@@ -11,9 +12,17 @@ from .. import services
 from ..db import get_session
 from ..domain.documents import DocumentKind, ValidationStatus, pack_for
 from ..domain.spreadsheet import MAX_UPLOAD_BYTES, SpreadsheetError, checksum, inspect_workbook
+from ..investigation import outcome as outcome_service
+from ..investigation import report as report_service
 from ..investigation import schemas as S
 from ..investigation import service
-from ..investigation.enums import EventType, RequestItemStatus, RequestStatus, RoundTrigger
+from ..investigation.enums import (
+    EventType,
+    ReportStatus,
+    RequestItemStatus,
+    RequestStatus,
+    RoundTrigger,
+)
 from ..investigation.ingestion import ingest_document
 from ..investigation.models import EvidenceSubmission, InvestigationEvent, RequestItem
 from ..models import CaseDocument
@@ -169,6 +178,7 @@ async def run_investigation_round(
 
     llm, sink = build_traced_llm_service()
     await service.enrich_round(session, case_id, round_, llm, sink, case.case_number)
+    await services.advance_status(session, case, "ROUND_COMPLETED")
     return S.RoundSummary.model_validate(round_, from_attributes=True)
 
 
@@ -296,10 +306,14 @@ async def update_taxpayer_request(
     payload: S.RequestStatusUpdate,
     session: AsyncSession = Depends(get_session),
 ):
-    await _require_case(session, case_id)
+    case = await _require_case(session, case_id)
     request = await service.update_request_status(session, request_id, RequestStatus(payload.status))
     if request is None:
         raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Request not found.")
+    if request.status is RequestStatus.SENT:
+        await services.advance_status(session, case, "REQUEST_SENT")
+    elif request.status in (RequestStatus.RECEIVED, RequestStatus.PARTIALLY_RECEIVED):
+        await services.advance_status(session, case, "EVIDENCE_RECEIVED")
     view = await service.evidence_view(session, case_id, None)
     return next(r for r in view.requests if r.id == request_id)
 
@@ -324,3 +338,268 @@ async def record_flag_decision(
         "decided_by": decision.decided_by,
         "creates_finding": decision.decision.value == "CONFIRM_FINDING",
     }
+
+
+# ------------------------------------------- taxpayer correspondence (tab 5)
+@router.get("/correspondence", response_model=S.CorrespondenceView)
+async def read_correspondence(case_id: uuid.UUID, session: AsyncSession = Depends(get_session)):
+    """The correspondence history: every draft and approved letter on the case."""
+    await _require_case(session, case_id)
+    return await service.correspondence_view(session, case_id)
+
+
+@router.post(
+    "/correspondence/request",
+    response_model=S.CorrespondenceOut,
+    status_code=http_status.HTTP_201_CREATED,
+)
+async def draft_request_correspondence(
+    case_id: uuid.UUID, payload: S.DraftRequestBody, session: AsyncSession = Depends(get_session)
+):
+    """Drafts the letter for a taxpayer request the auditor has already approved.
+
+    The letter lists exactly the approved items - the recommendations behind
+    them, the flags behind those, and the internal reasoning throughout, stay
+    on the internal side.
+    """
+    await _require_case(session, case_id)
+    record = await service.draft_request_letter(session, case_id, payload)
+    if record is None:
+        raise HTTPException(
+            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="No request with approved items was found to draft from.",
+        )
+    return await service._correspondence_out(session, record)
+
+
+@router.post(
+    "/correspondence/findings",
+    response_model=S.CorrespondenceOut,
+    status_code=http_status.HTTP_201_CREATED,
+)
+async def draft_findings_correspondence(
+    case_id: uuid.UUID, payload: S.DraftFindingsBody, session: AsyncSession = Depends(get_session)
+):
+    """Drafts the findings letter. Available only once the outcome is finalized."""
+    await _require_case(session, case_id)
+    finalized = await outcome_service.current_outcome(session, case_id)
+    if finalized is None:
+        raise HTTPException(
+            status_code=http_status.HTTP_409_CONFLICT,
+            detail="Finalize the investigation before drafting the findings communication.",
+        )
+    findings = await outcome_service.findings_for(session, case_id)
+    record = await service.draft_findings_letter(
+        session, case_id, payload, findings, finalized.id, finalized.version
+    )
+    if record is None:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Audit case not found.")
+    return await service._correspondence_out(session, record)
+
+
+@router.patch("/correspondence/{correspondence_id}", response_model=S.CorrespondenceOut)
+async def edit_correspondence(
+    case_id: uuid.UUID,
+    correspondence_id: uuid.UUID,
+    payload: S.CorrespondenceUpdate,
+    session: AsyncSession = Depends(get_session),
+):
+    """Saves the auditor's edits, or approves the letter.
+
+    Approving records that the auditor is satisfied with the wording. The
+    platform never sends it.
+    """
+    await _require_case(session, case_id)
+    record = await service.update_correspondence(session, correspondence_id, payload)
+    if record is None or record.case_id != case_id:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Correspondence not found.")
+    return await service._correspondence_out(session, record)
+
+
+# -------------------------------------- recommendations the auditor changes
+@router.post(
+    "/recommendations",
+    response_model=S.RecommendationOut,
+    status_code=http_status.HTTP_201_CREATED,
+)
+async def add_recommendation(
+    case_id: uuid.UUID, payload: S.RecommendationCreate, session: AsyncSession = Depends(get_session)
+):
+    """Adds an item the system did not propose."""
+    await _require_case(session, case_id)
+    record = await service.create_recommendation(session, case_id, payload)
+    if record is None:
+        raise HTTPException(
+            status_code=http_status.HTTP_409_CONFLICT,
+            detail="Run an investigation round before adding evidence requests.",
+        )
+    view = await service.evidence_view(session, case_id, None)
+    return next(item for item in view.recommendations if item.id == record.id)
+
+
+@router.delete("/recommendations/{recommendation_id}", status_code=http_status.HTTP_204_NO_CONTENT)
+async def remove_recommendation(
+    case_id: uuid.UUID, recommendation_id: uuid.UUID, session: AsyncSession = Depends(get_session)
+):
+    """Removes an auditor-added item; a system one is rejected and kept on record."""
+    await _require_case(session, case_id)
+    if not await service.delete_recommendation(session, recommendation_id):
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Recommendation not found.")
+
+
+# ------------------------------------------ tab 7: the investigation outcome
+@router.get("/outcome", response_model=S.OutcomeView)
+async def read_outcome(case_id: uuid.UUID, session: AsyncSession = Depends(get_session)):
+    """The consolidated position, and what stands between it and finalization."""
+    await _require_case(session, case_id)
+    return await outcome_service.build(session, case_id)
+
+
+@router.post("/outcome/finalize", status_code=http_status.HTTP_201_CREATED)
+async def finalize_investigation(
+    case_id: uuid.UUID, payload: S.FinalizeBody, session: AsyncSession = Depends(get_session)
+) -> dict:
+    """Freezes the outcome the report will be built from.
+
+    Warnings are returned unacknowledged the first time so the auditor sees
+    what is outstanding. They never block: an auditor may conclude an audit
+    with evidence still missing, and what was outstanding is recorded.
+    """
+    case = await _require_case(session, case_id)
+    record, warnings = await outcome_service.finalize(session, case_id, payload)
+    if record is None and warnings:
+        return {
+            "finalized": False,
+            "requires_confirmation": True,
+            "warnings": [w.model_dump(mode="json") for w in warnings],
+        }
+    if record is None:
+        raise HTTPException(
+            status_code=http_status.HTTP_409_CONFLICT,
+            detail="This investigation is already finalized.",
+        )
+
+    # Finalizing moves the case to its reporting stage.
+    await services.advance_status_for_report(session, case)
+    return {
+        "finalized": True,
+        "version": record.version,
+        "finalized_by": record.finalized_by,
+        "finalized_at": record.finalized_at.isoformat(),
+        "unresolved": record.unresolved,
+    }
+
+
+@router.post("/outcome/reopen", status_code=http_status.HTTP_201_CREATED)
+async def reopen_investigation(
+    case_id: uuid.UUID, payload: S.ReopenBody, session: AsyncSession = Depends(get_session)
+) -> dict:
+    """Reopens for further work. The finalized version is retained, not edited."""
+    await _require_case(session, case_id)
+    record = await outcome_service.reopen(session, case_id, payload)
+    if record is None:
+        raise HTTPException(
+            status_code=http_status.HTTP_409_CONFLICT,
+            detail="There is no finalized investigation to reopen.",
+        )
+    return {"reopened": True, "retained_version": record.version}
+
+
+@router.patch("/findings/{finding_id}", response_model=S.FindingOut)
+async def edit_finding(
+    case_id: uuid.UUID,
+    finding_id: uuid.UUID,
+    payload: S.FindingUpdate,
+    session: AsyncSession = Depends(get_session),
+):
+    """The auditor's wording and figures, which the system never overwrites."""
+    await _require_case(session, case_id)
+    record = await service.update_finding(session, finding_id, payload)
+    if record is None or record.case_id != case_id:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Finding not found.")
+    findings = await outcome_service.findings_for(session, case_id)
+    return next(f for f in findings if f.id == finding_id)
+
+
+# ------------------------------------------------- tab 8: the audit report
+@router.get("/report/templates", response_model=list[S.TemplateOut])
+async def read_templates(case_id: uuid.UUID, session: AsyncSession = Depends(get_session)):
+    """The report structures available. A supplied template is used as given."""
+    await _require_case(session, case_id)
+    return await report_service.templates(session)
+
+
+@router.get("/report", response_model=S.ReportOut | None)
+async def read_report(case_id: uuid.UUID, session: AsyncSession = Depends(get_session)):
+    """The current draft report, or nothing if none has been generated."""
+    await _require_case(session, case_id)
+    record = await report_service.latest(session, case_id)
+    if record is None:
+        return None
+    version = await service.outcome_version_for(session, record.outcome_id)
+    return report_service.to_out(record, version)
+
+
+@router.post("/report", response_model=S.ReportOut, status_code=http_status.HTTP_201_CREATED)
+async def draft_report(
+    case_id: uuid.UUID, payload: S.ReportDraftBody, session: AsyncSession = Depends(get_session)
+):
+    """Populates the template from the finalized outcome.
+
+    Refused before finalization: a report generated from live analysis would
+    carry flags the auditor has not decided on, and issues later resolved.
+    """
+    case = await _require_case(session, case_id)
+    finalized = await outcome_service.current_outcome(session, case_id)
+    if finalized is None:
+        raise HTTPException(
+            status_code=http_status.HTTP_409_CONFLICT,
+            detail="Finalize the investigation before drafting the audit report.",
+        )
+    extras = await service.report_extras(session, case_id)
+    record = await report_service.draft(
+        session, case, finalized, template_key=payload.template_key, extras=extras
+    )
+    await service.record_event(
+        session,
+        case_id=case_id,
+        round_number=finalized.round_number,
+        event_type=EventType.REPORT_DRAFTED,
+        title=f"Audit report drafted from outcome version {finalized.version}",
+        detail={"template": record.template_key, "version": record.version},
+    )
+    return report_service.to_out(record, finalized.version)
+
+
+@router.patch("/report", response_model=S.ReportOut)
+async def edit_report(
+    case_id: uuid.UUID, payload: S.ReportUpdate, session: AsyncSession = Depends(get_session)
+):
+    """One edited field, or an approval. The draft is the auditor's to change."""
+    await _require_case(session, case_id)
+    record = await report_service.latest(session, case_id)
+    if record is None:
+        raise HTTPException(
+            status_code=http_status.HTTP_404_NOT_FOUND, detail="No audit report has been drafted."
+        )
+
+    changed = report_service.apply_edit(record, payload)
+    approving = payload.status is ReportStatus.APPROVED
+    if payload.status is not None:
+        record.status = payload.status
+    if approving:
+        record.approved_by = payload.approved_by or "Auditor"
+        record.approved_at = datetime.now(UTC)
+    await session.flush()
+
+    if changed or payload.status is not None:
+        await service.record_event(
+            session,
+            case_id=case_id,
+            event_type=EventType.REPORT_APPROVED if approving else EventType.REPORT_UPDATED,
+            title="Audit report approved" if approving else "Audit report edited",
+            detail={"section": payload.section_key, "block": payload.block_key},
+            actor=record.approved_by or "Auditor",
+        )
+    version = await service.outcome_version_for(session, record.outcome_id)
+    return report_service.to_out(record, version)

@@ -11,9 +11,13 @@ export const INVESTIGATION_TABS = [
   { key: 'flags', label: 'Audit Flags' },
   { key: 'evidence', label: 'Evidence Requests' },
   { key: 'regulatory', label: 'Tax & Regulatory Analysis' },
-  { key: 'assessment', label: 'Auditor Assessment' },
+  { key: 'outcome', label: 'Investigation Outcome' },
+  { key: 'report', label: 'Audit Report' },
   { key: 'history', label: 'Investigation History' },
 ] as const
+
+/** Only reachable once the auditor has finalized the investigation. */
+export const GATED_TABS: ReadonlySet<string> = new Set(['report'])
 
 /** Case context sits beside the investigation, not inside it. */
 export const CASE_TABS = [

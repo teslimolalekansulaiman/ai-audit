@@ -151,13 +151,80 @@ class RequestItemStatus(StrEnum):
 
 
 class AuditorDecision(StrEnum):
-    """The only route to a finding."""
+    """The only route to a finding.
+
+    The system's assessment is advisory; a decision recorded here is what the
+    audit stands on, and only CONFIRM_FINDING produces a finding.
+    """
 
     CONFIRM_FINDING = "CONFIRM_FINDING"
     ACCEPT_EXPLANATION = "ACCEPT_EXPLANATION"
-    REQUEST_MORE_EVIDENCE = "REQUEST_MORE_EVIDENCE"
+    #: The issue was answered by the investigation itself, not by an explanation.
+    RESOLVE = "RESOLVE"
+    #: The flag does not apply to this taxpayer or period.
+    NOT_APPLICABLE = "NOT_APPLICABLE"
     KEEP_UNDER_REVIEW = "KEEP_UNDER_REVIEW"
+    REQUEST_MORE_EVIDENCE = "REQUEST_MORE_EVIDENCE"
     CLOSE_WITHOUT_FINDING = "CLOSE_WITHOUT_FINDING"
+
+
+#: Decisions that settle an issue for reporting purposes.
+SETTLED_DECISIONS = frozenset(
+    {
+        AuditorDecision.CONFIRM_FINDING,
+        AuditorDecision.ACCEPT_EXPLANATION,
+        AuditorDecision.RESOLVE,
+        AuditorDecision.NOT_APPLICABLE,
+        AuditorDecision.CLOSE_WITHOUT_FINDING,
+    }
+)
+
+
+class CorrespondenceType(StrEnum):
+    """What a letter to the taxpayer is for.
+
+    Requests and findings are different communications and are never merged:
+    one asks for evidence mid-audit, the other reports a finalized outcome.
+    """
+
+    INFORMATION_REQUEST = "INFORMATION_REQUEST"
+    FOLLOW_UP_REQUEST = "FOLLOW_UP_REQUEST"
+    FINDINGS_COMMUNICATION = "FINDINGS_COMMUNICATION"
+
+
+class CorrespondenceStatus(StrEnum):
+    """A draft is never sent by the platform; the auditor approves and sends."""
+
+    DRAFT = "DRAFT"
+    IN_REVIEW = "IN_REVIEW"
+    APPROVED = "APPROVED"
+    SUPERSEDED = "SUPERSEDED"
+
+
+class OutcomeStatus(StrEnum):
+    IN_PROGRESS = "IN_PROGRESS"
+    READY_FOR_FINALIZATION = "READY_FOR_FINALIZATION"
+    FINALIZED = "FINALIZED"
+    #: A finalized outcome is never edited; reopening creates the next version.
+    SUPERSEDED = "SUPERSEDED"
+
+
+class ReportStatus(StrEnum):
+    DRAFT = "DRAFT"
+    IN_REVIEW = "IN_REVIEW"
+    APPROVED = "APPROVED"
+    SUPERSEDED = "SUPERSEDED"
+
+
+class FieldSource(StrEnum):
+    """Where a populated report field came from - never guessed."""
+
+    #: Taken from case or investigation data.
+    POPULATED = "POPULATED"
+    #: The template asks for it but the case does not hold it.
+    NEEDS_AUDITOR_INPUT = "NEEDS_AUDITOR_INPUT"
+    #: The auditor typed or corrected it.
+    AUDITOR_EDITED = "AUDITOR_EDITED"
 
 
 class ReconciliationKind(StrEnum):
@@ -203,3 +270,13 @@ class EventType(StrEnum):
     REQUEST_SENT = "REQUEST_SENT"
     EVIDENCE_RECEIVED = "EVIDENCE_RECEIVED"
     DECISION_RECORDED = "DECISION_RECORDED"
+    RECOMMENDATION_EDITED = "RECOMMENDATION_EDITED"
+    CORRESPONDENCE_DRAFTED = "CORRESPONDENCE_DRAFTED"
+    CORRESPONDENCE_UPDATED = "CORRESPONDENCE_UPDATED"
+    CORRESPONDENCE_APPROVED = "CORRESPONDENCE_APPROVED"
+    FINDING_EDITED = "FINDING_EDITED"
+    OUTCOME_FINALIZED = "OUTCOME_FINALIZED"
+    OUTCOME_REOPENED = "OUTCOME_REOPENED"
+    REPORT_DRAFTED = "REPORT_DRAFTED"
+    REPORT_UPDATED = "REPORT_UPDATED"
+    REPORT_APPROVED = "REPORT_APPROVED"

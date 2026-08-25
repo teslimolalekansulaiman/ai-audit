@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import type {
-  AssessmentView, EvidenceView, FlagsView, InvestigationSummary,
+  EvidenceView, FlagsView, InvestigationSummary, OutcomeView,
   ReconciliationView, RegulatoryView, TimelineEntry, ValidationView,
 } from '../../investigation/types'
-import { INVESTIGATION_TABS, type InvestigationTabKey } from '../../navigation'
+import { GATED_TABS, INVESTIGATION_TABS, type InvestigationTabKey } from '../../navigation'
 import { StateNotice } from '../StateNotice'
-import { AssessmentTab } from './AssessmentTab'
 import { DataDocumentsTab } from './DataDocumentsTab'
+import { JourneyStrip } from './JourneyStrip'
+import { OutcomeTab } from './OutcomeTab'
+import { ReportTab } from './ReportTab'
 import { EvidenceTab } from './EvidenceTab'
 import { FlagsTab } from './FlagsTab'
 import { HistoryTab } from './HistoryTab'
@@ -26,6 +28,9 @@ export function InvestigationWorkspace({ caseId, tab, onSelectTab }: Props) {
   const [error, setError] = useState<string | null>(null)
   const [reload, setReload] = useState(0)
   const [isRunning, setIsRunning] = useState(false)
+  /** null while unknown; the report tab stays gated until the outcome says so. */
+  const [finalized, setFinalized] = useState<boolean | null>(null)
+  const [outcome, setOutcome] = useState<OutcomeView | null>(null)
   /** null means "latest"; a number pins every tab to that round. */
   const [pinnedRound, setPinnedRound] = useState<number | null>(null)
 
@@ -41,6 +46,21 @@ export function InvestigationWorkspace({ caseId, tab, onSelectTab }: Props) {
   }, [caseId, reload])
 
   const refresh = useCallback(() => setReload((value) => value + 1), [])
+
+  // The Audit Report tab opens only once an outcome has been finalized, so the
+  // workspace tracks that alongside the summary rather than inside the tab.
+  useEffect(() => {
+    let cancelled = false
+    investigationApi
+      .outcome(caseId)
+      .then((view) => {
+        if (cancelled) return
+        setOutcome(view)
+        setFinalized(view.status === 'FINALIZED')
+      })
+      .catch(() => { if (!cancelled) setFinalized(false) })
+    return () => { cancelled = true }
+  }, [caseId, reload])
 
   const runRound = useCallback(
     async (trigger: 'INITIAL' | 'ENHANCED') => {
@@ -73,23 +93,32 @@ export function InvestigationWorkspace({ caseId, tab, onSelectTab }: Props) {
 
   return (
     <div className="space-y-4">
+      <JourneyStrip summary={summary} outcome={outcome} cycles={summary.rounds.length} />
+
       <div className="flex flex-wrap items-center justify-between gap-3">
         <nav className="-mb-px flex flex-wrap gap-1 border-b border-slate-200" aria-label="Investigation sections">
-          {INVESTIGATION_TABS.map((entry) => (
-            <button
-              key={entry.key}
-              type="button"
-              onClick={() => onSelectTab(entry.key)}
-              aria-current={tab === entry.key ? 'page' : undefined}
-              className={`border-b-2 px-3 py-2 text-sm font-medium transition ${
-                tab === entry.key
-                  ? 'border-brand-600 text-brand-700'
-                  : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-700'
-              }`}
-            >
-              {entry.label}
-            </button>
-          ))}
+          {INVESTIGATION_TABS.map((entry) => {
+            const gated = GATED_TABS.has(entry.key) && finalized === false
+            return (
+              <button
+                key={entry.key}
+                type="button"
+                onClick={() => onSelectTab(entry.key)}
+                aria-current={tab === entry.key ? 'page' : undefined}
+                title={gated ? 'Available once the investigation is finalized' : undefined}
+                className={`border-b-2 px-3 py-2 text-sm font-medium transition ${
+                  tab === entry.key
+                    ? 'border-brand-600 text-brand-700'
+                    : gated
+                      ? 'border-transparent text-slate-400 hover:border-slate-200 hover:text-slate-500'
+                      : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-700'
+                }`}
+              >
+                {entry.label}
+                {gated ? <span aria-hidden="true" className="ml-1 text-[10px]">·</span> : null}
+              </button>
+            )
+          })}
         </nav>
 
         {summary.rounds.length > 0 ? (
@@ -126,7 +155,10 @@ export function InvestigationWorkspace({ caseId, tab, onSelectTab }: Props) {
         <RoundTab key={`${tab}:${viewingRound ?? 'none'}:${reload}`}
                   caseId={caseId} tab={tab} round={viewingRound ?? null}
                   hasRounds={summary.rounds.length > 0} onRefresh={refresh}
+                  reportUnlocked={finalized === true}
                   onGoToEvidence={() => onSelectTab('evidence')}
+                  onGoToReport={() => onSelectTab('report')}
+                  onGoToOutcome={() => onSelectTab('outcome')}
                   onOpenRound={(value) => setPinnedRound(value)} />
       )}
     </div>
@@ -135,14 +167,18 @@ export function InvestigationWorkspace({ caseId, tab, onSelectTab }: Props) {
 
 /** Loads whichever view the active tab needs, for the round in view. */
 function RoundTab({
-  caseId, tab, round, hasRounds, onRefresh, onGoToEvidence, onOpenRound,
+  caseId, tab, round, hasRounds, onRefresh, reportUnlocked,
+  onGoToEvidence, onGoToReport, onGoToOutcome, onOpenRound,
 }: {
   caseId: string
   tab: Exclude<InvestigationTabKey, 'data'>
   round: number | null
   hasRounds: boolean
   onRefresh: () => void
+  reportUnlocked: boolean
   onGoToEvidence: () => void
+  onGoToReport: () => void
+  onGoToOutcome: () => void
   onOpenRound: (round: number) => void
 }) {
   const [data, setData] = useState<unknown>(null)
@@ -156,7 +192,8 @@ function RoundTab({
       flags: () => investigationApi.flags(caseId, round),
       evidence: () => investigationApi.evidence(caseId, round),
       regulatory: () => investigationApi.regulatory(caseId, round),
-      assessment: () => investigationApi.assessment(caseId, round),
+      outcome: () => investigationApi.outcome(caseId),
+      report: () => investigationApi.report(caseId),
       history: () => investigationApi.timeline(caseId),
     }[tab]
 
@@ -168,6 +205,9 @@ function RoundTab({
     return () => { cancelled = true }
   }, [caseId, tab, round])
 
+  if (tab === 'report') {
+    return <ReportTab caseId={caseId} finalized={reportUnlocked} onGoToOutcome={onGoToOutcome} />
+  }
   if (!hasRounds && tab !== 'history') {
     return (
       <StateNotice
@@ -191,8 +231,11 @@ function RoundTab({
       return <EvidenceTab caseId={caseId} view={data as EvidenceView} onRefresh={onRefresh} />
     case 'regulatory':
       return <RegulatoryTab view={data as RegulatoryView} />
-    case 'assessment':
-      return <AssessmentTab caseId={caseId} view={data as AssessmentView} onRefresh={onRefresh} />
+    case 'outcome':
+      return (
+        <OutcomeTab caseId={caseId} view={data as OutcomeView} onRefresh={onRefresh}
+                    onGoToReport={onGoToReport} />
+      )
     case 'history':
       return <HistoryTab entries={(data as { entries: TimelineEntry[] }).entries} onOpenRound={onOpenRound} />
   }

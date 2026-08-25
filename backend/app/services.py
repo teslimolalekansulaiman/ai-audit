@@ -207,6 +207,50 @@ async def update_status(
     return case
 
 
+#: Points in the investigation that move the case's own workflow forward. The
+#: case status stays the coarse six-stage workflow; the investigation drives it
+#: rather than duplicating it.
+INVESTIGATION_MILESTONES: dict[str, tuple[CaseStatus, str]] = {
+    "REQUEST_SENT": (
+        CaseStatus.AUDITOR_REQUESTED_DOCUMENTS,
+        "Information request sent to the taxpayer.",
+    ),
+    "EVIDENCE_RECEIVED": (
+        CaseStatus.DOCUMENTS_RECEIVED_ANALYSIS,
+        "Taxpayer documents received; completeness under review.",
+    ),
+    "ROUND_COMPLETED": (
+        CaseStatus.TECHNICAL_ASSESSMENT,
+        "Technical investigation performed.",
+    ),
+    "OUTCOME_FINALIZED": (
+        CaseStatus.AUDIT_REPORT_CREATION,
+        "Investigation finalized; audit report preparation begun.",
+    ),
+}
+
+
+async def advance_status(session: AsyncSession, case: AuditCase, milestone: str) -> AuditCase:
+    """Moves the case forward when the investigation reaches a milestone.
+
+    Only ever forward: an audit that has reached technical assessment does not
+    fall back to "documents requested" because a further request went out. The
+    auditor can still set any status by hand.
+    """
+    target = INVESTIGATION_MILESTONES.get(milestone)
+    if target is None:
+        return case
+    status, note = target
+    order = list(CaseStatus)
+    if order.index(case.status) >= order.index(status):
+        return case
+    return await update_status(session, case, status, note)
+
+
+async def advance_status_for_report(session: AsyncSession, case: AuditCase) -> AuditCase:
+    return await advance_status(session, case, "OUTCOME_FINALIZED")
+
+
 async def case_counts_by_status(session: AsyncSession) -> dict[str, int]:
     """Case totals per status, with every status present even when empty."""
     result = await session.execute(

@@ -101,14 +101,25 @@ investigation workspace and the case's own context:
   that raised it, its lifecycle since the previous round, the amount affected
   and the VAT impact where one can be calculated.
 - **Evidence Requests** — what to ask the taxpayer for, with a stated sampling
-  method and sample, an approval step, and the request as it was sent.
+  method and sample. The auditor approves, rejects, edits the wording, changes
+  the scope, replaces the sample, adds items the system did not propose, or
+  removes their own. Each request carries its **taxpayer correspondence**: a
+  drafted letter, editable, with the full version history beside it.
 - **Tax & Regulatory Analysis** — for each flag, the facts established, the
   conditions still to establish, and passages retrieved from the regulatory
   corpus. Nothing is cited that retrieval did not return.
-- **Auditor Assessment** — issues above materiality, with the decision control
-  that is the only route from a flag to a finding.
-- **Investigation History** — every round, upload, request and decision, in
-  order, with any earlier round readable exactly as it stood.
+- **Investigation Outcome** — the control point between investigation and
+  reporting. Status, summary cards, what was reviewed, the final reconciliation
+  position, and a table of every material issue with its current status. Each
+  confirmed finding is fully editable — title, observation, amount, VAT impact,
+  regulatory reference, comments. The **Finalize investigation** gate sits at the
+  bottom.
+- **Audit Report** — inactive until the investigation is finalized. Populates a
+  supplied template from the finalized outcome, marks anything the case cannot
+  supply as needing auditor input, and stays editable throughout. The taxpayer
+  findings communication is drafted from the same place, separately.
+- **Investigation History** — every round, upload, request, letter, decision and
+  finalization, in order, with any earlier round readable exactly as it stood.
 
 *Case*
 
@@ -195,6 +206,63 @@ register, so a naive comparison would raise a difference against every importer.
 They are computed as explicit reconciling items on the input VAT bridge, leaving
 only the genuinely unexplained remainder — the demo pack's 38 zero-VAT imports
 reconcile to nil while its planted sales variance does not.
+
+### Taxpayer correspondence
+
+Correspondence runs throughout the audit, not only at the end. Two kinds, kept
+separate: an **information / document request** mid-audit, and a **findings
+communication** once the outcome is finalized. Both are drafted, never sent.
+
+A draft is composed from what the auditor approved — the request items, or the
+confirmed findings — rather than written by a model. A model that paraphrases a
+finding can quietly change what the audit asserts, and this text goes to a
+taxpayer. Composition is in `app/investigation/correspondence.py` as pure
+functions, so what a letter will and will not say is testable.
+
+The internal/external boundary is enforced rather than intended. Severity, flag
+codes, rule codes, AI hypotheses, sampling rationale and risk language never
+cross into a letter; `internal_leaks()` checks each composed draft and records
+the result in its provenance. Everything the auditor then types is theirs.
+
+Every letter keeps its chain:
+
+```
+case → investigation round → audit flag(s) → evidence recommendation
+     → approved request item → correspondence → documents received
+```
+
+Redrafting supersedes rather than overwrites, and the generated text is kept
+beside the edited text so what the platform proposed stays visible.
+
+### Finalizing, and the audit report
+
+The report is not generated from the analysis. It is generated from an
+**Investigation Outcome** the auditor has finalized:
+
+```
+all analysis → audit flags → evidence & investigation → auditor decisions
+             → finalized investigation outcome → audit report / findings letter
+```
+
+That distinction is what stops a flag raised in round 1 and resolved in round 2
+from reappearing as a finding because it once existed.
+
+Finalizing is an explicit act. Before it, the platform checks for open
+high-priority flags, outstanding evidence requests, issues still marked as
+needing evidence, material issues with no decision, and unresolved
+reconciliations — and warns. It does not block: an auditor may professionally
+conclude an audit with evidence still missing, so the warnings are shown, the
+auditor confirms, and what was outstanding is recorded against the version.
+
+Outcomes are versioned. Reopening marks the finalized version superseded and
+starts the next one; it never edits what a report was already built from.
+
+The report itself populates a **template** — a list of sections and fields, each
+naming what it draws from. A field the case cannot supply is emitted empty and
+marked as needing auditor input, so a gap reads as a gap rather than as a
+plausible sentence. Supplying a real template is registering its sections; no
+code changes. Every block is editable and an edited one is marked as the
+auditor's.
 
 ### Rounds and evidence
 
@@ -288,6 +356,20 @@ Everything below sits under `/api/cases/{id}/investigation`:
 | `GET`   | `/regulatory`                   | Retrieved passages, per flag         |
 | `GET`   | `/assessment`                   | Material issues, findings, confirmed impact |
 | `GET`   | `/timeline`                     | Every event on the case, in order    |
+| `POST`  | `/recommendations`              | Add an item the system did not propose |
+| `DELETE`| `/recommendations/{id}`         | Remove an auditor item; reject a system one |
+| `GET`   | `/correspondence`               | The full correspondence history      |
+| `POST`  | `/correspondence/request`       | Draft the letter for a taxpayer request |
+| `POST`  | `/correspondence/findings`      | Draft the findings letter (after finalization) |
+| `PATCH` | `/correspondence/{id}`          | Save edits, or approve the letter    |
+| `GET`   | `/outcome`                      | The consolidated position and its warnings |
+| `POST`  | `/outcome/finalize`             | Warn, then finalize on confirmation  |
+| `POST`  | `/outcome/reopen`               | Reopen, retaining the finalized version |
+| `PATCH` | `/findings/{id}`                | The auditor's wording and figures    |
+| `GET`   | `/report/templates`             | Report structures available          |
+| `GET`   | `/report`                       | The current draft report             |
+| `POST`  | `/report`                       | Populate the template from the outcome |
+| `PATCH` | `/report`                       | Edit one field, or approve the report |
 
 Interactive documentation is served at `/docs`.
 
@@ -314,6 +396,9 @@ taxpayers ──< taxpayer_activities          (GASTAT divisions, ordered)
               │         └──< evidence_recommendations ──< recommendation_samples
               └──< taxpayer_requests ──< request_items ──< evidence_submissions
 
+correspondence                               (drafted letters, versioned)
+investigation_outcomes                       (finalized positions, versioned)
+report_templates ──< audit_reports           (populated, editable drafts)
 investigation_events                         (the case timeline)
 llm_traces                                   (AI execution audit trail)
 ```
@@ -336,7 +421,7 @@ details rather than creating a duplicate.
 
 ```bash
 cd backend
-pytest                    # 416 tests: domain, rules, investigation, API, LLM architecture
+pytest                    # 469 tests: domain, rules, investigation, correspondence, API, LLM architecture
 ruff check . && ruff format --check .
 ```
 
@@ -360,6 +445,9 @@ backend/
     ingest/         header detection and mapping, register and return parsing
     rules/          45 declarative VAT rules; pure functions over a snapshotted context
     investigation/  rounds, reconciliation, flags, evidence, the tab views
+      correspondence.py  composes taxpayer letters - pure, and never invents a fact
+      outcome.py         the finalize gate and the versioned investigation outcome
+      report.py          template registry and population from a finalized outcome
     demo/           the generated audit pack and the illustrative regulatory corpus
     routers/        FastAPI endpoints
     ai/             VAT audit agents, versioned prompts, RAG - model-agnostic
@@ -385,7 +473,7 @@ frontend/
   src/
     components/     sidebar, case table, create-case form
       case/         the open case: section switcher, details, status history
-      investigation/  the eight investigation tabs and their shared primitives
+      investigation/  the nine investigation tabs and their shared primitives
     context/        reference data loaded once from the API
     hooks/          case list loading and mutation
     investigation/  investigation API client, view types, display formatting

@@ -1,65 +1,31 @@
 import { useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import { FLAG_STATUS_STYLES, SEVERITY_STYLES, humanise, sar } from '../../investigation/display'
-import type { AssessmentIssue, AssessmentView, AuditorDecisionKind } from '../../investigation/types'
-import { Chip, EmptyState, Figure, ModelText, Notice, Panel } from './primitives'
+import type { AssessmentIssue, AuditorDecisionKind } from '../../investigation/types'
+import { Chip, Figure, ModelText, Panel } from './primitives'
 
+/**
+ * The decisions available on a material issue. Only CONFIRM_FINDING produces a
+ * finding; the rest settle or defer the issue without one.
+ */
 const DECISIONS: { key: AuditorDecisionKind; label: string; primary?: boolean }[] = [
   { key: 'CONFIRM_FINDING', label: 'Confirm finding', primary: true },
-  { key: 'ACCEPT_EXPLANATION', label: 'Accept explanation' },
-  { key: 'REQUEST_MORE_EVIDENCE', label: 'Request more evidence' },
+  { key: 'ACCEPT_EXPLANATION', label: 'Accept taxpayer explanation' },
+  { key: 'RESOLVE', label: 'Resolve' },
+  { key: 'NOT_APPLICABLE', label: 'Not applicable' },
   { key: 'KEEP_UNDER_REVIEW', label: 'Keep under review' },
-  { key: 'CLOSE_WITHOUT_FINDING', label: 'Close without finding' },
+  { key: 'REQUEST_MORE_EVIDENCE', label: 'Request additional evidence' },
 ]
 
-export function AssessmentTab({
-  caseId, view, onRefresh,
-}: { caseId: string; view: AssessmentView; onRefresh: () => void }) {
-  if (view.issues.length === 0) {
-    return (
-      <EmptyState
-        title="No issues meet the materiality threshold"
-        message={`Materiality is set at SAR ${sar(view.materiality.absolute)} or ${
-          Number(view.materiality.percentage) * 100
-        }% of turnover, whichever is lower.`}
-      />
-    )
-  }
-
-  return (
-    <div className="space-y-5">
-      <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white px-5 py-4">
-        <div>
-          <p className="text-sm font-semibold text-slate-900">
-            {view.findings.length} confirmed finding{view.findings.length === 1 ? '' : 's'}
-          </p>
-          <p className="mt-0.5 text-xs text-slate-500">
-            Confirmed VAT impact SAR {sar(view.confirmedVatImpact)}
-          </p>
-        </div>
-        <div className="text-right">
-          <p className="text-xs text-slate-500">Materiality</p>
-          <p className="text-sm text-slate-800">
-            SAR {sar(view.materiality.absolute)} or {Number(view.materiality.percentage) * 100}% of turnover
-          </p>
-        </div>
-      </section>
-
-      {view.issues.map((issue) => (
-        <IssueCard key={issue.flagId} caseId={caseId} issue={issue} onRefresh={onRefresh} />
-      ))}
-
-      <Notice>
-        A finding exists only because an auditor confirmed one. Nothing the rule engine or the model
-        produces creates a finding on its own.
-      </Notice>
-    </div>
-  )
-}
-
-function IssueCard({
-  caseId, issue, onRefresh,
-}: { caseId: string; issue: AssessmentIssue; onRefresh: () => void }) {
+export function IssuePanel({
+  caseId, issue, onRefresh, locked = false,
+}: {
+  caseId: string
+  issue: AssessmentIssue
+  onRefresh: () => void
+  /** A finalized outcome is not edited in place; reopen it first. */
+  locked?: boolean
+}) {
   const [rationale, setRationale] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -148,7 +114,7 @@ function IssueCard({
           </div>
         ) : null}
 
-        <label className="mt-3 block text-xs font-medium text-slate-700">
+        <label className="mt-3 block text-xs font-medium text-slate-700" hidden={locked}>
           Auditor decision {issue.decision ? '(records a new decision)' : ''}
         </label>
         <textarea
@@ -159,12 +125,18 @@ function IssueCard({
           className="field-input mt-1.5 resize-y text-sm"
         />
         {error ? <p className="mt-1.5 text-xs font-medium text-rose-600">{error}</p> : null}
+        {locked ? (
+          <p className="mt-2 text-xs text-slate-500">
+            The investigation is finalized. Reopen it to record a different decision — the
+            finalized version is kept either way.
+          </p>
+        ) : null}
         <div className="mt-2 flex flex-wrap gap-2">
           {DECISIONS.map((decision) => (
             <button
               key={decision.key}
               type="button"
-              disabled={busy}
+              disabled={busy || locked}
               onClick={() => decide(decision.key)}
               className={`${decision.primary ? 'btn-primary' : 'btn-secondary'} py-1 text-xs`}
             >

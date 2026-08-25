@@ -1,0 +1,492 @@
+"""The Investigation Outcome: the bridge between analysis and reporting.
+
+The outcome consolidates where the investigation actually landed, which is not
+the same as the list of flags ever raised. A flag opened in round 1 and
+resolved in round 2 belongs under resolved issues, not under findings, and the
+audit report is built from this consolidated position rather than from the
+analysis directly.
+
+Finalizing is an explicit auditor act. The checks below inform that act - they
+warn, they do not decide. An auditor may professionally conclude an audit while
+evidence is still outstanding, and the platform records that they did so rather
+than preventing it.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime
+from decimal import Decimal
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ..domain.money import MaterialityPolicy, quantise
+from ..models import CaseDocument
+from . import schemas as S
+from . import service
+from .enums import (
+    AuditorDecision,
+    EventType,
+    EvidenceStatus,
+    FlagStatus,
+    OutcomeStatus,
+    RequestStatus,
+    Severity,
+)
+from .models import (
+    AuditFlag,
+    Dataset,
+    Finding,
+    FlagState,
+    InvestigationOutcome,
+    InvestigationRound,
+    RequestItem,
+    TaxpayerRequest,
+)
+
+#: Severities that warrant a warning if still open at finalization.
+_ESCALATED = (Severity.CRITICAL, Severity.HIGH)
+
+STATUS_LABELS = {
+    OutcomeStatus.IN_PROGRESS: "Investigation in progress",
+    OutcomeStatus.READY_FOR_FINALIZATION: "Ready for auditor finalization",
+    OutcomeStatus.FINALIZED: "Investigation finalized",
+    OutcomeStatus.SUPERSEDED: "Superseded by a later version",
+}
+
+#: Decisions that leave an issue settled without becoming a finding.
+_RESOLVING = (
+    AuditorDecision.ACCEPT_EXPLANATION,
+    AuditorDecision.RESOLVE,
+    AuditorDecision.NOT_APPLICABLE,
+    AuditorDecision.CLOSE_WITHOUT_FINDING,
+)
+
+
+async def current_outcome(session: AsyncSession, case_id: uuid.UUID) -> InvestigationOutcome | None:
+    """The live finalized outcome, if the investigation has not been reopened."""
+    return await session.scalar(
+        select(InvestigationOutcome)
+        .where(
+            InvestigationOutcome.case_id == case_id,
+            InvestigationOutcome.status == OutcomeStatus.FINALIZED,
+        )
+        .order_by(InvestigationOutcome.version.desc())
+        .limit(1)
+    )
+
+
+async def _history(session: AsyncSession, case_id: uuid.UUID) -> list[dict]:
+    records = (
+        await session.execute(
+            select(InvestigationOutcome)
+            .where(InvestigationOutcome.case_id == case_id)
+            .order_by(InvestigationOutcome.version.desc())
+        )
+    ).scalars()
+    return [
+        {
+            "version": r.version,
+            "status": r.status.value,
+            "round_number": r.round_number,
+            "finalized_by": r.finalized_by,
+            "finalized_at": r.finalized_at.isoformat() if r.finalized_at else None,
+            "reopened_at": r.reopened_at.isoformat() if r.reopened_at else None,
+            "reopened_reason": r.reopened_reason,
+            "unresolved_count": len(r.unresolved or []),
+            "findings": (r.snapshot or {}).get("finding_count", 0),
+        }
+        for r in records
+    ]
+
+
+async def findings_for(session: AsyncSession, case_id: uuid.UUID) -> list[S.FindingOut]:
+    """Confirmed findings, with the flag code each traces back to."""
+    rows = (
+        await session.execute(
+            select(Finding, AuditFlag.flag_code)
+            .join(AuditFlag, AuditFlag.id == Finding.flag_id)
+            .where(Finding.case_id == case_id)
+            .order_by(Finding.created_at)
+        )
+    ).all()
+    return [
+        S.FindingOut(
+            id=f.id,
+            flag_id=f.flag_id,
+            flag_code=code,
+            round_number=f.round_number,
+            title=f.title or code,
+            statement=f.statement,
+            rationale=f.rationale,
+            amount=f.amount,
+            vat_impact=f.vat_impact,
+            regulatory_reference=f.regulatory_reference,
+            supporting_evidence=list(f.supporting_evidence or []),
+            auditor_comment=f.auditor_comment,
+            auditor_edited=f.auditor_edited,
+            updated_at=f.updated_at,
+        )
+        for f, code in rows
+    ]
+
+
+async def _investigation_performed(
+    session: AsyncSession, case_id: uuid.UUID, rounds: int
+) -> tuple[list[str], list[str]]:
+    """What was reviewed, and the evidence it was reviewed against."""
+    datasets = (
+        await session.execute(
+            select(Dataset.kind, func.count(Dataset.id), func.sum(Dataset.row_count))
+            .join(CaseDocument, CaseDocument.id == Dataset.document_id)
+            .where(CaseDocument.case_id == case_id)
+            .group_by(Dataset.kind)
+        )
+    ).all()
+    performed = [
+        f"{rounds} investigation round(s) executed over the data on file.",
+    ]
+    for kind, count, rows in sorted(datasets, key=lambda d: d[0].value):
+        label = kind.value.replace("_", " ").title()
+        detail = f"{rows:,} row(s)" if rows else f"{count} document(s)"
+        performed.append(f"{label} reviewed - {detail}.")
+
+    evidence = (
+        await session.execute(
+            select(CaseDocument.filename, RequestItem.description)
+            .join(Dataset, Dataset.document_id == CaseDocument.id, isouter=True)
+            .join(RequestItem, RequestItem.id.isnot(None), isouter=True)
+            .where(CaseDocument.case_id == case_id)
+            .distinct()
+        )
+    ).all()
+    reviewed = sorted({name for name, _ in evidence if name})
+    return performed, reviewed
+
+
+async def _reconciliation_summary(
+    session: AsyncSession, case_id: uuid.UUID, round_number: int
+) -> list[S.ReconciliationSummaryRow]:
+    view = await service.reconciliation_view(session, case_id, round_number)
+    rows: list[S.ReconciliationSummaryRow] = []
+    for item in view.reconciliations:
+        unexplained = item.unexplained or Decimal("0")
+        rows.append(
+            S.ReconciliationSummaryRow(
+                kind=item.kind,
+                label=item.label,
+                declared=item.declared,
+                reconstructed=item.reconstructed,
+                explained=item.explained,
+                unexplained=item.unexplained,
+                reconciles=abs(unexplained) <= Decimal("1.00"),
+            )
+        )
+    return rows
+
+
+async def _outstanding_evidence(session: AsyncSession, case_id: uuid.UUID) -> int:
+    """Requests sent to the taxpayer that have not come back in full."""
+    return (
+        await session.scalar(
+            select(func.count(TaxpayerRequest.id)).where(
+                TaxpayerRequest.case_id == case_id,
+                TaxpayerRequest.status.in_(
+                    (RequestStatus.SENT, RequestStatus.PARTIALLY_RECEIVED, RequestStatus.APPROVED)
+                ),
+            )
+        )
+    ) or 0
+
+
+def _warnings(
+    issues: list[S.AssessmentIssue],
+    open_flags: list[tuple[FlagState, AuditFlag]],
+    outstanding: int,
+    unresolved_reconciliations: int,
+) -> list[S.FinalizeWarning]:
+    """Reasons to pause. Every one is advisory."""
+    warnings: list[S.FinalizeWarning] = []
+
+    escalated = [s for s, _ in open_flags if s.severity in _ESCALATED and s.status is FlagStatus.OPEN]
+    if escalated:
+        warnings.append(
+            S.FinalizeWarning(
+                code="OPEN_HIGH_PRIORITY_FLAGS",
+                message=f"{len(escalated)} high-priority audit flag(s) are still open.",
+                count=len(escalated),
+            )
+        )
+
+    if outstanding:
+        warnings.append(
+            S.FinalizeWarning(
+                code="OUTSTANDING_EVIDENCE_REQUESTS",
+                message=f"{outstanding} evidence request(s) have been sent but not fully received.",
+                count=outstanding,
+            )
+        )
+
+    awaiting = [s for s, _ in open_flags if s.evidence_status is EvidenceStatus.ADDITIONAL_REQUIRED]
+    if awaiting:
+        warnings.append(
+            S.FinalizeWarning(
+                code="EVIDENCE_REQUIRED",
+                message=f"{len(awaiting)} issue(s) are still marked as requiring further evidence.",
+                count=len(awaiting),
+            )
+        )
+
+    undecided = [i for i in issues if i.decision is None]
+    if undecided:
+        warnings.append(
+            S.FinalizeWarning(
+                code="MATERIAL_ISSUES_UNDECIDED",
+                message=f"{len(undecided)} material issue(s) have no auditor decision recorded.",
+                count=len(undecided),
+            )
+        )
+
+    if unresolved_reconciliations:
+        warnings.append(
+            S.FinalizeWarning(
+                code="UNRESOLVED_RECONCILIATIONS",
+                message=(
+                    f"{unresolved_reconciliations} reconciliation(s) still carry an unexplained difference."
+                ),
+                count=unresolved_reconciliations,
+            )
+        )
+    return warnings
+
+
+async def build(session: AsyncSession, case_id: uuid.UUID) -> S.OutcomeView:
+    """The consolidated position, live or as finalized."""
+    materiality = MaterialityPolicy()
+    finalized = await current_outcome(session, case_id)
+    history = await _history(session, case_id)
+    rounds = (
+        await session.scalar(
+            select(func.count(InvestigationRound.id)).where(InvestigationRound.case_id == case_id)
+        )
+    ) or 0
+
+    round_ = await service.resolve_round(session, case_id, None)
+    if round_ is None:
+        return S.OutcomeView(
+            status=OutcomeStatus.IN_PROGRESS,
+            status_label=STATUS_LABELS[OutcomeStatus.IN_PROGRESS],
+            version=len(history),
+            round_number=0,
+            materiality=materiality.describe(),
+            counters=S.OutcomeCounters(
+                open_flags=0,
+                resolved_flags=0,
+                findings=0,
+                outstanding_evidence=0,
+                potential_vat_impact=None,
+                confirmed_vat_impact=None,
+                investigation_rounds=0,
+            ),
+            investigation_performed=["No investigation round has been run yet."],
+            reconciliation_summary=[],
+            issues=[],
+            resolved_issues=[],
+            unresolved_issues=[],
+            findings=[],
+            regulatory_summary=[],
+            evidence_reviewed=[],
+            warnings=[
+                S.FinalizeWarning(
+                    code="NO_INVESTIGATION",
+                    message="No investigation round has been run on this case.",
+                    count=1,
+                )
+            ],
+            can_finalize=False,
+            finalized_by="",
+            finalized_at=None,
+            history=history,
+        )
+
+    assessment = await service.assessment_view(session, case_id, round_.round_number)
+    flag_rows = await service._flag_rows(session, round_)
+
+    # Where the investigation left each material issue. The auditor's decision
+    # governs; the engine's lifecycle only fills in where none was recorded.
+    # `issues` stays the full table of material issues - the report and the
+    # summary both need it whole - and resolved/unresolved are views onto it.
+    findings = await findings_for(session, case_id)
+    confirmed_ids = {f.flag_id for f in findings}
+    settled = {d.value for d in _RESOLVING}
+    resolved, unresolved = [], []
+    for issue in assessment.issues:
+        if issue.flag_id in confirmed_ids:
+            continue  # A confirmed issue is a finding, not an open question.
+        decision = (issue.decision or {}).get("decision")
+        if decision in settled or issue.status in (FlagStatus.RESOLVED, FlagStatus.NOT_APPLICABLE):
+            resolved.append(issue)
+        else:
+            # No decision, or one that defers: the investigation has not closed it.
+            unresolved.append(issue)
+    reconciliations = await _reconciliation_summary(session, case_id, round_.round_number)
+    performed, reviewed = await _investigation_performed(session, case_id, rounds)
+    outstanding = await _outstanding_evidence(session, case_id)
+
+    open_flags = [
+        (s, f) for s, f in flag_rows if s.status not in (FlagStatus.RESOLVED, FlagStatus.NOT_APPLICABLE)
+    ]
+    resolved_flags = [
+        (s, f) for s, f in flag_rows if s.status in (FlagStatus.RESOLVED, FlagStatus.NOT_APPLICABLE)
+    ]
+
+    # Potential impact is the sum of what can be quantified, and nothing else.
+    quantifiable = [s.vat_impact for s, _ in open_flags if s.vat_impact is not None]
+    potential = quantise(sum((abs(v) for v in quantifiable), start=Decimal(0))) if quantifiable else None
+    confirmed = (
+        quantise(sum((abs(f.vat_impact) for f in findings if f.vat_impact is not None), start=Decimal(0)))
+        if any(f.vat_impact is not None for f in findings)
+        else None
+    )
+
+    regulatory = sorted(
+        {
+            citation.article
+            for issue in assessment.issues
+            for citation in (issue.regulatory or [])
+            if citation.article
+        }
+    )
+
+    warnings = _warnings(
+        assessment.issues,
+        open_flags,
+        outstanding,
+        sum(1 for r in reconciliations if not r.reconciles),
+    )
+
+    if finalized is not None:
+        status = OutcomeStatus.FINALIZED
+    elif not warnings:
+        status = OutcomeStatus.READY_FOR_FINALIZATION
+    else:
+        status = OutcomeStatus.IN_PROGRESS
+
+    return S.OutcomeView(
+        status=status,
+        status_label=STATUS_LABELS[status],
+        version=finalized.version if finalized else len(history) + 1,
+        round_number=round_.round_number,
+        materiality=materiality.describe(),
+        counters=S.OutcomeCounters(
+            open_flags=len(open_flags),
+            resolved_flags=len(resolved_flags),
+            findings=len(findings),
+            outstanding_evidence=outstanding,
+            potential_vat_impact=potential,
+            confirmed_vat_impact=confirmed,
+            investigation_rounds=rounds,
+        ),
+        investigation_performed=performed,
+        reconciliation_summary=reconciliations,
+        issues=assessment.issues,
+        resolved_issues=resolved,
+        unresolved_issues=unresolved,
+        findings=findings,
+        regulatory_summary=regulatory,
+        evidence_reviewed=reviewed,
+        warnings=warnings,
+        # Finalizing is always the auditor's call; warnings never remove it.
+        can_finalize=finalized is None,
+        finalized_by=finalized.finalized_by if finalized else "",
+        finalized_at=finalized.finalized_at if finalized else None,
+        history=history,
+    )
+
+
+async def finalize(
+    session: AsyncSession, case_id: uuid.UUID, payload: S.FinalizeBody
+) -> tuple[InvestigationOutcome | None, list[S.FinalizeWarning]]:
+    """Freezes the current position as a new version.
+
+    Returns (None, warnings) when warnings stand and the auditor has not
+    acknowledged them, so the caller can put the question to them.
+    """
+    view = await build(session, case_id)
+    if view.warnings and not payload.acknowledge_warnings:
+        return None, view.warnings
+    if not view.can_finalize:
+        return None, []
+
+    version = (
+        await session.scalar(
+            select(func.max(InvestigationOutcome.version)).where(InvestigationOutcome.case_id == case_id)
+        )
+    ) or 0
+
+    record = InvestigationOutcome(
+        case_id=case_id,
+        version=version + 1,
+        status=OutcomeStatus.FINALIZED,
+        round_number=view.round_number,
+        snapshot={
+            "counters": view.counters.model_dump(mode="json"),
+            "issues": [i.model_dump(mode="json") for i in view.issues],
+            "resolved_issues": [i.model_dump(mode="json") for i in view.resolved_issues],
+            "unresolved_issues": [i.model_dump(mode="json") for i in view.unresolved_issues],
+            "findings": [f.model_dump(mode="json") for f in view.findings],
+            "finding_count": len(view.findings),
+            "reconciliation_summary": [r.model_dump(mode="json") for r in view.reconciliation_summary],
+            "investigation_performed": view.investigation_performed,
+            "evidence_reviewed": view.evidence_reviewed,
+            "regulatory_summary": view.regulatory_summary,
+            "materiality": view.materiality,
+            "note": payload.note,
+        },
+        unresolved=[w.model_dump(mode="json") for w in view.warnings],
+        finalized_by=payload.finalized_by,
+        finalized_at=datetime.now(UTC),
+    )
+    session.add(record)
+    await session.flush()
+
+    await service.record_event(
+        session,
+        case_id=case_id,
+        round_number=view.round_number,
+        event_type=EventType.OUTCOME_FINALIZED,
+        title=f"Investigation finalized (version {record.version})",
+        detail={
+            "version": record.version,
+            "findings": len(view.findings),
+            "outstanding": [w.code for w in view.warnings],
+            "note": payload.note,
+        },
+        actor=payload.finalized_by,
+    )
+    return record, []
+
+
+async def reopen(
+    session: AsyncSession, case_id: uuid.UUID, payload: S.ReopenBody
+) -> InvestigationOutcome | None:
+    """Marks the finalized version superseded rather than editing it."""
+    record = await current_outcome(session, case_id)
+    if record is None:
+        return None
+    record.status = OutcomeStatus.SUPERSEDED
+    record.reopened_at = datetime.now(UTC)
+    record.reopened_reason = payload.reason
+    await session.flush()
+
+    await service.record_event(
+        session,
+        case_id=case_id,
+        round_number=record.round_number,
+        event_type=EventType.OUTCOME_REOPENED,
+        title=f"Investigation reopened (version {record.version} retained)",
+        detail={"version": record.version, "reason": payload.reason},
+        actor=payload.reopened_by,
+    )
+    return record

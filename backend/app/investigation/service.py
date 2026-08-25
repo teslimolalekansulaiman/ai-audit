@@ -4,7 +4,7 @@ import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..domain.documents import (
@@ -15,13 +15,17 @@ from ..domain.documents import (
     ValidationStatus,
 )
 from ..domain.money import MaterialityPolicy, quantise
-from ..models import CaseDocument
+from ..models import AuditCase, CaseDocument, Taxpayer
+from . import correspondence as corr
 from . import schemas as S
 from .enums import (
     AuditorDecision,
+    CorrespondenceStatus,
+    CorrespondenceType,
     DatasetKind,
     EventType,
     FlagStatus,
+    RecommendationOrigin,
     RecommendationStatus,
     RequestItemStatus,
     RequestStatus,
@@ -30,6 +34,7 @@ from .enums import (
 )
 from .models import (
     AuditFlag,
+    Correspondence,
     Dataset,
     EvidenceRecommendation,
     EvidenceSubmission,
@@ -38,7 +43,9 @@ from .models import (
     FlagNarrative,
     FlagState,
     InvestigationEvent,
+    InvestigationOutcome,
     InvestigationRound,
+    RecommendationSample,
     Reconciliation,
     RegulatoryCitation,
     RequestItem,
@@ -714,23 +721,175 @@ async def timeline(session: AsyncSession, case_id: uuid.UUID) -> S.TimelineView:
 
 
 # ------------------------------------------------------------------ writes
+async def record_event(
+    session: AsyncSession,
+    *,
+    case_id: uuid.UUID,
+    event_type: EventType,
+    title: str,
+    detail: dict | None = None,
+    round_number: int | None = None,
+    actor: str = "Auditor",
+) -> InvestigationEvent:
+    """Appends one entry to the case timeline. The trail is never rewritten."""
+    event = InvestigationEvent(
+        case_id=case_id,
+        round_number=round_number,
+        event_type=event_type,
+        title=title,
+        detail=detail or {},
+        actor=actor,
+    )
+    session.add(event)
+    await session.flush()
+    return event
+
+
 async def update_recommendation(
     session: AsyncSession, recommendation_id: uuid.UUID, payload: S.RecommendationUpdate
 ) -> EvidenceRecommendation | None:
+    """Applies the auditor's changes before the item is asked for.
+
+    Anything the system proposed may be rewritten: what it asks for, the
+    document kind, the scope, and the sampled transactions. A recommendation
+    the auditor has altered is marked EDITED rather than APPROVED, so the
+    request shows which items came from the system unchanged.
+    """
     record = await session.get(EvidenceRecommendation, recommendation_id)
     if record is None:
         return None
-    if payload.status is not None:
-        record.status = payload.status
+
+    edited = False
     if payload.priority is not None:
         record.priority = payload.priority
     if payload.auditor_comment is not None:
         record.auditor_comment = payload.auditor_comment
+    if payload.proves is not None and payload.proves != record.proves:
+        record.proves = payload.proves
+        edited = True
+    if payload.document_kind is not None and payload.document_kind != record.document_kind:
+        record.document_kind = payload.document_kind
+        edited = True
+    if payload.scope_note is not None and payload.scope_note != record.scope_note:
+        record.scope_note = payload.scope_note
+        edited = True
     if payload.sample_count is not None and payload.sample_count >= 0:
         # The auditor may widen the scope, up to the full population.
-        record.sample_count = min(payload.sample_count, record.population_count)
+        capped = min(payload.sample_count, record.population_count)
+        edited = edited or capped != record.sample_count
+        record.sample_count = capped
+
+    if payload.sample_references is not None:
+        await _replace_samples(session, record, payload.sample_references)
+        record.sample_count = len(payload.sample_references)
+        record.sampling_method = "Auditor-selected transactions"
+        edited = True
+
+    if payload.status is not None:
+        record.status = payload.status
+    elif edited and record.status is RecommendationStatus.PROPOSED:
+        record.status = RecommendationStatus.EDITED
+
     await session.flush()
     return record
+
+
+async def _replace_samples(
+    session: AsyncSession, record: EvidenceRecommendation, references: list[str]
+) -> None:
+    """Swaps the sampled transactions for the auditor's own selection."""
+    await session.execute(
+        delete(RecommendationSample).where(RecommendationSample.recommendation_id == record.id)
+    )
+    for index, reference in enumerate(references):
+        session.add(
+            RecommendationSample(
+                recommendation_id=record.id,
+                reference=reference,
+                # An auditor-chosen reference carries no system-computed amount.
+                amount=None,
+                selection_reason="Selected by the auditor",
+                rank=index,
+            )
+        )
+    await session.flush()
+    # The bulk delete bypasses the identity map, so the loaded collection would
+    # otherwise still hold the rows that are now gone.
+    session.expire(record, ["samples"])
+
+
+async def create_recommendation(
+    session: AsyncSession, case_id: uuid.UUID, payload: S.RecommendationCreate
+) -> EvidenceRecommendation | None:
+    """An item the auditor adds that the system did not propose."""
+    round_ = await resolve_round(session, case_id, None)
+    if round_ is None:
+        return None
+
+    flag_state_id = None
+    if payload.flag_id is not None:
+        flag_state_id = await session.scalar(
+            select(FlagState.id)
+            .where(FlagState.flag_id == payload.flag_id, FlagState.round_id == round_.id)
+            .limit(1)
+        )
+    if flag_state_id is None:
+        # Not every ask traces to a flag; some come from the auditor's judgement.
+        flag_state_id = await session.scalar(
+            select(FlagState.id).where(FlagState.round_id == round_.id).limit(1)
+        )
+    if flag_state_id is None:
+        return None
+
+    record = EvidenceRecommendation(
+        round_id=round_.id,
+        flag_state_id=flag_state_id,
+        document_kind=payload.document_kind,
+        proves=payload.proves,
+        rationale="Added by the auditor.",
+        population_count=len(payload.sample_references),
+        population_value=None,
+        sample_count=len(payload.sample_references),
+        sample_value=None,
+        sampling_method="Auditor-selected transactions" if payload.sample_references else "Auditor judgement",
+        sampling_criteria=[],
+        priority=payload.priority,
+        status=RecommendationStatus.APPROVED,
+        origin=RecommendationOrigin.AUDITOR,
+        scope_note=payload.scope_note,
+        auditor_comment=payload.auditor_comment,
+    )
+    session.add(record)
+    await session.flush()
+    if payload.sample_references:
+        await _replace_samples(session, record, payload.sample_references)
+
+    await record_event(
+        session,
+        case_id=case_id,
+        round_number=round_.round_number,
+        event_type=EventType.RECOMMENDATION_EDITED,
+        title=f"Auditor added an evidence request: {payload.document_kind.value}",
+        detail={"proves": payload.proves, "origin": "AUDITOR"},
+    )
+    return record
+
+
+async def delete_recommendation(session: AsyncSession, recommendation_id: uuid.UUID) -> bool:
+    """Removes an item from the ask.
+
+    A system recommendation is rejected rather than deleted, so the round keeps
+    the record of what was proposed; only an auditor's own item is removed.
+    """
+    record = await session.get(EvidenceRecommendation, recommendation_id)
+    if record is None:
+        return False
+    if record.origin is RecommendationOrigin.AUDITOR:
+        await session.delete(record)
+    else:
+        record.status = RecommendationStatus.REJECTED
+    await session.flush()
+    return True
 
 
 async def create_request(
@@ -840,16 +999,54 @@ async def record_decision(
         )
         existing = await session.scalar(select(Finding).where(Finding.flag_id == flag_id))
         if existing is None:
+            # Seeded from the flag so the auditor has somewhere to start. Every
+            # field is theirs to rewrite afterwards, and once they do the
+            # engine never writes over it.
+            citations = (
+                (
+                    await session.execute(
+                        select(RegulatoryCitation.article)
+                        .where(RegulatoryCitation.flag_state_id == state.id)
+                        .order_by(RegulatoryCitation.retrieval_score.desc())
+                    )
+                )
+                .scalars()
+                .all()
+                if state is not None
+                else []
+            )
+            evidence = (
+                (
+                    await session.execute(
+                        select(CaseDocument.filename)
+                        .join(EvidenceSubmission, EvidenceSubmission.document_id == CaseDocument.id)
+                        .join(RequestItem, RequestItem.id == EvidenceSubmission.request_item_id)
+                        .where(RequestItem.flag_id == flag_id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
             session.add(
                 Finding(
                     case_id=case_id,
                     flag_id=flag_id,
                     decision_id=decision.id,
                     round_number=round_number,
-                    statement=payload.rationale,
+                    title=flag.title,
+                    statement=state.observation if state else flag.title,
+                    rationale=payload.rationale,
+                    amount=state.amount_affected if state else None,
                     vat_impact=state.vat_impact if state else None,
+                    regulatory_reference="; ".join(dict.fromkeys(citations)),
+                    supporting_evidence=sorted(set(evidence)),
                 )
             )
+        else:
+            # Re-confirming points the finding at the current decision without
+            # touching anything the auditor has written.
+            existing.decision_id = decision.id
+            existing.round_number = round_number
 
     session.add(
         InvestigationEvent(
@@ -950,3 +1147,404 @@ async def enrich_round(
 
     await session.flush()
     return {"narratives": narratives, "citations": citations}
+
+
+# ------------------------------------------------- taxpayer correspondence
+CORRESPONDENCE_LABELS = {
+    CorrespondenceType.INFORMATION_REQUEST: "Information / document request",
+    CorrespondenceType.FOLLOW_UP_REQUEST: "Follow-up information request",
+    CorrespondenceType.FINDINGS_COMMUNICATION: "Findings communication",
+}
+
+
+async def _case_header(session: AsyncSession, case_id: uuid.UUID) -> corr.CaseHeader | None:
+    case = await session.get(AuditCase, case_id)
+    if case is None:
+        return None
+    taxpayer = await session.get(Taxpayer, case.taxpayer_id)
+    return corr.CaseHeader(
+        case_number=case.case_number,
+        taxpayer_name=taxpayer.name if taxpayer else "Taxpayer",
+        tax_period_from=case.tax_period_from,
+        tax_period_to=case.tax_period_to,
+        manager=case.audit_manager or "",
+        officer=case.audit_officer or "",
+        supervisor=case.audit_supervisor or "",
+    )
+
+
+async def _correspondence_out(session: AsyncSession, record: Correspondence) -> S.CorrespondenceOut:
+    request_number, related = "", []
+    if record.request_id is not None:
+        request = await session.get(TaxpayerRequest, record.request_id)
+        if request is not None:
+            request_number = request.request_number
+            related = sorted(
+                {
+                    code
+                    for code in (
+                        await session.execute(
+                            select(AuditFlag.flag_code)
+                            .join(RequestItem, RequestItem.flag_id == AuditFlag.id)
+                            .where(RequestItem.request_id == request.id)
+                        )
+                    ).scalars()
+                    if code
+                }
+            )
+    return S.CorrespondenceOut(
+        id=record.id,
+        kind=record.kind,
+        kind_label=CORRESPONDENCE_LABELS[record.kind],
+        status=record.status,
+        version=record.version,
+        round_number=record.round_number,
+        subject=record.subject,
+        body=record.body,
+        generated_body=record.generated_body,
+        due_at=record.due_at,
+        auditor_edited=record.auditor_edited,
+        approved_by=record.approved_by,
+        approved_at=record.approved_at,
+        request_id=record.request_id,
+        request_number=request_number,
+        outcome_id=record.outcome_id,
+        provenance=record.provenance or {},
+        related_flags=related,
+        created_at=record.created_at,
+        updated_at=record.updated_at,
+    )
+
+
+async def correspondence_view(session: AsyncSession, case_id: uuid.UUID) -> S.CorrespondenceView:
+    """The full correspondence history for the case, newest first."""
+    records = (
+        await session.execute(
+            select(Correspondence)
+            .where(Correspondence.case_id == case_id)
+            .order_by(Correspondence.created_at.desc())
+        )
+    ).scalars()
+    return S.CorrespondenceView(items=[await _correspondence_out(session, r) for r in records])
+
+
+async def draft_request_letter(
+    session: AsyncSession, case_id: uuid.UUID, payload: S.DraftRequestBody
+) -> Correspondence | None:
+    """Composes a request letter from one taxpayer request's approved items.
+
+    A second draft for the same request supersedes the first rather than
+    editing it, so what was previously drafted stays on the record.
+    """
+    request = await session.get(TaxpayerRequest, payload.request_id)
+    if request is None or request.case_id != case_id:
+        return None
+    header = await _case_header(session, case_id)
+    if header is None:
+        return None
+
+    items = (
+        (
+            await session.execute(
+                select(RequestItem).where(RequestItem.request_id == request.id).order_by(RequestItem.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not items:
+        return None
+
+    lines = []
+    for item in items:
+        scope = ""
+        if item.recommendation_id is not None:
+            recommendation = await session.get(EvidenceRecommendation, item.recommendation_id)
+            if recommendation is not None:
+                scope = recommendation.scope_note
+        lines.append(
+            corr.RequestLine(
+                document_kind=item.document_kind,
+                kind_label=DOCUMENT_KIND_LABELS.get(item.document_kind, item.document_kind.value),
+                description=item.description,
+                period_from=item.period_from,
+                period_to=item.period_to,
+                transaction_refs=list(item.transaction_refs or []),
+                scope_note=scope,
+            )
+        )
+
+    # An earlier round having produced a letter makes this one a follow-up.
+    prior = await session.scalar(
+        select(func.count(Correspondence.id)).where(
+            Correspondence.case_id == case_id,
+            Correspondence.kind.in_(
+                (CorrespondenceType.INFORMATION_REQUEST, CorrespondenceType.FOLLOW_UP_REQUEST)
+            ),
+        )
+    )
+    kind = CorrespondenceType.FOLLOW_UP_REQUEST if prior else CorrespondenceType.INFORMATION_REQUEST
+
+    round_ = await resolve_round(session, case_id, None)
+    draft = corr.compose_information_request(
+        header,
+        lines,
+        kind=kind,
+        due_at=payload.due_at or request.due_at,
+        request_number=request.request_number,
+        round_number=round_.round_number if round_ else None,
+        auditor_note=payload.auditor_note,
+    )
+
+    return await _store_draft(
+        session,
+        case_id=case_id,
+        kind=kind,
+        draft=draft,
+        round_number=round_.round_number if round_ else None,
+        request_id=request.id,
+        due_at=payload.due_at or request.due_at,
+        supersede_filter=Correspondence.request_id == request.id,
+    )
+
+
+async def draft_findings_letter(
+    session: AsyncSession,
+    case_id: uuid.UUID,
+    payload: S.DraftFindingsBody,
+    findings: list[S.FindingOut],
+    outcome_id: uuid.UUID | None,
+    outcome_version: int | None,
+) -> Correspondence | None:
+    """Composes the findings letter from confirmed findings only."""
+    header = await _case_header(session, case_id)
+    if header is None:
+        return None
+
+    chosen = findings
+    if payload.finding_ids:
+        wanted = set(payload.finding_ids)
+        chosen = [f for f in findings if f.id in wanted]
+
+    draft = corr.compose_findings_communication(
+        header,
+        [
+            corr.FindingLine(
+                title=f.title,
+                statement=f.statement,
+                amount=f.amount,
+                vat_impact=f.vat_impact,
+                regulatory_reference=f.regulatory_reference,
+            )
+            for f in chosen
+        ],
+        outcome_version=outcome_version,
+        due_at=payload.due_at,
+        auditor_note=payload.auditor_note,
+    )
+
+    return await _store_draft(
+        session,
+        case_id=case_id,
+        kind=CorrespondenceType.FINDINGS_COMMUNICATION,
+        draft=draft,
+        round_number=None,
+        outcome_id=outcome_id,
+        due_at=payload.due_at,
+        supersede_filter=Correspondence.kind == CorrespondenceType.FINDINGS_COMMUNICATION,
+    )
+
+
+async def _store_draft(
+    session: AsyncSession,
+    *,
+    case_id: uuid.UUID,
+    kind: CorrespondenceType,
+    draft: corr.Draft,
+    round_number: int | None,
+    supersede_filter,
+    request_id: uuid.UUID | None = None,
+    outcome_id: uuid.UUID | None = None,
+    due_at=None,
+) -> Correspondence:
+    """Writes a new version, marking any earlier unapproved draft superseded."""
+    previous = (
+        (
+            await session.execute(
+                select(Correspondence).where(
+                    Correspondence.case_id == case_id,
+                    Correspondence.status != CorrespondenceStatus.SUPERSEDED,
+                    supersede_filter,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    version = 1
+    for record in previous:
+        version = max(version, record.version + 1)
+        record.status = CorrespondenceStatus.SUPERSEDED
+
+    # A composed draft that trips the internal-vocabulary guard is a bug in the
+    # composer, so the check is recorded rather than silently passed over.
+    leaks = corr.internal_leaks(draft.body)
+    provenance = dict(draft.provenance)
+    provenance["internal_terms_check"] = "clean" if not leaks else f"flagged: {', '.join(leaks)}"
+
+    record = Correspondence(
+        case_id=case_id,
+        request_id=request_id,
+        outcome_id=outcome_id,
+        kind=kind,
+        status=CorrespondenceStatus.DRAFT,
+        round_number=round_number,
+        version=version,
+        subject=draft.subject,
+        body=draft.body,
+        generated_body=draft.body,
+        due_at=due_at,
+        provenance=provenance,
+    )
+    session.add(record)
+    await session.flush()
+
+    await record_event(
+        session,
+        case_id=case_id,
+        round_number=round_number,
+        event_type=EventType.CORRESPONDENCE_DRAFTED,
+        title=f"{CORRESPONDENCE_LABELS[kind]} drafted (version {version})",
+        detail={"subject": draft.subject, "kind": kind.value, **provenance},
+    )
+    return record
+
+
+async def update_correspondence(
+    session: AsyncSession, correspondence_id: uuid.UUID, payload: S.CorrespondenceUpdate
+) -> Correspondence | None:
+    """Saves the auditor's edits. The generated draft is kept for comparison."""
+    record = await session.get(Correspondence, correspondence_id)
+    if record is None:
+        return None
+
+    edited = False
+    if payload.subject is not None and payload.subject != record.subject:
+        record.subject = payload.subject
+        edited = True
+    if payload.body is not None and payload.body != record.body:
+        record.body = payload.body
+        edited = True
+    if payload.due_at is not None:
+        record.due_at = payload.due_at
+    if edited:
+        record.auditor_edited = True
+    record.updated_at = datetime.now(UTC)
+
+    approving = payload.status is CorrespondenceStatus.APPROVED
+    if payload.status is not None:
+        record.status = payload.status
+    if approving:
+        record.approved_by = payload.approved_by or "Auditor"
+        record.approved_at = datetime.now(UTC)
+
+    await session.flush()
+    await record_event(
+        session,
+        case_id=record.case_id,
+        round_number=record.round_number,
+        event_type=(EventType.CORRESPONDENCE_APPROVED if approving else EventType.CORRESPONDENCE_UPDATED),
+        title=(
+            f"{CORRESPONDENCE_LABELS[record.kind]} approved"
+            if approving
+            else f"{CORRESPONDENCE_LABELS[record.kind]} edited"
+        ),
+        detail={"version": record.version, "auditor_edited": record.auditor_edited},
+        actor=record.approved_by or "Auditor",
+    )
+    return record
+
+
+# ------------------------------------------------------------ findings
+async def update_finding(
+    session: AsyncSession, finding_id: uuid.UUID, payload: S.FindingUpdate
+) -> Finding | None:
+    """The auditor's wording and figures win over anything the system seeded."""
+    record = await session.get(Finding, finding_id)
+    if record is None:
+        return None
+
+    for field in ("title", "statement", "rationale", "regulatory_reference", "auditor_comment"):
+        value = getattr(payload, field)
+        if value is not None:
+            setattr(record, field, value)
+    if payload.supporting_evidence is not None:
+        record.supporting_evidence = list(payload.supporting_evidence)
+    if payload.amount is not None:
+        record.amount = payload.amount
+    if payload.vat_impact is not None:
+        record.vat_impact = payload.vat_impact
+    # Clearing is explicit: an omitted field means "leave it", not "erase it".
+    if payload.clear_amount:
+        record.amount = None
+    if payload.clear_vat_impact:
+        record.vat_impact = None
+
+    record.auditor_edited = True
+    record.updated_at = datetime.now(UTC)
+    await session.flush()
+
+    await record_event(
+        session,
+        case_id=record.case_id,
+        round_number=record.round_number,
+        event_type=EventType.FINDING_EDITED,
+        title=f"Finding edited: {record.title or record.statement[:60]}",
+        detail={"finding_id": str(record.id)},
+    )
+    return record
+
+
+async def outcome_version_for(session: AsyncSession, outcome_id: uuid.UUID) -> int:
+    """The version of the outcome a report was built from."""
+    record = await session.get(InvestigationOutcome, outcome_id)
+    return record.version if record else 0
+
+
+async def report_extras(session: AsyncSession, case_id: uuid.UUID) -> dict:
+    """Case facts the report template asks for that live outside the outcome."""
+    letters = (
+        (
+            await session.execute(
+                select(Correspondence)
+                .where(
+                    Correspondence.case_id == case_id,
+                    Correspondence.status == CorrespondenceStatus.APPROVED,
+                )
+                .order_by(Correspondence.created_at)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    correspondence = [
+        f"{CORRESPONDENCE_LABELS[letter.kind]} - {letter.subject} "
+        f"({letter.approved_at.date().isoformat() if letter.approved_at else 'draft'})"
+        for letter in letters
+    ]
+
+    # What the engine actually ran, named by rule category rather than by code.
+    round_ = await resolve_round(session, case_id, None)
+    procedures: list[str] = []
+    if round_ is not None:
+        rows = (
+            await session.execute(
+                select(RuleResult.category, func.count(RuleResult.id))
+                .where(RuleResult.round_id == round_.id, RuleResult.status != RuleStatus.NOT_RUN)
+                .group_by(RuleResult.category)
+            )
+        ).all()
+        for category, count in sorted(rows, key=lambda r: r[0].value):
+            label = category.value.replace("_", " ").lower()
+            procedures.append(f"{count} {label} check(s) performed.")
+    return {"correspondence": correspondence, "procedures": procedures}

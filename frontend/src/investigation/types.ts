@@ -17,8 +17,8 @@ export type RecommendationStatus = 'PROPOSED' | 'APPROVED' | 'EDITED' | 'REJECTE
 export type Applicability =
   | 'POTENTIALLY_APPLICABLE' | 'SUPPORTED' | 'NOT_SUPPORTED' | 'INSUFFICIENT_EVIDENCE'
 export type AuditorDecisionKind =
-  | 'CONFIRM_FINDING' | 'ACCEPT_EXPLANATION' | 'REQUEST_MORE_EVIDENCE'
-  | 'KEEP_UNDER_REVIEW' | 'CLOSE_WITHOUT_FINDING'
+  | 'CONFIRM_FINDING' | 'ACCEPT_EXPLANATION' | 'RESOLVE' | 'NOT_APPLICABLE'
+  | 'REQUEST_MORE_EVIDENCE' | 'KEEP_UNDER_REVIEW' | 'CLOSE_WITHOUT_FINDING'
 
 export interface PackSlot {
   documentKind: string; label: string; status: ValidationStatus
@@ -167,4 +167,165 @@ export interface AssessmentView {
 export interface TimelineEntry {
   id: string; roundNumber: number | null; eventType: string; title: string
   detail: Record<string, string | number>; actor: string; occurredAt: string
+}
+
+/* -------------------------------------------------- taxpayer correspondence */
+export type CorrespondenceKind =
+  | 'INFORMATION_REQUEST'
+  | 'FOLLOW_UP_REQUEST'
+  | 'FINDINGS_COMMUNICATION'
+
+export type CorrespondenceState = 'DRAFT' | 'IN_REVIEW' | 'APPROVED' | 'SUPERSEDED'
+
+export interface Correspondence {
+  id: string
+  kind: CorrespondenceKind
+  kindLabel: string
+  status: CorrespondenceState
+  version: number
+  roundNumber: number | null
+  subject: string
+  body: string
+  /** The draft as first composed, so auditor edits stay visible. */
+  generatedBody: string
+  dueAt: string | null
+  auditorEdited: boolean
+  approvedBy: string
+  approvedAt: string | null
+  requestId: string | null
+  requestNumber: string
+  outcomeId: string | null
+  provenance: Record<string, unknown>
+  /** Internal only: the flags the request behind this letter relates to. */
+  relatedFlags: string[]
+  createdAt: string
+  updatedAt: string
+}
+
+export interface CorrespondenceView {
+  items: Correspondence[]
+}
+
+/* ------------------------------------------------------ investigation outcome */
+export type OutcomeState = 'IN_PROGRESS' | 'READY_FOR_FINALIZATION' | 'FINALIZED' | 'SUPERSEDED'
+
+export interface Finding {
+  id: string
+  flagId: string
+  flagCode: string
+  roundNumber: number
+  title: string
+  statement: string
+  rationale: string
+  amount: string | null
+  vatImpact: string | null
+  regulatoryReference: string
+  supportingEvidence: string[]
+  auditorComment: string
+  auditorEdited: boolean
+  updatedAt: string
+}
+
+export interface OutcomeCounters {
+  openFlags: number
+  resolvedFlags: number
+  findings: number
+  outstandingEvidence: number
+  potentialVatImpact: string | null
+  confirmedVatImpact: string | null
+  investigationRounds: number
+}
+
+export interface ReconciliationSummaryRow {
+  kind: string
+  label: string
+  declared: string | null
+  reconstructed: string | null
+  explained: string | null
+  unexplained: string | null
+  reconciles: boolean
+}
+
+export interface FinalizeWarning {
+  code: string
+  message: string
+  count: number
+}
+
+export interface OutcomeVersion {
+  version: number
+  status: string
+  roundNumber: number
+  finalizedBy: string
+  finalizedAt: string | null
+  reopenedAt: string | null
+  reopenedReason: string
+  unresolvedCount: number
+  findings: number
+}
+
+export interface OutcomeView {
+  status: OutcomeState
+  statusLabel: string
+  version: number
+  roundNumber: number
+  materiality: Record<string, string>
+  counters: OutcomeCounters
+  investigationPerformed: string[]
+  reconciliationSummary: ReconciliationSummaryRow[]
+  issues: AssessmentIssue[]
+  resolvedIssues: AssessmentIssue[]
+  unresolvedIssues: AssessmentIssue[]
+  findings: Finding[]
+  regulatorySummary: string[]
+  evidenceReviewed: string[]
+  warnings: FinalizeWarning[]
+  canFinalize: boolean
+  finalizedBy: string
+  finalizedAt: string | null
+  history: OutcomeVersion[]
+}
+
+/* ------------------------------------------------------------- audit report */
+export type ReportState = 'DRAFT' | 'IN_REVIEW' | 'APPROVED' | 'SUPERSEDED'
+export type BlockSource = 'POPULATED' | 'NEEDS_AUDITOR_INPUT' | 'AUDITOR_EDITED'
+
+export interface ReportBlock {
+  key: string
+  label: string
+  value: string
+  source: BlockSource
+  guidance: string
+}
+
+export interface ReportSection {
+  key: string
+  title: string
+  guidance: string
+  blocks: ReportBlock[]
+}
+
+export interface ReportTemplate {
+  key: string
+  name: string
+  sourceFilename: string
+  isDefault: boolean
+  sectionCount: number
+}
+
+export interface AuditReport {
+  id: string
+  outcomeId: string
+  outcomeVersion: number
+  templateKey: string
+  templateName: string
+  status: ReportState
+  version: number
+  sections: ReportSection[]
+  traceability: Record<string, unknown>
+  fieldsNeedingInput: number
+  approvedBy: string
+  approvedAt: string | null
+  createdAt: string
+  updatedAt: string
 }

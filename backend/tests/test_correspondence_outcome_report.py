@@ -1,0 +1,599 @@
+"""Taxpayer correspondence, the finalize gate, and the audit report.
+
+The properties these lock in are the ones the audit depends on: a letter never
+carries internal analysis, a report is never built before the auditor finalizes,
+a resolved flag never becomes a finding, and a finalized outcome is never edited
+in place.
+"""
+
+from datetime import date
+from decimal import Decimal
+
+import pytest
+
+from app.demo.pack import generate_pack
+from app.investigation.correspondence import (
+    CaseHeader,
+    FindingLine,
+    RequestLine,
+    compose_findings_communication,
+    compose_information_request,
+    internal_leaks,
+)
+
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+HEADER = CaseHeader(
+    case_number="VAT-2026-00006",
+    taxpayer_name="Al Faisaliah Retail Group",
+    tax_period_from=date(2025, 1, 1),
+    tax_period_to=date(2025, 3, 31),
+    manager="Abdulrahman Al-Otaibi",
+    officer="Jawaher Al-Amri",
+)
+
+
+def _files(name, data):
+    return [("files", (name, data, XLSX))]
+
+
+async def _upload(client, case_id, kind, name, data):
+    response = await client.post(
+        f"/api/cases/{case_id}/investigation/documents",
+        data={"document_kind": kind},
+        files=_files(name, data),
+    )
+    assert response.status_code == 201, response.text
+    assert not response.json()["rejected"]
+
+
+@pytest.fixture(scope="session")
+def pack():
+    return generate_pack()
+
+
+@pytest.fixture
+async def case_id(client, case_payload) -> str:
+    response = await client.post("/api/cases", json=case_payload)
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+@pytest.fixture
+async def investigated(client, case_id, pack) -> str:
+    """A case with the pack loaded and one round run."""
+    await _upload(client, case_id, "VAT_RETURN", "return.xlsx", pack.vat_return)
+    await _upload(client, case_id, "SALES_REGISTER", "sales.xlsx", pack.sales_register)
+    await _upload(client, case_id, "PURCHASE_REGISTER", "purchases.xlsx", pack.purchase_register)
+    response = await client.post(f"/api/cases/{case_id}/investigation/rounds", json={"trigger": "INITIAL"})
+    assert response.status_code == 201, response.text
+    return case_id
+
+
+class TestComposedCorrespondence:
+    """The composer is pure, so what it will and will not say is testable."""
+
+    def test_a_request_lists_only_what_was_approved(self):
+        draft = compose_information_request(
+            HEADER,
+            [
+                RequestLine(
+                    document_kind=None,
+                    kind_label="Sales invoices",
+                    description="Evidence of the export condition",
+                    transaction_refs=["SI-0001", "SI-0002"],
+                )
+            ],
+            due_at=date(2026, 9, 30),
+        )
+        assert "Al Faisaliah Retail Group" in draft.body
+        assert "Sales invoices" in draft.body
+        assert "SI-0001, SI-0002" in draft.body
+        assert "2026-09-30" in draft.body
+        assert "2025-01-01 to 2025-03-31" in draft.subject
+
+    def test_a_long_sample_is_summarised_rather_than_listed_in_full(self):
+        draft = compose_information_request(
+            HEADER,
+            [RequestLine(None, "Sales invoices", "", transaction_refs=[f"SI-{n:04d}" for n in range(30)])],
+        )
+        assert "and 20 further reference(s)" in draft.body
+
+    def test_no_composed_request_carries_internal_vocabulary(self):
+        draft = compose_information_request(
+            HEADER,
+            [RequestLine(None, "Sales invoices", "Evidence of the treatment claimed")],
+        )
+        assert internal_leaks(draft.body) == []
+
+    def test_a_findings_letter_reports_only_the_findings_given(self):
+        draft = compose_findings_communication(
+            HEADER,
+            [
+                FindingLine(
+                    title="Output VAT understated",
+                    statement="Declared output VAT does not follow from the amounts declared.",
+                    amount=Decimal("1128268.43"),
+                    vat_impact=Decimal("74515.67"),
+                    regulatory_reference="Output tax on taxable supplies",
+                )
+            ],
+        )
+        assert "Finding 1 - Output VAT understated" in draft.body
+        assert "SAR 74,515.67" in draft.body
+        assert "Output tax on taxable supplies" in draft.body
+        assert internal_leaks(draft.body) == []
+
+    def test_a_findings_letter_with_nothing_confirmed_says_so(self):
+        draft = compose_findings_communication(HEADER, [])
+        assert "did not identify any matters requiring adjustment" in draft.body
+        assert draft.provenance["finding_count"] == 0
+
+    def test_no_total_is_stated_when_nothing_could_be_quantified(self):
+        """A total implies every finding was priced; some cannot be."""
+        draft = compose_findings_communication(
+            HEADER, [FindingLine(title="Zero-rating", statement="Treatment unevidenced.")]
+        )
+        assert draft.provenance["total_vat_impact"] is None
+
+    def test_the_guard_catches_internal_vocabulary(self):
+        assert internal_leaks("The audit flag was raised at CRITICAL severity")
+        assert internal_leaks("Please provide the sales invoices listed below") == []
+
+
+class TestRequestCorrespondence:
+    async def test_a_letter_needs_a_request_behind_it(self, client, investigated):
+        response = await client.post(
+            f"/api/cases/{investigated}/investigation/correspondence/request",
+            json={"request_id": "00000000-0000-0000-0000-000000000000"},
+        )
+        assert response.status_code == 422
+
+    async def test_drafting_from_an_approved_request(self, client, investigated):
+        request_id = await _make_request(client, investigated)
+        response = await client.post(
+            f"/api/cases/{investigated}/investigation/correspondence/request",
+            json={"request_id": request_id, "due_at": "2026-09-30"},
+        )
+        assert response.status_code == 201, response.text
+        letter = response.json()
+        assert letter["kind"] == "INFORMATION_REQUEST"
+        assert letter["status"] == "DRAFT"
+        assert letter["request_number"] == "REQ-001"
+        assert "Dear" in letter["body"]
+        assert letter["provenance"]["internal_terms_check"] == "clean"
+
+    async def test_a_second_request_letter_is_a_follow_up(self, client, investigated):
+        first = await _make_request(client, investigated)
+        await client.post(
+            f"/api/cases/{investigated}/investigation/correspondence/request",
+            json={"request_id": first},
+        )
+        second = await _make_request(client, investigated)
+        response = await client.post(
+            f"/api/cases/{investigated}/investigation/correspondence/request",
+            json={"request_id": second},
+        )
+        assert response.json()["kind"] == "FOLLOW_UP_REQUEST"
+
+    async def test_edits_are_kept_apart_from_the_generated_draft(self, client, investigated):
+        request_id = await _make_request(client, investigated)
+        created = (
+            await client.post(
+                f"/api/cases/{investigated}/investigation/correspondence/request",
+                json={"request_id": request_id},
+            )
+        ).json()
+
+        response = await client.patch(
+            f"/api/cases/{investigated}/investigation/correspondence/{created['id']}",
+            json={"body": created["body"] + "\n\nPS: use the portal."},
+        )
+        assert response.status_code == 200
+        edited = response.json()
+        assert edited["auditor_edited"] is True
+        assert edited["generated_body"] == created["body"]
+        assert edited["body"] != edited["generated_body"]
+
+    async def test_approving_records_who_and_when_but_sends_nothing(self, client, investigated):
+        request_id = await _make_request(client, investigated)
+        created = (
+            await client.post(
+                f"/api/cases/{investigated}/investigation/correspondence/request",
+                json={"request_id": request_id},
+            )
+        ).json()
+        response = await client.patch(
+            f"/api/cases/{investigated}/investigation/correspondence/{created['id']}",
+            json={"status": "APPROVED", "approved_by": "Sara Al-Juhani"},
+        )
+        approved = response.json()
+        assert approved["status"] == "APPROVED"
+        assert approved["approved_by"] == "Sara Al-Juhani"
+        assert approved["approved_at"] is not None
+
+    async def test_redrafting_supersedes_rather_than_overwrites(self, client, investigated):
+        request_id = await _make_request(client, investigated)
+        base = f"/api/cases/{investigated}/investigation/correspondence"
+        first = (await client.post(f"{base}/request", json={"request_id": request_id})).json()
+        second = (await client.post(f"{base}/request", json={"request_id": request_id})).json()
+        assert second["version"] == first["version"] + 1
+
+        history = (await client.get(base)).json()["items"]
+        statuses = {item["id"]: item["status"] for item in history}
+        assert statuses[first["id"]] == "SUPERSEDED"
+        assert statuses[second["id"]] == "DRAFT"
+
+    async def test_history_holds_every_letter(self, client, investigated):
+        request_id = await _make_request(client, investigated)
+        await client.post(
+            f"/api/cases/{investigated}/investigation/correspondence/request",
+            json={"request_id": request_id},
+        )
+        view = (await client.get(f"/api/cases/{investigated}/investigation/correspondence")).json()
+        assert view["items"]
+        entry = view["items"][0]
+        assert entry["kind_label"]
+        assert entry["round_number"] == 1
+        assert entry["request_number"] == "REQ-001"
+
+
+class TestRecommendationEditing:
+    async def test_the_auditor_may_rewrite_what_is_asked_for(self, client, investigated):
+        view = (await client.get(f"/api/cases/{investigated}/investigation/evidence")).json()
+        target = view["recommendations"][0]
+        response = await client.patch(
+            f"/api/cases/{investigated}/investigation/recommendations/{target['id']}",
+            json={"proves": "Contracts for the affected supplies", "scope_note": "Q1 only"},
+        )
+        assert response.status_code == 200
+        edited = response.json()
+        assert edited["proves"] == "Contracts for the affected supplies"
+        # An altered item reads as EDITED, so an untouched one stays visible.
+        assert edited["status"] == "EDITED"
+
+    async def test_the_auditor_may_choose_the_sample(self, client, investigated):
+        view = (await client.get(f"/api/cases/{investigated}/investigation/evidence")).json()
+        target = view["recommendations"][0]
+        response = await client.patch(
+            f"/api/cases/{investigated}/investigation/recommendations/{target['id']}",
+            json={"sample_references": ["SI-0001", "SI-0002", "SI-0003"]},
+        )
+        edited = response.json()
+        assert edited["sample_count"] == 3
+        assert [s["reference"] for s in edited["samples"]] == ["SI-0001", "SI-0002", "SI-0003"]
+        assert edited["sampling_method"] == "Auditor-selected transactions"
+
+    async def test_the_auditor_may_add_an_item_the_system_did_not_propose(self, client, investigated):
+        response = await client.post(
+            f"/api/cases/{investigated}/investigation/recommendations",
+            json={
+                "document_kind": "CONTRACT",
+                "proves": "The commercial terms of the disputed supplies",
+                "scope_note": "Top five customers",
+            },
+        )
+        assert response.status_code == 201, response.text
+        added = response.json()
+        assert added["origin"] == "AUDITOR"
+        assert added["status"] == "APPROVED"
+
+    async def test_a_system_recommendation_is_rejected_not_deleted(self, client, investigated):
+        """The round keeps the record of what was proposed."""
+        view = (await client.get(f"/api/cases/{investigated}/investigation/evidence")).json()
+        target = view["recommendations"][0]
+        response = await client.delete(
+            f"/api/cases/{investigated}/investigation/recommendations/{target['id']}"
+        )
+        assert response.status_code == 204
+
+        after = (await client.get(f"/api/cases/{investigated}/investigation/evidence")).json()
+        still_there = next(r for r in after["recommendations"] if r["id"] == target["id"])
+        assert still_there["status"] == "REJECTED"
+
+
+class TestOutcome:
+    async def test_the_outcome_consolidates_the_investigation(self, client, investigated):
+        view = (await client.get(f"/api/cases/{investigated}/investigation/outcome")).json()
+        assert view["status"] in ("IN_PROGRESS", "READY_FOR_FINALIZATION")
+        assert view["counters"]["investigation_rounds"] == 1
+        assert len(view["reconciliation_summary"]) == 4
+        assert view["investigation_performed"]
+        assert view["evidence_reviewed"]
+
+    async def test_warnings_name_what_is_outstanding(self, client, investigated):
+        view = (await client.get(f"/api/cases/{investigated}/investigation/outcome")).json()
+        codes = {w["code"] for w in view["warnings"]}
+        assert "MATERIAL_ISSUES_UNDECIDED" in codes
+        assert all(w["message"] for w in view["warnings"])
+
+    async def test_finalizing_asks_before_it_acts(self, client, investigated):
+        response = await client.post(f"/api/cases/{investigated}/investigation/outcome/finalize", json={})
+        assert response.status_code == 201
+        body = response.json()
+        assert body["finalized"] is False
+        assert body["requires_confirmation"] is True
+        assert body["warnings"]
+
+    async def test_warnings_never_block_a_professional_judgement(self, client, investigated):
+        response = await client.post(
+            f"/api/cases/{investigated}/investigation/outcome/finalize",
+            json={"acknowledge_warnings": True, "finalized_by": "Sara Al-Juhani"},
+        )
+        assert response.status_code == 201
+        body = response.json()
+        assert body["finalized"] is True
+        # What was outstanding is recorded against the version, not discarded.
+        assert body["unresolved"]
+
+    async def test_finalizing_moves_the_case_to_its_reporting_stage(self, client, investigated):
+        await _finalize(client, investigated)
+        cases = (await client.get("/api/cases")).json()
+        case = next(c for c in cases if c["id"] == investigated)
+        assert case["status"] == "AUDIT_REPORT_CREATION"
+
+    async def test_a_second_finalization_is_refused(self, client, investigated):
+        await _finalize(client, investigated)
+        response = await client.post(
+            f"/api/cases/{investigated}/investigation/outcome/finalize",
+            json={"acknowledge_warnings": True},
+        )
+        assert response.status_code == 409
+
+    async def test_reopening_keeps_the_finalized_version(self, client, investigated):
+        await _finalize(client, investigated)
+        response = await client.post(
+            f"/api/cases/{investigated}/investigation/outcome/reopen",
+            json={"reason": "Further customs documentation supplied."},
+        )
+        assert response.status_code == 201
+
+        view = (await client.get(f"/api/cases/{investigated}/investigation/outcome")).json()
+        assert view["status"] != "FINALIZED"
+        assert view["history"][0]["status"] == "SUPERSEDED"
+        assert view["history"][0]["reopened_reason"].startswith("Further customs")
+
+    async def test_finalizing_again_creates_the_next_version(self, client, investigated):
+        await _finalize(client, investigated)
+        await client.post(
+            f"/api/cases/{investigated}/investigation/outcome/reopen", json={"reason": "More work."}
+        )
+        second = await _finalize(client, investigated)
+        assert second["version"] == 2
+
+        view = (await client.get(f"/api/cases/{investigated}/investigation/outcome")).json()
+        assert [entry["version"] for entry in view["history"]] == [2, 1]
+
+
+class TestFindings:
+    async def test_a_confirmed_finding_is_seeded_from_its_flag(self, client, investigated):
+        finding = await _confirm_a_finding(client, investigated)
+        assert finding["title"]
+        assert finding["statement"]
+        assert finding["auditor_edited"] is False
+
+    async def test_every_reportable_field_is_the_auditors(self, client, investigated):
+        finding = await _confirm_a_finding(client, investigated)
+        response = await client.patch(
+            f"/api/cases/{investigated}/investigation/findings/{finding['id']}",
+            json={
+                "title": "Output VAT understated",
+                "statement": "Restated in the auditor's words.",
+                "amount": "1000.00",
+                "vat_impact": "150.00",
+                "regulatory_reference": "Article 20",
+                "supporting_evidence": ["invoice-sample.xlsx"],
+                "auditor_comment": "Agreed with the supervisor.",
+            },
+        )
+        assert response.status_code == 200
+        edited = response.json()
+        assert edited["title"] == "Output VAT understated"
+        assert edited["vat_impact"] == "150.00"
+        assert edited["supporting_evidence"] == ["invoice-sample.xlsx"]
+        assert edited["auditor_edited"] is True
+
+    async def test_clearing_a_figure_is_explicit(self, client, investigated):
+        """An omitted field means leave it, never erase it."""
+        finding = await _confirm_a_finding(client, investigated)
+        untouched = (
+            await client.patch(
+                f"/api/cases/{investigated}/investigation/findings/{finding['id']}",
+                json={"title": "Renamed"},
+            )
+        ).json()
+        assert untouched["vat_impact"] == finding["vat_impact"]
+
+        cleared = (
+            await client.patch(
+                f"/api/cases/{investigated}/investigation/findings/{finding['id']}",
+                json={"clear_vat_impact": True},
+            )
+        ).json()
+        assert cleared["vat_impact"] is None
+
+
+class TestAuditReport:
+    async def test_no_report_before_the_auditor_finalizes(self, client, investigated):
+        response = await client.post(f"/api/cases/{investigated}/investigation/report", json={})
+        assert response.status_code == 409
+        assert "Finalize" in response.json()["detail"]
+
+    async def test_the_report_populates_from_the_finalized_outcome(self, client, investigated):
+        await _confirm_a_finding(client, investigated)
+        await _finalize(client, investigated)
+        response = await client.post(f"/api/cases/{investigated}/investigation/report", json={})
+        assert response.status_code == 201, response.text
+        report = response.json()
+
+        assert report["outcome_version"] == 1
+        assert [s["key"] for s in report["sections"]][:2] == ["case", "scope"]
+        case_section = report["sections"][0]
+        by_key = {b["key"]: b for b in case_section["blocks"]}
+        assert by_key["taxpayer_name"]["value"]
+        assert by_key["taxpayer_name"]["source"] == "POPULATED"
+
+    async def test_nothing_is_invented_for_a_field_the_case_cannot_supply(self, client, investigated):
+        await _finalize(client, investigated)
+        report = (await client.post(f"/api/cases/{investigated}/investigation/report", json={})).json()
+        conclusion = next(s for s in report["sections"] if s["key"] == "conclusion")
+        block = next(b for b in conclusion["blocks"] if b["key"] == "conclusion")
+        assert block["value"] == ""
+        assert block["source"] == "NEEDS_AUDITOR_INPUT"
+        assert block["guidance"]
+        assert report["fields_needing_input"] >= 1
+
+    async def test_a_resolved_flag_is_not_reported_as_a_finding(self, client, investigated):
+        """A flag raised and then settled must not appear because it once existed."""
+        flags = (await client.get(f"/api/cases/{investigated}/investigation/flags")).json()["flags"]
+        settled = flags[0]
+        await client.post(
+            f"/api/cases/{investigated}/investigation/flags/{settled['flag_id']}/decision",
+            json={"decision": "RESOLVE", "rationale": "Answered by the register itself."},
+        )
+        await _finalize(client, investigated)
+        report = (await client.post(f"/api/cases/{investigated}/investigation/report", json={})).json()
+        findings_section = next(s for s in report["sections"] if s["key"] == "findings")
+        block = next(b for b in findings_section["blocks"] if b["key"] == "findings")
+        assert settled["title"] not in block["value"]
+
+    async def test_the_report_is_editable_and_the_edit_is_attributed(self, client, investigated):
+        await _finalize(client, investigated)
+        await client.post(f"/api/cases/{investigated}/investigation/report", json={})
+        response = await client.patch(
+            f"/api/cases/{investigated}/investigation/report",
+            json={
+                "section_key": "conclusion",
+                "block_key": "conclusion",
+                "value": "The audit identified understated output VAT.",
+            },
+        )
+        assert response.status_code == 200
+        edited = response.json()
+        block = next(
+            b
+            for s in edited["sections"]
+            if s["key"] == "conclusion"
+            for b in s["blocks"]
+            if b["key"] == "conclusion"
+        )
+        assert block["value"].startswith("The audit identified")
+        assert block["source"] == "AUDITOR_EDITED"
+
+    async def test_a_supplied_template_is_used_as_given(self, client, investigated):
+        """The report capability takes a template; it does not invent a format."""
+        from app.investigation import report as report_service
+
+        await _finalize(client, investigated)
+        templates = (await client.get(f"/api/cases/{investigated}/investigation/report/templates")).json()
+        assert any(t["is_default"] for t in templates)
+        assert all(t["section_count"] > 0 for t in templates)
+        # The built-in structure is data, not code, so a real one replaces it.
+        assert report_service.DEFAULT_SECTIONS[0]["fields"]
+
+    async def test_traceability_links_a_finding_to_its_investigation(self, client, investigated):
+        finding = await _confirm_a_finding(client, investigated)
+        await _finalize(client, investigated)
+        report = (await client.post(f"/api/cases/{investigated}/investigation/report", json={})).json()
+        chain = report["traceability"][finding["id"]]
+        assert chain["flag_code"]
+        assert chain["round_number"] == 1
+
+
+class TestFindingsCommunication:
+    async def test_refused_before_finalization(self, client, investigated):
+        response = await client.post(
+            f"/api/cases/{investigated}/investigation/correspondence/findings", json={}
+        )
+        assert response.status_code == 409
+
+    async def test_drafted_from_confirmed_findings_only(self, client, investigated):
+        finding = await _confirm_a_finding(client, investigated)
+        await _finalize(client, investigated)
+        response = await client.post(
+            f"/api/cases/{investigated}/investigation/correspondence/findings",
+            json={"due_at": "2026-10-15"},
+        )
+        assert response.status_code == 201, response.text
+        letter = response.json()
+        assert letter["kind"] == "FINDINGS_COMMUNICATION"
+        assert finding["title"] in letter["body"]
+        assert "2026-10-15" in letter["body"]
+        assert internal_leaks(letter["body"]) == []
+
+    async def test_the_auditor_chooses_which_findings_to_communicate(self, client, investigated):
+        await _confirm_a_finding(client, investigated)
+        await _finalize(client, investigated)
+        response = await client.post(
+            f"/api/cases/{investigated}/investigation/correspondence/findings",
+            json={"finding_ids": []},
+        )
+        assert response.status_code == 201
+        assert response.json()["provenance"]["finding_count"] >= 1
+
+    async def test_it_is_a_separate_output_from_the_report(self, client, investigated):
+        await _confirm_a_finding(client, investigated)
+        await _finalize(client, investigated)
+        await client.post(f"/api/cases/{investigated}/investigation/report", json={})
+        await client.post(f"/api/cases/{investigated}/investigation/correspondence/findings", json={})
+        report = (await client.get(f"/api/cases/{investigated}/investigation/report")).json()
+        letter = (await client.get(f"/api/cases/{investigated}/investigation/correspondence")).json()[
+            "items"
+        ][0]
+        # The internal report carries the traceability chain; the letter does not.
+        assert report["traceability"]
+        assert "traceability" not in letter
+
+
+class TestTimeline:
+    async def test_the_new_activity_is_recorded(self, client, investigated):
+        request_id = await _make_request(client, investigated)
+        await client.post(
+            f"/api/cases/{investigated}/investigation/correspondence/request",
+            json={"request_id": request_id},
+        )
+        await _confirm_a_finding(client, investigated)
+        await _finalize(client, investigated)
+        await client.post(f"/api/cases/{investigated}/investigation/report", json={})
+
+        entries = (await client.get(f"/api/cases/{investigated}/investigation/timeline")).json()["entries"]
+        types = {e["event_type"] for e in entries}
+        assert {"CORRESPONDENCE_DRAFTED", "OUTCOME_FINALIZED", "REPORT_DRAFTED"} <= types
+
+
+# ---------------------------------------------------------------- helpers
+async def _make_request(client, case_id) -> str:
+    """Approves one recommendation and raises a taxpayer request from it."""
+    view = (await client.get(f"/api/cases/{case_id}/investigation/evidence")).json()
+    pending = [r for r in view["recommendations"] if r["status"] in ("PROPOSED", "EDITED")]
+    target = pending[0]
+    await client.patch(
+        f"/api/cases/{case_id}/investigation/recommendations/{target['id']}",
+        json={"status": "APPROVED"},
+    )
+    response = await client.post(
+        f"/api/cases/{case_id}/investigation/requests",
+        json={"recommendation_ids": [target["id"]], "notes": ""},
+    )
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+async def _confirm_a_finding(client, case_id) -> dict:
+    flags = (await client.get(f"/api/cases/{case_id}/investigation/flags")).json()["flags"]
+    target = next(f for f in flags if f["vat_impact"] is not None)
+    await client.post(
+        f"/api/cases/{case_id}/investigation/flags/{target['flag_id']}/decision",
+        json={"decision": "CONFIRM_FINDING", "rationale": "Unexplained after review."},
+    )
+    outcome = (await client.get(f"/api/cases/{case_id}/investigation/outcome")).json()
+    return next(f for f in outcome["findings"] if f["flag_id"] == target["flag_id"])
+
+
+async def _finalize(client, case_id) -> dict:
+    response = await client.post(
+        f"/api/cases/{case_id}/investigation/outcome/finalize",
+        json={"acknowledge_warnings": True, "finalized_by": "Sara Al-Juhani"},
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
