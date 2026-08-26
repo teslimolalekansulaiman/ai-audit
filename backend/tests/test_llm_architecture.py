@@ -47,6 +47,10 @@ VAT_LAYER = [
     # business logic, and the one most likely to reach for a model directly.
     *sorted((APP / "investigation").glob("*.py")),
     *sorted((APP / "rules").glob("*.py")),
+    # Probes are the one thing a model will be allowed to author into, so the
+    # package that defines and executes them is held to the same guarantees as
+    # the rule engine: no provider, no model name, no way out to the network.
+    *sorted((APP / "probes").glob("*.py")),
     *sorted((APP / "ingest").glob("*.py")),
 ]
 

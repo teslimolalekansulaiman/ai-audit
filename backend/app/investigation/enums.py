@@ -250,6 +250,32 @@ class ExplanationCategory(StrEnum):
     UNRESOLVED = "UNRESOLVED"
 
 
+class ProbeOrigin(StrEnum):
+    """Who asked a probe's question. Never inferred, and never hidden."""
+
+    CATALOGUE = "CATALOGUE"
+    AUDITOR = "AUDITOR"
+    MODEL_PROPOSED = "MODEL_PROPOSED"
+
+
+class ProbeState(StrEnum):
+    """Whether a probe runs on this case."""
+
+    #: Proposed and not yet acted on. Nothing executes it.
+    PROPOSED = "PROPOSED"
+    ACCEPTED = "ACCEPTED"
+    DISMISSED = "DISMISSED"
+
+
+class ProbeOutcome(StrEnum):
+    """How a probe's measure came out."""
+
+    WITHIN = "WITHIN"
+    FLAGGED = "FLAGGED"
+    MEASURED = "MEASURED"
+    NOT_RUN = "NOT_RUN"
+
+
 class ClassifiedBy(StrEnum):
     SYSTEM_PROPOSED = "SYSTEM_PROPOSED"
     AUDITOR_CONFIRMED = "AUDITOR_CONFIRMED"
@@ -286,3 +312,4 @@ class EventType(StrEnum):
     REPORT_DRAFTED = "REPORT_DRAFTED"
     REPORT_UPDATED = "REPORT_UPDATED"
     REPORT_APPROVED = "REPORT_APPROVED"
+    PROBE_UPDATED = "PROBE_UPDATED"

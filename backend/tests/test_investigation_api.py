@@ -836,3 +836,97 @@ class TestCoverage:
         }
         assert first["checks_ran"] < latest["checks_ran"]
         assert "VAT return" in first["statement"], first["statement"]
+
+
+class TestProbes:
+    """Questions asked of one case's data, apart from the rule catalogue."""
+
+    @pytest.fixture
+    async def investigated(self, client, case_id, pack):
+        await _upload_pack(client, case_id, pack)
+        await _run_round(client, case_id)
+        return case_id
+
+    async def _probes(self, client, case_id, round_=None):
+        params = {"round": round_} if round_ else {}
+        view = (await client.get(f"/api/cases/{case_id}/investigation/validation", params=params)).json()
+        return {probe["key"]: probe for probe in view["probes"]}
+
+    async def test_a_round_answers_every_accepted_question(self, client, investigated):
+        probes = await self._probes(client, investigated)
+        assert probes, "the round asked nothing"
+        for probe in probes.values():
+            assert probe["summary"], probe["key"]
+            assert probe["status"] in ("WITHIN", "FLAGGED", "MEASURED", "NOT_RUN")
+            assert probe["origin"] == "CATALOGUE"
+
+    async def test_the_planted_concentration_is_found_and_named(self, client, investigated):
+        """Zero-rating is mis-applied per relationship, so the probe asks per
+        relationship - and the answer names the customer."""
+        probe = (await self._probes(client, investigated))["zero-rated-concentration"]
+        assert probe["status"] == "FLAGGED"
+        assert Decimal(probe["measured"]) > Decimal("0.25")
+        assert probe["detail"][0]["reference"] == "399100200300103"
+        # And says what would settle it, rather than leaving a bare number.
+        assert "EXPORT_DOCUMENTATION" in probe["needs"]
+
+    async def test_a_probe_reads_back_as_a_sentence(self, client, investigated):
+        probe = (await self._probes(client, investigated))["zero-rated-concentration"]
+        assert "sales register" in probe["specification"].lower()
+        assert "25.00%" in probe["specification"], probe["specification"]
+        assert probe["rationale"]
+
+    async def test_a_probe_never_reports_a_vat_impact(self, client, investigated):
+        """A measure past a threshold is something to explain, not a finding."""
+        for probe in (await self._probes(client, investigated)).values():
+            assert "vat_impact" not in probe
+
+    async def test_the_same_question_measures_the_same_in_a_later_round(self, client, investigated):
+        """The spec is stored and re-executed, not regenerated."""
+        first = await self._probes(client, investigated, round_=1)
+        await _run_round(client, investigated, "ENHANCED")
+        second = await self._probes(client, investigated, round_=2)
+
+        assert set(first) == set(second)
+        for key, probe in first.items():
+            assert second[key]["measured"] == probe["measured"], key
+            assert second[key]["summary"] == probe["summary"], key
+
+    async def test_a_probe_whose_data_is_absent_is_not_run(self, client, case_id, pack):
+        await _upload(client, case_id, "SALES_REGISTER", "sales.xlsx", pack.sales_register)
+        await _run_round(client, case_id)
+
+        purchases = [
+            probe
+            for probe in (await self._probes(client, case_id)).values()
+            if probe["document_kind"] == "PURCHASE_REGISTER"
+        ]
+        assert purchases, "no purchase-side question was asked"
+        for probe in purchases:
+            assert probe["status"] == "NOT_RUN"
+            assert "Purchase Register" in probe["skipped_reason"]
+
+    async def test_a_dismissed_question_stops_being_asked(self, client, investigated):
+        probes = await self._probes(client, investigated)
+        target = probes["single-day-sales"]
+
+        dismissed = await client.patch(
+            f"/api/cases/{investigated}/investigation/probes/{target['id']}",
+            json={"status": "DISMISSED"},
+        )
+        assert dismissed.status_code == 200, dismissed.text
+
+        await _run_round(client, investigated, "ENHANCED")
+        after = await self._probes(client, investigated, round_=2)
+        assert "single-day-sales" not in after
+        # The earlier round keeps what it measured: dismissing is not deleting.
+        assert "single-day-sales" in await self._probes(client, investigated, round_=1)
+
+    async def test_dismissing_is_recorded_on_the_timeline(self, client, investigated):
+        target = (await self._probes(client, investigated))["credit-note-share"]
+        await client.patch(
+            f"/api/cases/{investigated}/investigation/probes/{target['id']}",
+            json={"status": "DISMISSED"},
+        )
+        timeline = (await client.get(f"/api/cases/{investigated}/investigation/timeline")).json()
+        assert [e for e in timeline["entries"] if e["event_type"] == "PROBE_UPDATED"]

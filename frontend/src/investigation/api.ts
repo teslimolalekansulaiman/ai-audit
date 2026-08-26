@@ -18,6 +18,7 @@ const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/api'
 const OPAQUE_KEYS = new Set([
   'metrics', 'computed', 'detail', 'summary', 'totals', 'readiness',
   'materiality', 'raw', 'mapping_confidence', 'provenance', 'traceability',
+  'values',
 ])
 
 function toCamel(key: string): string {
@@ -124,6 +125,18 @@ export const investigationApi = {
     return request(`/cases/${caseId}/investigation/requests/items/${itemId}`, {
       method: 'PATCH',
       body: JSON.stringify({ status: payload.status, note: payload.note ?? '' }),
+    })
+  },
+
+  /** Accepts a question asked of this case, or sets one aside. */
+  updateProbe(
+    caseId: string,
+    probeId: string,
+    status: 'ACCEPTED' | 'DISMISSED',
+  ): Promise<{ status: string }> {
+    return request(`/cases/${caseId}/investigation/probes/${probeId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
     })
   },
 

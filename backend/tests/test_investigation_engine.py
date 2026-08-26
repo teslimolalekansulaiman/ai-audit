@@ -248,7 +248,7 @@ class TestDemoPack:
 
     def test_every_planted_anomaly_is_described(self):
         """The pack documents what it plants, so a missed detection is visible."""
-        assert len(PLANTED) == 15
+        assert len(PLANTED) == 16
         for key, description in PLANTED.items():
             assert description, f"{key} is planted but not described"
 

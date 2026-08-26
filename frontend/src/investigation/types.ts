@@ -124,9 +124,27 @@ export interface Completeness {
   statement: string
 }
 
+/** One line, or one group, behind a probe's measure. */
+export interface ProbeRow {
+  reference: string; values: Record<string, string>; amount: string | null
+}
+
+/** A question asked of this case, and what the engine measured. */
+export interface ProbeResult {
+  id: string; key: string; title: string; question: string; rationale: string
+  origin: 'CATALOGUE' | 'AUDITOR' | 'MODEL_PROPOSED'
+  documentKind: string; specification: string
+  status: 'WITHIN' | 'FLAGGED' | 'MEASURED' | 'NOT_RUN'
+  summary: string; measured: string | null; unit: string
+  amountMatched: string | null; rowsMatched: number; rowsEvaluated: number
+  metrics: Record<string, string>; detail: ProbeRow[]
+  skippedReason: string | null; needs: string[]
+}
+
 export interface ValidationView {
   roundNumber: number; sections: ValidationSection[]; totals: Record<string, string | number>
   completeness: Completeness
+  probes: ProbeResult[]
 }
 
 export interface ReconciliationItem {

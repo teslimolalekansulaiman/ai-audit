@@ -21,6 +21,9 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..domain.money import MaterialityPolicy, TolerancePolicy, quantise
+from ..probes import catalogue
+from ..probes import execute as run_probe
+from ..probes.spec import Probe, SpecError
 from ..rules import RegisterView, ReturnView, RowView, RuleContext, execute
 from ..rules.registry import ExecutedRule
 from .enums import (
@@ -29,6 +32,9 @@ from .enums import (
     EvidenceStatus,
     FlagStatus,
     LifecycleTransition,
+    ProbeOrigin,
+    ProbeOutcome,
+    ProbeState,
     RecommendationOrigin,
     RecommendationStatus,
     RoundStatus,
@@ -38,6 +44,7 @@ from .enums import (
 from .flags import ConsolidatedFlag, consolidate, transition_for
 from .models import (
     AuditFlag,
+    CaseProbe,
     Dataset,
     EvidenceRecommendation,
     EvidenceRow,
@@ -45,6 +52,7 @@ from .models import (
     FlagState,
     InvestigationEvent,
     InvestigationRound,
+    ProbeResult,
     RecommendationSample,
     RegisterRow,
     RoundInput,
@@ -254,6 +262,9 @@ async def run_round(
             ids.append(entry.id)
         exception_ids[item.rule.spec.code] = ids
 
+    # 2b - probes: the case's own questions, executed over the same pinned data
+    await _run_probes(session, case_id, round_, ctx)
+
     # 3 - reconciliation bridges
     await persist_bridges(session, round_, build_bridges(ctx))
 
@@ -393,6 +404,97 @@ async def run_round(
     )
     await session.flush()
     return round_
+
+
+async def _run_probes(session: AsyncSession, case_id: uuid.UUID, round_: InvestigationRound, ctx) -> None:
+    """Executes every probe accepted on this case, over the round's own data.
+
+    A probe is a question asked of this case rather than a rule in the
+    catalogue, so it lives on the case and is executed from its stored spec -
+    never from the Python object that first described it. That is what makes
+    the number reproducible after whatever proposed the question has moved on.
+    """
+    await _ensure_catalogue_probes(session, case_id)
+    accepted = (
+        (
+            await session.execute(
+                select(CaseProbe)
+                .where(CaseProbe.case_id == case_id, CaseProbe.status == ProbeState.ACCEPTED)
+                .order_by(CaseProbe.created_at, CaseProbe.key)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    for record in accepted:
+        try:
+            probe = Probe.from_json(record.spec)
+        except SpecError as error:
+            # A spec that cannot be executed exactly as written is not run at
+            # all: a probe that quietly means something else is worse than none.
+            session.add(
+                ProbeResult(
+                    round_id=round_.id,
+                    probe_id=record.id,
+                    status=ProbeOutcome.NOT_RUN,
+                    summary="The stored question could not be read back.",
+                    skipped_reason=str(error),
+                )
+            )
+            continue
+
+        outcome = run_probe(probe, ctx)
+        session.add(
+            ProbeResult(
+                round_id=round_.id,
+                probe_id=record.id,
+                status=ProbeOutcome(outcome.status.value),
+                measured=outcome.measured,
+                amount_matched=outcome.amount_matched,
+                rows_matched=outcome.rows_matched,
+                rows_evaluated=outcome.rows_evaluated,
+                summary=outcome.summary,
+                skipped_reason=outcome.skipped_reason,
+                metrics=dict(outcome.metrics),
+                detail=[
+                    {
+                        "reference": row.reference,
+                        "values": row.values,
+                        "amount": str(row.amount) if row.amount is not None else None,
+                    }
+                    for row in outcome.detail
+                ],
+            )
+        )
+    await session.flush()
+
+
+async def _ensure_catalogue_probes(session: AsyncSession, case_id: uuid.UUID) -> None:
+    """Puts the shipped probes on a case that has not seen them yet.
+
+    Written once per case rather than read from code at run time, so a case
+    keeps the question exactly as it was asked even if the catalogue moves on.
+    Anything the auditor has dismissed stays dismissed.
+    """
+    held = set((await session.execute(select(CaseProbe.key).where(CaseProbe.case_id == case_id))).scalars())
+    for probe in catalogue():
+        if probe.key in held:
+            continue
+        session.add(
+            CaseProbe(
+                case_id=case_id,
+                key=probe.key,
+                title=probe.title,
+                question=probe.question,
+                rationale=probe.rationale,
+                dataset_kind=probe.dataset,
+                spec=probe.to_json(),
+                origin=ProbeOrigin.CATALOGUE,
+                status=ProbeState.ACCEPTED,
+            )
+        )
+    await session.flush()
 
 
 def _summarise(executed: list[ExecutedRule], states) -> dict:

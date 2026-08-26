@@ -50,6 +50,9 @@ from .enums import (
     OutcomeStatus,
     ParseStatus,
     Priority,
+    ProbeOrigin,
+    ProbeOutcome,
+    ProbeState,
     RecommendationOrigin,
     RecommendationStatus,
     ReconciliationKind,
@@ -175,6 +178,70 @@ class ColumnMapping(Base):
     column_index: Mapped[int] = mapped_column(Integer, nullable=False)
     confidence: Mapped[Decimal] = mapped_column(Numeric(4, 3), nullable=False)
     confirmed_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
+
+
+class CaseProbe(Base):
+    """A question asked of one case's data, held as a spec rather than as code.
+
+    The spec is the record: a round re-executes exactly what is stored here, so
+    the same question gives the same number whether or not the thing that
+    proposed it is still reachable. Nothing here ever joins the rule catalogue -
+    that takes a code change and a test, not a row.
+    """
+
+    __tablename__ = "case_probes"
+    __table_args__ = (UniqueConstraint("case_id", "key", name="uq_case_probe_key"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("audit_cases.id", ondelete="CASCADE"), index=True)
+    key: Mapped[str] = mapped_column(String(64), nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    question: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: Why the question is worth asking. A model's reasoning lives here, apart
+    #: from every measured value, so it can never be read as one.
+    rationale: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    dataset_kind: Mapped[DatasetKind] = mapped_column(
+        SAEnum(DatasetKind, name="dataset_kind", create_type=False), nullable=False
+    )
+    #: The whole spec, frozen. This is what is executed, not the Python object.
+    spec: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    origin: Mapped[ProbeOrigin] = mapped_column(
+        SAEnum(ProbeOrigin, name="probe_origin"), nullable=False, default=ProbeOrigin.CATALOGUE
+    )
+    status: Mapped[ProbeState] = mapped_column(
+        SAEnum(ProbeState, name="probe_state"), nullable=False, default=ProbeState.ACCEPTED
+    )
+    #: Set when something other than the catalogue proposed it.
+    proposed_by: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    model: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    prompt_version: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    trace_id: Mapped[uuid.UUID | None] = mapped_column(PgUUID(as_uuid=True), nullable=True)
+    created_at: Mapped[datetime] = _now()
+
+
+class ProbeResult(Base):
+    """What one probe measured in one round."""
+
+    __tablename__ = "probe_results"
+    __table_args__ = (UniqueConstraint("round_id", "probe_id", name="uq_probe_result"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    round_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("investigation_rounds.id", ondelete="CASCADE"), index=True
+    )
+    probe_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("case_probes.id", ondelete="CASCADE"))
+    status: Mapped[ProbeOutcome] = mapped_column(SAEnum(ProbeOutcome, name="probe_outcome"), nullable=False)
+    #: The measure itself: a count, an amount, or a share, per the probe's shape.
+    measured: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    amount_matched: Mapped[Decimal | None] = _money(nullable=True)
+    rows_matched: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    rows_evaluated: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    skipped_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    metrics: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    #: The rows or groups behind the measure, so a lead can be opened.
+    detail: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    created_at: Mapped[datetime] = _now()
 
 
 class VatReturnBox(Base):

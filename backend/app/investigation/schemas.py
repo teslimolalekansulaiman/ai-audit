@@ -19,6 +19,7 @@ from .enums import (
     OutcomeStatus,
     ParseStatus,
     Priority,
+    ProbeState,
     RecommendationStatus,
     ReconciliationKind,
     ReportStatus,
@@ -228,11 +229,58 @@ class Completeness(Model):
     statement: str = ""
 
 
+class ProbeRowOut(Model):
+    """One line, or one group, behind a probe's measure."""
+
+    reference: str
+    values: dict[str, str] = {}
+    amount: Decimal | None = None
+
+
+class ProbeResultOut(Model):
+    """A question asked of this case, and what the engine measured.
+
+    A probe never asserts a finding. It reports a measure, the threshold it was
+    judged against, and the rows behind it, with the origin of the question
+    stated so a proposed one is never read as a catalogue check.
+    """
+
+    id: uuid.UUID
+    key: str
+    title: str
+    question: str
+    rationale: str
+    origin: str
+    document_kind: DocumentKind
+    #: The spec, read back as a sentence, so it can be checked by eye.
+    specification: str
+    status: str
+    summary: str
+    measured: Decimal | None = None
+    unit: str = "count"
+    amount_matched: Decimal | None = None
+    rows_matched: int = 0
+    rows_evaluated: int = 0
+    metrics: dict = {}
+    detail: list[ProbeRowOut] = []
+    skipped_reason: str | None = None
+    #: Documents that would settle the question, when it needs settling.
+    needs: list[DocumentKind] = []
+
+
+class ProbeUpdate(BaseModel):
+    """Accepting a proposed probe, or setting one aside."""
+
+    status: ProbeState
+
+
 class ValidationView(Model):
     round_number: int
     sections: list[ValidationSection]
     totals: dict
     completeness: Completeness = Completeness()
+    #: Questions asked of this case's data, apart from the rule catalogue.
+    probes: list[ProbeResultOut] = []
 
 
 # --------------------------------------------------- tab 3: reconciliation

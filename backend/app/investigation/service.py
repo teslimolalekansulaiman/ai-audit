@@ -39,6 +39,7 @@ from .enums import (
 from .ingestion import DOCUMENT_TO_DATASET
 from .models import (
     AuditFlag,
+    CaseProbe,
     Correspondence,
     Dataset,
     EvidenceRecommendation,
@@ -51,6 +52,7 @@ from .models import (
     InvestigationOutcome,
     InvestigationRound,
     PackSheet,
+    ProbeResult,
     RecommendationSample,
     Reconciliation,
     RegulatoryCitation,
@@ -548,7 +550,95 @@ async def validation(session: AsyncSession, case_id: uuid.UUID, round_number: in
         sections=sections,
         totals=round_.summary,
         completeness=await _completeness(session, case_id, round_, results),
+        probes=await _probe_results(session, round_),
     )
+
+
+async def _probe_results(session: AsyncSession, round_: InvestigationRound) -> list[S.ProbeResultOut]:
+    """What this case's own questions measured, in this round.
+
+    Kept apart from the rule sections rather than mixed into them: a probe is a
+    question asked of this case, and reading one as a catalogue check would
+    misstate what the platform is standing behind.
+    """
+    from ..probes.spec import Probe, SpecError
+
+    rows = (
+        (
+            await session.execute(
+                select(ProbeResult, CaseProbe)
+                .join(CaseProbe, CaseProbe.id == ProbeResult.probe_id)
+                .where(ProbeResult.round_id == round_.id)
+                .order_by(CaseProbe.created_at, CaseProbe.key)
+            )
+        )
+        .tuples()
+        .all()
+    )
+
+    out: list[S.ProbeResultOut] = []
+    for result, record in rows:
+        try:
+            probe = Probe.from_json(record.spec)
+            specification, unit, needs = probe.describe(), probe.unit, list(probe.needs)
+        except SpecError:
+            specification, unit, needs = "This question could not be read back.", "count", []
+        out.append(
+            S.ProbeResultOut(
+                id=record.id,
+                key=record.key,
+                title=record.title,
+                question=record.question,
+                rationale=record.rationale,
+                origin=record.origin.value,
+                document_kind=_DATASET_DOCUMENTS.get(record.dataset_kind, DocumentKind.OTHER),
+                specification=specification,
+                status=result.status.value,
+                summary=result.summary,
+                measured=result.measured,
+                unit=unit,
+                amount_matched=result.amount_matched,
+                rows_matched=result.rows_matched,
+                rows_evaluated=result.rows_evaluated,
+                metrics=dict(result.metrics or {}),
+                detail=[
+                    S.ProbeRowOut(
+                        reference=entry.get("reference", ""),
+                        values=entry.get("values", {}),
+                        amount=Decimal(entry["amount"]) if entry.get("amount") else None,
+                    )
+                    for entry in (result.detail or [])
+                ],
+                skipped_reason=result.skipped_reason,
+                needs=needs,
+            )
+        )
+    return out
+
+
+async def update_probe(
+    session: AsyncSession, case_id: uuid.UUID, probe_id: uuid.UUID, payload: S.ProbeUpdate
+) -> bool:
+    """Accepts a proposed question, or sets one aside.
+
+    Dismissing keeps the record: what the audit chose not to ask is part of how
+    it reached its scope, and deleting it would leave that unanswerable.
+    """
+    record = await session.get(CaseProbe, probe_id)
+    if record is None or record.case_id != case_id:
+        return False
+    record.status = payload.status
+    session.add(
+        InvestigationEvent(
+            case_id=case_id,
+            event_type=EventType.PROBE_UPDATED,
+            title=f"Probe {payload.status.value.lower()}: {record.title}",
+            detail={"key": record.key, "origin": record.origin.value, "status": payload.status.value},
+            actor="Auditor",
+        )
+    )
+    await session.flush()
+    return True
 
 
 async def rule_exceptions(

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import { RULE_STATUS_STYLES, count, humanise, sar } from '../../investigation/display'
 import type {
-  Completeness, RuleExceptionRow, RuleResult, ValidationView,
+  Completeness, ProbeResult, RuleExceptionRow, RuleResult, ValidationView,
 } from '../../investigation/types'
 import { ChevronIcon } from '../Icons'
 import { Chip, EmptyState, Figure } from './primitives'
@@ -47,6 +47,8 @@ export function ValidationTab({
         {count(totals.rules_warning ?? 0)} warnings{' · '}
         {count(totals.rules_exception ?? 0)} require review
       </p>
+
+      <ProbePanel caseId={caseId} probes={view.probes} />
 
       {view.sections.map((section) => {
         const isOpen = open.has(section.key)
@@ -288,6 +290,182 @@ function CompletenessPanel({ completeness }: { completeness: Completeness }) {
           ))}
         </ul>
       ) : null}
+    </section>
+  )
+}
+
+
+const PROBE_TONE: Record<string, string> = {
+  FLAGGED: 'bg-amber-50 text-amber-800 ring-amber-200',
+  WITHIN: 'bg-brand-50 text-brand-700 ring-brand-200',
+  MEASURED: 'bg-sky-50 text-sky-700 ring-sky-200',
+  NOT_RUN: 'bg-slate-100 text-slate-500 ring-slate-200',
+}
+
+const PROBE_LABEL: Record<string, string> = {
+  FLAGGED: 'Worth explaining',
+  WITHIN: 'Within threshold',
+  MEASURED: 'Measured',
+  NOT_RUN: 'Not run',
+}
+
+const ORIGIN_LABEL: Record<string, string> = {
+  CATALOGUE: 'Shipped question',
+  AUDITOR: 'Your question',
+  MODEL_PROPOSED: 'Proposed',
+}
+
+/**
+ * Questions asked of this case's data, apart from the rule catalogue.
+ *
+ * Kept in their own section on purpose. A rule is something the platform stands
+ * behind everywhere; a probe is a question about this case, and reading one as
+ * the other would misstate what has been checked. The origin of every question
+ * is on its face for the same reason.
+ */
+function ProbePanel({ caseId, probes }: { caseId: string; probes: ProbeResult[] }) {
+  const [open, setOpen] = useState<string | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [dismissed, setDismissed] = useState<Set<string>>(new Set())
+
+  if (probes.length === 0) return null
+
+  // What is worth explaining comes first: an auditor scanning this should not
+  // have to read six clean answers to find the one that is not.
+  const order = { FLAGGED: 0, MEASURED: 1, WITHIN: 2, NOT_RUN: 3 } as Record<string, number>
+  const live = probes
+    .filter((probe) => !dismissed.has(probe.id))
+    .slice()
+    .sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9))
+  const flagged = live.filter((probe) => probe.status === 'FLAGGED').length
+
+  async function dismiss(probe: ProbeResult) {
+    setBusy(probe.id)
+    try {
+      await investigationApi.updateProbe(caseId, probe.id, 'DISMISSED')
+      setDismissed((current) => new Set(current).add(probe.id))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  return (
+    <section className="rounded-xl border border-slate-200 bg-white">
+      <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-slate-100 px-5 py-4">
+        <div>
+          <h2 className="text-sm font-semibold text-slate-900">Questions asked of this case</h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Beyond the catalogue: each is a question with a stated measure and threshold, computed
+            over the same data the checks ran on. A measure past its threshold is something to
+            explain, never a finding.
+          </p>
+        </div>
+        <p className="text-xs text-slate-500">
+          {flagged > 0 ? `${flagged} of ${live.length} worth explaining` : `${live.length} asked, none flagged`}
+        </p>
+      </div>
+
+      <ul className="divide-y divide-slate-100">
+        {live.map((probe) => {
+          const isOpen = open === probe.id
+          return (
+            <li key={probe.id} className="px-5 py-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-medium text-slate-900">{probe.title}</span>
+                    <Chip label={ORIGIN_LABEL[probe.origin] ?? probe.origin}
+                          tone={probe.origin === 'CATALOGUE'
+                            ? 'bg-slate-100 text-slate-600 ring-slate-200'
+                            : 'bg-violet-50 text-violet-700 ring-violet-200'} />
+                  </div>
+                  <p className="mt-0.5 text-xs text-slate-500">{probe.question}</p>
+                  <p className="mt-1 text-sm text-slate-700">{probe.summary}</p>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <Chip label={PROBE_LABEL[probe.status] ?? probe.status}
+                        tone={PROBE_TONE[probe.status] ?? PROBE_TONE.MEASURED} />
+                </div>
+              </div>
+
+              <div className="mt-1.5 flex flex-wrap items-center gap-3">
+                <button type="button" onClick={() => setOpen(isOpen ? null : probe.id)}
+                        className="text-xs text-brand-700 transition hover:text-brand-800">
+                  {isOpen ? 'Hide the working' : 'Show the working'}
+                </button>
+                <button type="button" disabled={busy === probe.id} onClick={() => dismiss(probe)}
+                        className="text-xs text-slate-400 transition hover:text-slate-700">
+                  Not relevant here
+                </button>
+              </div>
+
+              {isOpen ? (
+                <div className="mt-2 space-y-2 rounded-lg bg-slate-50 px-3 py-2.5">
+                  <p className="text-xs text-slate-600">
+                    <span className="font-medium text-slate-700">What was measured: </span>
+                    {probe.specification}
+                  </p>
+                  {probe.rationale ? (
+                    <p className="text-xs text-slate-600">
+                      <span className="font-medium text-slate-700">Why it is asked: </span>
+                      {probe.rationale}
+                    </p>
+                  ) : null}
+                  {probe.skippedReason ? (
+                    <p className="text-xs text-amber-800">{probe.skippedReason}</p>
+                  ) : null}
+                  {probe.needs.length > 0 && probe.status === 'FLAGGED' ? (
+                    <p className="text-xs text-slate-600">
+                      <span className="font-medium text-slate-700">Would settle it: </span>
+                      {probe.needs.map((kind) => humanise(kind)).join(', ')}
+                    </p>
+                  ) : null}
+                  {probe.detail.length > 0 ? (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs">
+                        <thead>
+                          <tr className="border-b border-slate-200">
+                            <th className="py-1 pr-3 text-left text-[10px] font-semibold tracking-wider text-slate-500 uppercase">
+                              {probe.status === 'NOT_RUN' ? '' : humanise(
+                                probe.metrics.largest_group !== undefined ? 'group' : 'reference',
+                              )}
+                            </th>
+                            {Object.keys(probe.detail[0].values).map((field) => (
+                              <th key={field}
+                                  className="py-1 pr-3 text-left text-[10px] font-semibold tracking-wider text-slate-500 uppercase">
+                                {humanise(field)}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200">
+                          {probe.detail.slice(0, 10).map((row) => (
+                            <tr key={row.reference}>
+                              <td className="py-1 pr-3 font-mono text-[11px] text-slate-600">
+                                {row.reference}
+                              </td>
+                              {Object.entries(row.values).map(([field, value]) => (
+                                <td key={field} className="py-1 pr-3 text-slate-600 tabular-nums">
+                                  {value}
+                                </td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                      {probe.detail.length > 10 ? (
+                        <p className="mt-1 text-[11px] text-slate-400">
+                          Showing 10 of {probe.detail.length}
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </li>
+          )
+        })}
+      </ul>
     </section>
   )
 }

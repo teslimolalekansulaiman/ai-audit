@@ -70,6 +70,12 @@ class PackSpec:
         return self.period_from.year
 
 
+#: The customer most of the zero-rated value goes to. Zero-rating is established
+#: per supply but mis-applied per relationship, so this is the shape a wrong
+#: treatment takes - and what the zero-rated concentration probe is looking for.
+DOMINANT_ZERO_RATED_CUSTOMER: tuple[str, str] = ("399100200300103", "Gulf Export Partners FZE")
+ZERO_RATED_TO_ONE_CUSTOMER = 11
+
 #: Sales invoice numbers left out of the register, in two runs so the gaps read
 #: as a batch rather than as scattered cancellations.
 SEQUENCE_GAP: frozenset[int] = frozenset({412, 413, 414, 415, 1180, 1181, 1182})
@@ -83,6 +89,7 @@ PLANTED: dict[str, str] = {
     "sales_credit_notes": "3 negative sales lines that are probably credit notes",
     "sales_period": "5 sales invoices dated after the period end",
     "sales_sequence_gap": "7 sales invoice numbers absent from an otherwise unbroken series",
+    "sales_zero_vat_concentration": "over half the zero-rated value invoiced to one customer",
     "purchase_duplicates": "7 duplicated purchase invoices",
     "purchase_arithmetic": "5 purchase invoices with an arithmetic error",
     "purchase_blocked": "11 purchases described as entertainment or catering",
@@ -218,12 +225,20 @@ def _build_sales(
 
     add("SI-RAT", 6, wrong_rate)
 
-    # zero VAT, with no field to say why
+    # zero VAT, with no field to say why - and a third of it going to one
+    # customer, which is what a mis-applied treatment actually looks like.
+    zero_rated_seen = [0]
+
     def zero_vat(r, g):
         r[5] = money(Decimal(g.randint(40_000, 95_000)))
         r[6] = Decimal("0.00")
         r[7] = r[5]
         r[4] = g.choice(["Export sale", "Supply to non-resident", "Zero rated supply"])
+        zero_rated_seen[0] += 1
+        if zero_rated_seen[0] <= ZERO_RATED_TO_ONE_CUSTOMER:
+            r[2], r[3] = DOMINANT_ZERO_RATED_CUSTOMER
+            r[5] = money(r[5] * Decimal("2"))
+            r[7] = r[5]
 
     add("SI-ZRO", 32, zero_vat)
     # retail sales with no customer tax ID

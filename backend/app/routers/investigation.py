@@ -500,6 +500,25 @@ async def review_submission(
     return result
 
 
+@router.patch("/probes/{probe_id}", status_code=http_status.HTTP_200_OK)
+async def update_probe(
+    case_id: uuid.UUID,
+    probe_id: uuid.UUID,
+    payload: S.ProbeUpdate,
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """Accepts a question asked of this case, or sets one aside.
+
+    Nothing here touches the rule catalogue: a probe stays a question about one
+    case until a human promotes it in code, with a test.
+    """
+    await _require_case(session, case_id)
+    if not await service.update_probe(session, case_id, probe_id, payload):
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Probe not found.")
+    await session.commit()
+    return {"probe_id": str(probe_id), "status": payload.status.value}
+
+
 @router.post("/flags/{flag_id}/decision", status_code=http_status.HTTP_201_CREATED)
 async def record_flag_decision(
     case_id: uuid.UUID,
