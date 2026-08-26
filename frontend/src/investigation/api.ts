@@ -5,7 +5,7 @@ import type {
   AssessmentView, AuditReport, AuditorDecisionKind, Correspondence, CorrespondenceView,
   EvidenceView, Finding, FlagDetail, FlagsView, InvestigationSummary, OutcomeView,
   ReconciliationView, RegulatoryView, ReportTemplate, RoundSummary, RuleExceptionRow,
-  TimelineEntry, ValidationView,
+  TimelineEntry, UploadResult, ValidationView,
 } from './types'
 
 const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/api'
@@ -63,17 +63,40 @@ export const investigationApi = {
     return request(`/cases/${caseId}/investigation/summary`)
   },
 
+  /**
+   * Attaches workbooks. Omit the kind and each sheet is classified instead,
+   * which is how the auditor drops whatever the taxpayer sent.
+   */
   async uploadDocuments(
     caseId: string,
-    documentKind: string,
+    documentKind: string | null,
     files: File[],
     requestItemId?: string,
-  ): Promise<{ accepted: Record<string, string>[]; rejected: { filename: string; reason: string }[] }> {
+  ): Promise<UploadResult> {
     const form = new FormData()
-    form.append('document_kind', documentKind)
+    if (documentKind) form.append('document_kind', documentKind)
     if (requestItemId) form.append('request_item_id', requestItemId)
     for (const file of files) form.append('files', file)
     return request(`/cases/${caseId}/investigation/documents`, { method: 'POST', body: form })
+  },
+
+  /** Says what a worksheet really is, or sets it aside. */
+  assignSheet(
+    caseId: string,
+    sheetId: string,
+    payload: { documentKind?: string; included?: boolean },
+  ): Promise<{ sheetId: string }> {
+    return request(`/cases/${caseId}/investigation/documents/sheets/${sheetId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        document_kind: payload.documentKind ?? null,
+        included: payload.included ?? null,
+      }),
+    })
+  },
+
+  detachDocument(caseId: string, documentId: string): Promise<{ detached: string }> {
+    return request(`/cases/${caseId}/investigation/documents/${documentId}`, { method: 'DELETE' })
   },
 
   runRound(caseId: string, trigger: 'INITIAL' | 'ENHANCED'): Promise<RoundSummary> {

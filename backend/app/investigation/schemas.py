@@ -36,12 +36,45 @@ class Model(BaseModel):
 
 
 # ------------------------------------------------------------ tab 1: data
+class PackSheetOut(Model):
+    """One worksheet of one attached workbook, and what it was taken to be."""
+
+    id: uuid.UUID
+    document_id: uuid.UUID
+    filename: str
+    sheet_name: str
+    uploaded_at: datetime
+    data_rows: int
+    #: Rows this sheet actually contributed once parsed, when it is analysed.
+    parsed_rows: int | None = None
+    document_kind: DocumentKind | None = None
+    kind_label: str | None = None
+    detected_kind: DocumentKind | None = None
+    detected_label: str | None = None
+    detection_confidence: float | None = None
+    detection_reason: str = ""
+    alternatives: list[dict] = []
+    assigned_by: str
+    included: bool = True
+    #: False for a kind the engine stores but has no rules for yet.
+    analysed: bool = True
+
+
 class PackSlot(Model):
-    """One of the three initial-pack slots."""
+    """Everything attached under one kind, and what it adds up to.
+
+    A slot holds any number of worksheets now: a quarter per file, or three
+    tabs of one workbook. The totals are the combined population, which is what
+    the rules see.
+    """
 
     document_kind: DocumentKind
     label: str
     status: ValidationStatus
+    #: One of the three the VAT arithmetic needs, so shown even when empty.
+    core: bool = False
+    analysed: bool = True
+    sheets: list[PackSheetOut] = []
     document_id: uuid.UUID | None = None
     dataset_id: uuid.UUID | None = None
     filename: str | None = None
@@ -57,6 +90,23 @@ class PackSlot(Model):
     missing_fields: list[str] = []
     skipped_rows: int = 0
     mapping_confidence: list[dict] = []
+
+
+class DocumentKindOption(Model):
+    """A kind the auditor can assign a sheet to."""
+
+    value: DocumentKind
+    label: str
+    core: bool = False
+    analysed: bool = True
+
+
+class SheetAssignment(BaseModel):
+    """Reassigning one worksheet, or setting it aside."""
+
+    document_kind: DocumentKind | None = None
+    included: bool | None = None
+    assigned_by: str = "Auditor"
 
 
 class EvidenceDocument(Model):
@@ -84,6 +134,11 @@ class RoundSummary(Model):
 
 class InvestigationSummary(Model):
     pack: list[PackSlot]
+    #: Worksheets attached but not yet settled - nothing analyses them until
+    #: the auditor says what they are.
+    unassigned: list[PackSheetOut] = []
+    #: Every kind a sheet can be assigned to, for the auditor's picker.
+    kind_options: list[DocumentKindOption] = []
     additional_evidence: list[EvidenceDocument]
     rounds: list[RoundSummary]
     latest_round: int | None

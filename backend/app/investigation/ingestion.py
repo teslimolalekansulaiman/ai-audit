@@ -1,26 +1,36 @@
-"""Turning an uploaded document into a versioned, queryable dataset.
+"""Turning uploaded workbooks into versioned, queryable datasets.
 
-Parsing happens once, on upload, so every later round reads the same normalised
+Parsing happens on attachment, so every later round reads the same normalised
 rows rather than re-reading a spreadsheet. Each parse produces a new dataset
 version; earlier versions stay, because rounds are pinned to the version they
 analysed.
+
+A dataset is built from *every* worksheet assigned to its kind, not from one
+file. An auditor who attaches twelve monthly sales registers gets one sales
+dataset spanning the year, and the rules see a single population - which is what
+makes a reconciliation against an annual return mean anything. The worksheets
+that went into a version are recorded on it, so any figure can be traced back to
+the file and tab it came from.
 """
 
+import hashlib
 import uuid
+from collections.abc import Sequence
 from decimal import Decimal
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..domain.documents import DocumentKind, ValidationStatus
-from ..ingest import parse_register, parse_vat_return
+from ..domain.money import total
+from ..ingest import classify_workbook, parse_register, parse_vat_return
 from ..ingest.workbook import read_sheet
 from ..models import CaseDocument
-from .enums import DatasetKind, ParseStatus
-from .models import ColumnMapping, Dataset, EvidenceRow, RegisterRow, VatReturnBox
+from .enums import ClassifiedBy, DatasetKind, ParseStatus
+from .models import ColumnMapping, Dataset, EvidenceRow, PackSheet, RegisterRow, VatReturnBox
 
 #: Which parsed dataset a document kind produces. Kinds absent from this map are
-#: stored as evidence but enable no dataset-specific rules yet.
+#: stored and listed but enable no dataset-specific rules yet.
 DOCUMENT_TO_DATASET: dict[DocumentKind, DatasetKind] = {
     DocumentKind.VAT_RETURN: DatasetKind.VAT_RETURN,
     DocumentKind.SALES_REGISTER: DatasetKind.SALES_REGISTER,
@@ -33,6 +43,10 @@ DOCUMENT_TO_DATASET: dict[DocumentKind, DatasetKind] = {
     DocumentKind.POS_REPORT: DatasetKind.POS_REPORT,
     DocumentKind.CUSTOMS_IMPORT: DatasetKind.CUSTOMS_IMPORT,
 }
+
+#: Row numbers are offset by this per source sheet, so a line in the fourth
+#: workbook never collides with a line in the first.
+_ROW_BLOCK = 1_000_000
 
 #: Header aliases for evidence sheets, which are simpler than the registers.
 _EVIDENCE_ALIASES: dict[DatasetKind, dict[str, tuple[str, ...]]] = {
@@ -81,63 +95,190 @@ def _match_evidence_headers(headers: list[object], kind: DatasetKind) -> dict[st
     return mapping
 
 
-async def ingest_document(session: AsyncSession, document: CaseDocument) -> Dataset:
-    """Parses a document and stores it as the current dataset for its kind."""
-    dataset_kind = DOCUMENT_TO_DATASET.get(document.document_kind)
-    if dataset_kind is None:
-        dataset = Dataset(
+async def sheets_for(
+    session: AsyncSession, case_id: uuid.UUID, kind: DocumentKind
+) -> list[tuple[PackSheet, CaseDocument]]:
+    """Every included worksheet assigned to a kind, in attachment order."""
+    rows = (
+        await session.execute(
+            select(PackSheet, CaseDocument)
+            .join(CaseDocument, CaseDocument.id == PackSheet.document_id)
+            .where(
+                PackSheet.case_id == case_id,
+                PackSheet.document_kind == kind,
+                PackSheet.included.is_(True),
+                CaseDocument.superseded_by.is_(None),
+            )
+            # Files attached in one request share a timestamp to the
+            # microsecond, so the filename settles the order - which reads
+            # correctly for the way periods are usually named, and is at least
+            # stable for everything else.
+            .order_by(CaseDocument.uploaded_at, CaseDocument.filename, PackSheet.position)
+        )
+    ).all()
+    return [(sheet, document) for sheet, document in rows]
+
+
+async def attach_document(
+    session: AsyncSession, document: CaseDocument, *, stated_kind: DocumentKind | None = None
+) -> list[PackSheet]:
+    """Records what each worksheet of a newly attached workbook is.
+
+    With no kind stated the sheets are classified, which is how an auditor can
+    drop whatever the taxpayer sent and have the engine work out what it holds.
+    A stated kind - answering a request item, or an auditor correcting the
+    engine - is taken at its word for every sheet with data in it, while the
+    detection is still recorded beside it so a disagreement stays visible.
+    """
+    classifications = classify_workbook(document.data)
+    sheets: list[PackSheet] = []
+
+    for found in classifications:
+        assigned: DocumentKind | None
+        by = ClassifiedBy.SYSTEM_PROPOSED
+        if stated_kind is not None:
+            assigned = stated_kind if found.data_rows else None
+            by = ClassifiedBy.AUDITOR_CONFIRMED
+        else:
+            assigned = found.kind if found.confident else None
+
+        sheet = PackSheet(
             case_id=document.case_id,
             document_id=document.id,
-            kind=DatasetKind.GENERAL_LEDGER,
-            version=1,
-            checksum=document.sha256,
-            parse_status=ParseStatus.FAILED,
-            parse_error=f"{document.document_kind.value} is stored as evidence but has no parser yet.",
-            is_current=False,
+            sheet_name=found.sheet_name,
+            position=found.position,
+            document_kind=assigned,
+            detected_kind=found.kind,
+            detection_confidence=Decimal(str(found.confidence)),
+            detection_reason=found.reason,
+            alternatives=[
+                {"document_kind": kind.value, "confidence": score} for kind, score in found.alternatives
+            ],
+            assigned_by=by if assigned is not None else ClassifiedBy.SYSTEM_PROPOSED,
+            included=assigned is not None,
+            data_rows=found.data_rows,
         )
-        session.add(dataset)
-        await session.flush()
-        return dataset
+        session.add(sheet)
+        sheets.append(sheet)
 
-    version = await _next_version(session, document.case_id, dataset_kind)
-    # Only the newest version of a kind feeds a new round.
+    # The workbook is labelled by whatever most of its data is, so the document
+    # list still reads sensibly for a file holding more than one thing.
+    assigned_kinds = [s.document_kind for s in sheets if s.document_kind is not None]
+    if assigned_kinds:
+        document.document_kind = max(set(assigned_kinds), key=assigned_kinds.count)
+    elif stated_kind is not None:
+        document.document_kind = stated_kind
+
+    await session.flush()
+    return sheets
+
+
+async def rebuild_dataset(session: AsyncSession, case_id: uuid.UUID, kind: DocumentKind) -> Dataset | None:
+    """Reparses every sheet assigned to a kind into one new dataset version.
+
+    Called whenever the sheets behind a kind change - a file attached, a sheet
+    reassigned, a workbook detached - so the current dataset always reflects
+    exactly what is on the case. Earlier versions are left alone; a round that
+    analysed one keeps it.
+    """
+    dataset_kind = DOCUMENT_TO_DATASET.get(kind)
+    if dataset_kind is None:
+        return None
+
+    sources = await sheets_for(session, case_id, kind)
+    # Nothing left under this kind: retire the dataset rather than leave a stale
+    # one current, so a round cannot analyse rows the pack no longer holds.
+    if not sources:
+        await session.execute(
+            update(Dataset)
+            .where(Dataset.case_id == case_id, Dataset.kind == dataset_kind)
+            .values(is_current=False)
+        )
+        return None
+
+    version = await _next_version(session, case_id, dataset_kind)
     await session.execute(
         update(Dataset)
-        .where(Dataset.case_id == document.case_id, Dataset.kind == dataset_kind)
+        .where(Dataset.case_id == case_id, Dataset.kind == dataset_kind)
         .values(is_current=False)
     )
 
     dataset = Dataset(
-        case_id=document.case_id,
-        document_id=document.id,
+        case_id=case_id,
+        document_id=sources[0][1].id,
         kind=dataset_kind,
         version=version,
-        checksum=document.sha256,
+        checksum=_combined_checksum(sources),
         parse_status=ParseStatus.PARSED,
+        sources=[
+            {
+                "document_id": str(document.id),
+                "filename": document.filename,
+                "sheet_name": sheet.sheet_name,
+                "rows": 0,
+            }
+            for sheet, document in sources
+        ],
         is_current=True,
     )
     session.add(dataset)
     await session.flush()
 
     if dataset_kind is DatasetKind.VAT_RETURN:
-        _ingest_vat_return(session, dataset, document.data)
+        _ingest_vat_return(session, dataset, sources)
     elif dataset_kind in (DatasetKind.SALES_REGISTER, DatasetKind.PURCHASE_REGISTER):
-        _ingest_register(session, dataset, document)
+        _ingest_registers(session, dataset, sources, kind)
     else:
-        _ingest_evidence(session, dataset, document.data, dataset_kind)
+        _ingest_evidence(session, dataset, sources, dataset_kind)
 
-    document.validation_status = (
-        ValidationStatus.VALIDATED if dataset.parse_status is ParseStatus.PARSED else ValidationStatus.ERROR
-    )
+    failed = dataset.parse_status is ParseStatus.FAILED
+    status = ValidationStatus.ERROR if failed else ValidationStatus.VALIDATED
+    for _, document in sources:
+        document.validation_status = status
     await session.flush()
     return dataset
 
 
-def _ingest_vat_return(session: AsyncSession, dataset: Dataset, data: bytes) -> None:
-    parsed = parse_vat_return(data)
-    dataset.sheet_name = parsed.sheet_name
+def _combined_checksum(sources: Sequence[tuple[PackSheet, CaseDocument]]) -> str:
+    """What a round pins itself to: every contributing file and tab, in order.
+
+    A single file's own hash is not enough once a dataset can span several, and
+    the tab matters too - the same workbook read two different ways is two
+    different populations.
+    """
+    if len(sources) == 1:
+        return sources[0][1].sha256
+    digest = hashlib.sha256()
+    for sheet, document in sources:
+        digest.update(document.sha256.encode())
+        digest.update(sheet.sheet_name.encode())
+    return digest.hexdigest()
+
+
+def _note_rows(dataset: Dataset, index: int, rows: int) -> None:
+    """Records what one source contributed.
+
+    Rebuilt and reassigned rather than mutated in place: SQLAlchemy does not
+    see a change made inside a JSONB value, so an in-place write would be
+    dropped at flush and every sheet would report nothing.
+    """
+    sources = [dict(source) for source in dataset.sources or []]
+    if index < len(sources):
+        sources[index]["rows"] = rows
+    dataset.sources = sources
+
+
+def _ingest_vat_return(
+    session: AsyncSession, dataset: Dataset, sources: Sequence[tuple[PackSheet, CaseDocument]]
+) -> None:
+    """The return itself. Several returns for one period cannot be added up, so
+    the first is parsed and the rest are reported rather than merged."""
+    sheet, document = sources[0]
+    parsed = parse_vat_return(document.data, sheet.sheet_name)
+    dataset.sheet_name = sheet.sheet_name
     dataset.period_from, dataset.period_to = parsed.period_from, parsed.period_to
     dataset.row_count = len(parsed.boxes)
+    _note_rows(dataset, 0, len(parsed.boxes))
     if parsed.error:
         dataset.parse_status = ParseStatus.FAILED
         dataset.parse_error = parsed.error
@@ -157,86 +298,196 @@ def _ingest_vat_return(session: AsyncSession, dataset: Dataset, data: bytes) -> 
         )
     dataset.total_amount = parsed.amount("total_sales")
     dataset.total_vat = parsed.vat("standard_rated_sales")
+    if len(sources) > 1:
+        extra = ", ".join(f"{d.filename} / {s.sheet_name}" for s, d in sources[1:])
+        dataset.parse_status = ParseStatus.NEEDS_MAPPING
+        dataset.parse_error = (
+            f"Only {document.filename} / {sheet.sheet_name} was read. Two returns for one period "
+            f"cannot be added together, so {extra} was left out. Reassign or exclude it."
+        )
 
 
-def _ingest_register(session: AsyncSession, dataset: Dataset, document: CaseDocument) -> None:
-    parsed = parse_register(document.data, document.document_kind)
-    dataset.sheet_name = parsed.sheet_name
-    dataset.header_row = parsed.header_row
-    dataset.missing_fields = list(parsed.missing_fields)
-    dataset.skipped_rows = [{"row": s.row_number, "reason": s.reason} for s in parsed.skipped]
-    if parsed.error:
+def _ingest_registers(
+    session: AsyncSession,
+    dataset: Dataset,
+    sources: Sequence[tuple[PackSheet, CaseDocument]],
+    kind: DocumentKind,
+) -> None:
+    """Every register sheet of this kind, read into one population.
+
+    Row numbers are made unique across files so an exception can still be traced
+    to its line, and each row keeps the file and tab it came from.
+    """
+    names: list[str] = []
+    errors: list[str] = []
+    missing: set[str] = set()
+    skipped: list[dict] = []
+    header_row: int | None = None
+    mapped = False
+    invoices = 0
+    amounts: list[Decimal] = []
+    vats: list[Decimal] = []
+    gross: list[Decimal] = []
+    periods: list[tuple] = []
+
+    for index, (sheet, document) in enumerate(sources):
+        parsed = parse_register(document.data, kind, sheet.sheet_name)
+        label = f"{document.filename} / {sheet.sheet_name}"
+        # Row numbers are per sheet, so each source gets its own block and an
+        # exception still points at a line the auditor can find.
+        offset = index * _ROW_BLOCK
+        names.append(sheet.sheet_name)
+        if parsed.error:
+            errors.append(f"{label}: {parsed.error}")
+            continue
+        if header_row is None:
+            header_row = parsed.header_row
+        missing.update(parsed.missing_fields)
+        skipped.extend({"row": s.row_number, "reason": s.reason, "source": label} for s in parsed.skipped)
+
+        # The mapping describes the shape, and every sheet of a kind shares it,
+        # so it is recorded once - from the first sheet that actually parsed.
+        if not mapped:
+            for match in parsed.matches:
+                session.add(
+                    ColumnMapping(
+                        dataset_id=dataset.id,
+                        field=match.field,
+                        source_header=match.source_header,
+                        column_index=match.column_index,
+                        confidence=Decimal(str(match.confidence)),
+                    )
+                )
+            mapped = True
+
+        for row in parsed.rows:
+            raw = dict(row.raw)
+            raw["_source_file"] = document.filename
+            raw["_source_sheet"] = sheet.sheet_name
+            session.add(
+                RegisterRow(
+                    dataset_id=dataset.id,
+                    row_number=offset + row.row_number,
+                    invoice_number=row.invoice_number,
+                    invoice_date=row.invoice_date,
+                    counterparty_tax_id=row.counterparty_tax_id,
+                    counterparty_name=row.counterparty_name,
+                    description=row.description,
+                    amount_excl_vat=row.amount_excl_vat,
+                    vat_charged=row.vat_charged,
+                    total_incl_vat=row.total_incl_vat,
+                    implied_vat_rate=row.implied_vat_rate,
+                    raw=raw,
+                )
+            )
+        _note_rows(dataset, index, parsed.invoice_count)
+        invoices += parsed.invoice_count
+        amounts.append(parsed.total_amount)
+        vats.append(parsed.total_vat)
+        gross.append(parsed.total_gross)
+        if any(parsed.period):
+            periods.append(parsed.period)
+
+    dataset.sheet_name = ", ".join(names)
+    dataset.header_row = header_row
+    dataset.missing_fields = sorted(missing)
+    dataset.skipped_rows = skipped
+    dataset.row_count = invoices
+    dataset.total_amount = total(amounts)
+    dataset.total_vat = total(vats)
+    dataset.total_gross = total(gross)
+    starts = [p[0] for p in periods if p[0]]
+    ends = [p[1] for p in periods if p[1]]
+    dataset.period_from = min(starts) if starts else None
+    dataset.period_to = max(ends) if ends else None
+
+    if errors and not invoices:
         dataset.parse_status = ParseStatus.FAILED
-        dataset.parse_error = parsed.error
-        return
-    if parsed.missing_fields:
+        dataset.parse_error = "; ".join(errors)
+    elif errors:
+        dataset.parse_status = ParseStatus.NEEDS_MAPPING
+        dataset.parse_error = "; ".join(errors)
+    elif missing:
         # Usable, but the auditor is asked to confirm the mapping first.
         dataset.parse_status = ParseStatus.NEEDS_MAPPING
 
-    for match in parsed.matches:
-        session.add(
-            ColumnMapping(
-                dataset_id=dataset.id,
-                field=match.field,
-                source_header=match.source_header,
-                column_index=match.column_index,
-                confidence=Decimal(str(match.confidence)),
-            )
-        )
-    for row in parsed.rows:
-        session.add(
-            RegisterRow(
-                dataset_id=dataset.id,
-                row_number=row.row_number,
-                invoice_number=row.invoice_number,
-                invoice_date=row.invoice_date,
-                counterparty_tax_id=row.counterparty_tax_id,
-                counterparty_name=row.counterparty_name,
-                description=row.description,
-                amount_excl_vat=row.amount_excl_vat,
-                vat_charged=row.vat_charged,
-                total_incl_vat=row.total_incl_vat,
-                implied_vat_rate=row.implied_vat_rate,
-                raw=row.raw,
-            )
-        )
-    dataset.row_count = parsed.invoice_count
-    dataset.total_amount = parsed.total_amount
-    dataset.total_vat = parsed.total_vat
-    dataset.total_gross = parsed.total_gross
-    dataset.period_from, dataset.period_to = parsed.period
 
-
-def _ingest_evidence(session: AsyncSession, dataset: Dataset, data: bytes, kind: DatasetKind) -> None:
-    sheet, rows = read_sheet(data)
-    dataset.sheet_name = sheet
-    if not rows:
-        dataset.parse_status = ParseStatus.FAILED
-        dataset.parse_error = "The sheet is empty."
-        return
-
-    header_index, mapping = None, {}
-    for index, row in enumerate(rows[:10]):
-        candidate = _match_evidence_headers(row, kind)
-        if len(candidate) > len(mapping):
-            header_index, mapping = index, candidate
-    if not mapping:
-        dataset.parse_status = ParseStatus.FAILED
-        dataset.parse_error = "No recognisable columns were found for this evidence type."
-        return
-
-    dataset.header_row = header_index
+def _ingest_evidence(
+    session: AsyncSession,
+    dataset: Dataset,
+    sources: Sequence[tuple[PackSheet, CaseDocument]],
+    kind: DatasetKind,
+) -> None:
+    names: list[str] = []
+    errors: list[str] = []
     count = 0
-    for offset, row in enumerate(rows[header_index + 1 :], start=header_index + 2):
-        record = {
-            field: row[index]
-            for field, index in mapping.items()
-            if index < len(row) and row[index] is not None
-        }
-        if not record:
+
+    for index, (sheet, document) in enumerate(sources):
+        names.append(sheet.sheet_name)
+        label = f"{document.filename} / {sheet.sheet_name}"
+        offset = index * _ROW_BLOCK
+        try:
+            _, rows = read_sheet(document.data, sheet.sheet_name)
+        except Exception as error:
+            errors.append(f"{label}: {error}")
             continue
-        session.add(
-            EvidenceRow(dataset_id=dataset.id, row_number=offset, data={k: str(v) for k, v in record.items()})
-        )
-        count += 1
+        if not rows:
+            errors.append(f"{label}: the sheet is empty.")
+            continue
+
+        header_index, mapping = None, {}
+        for position, row in enumerate(rows[:10]):
+            candidate = _match_evidence_headers(row, kind)
+            if len(candidate) > len(mapping):
+                header_index, mapping = position, candidate
+        if not mapping or header_index is None:
+            errors.append(f"{label}: no recognisable columns were found for this evidence type.")
+            continue
+
+        if dataset.header_row is None:
+            dataset.header_row = header_index
+        rows_here = 0
+        for line, row in enumerate(rows[header_index + 1 :], start=header_index + 2):
+            record = {
+                field: row[position]
+                for field, position in mapping.items()
+                if position < len(row) and row[position] is not None
+            }
+            if not record:
+                continue
+            session.add(
+                EvidenceRow(
+                    dataset_id=dataset.id,
+                    row_number=offset + line,
+                    data={
+                        **{k: str(v) for k, v in record.items()},
+                        "_source_file": document.filename,
+                        "_source_sheet": sheet.sheet_name,
+                    },
+                )
+            )
+            rows_here += 1
+        _note_rows(dataset, index, rows_here)
+        count += rows_here
+
+    dataset.sheet_name = ", ".join(names)
     dataset.row_count = count
+    if errors and not count:
+        dataset.parse_status = ParseStatus.FAILED
+        dataset.parse_error = "; ".join(errors)
+    elif errors:
+        dataset.parse_status = ParseStatus.NEEDS_MAPPING
+        dataset.parse_error = "; ".join(errors)
+
+
+async def discard_document_sheets(session: AsyncSession, document: CaseDocument) -> set[DocumentKind]:
+    """Removes a workbook's sheets and reports which kinds now need rebuilding."""
+    kinds = {
+        kind
+        for kind in (
+            await session.execute(select(PackSheet.document_kind).where(PackSheet.document_id == document.id))
+        ).scalars()
+        if kind is not None
+    }
+    await session.execute(delete(PackSheet).where(PackSheet.document_id == document.id))
+    return kinds

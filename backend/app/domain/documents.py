@@ -1,21 +1,27 @@
 """Document taxonomy.
 
-The initial investigation pack is three typed slots. Everything else is
-additional evidence, requested during the investigation and kept separate from
-the pack. The evidence recommendation layer may only ever propose a kind from
-this list - a model cannot invent a document type.
+The initial investigation pack takes whatever the auditor has: any number of
+workbooks, of any kind on this list. Three of those kinds carry the core VAT
+arithmetic - the return and the two registers - so the readiness message and the
+reconciliation rules name them specifically, but nothing stops the pack holding
+a general ledger, twelve monthly registers, or a bank statement besides.
+
+Evidence received in answer to a request during the investigation stays separate
+from the pack, so what the audit started from is never confused with what the
+taxpayer produced under challenge. The evidence recommendation layer may only
+ever propose a kind from this list - a model cannot invent a document type.
 """
 
 from enum import StrEnum
 
 
 class DocumentKind(StrEnum):
-    # --- initial investigation pack -------------------------------------
+    # --- the core VAT arithmetic ----------------------------------------
     VAT_RETURN = "VAT_RETURN"
     SALES_REGISTER = "SALES_REGISTER"
     PURCHASE_REGISTER = "PURCHASE_REGISTER"
 
-    # --- additional evidence --------------------------------------------
+    # --- everything else an auditor may attach or request ----------------
     SALES_INVOICE = "SALES_INVOICE"
     PURCHASE_INVOICE = "PURCHASE_INVOICE"
     CREDIT_NOTE = "CREDIT_NOTE"
@@ -56,11 +62,34 @@ DOCUMENT_KIND_LABELS: dict[DocumentKind, str] = {
     DocumentKind.OTHER: "Other evidence",
 }
 
-#: The three slots that make up the initial pack, in display order.
-INITIAL_PACK: tuple[DocumentKind, ...] = (
+#: The three the VAT arithmetic is built on. Always shown, even when absent,
+#: because their absence is what the readiness message has to explain.
+CORE_PACK: tuple[DocumentKind, ...] = (
     DocumentKind.VAT_RETURN,
     DocumentKind.SALES_REGISTER,
     DocumentKind.PURCHASE_REGISTER,
+)
+
+#: Kinds an auditor can attach to the pack, in display order. Everything the
+#: taxonomy knows, so nothing an auditor holds is turned away.
+ATTACHABLE_KINDS: tuple[DocumentKind, ...] = (
+    *CORE_PACK,
+    DocumentKind.TRIAL_BALANCE,
+    DocumentKind.GENERAL_LEDGER,
+    DocumentKind.BANK_STATEMENT,
+    DocumentKind.POS_REPORT,
+    DocumentKind.CUSTOMS_IMPORT,
+    DocumentKind.SALES_INVOICE,
+    DocumentKind.PURCHASE_INVOICE,
+    DocumentKind.CREDIT_NOTE,
+    DocumentKind.DEBIT_NOTE,
+    DocumentKind.EXPORT_DOCUMENTATION,
+    DocumentKind.PAYMENT_EVIDENCE,
+    DocumentKind.ADJUSTMENT_SCHEDULE,
+    DocumentKind.PREVIOUS_VAT_RETURN,
+    DocumentKind.SUPPORTING_SCHEDULE,
+    DocumentKind.CONTRACT,
+    DocumentKind.OTHER,
 )
 
 
@@ -88,4 +117,10 @@ class EvidenceSufficiency(StrEnum):
 
 
 def pack_for(kind: DocumentKind) -> DocumentPack:
-    return DocumentPack.INITIAL if kind in INITIAL_PACK else DocumentPack.ADDITIONAL
+    """Where a document belongs when nothing else says.
+
+    Answering a request makes a document evidence whatever its kind; attaching
+    it to the pack makes it pack whatever its kind. This is only the fallback
+    for the kinds that have an obvious home.
+    """
+    return DocumentPack.INITIAL if kind in CORE_PACK else DocumentPack.ADDITIONAL

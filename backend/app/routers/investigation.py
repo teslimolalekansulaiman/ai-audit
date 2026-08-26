@@ -10,21 +10,31 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import services
 from ..db import get_session
-from ..domain.documents import DocumentKind, ValidationStatus, pack_for
+from ..domain.documents import (
+    DOCUMENT_KIND_LABELS,
+    DocumentKind,
+    DocumentPack,
+    ValidationStatus,
+)
 from ..domain.spreadsheet import MAX_UPLOAD_BYTES, SpreadsheetError, checksum, inspect_workbook
 from ..investigation import docx_template, service
 from ..investigation import outcome as outcome_service
 from ..investigation import report as report_service
 from ..investigation import schemas as S
 from ..investigation.enums import (
+    ClassifiedBy,
     EventType,
     ReportStatus,
     RequestItemStatus,
     RequestStatus,
     RoundTrigger,
 )
-from ..investigation.ingestion import ingest_document
-from ..investigation.models import EvidenceSubmission, InvestigationEvent, RequestItem
+from ..investigation.ingestion import (
+    attach_document,
+    discard_document_sheets,
+    rebuild_dataset,
+)
+from ..investigation.models import EvidenceSubmission, InvestigationEvent, PackSheet, RequestItem
 from ..models import CaseDocument
 from ..observability import build_traced_llm_service
 
@@ -48,20 +58,30 @@ async def read_summary(case_id: uuid.UUID, session: AsyncSession = Depends(get_s
 
 
 @router.post("/documents", status_code=http_status.HTTP_201_CREATED)
-async def upload_typed_documents(
+async def upload_documents(
     case_id: uuid.UUID,
-    document_kind: DocumentKind = Form(..., description="What this document is"),
+    document_kind: DocumentKind | None = Form(
+        default=None, description="What these workbooks are. Omit to have each sheet classified."
+    ),
     request_item_id: uuid.UUID | None = Form(default=None),
     files: list[UploadFile] = File(...),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
-    """Attaches a typed document, parses it, and links it to a request if asked.
+    """Attaches any number of workbooks and works out what each sheet holds.
 
-    Uploading into a slot that already holds a document supersedes the old one
-    rather than deleting it: earlier rounds keep the version they analysed.
+    Without a stated kind every worksheet is classified on its own, so an
+    auditor can drop whatever the taxpayer sent - a workbook whose three tabs
+    are the return and both registers, or a year of monthly registers as twelve
+    files - and the engine says what it found. A stated kind, which is how a
+    request item is answered, is taken at its word.
+
+    Sheets assigned to the same kind are read into one population, so a kind can
+    span several files. Nothing is superseded silently: an added workbook adds
+    to what is there, and a replaced one is detached first.
     """
     case = await _require_case(session, case_id)
-    accepted, rejected = [], []
+    accepted, rejected, detected = [], [], []
+    touched: set[DocumentKind] = set()
 
     for upload in files:
         filename = upload.filename or "unnamed"
@@ -86,18 +106,12 @@ async def upload_typed_documents(
                     f"'{duplicate.filename}' has already been attached to this case (identical contents)."
                 )
 
-            previous = await session.scalar(
-                select(CaseDocument).where(
-                    CaseDocument.case_id == case_id,
-                    CaseDocument.document_kind == document_kind,
-                    CaseDocument.superseded_by.is_(None),
-                )
-            )
-
             document = CaseDocument(
                 case_id=case_id,
-                document_kind=document_kind,
-                pack=pack_for(document_kind),
+                document_kind=document_kind or DocumentKind.OTHER,
+                # Answering a request makes it evidence; anything else the
+                # auditor attaches themselves is part of the pack.
+                pack=DocumentPack.ADDITIONAL if request_item_id is not None else DocumentPack.INITIAL,
                 validation_status=ValidationStatus.PROCESSING,
                 filename=filename,
                 content_type=upload.content_type or "application/octet-stream",
@@ -110,14 +124,24 @@ async def upload_typed_documents(
             session.add(document)
             await session.flush()
 
-            if previous is not None and document_kind in (
-                DocumentKind.VAT_RETURN,
-                DocumentKind.SALES_REGISTER,
-                DocumentKind.PURCHASE_REGISTER,
-            ):
-                previous.superseded_by = document.id
-
-            dataset = await ingest_document(session, document)
+            sheets = await attach_document(session, document, stated_kind=document_kind)
+            if not any(sheet.document_kind for sheet in sheets):
+                document.validation_status = ValidationStatus.UPLOADED
+            touched.update(sheet.document_kind for sheet in sheets if sheet.document_kind)
+            detected.extend(
+                {
+                    "filename": filename,
+                    "sheet_name": sheet.sheet_name,
+                    "document_kind": sheet.document_kind.value if sheet.document_kind else None,
+                    "kind_label": (
+                        DOCUMENT_KIND_LABELS[sheet.document_kind] if sheet.document_kind else None
+                    ),
+                    "confidence": float(sheet.detection_confidence or 0),
+                    "reason": sheet.detection_reason,
+                    "rows": sheet.data_rows,
+                }
+                for sheet in sheets
+            )
 
             if request_item_id is not None:
                 item = await session.get(RequestItem, request_item_id)
@@ -129,7 +153,7 @@ async def upload_typed_documents(
                             case_id=case_id,
                             event_type=EventType.EVIDENCE_RECEIVED,
                             title=f"Evidence received: {filename}",
-                            detail={"document_kind": document_kind.value},
+                            detail={"document_kind": document.document_kind.value},
                             actor="Auditor",
                         )
                     )
@@ -138,8 +162,17 @@ async def upload_typed_documents(
                 InvestigationEvent(
                     case_id=case_id,
                     event_type=EventType.DOCUMENT_UPLOADED,
-                    title=f"{document_kind.value.replace('_', ' ').title()} uploaded",
-                    detail={"filename": filename, "rows": dataset.row_count},
+                    title=f"{filename} attached",
+                    detail={
+                        "filename": filename,
+                        "sheets": [
+                            {
+                                "sheet_name": sheet.sheet_name,
+                                "document_kind": (sheet.document_kind.value if sheet.document_kind else None),
+                            }
+                            for sheet in sheets
+                        ],
+                    },
                     actor="Auditor",
                 )
             )
@@ -147,10 +180,9 @@ async def upload_typed_documents(
                 {
                     "id": str(document.id),
                     "filename": filename,
-                    "document_kind": document_kind.value,
-                    "parse_status": dataset.parse_status.value,
-                    "row_count": dataset.row_count,
-                    "parse_error": dataset.parse_error,
+                    "document_kind": document.document_kind.value,
+                    "sheets": len(sheets),
+                    "assigned": len([s for s in sheets if s.document_kind]),
                 }
             )
         except (SpreadsheetError, services.ConflictError) as error:
@@ -158,7 +190,115 @@ async def upload_typed_documents(
         finally:
             await upload.close()
 
-    return {"accepted": accepted, "rejected": rejected, "case_number": case.case_number}
+    parsed = await _rebuild(session, case_id, touched)
+    return {
+        "accepted": accepted,
+        "rejected": rejected,
+        "detected": detected,
+        "datasets": parsed,
+        "case_number": case.case_number,
+    }
+
+
+async def _rebuild(session: AsyncSession, case_id: uuid.UUID, kinds: set[DocumentKind]) -> list[dict]:
+    """Reparses each affected kind, and reports what its population now is."""
+    results = []
+    for kind in sorted(kinds, key=lambda k: k.value):
+        dataset = await rebuild_dataset(session, case_id, kind)
+        if dataset is None:
+            continue
+        results.append(
+            {
+                "document_kind": kind.value,
+                "kind_label": DOCUMENT_KIND_LABELS[kind],
+                "parse_status": dataset.parse_status.value,
+                "row_count": dataset.row_count,
+                "sources": len(dataset.sources or []),
+                "parse_error": dataset.parse_error,
+            }
+        )
+    return results
+
+
+@router.patch("/documents/sheets/{sheet_id}", status_code=http_status.HTTP_200_OK)
+async def assign_sheet(
+    case_id: uuid.UUID,
+    sheet_id: uuid.UUID,
+    payload: S.SheetAssignment,
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """Says what a worksheet really is, or sets it aside.
+
+    The auditor's word replaces the detection, and both kinds are reparsed - the
+    one the sheet left and the one it joined - so no dataset is left holding
+    rows that are no longer assigned to it.
+    """
+    await _require_case(session, case_id)
+    sheet = await session.get(PackSheet, sheet_id)
+    if sheet is None or sheet.case_id != case_id:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Worksheet not found.")
+
+    touched: set[DocumentKind] = set()
+    if sheet.document_kind is not None:
+        touched.add(sheet.document_kind)
+
+    if payload.included is not None:
+        sheet.included = payload.included
+    if payload.document_kind is not None:
+        sheet.document_kind = payload.document_kind
+        sheet.assigned_by = ClassifiedBy.AUDITOR_CONFIRMED
+        sheet.included = True if payload.included is None else payload.included
+        touched.add(payload.document_kind)
+
+    await session.flush()
+    session.add(
+        InvestigationEvent(
+            case_id=case_id,
+            event_type=EventType.DOCUMENT_UPLOADED,
+            title=f"{sheet.sheet_name} assigned",
+            detail={
+                "sheet_name": sheet.sheet_name,
+                "document_kind": sheet.document_kind.value if sheet.document_kind else None,
+                "included": sheet.included,
+            },
+            actor="Auditor",
+        )
+    )
+    datasets = await _rebuild(session, case_id, touched)
+    await session.commit()
+    return {"sheet_id": str(sheet.id), "datasets": datasets}
+
+
+@router.delete("/documents/{document_id}", status_code=http_status.HTTP_200_OK)
+async def detach_document(
+    case_id: uuid.UUID, document_id: uuid.UUID, session: AsyncSession = Depends(get_session)
+) -> dict:
+    """Removes a workbook from the case and reparses whatever it fed.
+
+    Earlier rounds are untouched: they pinned the dataset version they analysed,
+    and that version stays exactly as it was.
+    """
+    await _require_case(session, case_id)
+    document = await session.get(CaseDocument, document_id)
+    if document is None or document.case_id != case_id:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Document not found.")
+
+    filename = document.filename
+    touched = await discard_document_sheets(session, document)
+    await session.delete(document)
+    await session.flush()
+    session.add(
+        InvestigationEvent(
+            case_id=case_id,
+            event_type=EventType.DOCUMENT_UPLOADED,
+            title=f"{filename} detached",
+            detail={"filename": filename, "kinds": sorted(k.value for k in touched)},
+            actor="Auditor",
+        )
+    )
+    datasets = await _rebuild(session, case_id, touched)
+    await session.commit()
+    return {"detached": filename, "datasets": datasets}
 
 
 # ------------------------------------------------------------------ rounds

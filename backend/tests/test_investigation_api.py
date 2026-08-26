@@ -51,6 +51,41 @@ async def _upload_pack(client, case_id, pack) -> None:
     await _upload(client, case_id, "PURCHASE_REGISTER", "purchases.xlsx", pack.purchase_register)
 
 
+def _sheet(name: str, rows: list[list]) -> bytes:
+    """A one-sheet workbook, for the shapes the demo pack does not produce."""
+    from io import BytesIO
+
+    from openpyxl import Workbook
+
+    book = Workbook()
+    book.remove(book.active)
+    sheet = book.create_sheet(name)
+    for row in rows:
+        sheet.append(row)
+    buffer = BytesIO()
+    book.save(buffer)
+    return buffer.getvalue()
+
+
+def _merge_sheets(books: list[tuple[str, bytes]]) -> bytes:
+    """One workbook holding each of these as a tab, the way an accountant sends it."""
+    from io import BytesIO
+
+    from openpyxl import Workbook, load_workbook
+
+    merged = Workbook()
+    merged.remove(merged.active)
+    for name, data in books:
+        source = load_workbook(BytesIO(data), read_only=True, data_only=True)
+        target = merged.create_sheet(name)
+        for row in source.worksheets[0].iter_rows(values_only=True):
+            target.append(list(row))
+        source.close()
+    buffer = BytesIO()
+    merged.save(buffer)
+    return buffer.getvalue()
+
+
 async def _run_round(client, case_id, trigger="INITIAL") -> dict:
     response = await client.post(f"/api/cases/{case_id}/investigation/rounds", json={"trigger": trigger})
     assert response.status_code == 201, response.text
@@ -320,16 +355,194 @@ class TestUploadValidation:
         assert again.json()["accepted"] == []
         assert "already been attached" in again.json()["rejected"][0]["reason"]
 
-    async def test_a_revised_register_supersedes_without_losing_the_first(self, client, case_id, pack):
-        first = await _upload(client, case_id, "SALES_REGISTER", "v1.xlsx", pack.sales_register)
+    async def test_a_second_register_adds_to_the_population(self, client, case_id, pack):
+        """Two registers of a kind are one population, not a replacement.
+
+        A year of trading routinely arrives as one file per quarter. Reading
+        only the last one would silently drop the rest of the year.
+        """
+        await _upload(client, case_id, "SALES_REGISTER", "q1.xlsx", pack.sales_register)
+        one = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
+        alone = next(s for s in one["pack"] if s["document_kind"] == "SALES_REGISTER")
+
         await _run_round(client, case_id)
         # A fresh workbook: same rows, different bytes, so the checksum guard does not fire.
-        await _upload(client, case_id, "SALES_REGISTER", "v2.xlsx", generate_pack().sales_register)
+        await _upload(client, case_id, "SALES_REGISTER", "q2.xlsx", generate_pack().sales_register)
 
         summary = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
         slot = next(s for s in summary["pack"] if s["document_kind"] == "SALES_REGISTER")
-        assert slot["filename"] == "v2.xlsx"
+        assert [sheet["filename"] for sheet in slot["sheets"]] == ["q1.xlsx", "q2.xlsx"]
+        assert slot["invoice_count"] == alone["invoice_count"] * 2
+        assert Decimal(slot["total_vat"]) == Decimal(alone["total_vat"]) * 2
+
+        # Every figure stays traceable to the file it came from.
+        contributed = [sheet["parsed_rows"] for sheet in slot["sheets"]]
+        assert contributed == [alone["invoice_count"], alone["invoice_count"]]
+        assert sum(contributed) == slot["invoice_count"]
+
         # Round 1 still reports the version it analysed.
         pinned = await client.get(f"/api/cases/{case_id}/investigation/validation", params={"round": 1})
         assert pinned.status_code == 200
-        assert first["accepted"][0]["filename"] == "v1.xlsx"
+
+    async def test_detaching_a_workbook_rebuilds_without_it(self, client, case_id, pack):
+        first = await _upload(client, case_id, "SALES_REGISTER", "q1.xlsx", pack.sales_register)
+        await _upload(client, case_id, "SALES_REGISTER", "q2.xlsx", generate_pack().sales_register)
+        document_id = first["accepted"][0]["id"]
+
+        removed = await client.delete(f"/api/cases/{case_id}/investigation/documents/{document_id}")
+        assert removed.status_code == 200, removed.text
+        assert removed.json()["detached"] == "q1.xlsx"
+
+        summary = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
+        slot = next(s for s in summary["pack"] if s["document_kind"] == "SALES_REGISTER")
+        assert [sheet["filename"] for sheet in slot["sheets"]] == ["q2.xlsx"]
+
+
+class TestAnOpenPack:
+    """Whatever the auditor has, in whatever shape it arrived in."""
+
+    async def test_an_unlabelled_workbook_is_classified_sheet_by_sheet(self, client, case_id, pack):
+        """No kind is stated, so the engine works out what each file holds."""
+        response = await client.post(
+            f"/api/cases/{case_id}/investigation/documents",
+            files=[
+                ("files", ("mystery-a.xlsx", pack.vat_return, XLSX)),
+                ("files", ("mystery-b.xlsx", pack.sales_register, XLSX)),
+                ("files", ("mystery-c.xlsx", pack.purchase_register, XLSX)),
+            ],
+        )
+        assert response.status_code == 201, response.text
+        body = response.json()
+        assert not body["rejected"], body["rejected"]
+
+        found = {entry["filename"]: entry["document_kind"] for entry in body["detected"]}
+        assert found == {
+            "mystery-a.xlsx": "VAT_RETURN",
+            "mystery-b.xlsx": "SALES_REGISTER",
+            "mystery-c.xlsx": "PURCHASE_REGISTER",
+        }
+        # Every detection says what it matched on, so nothing is taken on trust.
+        assert all(entry["reason"] for entry in body["detected"])
+
+        summary = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
+        assert summary["readiness"]["can_run"] is True
+        assert summary["unassigned"] == []
+
+    async def test_one_workbook_can_carry_the_whole_pack(self, client, case_id, pack):
+        """Three tabs of one file: reading only the first would drop two."""
+        workbook = _merge_sheets(
+            [
+                ("VAT Return", pack.vat_return),
+                ("Sales Register", pack.sales_register),
+                ("Purchase Register", pack.purchase_register),
+            ]
+        )
+        response = await client.post(
+            f"/api/cases/{case_id}/investigation/documents",
+            files=_files("everything.xlsx", workbook),
+        )
+        assert response.status_code == 201, response.text
+
+        summary = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
+        held = {slot["document_kind"]: slot for slot in summary["pack"] if slot["sheets"]}
+        assert set(held) == {"VAT_RETURN", "SALES_REGISTER", "PURCHASE_REGISTER"}
+        assert held["SALES_REGISTER"]["invoice_count"] > 0
+
+        # One file, three sheets, three datasets - and the round runs on them.
+        round_ = await _run_round(client, case_id)
+        assert round_["summary"]["rules_executed"] > 0
+
+    async def test_a_ledger_the_engine_has_no_rules_for_is_still_attached(self, client, case_id):
+        """Turning nothing away is the point; saying what will be analysed is
+        the honesty that goes with it."""
+        book = _sheet("Contracts", [["Contract"], ["Party", "Value"], ["Acme", 100]])
+        response = await client.post(
+            f"/api/cases/{case_id}/investigation/documents",
+            data={"document_kind": "CONTRACT"},
+            files=_files("contracts.xlsx", book),
+        )
+        assert response.status_code == 201, response.text
+
+        summary = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
+        slot = next(s for s in summary["pack"] if s["document_kind"] == "CONTRACT")
+        assert slot["analysed"] is False
+        assert [sheet["filename"] for sheet in slot["sheets"]] == ["contracts.xlsx"]
+
+    async def test_an_undecidable_sheet_is_left_for_the_auditor(self, client, case_id):
+        """A register naming neither customer nor supplier decides output VAT
+        against input VAT. That is not a coin the engine may toss."""
+        headers = ["Invoice No", "Date", "Tax ID", "Name", "Amount Excl VAT", "VAT Amount", "Total"]
+        rows = [[f"X-{i}", "2025-02-01", "300000000000003", "Someone", 100, 15, 115] for i in range(6)]
+        book = _sheet("Ledger", [["Ledger"], [], headers, *rows])
+
+        response = await client.post(
+            f"/api/cases/{case_id}/investigation/documents", files=_files("ledger.xlsx", book)
+        )
+        assert response.status_code == 201, response.text
+        assert response.json()["detected"][0]["document_kind"] is None
+
+        summary = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
+        assert len(summary["unassigned"]) == 1
+        pending = summary["unassigned"][0]
+        assert "Choose which it is" in pending["detection_reason"]
+        assert {alt["document_kind"] for alt in pending["alternatives"]} >= {"PURCHASE_REGISTER"}
+        assert summary["readiness"]["unassigned"] == 1
+
+        # The auditor settles it, and the dataset is built on their word.
+        assigned = await client.patch(
+            f"/api/cases/{case_id}/investigation/documents/sheets/{pending['id']}",
+            json={"document_kind": "SALES_REGISTER"},
+        )
+        assert assigned.status_code == 200, assigned.text
+        assert assigned.json()["datasets"][0]["row_count"] == 6
+
+        summary = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
+        assert summary["unassigned"] == []
+        slot = next(s for s in summary["pack"] if s["document_kind"] == "SALES_REGISTER")
+        assert slot["sheets"][0]["assigned_by"] == "AUDITOR_CONFIRMED"
+        # The engine's own reading is kept beside it rather than overwritten.
+        assert slot["sheets"][0]["detected_kind"] is None
+
+    async def test_the_auditor_can_move_a_sheet_to_another_kind(self, client, case_id, pack):
+        await _upload(client, case_id, "SALES_REGISTER", "wrong.xlsx", pack.purchase_register)
+        summary = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
+        sales = next(s for s in summary["pack"] if s["document_kind"] == "SALES_REGISTER")
+        sheet_id = sales["sheets"][0]["id"]
+
+        moved = await client.patch(
+            f"/api/cases/{case_id}/investigation/documents/sheets/{sheet_id}",
+            json={"document_kind": "PURCHASE_REGISTER"},
+        )
+        assert moved.status_code == 200, moved.text
+
+        summary = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
+        sales = next(s for s in summary["pack"] if s["document_kind"] == "SALES_REGISTER")
+        purchases = next(s for s in summary["pack"] if s["document_kind"] == "PURCHASE_REGISTER")
+        assert sales["sheets"] == []
+        assert sales["status"] == "NOT_UPLOADED"
+        assert [sheet["filename"] for sheet in purchases["sheets"]] == ["wrong.xlsx"]
+
+    async def test_excluding_a_sheet_leaves_the_file_attached(self, client, case_id, pack):
+        await _upload(client, case_id, "SALES_REGISTER", "sales.xlsx", pack.sales_register)
+        summary = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
+        sheet_id = next(s for s in summary["pack"] if s["document_kind"] == "SALES_REGISTER")["sheets"][0][
+            "id"
+        ]
+
+        excluded = await client.patch(
+            f"/api/cases/{case_id}/investigation/documents/sheets/{sheet_id}",
+            json={"included": False},
+        )
+        assert excluded.status_code == 200, excluded.text
+
+        summary = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
+        assert next(s for s in summary["pack"] if s["document_kind"] == "SALES_REGISTER")["sheets"] == []
+        assert len(summary["unassigned"]) == 1
+        assert summary["unassigned"][0]["filename"] == "sales.xlsx"
+
+    async def test_the_kinds_on_offer_cover_more_than_the_core_three(self, client, case_id):
+        summary = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
+        values = {option["value"] for option in summary["kind_options"]}
+        assert {"VAT_RETURN", "SALES_REGISTER", "PURCHASE_REGISTER"} <= values
+        assert {"GENERAL_LEDGER", "BANK_STATEMENT", "TRIAL_BALANCE", "OTHER"} <= values
+        assert sum(1 for option in summary["kind_options"] if option["core"]) == 3

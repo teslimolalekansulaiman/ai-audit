@@ -9,8 +9,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
 from ..domain.documents import (
+    ATTACHABLE_KINDS,
+    CORE_PACK,
     DOCUMENT_KIND_LABELS,
-    INITIAL_PACK,
     DocumentKind,
     DocumentPack,
     ValidationStatus,
@@ -33,6 +34,7 @@ from .enums import (
     RuleCategory,
     RuleStatus,
 )
+from .ingestion import DOCUMENT_TO_DATASET
 from .models import (
     AuditFlag,
     Correspondence,
@@ -46,6 +48,7 @@ from .models import (
     InvestigationEvent,
     InvestigationOutcome,
     InvestigationRound,
+    PackSheet,
     RecommendationSample,
     Reconciliation,
     RegulatoryCitation,
@@ -55,12 +58,8 @@ from .models import (
     TaxpayerRequest,
 )
 
-#: Which dataset each pack slot expects.
-_SLOT_DATASETS = {
-    DocumentKind.VAT_RETURN: DatasetKind.VAT_RETURN,
-    DocumentKind.SALES_REGISTER: DatasetKind.SALES_REGISTER,
-    DocumentKind.PURCHASE_REGISTER: DatasetKind.PURCHASE_REGISTER,
-}
+#: Which dataset each attachable kind produces, for the pack view.
+_SLOT_DATASETS = {kind: dataset for kind, dataset in DOCUMENT_TO_DATASET.items() if kind in ATTACHABLE_KINDS}
 
 
 async def _current_dataset(session: AsyncSession, case_id: uuid.UUID, kind: DatasetKind) -> Dataset | None:
@@ -80,43 +79,89 @@ async def resolve_round(
 
 # ------------------------------------------------------------ tab 1: data
 async def summary(session: AsyncSession, case_id: uuid.UUID) -> S.InvestigationSummary:
+    """The pack as it stands: every worksheet attached, grouped by what it is.
+
+    The three core kinds always appear, because their absence is what the
+    readiness message has to explain. Everything else appears only once
+    something has been assigned to it, so the tab reflects this case rather
+    than a fixed list of slots.
+    """
+    sheets = (
+        (
+            await session.execute(
+                select(PackSheet, CaseDocument)
+                .join(CaseDocument, CaseDocument.id == PackSheet.document_id)
+                .where(PackSheet.case_id == case_id, CaseDocument.superseded_by.is_(None))
+                .order_by(CaseDocument.uploaded_at, CaseDocument.filename, PackSheet.position)
+            )
+        )
+        .tuples()
+        .all()
+    )
+
+    grouped: dict[DocumentKind, list[tuple[PackSheet, CaseDocument]]] = {}
+    unassigned: list[S.PackSheetOut] = []
+    for sheet, document in sheets:
+        if sheet.document_kind is None or not sheet.included:
+            unassigned.append(_sheet_out(sheet, document))
+            continue
+        grouped.setdefault(sheet.document_kind, []).append((sheet, document))
+
+    ordered = [*CORE_PACK, *(k for k in ATTACHABLE_KINDS if k not in CORE_PACK and k in grouped)]
     slots: list[S.PackSlot] = []
     available: list[str] = []
 
-    for kind in INITIAL_PACK:
-        document = await session.scalar(
-            select(CaseDocument)
-            .where(
-                CaseDocument.case_id == case_id,
-                CaseDocument.document_kind == kind,
-                CaseDocument.superseded_by.is_(None),
-            )
-            .order_by(CaseDocument.uploaded_at.desc())
-            .limit(1)
-        )
-        dataset = await _current_dataset(session, case_id, _SLOT_DATASETS[kind])
-        if document is None:
+    for kind in ordered:
+        held = grouped.get(kind, [])
+        analysed = kind in _SLOT_DATASETS
+        if not held:
             slots.append(
                 S.PackSlot(
-                    document_kind=kind, label=DOCUMENT_KIND_LABELS[kind], status=ValidationStatus.NOT_UPLOADED
+                    document_kind=kind,
+                    label=DOCUMENT_KIND_LABELS[kind],
+                    status=ValidationStatus.NOT_UPLOADED,
+                    core=kind in CORE_PACK,
+                    analysed=analysed,
                 )
             )
             continue
 
         available.append(kind.value)
+        dataset = await _current_dataset(session, case_id, _SLOT_DATASETS[kind]) if analysed else None
+        parsed_rows = {
+            (source.get("document_id"), source.get("sheet_name")): source.get("rows")
+            for source in (dataset.sources or [] if dataset else [])
+        }
         mappings = [
             {"field": m.field, "source_header": m.source_header, "confidence": float(m.confidence)}
             for m in (dataset.mappings if dataset else [])
         ]
+        # The slot is as healthy as its unhealthiest sheet.
+        statuses = [document.validation_status for _, document in held]
+        status = (
+            ValidationStatus.ERROR
+            if ValidationStatus.ERROR in statuses
+            else ValidationStatus.PROCESSING
+            if ValidationStatus.PROCESSING in statuses
+            else statuses[0]
+        )
+        first_sheet, first_document = held[0]
+
         slots.append(
             S.PackSlot(
                 document_kind=kind,
                 label=DOCUMENT_KIND_LABELS[kind],
-                status=document.validation_status,
-                document_id=document.id,
+                status=status,
+                core=kind in CORE_PACK,
+                analysed=analysed,
+                sheets=[
+                    _sheet_out(sheet, document, parsed_rows.get((str(document.id), sheet.sheet_name)))
+                    for sheet, document in held
+                ],
+                document_id=first_document.id,
                 dataset_id=dataset.id if dataset else None,
-                filename=document.filename,
-                uploaded_at=document.uploaded_at,
+                filename=first_document.filename,
+                uploaded_at=first_document.uploaded_at,
                 period_from=dataset.period_from if dataset else None,
                 period_to=dataset.period_to if dataset else None,
                 parse_status=dataset.parse_status if dataset else None,
@@ -129,6 +174,7 @@ async def summary(session: AsyncSession, case_id: uuid.UUID) -> S.InvestigationS
                 mapping_confidence=mappings,
             )
         )
+        del first_sheet
 
     evidence = await _additional_evidence(session, case_id)
     rounds = [
@@ -144,15 +190,54 @@ async def summary(session: AsyncSession, case_id: uuid.UUID) -> S.InvestigationS
 
     return S.InvestigationSummary(
         pack=slots,
+        unassigned=unassigned,
+        kind_options=[
+            S.DocumentKindOption(
+                value=kind,
+                label=DOCUMENT_KIND_LABELS[kind],
+                core=kind in CORE_PACK,
+                analysed=kind in _SLOT_DATASETS,
+            )
+            for kind in ATTACHABLE_KINDS
+        ],
         additional_evidence=evidence,
         rounds=rounds,
         latest_round=rounds[-1].round_number if rounds else None,
-        readiness=_readiness(available, bool(evidence)),
+        readiness=_readiness(available, bool(evidence), len(unassigned)),
     )
 
 
-def _readiness(available: list[str], has_evidence: bool) -> dict:
-    """States plainly which analyses will run and which will be skipped."""
+def _sheet_out(sheet: PackSheet, document: CaseDocument, parsed_rows: int | None = None) -> S.PackSheetOut:
+    return S.PackSheetOut(
+        id=sheet.id,
+        document_id=document.id,
+        filename=document.filename,
+        sheet_name=sheet.sheet_name,
+        uploaded_at=document.uploaded_at,
+        data_rows=sheet.data_rows,
+        parsed_rows=parsed_rows,
+        document_kind=sheet.document_kind,
+        kind_label=DOCUMENT_KIND_LABELS.get(sheet.document_kind) if sheet.document_kind else None,
+        detected_kind=sheet.detected_kind,
+        detected_label=DOCUMENT_KIND_LABELS.get(sheet.detected_kind) if sheet.detected_kind else None,
+        detection_confidence=float(sheet.detection_confidence)
+        if sheet.detection_confidence is not None
+        else None,
+        detection_reason=sheet.detection_reason,
+        alternatives=list(sheet.alternatives or []),
+        assigned_by=sheet.assigned_by.value,
+        included=sheet.included,
+        analysed=sheet.document_kind in _SLOT_DATASETS if sheet.document_kind else False,
+    )
+
+
+def _readiness(available: list[str], has_evidence: bool, unassigned: int = 0) -> dict:
+    """States plainly which analyses will run and which will be skipped.
+
+    The pack takes any workbook, so the message reports what is attached rather
+    than counting against a fixed list - but the two reconciliations still need
+    the return and a register, and saying so is the point of this line.
+    """
     has_return = DocumentKind.VAT_RETURN.value in available
     has_sales = DocumentKind.SALES_REGISTER.value in available
     has_purchases = DocumentKind.PURCHASE_REGISTER.value in available
@@ -163,19 +248,30 @@ def _readiness(available: list[str], has_evidence: bool) -> dict:
     (will_run if has_purchases else will_skip).append("Purchase register validation")
     (will_run if has_return and has_sales else will_skip).append("Sales reconciliation")
     (will_run if has_return and has_purchases else will_skip).append("Purchase reconciliation")
-    if has_evidence:
-        will_run.append("Evidence-enabled analysis")
+    core = [k for k in CORE_PACK if k.value in available]
+    extra = len(available) - len(core)
+    # Evidence-enabled rules read the supporting datasets, wherever those came
+    # from: attached to the pack by the auditor, or received against a request.
+    (will_run if has_evidence or extra else will_skip).append("Evidence-enabled analysis")
+    if not available:
+        message = "Attach any Excel workbooks to begin - the engine reads each sheet and says what it holds."
     else:
-        will_skip.append("Evidence-enabled analysis")
+        parts = [f"{len(core)} of the 3 core documents"]
+        if extra:
+            parts.append(f"{extra} further dataset{'' if extra == 1 else 's'}")
+        message = " and ".join(parts) + " attached."
+    if unassigned == 1:
+        message += " 1 sheet still needs a kind."
+    elif unassigned:
+        message += f" {unassigned} sheets still need a kind."
 
     return {
         "can_run": bool(available),
         "present": available,
+        "unassigned": unassigned,
         "will_run": will_run,
         "will_skip": will_skip,
-        "message": f"{len(available)} of 3 initial documents present."
-        if len(available) < 3
-        else "Full initial pack present.",
+        "message": message,
     }
 
 

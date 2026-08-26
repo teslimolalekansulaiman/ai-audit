@@ -78,8 +78,51 @@ def _now() -> Mapped[datetime]:
 
 
 # ------------------------------------------------------------------ datasets
+class PackSheet(Base):
+    """One worksheet of one attached workbook, and what it was taken to be.
+
+    The unit of the investigation pack is a sheet, not a file: an accountant
+    routinely sends the return, the sales register and the purchase register as
+    three tabs of one workbook, and a year of trading as twelve files. Holding
+    the assignment here lets either arrive, lets the auditor correct a
+    detection, and lets a sheet be left out without deleting the file.
+    """
+
+    __tablename__ = "pack_sheets"
+    __table_args__ = (UniqueConstraint("document_id", "sheet_name", name="uq_pack_sheet"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("audit_cases.id", ondelete="CASCADE"), index=True)
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("case_documents.id", ondelete="CASCADE"), index=True
+    )
+    sheet_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    #: Position in the workbook, so sheets read in the order they were written.
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+    #: What the sheet is analysed as. Null means nothing has been settled yet.
+    document_kind: Mapped[DocumentKind | None] = mapped_column(
+        SAEnum(DocumentKind, name="document_kind"), nullable=True, index=True
+    )
+    #: What detection proposed, kept even after the auditor overrides it.
+    detected_kind: Mapped[DocumentKind | None] = mapped_column(
+        SAEnum(DocumentKind, name="document_kind"), nullable=True
+    )
+    detection_confidence: Mapped[Decimal | None] = mapped_column(Numeric(4, 3), nullable=True)
+    detection_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: Candidates the detection could not separate, for the auditor to choose from.
+    alternatives: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    assigned_by: Mapped[ClassifiedBy] = mapped_column(
+        SAEnum(ClassifiedBy, name="classified_by"), nullable=False, default=ClassifiedBy.SYSTEM_PROPOSED
+    )
+    #: An auditor can set a sheet aside without detaching the workbook.
+    included: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    data_rows: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = _now()
+
+
 class Dataset(Base):
-    """A parsed, versioned view of one uploaded document."""
+    """A parsed, versioned view of the worksheets assigned to one kind."""
 
     __tablename__ = "datasets"
     __table_args__ = (UniqueConstraint("case_id", "kind", "version", name="uq_dataset_version"),)
@@ -110,6 +153,12 @@ class Dataset(Base):
     total_gross: Mapped[Decimal | None] = _money(nullable=True)
     is_current: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, index=True)
     created_at: Mapped[datetime] = _now()
+
+    #: Every worksheet that went into this version, in the order read:
+    #: ``{document_id, filename, sheet_name, rows}``. A snapshot rather than a
+    #: foreign key, because a round pins a dataset version and must still be
+    #: able to say what it was built from after a file is detached.
+    sources: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
 
     mappings: Mapped[list["ColumnMapping"]] = relationship(cascade="all, delete-orphan", lazy="selectin")
 

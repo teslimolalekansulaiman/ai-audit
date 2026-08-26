@@ -20,14 +20,48 @@ export type AuditorDecisionKind =
   | 'CONFIRM_FINDING' | 'ACCEPT_EXPLANATION' | 'RESOLVE' | 'NOT_APPLICABLE'
   | 'REQUEST_MORE_EVIDENCE' | 'KEEP_UNDER_REVIEW' | 'CLOSE_WITHOUT_FINDING'
 
+/** One worksheet of one attached workbook, and what it was taken to be. */
+export interface PackSheet {
+  id: string; documentId: string; filename: string; sheetName: string
+  uploadedAt: string; dataRows: number; parsedRows: number | null
+  documentKind: string | null; kindLabel: string | null
+  detectedKind: string | null; detectedLabel: string | null
+  detectionConfidence: number | null; detectionReason: string
+  alternatives: { documentKind: string; confidence: number }[]
+  assignedBy: string; included: boolean; analysed: boolean
+}
+
+/** Everything attached under one kind, and what it adds up to. */
 export interface PackSlot {
   documentKind: string; label: string; status: ValidationStatus
+  core: boolean; analysed: boolean; sheets: PackSheet[]
   documentId: string | null; filename: string | null; uploadedAt: string | null
   periodFrom: string | null; periodTo: string | null
   parseStatus: string | null; parseError: string | null
   invoiceCount: number | null; totalAmount: string | null; totalVat: string | null
   missingFields: string[]; skippedRows: number
   mappingConfidence: { field: string; source_header: string; confidence: number }[]
+}
+
+export interface DocumentKindOption {
+  value: string; label: string; core: boolean; analysed: boolean
+}
+
+/** What the engine made of one sheet the auditor has just attached. */
+export interface SheetDetection {
+  filename: string; sheetName: string
+  documentKind: string | null; kindLabel: string | null
+  confidence: number; reason: string; rows: number
+}
+
+export interface UploadResult {
+  accepted: { id: string; filename: string; documentKind: string; sheets: number; assigned: number }[]
+  rejected: { filename: string; reason: string }[]
+  detected: SheetDetection[]
+  datasets: {
+    documentKind: string; kindLabel: string; parseStatus: string
+    rowCount: number; sources: number; parseError: string | null
+  }[]
 }
 
 export interface EvidenceDocument {
@@ -42,11 +76,13 @@ export interface RoundSummary {
 }
 
 export interface Readiness {
-  can_run: boolean; present: string[]; will_run: string[]; will_skip: string[]; message: string
+  can_run: boolean; present: string[]; unassigned: number
+  will_run: string[]; will_skip: string[]; message: string
 }
 
 export interface InvestigationSummary {
-  pack: PackSlot[]; additionalEvidence: EvidenceDocument[]
+  pack: PackSlot[]; unassigned: PackSheet[]; kindOptions: DocumentKindOption[]
+  additionalEvidence: EvidenceDocument[]
   rounds: RoundSummary[]; latestRound: number | null; readiness: Readiness
 }
 

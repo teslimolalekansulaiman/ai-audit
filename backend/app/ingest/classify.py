@@ -1,0 +1,355 @@
+"""Working out what an uploaded worksheet is.
+
+An auditor attaches whatever the taxpayer sent: one workbook with three tabs, a
+dozen monthly registers, a general ledger export nobody labelled. So every sheet
+of every file is read and scored against the shapes the engine knows.
+
+The score is arithmetic over the sheet's own title and headers, never a model.
+What a sheet is taken to be decides which rules run against it and whether its
+VAT is output or input, and that decision has to be reproducible and explainable
+to the taxpayer. Where the evidence does not separate two readings - a register
+that names neither customer nor supplier - nothing is guessed: the sheet comes
+back unassigned, with both candidates, for the auditor to settle.
+"""
+
+from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
+
+from ..domain.documents import DocumentKind
+from ..domain.vat_return import BOX_ALIASES
+from .mapping import find_header_row, match_columns, normalise_header
+from .workbook import read_sheet, sheet_names
+
+#: Above this a detection is acted on; below it the auditor is asked.
+CONFIDENT = 0.65
+
+#: Words in a sheet name or its opening rows, and what they argue for.
+_TITLE_WORDS: dict[DocumentKind, tuple[str, ...]] = {
+    DocumentKind.VAT_RETURN: ("vat return", "tax return", "return summary", "vat declaration"),
+    DocumentKind.SALES_REGISTER: ("sales register", "sales ledger", "sales", "revenue", "output tax"),
+    DocumentKind.PURCHASE_REGISTER: (
+        "purchase register",
+        "purchase ledger",
+        "purchases",
+        "purchase",
+        "expenses",
+        "input tax",
+    ),
+    DocumentKind.TRIAL_BALANCE: ("trial balance", "tb"),
+    DocumentKind.GENERAL_LEDGER: ("general ledger", "gl detail", "journal", "nominal ledger"),
+    DocumentKind.BANK_STATEMENT: ("bank statement", "bank", "account statement"),
+    DocumentKind.POS_REPORT: ("pos", "point of sale", "till", "z report"),
+    DocumentKind.CUSTOMS_IMPORT: ("customs", "import declaration", "bayan", "sadad"),
+    DocumentKind.SALES_INVOICE: ("sales invoice", "invoice sample", "invoice listing"),
+    DocumentKind.PURCHASE_INVOICE: ("purchase invoice", "supplier invoice"),
+}
+
+#: Header concepts per kind. A sheet scores by how many distinct concepts it
+#: carries, so one lucky word never carries a classification on its own.
+_HEADER_CONCEPTS: dict[DocumentKind, tuple[tuple[str, ...], ...]] = {
+    DocumentKind.TRIAL_BALANCE: (
+        ("account code", "account no", "gl code"),
+        ("account name", "account description"),
+        ("debit", "debit balance"),
+        ("credit", "credit balance"),
+    ),
+    DocumentKind.GENERAL_LEDGER: (
+        ("journal", "journal no", "voucher", "entry no"),
+        ("account code", "gl account", "nominal account"),
+        ("debit", "debit amount"),
+        ("credit", "credit amount"),
+        ("posting date", "transaction date"),
+    ),
+    DocumentKind.BANK_STATEMENT: (
+        ("value date", "transaction date", "date"),
+        ("narrative", "description", "particulars", "details"),
+        ("balance", "running balance", "closing balance"),
+        ("debit", "credit", "withdrawal", "deposit"),
+    ),
+    DocumentKind.POS_REPORT: (
+        ("terminal", "till", "register no", "store"),
+        ("gross sales", "net sales", "sales amount", "takings"),
+        ("vat", "tax amount"),
+    ),
+    DocumentKind.CUSTOMS_IMPORT: (
+        ("declaration number", "bayan number", "customs declaration", "sad number"),
+        ("import date", "clearance date", "declaration date"),
+        ("customs value", "cif value", "dutiable value"),
+        ("vat paid", "vat amount", "import vat"),
+    ),
+    DocumentKind.SALES_INVOICE: (
+        ("invoice number", "invoice no"),
+        ("tax treatment", "treatment", "vat treatment"),
+        ("evidence reference", "evidence", "proof", "customs declaration"),
+    ),
+    DocumentKind.PURCHASE_INVOICE: (
+        ("invoice number", "invoice no"),
+        ("supplier", "vendor", "supplier name"),
+        ("evidence reference", "evidence", "proof"),
+    ),
+}
+
+#: Which way a register runs. Direction decides output VAT from input VAT, so it
+#: is read from the sheet rather than assumed.
+_DIRECTION_WORDS: dict[DocumentKind, tuple[str, ...]] = {
+    DocumentKind.SALES_REGISTER: ("customer", "client", "buyer", "output vat", "output tax", "sales"),
+    DocumentKind.PURCHASE_REGISTER: (
+        "supplier",
+        "vendor",
+        "input vat",
+        "input tax",
+        "purchase",
+        "expense",
+    ),
+}
+
+_REGISTERS = (DocumentKind.SALES_REGISTER, DocumentKind.PURCHASE_REGISTER)
+
+
+@dataclass(frozen=True, slots=True)
+class SheetClassification:
+    """What one worksheet was taken to be, and on what evidence."""
+
+    sheet_name: str
+    position: int
+    kind: DocumentKind | None
+    confidence: float
+    reason: str
+    header_row: int | None
+    data_rows: int
+    #: Runners-up, so the auditor can see what else it might have been.
+    alternatives: tuple[tuple[DocumentKind, float], ...] = ()
+
+    @property
+    def confident(self) -> bool:
+        return self.kind is not None and self.confidence >= CONFIDENT
+
+
+def classify_workbook(data: bytes) -> list[SheetClassification]:
+    """Classifies every sheet in a workbook, in the order they appear.
+
+    A workbook is not one document: an accountant's file routinely holds the
+    return, the sales register and the purchase register on three tabs. Reading
+    only the first sheet would drop the other two without saying so.
+    """
+    results: list[SheetClassification] = []
+    for position, name in enumerate(sheet_names(data)):
+        try:
+            _, rows = read_sheet(data, name)
+        except Exception as error:  # a corrupt sheet is reported, not raised
+            results.append(
+                SheetClassification(
+                    sheet_name=name,
+                    position=position,
+                    kind=None,
+                    confidence=0.0,
+                    reason=f"The sheet could not be read: {error}",
+                    header_row=None,
+                    data_rows=0,
+                )
+            )
+            continue
+        results.append(classify_sheet(name, rows, position=position))
+    return results
+
+
+def classify_sheet(name: str, rows: list[list[object]], *, position: int = 0) -> SheetClassification:
+    """Scores one sheet against every shape the engine can parse."""
+    populated = [row for row in rows if any(cell is not None and str(cell).strip() for cell in row)]
+    if not populated:
+        return SheetClassification(
+            sheet_name=name,
+            position=position,
+            kind=None,
+            confidence=0.0,
+            reason="The sheet is empty.",
+            header_row=None,
+            data_rows=0,
+        )
+
+    title = _title_text(name, rows)
+    scores: dict[DocumentKind, tuple[float, str]] = {}
+
+    boxes, box_row = _vat_return_score(rows)
+    if boxes:
+        scores[DocumentKind.VAT_RETURN] = (
+            boxes,
+            f"{box_row} VAT return box label(s) matched down the first column",
+        )
+
+    for kind in _REGISTERS:
+        score, reason, header_row = _register_score(rows, kind, title)
+        if score:
+            scores[kind] = (score, reason)
+
+    for kind, concepts in _HEADER_CONCEPTS.items():
+        score, reason = _concept_score(rows, concepts)
+        if score:
+            scores[kind] = (score, reason)
+
+    for kind, words in _TITLE_WORDS.items():
+        hit = next((w for w in words if w in title), None)
+        if hit is None:
+            continue
+        bonus = 0.25 if len(hit) > 3 else 0.1
+        current, reason = scores.get(kind, (0.0, ""))
+        merged = f'{reason}; titled "{hit}"' if reason else f'the sheet is titled "{hit}"'
+        scores[kind] = (min(current + bonus, 1.0), merged)
+
+    if not scores:
+        return SheetClassification(
+            sheet_name=name,
+            position=position,
+            kind=None,
+            confidence=0.0,
+            reason="No headers matched a shape the engine can analyse.",
+            header_row=None,
+            data_rows=max(len(populated) - 1, 0),
+        )
+
+    ranked = sorted(scores.items(), key=lambda entry: entry[1][0], reverse=True)
+    best, (confidence, reason) = ranked[0]
+    header_row = find_header_row(rows, best) if best in _REGISTERS else _concept_header_row(rows, best)
+    data_rows = max(len(populated) - (0 if header_row is None else header_row + 1), 0)
+    alternatives = tuple((kind, round(score, 2)) for kind, (score, _) in ranked[1:4] if score > 0.2)
+
+    # Two readings the sheet itself does not separate. Naming one would decide
+    # output VAT against input VAT on a coin toss, so the auditor is asked.
+    runner_up = ranked[1] if len(ranked) > 1 else None
+    if runner_up is not None and abs(runner_up[1][0] - confidence) < 0.06:
+        return SheetClassification(
+            sheet_name=name,
+            position=position,
+            kind=None,
+            confidence=round(confidence, 2),
+            reason=(
+                f"Reads equally as {_name(best)} and {_name(runner_up[0])} - {reason}. Choose which it is."
+            ),
+            header_row=header_row,
+            data_rows=data_rows,
+            alternatives=alternatives,
+        )
+
+    return SheetClassification(
+        sheet_name=name,
+        position=position,
+        kind=best,
+        confidence=round(confidence, 2),
+        reason=reason,
+        header_row=header_row,
+        data_rows=data_rows,
+        alternatives=alternatives,
+    )
+
+
+def _name(kind: DocumentKind) -> str:
+    return kind.value.replace("_", " ").lower()
+
+
+def _title_text(name: str, rows: list[list[object]]) -> str:
+    """The sheet name plus its opening rows, where titles and periods live."""
+    parts = [normalise_header(name)]
+    for row in rows[:6]:
+        for cell in row:
+            if isinstance(cell, str) and cell.strip():
+                parts.append(normalise_header(cell))
+    return " ".join(parts)
+
+
+def _vat_return_score(rows: list[list[object]]) -> tuple[float, int]:
+    """A return is box labels running down a column, not a table of invoices.
+
+    Density is what separates the two. A register carries the words "total
+    sales" and "vat" in its header too, but across thousands of invoice rows
+    they are a rounding error; on a return nearly every row is a box.
+    """
+    labels = {
+        normalise_header(alias)
+        for aliases in BOX_ALIASES.values()
+        for alias in aliases
+        # "vat" and "box 1" appear in any register header; only a full box
+        # label is evidence of a return.
+        if alias and len(normalise_header(alias)) >= 8
+    }
+    populated = [row for row in rows if any(cell is not None and str(cell).strip() for cell in row)]
+    matched = 0
+    for row in populated[:80]:
+        cells = [normalise_header(cell) for cell in row[:2]]
+        if any(cell and any(cell == label or label in cell for label in labels) for cell in cells):
+            matched += 1
+    if matched < 3 or matched / max(len(populated), 1) < 0.2:
+        return 0.0, matched
+    return min(0.45 + 0.06 * matched, 0.95), matched
+
+
+def _register_score(
+    rows: list[list[object]], kind: DocumentKind, title: str
+) -> tuple[float, str, int | None]:
+    """An invoice register, and which way round it runs."""
+    header_row = find_header_row(rows, kind)
+    if header_row is None:
+        return 0.0, "", None
+
+    matches, missing = match_columns(rows[header_row], kind)
+    strong = [m for m in matches if m.confidence >= 0.8]
+    if len(strong) < 3:
+        return 0.0, "", None
+
+    score = min(0.4 + 0.06 * len(strong), 0.85)
+    if missing:
+        score -= 0.1
+
+    headers = " ".join(normalise_header(cell) for cell in rows[header_row])
+    haystack = f"{headers} {title}"
+    own = [w for w in _DIRECTION_WORDS[kind] if w in haystack]
+    sales = kind is DocumentKind.SALES_REGISTER
+    other = DocumentKind.PURCHASE_REGISTER if sales else DocumentKind.SALES_REGISTER
+    against = [w for w in _DIRECTION_WORDS[other] if w in haystack]
+    score += 0.12 * len(own) - 0.12 * len(against)
+
+    reason = f"{len(strong)} invoice column(s) matched"
+    if own:
+        reason += f", and the sheet names the {own[0]}"
+    return max(min(score, 0.98), 0.0), reason, header_row
+
+
+def _concept_score(rows: list[list[object]], concepts: tuple[tuple[str, ...], ...]) -> tuple[float, str]:
+    index = _best_concept_row(rows, concepts)
+    if index is None:
+        return 0.0, ""
+    hit = _concepts_in(rows[index], concepts)
+    if hit < 2:
+        return 0.0, ""
+    return min(0.3 + 0.16 * hit, 0.9), f"{hit} of {len(concepts)} expected column(s) present"
+
+
+def _concept_header_row(rows: list[list[object]], kind: DocumentKind) -> int | None:
+    concepts = _HEADER_CONCEPTS.get(kind)
+    return None if concepts is None else _best_concept_row(rows, concepts)
+
+
+def _best_concept_row(rows: list[list[object]], concepts: tuple[tuple[str, ...], ...]) -> int | None:
+    best_index, best_hit = None, 0
+    for index, row in enumerate(rows[:12]):
+        hit = _concepts_in(row, concepts)
+        if hit > best_hit:
+            best_index, best_hit = index, hit
+    return best_index
+
+
+def _concepts_in(row: list[object], concepts: tuple[tuple[str, ...], ...]) -> int:
+    cells = [normalise_header(cell) for cell in row]
+    cells = [cell for cell in cells if cell and not _is_number(cell)]
+    hit = 0
+    for options in concepts:
+        if any(cell == option or option in cell for cell in cells for option in options):
+            hit += 1
+    return hit
+
+
+def _is_number(text: str) -> bool:
+    try:
+        Decimal(text.replace(",", ""))
+    except (InvalidOperation, ArithmeticError, ValueError):
+        return False
+    return True
