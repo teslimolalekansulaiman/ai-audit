@@ -814,3 +814,25 @@ class TestCoverage:
         assert completeness["requests_sent"] == 1
         assert completeness["items_outstanding"] == completeness["items_asked"]
         assert "remain outstanding" in completeness["statement"]
+
+    async def test_an_earlier_round_reports_its_own_scope(self, client, case_id, pack):
+        """A pinned round describes what it analysed, not what the case holds now."""
+        await _upload(client, case_id, "SALES_REGISTER", "sales.xlsx", pack.sales_register)
+        await _run_round(client, case_id)
+        await _upload(client, case_id, "VAT_RETURN", "return.xlsx", pack.vat_return)
+        await _upload(client, case_id, "PURCHASE_REGISTER", "purchases.xlsx", pack.purchase_register)
+        await _run_round(client, case_id, "ENHANCED")
+
+        first = (
+            await client.get(f"/api/cases/{case_id}/investigation/validation", params={"round": 1})
+        ).json()["completeness"]
+        latest = (await client.get(f"/api/cases/{case_id}/investigation/validation")).json()["completeness"]
+
+        assert [d["document_kind"] for d in first["datasets"]] == ["SALES_REGISTER"]
+        assert {d["document_kind"] for d in latest["datasets"]} >= {
+            "VAT_RETURN",
+            "SALES_REGISTER",
+            "PURCHASE_REGISTER",
+        }
+        assert first["checks_ran"] < latest["checks_ran"]
+        assert "VAT return" in first["statement"], first["statement"]

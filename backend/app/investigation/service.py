@@ -55,6 +55,7 @@ from .models import (
     Reconciliation,
     RegulatoryCitation,
     RequestItem,
+    RoundInput,
     RuleException,
     RuleResult,
     TaxpayerRequest,
@@ -353,12 +354,23 @@ async def _completeness(
     auditor needs to know what was *not* examined before they can rely on what
     was.
     """
+    # The round pinned the dataset versions it analysed, so viewing an earlier
+    # round shows that round's scope rather than what the case holds today.
+    pinned = {
+        kind: dataset_id
+        for kind, dataset_id in (
+            await session.execute(
+                select(RoundInput.kind, RoundInput.dataset_id).where(RoundInput.round_id == round_.id)
+            )
+        ).tuples()
+    }
+
     held: list[S.DatasetHeld] = []
     for kind in ATTACHABLE_KINDS:
         dataset_kind = _SLOT_DATASETS.get(kind)
-        if dataset_kind is None:
+        if dataset_kind is None or dataset_kind not in pinned:
             continue
-        dataset = await _current_dataset(session, case_id, dataset_kind)
+        dataset = await session.get(Dataset, pinned[dataset_kind])
         if dataset is None:
             continue
         held.append(
