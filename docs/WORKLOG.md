@@ -1,0 +1,141 @@
+# Worklog — investigation workspace review and rework
+
+Branch: `claude/workspace-ux-redesign`
+
+What this is: a running record of what was reviewed, what was found, and what was
+changed. One entry per step. Findings carry the evidence that produced them, so a
+fix can be argued with rather than taken on trust.
+
+---
+
+## The flow this is being built for
+
+Confirmed with the auditor, and it is **not** the flow `SOLUTION-DESIGN.md`
+assumes:
+
+1. The taxpayer submits **one** document — any one, often just the VAT return.
+2. The full analysis runs on whatever arrived. Checks whose inputs are absent are
+   recorded as not-run, naming what they wanted.
+3. The findings drive a **request** for further documents.
+4. Correspondence starts **here**, not before. A document arriving against that
+   request opens round 2, and the loop repeats.
+
+Consequence: correspondence is an **output of findings**, not an intake step. The
+system authors the request, so it already knows what it asked for — a delivered
+file can be checked against it without ever parsing an email.
+
+Verified on the running app: a case holding only a VAT return produced 3 flags,
+SAR 25,578.58 of potential VAT impact, 4 targeted evidence recommendations, and
+the sentence *"This round examined the VAT return. 45 check(s) could not run, for
+want of the purchase register, sales invoices, sales register and trial balance."*
+
+---
+
+## Round 1, step by step
+
+| # | Step | Status |
+|---|------|--------|
+| 1 | Upload & classify | reviewed — 4 findings |
+| 2 | Parse | not started |
+| 3 | Run the checks | not started |
+| 4 | Raise flags | not started |
+| 5 | Recommend evidence | not started |
+| 6 | Hand off to round 2 | not started |
+
+---
+
+## Step 1 · Upload & classify
+
+**What it does.** `POST /cases/{id}/investigation/documents` accepts any number of
+workbooks. Guards: a size cap, the file must open as a workbook, and a SHA-256
+check rejects content already attached to the case. Every worksheet of every file
+is then scored independently (`app/ingest/classify.py:156`) — VAT-return box
+density down column A, register header shape, concept-header sets for the other
+kinds. The sheet title contributes only a bonus, so column shape beats filename.
+At or above `CONFIDENT = 0.65` the sheet is assigned; below it, or when the top
+two scores are within 0.06, it is left for the auditor with both candidates named.
+Sheets assigned to a kind are then parsed into one dataset spanning every
+contributing file and tab (`app/investigation/ingestion.py:176`).
+
+### 1.1 · A stated kind silently overrides detection — and borrows its confidence
+
+**Severity: high.** This is the step's one real defect, and the flow above walks
+straight into it: from round 2 onward every upload answers a request item, which
+supplies a stated `document_kind`.
+
+At `app/investigation/ingestion.py:139-141` a stated kind is assigned to every
+sheet carrying data, whatever detection concluded. Detection is recorded beside
+it, but nothing compares the two and nothing warns.
+
+Reproduced on the running app — the **sales** register uploaded while stating
+`PURCHASE_REGISTER`:
+
+```json
+{
+  "document_kind": "PURCHASE_REGISTER",
+  "kind_label": "Purchase Register",
+  "confidence": 1.0,
+  "reason": "8 invoice column(s) matched, and the sheet names the customer; titled \"sales register\""
+}
+```
+
+Two separate problems in one block:
+
+- **The override is silent.** 1,870 sales invoices became the purchase
+  population. Every downstream figure about input VAT would be wrong. This is the
+  design doc's trap *"filename beats column shape"* reached by another route.
+- **The confidence is misattributed.** `confidence: 1.0` and the reason belong to
+  the *detection* (which said sales register); the kind came from a form field.
+  Read together they assert the engine confidently concluded "purchase register"
+  for reasons that describe a sales register.
+
+`assigned_by` is also recorded as `AUDITOR_CONFIRMED` when nobody confirmed
+anything — the value arrived in a form field.
+
+**What it should do.** A stated kind that contradicts a confident detection is not
+a fact, it is a disagreement. Hold the sheet as unassigned, name both readings,
+and let a person settle it — the same treatment a near-tie already gets. Report
+the detection's confidence against the detection's kind, never against the stated
+one. Reserve `AUDITOR_CONFIRMED` for a kind a person actually chose.
+
+### 1.2 · The column mapping is computed, sent, and never rendered
+
+**Severity: high.** `mapping_confidence` is built at
+`app/investigation/ingestion.py:353`, serialised at
+`app/investigation/schemas.py:93`, typed in the frontend at
+`frontend/src/investigation/types.ts:43` — and rendered by no component.
+
+This is the one output that can silently reach a figure: swap `vat_charged` and
+`amount_excl_vat` and every number downstream is wrong. It has neither of the two
+guards that should hold it — it is not shown for correction, and there is no
+sanity check that VAT is roughly the applicable rate times the taxable amount.
+
+**What it should do.** Show the mapping where the sheet is filed, eight rows read
+once. Add the rate check and surface a failure as a mapping warning.
+
+### 1.3 · Credit notes cannot be represented
+
+**Severity: high.** `REGISTER_FIELDS` (`app/ingest/mapping.py:20-29`) has eight
+fields; `original_invoice_number` is not among them. Nothing in the parser can
+distinguish a credit note from an invoice, so the only downstream signal is a
+negative amount (`app/rules/registers.py:384`).
+
+A credit note recorded positively in a plain sequence — ordinary in accounting
+exports — is read as an invoice and *adds* to output VAT instead of reducing it.
+An error of double its own value, in the direction that accuses the taxpayer.
+
+**What it should do.** Add the canonical field and its aliases here, then detect a
+credit note by its reference to an earlier invoice and cross-check that reference
+against the population.
+
+### 1.4 · Nothing publishes what the document cannot support
+
+**Severity: medium.** The registers carry no tax treatment, no clearance status
+and no delivery date, so whole rule families never fire. Step 1 knows this — it
+knows which canonical fields mapped — but nothing says so.
+
+A round showing only structural findings then reads as *the rules found nothing
+wrong* when it means *the rules had nothing to work with*.
+
+**What it should do.** Publish what the attached documents enable and what they
+do not, from the mapped fields, beside the pack.

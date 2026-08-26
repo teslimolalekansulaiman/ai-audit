@@ -22,3 +22,6 @@ __pycache__/
 .DS_Store
 .idea/
 .vscode/
+
+# Seeded design canvas: a 2.4 MB build artifact rebuilt from the .dc.html sources.
+docs/design/*-redesign.html

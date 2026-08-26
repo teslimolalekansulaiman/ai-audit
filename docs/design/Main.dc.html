@@ -1,0 +1,321 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <style>
+    body {
+      margin: 0;
+      background: #f1f5f9;
+      font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif;
+      color: #0f172a;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: #045529; text-decoration: none; }
+    a:hover { color: #06421f; }
+    .mono { font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace; font-variant-numeric: tabular-nums; }
+  </style>
+</helmet>
+
+<div style="display: flex; width: 1440px; height: 980px; overflow: hidden;">
+
+  <!-- ============================ SIDEBAR ============================ -->
+  <aside style="display: flex; flex-direction: column; width: 288px; flex-shrink: 0; background: #0b1f33; color: #cbd5e1;">
+    <div style="display: flex; align-items: center; gap: 12px; padding: 20px;">
+      <span style="display: flex; height: 40px; width: 40px; align-items: center; justify-content: center; border-radius: 12px; background: #006c35; color: #ffffff;">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.5-3 8.4-7 10-4-1.6-7-5.5-7-10V6l7-3z"></path></svg>
+      </span>
+      <span style="line-height: 1.25;">
+        <span style="display: block; font-size: 14px; font-weight: 600; color: #ffffff;">AI E-Audit</span>
+        <span style="display: block; font-size: 12px; color: #94a3b8;">VAT Desk Audit Platform</span>
+      </span>
+    </div>
+
+    <div style="margin: 0 20px; border-top: 1px solid rgba(255,255,255,0.1);"></div>
+
+    <nav style="display: flex; flex-direction: column; gap: 24px; padding: 16px 12px;">
+      <div style="display: flex; flex-direction: column; gap: 8px;">
+        <p style="margin: 0; padding: 0 8px; font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: #64748b;">Workspace</p>
+        <div style="display: flex; align-items: center; gap: 12px; border-radius: 8px; padding: 10px 12px; font-size: 14px; font-weight: 500; color: #cbd5e1;">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"></path></svg>
+          <span style="flex-grow: 1; text-align: left;">Audit Cases</span>
+          <span style="border-radius: 9999px; background: rgba(255,255,255,0.1); padding: 2px 8px; font-size: 12px; font-weight: 600; color: #cbd5e1;">10</span>
+        </div>
+      </div>
+
+      <div style="display: flex; flex-direction: column; gap: 8px;">
+        <p style="margin: 0; padding: 0 8px; font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: #64748b;">Open cases</p>
+
+        <div style="display: flex; align-items: center; gap: 8px; border-radius: 8px; background: #12405f; padding: 10px 12px; box-shadow: 0 1px 2px rgba(0,0,0,0.2);">
+          <span style="flex-grow: 1; font-size: 14px; font-weight: 600; color: #ffffff;">VAT-2026-00006</span>
+          <span style="border-radius: 9999px; background: #f43f5e; padding: 1px 7px; font-size: 11px; font-weight: 600; color: #ffffff;">5</span>
+        </div>
+        <p style="margin: 0 0 0 12px; font-size: 11px; color: #94a3b8;">Al Faisaliah Retail Group</p>
+
+        <div style="display: flex; flex-direction: column; gap: 2px; padding-left: 12px; margin-top: 4px;">
+          <div style="display: flex; align-items: center; gap: 8px; border-radius: 6px; background: rgba(255,255,255,0.08); padding: 7px 10px; font-size: 13px; font-weight: 600; color: #ffffff;">
+            <span style="height: 6px; width: 6px; border-radius: 9999px; background: #a8e9c4;"></span>
+            <span style="flex-grow: 1;">Overview</span>
+          </div>
+          <div style="display: flex; align-items: center; gap: 8px; border-radius: 6px; padding: 7px 10px; font-size: 13px; color: #cbd5e1;">
+            <span style="height: 6px; width: 6px; border-radius: 9999px; background: #475569;"></span>
+            <span style="flex-grow: 1;">Evidence</span>
+            <span style="font-size: 11px; color: #64748b;">5</span>
+          </div>
+          <div style="display: flex; align-items: center; gap: 8px; border-radius: 6px; padding: 7px 10px; font-size: 13px; color: #cbd5e1;">
+            <span style="height: 6px; width: 6px; border-radius: 9999px; background: #475569;"></span>
+            <span style="flex-grow: 1;">Analysis</span>
+            <span style="font-size: 11px; color: #64748b;">57</span>
+          </div>
+          <div style="display: flex; align-items: center; gap: 8px; border-radius: 6px; padding: 7px 10px; font-size: 13px; color: #cbd5e1;">
+            <span style="height: 6px; width: 6px; border-radius: 9999px; background: #fbbf24;"></span>
+            <span style="flex-grow: 1;">Issues</span>
+            <span style="border-radius: 9999px; background: rgba(251,191,36,0.15); padding: 1px 7px; font-size: 11px; font-weight: 600; color: #fbbf24;">5</span>
+          </div>
+          <div style="display: flex; align-items: center; gap: 8px; border-radius: 6px; padding: 7px 10px; font-size: 13px; color: #cbd5e1;">
+            <span style="height: 6px; width: 6px; border-radius: 9999px; background: #475569;"></span>
+            <span style="flex-grow: 1;">Conclusion</span>
+          </div>
+        </div>
+      </div>
+    </nav>
+  </aside>
+
+  <!-- ============================ MAIN ============================ -->
+  <main style="display: flex; flex-direction: column; flex-grow: 1; min-width: 0; overflow: hidden;">
+
+    <!-- Case header -->
+    <header style="display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; border-bottom: 1px solid #e2e8f0; background: #ffffff; padding: 18px 28px;">
+      <div style="display: flex; flex-direction: column; gap: 6px; min-width: 0;">
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <h1 style="margin: 0; font-size: 20px; font-weight: 600; color: #0f172a;">Al Faisaliah Retail Group</h1>
+          <span style="display: inline-flex; align-items: center; gap: 6px; border-radius: 9999px; background: #f5f3ff; padding: 3px 9px; font-size: 11px; font-weight: 500; color: #6d28d9; box-shadow: inset 0 0 0 1px #ddd6fe;">
+            <span style="height: 6px; width: 6px; border-radius: 9999px; background: currentColor; opacity: 0.7;"></span>
+            Technical assessment
+          </span>
+        </div>
+        <p style="margin: 0; font-size: 13px; color: #64748b;">
+          VAT-2026-00006 &nbsp;·&nbsp; TIN 3026581094 &nbsp;·&nbsp; VAT period 1 Jan – 31 Mar 2025 &nbsp;·&nbsp; Officer: Nouf Al-Harbi
+        </p>
+      </div>
+      <div style="display: flex; align-items: center; gap: 10px; flex-shrink: 0;">
+        <span style="font-size: 12px; color: #64748b;">Viewing</span>
+        <span style="display: inline-flex; align-items: center; gap: 6px; border-radius: 8px; border: 1px solid #cbd5e1; background: #ffffff; padding: 6px 10px; font-size: 12px; color: #334155;">
+          Latest (Round 2)
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg>
+        </span>
+      </div>
+    </header>
+
+    <!-- Phase nav -->
+    <nav style="display: flex; align-items: center; gap: 4px; border-bottom: 1px solid #e2e8f0; background: #ffffff; padding: 0 28px;">
+      <span style="border-bottom: 2px solid #006c35; padding: 12px 14px; font-size: 14px; font-weight: 600; color: #045529;">Overview</span>
+      <span style="border-bottom: 2px solid transparent; padding: 12px 14px; font-size: 14px; font-weight: 500; color: #64748b;">1 · Evidence</span>
+      <span style="border-bottom: 2px solid transparent; padding: 12px 14px; font-size: 14px; font-weight: 500; color: #64748b;">2 · Analysis</span>
+      <span style="display: inline-flex; align-items: center; gap: 7px; border-bottom: 2px solid transparent; padding: 12px 14px; font-size: 14px; font-weight: 500; color: #64748b;">
+        3 · Issues
+        <span style="border-radius: 9999px; background: #fffbeb; padding: 1px 7px; font-size: 11px; font-weight: 600; color: #92400e; box-shadow: inset 0 0 0 1px #fde68a;">5</span>
+      </span>
+      <span style="border-bottom: 2px solid transparent; padding: 12px 14px; font-size: 14px; font-weight: 500; color: #64748b;">4 · Conclusion</span>
+      <span style="flex-grow: 1;"></span>
+      <span style="padding: 12px 14px; font-size: 13px; color: #94a3b8;">History</span>
+    </nav>
+
+    <!-- Body -->
+    <div style="display: grid; grid-template-columns: minmax(0, 1fr) 372px; gap: 20px; padding: 20px 28px; align-items: start; background: #f1f5f9; flex-grow: 1;">
+
+      <!-- ---------------- LEFT COLUMN ---------------- -->
+      <div style="display: flex; flex-direction: column; gap: 16px; min-width: 0;">
+
+        <!-- The answer -->
+        <section style="overflow: hidden; border-radius: 12px; border: 1px solid #e2e8f0; background: #ffffff;">
+          <header style="display: flex; align-items: baseline; justify-content: space-between; gap: 12px; border-bottom: 1px solid #e2e8f0; background: rgba(248,250,252,0.7); padding: 12px 20px;">
+            <h3 style="margin: 0; font-size: 14px; font-weight: 600; color: #0f172a;">What the return and the records disagree about</h3>
+            <span style="font-size: 12px; color: #64748b;">Round 2 · 2,788 lines examined</span>
+          </header>
+
+          <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; background: #e2e8f0;">
+
+            <div style="display: flex; flex-direction: column; gap: 10px; background: #ffffff; padding: 16px 20px;">
+              <div style="display: flex; align-items: center; gap: 8px;">
+                <span style="height: 8px; width: 8px; border-radius: 9999px; background: #f43f5e;"></span>
+                <span style="font-size: 12px; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; color: #64748b;">Sales value</span>
+              </div>
+              <div class="mono" style="font-size: 28px; font-weight: 600; color: #be123c; line-height: 1;">292,170.00</div>
+              <div style="display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: #64748b;">
+                <div style="display: flex; justify-content: space-between; gap: 12px;"><span>Declared on the return</span><span class="mono" style="color: #334155;">42,810,938.07</span></div>
+                <div style="display: flex; justify-content: space-between; gap: 12px;"><span>Summed from the register</span><span class="mono" style="color: #334155;">42,518,768.07</span></div>
+              </div>
+            </div>
+
+            <div style="display: flex; flex-direction: column; gap: 10px; background: #ffffff; padding: 16px 20px;">
+              <div style="display: flex; align-items: center; gap: 8px;">
+                <span style="height: 8px; width: 8px; border-radius: 9999px; background: #f43f5e;"></span>
+                <span style="font-size: 12px; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; color: #64748b;">Output VAT</span>
+              </div>
+              <div class="mono" style="font-size: 28px; font-weight: 600; color: #be123c; line-height: 1;">44,050.50</div>
+              <div style="display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: #64748b;">
+                <div style="display: flex; justify-content: space-between; gap: 12px;"><span>Declared on the return</span><span class="mono" style="color: #334155;">5,986,665.25</span></div>
+                <div style="display: flex; justify-content: space-between; gap: 12px;"><span>Summed from the register</span><span class="mono" style="color: #334155;">5,942,614.75</span></div>
+              </div>
+            </div>
+
+            <div style="display: flex; align-items: center; gap: 12px; background: #ffffff; padding: 14px 20px;">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#12805c" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5 11-11"></path></svg>
+              <div style="display: flex; flex-direction: column; gap: 1px; flex-grow: 1;">
+                <span style="font-size: 13px; font-weight: 500; color: #334155;">Purchase value reconciles</span>
+                <span style="font-size: 11px; color: #94a3b8;">20,391,875.23 on both sides</span>
+              </div>
+            </div>
+
+            <div style="display: flex; align-items: center; gap: 12px; background: #ffffff; padding: 14px 20px;">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#12805c" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5 11-11"></path></svg>
+              <div style="display: flex; flex-direction: column; gap: 1px; flex-grow: 1;">
+                <span style="font-size: 13px; font-weight: 500; color: #334155;">Input VAT reconciles</span>
+                <span style="font-size: 11px; color: #94a3b8;">after import VAT of 103,333.56 is added back</span>
+              </div>
+            </div>
+          </div>
+
+          <p style="margin: 0; border-top: 1px solid #e2e8f0; background: #f8fafc; padding: 10px 20px; font-size: 11px; line-height: 1.6; color: #64748b;">
+            Every figure above opens to the rows behind it. Differences are not classified automatically — anything not
+            explained by a structural reconciling item stays unexplained until an auditor classifies it.
+          </p>
+        </section>
+
+        <!-- Issues -->
+        <section style="overflow: hidden; border-radius: 12px; border: 1px solid #e2e8f0; background: #ffffff;">
+          <header style="display: flex; align-items: baseline; justify-content: space-between; gap: 12px; border-bottom: 1px solid #e2e8f0; background: rgba(248,250,252,0.7); padding: 12px 20px;">
+            <h3 style="margin: 0; font-size: 14px; font-weight: 600; color: #0f172a;">Issues raised</h3>
+            <span style="font-size: 12px; color: #045529;">See all 10 →</span>
+          </header>
+
+          <div style="display: flex; flex-direction: column;">
+            <div style="display: grid; grid-template-columns: 92px minmax(0, 1fr) 132px 96px; gap: 12px; align-items: center; border-bottom: 1px solid #f1f5f9; padding: 11px 20px;">
+              <span style="display: inline-flex; justify-content: center; border-radius: 9999px; background: #fff1f2; padding: 2px 8px; font-size: 11px; font-weight: 500; color: #be123c; box-shadow: inset 0 0 0 1px #fecdd3;">Critical</span>
+              <span style="font-size: 13px; color: #1e293b;">Sales register does not reconcile to VAT return</span>
+              <span style="font-size: 11px; color: #92400e;">Evidence required</span>
+              <span class="mono" style="font-size: 13px; text-align: right; color: #be123c;">292,170.00</span>
+            </div>
+            <div style="display: grid; grid-template-columns: 92px minmax(0, 1fr) 132px 96px; gap: 12px; align-items: center; border-bottom: 1px solid #f1f5f9; padding: 11px 20px;">
+              <span style="display: inline-flex; justify-content: center; border-radius: 9999px; background: #fff1f2; padding: 2px 8px; font-size: 11px; font-weight: 500; color: #be123c; box-shadow: inset 0 0 0 1px #fecdd3;">Critical</span>
+              <span style="font-size: 13px; color: #1e293b;">Potential output VAT calculation difference</span>
+              <span style="font-size: 11px; color: #0369a1;">Needs decision</span>
+              <span class="mono" style="font-size: 13px; text-align: right; color: #be123c;">485,806.02</span>
+            </div>
+            <div style="display: grid; grid-template-columns: 92px minmax(0, 1fr) 132px 96px; gap: 12px; align-items: center; border-bottom: 1px solid #f1f5f9; padding: 11px 20px;">
+              <span style="display: inline-flex; justify-content: center; border-radius: 9999px; background: #fffbeb; padding: 2px 8px; font-size: 11px; font-weight: 500; color: #92400e; box-shadow: inset 0 0 0 1px #fde68a;">High</span>
+              <span style="font-size: 13px; color: #1e293b;">Input VAT deductibility not established</span>
+              <span style="font-size: 11px; color: #0369a1;">Needs decision</span>
+              <span class="mono" style="font-size: 13px; text-align: right; color: #334155;">316,921.37</span>
+            </div>
+            <div style="display: grid; grid-template-columns: 92px minmax(0, 1fr) 132px 96px; gap: 12px; align-items: center; border-bottom: 1px solid #f1f5f9; padding: 11px 20px;">
+              <span style="display: inline-flex; justify-content: center; border-radius: 9999px; background: #fffbeb; padding: 2px 8px; font-size: 11px; font-weight: 500; color: #92400e; box-shadow: inset 0 0 0 1px #fde68a;">High</span>
+              <span style="font-size: 13px; color: #1e293b;">Duplicated purchase invoices</span>
+              <span style="font-size: 11px; color: #0369a1;">Needs decision</span>
+              <span class="mono" style="font-size: 13px; text-align: right; color: #334155;">130,554.81</span>
+            </div>
+            <div style="display: grid; grid-template-columns: 92px minmax(0, 1fr) 132px 96px; gap: 12px; align-items: center; padding: 11px 20px;">
+              <span style="display: inline-flex; justify-content: center; border-radius: 9999px; background: #ecfdf3; padding: 2px 8px; font-size: 11px; font-weight: 500; color: #045529; box-shadow: inset 0 0 0 1px #a8e9c4;">Finding</span>
+              <span style="font-size: 13px; color: #1e293b;">Sales register does not reconcile — confirmed</span>
+              <span style="font-size: 11px; color: #045529;">Accepted</span>
+              <span class="mono" style="font-size: 13px; text-align: right; color: #334155;">44,050.50</span>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- ---------------- RIGHT RAIL ---------------- -->
+      <div style="display: flex; flex-direction: column; gap: 16px;">
+
+        <!-- Needs you -->
+        <section style="overflow: hidden; border-radius: 12px; border: 1px solid #fde68a; background: #ffffff;">
+          <header style="border-bottom: 1px solid #fde68a; background: #fffbeb; padding: 12px 18px;">
+            <h3 style="margin: 0; font-size: 14px; font-weight: 600; color: #78350f;">Needs you</h3>
+            <p style="margin: 2px 0 0; font-size: 11px; color: #92400e;">Blocking finalization of this investigation</p>
+          </header>
+          <div style="display: flex; flex-direction: column;">
+            <div style="display: flex; align-items: center; gap: 12px; border-bottom: 1px solid #f1f5f9; padding: 12px 18px;">
+              <span class="mono" style="font-size: 22px; font-weight: 600; color: #92400e; width: 26px;">5</span>
+              <span style="flex-grow: 1; font-size: 13px; color: #334155;">issues have no decision recorded</span>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"></path></svg>
+            </div>
+            <div style="display: flex; align-items: center; gap: 12px; border-bottom: 1px solid #f1f5f9; padding: 12px 18px;">
+              <span class="mono" style="font-size: 22px; font-weight: 600; color: #92400e; width: 26px;">2</span>
+              <span style="flex-grow: 1; font-size: 13px; color: #334155;">documents awaiting a sufficiency review</span>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"></path></svg>
+            </div>
+            <div style="display: flex; align-items: center; gap: 12px; padding: 12px 18px;">
+              <span class="mono" style="font-size: 22px; font-weight: 600; color: #92400e; width: 26px;">2</span>
+              <span style="flex-grow: 1; font-size: 13px; color: #334155;">reconciliations still unexplained</span>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"></path></svg>
+            </div>
+          </div>
+          <div style="border-top: 1px solid #f1f5f9; padding: 14px 18px;">
+            <span style="display: inline-flex; width: 100%; align-items: center; justify-content: center; gap: 8px; border-radius: 8px; background: #006c35; padding: 9px 16px; font-size: 14px; font-weight: 600; color: #ffffff;">
+              Work through the 5 decisions
+            </span>
+          </div>
+        </section>
+
+        <!-- Exposure -->
+        <section style="overflow: hidden; border-radius: 12px; border: 1px solid #e2e8f0; background: #ffffff;">
+          <header style="border-bottom: 1px solid #e2e8f0; background: rgba(248,250,252,0.7); padding: 12px 18px;">
+            <h3 style="margin: 0; font-size: 14px; font-weight: 600; color: #0f172a;">VAT at stake</h3>
+          </header>
+          <div style="display: flex; flex-direction: column; gap: 14px; padding: 16px 18px;">
+            <div style="display: flex; flex-direction: column; gap: 3px;">
+              <span style="font-size: 11px; letter-spacing: 0.02em; text-transform: uppercase; color: #64748b;">Confirmed by the auditor</span>
+              <span class="mono" style="font-size: 22px; font-weight: 600; color: #0f172a;">44,050.50</span>
+            </div>
+            <div style="height: 1px; background: #f1f5f9;"></div>
+            <div style="display: flex; flex-direction: column; gap: 3px;">
+              <span style="font-size: 11px; letter-spacing: 0.02em; text-transform: uppercase; color: #64748b;">Still under investigation</span>
+              <span class="mono" style="font-size: 22px; font-weight: 600; color: #475569;">109,880.59</span>
+            </div>
+            <p style="margin: 0; border-radius: 8px; background: #f8fafc; padding: 9px 11px; font-size: 11px; line-height: 1.6; color: #64748b;">
+              Each measurement is counted once. Where the same difference is read two ways — a value gap and the VAT on
+              that gap — the larger reading stands rather than the sum.
+            </p>
+          </div>
+        </section>
+
+        <!-- Evidence -->
+        <section style="overflow: hidden; border-radius: 12px; border: 1px solid #e2e8f0; background: #ffffff;">
+          <header style="display: flex; align-items: baseline; justify-content: space-between; gap: 12px; border-bottom: 1px solid #e2e8f0; background: rgba(248,250,252,0.7); padding: 12px 18px;">
+            <h3 style="margin: 0; font-size: 14px; font-weight: 600; color: #0f172a;">Evidence held</h3>
+            <span style="font-size: 12px; color: #045529;">Manage →</span>
+          </header>
+          <div style="display: flex; flex-direction: column; gap: 8px; padding: 14px 18px;">
+            <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 13px;">
+              <span style="color: #334155;">VAT return</span><span class="mono" style="font-size: 12px; color: #64748b;">16 boxes</span>
+            </div>
+            <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 13px;">
+              <span style="color: #334155;">Sales register</span><span class="mono" style="font-size: 12px; color: #64748b;">1,870 lines</span>
+            </div>
+            <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 13px;">
+              <span style="color: #334155;">Purchase register</span><span class="mono" style="font-size: 12px; color: #64748b;">918 lines</span>
+            </div>
+            <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 13px;">
+              <span style="color: #334155;">Trial balance</span><span class="mono" style="font-size: 12px; color: #64748b;">5 accounts</span>
+            </div>
+            <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 13px;">
+              <span style="color: #334155;">Sales invoices (sample)</span><span class="mono" style="font-size: 12px; color: #64748b;">12 items</span>
+            </div>
+            <p style="margin: 6px 0 0; border-radius: 8px; background: #f8fafc; padding: 9px 11px; font-size: 11px; line-height: 1.6; color: #64748b;">
+              The registers carry no tax-treatment, clearance status or delivery date, so treatment and timing rules have
+              nothing to act on.
+            </p>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+</div>
+</x-dc>
+</body>
+</html>

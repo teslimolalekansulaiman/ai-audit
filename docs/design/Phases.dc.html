@@ -1,0 +1,171 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <style>
+    body {
+      margin: 0;
+      background: #ffffff;
+      font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif;
+      color: #0f172a;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: #045529; text-decoration: none; }
+    a:hover { color: #06421f; }
+    .mono { font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace; font-variant-numeric: tabular-nums; }
+  </style>
+</helmet>
+
+<div style="display: flex; flex-direction: column; gap: 26px; width: 1200px; height: 940px; overflow: hidden; padding: 34px 40px; box-sizing: border-box; background: #ffffff;">
+
+  <header style="display: flex; flex-direction: column; gap: 6px;">
+    <h1 style="margin: 0; font-size: 22px; font-weight: 600; color: #0f172a;">Nine tabs become four phases</h1>
+    <p style="margin: 0; font-size: 13px; line-height: 1.6; color: #64748b; max-width: 760px;">
+      The current tabs are organised by how the code is structured. The phases below are organised by what the auditor
+      is doing — and each one answers a single question.
+    </p>
+  </header>
+
+  <!-- BEFORE -->
+  <section style="display: flex; flex-direction: column; gap: 9px;">
+    <span style="font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: #94a3b8;">Today</span>
+    <div style="display: flex; flex-wrap: wrap; gap: 6px;">
+      <span style="border-radius: 6px; background: #f1f5f9; padding: 6px 11px; font-size: 12px; color: #64748b;">Data &amp; Documents</span>
+      <span style="border-radius: 6px; background: #f1f5f9; padding: 6px 11px; font-size: 12px; color: #64748b;">Validation &amp; Calculations</span>
+      <span style="border-radius: 6px; background: #f1f5f9; padding: 6px 11px; font-size: 12px; color: #64748b;">Reconciliation</span>
+      <span style="border-radius: 6px; background: #f1f5f9; padding: 6px 11px; font-size: 12px; color: #64748b;">Audit Flags</span>
+      <span style="border-radius: 6px; background: #f1f5f9; padding: 6px 11px; font-size: 12px; color: #64748b;">Evidence Requests</span>
+      <span style="border-radius: 6px; background: #f1f5f9; padding: 6px 11px; font-size: 12px; color: #64748b;">Tax &amp; Regulatory Analysis</span>
+      <span style="border-radius: 6px; background: #f1f5f9; padding: 6px 11px; font-size: 12px; color: #64748b;">Investigation Outcome</span>
+      <span style="border-radius: 6px; background: #f1f5f9; padding: 6px 11px; font-size: 12px; color: #64748b;">Audit Report</span>
+      <span style="border-radius: 6px; background: #f1f5f9; padding: 6px 11px; font-size: 12px; color: #64748b;">Investigation History</span>
+    </div>
+  </section>
+
+  <!-- AFTER -->
+  <section style="display: flex; flex-direction: column; gap: 12px; flex-grow: 1;">
+    <span style="font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: #94a3b8;">Proposed</span>
+
+    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px;">
+
+      <!-- 1 Evidence -->
+      <div style="display: flex; flex-direction: column; gap: 12px; border-radius: 12px; border: 1px solid #e2e8f0; background: #ffffff; padding: 18px 18px 20px;">
+        <div style="display: flex; align-items: center; gap: 9px;">
+          <span class="mono" style="display: flex; height: 24px; width: 24px; align-items: center; justify-content: center; border-radius: 6px; background: #006c35; font-size: 12px; font-weight: 600; color: #ffffff;">1</span>
+          <span style="font-size: 15px; font-weight: 600; color: #0f172a;">Evidence</span>
+        </div>
+        <p style="margin: 0; font-size: 12px; font-style: italic; line-height: 1.55; color: #045529;">“What do we hold, and what are we still waiting for?”</p>
+        <div style="height: 1px; background: #f1f5f9;"></div>
+        <div style="display: flex; flex-direction: column; gap: 6px;">
+          <span style="font-size: 12px; color: #334155;">Data &amp; Documents</span>
+          <span style="font-size: 12px; color: #334155;">Evidence Requests</span>
+          <span style="display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #92400e;">
+            <span style="border-radius: 4px; background: #fffbeb; padding: 1px 5px; font-size: 10px; font-weight: 600; box-shadow: inset 0 0 0 1px #fde68a;">NEW</span>
+            Correspondence
+          </span>
+        </div>
+        <p style="margin: 0; font-size: 11px; line-height: 1.6; color: #64748b;">
+          The intake step the app has never had: what was asked for, what arrived, what is missing or incomplete.
+        </p>
+      </div>
+
+      <!-- 2 Analysis -->
+      <div style="display: flex; flex-direction: column; gap: 12px; border-radius: 12px; border: 1px solid #e2e8f0; background: #ffffff; padding: 18px 18px 20px;">
+        <div style="display: flex; align-items: center; gap: 9px;">
+          <span class="mono" style="display: flex; height: 24px; width: 24px; align-items: center; justify-content: center; border-radius: 6px; background: #006c35; font-size: 12px; font-weight: 600; color: #ffffff;">2</span>
+          <span style="font-size: 15px; font-weight: 600; color: #0f172a;">Analysis</span>
+        </div>
+        <p style="margin: 0; font-size: 12px; font-style: italic; line-height: 1.55; color: #045529;">“What do the return and the records disagree about?”</p>
+        <div style="height: 1px; background: #f1f5f9;"></div>
+        <div style="display: flex; flex-direction: column; gap: 6px;">
+          <span style="font-size: 12px; color: #334155;">Reconciliation <span style="color: #94a3b8;">— the headline</span></span>
+          <span style="font-size: 12px; color: #334155;">Validation &amp; Calculations <span style="color: #94a3b8;">— beneath it</span></span>
+          <span style="font-size: 12px; color: #334155;">Probes <span style="color: #94a3b8;">— ask the data</span></span>
+        </div>
+        <p style="margin: 0; font-size: 11px; line-height: 1.6; color: #64748b;">
+          The difference comes first and the 57 checks are its evidence. Today that order is reversed.
+        </p>
+      </div>
+
+      <!-- 3 Issues -->
+      <div style="display: flex; flex-direction: column; gap: 12px; border-radius: 12px; border: 1px solid #e2e8f0; background: #ffffff; padding: 18px 18px 20px;">
+        <div style="display: flex; align-items: center; gap: 9px;">
+          <span class="mono" style="display: flex; height: 24px; width: 24px; align-items: center; justify-content: center; border-radius: 6px; background: #006c35; font-size: 12px; font-weight: 600; color: #ffffff;">3</span>
+          <span style="font-size: 15px; font-weight: 600; color: #0f172a;">Issues</span>
+        </div>
+        <p style="margin: 0; font-size: 12px; font-style: italic; line-height: 1.55; color: #045529;">“What is wrong, and what do I decide about each one?”</p>
+        <div style="height: 1px; background: #f1f5f9;"></div>
+        <div style="display: flex; flex-direction: column; gap: 6px;">
+          <span style="font-size: 12px; color: #334155;">Audit Flags</span>
+          <span style="font-size: 12px; color: #334155;">Tax &amp; Regulatory <span style="color: #94a3b8;">— per issue</span></span>
+        </div>
+        <p style="margin: 0; font-size: 11px; line-height: 1.6; color: #64748b;">
+          Regulation stops being a reading tab and sits beside the issue it founds, where it is actually used.
+        </p>
+      </div>
+
+      <!-- 4 Conclusion -->
+      <div style="display: flex; flex-direction: column; gap: 12px; border-radius: 12px; border: 1px solid #e2e8f0; background: #ffffff; padding: 18px 18px 20px;">
+        <div style="display: flex; align-items: center; gap: 9px;">
+          <span class="mono" style="display: flex; height: 24px; width: 24px; align-items: center; justify-content: center; border-radius: 6px; background: #006c35; font-size: 12px; font-weight: 600; color: #ffffff;">4</span>
+          <span style="font-size: 15px; font-weight: 600; color: #0f172a;">Conclusion</span>
+        </div>
+        <p style="margin: 0; font-size: 12px; font-style: italic; line-height: 1.55; color: #045529;">“What did I conclude, and what goes to the taxpayer?”</p>
+        <div style="height: 1px; background: #f1f5f9;"></div>
+        <div style="display: flex; flex-direction: column; gap: 6px;">
+          <span style="font-size: 12px; color: #334155;">Investigation Outcome</span>
+          <span style="font-size: 12px; color: #334155;">Audit Report</span>
+          <span style="font-size: 12px; color: #334155;">Correspondence out</span>
+        </div>
+        <p style="margin: 0; font-size: 11px; line-height: 1.6; color: #64748b;">
+          Unchanged in substance. The report stays gated until the auditor finalizes.
+        </p>
+      </div>
+    </div>
+
+    <!-- Cross-cutting -->
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 4px;">
+
+      <div style="display: flex; flex-direction: column; gap: 7px; border-radius: 12px; border: 1px dashed #cbd5e1; background: #f8fafc; padding: 15px 17px;">
+        <span style="font-size: 13px; font-weight: 600; color: #0f172a;">Overview</span>
+        <p style="margin: 0; font-size: 11px; line-height: 1.6; color: #64748b;">
+          Where the case lands. Answers the difference, what needs the auditor, and what is at stake — before any phase
+          is opened.
+        </p>
+      </div>
+
+      <div style="display: flex; flex-direction: column; gap: 7px; border-radius: 12px; border: 1px dashed #cbd5e1; background: #f8fafc; padding: 15px 17px;">
+        <span style="font-size: 13px; font-weight: 600; color: #0f172a;">“Needs you” — on every screen</span>
+        <p style="margin: 0; font-size: 11px; line-height: 1.6; color: #64748b;">
+          Undecided issues, unreviewed documents, overdue requests. The app already computes all of it; today it appears
+          only at the end.
+        </p>
+      </div>
+
+      <div style="display: flex; flex-direction: column; gap: 7px; border-radius: 12px; border: 1px dashed #cbd5e1; background: #f8fafc; padding: 15px 17px;">
+        <span style="font-size: 13px; font-weight: 600; color: #0f172a;">History — a rail, not a destination</span>
+        <p style="margin: 0; font-size: 11px; line-height: 1.6; color: #64748b;">
+          Reachable from anywhere, alongside the round selector that already pins every figure to the round that
+          produced it.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <footer style="display: flex; align-items: flex-start; gap: 11px; border-radius: 8px; background: #fffbeb; padding: 13px 16px;">
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#92400e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; margin-top: 1px;"><path d="M12 8v5"></path><path d="M12 16.5v.01"></path><circle cx="12" cy="12" r="9"></circle></svg>
+    <p style="margin: 0; font-size: 12px; line-height: 1.6; color: #78350f;">
+      This is navigation only. Two figures these screens display are still wrong underneath — an issue amount that adds
+      one difference to its own VAT, and a column mapping that is computed and never shown. Better navigation makes both
+      easier to find and to trust.
+    </p>
+  </footer>
+</div>
+</x-dc>
+</body>
+</html>
