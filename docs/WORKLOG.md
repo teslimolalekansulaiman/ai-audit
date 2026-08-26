@@ -35,8 +35,8 @@ want of the purchase register, sales invoices, sales register and trial balance.
 
 | # | Step | Status |
 |---|------|--------|
-| 1 | Upload & classify | reviewed — 4 findings |
-| 2 | Parse | not started |
+| 1 | Upload & classify | reviewed — approach accepted for the POC |
+| 2 | Parse | in review |
 | 3 | Run the checks | not started |
 | 4 | Raise flags | not started |
 | 5 | Recommend evidence | not started |
@@ -139,3 +139,29 @@ wrong* when it means *the rules had nothing to work with*.
 
 **What it should do.** Publish what the attached documents enable and what they
 do not, from the mapped fields, beside the pack.
+
+### Decision — the classification approach stands for the POC
+
+Reviewed and accepted as it is. Deterministic scoring against a stored table of
+canonical column names, highest score wins, with a refusal to choose when two
+readings land within 0.06 of each other.
+
+Tested against typos, and this is its strong case: `Invoic No.`, `VAT Amont`,
+`Custmer Tax ID` all map correctly at 0.94-0.97, because the fallback comparison
+is character similarity rather than a dictionary lookup. Abbreviations survive
+too, and come back below the 0.85 mark, which is the matcher reporting that it
+is unsure.
+
+Its weakness is ambiguity, not misspelling: a bare `Amount` column claims the
+net field at 0.9 confidence when it could as easily be the gross figure. Noted,
+not fixed — see 1.2 for the check that would settle it.
+
+Improvement worth making later, when the POC is past: let an auditor's
+correction teach the table. Today a reassigned sheet or a corrected column is
+recorded against that sheet and forgotten, so the next file with the same odd
+headers asks again. Storing the resolved pairs would compound with use and stay
+reviewable, which a model would not.
+
+**Accepting the approach does not dispose of 1.1.** That defect bypasses
+classification rather than being part of it — the engine scored the file
+correctly and a form field overruled it.
