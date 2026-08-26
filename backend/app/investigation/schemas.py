@@ -6,7 +6,7 @@ from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict
 
-from ..domain.documents import DocumentKind, ValidationStatus
+from ..domain.documents import DocumentKind, EvidenceSufficiency, ValidationStatus
 from .enums import (
     Applicability,
     AuditorDecision,
@@ -181,10 +181,58 @@ class ValidationSection(Model):
     results: list[RuleResultOut]
 
 
+class DatasetHeld(Model):
+    """One population this round analysed, and where it came from."""
+
+    document_kind: DocumentKind
+    label: str
+    rows: int
+    sources: list[str] = []
+    period_from: date | None = None
+    period_to: date | None = None
+    parse_status: ParseStatus | None = None
+
+
+class CoverageGap(Model):
+    """A check that could not run, and what would let it."""
+
+    rule_code: str
+    rule_name: str
+    reason: str
+
+
+class Completeness(Model):
+    """What this round had to work with, and what it could not look at.
+
+    The counts on their own read as a score. Stated beside what was missing,
+    they read as scope - which is the thing an audit has to be able to defend.
+    """
+
+    #: Populations analysed this round.
+    datasets: list[DatasetHeld] = []
+    #: Requests sent to the taxpayer, rolled up.
+    requests_sent: int = 0
+    items_asked: int = 0
+    items_received: int = 0
+    items_sufficient: int = 0
+    items_awaiting_review: int = 0
+    items_outstanding: int = 0
+    items_withdrawn: int = 0
+    overdue_requests: int = 0
+    #: Checks in the catalogue, and how they fared.
+    checks_total: int = 0
+    checks_ran: int = 0
+    #: Every check that did not run, with the reason it gave.
+    gaps: list[CoverageGap] = []
+    #: The sentence an auditor can put in the report.
+    statement: str = ""
+
+
 class ValidationView(Model):
     round_number: int
     sections: list[ValidationSection]
     totals: dict
+    completeness: Completeness = Completeness()
 
 
 # --------------------------------------------------- tab 3: reconciliation
@@ -302,6 +350,22 @@ class RecommendationOut(Model):
     samples: list[SampleOut]
 
 
+class SubmissionOut(Model):
+    """One document the taxpayer sent against one request item.
+
+    Arrival and sufficiency are separate facts: a document can be here and
+    still not answer the question it was asked to answer.
+    """
+
+    id: uuid.UUID
+    document_id: uuid.UUID
+    filename: str
+    received_at: datetime
+    sufficiency: str
+    reviewed_by: str | None = None
+    review_note: str = ""
+
+
 class RequestItemOut(Model):
     id: uuid.UUID
     document_kind: DocumentKind
@@ -309,7 +373,24 @@ class RequestItemOut(Model):
     description: str
     status: RequestItemStatus
     transaction_refs: list[str]
+    #: Kept for the places that only need the names.
     received_documents: list[str] = []
+    submissions: list[SubmissionOut] = []
+    #: Whether this item is still waiting on the taxpayer.
+    outstanding: bool = True
+
+
+class RequestProgress(Model):
+    """What was asked for against what has actually come back."""
+
+    asked: int = 0
+    received: int = 0
+    sufficient: int = 0
+    insufficient: int = 0
+    outstanding: int = 0
+    withdrawn: int = 0
+    #: Items still awaiting a sufficiency judgement from the auditor.
+    awaiting_review: int = 0
 
 
 class TaxpayerRequestOut(Model):
@@ -318,8 +399,12 @@ class TaxpayerRequestOut(Model):
     status: RequestStatus
     created_at: datetime
     sent_at: datetime | None
+    due_at: date | None = None
+    closed_at: datetime | None = None
+    overdue: bool = False
     items: list[RequestItemOut]
     related_flags: list[str]
+    progress: RequestProgress = RequestProgress()
 
 
 class EvidenceView(Model):
@@ -428,6 +513,25 @@ class CreateRequestBody(BaseModel):
 
 class RequestStatusUpdate(BaseModel):
     status: RequestStatus
+
+
+class SufficiencyReview(BaseModel):
+    """The reviewer's judgement on one submitted document.
+
+    Separate from receiving it, and never inferred: a document is sufficient
+    only because a person said so.
+    """
+
+    sufficiency: EvidenceSufficiency
+    reviewed_by: str = "Auditor"
+    review_note: str = ""
+
+
+class RequestItemUpdate(BaseModel):
+    """Withdrawing an item the auditor no longer needs."""
+
+    status: RequestItemStatus
+    note: str = ""
 
 
 class DecisionBody(BaseModel):

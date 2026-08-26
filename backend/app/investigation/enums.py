@@ -41,6 +41,9 @@ class RuleCategory(StrEnum):
     RECONCILIATION = "RECONCILIATION"
     ANALYTICAL = "ANALYTICAL"
     EVIDENCE = "EVIDENCE"
+    #: Whether the population behaves the way genuine trading behaves, as
+    #: distinct from whether each line is arithmetically correct.
+    PATTERN = "PATTERN"
 
 
 class DatasetKind(StrEnum):
@@ -269,6 +272,9 @@ class EventType(StrEnum):
     REQUEST_CREATED = "REQUEST_CREATED"
     REQUEST_SENT = "REQUEST_SENT"
     EVIDENCE_RECEIVED = "EVIDENCE_RECEIVED"
+    #: A reviewer judged whether what arrived answers what was asked.
+    EVIDENCE_REVIEWED = "EVIDENCE_REVIEWED"
+    REQUEST_CLOSED = "REQUEST_CLOSED"
     DECISION_RECORDED = "DECISION_RECORDED"
     RECOMMENDATION_EDITED = "RECOMMENDATION_EDITED"
     CORRESPONDENCE_DRAFTED = "CORRESPONDENCE_DRAFTED"

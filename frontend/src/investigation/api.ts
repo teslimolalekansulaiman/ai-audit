@@ -5,7 +5,7 @@ import type {
   AssessmentView, AuditReport, AuditorDecisionKind, Correspondence, CorrespondenceView,
   EvidenceView, Finding, FlagDetail, FlagsView, InvestigationSummary, OutcomeView,
   ReconciliationView, RegulatoryView, ReportTemplate, RoundSummary, RuleExceptionRow,
-  TimelineEntry, UploadResult, ValidationView,
+  RequestItem, Submission, TimelineEntry, UploadResult, ValidationView,
 } from './types'
 
 const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/api'
@@ -97,6 +97,34 @@ export const investigationApi = {
 
   detachDocument(caseId: string, documentId: string): Promise<{ detached: string }> {
     return request(`/cases/${caseId}/investigation/documents/${documentId}`, { method: 'DELETE' })
+  },
+
+  /** Records whether a received document actually answers what was asked. */
+  reviewSubmission(
+    caseId: string,
+    submissionId: string,
+    payload: { sufficiency: 'SUFFICIENT' | 'INSUFFICIENT'; reviewedBy?: string; reviewNote?: string },
+  ): Promise<Submission> {
+    return request(`/cases/${caseId}/investigation/submissions/${submissionId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        sufficiency: payload.sufficiency,
+        reviewed_by: payload.reviewedBy ?? 'Auditor',
+        review_note: payload.reviewNote ?? '',
+      }),
+    })
+  },
+
+  /** Withdraws a request item, or puts a withdrawn one back in play. */
+  updateRequestItem(
+    caseId: string,
+    itemId: string,
+    payload: { status: 'OUTSTANDING' | 'WITHDRAWN'; note?: string },
+  ): Promise<RequestItem> {
+    return request(`/cases/${caseId}/investigation/requests/items/${itemId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status: payload.status, note: payload.note ?? '' }),
+    })
   },
 
   runRound(caseId: string, trigger: 'INITIAL' | 'ENHANCED'): Promise<RoundSummary> {

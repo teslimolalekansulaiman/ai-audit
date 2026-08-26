@@ -14,6 +14,7 @@ from ..domain.documents import (
     DOCUMENT_KIND_LABELS,
     DocumentKind,
     DocumentPack,
+    EvidenceSufficiency,
     ValidationStatus,
 )
 from ..domain.spreadsheet import MAX_UPLOAD_BYTES, SpreadsheetError, checksum, inspect_workbook
@@ -25,7 +26,6 @@ from ..investigation.enums import (
     ClassifiedBy,
     EventType,
     ReportStatus,
-    RequestItemStatus,
     RequestStatus,
     RoundTrigger,
 )
@@ -147,7 +147,10 @@ async def upload_documents(
                 item = await session.get(RequestItem, request_item_id)
                 if item is not None:
                     session.add(EvidenceSubmission(request_item_id=item.id, document_id=document.id))
-                    item.status = RequestItemStatus.RECEIVED
+                    await session.flush()
+                    # One place decides what an item and its request now are,
+                    # so a document arriving moves the request as well.
+                    await service.resettle_request(session, item)
                     session.add(
                         InvestigationEvent(
                             case_id=case_id,
@@ -456,6 +459,45 @@ async def update_taxpayer_request(
         await services.advance_status(session, case, "EVIDENCE_RECEIVED")
     view = await service.evidence_view(session, case_id, None)
     return next(r for r in view.requests if r.id == request_id)
+
+
+@router.patch("/requests/items/{item_id}", response_model=S.RequestItemOut)
+async def update_request_item(
+    case_id: uuid.UUID,
+    item_id: uuid.UUID,
+    payload: S.RequestItemUpdate,
+    session: AsyncSession = Depends(get_session),
+):
+    """Withdraws a request item, or puts a withdrawn one back in play."""
+    await _require_case(session, case_id)
+    item = await service.update_request_item(session, case_id, item_id, payload)
+    if item is None:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Request item not found.")
+    await session.commit()
+    return item
+
+
+@router.patch("/submissions/{submission_id}", response_model=S.SubmissionOut)
+async def review_submission(
+    case_id: uuid.UUID,
+    submission_id: uuid.UUID,
+    payload: S.SufficiencyReview,
+    session: AsyncSession = Depends(get_session),
+):
+    """Records whether a received document actually answers what was asked.
+
+    Receiving a document has never made the evidence sufficient. This is where
+    that judgement is made, by a named person, and it is what moves the item
+    from received to answered - or leaves it outstanding.
+    """
+    case = await _require_case(session, case_id)
+    result = await service.review_submission(session, case_id, submission_id, payload)
+    if result is None:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Submission not found.")
+    if payload.sufficiency is EvidenceSufficiency.SUFFICIENT:
+        await services.advance_status(session, case, "EVIDENCE_RECEIVED")
+    await session.commit()
+    return result
 
 
 @router.post("/flags/{flag_id}/decision", status_code=http_status.HTTP_201_CREATED)

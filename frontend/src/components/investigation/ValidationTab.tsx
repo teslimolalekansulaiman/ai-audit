@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import { RULE_STATUS_STYLES, count, humanise, sar } from '../../investigation/display'
-import type { RuleExceptionRow, RuleResult, ValidationView } from '../../investigation/types'
+import type {
+  Completeness, RuleExceptionRow, RuleResult, ValidationView,
+} from '../../investigation/types'
 import { ChevronIcon } from '../Icons'
 import { Chip, EmptyState, Figure } from './primitives'
 
@@ -38,12 +40,12 @@ export function ValidationTab({
 
   return (
     <div className="space-y-4">
+      <CompletenessPanel completeness={view.completeness} />
+
       <p className="text-sm text-slate-600">
-        <span className="font-medium text-slate-900">{count(totals.rules_executed ?? 0)} checks executed</span>
-        {' · '}{count(totals.rules_passed ?? 0)} passed{' · '}
+        {count(totals.rules_passed ?? 0)} passed{' · '}
         {count(totals.rules_warning ?? 0)} warnings{' · '}
-        {count(totals.rules_exception ?? 0)} require review{' · '}
-        {count(totals.rules_not_run ?? 0)} not run
+        {count(totals.rules_exception ?? 0)} require review
       </p>
 
       {view.sections.map((section) => {
@@ -174,5 +176,118 @@ function RuleRow({ caseId, round, result }: { caseId: string; round: number | nu
         </div>
       ) : null}
     </div>
+  )
+}
+
+
+/**
+ * What the round had to work with, and what it could not look at.
+ *
+ * The counts on their own read as a score. Beside what was missing they read as
+ * scope, which is the thing an audit has to be able to defend.
+ */
+function CompletenessPanel({ completeness }: { completeness: Completeness }) {
+  const [showGaps, setShowGaps] = useState(false)
+  const {
+    datasets, gaps, checksRan, checksTotal,
+    itemsAsked, itemsReceived, itemsSufficient, itemsAwaitingReview,
+    itemsOutstanding, itemsWithdrawn, overdueRequests, requestsSent,
+  } = completeness
+
+  if (datasets.length === 0 && checksTotal === 0) return null
+
+  return (
+    <section className="rounded-xl border border-slate-200 bg-white">
+      <div className="border-b border-slate-100 px-5 py-4">
+        <h2 className="text-sm font-semibold text-slate-900">What this round examined</h2>
+        <p className="mt-1.5 text-sm text-slate-700">{completeness.statement}</p>
+      </div>
+
+      <div className="grid gap-px bg-slate-100 sm:grid-cols-3">
+        <div className="bg-white px-5 py-3.5">
+          <p className="text-[11px] font-semibold tracking-wider text-slate-500 uppercase">Data analysed</p>
+          {datasets.length === 0 ? (
+            <p className="mt-1.5 text-sm text-slate-500">Nothing is attached.</p>
+          ) : (
+            <ul className="mt-1.5 space-y-1">
+              {datasets.map((dataset) => (
+                <li key={dataset.documentKind} className="text-xs">
+                  <span className="text-slate-700">{dataset.label}</span>
+                  <span className="text-slate-400">
+                    {' · '}{dataset.rows.toLocaleString('en-GB')} rows
+                    {dataset.sources.length > 1 ? ` · ${dataset.sources.length} files` : ''}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <div className="bg-white px-5 py-3.5">
+          <p className="text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
+            Requested from the taxpayer
+          </p>
+          {requestsSent === 0 ? (
+            <p className="mt-1.5 text-sm text-slate-500">Nothing has been requested yet.</p>
+          ) : (
+            <>
+              <p className="mt-1.5 text-sm text-slate-900">
+                {itemsReceived} of {itemsAsked - itemsWithdrawn} received
+              </p>
+              <p className="mt-0.5 text-xs text-slate-500">
+                {[
+                  itemsSufficient ? `${itemsSufficient} sufficient` : null,
+                  itemsAwaitingReview ? `${itemsAwaitingReview} awaiting review` : null,
+                  itemsWithdrawn ? `${itemsWithdrawn} withdrawn` : null,
+                ].filter(Boolean).join(' · ') || 'None judged yet'}
+              </p>
+              {itemsOutstanding > 0 ? (
+                <p className="mt-1 text-xs font-medium text-amber-800">
+                  {itemsOutstanding} still outstanding
+                  {overdueRequests > 0 ? ` · ${overdueRequests} request(s) overdue` : ''}
+                </p>
+              ) : (
+                <p className="mt-1 text-xs text-brand-700">Nothing outstanding</p>
+              )}
+            </>
+          )}
+        </div>
+
+        <div className="bg-white px-5 py-3.5">
+          <p className="text-[11px] font-semibold tracking-wider text-slate-500 uppercase">Coverage</p>
+          <p className="mt-1.5 text-sm text-slate-900">
+            {checksRan} of {checksTotal} checks ran
+          </p>
+          {gaps.length === 0 ? (
+            <p className="mt-0.5 text-xs text-brand-700">Every check in the catalogue could run.</p>
+          ) : (
+            <>
+              <p className="mt-0.5 text-xs text-amber-800">
+                {gaps.length} could not, for want of data
+              </p>
+              <button
+                type="button"
+                onClick={() => setShowGaps((current) => !current)}
+                className="mt-1 text-xs text-brand-700 transition hover:text-brand-800"
+              >
+                {showGaps ? 'Hide' : 'Which ones?'}
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {showGaps && gaps.length > 0 ? (
+        <ul className="divide-y divide-slate-100 border-t border-slate-100">
+          {gaps.map((gap) => (
+            <li key={gap.ruleCode} className="flex flex-wrap items-baseline gap-x-2 px-5 py-2 text-xs">
+              <span className="font-mono text-[11px] text-slate-500">{gap.ruleCode}</span>
+              <span className="text-slate-700">{gap.ruleName}</span>
+              <span className="text-slate-500">— {gap.reason}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </section>
   )
 }

@@ -10,6 +10,7 @@ the header, a trailing subtotal row, blank customer tax IDs on retail sales -
 so the parser is exercised against something like reality.
 """
 
+import math
 import random
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -24,6 +25,23 @@ SEED = 20260125
 PERIOD_FROM = date(2025, 1, 1)
 PERIOD_TO = date(2025, 3, 31)
 STANDARD_RATE = Decimal("0.15")
+
+
+def natural_amount(rng: random.Random, low: int, high: int) -> Decimal:
+    """An invoice value drawn the way real trading values fall.
+
+    Log-uniform across whole decades, so the leading digits follow Benford's law
+    exactly rather than approximately - a truncated range leaves the digits at
+    the boundaries over- and under-represented.
+    A uniform draw would make every register in the demo fail the first-digit
+    test for a reason that has nothing to do with the taxpayer - the loudest
+    signal in the tool would be an artifact of this function.
+
+    Floating point is fine here and only here: this is a fixture generator, and
+    the value becomes an exact Decimal before anything measures it.
+    """
+    span = math.log10(high) - math.log10(low)
+    return money(Decimal(f"{10 ** (math.log10(low) + rng.random() * span):.2f}"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,6 +70,10 @@ class PackSpec:
         return self.period_from.year
 
 
+#: Sales invoice numbers left out of the register, in two runs so the gaps read
+#: as a batch rather than as scattered cancellations.
+SEQUENCE_GAP: frozenset[int] = frozenset({412, 413, 414, 415, 1180, 1181, 1182})
+
 PLANTED: dict[str, str] = {
     "sales_arithmetic": "13 sales invoices where base + VAT does not equal the total",
     "sales_rate": "6 sales invoices carrying roughly 5% VAT instead of 15%",
@@ -60,6 +82,7 @@ PLANTED: dict[str, str] = {
     "sales_missing_tax_id": "9 retail sales with no customer tax ID",
     "sales_credit_notes": "3 negative sales lines that are probably credit notes",
     "sales_period": "5 sales invoices dated after the period end",
+    "sales_sequence_gap": "7 sales invoice numbers absent from an otherwise unbroken series",
     "purchase_duplicates": "7 duplicated purchase invoices",
     "purchase_arithmetic": "5 purchase invoices with an arithmetic error",
     "purchase_blocked": "11 purchases described as entertainment or catering",
@@ -145,9 +168,13 @@ def _build_sales(
     day_span = (spec.period_to - spec.period_from).days
 
     for index in range(1, 1806):
+        # Numbers issued but never recorded: the classic shape of an unreported
+        # supply, and the one thing on this register a sequence test can find.
+        if index in SEQUENCE_GAP:
+            continue
         tax_id, name = rng.choice(CUSTOMERS)
         invoice_date = spec.period_from + timedelta(days=rng.randint(0, day_span))
-        base = money(Decimal(rng.randint(1_200, 68_000)) + Decimal(rng.randint(0, 99)) / 100)
+        base = natural_amount(rng, 1_000, 100_000)
         vat = quantise(base * STANDARD_RATE)
         rows.append(
             (
@@ -166,7 +193,7 @@ def _build_sales(
         for offset in range(count):
             tax_id, name = rng.choice(CUSTOMERS)
             invoice_date = spec.period_from + timedelta(days=rng.randint(0, day_span))
-            base = money(Decimal(rng.randint(2_000, 95_000)))
+            base = natural_amount(rng, 1_000, 100_000)
             vat = quantise(base * STANDARD_RATE)
             row = [
                 f"{prefix}-{offset + 1:04d}",
@@ -283,7 +310,7 @@ def _build_purchases(
     for index in range(1, 858):
         tax_id, name = rng.choice(SUPPLIERS)
         invoice_date = spec.period_from + timedelta(days=rng.randint(0, day_span))
-        base = money(Decimal(rng.randint(800, 42_000)) + Decimal(rng.randint(0, 99)) / 100)
+        base = natural_amount(rng, 1_000, 100_000)
         vat = quantise(base * STANDARD_RATE)
         rows.append(
             (
@@ -302,7 +329,7 @@ def _build_purchases(
         for offset in range(count):
             tax_id, name = rng.choice(SUPPLIERS)
             invoice_date = spec.period_from + timedelta(days=rng.randint(0, day_span))
-            base = money(Decimal(rng.randint(1_500, 60_000)))
+            base = natural_amount(rng, 1_000, 100_000)
             vat = quantise(base * STANDARD_RATE)
             row = [
                 f"{prefix}-{offset + 1:04d}",

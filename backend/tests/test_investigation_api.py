@@ -45,6 +45,18 @@ def pack():
     return generate_pack()
 
 
+@pytest.fixture(scope="session")
+def answers():
+    """Two distinct workbooks for answering a request item with.
+
+    The pack's own bytes cannot be reused: attaching identical contents twice
+    to one case is refused by the checksum guard, which is the point of it.
+    """
+    _, rows, _ = _build_sales(random.Random(SEED))
+    documents = generate_evidence(rows)
+    return [documents["sales_invoices"], documents["trial_balance"]]
+
+
 async def _upload_pack(client, case_id, pack) -> None:
     await _upload(client, case_id, "VAT_RETURN", "return.xlsx", pack.vat_return)
     await _upload(client, case_id, "SALES_REGISTER", "sales.xlsx", pack.sales_register)
@@ -546,3 +558,259 @@ class TestAnOpenPack:
         assert {"VAT_RETURN", "SALES_REGISTER", "PURCHASE_REGISTER"} <= values
         assert {"GENERAL_LEDGER", "BANK_STATEMENT", "TRIAL_BALANCE", "OTHER"} <= values
         assert sum(1 for option in summary["kind_options"] if option["core"]) == 3
+
+
+class TestEvidenceCompleteness:
+    """Whether what came back actually answers what was asked."""
+
+    @pytest.fixture
+    async def sent_request(self, client, case_id, pack):
+        """A request for two documents, approved and sent to the taxpayer."""
+        await _upload_pack(client, case_id, pack)
+        await _run_round(client, case_id)
+        view = (await client.get(f"/api/cases/{case_id}/investigation/evidence")).json()
+        chosen = [r["id"] for r in view["recommendations"][:2]]
+        for recommendation in chosen:
+            await client.patch(
+                f"/api/cases/{case_id}/investigation/recommendations/{recommendation}",
+                json={"status": "APPROVED"},
+            )
+        created = await client.post(
+            f"/api/cases/{case_id}/investigation/requests",
+            json={"recommendation_ids": chosen, "notes": ""},
+        )
+        assert created.status_code == 201, created.text
+        request = created.json()
+        await client.patch(
+            f"/api/cases/{case_id}/investigation/requests/{request['id']}", json={"status": "SENT"}
+        )
+        return case_id, request
+
+    async def _reload(self, client, case_id, request_id):
+        view = (await client.get(f"/api/cases/{case_id}/investigation/evidence")).json()
+        return next(r for r in view["requests"] if r["id"] == request_id)
+
+    async def test_a_sent_request_counts_what_is_still_outstanding(self, client, sent_request):
+        case_id, request = sent_request
+        current = await self._reload(client, case_id, request["id"])
+        assert current["progress"]["asked"] == 2
+        assert current["progress"]["received"] == 0
+        assert current["progress"]["outstanding"] == 2
+        assert all(item["outstanding"] for item in current["items"])
+
+    async def test_receiving_a_document_is_not_the_same_as_it_answering(self, client, sent_request, answers):
+        case_id, request = sent_request
+        item = request["items"][0]
+        await _upload(client, case_id, item["document_kind"], "answer.xlsx", answers[0], item["id"])
+
+        current = await self._reload(client, case_id, request["id"])
+        answered = next(i for i in current["items"] if i["id"] == item["id"])
+        assert answered["status"] == "RECEIVED"
+        assert [s["filename"] for s in answered["submissions"]] == ["answer.xlsx"]
+        # Arrived, but nobody has said it answers the question.
+        assert answered["submissions"][0]["sufficiency"] == "PENDING_REVIEW"
+        assert current["progress"]["received"] == 1
+        assert current["progress"]["awaiting_review"] == 1
+        assert current["progress"]["sufficient"] == 0
+        assert current["status"] == "PARTIALLY_RECEIVED"
+
+    async def test_a_reviewer_can_say_the_evidence_is_sufficient(self, client, sent_request, answers):
+        case_id, request = sent_request
+        item = request["items"][0]
+        await _upload(client, case_id, item["document_kind"], "answer.xlsx", answers[0], item["id"])
+        current = await self._reload(client, case_id, request["id"])
+        submission = next(i for i in current["items"] if i["id"] == item["id"])["submissions"][0]
+
+        reviewed = await client.patch(
+            f"/api/cases/{case_id}/investigation/submissions/{submission['id']}",
+            json={
+                "sufficiency": "SUFFICIENT",
+                "reviewed_by": "Mohammed Al-Balawi",
+                "review_note": "Covers the sampled invoices in full.",
+            },
+        )
+        assert reviewed.status_code == 200, reviewed.text
+        assert reviewed.json()["sufficiency"] == "SUFFICIENT"
+        assert reviewed.json()["reviewed_by"] == "Mohammed Al-Balawi"
+
+        current = await self._reload(client, case_id, request["id"])
+        # The reasoning is the part that has to survive: a judgement without one
+        # is not reviewable by anybody else.
+        kept = next(i for i in current["items"] if i["id"] == item["id"])["submissions"][0]
+        assert kept["review_note"] == "Covers the sampled invoices in full."
+        assert kept["reviewed_by"] == "Mohammed Al-Balawi"
+        assert current["progress"]["sufficient"] == 1
+        assert current["progress"]["awaiting_review"] == 0
+        assert not next(i for i in current["items"] if i["id"] == item["id"])["outstanding"]
+
+    async def test_insufficient_evidence_leaves_the_item_outstanding(self, client, sent_request, answers):
+        """The point of the distinction: a document arrived and did not answer."""
+        case_id, request = sent_request
+        item = request["items"][0]
+        await _upload(client, case_id, item["document_kind"], "wrong.xlsx", answers[1], item["id"])
+        current = await self._reload(client, case_id, request["id"])
+        submission = next(i for i in current["items"] if i["id"] == item["id"])["submissions"][0]
+
+        reviewed = await client.patch(
+            f"/api/cases/{case_id}/investigation/submissions/{submission['id']}",
+            json={"sufficiency": "INSUFFICIENT", "review_note": "Does not cover the sampled lines."},
+        )
+        assert reviewed.status_code == 200, reviewed.text
+
+        current = await self._reload(client, case_id, request["id"])
+        answered = next(i for i in current["items"] if i["id"] == item["id"])
+        assert answered["status"] == "INSUFFICIENT"
+        assert answered["outstanding"] is True
+        assert current["progress"]["received"] == 1
+        assert current["progress"]["insufficient"] == 1
+        assert current["progress"]["outstanding"] == 2
+        # Nothing has been answered, so the request has not moved past sent.
+        assert current["status"] == "SENT"
+
+    async def test_a_request_is_received_only_once_every_item_is(self, client, sent_request, answers):
+        case_id, request = sent_request
+        for index, item in enumerate(request["items"]):
+            await _upload(
+                client, case_id, item["document_kind"], f"answer-{index}.xlsx", answers[index], item["id"]
+            )
+        current = await self._reload(client, case_id, request["id"])
+        assert current["status"] == "RECEIVED"
+        assert current["progress"]["outstanding"] == 0
+
+    async def test_withdrawing_an_item_is_counted_apart_from_a_failure_to_supply(
+        self, client, sent_request, answers
+    ):
+        """Deciding we no longer need something is not the taxpayer defaulting."""
+        case_id, request = sent_request
+        keep, drop = request["items"]
+        withdrawn = await client.patch(
+            f"/api/cases/{case_id}/investigation/requests/items/{drop['id']}",
+            json={"status": "WITHDRAWN", "note": "Answered by the register itself."},
+        )
+        assert withdrawn.status_code == 200, withdrawn.text
+        assert withdrawn.json()["status"] == "WITHDRAWN"
+
+        await _upload(client, case_id, keep["document_kind"], "answer.xlsx", answers[0], keep["id"])
+        current = await self._reload(client, case_id, request["id"])
+        assert current["progress"]["withdrawn"] == 1
+        assert current["progress"]["outstanding"] == 0
+        # Every item still in play has come back, so the request has.
+        assert current["status"] == "RECEIVED"
+
+    async def test_a_request_is_overdue_only_while_something_is_missing(self, client, sent_request, answers):
+        case_id, request = sent_request
+        # The letter carries the deadline, so drafting it is what dates the request.
+        drafted = await client.post(
+            f"/api/cases/{case_id}/investigation/correspondence/request",
+            json={"request_id": request["id"], "due_at": "2020-01-31"},
+        )
+        assert drafted.status_code == 201, drafted.text
+
+        current = await self._reload(client, case_id, request["id"])
+        assert current["due_at"] == "2020-01-31"
+        assert current["overdue"] is True
+
+        for index, item in enumerate(request["items"]):
+            await _upload(
+                client, case_id, item["document_kind"], f"answer-{index}.xlsx", answers[index], item["id"]
+            )
+        current = await self._reload(client, case_id, request["id"])
+        assert current["overdue"] is False, "nothing outstanding, so nothing late"
+
+    async def test_the_review_is_recorded_on_the_timeline(self, client, sent_request, answers):
+        case_id, request = sent_request
+        item = request["items"][0]
+        await _upload(client, case_id, item["document_kind"], "answer.xlsx", answers[0], item["id"])
+        current = await self._reload(client, case_id, request["id"])
+        submission = next(i for i in current["items"] if i["id"] == item["id"])["submissions"][0]
+        await client.patch(
+            f"/api/cases/{case_id}/investigation/submissions/{submission['id']}",
+            json={"sufficiency": "SUFFICIENT", "reviewed_by": "Mohammed Al-Balawi"},
+        )
+
+        timeline = (await client.get(f"/api/cases/{case_id}/investigation/timeline")).json()
+        reviewed = [e for e in timeline["entries"] if e["event_type"] == "EVIDENCE_REVIEWED"]
+        assert reviewed, "the judgement left no trace"
+        assert reviewed[0]["actor"] == "Mohammed Al-Balawi"
+
+
+class TestCoverage:
+    """The tab has to say what it did not look at, not just what passed."""
+
+    async def test_the_scope_statement_names_what_was_examined(self, client, case_id, pack):
+        await _upload_pack(client, case_id, pack)
+        await _run_round(client, case_id)
+
+        view = (await client.get(f"/api/cases/{case_id}/investigation/validation")).json()
+        completeness = view["completeness"]
+        assert "This round examined" in completeness["statement"]
+        for label in ("VAT return", "sales register", "purchase register"):
+            assert label in completeness["statement"], completeness["statement"]
+        # The full initial pack still does not run everything: the evidence
+        # rules are dormant until the taxpayer supplies what they read. Saying
+        # so is the whole point of the panel.
+        assert completeness["checks_ran"] < completeness["checks_total"]
+        assert "sales invoices" in completeness["statement"]
+        assert "trial balance" in completeness["statement"]
+
+    async def test_a_partial_pack_names_the_documents_it_wanted(self, client, case_id, pack):
+        """The point of the panel: 'nothing failed' must not read as 'all clear'."""
+        await _upload(client, case_id, "SALES_REGISTER", "sales.xlsx", pack.sales_register)
+        await _run_round(client, case_id)
+
+        view = (await client.get(f"/api/cases/{case_id}/investigation/validation")).json()
+        completeness = view["completeness"]
+        assert completeness["gaps"], "a pack this thin left no gaps"
+        assert completeness["checks_ran"] < completeness["checks_total"]
+        # The missing inputs come from each rule's own declaration, not from
+        # reading its message back.
+        assert "for want of the" in completeness["statement"]
+        assert "VAT return" in completeness["statement"], completeness["statement"]
+        assert "purchase register" in completeness["statement"]
+        # And every gap still names its own reason, for the drill-down.
+        assert all(gap["reason"] for gap in completeness["gaps"])
+
+    async def test_the_data_it_worked_from_is_listed_with_its_sources(self, client, case_id, pack):
+        await _upload(client, case_id, "SALES_REGISTER", "q1.xlsx", pack.sales_register)
+        await _upload(client, case_id, "SALES_REGISTER", "q2.xlsx", generate_pack().sales_register)
+        await _run_round(client, case_id)
+
+        view = (await client.get(f"/api/cases/{case_id}/investigation/validation")).json()
+        sales = next(d for d in view["completeness"]["datasets"] if d["document_kind"] == "SALES_REGISTER")
+        assert len(sales["sources"]) == 2
+        assert "q1.xlsx" in sales["sources"][0]
+        assert sales["rows"] > 0
+
+    async def test_the_analytical_rules_are_shown(self, client, case_id, pack):
+        """They ran on every round and were rendered nowhere."""
+        await _upload_pack(client, case_id, pack)
+        await _run_round(client, case_id)
+
+        view = (await client.get(f"/api/cases/{case_id}/investigation/validation")).json()
+        analytical = next(s for s in view["sections"] if s["key"] == "analytical")
+        codes = {r["rule_code"] for r in analytical["results"]}
+        assert {"AN-RAT-001", "AN-RAT-002", "AN-ZRO-001", "AN-REF-001"} <= codes
+
+    async def test_outstanding_evidence_is_stated_beside_the_results(self, client, case_id, pack):
+        await _upload_pack(client, case_id, pack)
+        await _run_round(client, case_id)
+        view = (await client.get(f"/api/cases/{case_id}/investigation/evidence")).json()
+        chosen = [view["recommendations"][0]["id"]]
+        await client.patch(
+            f"/api/cases/{case_id}/investigation/recommendations/{chosen[0]}",
+            json={"status": "APPROVED"},
+        )
+        created = await client.post(
+            f"/api/cases/{case_id}/investigation/requests",
+            json={"recommendation_ids": chosen, "notes": ""},
+        )
+        await client.patch(
+            f"/api/cases/{case_id}/investigation/requests/{created.json()['id']}",
+            json={"status": "SENT"},
+        )
+
+        validation = (await client.get(f"/api/cases/{case_id}/investigation/validation")).json()
+        completeness = validation["completeness"]
+        assert completeness["requests_sent"] == 1
+        assert completeness["items_outstanding"] == completeness["items_asked"]
+        assert "remain outstanding" in completeness["statement"]

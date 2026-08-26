@@ -1,6 +1,7 @@
 """Read and write operations behind the investigation workspace."""
 
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
 
@@ -14,6 +15,7 @@ from ..domain.documents import (
     DOCUMENT_KIND_LABELS,
     DocumentKind,
     DocumentPack,
+    EvidenceSufficiency,
     ValidationStatus,
 )
 from ..domain.money import MaterialityPolicy, quantise
@@ -57,6 +59,9 @@ from .models import (
     RuleResult,
     TaxpayerRequest,
 )
+
+#: The document behind each parsed dataset, for reporting what is missing.
+_DATASET_DOCUMENTS = {dataset: kind for kind, dataset in DOCUMENT_TO_DATASET.items()}
 
 #: Which dataset each attachable kind produces, for the pack view.
 _SLOT_DATASETS = {kind: dataset for kind, dataset in DOCUMENT_TO_DATASET.items() if kind in ATTACHABLE_KINDS}
@@ -322,12 +327,172 @@ async def _additional_evidence(session: AsyncSession, case_id: uuid.UUID) -> lis
 
 
 # ------------------------------------------- tab 2: validation & calculations
+#: Reconciliation has a tab of its own, so it is the one category left out
+#: here. Everything else a round computes is shown, because a check that runs
+#: and is never displayed is worse than one that was never written.
 _SECTIONS = (
     ("vat_return", "VAT Return", RuleCategory.VAT_RETURN, DatasetKind.VAT_RETURN),
     ("sales", "Sales Register", RuleCategory.SALES, DatasetKind.SALES_REGISTER),
     ("purchase", "Purchase Register", RuleCategory.PURCHASE, DatasetKind.PURCHASE_REGISTER),
+    ("analytical", "Analytical Review", RuleCategory.ANALYTICAL, None),
+    ("pattern", "Pattern Review", RuleCategory.PATTERN, None),
     ("evidence", "Additional Evidence", RuleCategory.EVIDENCE, None),
 )
+
+
+async def _completeness(
+    session: AsyncSession,
+    case_id: uuid.UUID,
+    round_: InvestigationRound,
+    results: Sequence[RuleResult],
+) -> S.Completeness:
+    """What the round had to work with, and what it could not look at.
+
+    Assembled rather than computed: every fact here is already on the case. It
+    is gathered into one place because the counts alone read as a score, and an
+    auditor needs to know what was *not* examined before they can rely on what
+    was.
+    """
+    held: list[S.DatasetHeld] = []
+    for kind in ATTACHABLE_KINDS:
+        dataset_kind = _SLOT_DATASETS.get(kind)
+        if dataset_kind is None:
+            continue
+        dataset = await _current_dataset(session, case_id, dataset_kind)
+        if dataset is None:
+            continue
+        held.append(
+            S.DatasetHeld(
+                document_kind=kind,
+                label=DOCUMENT_KIND_LABELS[kind],
+                rows=dataset.row_count,
+                sources=[
+                    f"{source.get('filename', '')} / {source.get('sheet_name', '')}".strip(" /")
+                    for source in (dataset.sources or [])
+                ],
+                period_from=dataset.period_from,
+                period_to=dataset.period_to,
+                parse_status=dataset.parse_status,
+            )
+        )
+
+    requests = list(
+        (
+            await session.execute(
+                select(TaxpayerRequest).where(
+                    TaxpayerRequest.case_id == case_id,
+                    TaxpayerRequest.status != RequestStatus.DRAFT,
+                )
+            )
+        ).scalars()
+    )
+    progress = S.RequestProgress()
+    overdue = 0
+    for request in requests:
+        request_progress = S.RequestProgress()
+        for item in request.items:
+            submissions = await _submissions_for(session, item.id)
+            _count_item(request_progress, item.status, submissions)
+        for field in S.RequestProgress.model_fields:
+            setattr(progress, field, getattr(progress, field) + getattr(request_progress, field))
+        if _is_overdue(request, request_progress):
+            overdue += 1
+
+    gaps = [
+        S.CoverageGap(
+            rule_code=result.rule_code,
+            rule_name=result.rule_name,
+            reason=result.skipped_reason or result.summary or "No reason was recorded.",
+        )
+        for result in results
+        if result.status is RuleStatus.NOT_RUN
+    ]
+    ran = len(results) - len(gaps)
+    missing = _missing_inputs(results, {entry.document_kind for entry in held})
+
+    return S.Completeness(
+        datasets=held,
+        requests_sent=len(requests),
+        items_asked=progress.asked,
+        items_received=progress.received,
+        items_sufficient=progress.sufficient,
+        items_awaiting_review=progress.awaiting_review,
+        items_outstanding=progress.outstanding,
+        items_withdrawn=progress.withdrawn,
+        overdue_requests=overdue,
+        checks_total=len(results),
+        checks_ran=ran,
+        gaps=gaps,
+        statement=_scope_statement(held, gaps, missing, progress),
+    )
+
+
+def _missing_inputs(results: Sequence[RuleResult], held: set[DocumentKind]) -> list[str]:
+    """The documents the checks that did not run were asking for.
+
+    Taken from each rule's own declaration rather than parsed back out of its
+    message, so the list is the engine's, not a reading of prose.
+    """
+    from ..rules.registry import get_rule
+
+    wanted: set[DocumentKind] = set()
+    for result in results:
+        if result.status is not RuleStatus.NOT_RUN:
+            continue
+        rule = get_rule(result.rule_code)
+        if rule is None:
+            continue
+        for dataset_kind in rule.spec.requires:
+            kind = _DATASET_DOCUMENTS.get(dataset_kind)
+            if kind is not None and kind not in held:
+                wanted.add(kind)
+    return sorted(_mid_sentence(DOCUMENT_KIND_LABELS[kind]) for kind in wanted)
+
+
+def _mid_sentence(label: str) -> str:
+    """Lowercases a label for use inside a sentence, leaving acronyms alone."""
+    return " ".join(word if word.isupper() else word.lower() for word in label.split())
+
+
+def _scope_statement(
+    held: list[S.DatasetHeld],
+    gaps: list[S.CoverageGap],
+    missing: list[str],
+    progress: S.RequestProgress,
+) -> str:
+    """One sentence the auditor can put straight into the report.
+
+    Names what was examined and what was not, because an audit is only
+    defensible if its limits are stated as plainly as its findings.
+    """
+    if not held:
+        return "Nothing has been analysed: no data is attached to this case."
+
+    examined = _join([_mid_sentence(entry.label) for entry in held])
+    sentence = f"This round examined the {examined}."
+
+    if gaps:
+        sentence += f" {len(gaps)} check(s) could not run"
+        sentence += f", for want of the {_join(missing)}." if missing else "."
+
+    if progress.outstanding:
+        sentence += (
+            f" {progress.outstanding} of {progress.asked - progress.withdrawn} item(s) requested "
+            f"from the taxpayer remain outstanding."
+        )
+    elif progress.asked:
+        sentence += " Everything requested from the taxpayer has been received."
+    if progress.awaiting_review:
+        sentence += f" {progress.awaiting_review} received document(s) have not yet been judged sufficient."
+    return sentence
+
+
+def _join(parts: list[str]) -> str:
+    if not parts:
+        return ""
+    if len(parts) == 1:
+        return parts[0]
+    return f"{', '.join(parts[:-1])} and {parts[-1]}"
 
 
 async def validation(session: AsyncSession, case_id: uuid.UUID, round_number: int | None) -> S.ValidationView:
@@ -348,7 +513,6 @@ async def validation(session: AsyncSession, case_id: uuid.UUID, round_number: in
     sections: list[S.ValidationSection] = []
     for key, label, category, dataset_kind in _SECTIONS:
         subset = [r for r in results if r.category is category]
-        # Reconciliation and analytical results are shown on their own tabs.
         if not subset:
             continue
         dataset = await _current_dataset(session, case_id, dataset_kind) if dataset_kind else None
@@ -367,7 +531,12 @@ async def validation(session: AsyncSession, case_id: uuid.UUID, round_number: in
             )
         )
 
-    return S.ValidationView(round_number=round_.round_number, sections=sections, totals=round_.summary)
+    return S.ValidationView(
+        round_number=round_.round_number,
+        sections=sections,
+        totals=round_.summary,
+        completeness=await _completeness(session, case_id, round_, results),
+    )
 
 
 async def rule_exceptions(
@@ -553,6 +722,233 @@ def _decision_dict(decision: FlagDecision | None) -> dict | None:
 
 
 # --------------------------------------------------- tab 5: evidence requests
+# --------------------------------------------------- evidence completeness
+#: Arrival and sufficiency are separate facts, and only one of them is a
+#: judgement. Nothing here infers a judgement from an arrival.
+_ANSWERED = (RequestItemStatus.RECEIVED,)
+
+
+async def _submissions_for(session: AsyncSession, item_id: uuid.UUID) -> list[S.SubmissionOut]:
+    rows = (
+        (
+            await session.execute(
+                select(EvidenceSubmission, CaseDocument.filename)
+                .join(CaseDocument, CaseDocument.id == EvidenceSubmission.document_id)
+                .where(EvidenceSubmission.request_item_id == item_id)
+                .order_by(EvidenceSubmission.received_at)
+            )
+        )
+        .tuples()
+        .all()
+    )
+    return [
+        S.SubmissionOut(
+            id=submission.id,
+            document_id=submission.document_id,
+            filename=filename,
+            received_at=submission.received_at,
+            sufficiency=submission.sufficiency,
+            reviewed_by=submission.reviewed_by,
+            review_note=submission.review_note or "",
+        )
+        for submission, filename in rows
+    ]
+
+
+def _count_item(
+    progress: S.RequestProgress, status: RequestItemStatus, submissions: list[S.SubmissionOut]
+) -> None:
+    progress.asked += 1
+    if status is RequestItemStatus.WITHDRAWN:
+        progress.withdrawn += 1
+        return
+    if submissions:
+        progress.received += 1
+    judgements = {s.sufficiency for s in submissions}
+    if EvidenceSufficiency.SUFFICIENT.value in judgements:
+        progress.sufficient += 1
+    elif EvidenceSufficiency.INSUFFICIENT.value in judgements:
+        progress.insufficient += 1
+    elif submissions:
+        progress.awaiting_review += 1
+    if status in (RequestItemStatus.OUTSTANDING, RequestItemStatus.INSUFFICIENT):
+        progress.outstanding += 1
+
+
+def _is_overdue(request: TaxpayerRequest, progress: S.RequestProgress) -> bool:
+    """Past its date with something still outstanding.
+
+    Nothing is overdue once everything asked for has come back, and a request
+    the auditor has not sent cannot be late.
+    """
+    if request.due_at is None or not progress.outstanding:
+        return False
+    if request.status in (RequestStatus.DRAFT, RequestStatus.APPROVED, RequestStatus.CLOSED):
+        return False
+    return request.due_at < datetime.now(UTC).date()
+
+
+def _item_status(current: RequestItemStatus, submissions: list[EvidenceSubmission]) -> RequestItemStatus:
+    """What an item's status follows from, once the facts are in.
+
+    An auditor's withdrawal is their decision and is never recomputed. Otherwise
+    the item is outstanding until something arrives, received once it has, and
+    insufficient only when a reviewer has said the arrival does not answer it.
+    """
+    if current is RequestItemStatus.WITHDRAWN:
+        return current
+    if not submissions:
+        return RequestItemStatus.OUTSTANDING
+    judgements = {s.sufficiency for s in submissions}
+    if EvidenceSufficiency.SUFFICIENT.value in judgements:
+        return RequestItemStatus.RECEIVED
+    if EvidenceSufficiency.INSUFFICIENT.value in judgements:
+        return RequestItemStatus.INSUFFICIENT
+    return RequestItemStatus.RECEIVED
+
+
+def _request_status(current: RequestStatus, items: list[RequestItem]) -> RequestStatus:
+    """How far through a sent request is, from its items.
+
+    Only ever moves a request that has been sent. Draft and closed are the
+    auditor's own states and are left where they put them.
+    """
+    if current in (RequestStatus.DRAFT, RequestStatus.APPROVED, RequestStatus.CLOSED):
+        return current
+    live = [item for item in items if item.status is not RequestItemStatus.WITHDRAWN]
+    if not live:
+        return current
+    answered = [item for item in live if item.status in _ANSWERED]
+    if len(answered) == len(live):
+        return RequestStatus.RECEIVED
+    return RequestStatus.PARTIALLY_RECEIVED if answered else RequestStatus.SENT
+
+
+async def resettle_request(session: AsyncSession, item: RequestItem) -> None:
+    """Recomputes an item and its request after the facts behind them change."""
+    submissions = list(
+        (
+            await session.execute(
+                select(EvidenceSubmission).where(EvidenceSubmission.request_item_id == item.id)
+            )
+        ).scalars()
+    )
+    item.status = _item_status(item.status, submissions)
+    request = await session.get(TaxpayerRequest, item.request_id)
+    if request is None:
+        return
+    items = list(
+        (await session.execute(select(RequestItem).where(RequestItem.request_id == request.id))).scalars()
+    )
+    request.status = _request_status(request.status, items)
+    await session.flush()
+
+
+async def review_submission(
+    session: AsyncSession, case_id: uuid.UUID, submission_id: uuid.UUID, payload: S.SufficiencyReview
+) -> S.SubmissionOut | None:
+    """Records whether a received document actually answers what was asked.
+
+    This is the judgement the platform has always distinguished from receipt and
+    could not, until now, record. It is a person's, and it is attributed.
+    """
+    submission = await session.get(EvidenceSubmission, submission_id)
+    if submission is None:
+        return None
+    item = await session.get(RequestItem, submission.request_item_id)
+    request = await session.get(TaxpayerRequest, item.request_id) if item else None
+    if item is None or request is None or request.case_id != case_id:
+        return None
+
+    submission.sufficiency = payload.sufficiency.value
+    submission.reviewed_by = payload.reviewed_by
+    submission.review_note = payload.review_note
+    await session.flush()
+    await resettle_request(session, item)
+
+    document = await session.get(CaseDocument, submission.document_id)
+    filename = document.filename if document else ""
+    session.add(
+        InvestigationEvent(
+            case_id=case_id,
+            event_type=EventType.EVIDENCE_REVIEWED,
+            title=f"Evidence {payload.sufficiency.value.lower().replace('_', ' ')}: {filename}",
+            detail={
+                "filename": filename,
+                "sufficiency": payload.sufficiency.value,
+                "request_number": request.request_number,
+                "item": item.description,
+            },
+            actor=payload.reviewed_by,
+        )
+    )
+    await session.flush()
+    return S.SubmissionOut(
+        id=submission.id,
+        document_id=submission.document_id,
+        filename=filename,
+        received_at=submission.received_at,
+        sufficiency=submission.sufficiency,
+        reviewed_by=submission.reviewed_by,
+        review_note=submission.review_note or "",
+    )
+
+
+async def update_request_item(
+    session: AsyncSession, case_id: uuid.UUID, item_id: uuid.UUID, payload: S.RequestItemUpdate
+) -> S.RequestItemOut | None:
+    """Withdraws an item, or puts a withdrawn one back.
+
+    Withdrawing says the audit no longer needs this - which is a different thing
+    from the taxpayer failing to supply it, and the completeness figures count
+    it separately for exactly that reason.
+    """
+    item = await session.get(RequestItem, item_id)
+    request = await session.get(TaxpayerRequest, item.request_id) if item else None
+    if item is None or request is None or request.case_id != case_id:
+        return None
+
+    item.status = payload.status
+    await session.flush()
+    if payload.status is not RequestItemStatus.WITHDRAWN:
+        await resettle_request(session, item)
+    else:
+        request.status = _request_status(
+            request.status,
+            list(
+                (
+                    await session.execute(select(RequestItem).where(RequestItem.request_id == request.id))
+                ).scalars()
+            ),
+        )
+    session.add(
+        InvestigationEvent(
+            case_id=case_id,
+            event_type=EventType.EVIDENCE_REVIEWED,
+            title=f"Request item {payload.status.value.lower()}: {item.description[:60]}",
+            detail={
+                "request_number": request.request_number,
+                "status": payload.status.value,
+                "note": payload.note,
+            },
+            actor="Auditor",
+        )
+    )
+    await session.flush()
+    submissions = await _submissions_for(session, item.id)
+    return S.RequestItemOut(
+        id=item.id,
+        document_kind=item.document_kind,
+        kind_label=DOCUMENT_KIND_LABELS.get(item.document_kind, item.document_kind.value),
+        description=item.description,
+        status=item.status,
+        transaction_refs=list(item.transaction_refs or []),
+        received_documents=[s.filename for s in submissions],
+        submissions=submissions,
+        outstanding=item.status in (RequestItemStatus.OUTSTANDING, RequestItemStatus.INSUFFICIENT),
+    )
+
+
 async def evidence_view(
     session: AsyncSession, case_id: uuid.UUID, round_number: int | None
 ) -> S.EvidenceView:
@@ -609,18 +1005,9 @@ async def evidence_view(
         )
     ).scalars():
         items, flags = [], set()
+        progress = S.RequestProgress()
         for item in request.items:
-            received = (
-                (
-                    await session.execute(
-                        select(CaseDocument.filename)
-                        .join(EvidenceSubmission, EvidenceSubmission.document_id == CaseDocument.id)
-                        .where(EvidenceSubmission.request_item_id == item.id)
-                    )
-                )
-                .scalars()
-                .all()
-            )
+            submissions = await _submissions_for(session, item.id)
             if item.flag_id:
                 flag = await session.get(AuditFlag, item.flag_id)
                 if flag:
@@ -633,9 +1020,14 @@ async def evidence_view(
                     description=item.description,
                     status=item.status,
                     transaction_refs=list(item.transaction_refs or []),
-                    received_documents=list(received),
+                    received_documents=[s.filename for s in submissions],
+                    submissions=submissions,
+                    outstanding=item.status
+                    in (RequestItemStatus.OUTSTANDING, RequestItemStatus.INSUFFICIENT),
                 )
             )
+            _count_item(progress, item.status, submissions)
+
         requests.append(
             S.TaxpayerRequestOut(
                 id=request.id,
@@ -643,8 +1035,12 @@ async def evidence_view(
                 status=request.status,
                 created_at=request.created_at,
                 sent_at=request.sent_at,
+                due_at=request.due_at,
+                closed_at=request.closed_at,
+                overdue=_is_overdue(request, progress),
                 items=items,
                 related_flags=sorted(flags),
+                progress=progress,
             )
         )
 
@@ -1383,6 +1779,10 @@ async def draft_request_letter(
     kind = CorrespondenceType.FOLLOW_UP_REQUEST if prior else CorrespondenceType.INFORMATION_REQUEST
 
     round_ = await resolve_round(session, case_id, None)
+    # The deadline the taxpayer is actually given is the one in the letter, so
+    # that is the one the request is measured against.
+    if payload.due_at is not None:
+        request.due_at = payload.due_at
     draft = corr.compose_information_request(
         header,
         lines,

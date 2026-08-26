@@ -4,12 +4,13 @@ Nothing here touches a model or a database. These are the calculations an audit
 finding would ultimately rest on, so they are tested as pure functions.
 """
 
+from collections import Counter
 from datetime import date
 from decimal import Decimal
 
 import pytest
 
-from app.demo.pack import PLANTED, generate_pack
+from app.demo.pack import PLANTED, SEQUENCE_GAP, generate_pack
 from app.domain.documents import DocumentKind
 from app.domain.money import (
     MaterialityPolicy,
@@ -22,7 +23,7 @@ from app.domain.money import (
 )
 from app.domain.vat_return import CORRECTION_LIMIT, TOTAL_COMPONENTS
 from app.ingest.registers import parse_register
-from app.investigation.enums import DatasetKind
+from app.investigation.enums import DatasetKind, RuleCategory
 from app.investigation.flags import DEFINITIONS_BY_CODE
 from app.rules.registry import (
     RegisterView,
@@ -221,9 +222,24 @@ class TestDemoPack:
     def test_registers_parse_without_mapping_confirmation(self, pack):
         sales = parse_register(pack.sales_register, DocumentKind.SALES_REGISTER)
         assert sales.rows, "no sales rows parsed"
-        assert len(sales.rows) == 1877
+        # 1,805 numbered invoices less the 7 the sequence gap withholds, plus
+        # the deliberately malformed lines added on top.
+        assert len(sales.rows) == 1870
         purchases = parse_register(pack.purchase_register, DocumentKind.PURCHASE_REGISTER)
         assert len(purchases.rows) == 918
+
+    def test_amounts_are_distributed_the_way_real_trading_values_are(self, pack):
+        """A uniform draw would fail every first-digit test for a reason that
+        has nothing to do with the taxpayer."""
+        from app.rules.patterns import BENFORD, BENFORD_ACCEPTABLE, _leading_digit
+
+        sales = parse_register(pack.sales_register, DocumentKind.SALES_REGISTER)
+        counts = Counter(_leading_digit(r.amount_excl_vat) for r in sales.rows if r.amount_excl_vat)
+        population = sum(counts.values())
+        mad = sum(
+            abs(Decimal(counts.get(digit, 0)) / population - expected) for digit, expected in BENFORD.items()
+        ) / len(BENFORD)
+        assert mad <= BENFORD_ACCEPTABLE, f"the generated pack is not Benford-natural (MAD {mad})"
 
     def test_the_header_is_found_below_a_title_block(self, pack):
         """Real exports carry a preamble; the header is not row one."""
@@ -232,7 +248,7 @@ class TestDemoPack:
 
     def test_every_planted_anomaly_is_described(self):
         """The pack documents what it plants, so a missed detection is visible."""
-        assert len(PLANTED) == 14
+        assert len(PLANTED) == 15
         for key, description in PLANTED.items():
             assert description, f"{key} is planted but not described"
 
@@ -278,6 +294,96 @@ class TestPlantedAnomaliesAreDetected:
         outcome = outcomes[code]
         assert outcome.status is not RuleStatus.NOT_RUN, f"{code} did not run"
         assert len(outcome.exceptions) == expected
+
+    def test_the_sequence_gap_is_found_and_reported_in_the_taxpayers_own_format(self, outcomes):
+        """A gap in the numbering is where an unrecorded supply hides."""
+        outcome = outcomes["SR-SEQ-001"]
+        assert outcome.status is RuleStatus.WARNING
+        assert outcome.metrics["numbers_missing"] == str(len(SEQUENCE_GAP))
+        # Two runs, not seven scattered singles.
+        assert len(outcome.exceptions) == 2
+        assert outcome.exceptions[0].reference == "SI-2025-00412 to SI-2025-00415"
+        assert outcome.exceptions[1].reference == "SI-2025-01180 to SI-2025-01182"
+
+
+class TestPatternReview:
+    """The population as a whole, rather than each line in it."""
+
+    @pytest.fixture(scope="class")
+    @classmethod
+    def outcomes(cls):
+        pack = generate_pack()
+        sales = parse_register(pack.sales_register, DocumentKind.SALES_REGISTER)
+        purchases = parse_register(pack.purchase_register, DocumentKind.PURCHASE_REGISTER)
+        ctx = RuleContext(
+            datasets={
+                DatasetKind.SALES_REGISTER: _view(DatasetKind.SALES_REGISTER, sales.rows),
+                DatasetKind.PURCHASE_REGISTER: _view(DatasetKind.PURCHASE_REGISTER, purchases.rows),
+            },
+            tolerance=TolerancePolicy(),
+            materiality=MaterialityPolicy(),
+            round_number=1,
+            period_from=date(2025, 1, 1),
+            period_to=date(2025, 3, 31),
+        )
+        return {item.rule.spec.code: item.outcome for item in execute(ctx)}
+
+    def test_every_pattern_rule_runs_on_a_full_register(self, outcomes):
+        pattern = [rule for rule in all_rules() if rule.spec.category is RuleCategory.PATTERN]
+        assert len(pattern) == 12, "expected six checks on each register"
+        for rule in pattern:
+            assert outcomes[rule.spec.code].status is not RuleStatus.NOT_RUN, rule.spec.code
+
+    def test_no_pattern_rule_asserts_a_vat_impact(self, outcomes):
+        """A pattern is an indicator. Pricing one would assert a finding the
+        evidence has not established."""
+        for rule in all_rules():
+            if rule.spec.category is not RuleCategory.PATTERN:
+                continue
+            assert outcomes[rule.spec.code].vat_impact is None, rule.spec.code
+
+    def test_every_pattern_result_states_what_it_measured(self, outcomes):
+        """An indicator an auditor cannot explain is not usable."""
+        for rule in all_rules():
+            if rule.spec.category is not RuleCategory.PATTERN:
+                continue
+            outcome = outcomes[rule.spec.code]
+            assert outcome.summary, rule.spec.code
+            assert outcome.metrics, f"{rule.spec.code} reports no measure"
+
+    def test_benford_declines_on_a_population_too_small_to_mean_anything(self):
+        from app.rules.patterns import BENFORD_MINIMUM_ROWS
+
+        rows = [
+            _row(index, f"SI-{index:05d}", Decimal("1000.00"), Decimal("150.00"), Decimal("1150.00"))
+            for index in range(1, 30)
+        ]
+        ctx = RuleContext(
+            datasets={DatasetKind.SALES_REGISTER: _view(DatasetKind.SALES_REGISTER, rows)},
+            tolerance=TolerancePolicy(),
+            materiality=MaterialityPolicy(),
+            round_number=1,
+        )
+        outcome = get_rule("SR-BEN-001").evaluate(ctx)
+        assert outcome.status is RuleStatus.NOT_RUN
+        assert str(BENFORD_MINIMUM_ROWS) in outcome.skipped_reason
+
+    def test_round_amounts_are_caught(self):
+        """A ledger written rather than recorded."""
+        rows = [
+            _row(index, f"SI-{index:05d}", Decimal("5000.00"), Decimal("750.00"), Decimal("5750.00"))
+            for index in range(1, 21)
+        ]
+        ctx = RuleContext(
+            datasets={DatasetKind.SALES_REGISTER: _view(DatasetKind.SALES_REGISTER, rows)},
+            tolerance=TolerancePolicy(),
+            materiality=MaterialityPolicy(),
+            round_number=1,
+        )
+        outcome = get_rule("SR-RND-001").evaluate(ctx)
+        assert outcome.status is RuleStatus.WARNING
+        assert outcome.metrics["share"] == "1.0000"
+        assert len(outcome.exceptions) == 20
 
 
 def _row(number: int, invoice: str, base: Decimal, vat: Decimal, total: Decimal) -> RowView:

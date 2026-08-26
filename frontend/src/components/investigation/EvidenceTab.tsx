@@ -1,8 +1,10 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import { PRIORITY_STYLES, count, humanise, sar } from '../../investigation/display'
-import type { EvidenceView, Recommendation } from '../../investigation/types'
-import { ChevronIcon, SparkIcon } from '../Icons'
+import type {
+  EvidenceView, Recommendation, RequestItem, RequestProgress, Submission,
+} from '../../investigation/types'
+import { ChevronIcon, SparkIcon, UploadIcon } from '../Icons'
 import { StateNotice } from '../StateNotice'
 import { Chip, EmptyState, Figure, Notice, Panel } from './primitives'
 import { CorrespondenceEditor } from './CorrespondenceEditor'
@@ -95,9 +97,12 @@ export function EvidenceTab({
                 title={request.requestNumber}
                 subtitle={`${request.items.length} item(s) · created ${formatDateTime(request.createdAt)}${
                   request.sentAt ? ` · sent ${formatDateTime(request.sentAt)}` : ''
-                }`}
+                }${request.dueAt ? ` · due ${request.dueAt}` : ''}`}
                 action={
                   <div className="flex items-center gap-2">
+                    {request.overdue ? (
+                      <Chip label="Overdue" tone="bg-rose-50 text-rose-700 ring-rose-200" />
+                    ) : null}
                     {request.status === 'DRAFT' ? (
                       <button type="button" className="btn-secondary py-1 text-xs"
                               onClick={() => act(() => investigationApi.updateRequest(caseId, request.id, 'SENT'), request.id)}>
@@ -120,29 +125,17 @@ export function EvidenceTab({
                       </li>
                     ))}
                   </ol>
+                  <ProgressLine progress={request.progress} />
                   <ul className="mt-3 space-y-2">
                     {request.items.map((item) => (
-                      <li key={item.id} className="rounded-lg border border-slate-200 px-3 py-2">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-sm text-slate-800">{item.kindLabel}</span>
-                          <Chip label={humanise(item.status)}
-                                tone={item.status === 'RECEIVED'
-                                  ? 'bg-brand-50 text-brand-700 ring-brand-200'
-                                  : 'bg-amber-50 text-amber-800 ring-amber-200'} />
-                        </div>
-                        <p className="mt-0.5 text-xs text-slate-500">{item.description}</p>
-                        {item.transactionRefs.length > 0 ? (
-                          <p className="mt-1 font-mono text-[10px] text-slate-400">
-                            {item.transactionRefs.slice(0, 6).join(', ')}
-                            {item.transactionRefs.length > 6 ? ` +${item.transactionRefs.length - 6} more` : ''}
-                          </p>
-                        ) : null}
-                        {item.receivedDocuments.length > 0 ? (
-                          <p className="mt-1 text-[11px] text-brand-700">
-                            Received: {item.receivedDocuments.join(', ')}
-                          </p>
-                        ) : null}
-                      </li>
+                      <RequestItemRow
+                        key={item.id}
+                        caseId={caseId}
+                        item={item}
+                        busy={busy === item.id}
+                        onRefresh={onRefresh}
+                        onAct={act}
+                      />
                     ))}
                   </ul>
 
@@ -317,6 +310,236 @@ function RecommendationCard({
           </button>
         </div>
       ) : null}
+    </li>
+  )
+}
+
+
+/** What was asked for against what has come back. Withdrawn counts apart. */
+function ProgressLine({ progress }: { progress: RequestProgress }) {
+  const parts = [
+    `${progress.received} of ${progress.asked - progress.withdrawn} received`,
+    progress.sufficient ? `${progress.sufficient} sufficient` : null,
+    progress.insufficient ? `${progress.insufficient} insufficient` : null,
+    progress.awaitingReview ? `${progress.awaitingReview} awaiting review` : null,
+    progress.withdrawn ? `${progress.withdrawn} withdrawn` : null,
+  ].filter(Boolean)
+
+  return (
+    <p className="mt-2 text-xs text-slate-600">
+      {parts.join(' · ')}
+      {progress.outstanding > 0 ? (
+        <span className="text-amber-800"> · {progress.outstanding} still outstanding</span>
+      ) : (
+        <span className="text-brand-700"> · nothing outstanding</span>
+      )}
+    </p>
+  )
+}
+
+const ITEM_TONE: Record<string, string> = {
+  RECEIVED: 'bg-brand-50 text-brand-700 ring-brand-200',
+  INSUFFICIENT: 'bg-rose-50 text-rose-700 ring-rose-200',
+  WITHDRAWN: 'bg-slate-100 text-slate-500 ring-slate-200',
+  OUTSTANDING: 'bg-amber-50 text-amber-800 ring-amber-200',
+}
+
+function RequestItemRow({
+  caseId,
+  item,
+  busy,
+  onRefresh,
+  onAct,
+}: {
+  caseId: string
+  item: RequestItem
+  busy: boolean
+  onRefresh: () => void
+  onAct: (action: () => Promise<unknown>, key: string) => void
+}) {
+  const inputRef = useRef<HTMLInputElement>(null)
+  const withdrawn = item.status === 'WITHDRAWN'
+
+  return (
+    <li className={`rounded-lg border px-3 py-2 ${withdrawn ? 'border-slate-200 bg-slate-50' : 'border-slate-200'}`}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className={`text-sm ${withdrawn ? 'text-slate-500 line-through' : 'text-slate-800'}`}>
+          {item.kindLabel}
+        </span>
+        <Chip label={humanise(item.status)} tone={ITEM_TONE[item.status] ?? ITEM_TONE.OUTSTANDING} />
+      </div>
+      <p className="mt-0.5 text-xs text-slate-500">{item.description}</p>
+      {item.transactionRefs.length > 0 ? (
+        <p className="mt-1 font-mono text-[10px] text-slate-400">
+          {item.transactionRefs.slice(0, 6).join(', ')}
+          {item.transactionRefs.length > 6 ? ` +${item.transactionRefs.length - 6} more` : ''}
+        </p>
+      ) : null}
+
+      {item.submissions.length > 0 ? (
+        <ul className="mt-2 space-y-1.5">
+          {item.submissions.map((submission) => (
+            <SubmissionRow
+              key={submission.id}
+              caseId={caseId}
+              submission={submission}
+              busy={busy}
+              onAct={onAct}
+            />
+          ))}
+        </ul>
+      ) : null}
+
+      {!withdrawn ? (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className="btn-secondary py-1 text-xs"
+            disabled={busy}
+            onClick={() => inputRef.current?.click()}
+          >
+            <UploadIcon className="h-3.5 w-3.5" />
+            {item.submissions.length ? 'Attach another' : 'Attach what answers this'}
+          </button>
+          <button
+            type="button"
+            className="text-xs text-slate-500 transition hover:text-slate-800"
+            disabled={busy}
+            onClick={() =>
+              onAct(
+                () => investigationApi.updateRequestItem(caseId, item.id, { status: 'WITHDRAWN' }),
+                item.id,
+              )
+            }
+          >
+            No longer needed
+          </button>
+          <input
+            ref={inputRef}
+            type="file"
+            accept=".xlsx,.xlsm,.xls"
+            multiple
+            className="hidden"
+            onChange={(event) => {
+              const files = event.target.files
+              event.target.value = ''
+              if (!files || files.length === 0) return
+              onAct(
+                async () => {
+                  await investigationApi.uploadDocuments(
+                    caseId, item.documentKind, Array.from(files), item.id,
+                  )
+                  onRefresh()
+                },
+                item.id,
+              )
+            }}
+          />
+        </div>
+      ) : (
+        <button
+          type="button"
+          className="mt-2 text-xs text-slate-500 transition hover:text-slate-800"
+          disabled={busy}
+          onClick={() =>
+            onAct(
+              () => investigationApi.updateRequestItem(caseId, item.id, { status: 'OUTSTANDING' }),
+              item.id,
+            )
+          }
+        >
+          Put back in play
+        </button>
+      )}
+    </li>
+  )
+}
+
+/**
+ * One received document, and the judgement on it.
+ *
+ * Receiving a document has never made the evidence sufficient. This is where a
+ * named person says whether it answers the question, and nothing infers it.
+ */
+function SubmissionRow({
+  caseId,
+  submission,
+  busy,
+  onAct,
+}: {
+  caseId: string
+  submission: Submission
+  busy: boolean
+  onAct: (action: () => Promise<unknown>, key: string) => void
+}) {
+  const [note, setNote] = useState('')
+  const [open, setOpen] = useState(false)
+  const judged = submission.sufficiency !== 'PENDING_REVIEW'
+
+  function review(sufficiency: 'SUFFICIENT' | 'INSUFFICIENT') {
+    onAct(
+      () =>
+        investigationApi.reviewSubmission(caseId, submission.id, {
+          sufficiency,
+          reviewNote: note,
+        }),
+      submission.id,
+    )
+    setOpen(false)
+  }
+
+  return (
+    <li className="rounded-md bg-slate-50 px-2.5 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="min-w-0 truncate text-xs font-medium text-slate-700">{submission.filename}</span>
+        <Chip
+          label={judged ? humanise(submission.sufficiency) : 'Awaiting review'}
+          tone={
+            submission.sufficiency === 'SUFFICIENT'
+              ? 'bg-brand-50 text-brand-700 ring-brand-200'
+              : submission.sufficiency === 'INSUFFICIENT'
+                ? 'bg-rose-50 text-rose-700 ring-rose-200'
+                : 'bg-slate-100 text-slate-500 ring-slate-200'
+          }
+        />
+      </div>
+      {judged ? (
+        <p className="mt-0.5 text-[11px] text-slate-500">
+          {submission.reviewedBy ? `Reviewed by ${submission.reviewedBy}` : 'Reviewed'}
+          {submission.reviewNote ? ` — ${submission.reviewNote}` : ''}
+        </p>
+      ) : null}
+
+      {open ? (
+        <div className="mt-2 space-y-2">
+          <textarea
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+            rows={2}
+            placeholder="What does this document establish, or fail to?"
+            className="w-full rounded-md border border-slate-300 px-2 py-1.5 text-xs"
+          />
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="btn-primary py-1 text-xs" disabled={busy}
+                    onClick={() => review('SUFFICIENT')}>
+              It answers the question
+            </button>
+            <button type="button" className="btn-secondary py-1 text-xs" disabled={busy}
+                    onClick={() => review('INSUFFICIENT')}>
+              It does not
+            </button>
+            <button type="button" className="text-xs text-slate-500 hover:text-slate-800"
+                    onClick={() => setOpen(false)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button type="button" className="mt-1 text-[11px] text-brand-700 transition hover:text-brand-800"
+                onClick={() => setOpen(true)}>
+          {judged ? 'Change the judgement' : 'Record a judgement'}
+        </button>
+      )}
     </li>
   )
 }

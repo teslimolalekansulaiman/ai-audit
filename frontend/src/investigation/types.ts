@@ -102,8 +102,31 @@ export interface ValidationSection {
   passed: number; warnings: number; exceptions: number; notRun: number; results: RuleResult[]
 }
 
+/** One population this round analysed, and where it came from. */
+export interface DatasetHeld {
+  documentKind: string; label: string; rows: number; sources: string[]
+  periodFrom: string | null; periodTo: string | null; parseStatus: string | null
+}
+
+/** A check that could not run, and what would let it. */
+export interface CoverageGap {
+  ruleCode: string; ruleName: string; reason: string
+}
+
+/** What this round had to work with, and what it could not look at. */
+export interface Completeness {
+  datasets: DatasetHeld[]
+  requestsSent: number; itemsAsked: number; itemsReceived: number
+  itemsSufficient: number; itemsAwaitingReview: number
+  itemsOutstanding: number; itemsWithdrawn: number; overdueRequests: number
+  checksTotal: number; checksRan: number
+  gaps: CoverageGap[]
+  statement: string
+}
+
 export interface ValidationView {
   roundNumber: number; sections: ValidationSection[]; totals: Record<string, string | number>
+  completeness: Completeness
 }
 
 export interface ReconciliationItem {
@@ -163,14 +186,29 @@ export interface Recommendation {
   auditorComment: string; samples: SampleItem[]
 }
 
+/** One document the taxpayer sent against one request item. */
+export interface Submission {
+  id: string; documentId: string; filename: string; receivedAt: string
+  sufficiency: 'PENDING_REVIEW' | 'SUFFICIENT' | 'INSUFFICIENT'
+  reviewedBy: string | null; reviewNote: string
+}
+
+/** What was asked for against what has actually come back. */
+export interface RequestProgress {
+  asked: number; received: number; sufficient: number; insufficient: number
+  outstanding: number; withdrawn: number; awaitingReview: number
+}
+
 export interface RequestItem {
   id: string; documentKind: string; kindLabel: string; description: string
   status: string; transactionRefs: string[]; receivedDocuments: string[]
+  submissions: Submission[]; outstanding: boolean
 }
 
 export interface TaxpayerRequest {
   id: string; requestNumber: string; status: RequestStatus; createdAt: string
-  sentAt: string | null; items: RequestItem[]; relatedFlags: string[]
+  sentAt: string | null; dueAt: string | null; closedAt: string | null; overdue: boolean
+  items: RequestItem[]; relatedFlags: string[]; progress: RequestProgress
 }
 
 export interface EvidenceView {
