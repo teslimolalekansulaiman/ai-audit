@@ -25,3 +25,6 @@ __pycache__/
 
 # Seeded design canvas: a 2.4 MB build artifact rebuilt from the .dc.html sources.
 docs/design/*-redesign.html
+
+# Lockfile from running the project with uv; the README uses pip and a venv.
+backend/uv.lock
