@@ -35,7 +35,7 @@ want of the purchase register, sales invoices, sales register and trial balance.
 
 | # | Step | Status |
 |---|------|--------|
-| 1 | Upload & classify | reviewed — approach accepted for the POC |
+| 1 | Upload & classify | reviewed · 1.1 fixed · 1.2-1.4 open |
 | 2 | Parse | in review |
 | 3 | Run the checks | not started |
 | 4 | Raise flags | not started |
@@ -58,6 +58,8 @@ Sheets assigned to a kind are then parsed into one dataset spanning every
 contributing file and tab (`app/investigation/ingestion.py:176`).
 
 ### 1.1 · A stated kind silently overrides detection — and borrows its confidence
+
+**FIXED** — see the resolution at the end of this section.
 
 **Severity: high.** This is the step's one real defect, and the flow above walks
 straight into it: from round 2 onward every upload answers a request item, which
@@ -165,3 +167,41 @@ reviewable, which a model would not.
 **Accepting the approach does not dispose of 1.1.** That defect bypasses
 classification rather than being part of it — the engine scored the file
 correctly and a form field overruled it.
+
+### 1.1 · Resolved
+
+A stated kind is now treated as an expectation and compared against the reading.
+Agreement, or an engine that could not commit, files it as before. A confident
+contradiction holds the sheet and says why:
+
+> Filed as purchase register, but reads as a sales register: 8 invoice column(s)
+> matched, and the sheet names the customer; titled "sales register". Choose
+> which it is.
+
+No new screen: this routes into the holding area that near-ties already use, and
+the contradicted label joins the candidate list so the auditor is offered both
+sides of the actual argument rather than the engine's runners-up.
+
+`AUDITOR_CONFIRMED` is no longer written on upload at all. Only `assign_sheet`
+sets it, because only there has a person chosen. The API response now carries
+`detected_kind`, so a confidence is quoted against the kind the engine picked
+rather than beside one it rejected.
+
+Changed: `app/investigation/ingestion.py`, `app/routers/investigation.py`.
+Tests: two added, 559 pass.
+
+One existing test was rewritten rather than weakened.
+`test_the_auditor_can_move_a_sheet_to_another_kind` set itself up by mislabelling
+a file and relying on the override to place it — the behaviour just removed. Its
+subject is the auditor moving a sheet, so it now lands the sheet on the engine's
+own reading and moves it from there.
+
+**Running the integration tests.** `conftest.py` defaults `TEST_DATABASE_URL` to
+port 55432, which nothing in the compose file serves, so all 152 integration
+tests error out as connection failures on a plain `pytest`. Against a local
+Postgres:
+
+    TEST_DATABASE_URL="postgresql+psycopg://audit@localhost:5432/audit_test" \
+      uv run --extra dev pytest
+
+Worth settling that default rather than leaving the suite looking broken.

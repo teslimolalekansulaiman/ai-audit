@@ -515,8 +515,77 @@ class TestAnOpenPack:
         # The engine's own reading is kept beside it rather than overwritten.
         assert slot["sheets"][0]["detected_kind"] is None
 
+    async def test_a_stated_kind_that_contradicts_the_engine_is_not_taken_on_trust(
+        self, client, case_id, pack
+    ):
+        """A file arriving labelled as something the engine reads differently.
+
+        Every upload from the second round onwards answers a request item, and a
+        request item supplies the kind. So a mislabelled file is not an exotic
+        case here, it is the ordinary path with one wrong value on it - and the
+        cost is the whole population: sales invoices summed as purchases put
+        every input VAT figure on the wrong side of the business.
+
+        The engine has already read the sheet by this point. Where its reading
+        contradicts the label, that is a disagreement between two sources and
+        not a fact, so it is held for a person exactly as a near-tie is.
+        """
+        response = await client.post(
+            f"/api/cases/{case_id}/investigation/documents",
+            data={"document_kind": "PURCHASE_REGISTER"},
+            files=_files("sales-register.xlsx", pack.sales_register),
+        )
+        assert response.status_code == 201, response.text
+        detected = response.json()["detected"][0]
+
+        # Nothing is filed on a label the engine disagrees with.
+        assert detected["document_kind"] is None
+
+        # The confidence and the reason describe what was *detected*. Reporting
+        # them beside the stated kind would assert the engine was certain of a
+        # reading it never made.
+        assert detected["detected_kind"] == "SALES_REGISTER"
+        assert "customer" in detected["reason"]
+
+        summary = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
+
+        # The sheet waits, naming both readings, and no purchase population was
+        # built from it.
+        assert len(summary["unassigned"]) == 1
+        pending = summary["unassigned"][0]
+        assert pending["detected_kind"] == "SALES_REGISTER"
+        assert {alt["document_kind"] for alt in pending["alternatives"]} >= {"PURCHASE_REGISTER"}
+
+        purchases = [s for s in summary["pack"] if s["document_kind"] == "PURCHASE_REGISTER"]
+        assert all(not slot["sheets"] for slot in purchases)
+
+    async def test_a_kind_nobody_chose_is_not_recorded_as_auditor_confirmed(self, client, case_id):
+        """AUDITOR_CONFIRMED has to mean an auditor confirmed it.
+
+        On upload the kind arrives in a form field. Recording that as a person's
+        decision leaves the case file unable to distinguish a judgement someone
+        made from a default nobody looked at.
+        """
+        book = _sheet("Contracts", [["Contract"], ["Party", "Value"], ["Acme", 100]])
+        await client.post(
+            f"/api/cases/{case_id}/investigation/documents",
+            data={"document_kind": "CONTRACT"},
+            files=_files("contracts.xlsx", book),
+        )
+
+        summary = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
+        slot = next(s for s in summary["pack"] if s["document_kind"] == "CONTRACT")
+        assert slot["sheets"][0]["assigned_by"] == "SYSTEM_PROPOSED"
+
     async def test_the_auditor_can_move_a_sheet_to_another_kind(self, client, case_id, pack):
-        await _upload(client, case_id, "SALES_REGISTER", "wrong.xlsx", pack.purchase_register)
+        """Moving a sheet the engine filed, which is the ordinary correction.
+
+        This used to begin by uploading the purchase register labelled as sales
+        and relying on the label being taken at its word. It no longer is - such
+        a file is held rather than filed - so the sheet is landed the way a real
+        one lands, on the engine's own reading, and then moved.
+        """
+        await _upload(client, case_id, "SALES_REGISTER", "wrong.xlsx", pack.sales_register)
         summary = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
         sales = next(s for s in summary["pack"] if s["document_kind"] == "SALES_REGISTER")
         sheet_id = sales["sheets"][0]["id"]
