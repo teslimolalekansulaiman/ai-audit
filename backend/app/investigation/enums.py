@@ -228,6 +228,10 @@ class FieldSource(StrEnum):
     NEEDS_AUDITOR_INPUT = "NEEDS_AUDITOR_INPUT"
     #: The auditor typed or corrected it.
     AUDITOR_EDITED = "AUDITOR_EDITED"
+    #: Drafted from auditor-approved findings, and awaiting their review. Kept
+    #: distinct from POPULATED so nothing generated is ever mistaken for
+    #: something the case record supplied.
+    DRAFTED = "DRAFTED"
 
 
 class ReconciliationKind(StrEnum):

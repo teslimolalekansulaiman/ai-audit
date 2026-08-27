@@ -21,6 +21,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
+from enum import StrEnum
 
 from ..domain.documents import DocumentKind
 from .enums import CorrespondenceType
@@ -108,11 +109,47 @@ class CaseHeader:
     supervisor: str = ""
 
 
+class BlockKind(StrEnum):
+    """Whether a passage may be rewritten.
+
+    The split is between what a letter *asserts* and how it is *framed*. A
+    figure, a deadline, an item the taxpayer must produce, a finding as the
+    auditor confirmed it - these are assertions, and a letter that states one
+    wrongly is a legal problem in a statutory process rather than a quality
+    problem. The framing around them is judgement: why we are asking, what to
+    lead with, how a third request after two missed deadlines should read
+    against a first one to a taxpayer who has cooperated throughout.
+    """
+
+    #: Reproduced exactly. Checked byte-for-byte after any generation.
+    ASSERTION = "ASSERTION"
+    #: May be rewritten, reordered, or replaced.
+    FRAME = "FRAME"
+
+
+@dataclass(frozen=True, slots=True)
+class Block:
+    key: str
+    kind: BlockKind
+    text: str
+
+    @property
+    def frozen(self) -> bool:
+        return self.kind is BlockKind.ASSERTION
+
+
 @dataclass(slots=True)
 class Draft:
     subject: str
+    #: The deterministic composition. Always present, always usable, and the
+    #: fallback whenever generation is unavailable or fails a check.
     body: str
     provenance: dict
+    #: The same letter as its parts, for a generator to compose around.
+    blocks: tuple[Block, ...] = ()
+
+    def frozen_text(self) -> tuple[str, ...]:
+        return tuple(block.text for block in self.blocks if block.frozen and block.text.strip())
 
 
 def _signature(case: CaseHeader) -> str:
@@ -130,6 +167,11 @@ def _signature(case: CaseHeader) -> str:
 def _period_phrase(case: CaseHeader) -> str:
     span = _period(case.tax_period_from, case.tax_period_to)
     return span or "under audit"
+
+
+def _render(blocks: list[Block]) -> str:
+    """The blocks as one letter, in the order given, separated by a blank line."""
+    return "\n\n".join(block.text.strip() for block in blocks if block.text.strip())
 
 
 def compose_information_request(
@@ -163,53 +205,60 @@ def compose_information_request(
             "documentation listed below."
         )
 
-    body = [
-        f"Dear {case.taxpayer_name},",
-        "",
-        opening,
-        "",
-        "Documents / Information Requested",
-        "",
-    ]
-
+    items = ["Documents / Information Requested", ""]
     for index, line in enumerate(lines, start=1):
-        body.append(f"{index}. {line.kind_label}")
+        items.append(f"{index}. {line.kind_label}")
         span = _period(line.period_from, line.period_to)
         if span:
-            body.append(f"   - Period / transactions: {span}")
+            items.append(f"   - Period / transactions: {span}")
         if line.transaction_refs:
             shown = ", ".join(line.transaction_refs[:10])
             more = len(line.transaction_refs) - 10
             if more > 0:
                 shown += f", and {more} further reference(s) listed in the attached schedule"
-            body.append(f"   - Selected transactions: {shown}")
+            items.append(f"   - Selected transactions: {shown}")
         if line.description:
-            body.append(f"   - Details required: {line.description}")
+            items.append(f"   - Details required: {line.description}")
         if line.scope_note:
-            body.append(f"   - Scope: {line.scope_note}")
-        body.append("")
+            items.append(f"   - Scope: {line.scope_note}")
+        items.append("")
 
+    deadline = (
+        f"Please provide the requested information and documentation by {due_at.isoformat()}."
+        if due_at
+        else "Please provide the requested information and documentation in due course."
+    )
+
+    blocks = [
+        # The salutation names the taxpayer, which is an assertion of identity.
+        Block("salutation", BlockKind.ASSERTION, f"Dear {case.taxpayer_name},"),
+        # Where the judgement lives: why we are asking, and how firmly.
+        Block("opening", BlockKind.FRAME, opening),
+        # The ask itself. Order and wording both carry meaning here: an item
+        # rephrased is a different item, and a taxpayer producing the wrong
+        # thing because the letter was improved is the failure to avoid.
+        Block("items", BlockKind.ASSERTION, "\n".join(items).rstrip()),
+    ]
     if auditor_note:
-        body.extend([auditor_note, ""])
-
-    if due_at:
-        body.append(f"Please provide the requested information and documentation by {due_at.isoformat()}.")
-    else:
-        body.append("Please provide the requested information and documentation in due course.")
-
-    body.extend(
+        # The auditor's own words. Ours to place, never ours to rewrite.
+        blocks.append(Block("auditor_note", BlockKind.ASSERTION, auditor_note))
+    blocks.extend(
         [
-            "",
-            "Should any of the requested information be unavailable, please provide the relevant "
-            "explanation or supporting clarification.",
-            "",
-            _signature(case),
+            Block("deadline", BlockKind.ASSERTION, deadline),
+            Block(
+                "closing",
+                BlockKind.FRAME,
+                "Should any of the requested information be unavailable, please provide the "
+                "relevant explanation or supporting clarification.",
+            ),
+            Block("signature", BlockKind.ASSERTION, _signature(case)),
         ]
     )
 
     return Draft(
         subject=subject,
-        body="\n".join(body),
+        body=_render(blocks),
+        blocks=tuple(blocks),
         provenance={
             "composed_from": "approved_request_items",
             "item_count": len(lines),
@@ -237,64 +286,67 @@ def compose_findings_communication(
     period = _period_phrase(case)
     subject = f"VAT audit findings - {period}"
 
-    body = [
-        f"Dear {case.taxpayer_name},",
-        "",
-        f"Following the review conducted in relation to the VAT audit for the period {period}, "
-        "please find below the matters identified through the audit review.",
-        "",
+    blocks = [
+        Block("salutation", BlockKind.ASSERTION, f"Dear {case.taxpayer_name},"),
+        Block(
+            "opening",
+            BlockKind.FRAME,
+            f"Following the review conducted in relation to the VAT audit for the period {period}, "
+            "please find below the matters identified through the audit review.",
+        ),
     ]
 
     if not findings:
-        body.extend(
-            [
+        blocks.append(
+            Block(
+                "no_findings",
+                BlockKind.ASSERTION,
                 "The review did not identify any matters requiring adjustment for the period.",
-                "",
-            ]
+            )
         )
 
+    # One block per finding, whole. A finding is what the auditor confirmed, in
+    # the words they confirmed it in; rewording an allegation is the single
+    # thing a generator must never be able to do here.
     for index, finding in enumerate(findings, start=1):
-        body.append(f"Finding {index} - {finding.title}")
-        body.append("")
-        body.append("Observation:")
-        body.append(finding.statement)
+        part = [f"Finding {index} - {finding.title}", "", "Observation:", finding.statement]
         amount, impact = _money(finding.amount), _money(finding.vat_impact)
         if amount or impact:
-            body.append("")
-            body.append("Amount / VAT impact:")
+            part.extend(["", "Amount / VAT impact:"])
             if amount:
-                body.append(f"Amount concerned: {amount}")
+                part.append(f"Amount concerned: {amount}")
             if impact:
-                body.append(f"VAT impact: {impact}")
+                part.append(f"VAT impact: {impact}")
         if finding.regulatory_reference:
-            body.append("")
-            body.append("Relevant VAT requirement:")
-            body.append(finding.regulatory_reference)
+            part.extend(["", "Relevant VAT requirement:", finding.regulatory_reference])
         if finding.action_required:
-            body.append("")
-            body.append("Action required:")
-            body.append(finding.action_required)
-        body.append("")
+            part.extend(["", "Action required:", finding.action_required])
+        blocks.append(Block(f"finding_{index}", BlockKind.ASSERTION, "\n".join(part)))
 
     if auditor_note:
-        body.extend([auditor_note, ""])
+        blocks.append(Block("auditor_note", BlockKind.ASSERTION, auditor_note))
 
-    if due_at:
-        body.append(f"Please provide your response to the matters set out above by {due_at.isoformat()}.")
-    else:
-        body.append(
-            "Please provide your response to the matters set out above, together with any "
-            "supporting documentation you wish to be considered."
+    blocks.append(
+        Block(
+            "deadline",
+            BlockKind.ASSERTION,
+            f"Please provide your response to the matters set out above by {due_at.isoformat()}."
+            if due_at
+            else (
+                "Please provide your response to the matters set out above, together with any "
+                "supporting documentation you wish to be considered."
+            ),
         )
-
-    body.extend(["", _signature(case)])
+    )
+    blocks.append(Block("signature", BlockKind.ASSERTION, _signature(case)))
 
     quantified = [f for f in findings if f.vat_impact is not None]
     total = sum((f.vat_impact or Decimal("0")) for f in quantified)
 
     return Draft(
         subject=subject,
-        body="\n".join(body),
+        body=_render(blocks),
+        blocks=tuple(blocks),
         provenance={
             "composed_from": "confirmed_findings",
             "finding_count": len(findings),

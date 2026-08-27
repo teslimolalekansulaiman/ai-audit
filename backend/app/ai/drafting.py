@@ -1,0 +1,301 @@
+"""Composing around assertions a model cannot touch.
+
+The deterministic composer was the right call for what a letter *asserts* and
+the wrong one for how it is *framed*. A letter to a taxpayer that states a wrong
+figure, a wrong deadline, or an allegation more strongly than the evidence
+supports is a legal exposure in a statutory process - determinism means it
+cannot happen, and generation means it can, rarely, silently, in the one letter
+nobody re-read. But determinism paid for that in the framing: the letters read
+like a form because they are one, and ordering, why-we-are-asking, and tone
+against an audit's actual history are judgement a template cannot exercise.
+
+So the model writes between the assertions, never through them. Three checks run
+before anything is stored:
+
+* every frozen block appears byte-identical
+* :func:`internal_leaks` comes back clean - and here it *blocks*, where in the
+  deterministic path it only records, because there it was a bug report about
+  our own template and here it is a live failure
+* no figure appears outside a frozen block
+
+Any failure falls back to the deterministic draft, which still exists and still
+works. The generator can improve a letter and cannot corrupt one, and if no
+model is reachable the feature degrades to exactly what was there before.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from typing import Any
+
+from ..investigation.correspondence import Block, BlockKind, Draft
+from ..llm import CallContext, Capability, LLMService, ModelRole, requires
+from . import prompts
+from .guards import GuardReport, check_assertions, check_taxpayer_facing
+
+#: Figures written into the framing. The frozen blocks are stripped out before
+#: this runs, so anything left is something the model introduced.
+_NUMBER_LIMIT = 100
+
+
+@dataclass(frozen=True, slots=True)
+class Composition:
+    """A letter, and an honest account of how it was produced."""
+
+    body: str
+    #: True when a model wrote the framing and every check passed.
+    generated: bool
+    #: Why the deterministic wording was used, when it was.
+    fallback_reason: str | None = None
+    guard: GuardReport = GuardReport()
+    model: str = ""
+    prompt_version: str = ""
+
+    def as_provenance(self) -> dict:
+        return {
+            "framing": "generated" if self.generated else "deterministic",
+            "fallback_reason": self.fallback_reason,
+            "guard": self.guard.as_dict(),
+            "model": self.model,
+            "prompt_version": self.prompt_version,
+        }
+
+
+async def compose(
+    draft: Draft,
+    *,
+    case_number: str,
+    letter_type: str,
+    situation: str,
+    llm: LLMService,
+) -> Composition:
+    """Rewrites a draft's framing, or returns it unchanged and says why."""
+    frozen = draft.frozen_text()
+    if not draft.blocks or not frozen:
+        return Composition(
+            body=draft.body,
+            generated=False,
+            fallback_reason="This letter has no separable framing to write.",
+        )
+
+    payload = await _frame(draft, case_number, letter_type, situation, llm)
+    if payload is None:
+        return Composition(
+            body=draft.body,
+            generated=False,
+            fallback_reason="No model answered, so the standard wording was used.",
+        )
+
+    opening = str(payload.get("opening", "")).strip()
+    closing = str(payload.get("closing", "")).strip()
+    if not opening:
+        return Composition(
+            body=draft.body,
+            generated=False,
+            fallback_reason="The model returned no opening, so the standard wording was used.",
+        )
+
+    rebuilt = _rebuild(draft, opening=opening, closing=closing)
+
+    # Everything the model was told is fixed has to still be there, exactly.
+    report = check_assertions(rebuilt, frozen)
+    # Internal vocabulary blocks here rather than being recorded. In the
+    # deterministic path a leak is a bug in our own template, found once and
+    # fixed; in generated text it is a live failure on this letter.
+    report = report.merge(check_taxpayer_facing(f"{opening}\n{closing}"))
+    report = report.merge(_check_no_new_figures(opening, closing))
+
+    if not report.clean:
+        return Composition(
+            body=draft.body,
+            generated=False,
+            fallback_reason=f"The generated wording was rejected: {report.summary()}",
+            guard=report,
+            model=llm.model_for(ModelRole.REPORT_GENERATION).model,
+            prompt_version=prompts.LETTER_FRAMING.version,
+        )
+
+    return Composition(
+        body=rebuilt,
+        generated=True,
+        guard=report,
+        model=llm.model_for(ModelRole.REPORT_GENERATION).model,
+        prompt_version=prompts.LETTER_FRAMING.version,
+    )
+
+
+def _rebuild(draft: Draft, *, opening: str, closing: str) -> str:
+    """The letter with the framing replaced and the assertions slotted in.
+
+    Assembled from the block list rather than by editing the rendered body:
+    substituting text in a finished letter is how a replacement lands inside a
+    block it was never meant to touch.
+    """
+    parts = []
+    for block in draft.blocks:
+        if block.kind is BlockKind.FRAME:
+            replacement = opening if block.key == "opening" else closing if block.key == "closing" else ""
+            if replacement:
+                parts.append(replacement.strip())
+            continue
+        if block.text.strip():
+            parts.append(block.text.strip())
+    return "\n\n".join(parts)
+
+
+def _check_no_new_figures(opening: str, closing: str) -> GuardReport:
+    """Rejects framing that introduced a figure of its own.
+
+    The framing has no business carrying one: every figure in the letter belongs
+    to a block that was settled before the model saw it. Small numbers written
+    out in prose are left alone, the same allowance the general number guard
+    makes, because rejecting "the three items below" would make this useless.
+    """
+    from .guards import Breach, GuardKind, _figures
+
+    breaches = []
+    for token in _figures(f"{opening}\n{closing}"):
+        try:
+            if abs(float(token.replace(",", ""))) < _NUMBER_LIMIT and "." not in token:
+                continue
+        except ValueError:
+            continue
+        breaches.append(
+            Breach(
+                GuardKind.UNSOURCED_NUMBER,
+                f"The framing introduced '{token}', which belongs in a settled block or nowhere.",
+            )
+        )
+    return GuardReport(tuple(breaches))
+
+
+async def _frame(
+    draft: Draft,
+    case_number: str,
+    letter_type: str,
+    situation: str,
+    llm: LLMService,
+) -> dict[str, Any] | None:
+    """One model call for the framing. None when no model answered."""
+    current = {block.key: block.text for block in draft.blocks if block.kind is BlockKind.FRAME}
+    try:
+        result = await llm.complete(
+            role=ModelRole.REPORT_GENERATION,
+            messages=prompts.LETTER_FRAMING.render(
+                case_id=case_number,
+                letter_type=letter_type,
+                situation=situation,
+                blocks=_describe(draft.blocks),
+                current_opening=current.get("opening", ""),
+                current_closing=current.get("closing", ""),
+            ),
+            requires=requires(Capability.JSON_OUTPUT),
+            json_output=True,
+            context=CallContext(
+                agent="letter_framing",
+                case_id=case_number,
+                prompt_version=prompts.LETTER_FRAMING.version,
+            ),
+        )
+    except Exception:
+        return None
+
+    try:
+        payload = json.loads((result.text or "").strip())
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(payload, dict) or payload.get("stand_in"):
+        return None
+    return payload
+
+
+def _describe(blocks: tuple[Block, ...]) -> str:
+    return "\n\n".join(
+        f"[{block.key} — {'FIXED, reproduce exactly' if block.frozen else 'yours to write'}]\n{block.text}"
+        for block in blocks
+    )
+
+
+# ------------------------------------------------------ the audit report
+@dataclass(frozen=True, slots=True)
+class Narrative:
+    """One drafted section, and whether it was drafted at all."""
+
+    text: str
+    drafted: bool
+    reason: str | None = None
+    model: str = ""
+    prompt_version: str = ""
+
+
+async def draft_narrative(
+    *,
+    case_number: str,
+    tax_period: str,
+    section_label: str,
+    guidance: str,
+    findings: list[dict],
+    scope: str,
+    llm: LLMService,
+) -> Narrative:
+    """Drafts one narrative section from auditor-approved findings only.
+
+    The constraint that this must not turn every anomaly into a confirmed
+    finding is enforced by what reaches this function rather than by asking for
+    it: ``findings`` comes from the finalized outcome, which holds only what an
+    auditor confirmed. There is no path from here to a flag, a probe result or
+    an agent finding, so no prompt can be talked into citing one.
+    """
+    if not findings:
+        return Narrative(
+            text="",
+            drafted=False,
+            reason="No findings were confirmed, so there is nothing to write from.",
+        )
+
+    try:
+        result = await llm.complete(
+            role=ModelRole.REPORT_GENERATION,
+            messages=prompts.REPORT_NARRATIVE.render(
+                case_id=case_number,
+                tax_period=tax_period,
+                section_label=section_label,
+                guidance=guidance or "No specific guidance given.",
+                findings=json.dumps(findings, default=str, ensure_ascii=False),
+                scope=scope,
+            ),
+            requires=requires(Capability.JSON_OUTPUT),
+            json_output=True,
+            context=CallContext(
+                agent="report_narrative",
+                case_id=case_number,
+                prompt_version=prompts.REPORT_NARRATIVE.version,
+            ),
+        )
+    except Exception:
+        return Narrative(text="", drafted=False, reason="No model answered.")
+
+    try:
+        payload = json.loads((result.text or "").strip())
+    except json.JSONDecodeError:
+        return Narrative(text="", drafted=False, reason="The model did not return JSON.")
+    if not isinstance(payload, dict) or payload.get("stand_in"):
+        return Narrative(text="", drafted=False, reason="No model was called.")
+
+    text = str(payload.get("text", "")).strip()
+    if not text:
+        return Narrative(text="", drafted=False, reason="The model returned nothing.")
+
+    # A report section reaches a taxpayer and a file. Internal vocabulary in it
+    # is the same failure it would be in a letter.
+    report = check_taxpayer_facing(text)
+    if not report.clean:
+        return Narrative(text="", drafted=False, reason=report.summary())
+
+    return Narrative(
+        text=text,
+        drafted=True,
+        model=llm.model_for(ModelRole.REPORT_GENERATION).model,
+        prompt_version=prompts.REPORT_NARRATIVE.version,
+    )

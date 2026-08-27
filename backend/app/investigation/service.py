@@ -2001,6 +2001,74 @@ async def draft_findings_letter(
     )
 
 
+async def _frame_letter(
+    session: AsyncSession,
+    case_id: uuid.UUID,
+    kind: CorrespondenceType,
+    draft: corr.Draft,
+):
+    """Asks a model to write the framing, and falls back if anything is off.
+
+    The situation it is given is what makes tone possible at all: a first
+    request to a taxpayer who has answered everything and a third after two
+    missed deadlines should not read identically, and the only way a generator
+    knows which it is writing is to be told.
+    """
+    from ..ai import drafting
+    from ..observability import build_traced_llm_service
+
+    case = await session.get(AuditCase, case_id)
+    llm, _ = build_traced_llm_service()
+    return await drafting.compose(
+        draft,
+        case_number=case.case_number if case else "",
+        letter_type=CORRESPONDENCE_LABELS[kind],
+        situation=await _situation(session, case_id),
+        llm=llm,
+    )
+
+
+async def _situation(session: AsyncSession, case_id: uuid.UUID) -> str:
+    """How this audit has actually gone, in a sentence.
+
+    Deliberately factual: what was asked, what arrived, what is late. Nothing
+    about the taxpayer's character, because a letter that characterises the
+    recipient is one the platform should never have helped write.
+    """
+    requests = (
+        (
+            await session.execute(
+                select(TaxpayerRequest).where(
+                    TaxpayerRequest.case_id == case_id, TaxpayerRequest.sent_at.is_not(None)
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not requests:
+        return "Nothing has been requested from the taxpayer before now."
+
+    today = datetime.now(UTC).date()
+    overdue = [
+        r
+        for r in requests
+        if r.due_at
+        and r.due_at < today
+        and any(item.status is RequestItemStatus.OUTSTANDING for item in r.items)
+    ]
+    answered = [r for r in requests if r.status in (RequestStatus.RECEIVED, RequestStatus.CLOSED)]
+
+    parts = [f"{len(requests)} request(s) have been sent."]
+    if answered:
+        parts.append(f"{len(answered)} were answered in full.")
+    if overdue:
+        parts.append(f"{len(overdue)} passed their date with items still outstanding.")
+    else:
+        parts.append("Nothing is currently past its date.")
+    return " ".join(parts)
+
+
 async def _store_draft(
     session: AsyncSession,
     *,
@@ -2038,6 +2106,13 @@ async def _store_draft(
     provenance = dict(draft.provenance)
     provenance["internal_terms_check"] = "clean" if not leaks else f"flagged: {', '.join(leaks)}"
 
+    # The framing is written by a model where one is available, around blocks it
+    # cannot change. Every failure - no model, a rejected check, an empty
+    # response - lands on the deterministic wording, which is still right and
+    # still there.
+    composition = await _frame_letter(session, case_id, kind, draft)
+    provenance |= composition.as_provenance()
+
     record = Correspondence(
         case_id=case_id,
         request_id=request_id,
@@ -2047,8 +2122,8 @@ async def _store_draft(
         round_number=round_number,
         version=version,
         subject=draft.subject,
-        body=draft.body,
-        generated_body=draft.body,
+        body=composition.body,
+        generated_body=composition.body,
         due_at=due_at,
         provenance=provenance,
     )

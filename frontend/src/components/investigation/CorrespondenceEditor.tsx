@@ -18,6 +18,37 @@ const REQUEST_KINDS: CorrespondenceKind[] = ['INFORMATION_REQUEST', 'FOLLOW_UP_R
  * Drafts, edits and approves a taxpayer letter. The platform never sends one -
  * approving records that the auditor is satisfied with the wording.
  */
+/**
+ * How this draft's wording was arrived at.
+ *
+ * Worth showing rather than hiding: the figures and the ask are the same either
+ * way - they are reproduced from settled blocks - but whether a person is
+ * reading generated prose or the standard wording changes how closely they
+ * should read it.
+ */
+function FramingNote({ provenance }: { provenance: Record<string, unknown> }) {
+  const framing = provenance?.framing
+  if (framing === 'generated') {
+    return (
+      <span
+        title="The figures, items and deadline are reproduced exactly; only the surrounding wording was written."
+        className="rounded-full bg-violet-50 px-2 py-0.5 text-[11px] font-medium text-violet-700 ring-1 ring-inset ring-violet-200"
+      >
+        Wording drafted
+      </span>
+    )
+  }
+  const reason = provenance?.fallback_reason
+  if (typeof reason === 'string' && reason) {
+    return (
+      <span title={reason} className="text-[11px] text-slate-400">
+        Standard wording
+      </span>
+    )
+  }
+  return null
+}
+
 export function CorrespondenceEditor({
   caseId, mode, title, subtitle, requestId, requestNumber, onChanged,
 }: {
@@ -204,6 +235,7 @@ function LetterEditor({
         {letter.requestNumber ? (
           <span className="font-mono text-[11px] text-slate-500">{letter.requestNumber}</span>
         ) : null}
+        <FramingNote provenance={letter.provenance} />
       </div>
 
       <label className="block">

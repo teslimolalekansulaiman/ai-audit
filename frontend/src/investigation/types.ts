@@ -479,7 +479,7 @@ export interface OutcomeView {
 
 /* ------------------------------------------------------------- audit report */
 export type ReportState = 'DRAFT' | 'IN_REVIEW' | 'APPROVED' | 'SUPERSEDED'
-export type BlockSource = 'POPULATED' | 'NEEDS_AUDITOR_INPUT' | 'AUDITOR_EDITED'
+export type BlockSource = 'POPULATED' | 'NEEDS_AUDITOR_INPUT' | 'AUDITOR_EDITED' | 'DRAFTED'
 
 export interface ReportBlock {
   key: string

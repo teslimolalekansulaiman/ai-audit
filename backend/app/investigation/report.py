@@ -507,6 +507,59 @@ async def latest(session: AsyncSession, case_id: uuid.UUID) -> AuditReport | Non
     )
 
 
+async def _draft_narratives(
+    case: AuditCase, outcome: InvestigationOutcome, sections: list[dict]
+) -> None:
+    """Offers a first draft of the sections the auditor would otherwise write.
+
+    Only the narrative ones - the fields carrying figures are populated from the
+    case record and are not touched. The material is the finalized outcome's
+    confirmed findings and nothing else: an open flag, an anomaly, or something
+    the investigator raised that nobody decided on has no route into this
+    function, which is how "not every anomaly becomes a finding" is enforced.
+
+    Marked DRAFTED rather than POPULATED, so nothing generated is ever read as
+    something the case record supplied, and a failure leaves the template's own
+    prompt exactly as it was.
+    """
+    from ..ai import drafting
+    from ..observability import build_traced_llm_service
+
+    snapshot = outcome.snapshot or {}
+    findings = snapshot.get("findings") or []
+    if not findings:
+        return
+
+    pending = [
+        (section, block)
+        for section in sections
+        for block in section.get("blocks", [])
+        if block.get("source") == FieldSource.NEEDS_AUDITOR_INPUT.value
+    ]
+    if not pending:
+        return
+
+    llm, _ = build_traced_llm_service()
+    period = f"{case.tax_period_from} to {case.tax_period_to}"
+    scope = snapshot.get("investigation_performed") or "Desk audit of the VAT return and registers."
+
+    for _, block in pending:
+        narrative = await drafting.draft_narrative(
+            case_number=case.case_number,
+            tax_period=period,
+            section_label=block.get("label", ""),
+            guidance=block.get("guidance", ""),
+            findings=findings,
+            scope=str(scope),
+            llm=llm,
+        )
+        if not narrative.drafted:
+            continue
+        block["value"] = narrative.text
+        block["source"] = FieldSource.DRAFTED.value
+        block["guidance"] = "Drafted from the confirmed findings. Review and edit before approving."
+
+
 async def draft(
     session: AsyncSession,
     case: AuditCase,
@@ -530,6 +583,9 @@ async def draft(
         await session.scalar(select(func.max(AuditReport.version)).where(AuditReport.case_id == case.id))
     ) or 0
 
+    sections = populate(template, case, outcome, extras or {})
+    await _draft_narratives(case, outcome, sections)
+
     record = AuditReport(
         case_id=case.id,
         outcome_id=outcome.id,
@@ -537,7 +593,7 @@ async def draft(
         template_name=template.name,
         status=ReportStatus.DRAFT,
         version=version + 1,
-        sections=populate(template, case, outcome, extras or {}),
+        sections=sections,
         traceability=traceability(outcome.snapshot or {}),
     )
     session.add(record)

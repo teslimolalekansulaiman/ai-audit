@@ -11,11 +11,15 @@ const SOURCE_TONE: Record<string, string> = {
   POPULATED: 'bg-brand-50 text-brand-700 ring-brand-200',
   AUDITOR_EDITED: 'bg-sky-50 text-sky-700 ring-sky-200',
   NEEDS_AUDITOR_INPUT: 'bg-amber-50 text-amber-800 ring-amber-200',
+  DRAFTED: 'bg-violet-50 text-violet-700 ring-violet-200',
 }
 const SOURCE_LABEL: Record<string, string> = {
   POPULATED: 'From the case',
   AUDITOR_EDITED: 'Auditor',
   NEEDS_AUDITOR_INPUT: 'Needs auditor input',
+  // Distinct from Populated on purpose: one came from the case record, the
+  // other was written from the confirmed findings and needs reading.
+  DRAFTED: 'Drafted — review',
 }
 
 /**

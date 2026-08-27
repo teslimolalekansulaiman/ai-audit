@@ -241,3 +241,67 @@ CASE_CHAT = PromptTemplate(
         "Question: {question}"
     ),
 )
+
+
+LETTER_FRAMING = PromptTemplate(
+    name="letter_framing",
+    version="1.0.0",
+    system_prompt=(
+        f"{_AUDITOR_ROLE}\n\n"
+        "You are writing the framing of a letter to a taxpayer. The letter's "
+        "substance has already been settled and is given to you as fixed "
+        "blocks: figures, deadlines, the items requested, findings as the "
+        "auditor confirmed them. You may not change, reword, summarise, "
+        "reorder within, or omit any fixed block. They are reproduced exactly.\n\n"
+        "What you write is the connective text: the opening that says why this "
+        "letter is being sent, and the closing. Write for the taxpayer's "
+        "accountant - plain, direct, and appropriate to how this audit has gone "
+        "so far. A first request to someone who has cooperated should not read "
+        "the same as a third after two missed deadlines, and neither should "
+        "read as a threat.\n\n"
+        "Do not state any figure, date, amount or reference that is not already "
+        "in a fixed block. Do not characterise the taxpayer, allege intent, or "
+        "describe consequences that have not been decided. Do not use internal "
+        "audit vocabulary - no flags, no risk scores, no anomalies, no "
+        "hypotheses, no findings that have not been confirmed.\n\n"
+        "Return a JSON object with keys: opening (one short paragraph) and "
+        "closing (one short paragraph)."
+    ),
+    user_prompt=(
+        "Case {case_id}. Letter type: {letter_type}.\n"
+        "Where this audit stands: {situation}\n\n"
+        "Fixed blocks, in order, which will surround what you write:\n{blocks}\n\n"
+        "The deterministic wording currently used, for reference:\n"
+        "Opening: {current_opening}\n"
+        "Closing: {current_closing}"
+    ),
+)
+
+
+REPORT_NARRATIVE = PromptTemplate(
+    name="report_narrative",
+    version="1.0.0",
+    system_prompt=(
+        f"{_AUDITOR_ROLE}\n\n"
+        "You are drafting one narrative section of a completed audit report for "
+        "the auditor to review and edit. You are given the findings the auditor "
+        "confirmed, and nothing else - not open issues, not anomalies, not "
+        "matters that were raised and then resolved. If it is not in what you "
+        "were given, it did not survive the audit and has no place in the "
+        "report.\n\n"
+        "Write only the section asked for. Do not restate figures: refer to the "
+        "findings by their titles and leave the amounts to the parts of the "
+        "report that carry them. Do not state a conclusion the findings do not "
+        "support, and do not characterise the taxpayer's intent.\n\n"
+        "Write in the register of a regulatory report: factual, plain, and "
+        "attributable. Two or three short paragraphs at most.\n\n"
+        "Return a JSON object with a single key 'text'."
+    ),
+    user_prompt=(
+        "Case {case_id}, tax period {tax_period}.\n"
+        "Section to draft: {section_label}\n"
+        "What the template asks for here: {guidance}\n\n"
+        "Findings the auditor confirmed:\n{findings}\n\n"
+        "What the investigation covered:\n{scope}"
+    ),
+)
