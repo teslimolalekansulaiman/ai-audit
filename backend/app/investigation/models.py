@@ -36,6 +36,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from ..db import Base
 from ..domain.documents import DocumentKind
 from .enums import (
+    AgentRunStatus,
     Applicability,
     AuditorDecision,
     ClassifiedBy,
@@ -43,6 +44,7 @@ from .enums import (
     CorrespondenceType,
     DatasetKind,
     EventType,
+    EvidenceGrade,
     EvidenceStatus,
     ExplanationCategory,
     FlagStatus,
@@ -578,6 +580,11 @@ class FlagDecision(Base):
     rationale: Mapped[str] = mapped_column(Text, nullable=False)
     decided_by: Mapped[str] = mapped_column(String(120), nullable=False, default="Auditor")
     decided_at: Mapped[datetime] = _now()
+    #: Set when the auditor was deciding on an agent finding. The only route
+    #: from the investigator's output to anything reportable.
+    agent_finding_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("agent_findings.id", ondelete="SET NULL"), nullable=True
+    )
 
 
 class Finding(Base):
@@ -878,3 +885,94 @@ class EvidenceRow(Base):
     dataset_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("datasets.id", ondelete="CASCADE"), index=True)
     row_number: Mapped[int] = mapped_column(Integer, nullable=False)
     data: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+
+
+# ------------------------------------------------------- the investigative agent
+class AgentRun(Base):
+    """One execution of the investigation pipeline against one round.
+
+    Holds what was asked and what came back at every stage. A finding is only
+    worth what its run can show, so the tool calls are recorded in order and the
+    evidence grade is computed from them rather than accepted from the model.
+    """
+
+    __tablename__ = "agent_runs"
+
+    id: Mapped[uuid.UUID] = _pk()
+    case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("audit_cases.id", ondelete="CASCADE"), index=True)
+    round_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("investigation_rounds.id", ondelete="CASCADE"), index=True
+    )
+    round_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[AgentRunStatus] = mapped_column(
+        SAEnum(AgentRunStatus, name="agent_run_status"), nullable=False, default=AgentRunStatus.RUNNING
+    )
+    model: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    adapter: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    prompt_versions: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+
+    anomalies_considered: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    clusters: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    hypotheses: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    #: Every call the run made, in order, with its arguments and its result.
+    tool_calls: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    guard_report: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    #: True when no model was reached and the offline adapter answered. Recorded
+    #: on the run so nothing downstream can mistake a stand-in for a reading.
+    stand_in: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    started_at: Mapped[datetime] = _now()
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    findings: Mapped[list["AgentFinding"]] = relationship(
+        cascade="all, delete-orphan", lazy="selectin", order_by="AgentFinding.created_at"
+    )
+
+
+class AgentFinding(Base):
+    """What the investigator concluded, and everything it rests on.
+
+    Deliberately not an AuditFlag. A model's reading and a measured exception
+    must never be able to occupy the same row, because once they can they will
+    eventually be read as the same kind of thing. This reaches a report only by
+    an auditor deciding on it - :class:`FlagDecision` carries the link - which
+    is what makes "the AI does not decide" a property of the schema rather than
+    a sentence in a prompt.
+    """
+
+    __tablename__ = "agent_findings"
+
+    id: Mapped[uuid.UUID] = _pk()
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("agent_runs.id", ondelete="CASCADE"), index=True)
+    case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("audit_cases.id", ondelete="CASCADE"), index=True)
+    round_number: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    statement: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    cluster: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    #: The measured observations this started from, as references not figures.
+    anomaly_refs: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    hypothesis: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: Each prediction with the tool call that tested it and what came back.
+    predictions: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    supporting: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    contradicting: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    alternative_explanation: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+    evidence_grade: Mapped[EvidenceGrade] = mapped_column(
+        SAEnum(EvidenceGrade, name="evidence_grade"), nullable=False
+    )
+    grade_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: DocumentKind values, so what is missing can populate a request item
+    #: rather than sitting in prose nobody acts on.
+    missing_evidence: Mapped[list] = mapped_column(ARRAY(Text), nullable=False, default=list)
+    #: Null while no regulation source is configured. An issue may have no
+    #: citable basis; it may not have an invented one.
+    regulatory_basis: Mapped[str | None] = mapped_column(Text, nullable=True)
+    recommended_action: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: False when the challenge stage did not run, so a finding never looks
+    #: adversarially tested when nothing tested it.
+    challenged: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    dismissed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    dismissed_by: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    created_at: Mapped[datetime] = _now()

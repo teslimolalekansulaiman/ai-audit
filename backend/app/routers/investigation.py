@@ -20,7 +20,7 @@ from ..domain.documents import (
 from ..domain.spreadsheet import MAX_UPLOAD_BYTES, SpreadsheetError, checksum, inspect_workbook
 from ..ingest.classify import check_consistency
 from ..ingest.workbook import read_sheet
-from ..investigation import docx_template, service
+from ..investigation import agent_service, docx_template, service
 from ..investigation import outcome as outcome_service
 from ..investigation import report as report_service
 from ..investigation import schemas as S
@@ -492,6 +492,76 @@ async def run_investigation_round(
     await service.enrich_round(session, case_id, round_, llm, sink, case.case_number)
     await services.advance_status(session, case, "ROUND_COMPLETED")
     return S.RoundSummary.model_validate(round_, from_attributes=True)
+
+
+# ------------------------------------------------- the investigative agent
+@router.get("/agent", response_model=S.InvestigatorView)
+async def read_investigation(
+    case_id: uuid.UUID, round: int | None = RoundParam, session: AsyncSession = Depends(get_session)
+):
+    """The latest investigation of a round, and what it produced."""
+    await _require_case(session, case_id)
+    return await agent_service.view(session, case_id, round)
+
+
+@router.post("/agent", response_model=S.AgentRunOut, status_code=http_status.HTTP_201_CREATED)
+async def run_investigation(
+    case_id: uuid.UUID,
+    payload: S.RunInvestigationBody,
+    session: AsyncSession = Depends(get_session),
+):
+    """Investigates the anomalies a round measured.
+
+    Explicit rather than automatic. Every round would otherwise carry a run
+    whether or not anyone wanted one, and while the model's behaviour on real
+    cases is unverified that is a cost paid without a decision being made.
+
+    The pipeline never concludes the audit. It produces findings the auditor
+    decides on, and a decision is the only thing that reaches a report.
+    """
+    await _require_case(session, case_id)
+    llm, _ = build_traced_llm_service()
+    run, error = await agent_service.investigate(
+        session, case_id, payload.round_number, llm, actor=payload.actor
+    )
+    if run is None:
+        raise HTTPException(
+            status_code=http_status.HTTP_409_CONFLICT,
+            detail=error or "Nothing to investigate.",
+        )
+    await session.commit()
+    return run
+
+
+@router.patch("/agent/findings/{finding_id}", response_model=S.AgentFindingOut)
+async def review_agent_finding(
+    case_id: uuid.UUID,
+    finding_id: uuid.UUID,
+    payload: S.AgentFindingUpdate,
+    session: AsyncSession = Depends(get_session),
+):
+    """Sets an agent finding aside, or brings it back.
+
+    Never deletes it. What the investigation looked at and what the auditor
+    rejected is part of the file, and a panel that loses its rejects cannot be
+    reviewed afterwards.
+    """
+    await _require_case(session, case_id)
+    finding = await agent_service.dismiss(session, finding_id, payload)
+    if finding is None or finding.case_id != case_id:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Finding not found.")
+
+    await service.record_event(
+        session,
+        case_id=case_id,
+        round_number=finding.round_number,
+        event_type=EventType.AGENT_FINDING_REVIEWED,
+        title=f"{finding.title} {'set aside' if payload.dismissed else 'restored'}",
+        detail={"finding_id": str(finding.id), "dismissed": payload.dismissed},
+        actor=payload.dismissed_by or "Auditor",
+    )
+    await session.commit()
+    return agent_service._finding_out(finding)
 
 
 # --------------------------------------------------------------- tab views

@@ -313,3 +313,34 @@ class EventType(StrEnum):
     REPORT_UPDATED = "REPORT_UPDATED"
     REPORT_APPROVED = "REPORT_APPROVED"
     PROBE_UPDATED = "PROBE_UPDATED"
+    #: The investigative agent ran, or could not.
+    INVESTIGATION_RUN = "INVESTIGATION_RUN"
+    #: An auditor set one of its findings aside, or brought it back.
+    AGENT_FINDING_REVIEWED = "AGENT_FINDING_REVIEWED"
+
+
+class EvidenceGrade(StrEnum):
+    """How well an agent finding is actually evidenced.
+
+    Ordinal, and derived in Python from the run's tool-call record rather than
+    stated by the model. A model asked how confident it is produces a
+    plausible-looking number that is calibrated to nothing, and an auditor
+    reading "85%" on a screen will treat it as though it were - and later cite
+    it as the reason they did not look harder. What can honestly be reported is
+    what was tested and what came back, so that is what this says.
+    """
+
+    #: A prediction held, and documents outside the platform's own data support it.
+    CORROBORATED = "CORROBORATED"
+    #: A prediction held, on the registers and return alone.
+    SUPPORTED = "SUPPORTED"
+    #: Nothing on hand could test it. Not weak evidence - no evidence.
+    UNTESTED = "UNTESTED"
+    #: The challenge produced an alternative the available evidence does not exclude.
+    CONTESTED = "CONTESTED"
+
+
+class AgentRunStatus(StrEnum):
+    RUNNING = "RUNNING"
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"

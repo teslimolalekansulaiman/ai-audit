@@ -836,3 +836,91 @@ class ReportUpdate(BaseModel):
     value: str | None = None
     status: ReportStatus | None = None
     approved_by: str | None = None
+
+
+# ------------------------------------------------- the investigative agent
+class AgentPrediction(Model):
+    """A test the investigator proposed, and whether it actually ran."""
+
+    prediction: str = ""
+    probe: dict | None = None
+    ran: bool = False
+    result: dict | None = None
+
+
+class AgentFindingOut(Model):
+    """What the investigator concluded, with everything it rests on.
+
+    Every field an auditor needs in order to disagree with it: what it started
+    from, what was tested, what argues the other way, and what is missing.
+    """
+
+    id: uuid.UUID
+    round_number: int
+    title: str
+    statement: str
+    cluster: str = ""
+    #: References to the measured values this started from, never figures.
+    anomaly_refs: list[str] = []
+    hypothesis: str = ""
+    predictions: list[AgentPrediction] = []
+    supporting: list[str] = []
+    contradicting: list[str] = []
+    alternative_explanation: str = ""
+    #: Derived from the run's tool calls, not stated by the model.
+    evidence_grade: str
+    grade_reason: str = ""
+    #: DocumentKinds, so this can populate a request rather than sit in prose.
+    missing_evidence: list[str] = []
+    regulatory_basis: str | None = None
+    recommended_action: str = ""
+    #: False when no adversarial pass ran, so nothing looks tested that was not.
+    challenged: bool = False
+    dismissed: bool = False
+    dismissed_by: str = ""
+    created_at: datetime
+
+
+class AgentRunOut(Model):
+    id: uuid.UUID
+    round_number: int
+    status: str
+    model: str = ""
+    adapter: str = ""
+    prompt_versions: dict = {}
+    anomalies_considered: int = 0
+    clusters: int = 0
+    hypotheses: int = 0
+    tool_calls: list = []
+    guard_report: dict = {}
+    #: True when no model answered and the offline stand-in did.
+    stand_in: bool = False
+    error: str | None = None
+    started_at: datetime
+    finished_at: datetime | None = None
+    findings: list[AgentFindingOut] = []
+
+
+class InvestigatorView(Model):
+    """The investigation panel: the latest run, and what it produced."""
+
+    run: AgentRunOut | None = None
+    #: Anomalies in this round that no run has examined - the honest denominator
+    #: beside any finding count.
+    anomalies_open: int = 0
+    #: Says plainly why nothing can run, when nothing can.
+    unavailable_reason: str | None = None
+
+
+class AgentFindingUpdate(BaseModel):
+    """Setting an agent finding aside. The auditor's call, always."""
+
+    dismissed: bool = True
+    dismissed_by: str = "Auditor"
+
+
+class RunInvestigationBody(BaseModel):
+    """Which round to investigate. Defaults to the latest."""
+
+    round_number: int | None = None
+    actor: str = "Auditor"

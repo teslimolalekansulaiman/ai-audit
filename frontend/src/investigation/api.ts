@@ -2,10 +2,12 @@
 
 import { ApiError } from '../lib/api'
 import type {
-  AssessmentView, AuditReport, AuditorDecisionKind, ConfirmationResult, Correspondence,
+  AgentFinding, AgentRun, AssessmentView, AuditReport, AuditorDecisionKind, ConfirmationResult,
+  Correspondence,
   CorrespondenceView,
   EvidenceView, Finding, FlagDetail, FlagsView, InvestigationSummary, OutcomeView,
-  ReconciliationView, RegulatoryView, ReportTemplate, RoundSummary, RuleExceptionRow,
+  InvestigatorView, ReconciliationView, RegulatoryView, ReportTemplate, RoundSummary,
+  RuleExceptionRow,
   RequestItem, Submission, TimelineEntry, UploadResult, ValidationView,
 } from './types'
 
@@ -100,6 +102,28 @@ export const investigationApi = {
         included: payload.included ?? null,
         override_reason: payload.overrideReason ?? '',
       }),
+    })
+  },
+
+  /** The latest investigation of a round, and what it produced. */
+  investigation(caseId: string, round?: number | null): Promise<InvestigatorView> {
+    const query = round == null ? '' : `?round=${round}`
+    return request(`/cases/${caseId}/investigation/agent${query}`)
+  },
+
+  /** Investigates the anomalies a round measured. Explicit, never automatic. */
+  investigate(caseId: string, roundNumber?: number | null): Promise<AgentRun> {
+    return request(`/cases/${caseId}/investigation/agent`, {
+      method: 'POST',
+      body: JSON.stringify({ round_number: roundNumber ?? null }),
+    })
+  },
+
+  /** Sets an agent finding aside, or brings it back. Never deletes it. */
+  reviewAgentFinding(caseId: string, findingId: string, dismissed: boolean): Promise<AgentFinding> {
+    return request(`/cases/${caseId}/investigation/agent/findings/${findingId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ dismissed }),
     })
   },
 

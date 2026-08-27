@@ -61,6 +61,67 @@ export interface ConfirmationResult {
   datasets: Record<string, number>
 }
 
+/** A test the investigator proposed, and whether it actually ran. */
+export interface AgentPrediction {
+  prediction: string
+  probe: Record<string, unknown> | null
+  ran: boolean
+  result: Record<string, unknown> | null
+}
+
+/** How well evidenced a finding is. Derived from the run, not stated. */
+export type EvidenceGrade = 'CORROBORATED' | 'SUPPORTED' | 'UNTESTED' | 'CONTESTED'
+
+/** What the investigator concluded, with everything it rests on. */
+export interface AgentFinding {
+  id: string
+  roundNumber: number
+  title: string
+  statement: string
+  cluster: string
+  anomalyRefs: string[]
+  hypothesis: string
+  predictions: AgentPrediction[]
+  supporting: string[]
+  contradicting: string[]
+  alternativeExplanation: string
+  evidenceGrade: EvidenceGrade
+  gradeReason: string
+  missingEvidence: string[]
+  regulatoryBasis: string | null
+  recommendedAction: string
+  challenged: boolean
+  dismissed: boolean
+  dismissedBy: string
+  createdAt: string
+}
+
+export interface AgentRun {
+  id: string
+  roundNumber: number
+  status: 'RUNNING' | 'COMPLETED' | 'FAILED'
+  model: string
+  adapter: string
+  promptVersions: Record<string, string>
+  anomaliesConsidered: number
+  clusters: number
+  hypotheses: number
+  toolCalls: Record<string, unknown>[]
+  guardReport: Record<string, unknown>
+  /** True when no model answered and the offline stand-in did. */
+  standIn: boolean
+  error: string | null
+  startedAt: string
+  finishedAt: string | null
+  findings: AgentFinding[]
+}
+
+export interface InvestigatorView {
+  run: AgentRun | null
+  anomaliesOpen: number
+  unavailableReason: string | null
+}
+
 export interface DocumentKindOption {
   value: string; label: string; core: boolean; analysed: boolean
 }

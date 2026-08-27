@@ -904,6 +904,74 @@ class TestConfirmingWhatEachSheetIs:
         await _run_round(client, case_id)
 
 
+class TestTheInvestigativeAgent:
+    """The panel, and what it says when no model is configured.
+
+    That last part is most of what these assert. The platform ships pointed at
+    an offline stand-in, so the behaviour a user actually meets today is the
+    refusal - and a refusal that reads as "nothing found" would be the worst
+    possible outcome of the whole feature.
+    """
+
+    async def test_it_will_not_run_before_anything_has_been_measured(self, client, case_id):
+        view = (await client.get(f"/api/cases/{case_id}/investigation/agent")).json()
+        assert view["run"] is None
+        assert "Run an investigation round first" in view["unavailable_reason"]
+
+        response = await client.post(f"/api/cases/{case_id}/investigation/agent", json={})
+        assert response.status_code == 409
+
+    async def test_the_panel_counts_anomalies_rather_than_claiming_findings(
+        self, client, case_id, pack
+    ):
+        """The honest denominator: what was measured as unusual, before anyone
+        has decided whether any of it means anything."""
+        await _upload_pack(client, case_id, pack)
+        await _run_round(client, case_id)
+
+        view = (await client.get(f"/api/cases/{case_id}/investigation/agent")).json()
+        assert view["anomalies_open"] > 0
+        assert view["run"] is None, "nothing has been investigated until it is asked for"
+
+    async def test_no_model_configured_is_reported_not_disguised(self, client, case_id, pack):
+        """The offline adapter produces no findings, and says why.
+
+        A run that came back empty and silent would read exactly like a clean
+        case. It is not a clean case - it is a case nobody looked at.
+        """
+        await _upload_pack(client, case_id, pack)
+        await _run_round(client, case_id)
+
+        response = await client.post(f"/api/cases/{case_id}/investigation/agent", json={})
+        assert response.status_code == 201, response.text
+        run = response.json()
+        assert run["status"] == "FAILED"
+        assert run["stand_in"] is True
+        assert run["findings"] == []
+        assert "No model was called" in run["error"]
+        assert run["anomalies_considered"] > 0, "it did see the anomalies; it could not reason about them"
+
+    async def test_the_run_is_recorded_on_the_timeline(self, client, case_id, pack):
+        await _upload_pack(client, case_id, pack)
+        await _run_round(client, case_id)
+        await client.post(f"/api/cases/{case_id}/investigation/agent", json={})
+
+        timeline = (await client.get(f"/api/cases/{case_id}/investigation/timeline")).json()
+        assert any(entry["event_type"] == "INVESTIGATION_RUN" for entry in timeline["entries"])
+
+    async def test_investigating_is_an_action_not_a_side_effect_of_a_round(
+        self, client, case_id, pack
+    ):
+        """Running the round leaves no agent run behind.
+
+        Deliberate while the model's behaviour on real cases is unverified:
+        every round would otherwise carry one whether or not anyone wanted it.
+        """
+        await _upload_pack(client, case_id, pack)
+        await _run_round(client, case_id)
+        assert (await client.get(f"/api/cases/{case_id}/investigation/agent")).json()["run"] is None
+
+
 class TestEvidenceCompleteness:
     """Whether what came back actually answers what was asked."""
 

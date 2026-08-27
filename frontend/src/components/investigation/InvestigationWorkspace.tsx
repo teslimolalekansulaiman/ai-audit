@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import type {
-  EvidenceView, FlagsView, InvestigationSummary, OutcomeView,
+  EvidenceView, FlagsView, InvestigationSummary, InvestigatorView, OutcomeView,
   ReconciliationView, RegulatoryView, TimelineEntry, ValidationView,
 } from '../../investigation/types'
 import { GATED_TABS, INVESTIGATION_TABS, type InvestigationTabKey } from '../../navigation'
@@ -12,6 +12,7 @@ import { OutcomeTab } from './OutcomeTab'
 import { ReportTab } from './ReportTab'
 import { EvidenceTab } from './EvidenceTab'
 import { FlagsTab } from './FlagsTab'
+import { InvestigationTab } from './InvestigationTab'
 import { HistoryTab } from './HistoryTab'
 import { ReconciliationTab } from './ReconciliationTab'
 import { RegulatoryTab } from './RegulatoryTab'
@@ -190,6 +191,7 @@ function RoundTab({
       validation: () => investigationApi.validation(caseId, round),
       reconciliation: () => investigationApi.reconciliation(caseId, round),
       flags: () => investigationApi.flags(caseId, round),
+      investigation: () => investigationApi.investigation(caseId, round),
       evidence: () => investigationApi.evidence(caseId, round),
       regulatory: () => investigationApi.regulatory(caseId, round),
       outcome: () => investigationApi.outcome(caseId),
@@ -227,6 +229,15 @@ function RoundTab({
       return <ReconciliationTab view={data as ReconciliationView} />
     case 'flags':
       return <FlagsTab caseId={caseId} round={round} view={data as FlagsView} onGoToEvidence={onGoToEvidence} />
+    case 'investigation':
+      return (
+        <InvestigationTab
+          caseId={caseId}
+          round={round}
+          view={data as InvestigatorView}
+          onRefresh={onRefresh}
+        />
+      )
     case 'evidence':
       return <EvidenceTab caseId={caseId} view={data as EvidenceView} onRefresh={onRefresh} />
     case 'regulatory':
