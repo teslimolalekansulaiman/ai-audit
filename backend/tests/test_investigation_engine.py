@@ -4,11 +4,13 @@ Nothing here touches a model or a database. These are the calculations an audit
 finding would ultimately rest on, so they are tested as pure functions.
 """
 
+import io
 from collections import Counter
 from datetime import date
 from decimal import Decimal
 
 import pytest
+from openpyxl import Workbook
 
 from app.demo.pack import PLANTED, SEQUENCE_GAP, generate_pack
 from app.domain.documents import DocumentKind
@@ -23,10 +25,12 @@ from app.domain.money import (
 )
 from app.domain.vat_return import CORRECTION_LIMIT, TOTAL_COMPONENTS
 from app.ingest.registers import parse_register
+from app.ingest.returns import parse_vat_return
 from app.investigation.enums import DatasetKind, RuleCategory
 from app.investigation.flags import DEFINITIONS_BY_CODE
 from app.rules.registry import (
     RegisterView,
+    ReturnView,
     RowView,
     RuleContext,
     RuleStatus,
@@ -34,6 +38,56 @@ from app.rules.registry import (
     execute,
     get_rule,
 )
+
+
+def _return_book(rows: list[list]) -> bytes:
+    """A one-sheet VAT return workbook, written as the rows are given."""
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "VAT Return"
+    for row in rows:
+        sheet.append(row)
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
+def _evidence_row(kind: DatasetKind, values: dict[str, str]) -> dict[str, str]:
+    """One evidence row as ingestion would store it."""
+    from app.investigation.ingestion import evidence_value
+
+    return {field: evidence_value(kind, field, value) for field, value in values.items()}
+
+
+class _Evidence:
+    def __init__(self, rows: list[dict]) -> None:
+        self.rows = rows
+        self.dataset_id = "evidence"
+
+
+def _tb_context(rows: list[dict]) -> RuleContext:
+    """A return and a trial balance, which is what EV-TB-001 reads."""
+    stored = [
+        {field: _evidence_row(DatasetKind.TRIAL_BALANCE, {field: value})[field] for field, value in row.items()}
+        for row in rows
+    ]
+    return RuleContext(
+        datasets={
+            DatasetKind.VAT_RETURN: ReturnView(
+                "r",
+                {"total_sales": Decimal("42810938.07")},
+                {"standard_rated_sales": Decimal("6421640.71")},
+                date(2025, 1, 1),
+                date(2025, 3, 31),
+            ),
+            DatasetKind.TRIAL_BALANCE: _Evidence(stored),
+        },
+        tolerance=TolerancePolicy(),
+        materiality=MaterialityPolicy(),
+        round_number=1,
+        period_from=date(2025, 1, 1),
+        period_to=date(2025, 3, 31),
+    )
 
 
 class TestMoney:
@@ -109,6 +163,368 @@ class TestReturnSchema:
 
     def test_correction_limit_is_the_published_one(self):
         assert money(CORRECTION_LIMIT) == Decimal("5000.00")
+
+
+class TestReturnParsing:
+    """How a return's figures are found on the sheet.
+
+    A register is read by mapping its header to canonical names, so a column
+    nobody asked for is simply never read. A return had no such step: it took
+    the first two numbers on the row as the value and the VAT, whatever they
+    were. A rate column between them therefore became the VAT figure, and the
+    output VAT of a compliant taxpayer read as fifteen halalas - after which the
+    reconciliation reports their entire output VAT as undeclared.
+
+    These cover both layouts a return arrives in. The bare one, which the demo
+    pack produces, has to keep working exactly as it did.
+    """
+
+    def test_the_bare_layout_still_reads_by_position(self):
+        """Label, amount, VAT and nothing else. No header to map, so position is
+        all there is - and it is correct here."""
+        parsed = parse_vat_return(
+            _return_book(
+                [
+                    ["VAT Return"],
+                    ["Period from", date(2025, 1, 1), "to", date(2025, 3, 31)],
+                    [],
+                    ["Standard rated sales", 42810938.07, 6421640.71],
+                    ["Exempt sales", 120000.00, 0],
+                ]
+            )
+        )
+        assert parsed.amount("standard_rated_sales") == Decimal("42810938.07")
+        assert parsed.vat("standard_rated_sales") == Decimal("6421640.71")
+        assert parsed.period_from == date(2025, 1, 1)
+        assert parsed.period_to == date(2025, 3, 31)
+
+    def test_a_header_decides_which_column_is_the_vat(self):
+        """With a header the columns are read by name, so an extra column
+        between the value and the VAT is not read at all."""
+        parsed = parse_vat_return(
+            _return_book(
+                [
+                    ["VAT Return"],
+                    ["Period from", date(2025, 1, 1), "to", date(2025, 3, 31)],
+                    [],
+                    ["Description", "Amount (SAR)", "Rate", "VAT (SAR)"],
+                    ["Standard rated sales", 42810938.07, 0.15, 6421640.71],
+                    ["Exempt sales", 120000.00, 0.0, 0],
+                ]
+            )
+        )
+        assert parsed.amount("standard_rated_sales") == Decimal("42810938.07")
+        assert parsed.vat("standard_rated_sales") == Decimal("6421640.71")
+
+    def test_a_rate_column_is_not_mistaken_for_vat_without_a_header(self):
+        """No header, but a rate column all the same.
+
+        Position cannot settle this, so the figures are checked against the rate
+        in force: 0.15 against a value in the millions is not the VAT on it, and
+        a column reading 0.15, 0.05, 0.15 down the sheet is a rate for the whole
+        return rather than a coincidence on one line.
+        """
+        parsed = parse_vat_return(
+            _return_book(
+                [
+                    ["VAT Return"],
+                    ["Period from", date(2025, 1, 1), "to", date(2025, 3, 31)],
+                    [],
+                    ["Standard rated sales", 42810938.07, 0.15, 6421640.71],
+                    ["Exempt sales", 120000.00, 0.0, 0],
+                ]
+            )
+        )
+        assert parsed.vat("standard_rated_sales") == Decimal("6421640.71")
+        assert parsed.amount("standard_rated_sales") == Decimal("42810938.07")
+
+    def test_a_nil_box_does_not_clear_a_rate_column(self):
+        """A real return carries boxes declared at nil, and a rate sits beside
+        them like any other line.
+
+        There is nothing on such a row to compare the rate against, so the row
+        can say nothing about what that column is. It must abstain: counting it
+        as evidence *against* lets one nil line clear a whole column of
+        suspicion, and the rate is read as the VAT again on every other row.
+        """
+        parsed = parse_vat_return(
+            _return_book(
+                [
+                    ["VAT Return"],
+                    ["Standard rated sales", 42810938.07, 0.15, 6421640.71],
+                    ["Private healthcare / education to citizens", 0.00, 0.15, 0.00],
+                    ["Imports subject to VAT paid at customs", 688666.63, 0.15, 103299.99],
+                ]
+            )
+        )
+        assert parsed.vat("standard_rated_sales") == Decimal("6421640.71")
+        assert parsed.vat("imports_vat_at_customs") == Decimal("103299.99")
+
+    def test_a_percentage_written_as_a_whole_number_is_also_a_rate(self):
+        """Rates are written both ways. 15 beside a value in the millions is a
+        rate; it is not the VAT on it either."""
+        parsed = parse_vat_return(
+            _return_book(
+                [
+                    ["VAT Return"],
+                    ["Standard rated sales", 42810938.07, 15, 6421640.71],
+                ]
+            )
+        )
+        assert parsed.vat("standard_rated_sales") == Decimal("6421640.71")
+
+    def test_a_box_with_only_a_value_keeps_a_null_vat(self):
+        """Absent is not zero. A box carrying no VAT figure must not acquire
+        one, or a gap in the return reads as a declaration of nil."""
+        parsed = parse_vat_return(
+            _return_book([["VAT Return"], ["Exempt sales", 120000.00]])
+        )
+        assert parsed.amount("exempt_sales") == Decimal("120000.00")
+        assert parsed.vat("exempt_sales") is None
+
+
+class TestEvidenceFigures:
+    """Figures on a supporting document, read the way a register's are.
+
+    A register's cells go through ``money``, which strips separators, currency
+    symbols and accounting brackets. Evidence sheets - the trial balance, the
+    invoice sample - were stored as raw text and handed to rules that called
+    ``Decimal`` on them directly, so a trial balance exported the way accounting
+    systems export one made the rule raise. The round survived, because the
+    executor catches it, and the auditor was shown a Python exception as the
+    reason a check had not run.
+    """
+
+    FORMATS = ("61000000", "61,000,000.00", "SAR 61,000,000.00", " 61000000.00 ")
+
+    def test_a_money_column_is_parsed_however_it_is_written(self):
+        for written in self.FORMATS:
+            row = _evidence_row(DatasetKind.TRIAL_BALANCE, {"credit": written, "debit": "0"})
+            assert row["credit"] == "61000000.00", f"{written!r} did not read as a figure"
+
+    def test_a_label_column_is_left_alone(self):
+        """Only the columns that carry money are parsed. An account code is an
+        identifier, and 4000 becoming 4000.00 would stop it matching."""
+        row = _evidence_row(
+            DatasetKind.TRIAL_BALANCE,
+            {"account_code": "4000", "account_name": "Revenue - goods", "category": "REVENUE"},
+        )
+        assert row["account_code"] == "4000"
+        assert row["account_name"] == "Revenue - goods"
+
+    def test_an_unreadable_figure_stops_a_check_by_name_not_by_exception(self):
+        """Junk in a money column must still produce a stated reason.
+
+        The check cannot run on it either way; what matters is that the auditor
+        is told which document could not be read, rather than shown the name of
+        a Python exception.
+        """
+        from app.rules.registry import execute, get_rule
+
+        context = _tb_context([{"category": "REVENUE", "credit": "see attached", "debit": "0"}])
+        outcome = execute(context, [get_rule("EV-TB-001")])[0].outcome
+        assert outcome.status is RuleStatus.NOT_RUN
+        assert "InvalidOperation" not in outcome.summary
+        assert "trial balance" in outcome.summary.lower()
+
+    def test_the_check_runs_on_a_formatted_trial_balance(self):
+        from app.rules.registry import execute, get_rule
+
+        context = _tb_context([{"category": "REVENUE", "credit": "61,000,000.00", "debit": "0.00"}])
+        outcome = execute(context, [get_rule("EV-TB-001")])[0].outcome
+        assert outcome.status is RuleStatus.EXCEPTION
+        assert "18,189,061.93" in outcome.summary
+
+
+def _register_book(rows: list[list], headers: list[str] | None = None) -> bytes:
+    """A sales register workbook, header on row 3 as they usually arrive."""
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Sales Register"
+    sheet.append(["Sales Register"])
+    sheet.append([])
+    sheet.append(
+        headers
+        or [
+            "Invoice No.", "Invoice Date", "Customer Tax ID", "Customer Name",
+            "Description", "Amount Excl. VAT", "VAT Amount", "Total Incl. VAT",
+        ]
+    )
+    for row in rows:
+        sheet.append(row)
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
+WITH_REFERENCE = [
+    "Invoice No.", "Original Invoice No.", "Invoice Date", "Customer Tax ID", "Customer Name",
+    "Description", "Amount Excl. VAT", "VAT Amount", "Total Incl. VAT",
+]
+
+
+class TestCreditNotes:
+    """A credit note cancels or reduces an invoice, so it must reduce the tax.
+
+    It was recognisable only by a negative amount. A note written positively -
+    ordinary in an export from an accounting system that keeps the sign in a
+    document-type column instead - was read as another sale and *added* to
+    output tax. The taxpayer then appears to owe twice the value of the note
+    more than they do, which is the direction that accuses them.
+
+    What actually identifies a credit note is that it references an earlier
+    invoice. Nothing else on a register does.
+    """
+
+    def test_a_reference_column_is_read(self):
+        parsed = parse_register(
+            _register_book(
+                [["CN-001", "INV-0001", "2025-02-01", "300000000000003", "Acme", "Return", 1000, 150, 1150]],
+                WITH_REFERENCE,
+            ),
+            DocumentKind.SALES_REGISTER,
+        )
+        assert parsed.rows[0].original_invoice_number == "INV-0001"
+        assert parsed.rows[0].is_credit_note is True
+
+    def test_a_note_written_positively_still_reduces_the_totals(self):
+        """The line reads 1,000 because that is what the taxpayer wrote. What it
+        contributes to the period is -1,000, because it cancels a supply."""
+        parsed = parse_register(
+            _register_book(
+                [
+                    ["INV-0001", None, "2025-01-05", "300000000000003", "Acme", "Goods", 5000, 750, 5750],
+                    ["CN-001", "INV-0001", "2025-02-01", "300000000000003", "Acme", "Return", 1000, 150, 1150],
+                ],
+                WITH_REFERENCE,
+            ),
+            DocumentKind.SALES_REGISTER,
+        )
+        # The row keeps what arrived: it is evidence of what the taxpayer sent.
+        assert parsed.rows[1].amount_excl_vat == Decimal("1000.00")
+        # The population does not.
+        assert parsed.total_amount == Decimal("4000.00")
+        assert parsed.total_vat == Decimal("600.00")
+
+    def test_a_note_already_written_negatively_is_not_reversed_twice(self):
+        """Both conventions exist. Reading a negative note as a reduction and
+        then negating it again would turn a credit into a charge."""
+        parsed = parse_register(
+            _register_book(
+                [
+                    ["INV-0001", None, "2025-01-05", "300000000000003", "Acme", "Goods", 5000, 750, 5750],
+                    ["CN-001", "INV-0001", "2025-02-01", "300000000000003", "Acme", "Return", -1000, -150, -1150],
+                ],
+                WITH_REFERENCE,
+            ),
+            DocumentKind.SALES_REGISTER,
+        )
+        assert parsed.total_amount == Decimal("4000.00")
+        assert parsed.total_vat == Decimal("600.00")
+
+    def test_a_register_with_no_reference_column_behaves_as_before(self):
+        """Most registers carry no such column, and must be unaffected."""
+        parsed = parse_register(
+            _register_book(
+                [
+                    ["INV-0001", "2025-01-05", "300000000000003", "Acme", "Goods", 5000, 750, 5750],
+                    ["CN-001", "2025-02-01", "300000000000003", "Acme", "Return", -1000, -150, -1150],
+                ]
+            ),
+            DocumentKind.SALES_REGISTER,
+        )
+        assert all(row.original_invoice_number is None for row in parsed.rows)
+        assert all(row.is_credit_note is False for row in parsed.rows)
+        assert parsed.total_amount == Decimal("4000.00")
+
+    def test_a_note_against_an_invoice_that_is_not_here_is_reported(self):
+        """A credit note is only evidence of a reduction if the supply it
+        reduces is in the population. One pointing at nothing may be reducing a
+        supply from another period, or from no period at all."""
+        from app.rules.registry import execute, get_rule
+
+        parsed = parse_register(
+            _register_book(
+                [
+                    ["INV-0001", None, "2025-01-05", "300000000000003", "Acme", "Goods", 5000, 750, 5750],
+                    ["CN-001", "INV-9999", "2025-02-01", "300000000000003", "Acme", "Return", 1000, 150, 1150],
+                ],
+                WITH_REFERENCE,
+            ),
+            DocumentKind.SALES_REGISTER,
+        )
+        view = RegisterView(
+            dataset_id="d",
+            kind=DatasetKind.SALES_REGISTER,
+            rows=[
+                RowView(
+                    r.row_number, r.row_number, r.invoice_number, r.invoice_date,
+                    r.counterparty_tax_id, r.counterparty_name, r.description,
+                    r.amount_excl_vat, r.vat_charged, r.total_incl_vat, r.implied_vat_rate,
+                    r.original_invoice_number,
+                )
+                for r in parsed.rows
+            ],
+            total_amount=parsed.total_amount,
+            total_vat=parsed.total_vat,
+        )
+        context = RuleContext(
+            datasets={DatasetKind.SALES_REGISTER: view},
+            tolerance=TolerancePolicy(),
+            materiality=MaterialityPolicy(),
+            round_number=1,
+            period_from=date(2025, 1, 1),
+            period_to=date(2025, 3, 31),
+        )
+        outcome = execute(context, [get_rule("SR-CRN-001")])[0].outcome
+        assert outcome.status is RuleStatus.WARNING
+        assert "INV-9999" in str(outcome.exceptions[0].computed) or "1" in outcome.summary
+
+
+class TestLegalBasis:
+    """Which article founds which finding.
+
+    A legal basis is a judgement somebody made and wrote down. It was being
+    taken instead from a similarity search over the corpus: the flag's topic
+    tags were embedded, the highest-scoring passages won, and whatever came back
+    was written into the finding and from there into the taxpayer's letter. Two
+    runs over identical evidence could cite differently, which is the one
+    property a tax authority cannot defend.
+
+    The table is the replacement. It is expected to be incomplete - it is filled
+    by a specialist, not by this code - and an entry that is missing must resolve
+    to nothing at all rather than to whatever ranked first.
+    """
+
+    def test_every_row_names_a_finding_that_can_actually_be_raised(self):
+        """The mapping is keyed on flag codes, so a typo in one is a citation
+        that will never be found. Caught here rather than in a case file."""
+        from app.domain.legal_basis import BASIS
+
+        known = set(DEFINITIONS_BY_CODE)
+        for code in BASIS:
+            assert code in known, f"{code} is not a flag this platform raises"
+
+    def test_an_unmapped_finding_resolves_to_nothing(self):
+        from app.domain.legal_basis import basis_for
+
+        assert basis_for("A-CODE-NOBODY-REVIEWED") is None
+
+    def test_a_mapped_finding_resolves_to_exactly_what_was_reviewed(self):
+        from app.domain.legal_basis import LegalBasis, basis_for
+
+        entry = LegalBasis(instrument="VAT Implementing Regulations", article="Article 00")
+        assert basis_for("SALES-RECON", table={"SALES-RECON": entry}) is entry
+        assert entry.reference() == "VAT Implementing Regulations, Article 00"
+
+    def test_what_is_still_unmapped_can_be_listed(self):
+        """The specialist filling this in needs to know what is left, and the
+        platform needs to be able to say how much of its vocabulary is founded."""
+        from app.domain.legal_basis import unmapped
+
+        outstanding = unmapped(DEFINITIONS_BY_CODE)
+        assert set(outstanding) <= set(DEFINITIONS_BY_CODE)
+        assert outstanding == sorted(outstanding)
 
 
 class TestRuleRegistry:
