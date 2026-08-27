@@ -1,0 +1,262 @@
+"""The shared AI substrate: references, tools and guards.
+
+These are unit tests over the parts that hold whether or not a model is
+connected. That matters more than usual here, because the configured target is
+the offline stand-in: the guards are the only thing standing between a
+hypothetical model's output and an audit file, and they have to be demonstrably
+correct before there is anything to check.
+"""
+
+from decimal import Decimal
+
+import pytest
+
+from app.ai import guards
+from app.ai.context import (
+    CaseContext,
+    CaseFacts,
+    DocumentFacts,
+    EvidenceRef,
+    FindingFacts,
+    Observation,
+    RefKind,
+    Unit,
+    cluster,
+)
+from app.ai.guards import GuardKind
+from app.ai.regulation import NullRegulationSource, RegulationHit, is_configured
+from app.ai.tools import Capability, ToolError, _evaluate, described, tools_for
+from app.investigation.enums import DatasetKind
+
+
+def _context(*observations: Observation, findings: tuple[FindingFacts, ...] = ()) -> CaseContext:
+    return CaseContext(
+        case=CaseFacts(
+            case_id=None,
+            case_number="VAT-2026-00001",
+            taxpayer_name="Example Trading Co",
+            tax_identification_number="3001234567",
+            period_from=None,
+            period_to=None,
+            status="UNDER_AUDIT",
+            creation_reason="Risk selection",
+        ),
+        observations=observations,
+        documents=DocumentFacts(),
+        findings=findings,
+    )
+
+
+def _observation(key: str, value: str, **kwargs) -> Observation:
+    return Observation(
+        ref=EvidenceRef(RefKind.PROBE, key, 3),
+        label=kwargs.pop("label", key),
+        statement=kwargs.pop("statement", "A measured value."),
+        value=Decimal(value),
+        unit=kwargs.pop("unit", Unit.MONEY),
+        **kwargs,
+    )
+
+
+class TestEvidenceRef:
+    def test_a_reference_round_trips(self):
+        ref = EvidenceRef(RefKind.RULE, "SR-BEN-001", 3)
+        assert str(ref) == "rule:SR-BEN-001@r3"
+        assert EvidenceRef.parse(str(ref)) == ref
+
+    def test_the_round_is_part_of_the_identity(self):
+        # The same rule in two rounds is two different measurements, and a
+        # finding that cited round 3 must keep citing round 3.
+        assert EvidenceRef(RefKind.RULE, "SR-BEN-001", 3) != EvidenceRef(RefKind.RULE, "SR-BEN-001", 4)
+
+    def test_a_reference_without_a_round_is_valid(self):
+        ref = EvidenceRef.parse("finding:abc-123")
+        assert ref == EvidenceRef(RefKind.FINDING, "abc-123", None)
+
+    @pytest.mark.parametrize(
+        "text", ["", "not a ref", "invented:thing@r1", "rule:@r2", "rule:X@rlater", "rule"]
+    )
+    def test_nonsense_does_not_parse(self, text):
+        assert EvidenceRef.parse(text) is None
+
+
+class TestCaseContext:
+    def test_anomalies_are_a_subset_not_a_verdict(self):
+        context = _context(
+            _observation("clean", "10.00"),
+            _observation("odd", "20.00", anomalous=True),
+        )
+        assert [str(o.ref) for o in context.anomalies()] == ["probe:odd@r3"]
+        # Nothing about being anomalous makes it a finding: the case holds none.
+        assert context.findings == ()
+
+    def test_the_index_resolves_by_string_or_reference(self):
+        observation = _observation("share", "0.31")
+        context = _context(observation)
+        assert context.resolve("probe:share@r3") is observation
+        assert context.resolve(observation.ref) is observation
+        assert context.resolve("probe:absent@r3") is None
+
+    def test_clustering_groups_by_the_dataset_that_produced_it(self):
+        context = _context(
+            _observation("a", "1.00", dataset=DatasetKind.SALES_REGISTER, anomalous=True),
+            _observation("b", "2.00", dataset=DatasetKind.SALES_REGISTER, anomalous=True),
+            _observation("c", "3.00", dataset=DatasetKind.PURCHASE_REGISTER, anomalous=True),
+        )
+        grouped = dict(cluster(context.anomalies()))
+        assert len(grouped["SALES_REGISTER"]) == 2
+        assert len(grouped["PURCHASE_REGISTER"]) == 1
+
+    def test_rule_codes_cluster_by_their_register_prefix(self):
+        anomaly = Observation(
+            ref=EvidenceRef(RefKind.RULE, "PR-BEN-001", 2),
+            label="Benford",
+            statement="Digit distribution.",
+            anomalous=True,
+        )
+        assert dict(cluster([anomaly])).keys() == {"PURCHASE_REGISTER"}
+
+
+class TestNumberGuard:
+    def test_a_figure_from_the_case_passes(self):
+        context = _context(_observation("total", "4812330.00"))
+        assert guards.check_numbers("The register totals 4812330.00.", context).clean
+
+    def test_the_same_figure_written_with_separators_passes(self):
+        context = _context(_observation("total", "4812330.00"))
+        assert guards.check_numbers("The register totals 4,812,330.00.", context).clean
+
+    def test_a_figure_nobody_measured_is_rejected(self):
+        # This is the failure the guard exists for: two of our numbers added
+        # together reads exactly like a measured one.
+        context = _context(_observation("total", "4812330.00"))
+        report = guards.check_numbers("The understatement is 721849.50.", context)
+        assert not report.clean
+        assert report.breaches[0].kind is GuardKind.UNSOURCED_NUMBER
+
+    def test_small_counts_and_dates_are_not_treated_as_figures(self):
+        context = _context()
+        text = "3 of the 12 issues remain open as at 2026-03-31."
+        assert guards.check_numbers(text, context).clean
+
+    def test_a_caller_may_admit_figures_from_outside_the_snapshot(self):
+        context = _context()
+        text = "Please respond by providing 30000.00 in supporting invoices."
+        assert not guards.check_numbers(text, context).clean
+        assert guards.check_numbers(text, context, extra=["30000.00"]).clean
+
+    def test_figures_inside_a_detail_map_count_as_sourced(self):
+        context = _context(
+            _observation("recon", "0.00", detail={"declared": "1500000.00", "reconstructed": "1543210.00"})
+        )
+        assert guards.check_numbers("Declared 1500000.00 against 1543210.00.", context).clean
+
+
+class TestReferenceGuard:
+    def test_a_resolvable_reference_passes(self):
+        context = _context(_observation("share", "0.31"))
+        assert guards.check_references("See probe:share@r3.", context).clean
+
+    def test_an_invented_reference_is_rejected(self):
+        context = _context(_observation("share", "0.31"))
+        report = guards.check_references("See probe:fabricated@r3.", context)
+        assert not report.clean
+        assert report.breaches[0].kind is GuardKind.UNKNOWN_REFERENCE
+
+    def test_a_known_key_without_a_round_is_accepted(self):
+        context = _context(_observation("share", "0.31"))
+        assert guards.check_references("See probe:share.", context).clean
+
+
+class TestCitationGuard:
+    def test_with_no_source_configured_every_citation_is_refused(self):
+        # Not a policy choice at generation time - there is nowhere a real
+        # citation could have come from, so any citation is invented.
+        source = NullRegulationSource()
+        assert not is_configured(source)
+        report = guards.check_citation("Article 33 of the VAT Implementing Regulations", source)
+        assert report.breaches[0].kind is GuardKind.FABRICATED_CITATION
+
+    def test_no_citation_is_always_acceptable(self):
+        assert guards.check_citation(None, NullRegulationSource()).clean
+        assert guards.check_citation("  ", NullRegulationSource()).clean
+
+    def test_a_configured_source_admits_only_what_it_returned(self):
+        class Stub:
+            def search(self, query, *, top_k=3):
+                return [RegulationHit("Art. 40", "Zero rating", "...", "corpus")]
+
+            def describe(self):
+                return "Stub corpus"
+
+        source = Stub()
+        assert guards.check_citation("Art. 40", source, allowed=["Art. 40"]).clean
+        assert not guards.check_citation("Art. 41", source, allowed=["Art. 40"]).clean
+
+
+class TestAssertionGuard:
+    def test_a_reproduced_block_passes(self):
+        frozen = ["The VAT declared for the period was 150000.00."]
+        text = f"Dear Sir or Madam,\n\n{frozen[0]}\n\nPlease provide the following."
+        assert guards.check_assertions(text, frozen).clean
+
+    def test_a_reworded_block_is_rejected(self):
+        frozen = ["The VAT declared for the period was 150000.00."]
+        text = "The VAT declared for the period was around 150,000."
+        report = guards.check_assertions(text, frozen)
+        assert report.breaches[0].kind is GuardKind.ALTERED_ASSERTION
+
+    def test_a_dropped_block_is_rejected(self):
+        assert not guards.check_assertions("Nothing of the sort.", ["Required sentence."]).clean
+
+
+class TestArithmetic:
+    def test_it_is_exact_not_floating_point(self):
+        # 0.1 + 0.2 is the canonical float failure. An audit figure cannot
+        # inherit it, so every literal becomes a Decimal.
+        assert _evaluate("0.1 + 0.2") == Decimal("0.3")
+
+    def test_ordinary_expressions(self):
+        assert _evaluate("(1000 + 500) * 0.15") == Decimal("225.00")
+        assert _evaluate("-250 + 1000") == Decimal("750")
+
+    @pytest.mark.parametrize(
+        "expression",
+        [
+            "__import__('os').system('ls')",
+            "open('/etc/passwd')",
+            "total * 2",
+            "1 ** 200000",
+            "[1,2,3]",
+        ],
+    )
+    def test_anything_that_is_not_arithmetic_is_refused(self, expression):
+        with pytest.raises(ToolError):
+            _evaluate(expression)
+
+    def test_division_by_zero_is_a_refusal_not_a_crash(self):
+        with pytest.raises(ToolError):
+            _evaluate("100 / 0")
+
+
+class TestToolAccess:
+    def test_drafting_gets_no_tools(self):
+        # A drafter that can look up a figure can put a different figure in a
+        # letter than the one the finding was decided on.
+        assert tools_for(Capability.DRAFTING) == ()
+
+    def test_only_the_investigator_may_propose_probes(self):
+        assert "run_probe" in {tool.name for tool in tools_for(Capability.INVESTIGATOR)}
+        assert "run_probe" not in {tool.name for tool in tools_for(Capability.CHAT)}
+
+    def test_chat_is_read_only(self):
+        assert all(not tool.mutates for tool in tools_for(Capability.CHAT))
+
+    def test_only_one_tool_writes_at_all(self):
+        assert [entry["name"] for entry in described() if entry["mutates"]] == ["run_probe"]
+
+    def test_every_tool_declares_a_schema_a_model_could_use(self):
+        for tool in tools_for(Capability.INVESTIGATOR):
+            schema = tool.schema()
+            assert schema["name"] and schema["description"]
+            assert schema["parameters"]["type"] == "object"

@@ -371,3 +371,73 @@ class TestExplicitFailures:
         )
         with pytest.raises(UnsupportedCapabilityError):
             await DocumentAnalysisAgent(service).run(case_id="c", document_text="d")
+
+
+class TestSubstrateBoundaries:
+    """(10) What the shared AI substrate is allowed to reach.
+
+    The AI layer is now something several capabilities are built on rather than
+    four agents nobody calls, so the boundaries have to hold as structure rather
+    than as convention. Each of these is a property a reviewer would otherwise
+    have to re-establish by reading every capability that gets added later.
+    """
+
+    def test_the_case_snapshot_cannot_carry_register_rows(self):
+        """A prompt never sees the taxpayer's transactions.
+
+        Enforced by what the module imports: the snapshot is built from computed
+        results, and the row tables are not among the names it can reach. A
+        capability that wants lines has to go through a tool, which bounds the
+        sample and records that it asked.
+        """
+        source = ast.parse((APP / "ai" / "context.py").read_text())
+        imported = {
+            alias.name
+            for node in ast.walk(source)
+            if isinstance(node, ast.ImportFrom)
+            for alias in node.names
+        }
+        assert "RegisterRow" not in imported
+        assert "EvidenceRow" not in imported
+
+    def test_tool_schemas_name_no_provider_format(self):
+        """Tool declarations are ours, not a copy of one vendor's schema."""
+        from app.ai.tools import Capability as ToolCapability
+        from app.ai.tools import schemas_for
+
+        rendered = repr([schemas_for(c) for c in ToolCapability]).lower()
+        for token in ("openai", "anthropic", "gemini", "bedrock", "azure", "litellm", "humain"):
+            assert token not in rendered
+
+    def test_a_capability_cannot_call_a_tool_it_was_not_granted(self):
+        """The allow-list is checked at invocation, not only at declaration.
+
+        Declaring a narrow tool set is not a control if the dispatcher will run
+        anything it is handed - which is exactly what a prompt injection would
+        try. The refusal has to happen where the call is made.
+        """
+        import asyncio
+
+        from app.ai.tools import Capability as ToolCapability
+        from app.ai.tools import ToolContext, invoke
+
+        ctx = ToolContext(session=None, case_id=None)
+        call = asyncio.run(invoke(ctx, ToolCapability.CHAT, "run_probe", {"key": "x", "spec": {}}))
+        assert not call.ok
+        assert "not available" in (call.error or "")
+        # And the refusal is recorded rather than silently dropped.
+        assert ctx.calls == [call]
+
+    def test_regulation_is_reached_through_a_port(self):
+        """No capability holds a corpus; they hold whatever is configured.
+
+        This is what lets the RAG layer connect later without the investigator,
+        chat or the drafter changing: they depend on the protocol, and the null
+        implementation is a legitimate binding rather than a placeholder.
+        """
+        from app.ai.regulation import NullRegulationSource, RegulationSource, is_configured
+
+        source = NullRegulationSource()
+        assert isinstance(source, RegulationSource)
+        assert source.search("zero rating", top_k=5) == []
+        assert not is_configured(source)

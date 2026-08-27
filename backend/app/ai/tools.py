@@ -1,0 +1,729 @@
+"""What a model may ask the platform to compute for it.
+
+The rule this module exists to enforce: **a model never produces a number.** It
+decides which question to ask; Python answers it, exactly, from the database. A
+hypothesis is tested by emitting a probe spec into the engine that already
+exists and reading back what it measured - not by the model reasoning its way to
+a figure and stating it.
+
+Each tool declares a JSON schema, so a model that supports tool calling can be
+handed the set directly, and a model that does not can be given the same schemas
+in a prompt and have its JSON parsed. Either way the execution path is the same
+Python function.
+
+Every call is recorded as a :class:`ToolCall`. That record is not diagnostics: it
+is what :mod:`app.ai.investigator` derives an evidence grade from, so a claim
+that a hypothesis was tested has to be backed by a call that actually ran.
+
+Access is per capability, not global. The investigator may propose probes; chat
+may only read; the drafting capability gets no tools at all, because a drafter
+that can look up a figure is a drafter that can put a different figure in a
+letter than the one the finding was decided on.
+"""
+
+from __future__ import annotations
+
+import ast
+import uuid
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from decimal import Decimal, DivisionByZero, InvalidOperation
+from enum import StrEnum
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ..domain.vat_return import BOXES_BY_CODE, BOXES_BY_KEY
+from ..investigation.enums import DatasetKind, ProbeOrigin, ProbeState, RequestItemStatus
+from ..investigation.models import (
+    CaseProbe,
+    Dataset,
+    RegisterRow,
+    RuleException,
+    RuleResult,
+    TaxpayerRequest,
+    VatReturnBox,
+)
+from ..probes.spec import Probe, SpecError
+from .regulation import RegulationSource, null_source
+
+#: Rows a single sample may return. A model asking to see lines is looking for a
+#: pattern or an example; neither needs the population, and the population is
+#: exactly what must not end up in a prompt.
+SAMPLE_LIMIT = 25
+
+#: Exceptions returned for one rule, for the same reason.
+EXCEPTION_LIMIT = 25
+
+#: Characters allowed in an arithmetic expression. Anything else is refused
+#: before parsing rather than sanitised, so there is nothing to get wrong.
+_EXPRESSION_CHARS = set("0123456789.+-*/() \t")
+
+
+class Capability(StrEnum):
+    """Which part of the AI layer is calling.
+
+    Determines the allow-list. A capability is never handed a tool it has no
+    business calling, so a prompt injection cannot reach one either.
+    """
+
+    INVESTIGATOR = "INVESTIGATOR"
+    CHAT = "CHAT"
+    DRAFTING = "DRAFTING"
+
+
+class ToolError(Exception):
+    """A tool refused the call. Returned to the model, not raised at the user."""
+
+
+@dataclass(frozen=True, slots=True)
+class ToolCall:
+    """One executed call, and what it produced.
+
+    ``ok`` distinguishes a tool that ran from one that refused. Only calls that
+    ran count as testing anything.
+    """
+
+    tool: str
+    arguments: Mapping[str, Any]
+    ok: bool
+    result: Mapping[str, Any] | None = None
+    error: str | None = None
+
+    def as_dict(self) -> dict:
+        return {
+            "tool": self.tool,
+            "arguments": dict(self.arguments),
+            "ok": self.ok,
+            "result": dict(self.result) if self.result is not None else None,
+            "error": self.error,
+        }
+
+
+@dataclass(slots=True)
+class ToolContext:
+    """What tools operate on: one case, one round, one session."""
+
+    session: AsyncSession
+    case_id: uuid.UUID
+    round_id: uuid.UUID | None = None
+    round_number: int | None = None
+    regulation: RegulationSource = field(default_factory=null_source)
+    #: Appended to as calls run. The investigator reads this back.
+    calls: list[ToolCall] = field(default_factory=list)
+
+    def record(self, call: ToolCall) -> None:
+        self.calls.append(call)
+
+    def ran(self, tool: str) -> list[ToolCall]:
+        return [call for call in self.calls if call.tool == tool and call.ok]
+
+
+Handler = Callable[[ToolContext, dict[str, Any]], Awaitable[dict[str, Any]]]
+
+
+@dataclass(frozen=True, slots=True)
+class Tool:
+    name: str
+    description: str
+    parameters: Mapping[str, Any]
+    handler: Handler
+    capabilities: frozenset[Capability]
+    #: True when the tool writes. Only one does, and only the investigator has it.
+    mutates: bool = False
+
+    def schema(self) -> dict:
+        """The declaration a model sees. Provider-neutral by construction."""
+        return {
+            "name": self.name,
+            "description": self.description,
+            "parameters": dict(self.parameters),
+        }
+
+
+# ------------------------------------------------------------------ handlers
+async def _run_probe(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    """Executes a probe spec and persists it as the model's proposal.
+
+    The spec is validated by the engine's own parser before anything runs, so a
+    malformed or out-of-vocabulary question is refused rather than approximated.
+    It is stored as PROPOSED, never ACCEPTED: a question a model thought worth
+    asking is visible to the auditor and dismissable by them, and it does not
+    join the catalogue - that takes a code change and a test.
+    """
+    from ..investigation.orchestrator import build_rule_context
+    from ..probes import engine
+
+    spec = args.get("spec")
+    if not isinstance(spec, dict):
+        raise ToolError("spec must be an object describing the probe.")
+
+    key = str(args.get("key") or spec.get("key") or "").strip()
+    if not key:
+        raise ToolError("A probe needs a key, so its result can be pointed at later.")
+
+    payload = {**spec, "key": key}
+    payload.setdefault("title", args.get("title") or key.replace("-", " ").capitalize())
+    payload.setdefault("question", args.get("question", ""))
+    payload.setdefault("rationale", args.get("rationale", ""))
+    try:
+        probe = Probe.from_json(payload)
+    except SpecError as error:
+        raise ToolError(str(error)) from error
+
+    rule_ctx = await build_rule_context(ctx.session, ctx.case_id, round_number=ctx.round_number or 0)
+    result = engine.execute(probe, rule_ctx)
+
+    existing = await ctx.session.scalar(
+        select(CaseProbe).where(CaseProbe.case_id == ctx.case_id, CaseProbe.key == probe.key)
+    )
+    if existing is None:
+        ctx.session.add(
+            CaseProbe(
+                case_id=ctx.case_id,
+                key=probe.key,
+                title=probe.title,
+                question=probe.question,
+                rationale=probe.rationale,
+                dataset_kind=probe.dataset,
+                spec=probe.to_json(),
+                origin=ProbeOrigin.MODEL_PROPOSED,
+                status=ProbeState.PROPOSED,
+                proposed_by="investigator",
+            )
+        )
+        await ctx.session.flush()
+
+    return {
+        "key": probe.key,
+        "question": probe.describe(),
+        "status": result.status.value,
+        "measured": _plain(result.measured),
+        "rows_matched": result.rows_matched,
+        "rows_evaluated": result.rows_evaluated,
+        "amount_matched": _plain(result.amount_matched),
+        "summary": result.summary,
+        "skipped_reason": result.skipped_reason,
+    }
+
+
+async def _sample_rows(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    """A bounded sample of register lines, for citing an example.
+
+    Ordered by value descending rather than randomly: a model asking to see
+    lines is almost always asking what the exposure looks like, and the largest
+    lines are the ones an auditor would open first.
+    """
+    kind = _dataset_kind(args.get("dataset"))
+    limit = _bounded(args.get("limit"), default=10, ceiling=SAMPLE_LIMIT)
+
+    dataset = await ctx.session.scalar(
+        select(Dataset).where(
+            Dataset.case_id == ctx.case_id, Dataset.kind == kind, Dataset.is_current.is_(True)
+        )
+    )
+    if dataset is None:
+        return {"dataset": kind.value, "rows": [], "note": "This case holds no such register."}
+
+    query = select(RegisterRow).where(RegisterRow.dataset_id == dataset.id)
+    if args.get("missing_counterparty_id"):
+        query = query.where(RegisterRow.counterparty_tax_id.is_(None))
+    if args.get("zero_vat_only"):
+        query = query.where(RegisterRow.vat_charged == 0)
+    minimum = _decimal(args.get("min_amount"))
+    if minimum is not None:
+        query = query.where(RegisterRow.amount_excl_vat >= minimum)
+
+    rows = (
+        (
+            await ctx.session.execute(
+                query.order_by(RegisterRow.amount_excl_vat.desc().nulls_last()).limit(limit)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return {
+        "dataset": kind.value,
+        "returned": len(rows),
+        "limit": limit,
+        "rows": [
+            {
+                "reference": row.invoice_number or f"row {row.row_number}",
+                "date": row.invoice_date.isoformat() if row.invoice_date else None,
+                "counterparty": row.counterparty_name,
+                "counterparty_tax_id": row.counterparty_tax_id,
+                "amount_excl_vat": _plain(row.amount_excl_vat),
+                "vat_charged": _plain(row.vat_charged),
+            }
+            for row in rows
+        ],
+    }
+
+
+async def _rule_exceptions(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    """The records behind a rule result, so a claim can point at instances."""
+    code = str(args.get("rule_code") or "").strip().upper()
+    if not code:
+        raise ToolError("rule_code is required.")
+    if ctx.round_id is None:
+        raise ToolError("No round is in scope, so no rule results exist to open.")
+
+    result = await ctx.session.scalar(
+        select(RuleResult).where(RuleResult.round_id == ctx.round_id, RuleResult.rule_code == code)
+    )
+    if result is None:
+        return {"rule_code": code, "exceptions": [], "note": "That rule did not run in this round."}
+
+    limit = _bounded(args.get("limit"), default=10, ceiling=EXCEPTION_LIMIT)
+    rows = (
+        (
+            await ctx.session.execute(
+                select(RuleException)
+                .where(RuleException.rule_result_id == result.id)
+                .order_by(RuleException.amount.desc().nulls_last())
+                .limit(limit)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return {
+        "rule_code": code,
+        "rule_name": result.rule_name,
+        "status": result.status.value,
+        "records_affected": result.records_affected,
+        "returned": len(rows),
+        "exceptions": [
+            {
+                "reference": row.reference,
+                "amount": _plain(row.amount),
+                "vat_impact": _plain(row.vat_impact),
+                "computed": {key: str(value) for key, value in (row.computed or {}).items()},
+            }
+            for row in rows
+        ],
+    }
+
+
+async def _vat_return_boxes(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    """The figures as the taxpayer declared them.
+
+    Declared, and labelled as declared. Whether a box is *correct* is what the
+    reconciliation and the rules answer; this tool only says what was filed.
+    """
+    dataset = await ctx.session.scalar(
+        select(Dataset).where(
+            Dataset.case_id == ctx.case_id,
+            Dataset.kind == DatasetKind.VAT_RETURN,
+            Dataset.is_current.is_(True),
+        )
+    )
+    if dataset is None:
+        return {"boxes": [], "note": "No VAT return has been attached to this case."}
+
+    wanted = args.get("boxes")
+    keys: set[str] | None = None
+    if isinstance(wanted, list) and wanted:
+        keys = set()
+        for name in wanted:
+            box = BOXES_BY_KEY.get(str(name)) or BOXES_BY_CODE.get(str(name))
+            if box is None:
+                raise ToolError(f"'{name}' is not a VAT return box.")
+            keys.add(box.key)
+
+    rows = (
+        (await ctx.session.execute(select(VatReturnBox).where(VatReturnBox.dataset_id == dataset.id)))
+        .scalars()
+        .all()
+    )
+    return {
+        "source": "as declared by the taxpayer",
+        "boxes": [
+            {
+                "code": BOXES_BY_KEY[row.box_key].code if row.box_key in BOXES_BY_KEY else "",
+                "key": row.box_key,
+                "label": BOXES_BY_KEY[row.box_key].label if row.box_key in BOXES_BY_KEY else row.box_key,
+                "amount": _plain(row.amount),
+                "vat": _plain(row.vat),
+            }
+            for row in rows
+            if keys is None or row.box_key in keys
+        ],
+    }
+
+
+async def _check_arithmetic(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    """Evaluates an expression exactly, and compares it to a stated answer.
+
+    This exists because of one question an auditor will ask: *I calculated X and
+    got Z, is that right?* A model asked that directly will tend to agree - it is
+    the agreeable answer, and agreement is what most training rewards. So the
+    model does not answer it. This does, in exact decimal arithmetic, and the
+    model is left only with explaining why two figures differ.
+    """
+    expression = str(args.get("expression") or "").strip()
+    if not expression:
+        raise ToolError("expression is required.")
+
+    value = _evaluate(expression)
+    payload: dict[str, Any] = {"expression": expression, "result": _plain(value)}
+
+    expected = _decimal(args.get("expected"))
+    if expected is not None:
+        difference = value - expected
+        payload |= {
+            "expected": _plain(expected),
+            "matches": difference == 0,
+            "difference": _plain(difference),
+        }
+    return payload
+
+
+async def _outstanding_requests(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    """What was asked of the taxpayer, and what has not arrived.
+
+    Only sent requests are counted. A draft is not an ask, and documents the
+    auditor uploaded themselves were never requested from anyone - conflating
+    the two is what produced a received-count nobody could explain.
+    """
+    requests = (
+        (
+            await ctx.session.execute(
+                select(TaxpayerRequest)
+                .where(TaxpayerRequest.case_id == ctx.case_id, TaxpayerRequest.sent_at.is_not(None))
+                .order_by(TaxpayerRequest.request_number)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not requests:
+        return {
+            "requests": [],
+            "note": "Nothing has been requested from the taxpayer on this case yet.",
+        }
+
+    out = []
+    for request in requests:
+        items = list(request.items)
+        outstanding = [
+            item
+            for item in items
+            if item.status in (RequestItemStatus.OUTSTANDING, RequestItemStatus.INSUFFICIENT)
+        ]
+        out.append(
+            {
+                "request_number": request.request_number,
+                "status": request.status.value,
+                "sent": request.sent_at.isoformat() if request.sent_at else None,
+                "due": request.due_at.isoformat() if request.due_at else None,
+                "items": len(items),
+                "outstanding": [
+                    {
+                        "document_kind": item.document_kind.value,
+                        "description": item.description,
+                        "status": item.status.value,
+                    }
+                    for item in outstanding
+                ],
+            }
+        )
+    return {"requests": out}
+
+
+async def _regulation_search(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    """Looks up regulation, when a source is configured.
+
+    With none configured it returns nothing and says so. That absence is the
+    correct answer: an issue without a citable basis is reported without one,
+    and never with an article number the platform invented.
+    """
+    query = str(args.get("query") or "").strip()
+    if not query:
+        raise ToolError("query is required.")
+
+    hits = ctx.regulation.search(query, top_k=_bounded(args.get("top_k"), default=3, ceiling=5))
+    if not hits:
+        return {
+            "hits": [],
+            "note": (
+                f"{ctx.regulation.describe()} returned nothing for this query. "
+                "State the issue without a regulatory reference."
+            ),
+        }
+    return {
+        "hits": [
+            {
+                "reference": hit.reference,
+                "title": hit.title,
+                "excerpt": hit.excerpt,
+                "source": hit.source,
+            }
+            for hit in hits
+        ]
+    }
+
+
+# -------------------------------------------------------------------- registry
+_TOOLS: tuple[Tool, ...] = (
+    Tool(
+        name="run_probe",
+        description=(
+            "Measure something in a register and get the real number back. This is how a "
+            "hypothesis is tested: describe the question as a probe spec and the platform "
+            "executes it. Never state a figure you have not obtained this way."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "key": {
+                    "type": "string",
+                    "description": "Short stable identifier, e.g. 'export-share-q2'.",
+                },
+                "spec": {
+                    "type": "object",
+                    "description": (
+                        "Probe spec: dataset, shape (COUNT|SUM|SHARE|CONCENTRATION|DISTINCT), "
+                        "optional where conditions, measure, group_by and threshold."
+                    ),
+                },
+                "question": {"type": "string", "description": "The question in plain words."},
+                "rationale": {"type": "string", "description": "Why it is worth asking."},
+            },
+            "required": ["key", "spec"],
+        },
+        handler=_run_probe,
+        capabilities=frozenset({Capability.INVESTIGATOR}),
+        mutates=True,
+    ),
+    Tool(
+        name="sample_rows",
+        description="Return a small sample of register lines so an example can be cited.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "dataset": {
+                    "type": "string",
+                    "enum": [DatasetKind.SALES_REGISTER.value, DatasetKind.PURCHASE_REGISTER.value],
+                },
+                "limit": {"type": "integer", "maximum": SAMPLE_LIMIT},
+                "min_amount": {"type": "string", "description": "Only lines at or above this value."},
+                "missing_counterparty_id": {"type": "boolean"},
+                "zero_vat_only": {"type": "boolean"},
+            },
+            "required": ["dataset"],
+        },
+        handler=_sample_rows,
+        capabilities=frozenset({Capability.INVESTIGATOR, Capability.CHAT}),
+    ),
+    Tool(
+        name="rule_exceptions",
+        description="Return the individual records that caused a named rule to fire.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "rule_code": {"type": "string", "description": "e.g. 'SR-SEQ-001'."},
+                "limit": {"type": "integer", "maximum": EXCEPTION_LIMIT},
+            },
+            "required": ["rule_code"],
+        },
+        handler=_rule_exceptions,
+        capabilities=frozenset({Capability.INVESTIGATOR, Capability.CHAT}),
+    ),
+    Tool(
+        name="vat_return_boxes",
+        description="Return the VAT return figures exactly as the taxpayer declared them.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "boxes": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Box codes or keys. Omit for all of them.",
+                }
+            },
+        },
+        handler=_vat_return_boxes,
+        capabilities=frozenset({Capability.INVESTIGATOR, Capability.CHAT}),
+    ),
+    Tool(
+        name="check_arithmetic",
+        description=(
+            "Evaluate an arithmetic expression exactly, optionally against an expected answer. "
+            "Use this for every calculation. Do not compute figures yourself."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "expression": {"type": "string", "description": "e.g. '(4812330.00 * 0.15)'."},
+                "expected": {"type": "string", "description": "A figure to compare against."},
+            },
+            "required": ["expression"],
+        },
+        handler=_check_arithmetic,
+        capabilities=frozenset({Capability.INVESTIGATOR, Capability.CHAT}),
+    ),
+    Tool(
+        name="outstanding_requests",
+        description="What has been requested from the taxpayer and what has not yet arrived.",
+        parameters={"type": "object", "properties": {}},
+        handler=_outstanding_requests,
+        capabilities=frozenset({Capability.INVESTIGATOR, Capability.CHAT}),
+    ),
+    Tool(
+        name="regulation_search",
+        description=(
+            "Search the configured regulation source. If it returns nothing, report the issue "
+            "with no regulatory reference. Never supply an article number from memory."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "top_k": {"type": "integer", "maximum": 5},
+            },
+            "required": ["query"],
+        },
+        handler=_regulation_search,
+        capabilities=frozenset({Capability.INVESTIGATOR, Capability.CHAT}),
+    ),
+)
+
+_BY_NAME: dict[str, Tool] = {tool.name: tool for tool in _TOOLS}
+
+
+def tools_for(capability: Capability) -> tuple[Tool, ...]:
+    """The tools one capability may call. Drafting gets none, deliberately."""
+    return tuple(tool for tool in _TOOLS if capability in tool.capabilities)
+
+
+def schemas_for(capability: Capability) -> tuple[dict, ...]:
+    return tuple(tool.schema() for tool in tools_for(capability))
+
+
+async def invoke(
+    ctx: ToolContext,
+    capability: Capability,
+    name: str,
+    arguments: Mapping[str, Any] | None = None,
+) -> ToolCall:
+    """Runs one tool, records it, and never raises at the caller.
+
+    A refusal comes back as a recorded call with ``ok=False`` and a message the
+    model can act on, because the useful response to a model asking for the wrong
+    thing is to tell it what was wrong - not to abort the investigation.
+    """
+    args = dict(arguments or {})
+    tool = _BY_NAME.get(name)
+    if tool is None or capability not in tool.capabilities:
+        available = ", ".join(sorted(t.name for t in tools_for(capability))) or "none"
+        call = ToolCall(
+            tool=name,
+            arguments=args,
+            ok=False,
+            error=f"'{name}' is not available here. Available: {available}.",
+        )
+        ctx.record(call)
+        return call
+
+    try:
+        result = await tool.handler(ctx, args)
+    except ToolError as error:
+        call = ToolCall(tool=name, arguments=args, ok=False, error=str(error))
+    except (InvalidOperation, DivisionByZero, ValueError) as error:
+        call = ToolCall(tool=name, arguments=args, ok=False, error=f"{type(error).__name__}: {error}")
+    else:
+        call = ToolCall(tool=name, arguments=args, ok=True, result=result)
+
+    ctx.record(call)
+    return call
+
+
+# --------------------------------------------------------------------- helpers
+def _evaluate(expression: str) -> Decimal:
+    """Exact evaluation of a bounded arithmetic expression.
+
+    Parsed rather than executed: the AST is walked and only literals and the
+    four operations are accepted, so there is no path from an expression to a
+    name, a call or an attribute. Every literal becomes a Decimal, so the answer
+    is the one an auditor would get on paper rather than the nearest float.
+    """
+    if len(expression) > 200:
+        raise ToolError("Expression is too long.")
+    stray = set(expression) - _EXPRESSION_CHARS
+    if stray:
+        raise ToolError(f"Only numbers and + - * / ( ) are allowed. Remove: {', '.join(sorted(stray))}.")
+
+    try:
+        tree = ast.parse(expression, mode="eval")
+    except SyntaxError as error:
+        raise ToolError(f"That is not a valid expression: {error.msg}.") from error
+    return _reduce(tree.body)
+
+
+def _reduce(node: ast.AST) -> Decimal:
+    match node:
+        case ast.Constant(value=int() | float() as value):
+            return Decimal(str(value))
+        case ast.UnaryOp(op=ast.UAdd()):
+            return _reduce(node.operand)
+        case ast.UnaryOp(op=ast.USub()):
+            return -_reduce(node.operand)
+        case ast.BinOp(op=ast.Add()):
+            return _reduce(node.left) + _reduce(node.right)
+        case ast.BinOp(op=ast.Sub()):
+            return _reduce(node.left) - _reduce(node.right)
+        case ast.BinOp(op=ast.Mult()):
+            return _reduce(node.left) * _reduce(node.right)
+        case ast.BinOp(op=ast.Div()):
+            divisor = _reduce(node.right)
+            if divisor == 0:
+                raise ToolError("Division by zero.")
+            return _reduce(node.left) / divisor
+        case _:
+            raise ToolError("Only numbers and + - * / ( ) are allowed.")
+
+
+def _dataset_kind(value: object) -> DatasetKind:
+    try:
+        return DatasetKind(str(value))
+    except ValueError as error:
+        allowed = ", ".join(kind.value for kind in DatasetKind)
+        raise ToolError(f"'{value}' is not a dataset. Allowed: {allowed}.") from error
+
+
+def _decimal(value: object) -> Decimal | None:
+    if value is None or value == "":
+        return None
+    try:
+        return Decimal(str(value).replace(",", ""))
+    except InvalidOperation as error:
+        raise ToolError(f"'{value}' is not a number.") from error
+
+
+def _bounded(value: object, *, default: int, ceiling: int) -> int:
+    if value is None:
+        return default
+    try:
+        number = int(value)
+    except (TypeError, ValueError) as error:
+        raise ToolError(f"'{value}' is not a whole number.") from error
+    return max(1, min(number, ceiling))
+
+
+def _plain(value: Decimal | None) -> str | None:
+    return None if value is None else format(value, "f")
+
+
+def described() -> Sequence[dict]:
+    """Every tool and who may call it. Used by tests and the settings page."""
+    return [
+        {
+            "name": tool.name,
+            "mutates": tool.mutates,
+            "capabilities": sorted(capability.value for capability in tool.capabilities),
+        }
+        for tool in _TOOLS
+    ]

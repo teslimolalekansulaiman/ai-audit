@@ -176,6 +176,34 @@ async def _previous_states(
     return latest
 
 
+async def build_rule_context(
+    session: AsyncSession,
+    case_id: uuid.UUID,
+    *,
+    round_number: int = 0,
+    tolerance: TolerancePolicy | None = None,
+    materiality: MaterialityPolicy | None = None,
+) -> RuleContext:
+    """The same context a round runs under, built outside a round.
+
+    Exists so a probe proposed after the fact - by an auditor, or by the
+    investigator testing a hypothesis - is measured against exactly what the
+    rules were measured against. Two ways of assembling the datasets would be
+    two ways of getting a different number from the same question.
+    """
+    datasets = await _current_datasets(session, case_id)
+    views = await _build_views(session, datasets)
+    vat_return = views.get(DatasetKind.VAT_RETURN)
+    return RuleContext(
+        datasets=views,
+        tolerance=tolerance or TolerancePolicy(),
+        materiality=materiality or MaterialityPolicy(),
+        round_number=round_number,
+        period_from=getattr(vat_return, "period_from", None),
+        period_to=getattr(vat_return, "period_to", None),
+    )
+
+
 async def run_round(
     session: AsyncSession,
     case_id: uuid.UUID,
