@@ -138,11 +138,16 @@ def _rate_columns(pending: list[dict[int, Decimal]]) -> set[int]:
     """
     seen: dict[int, list[bool]] = {}
     for row in pending:
+        # A nil box carries a rate beside nothing at all. There is no comparison
+        # to make on such a line, so it abstains rather than voting against - one
+        # nil line would otherwise clear a whole column of suspicion.
+        if sum(1 for value in row.values() if value != 0) < 2:
+            continue
         for column, value in row.items():
             if value == 0:
                 continue  # A zero argues for neither reading.
             seen.setdefault(column, []).append(_looks_like_a_rate(value, row))
-    return {column for column, verdicts in seen.items() if all(verdicts)}
+    return {column for column, verdicts in seen.items() if verdicts and all(verdicts)}
 
 
 def parse_vat_return(data: bytes, sheet_name: str | None = None) -> ParsedVatReturn:

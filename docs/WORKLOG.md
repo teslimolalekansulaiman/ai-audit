@@ -36,7 +36,7 @@ want of the purchase register, sales invoices, sales register and trial balance.
 | # | Step | Status |
 |---|------|--------|
 | 1 | Upload & classify | reviewed · 1.1 fixed · 1.2-1.4 open |
-| 2 | Parse | reviewed · 2.1 fixed · 2.2-2.3 open |
+| 2 | Parse | reviewed · 2.1 fixed · 2.2-2.4 open |
 | 3 | Run the checks | not started |
 | 4 | Raise flags | not started |
 | 5 | Recommend evidence | not started |
@@ -256,7 +256,7 @@ rather than per row, because one line can be ambiguous — a zero-rated box read
 The guard is bounded so it cannot overfire: VAT of 15.00 on sales of 100.00 stays
 a VAT figure, because nothing on that row is a hundred times larger.
 
-Changed: `app/ingest/returns.py`. Tests: five added, 564 pass.
+Changed: `app/ingest/returns.py`. Tests: six added, 565 pass.
 Samples: `docs/samples/vat-return-layouts.xlsx` — five layouts, what each
 produced before and after.
 
@@ -287,3 +287,58 @@ mis-parse — but both run at step 3 and report it as **the taxpayer's arithmeti
 error**. A parsing mistake filed as misconduct, at HIGH severity, on a path that
 can reach a letter. Worth settling when step 3 is reviewed: the same arithmetic
 means one thing when scattered rows fail and another when every row does.
+
+### 2.1 · A correction found by the samples
+
+The first cut of the rate check judged each row against the rest of its own row,
+and a real return broke it. Boxes declared at nil carry a rate like any other
+line:
+
+    Private healthcare / education to citizens   0.00   0.15   0.00
+
+There is nothing on that row to compare 0.15 against, so the check answered "not
+a rate" and one nil line cleared the whole column of suspicion. The rate was read
+as the VAT again on every other row.
+
+A nil line abstains now rather than voting. The unit tests missed it because
+their rows were minimal; the sample workbooks, built as a real return, found it
+immediately. Worth remembering: the fixtures that look like the real document
+are the ones that catch this class of bug.
+
+### 2.4 · A stated kind is assigned to sheets that plainly are not it — OPEN
+
+**Severity: high.** Found while checking the samples through the API.
+
+`vat-return-05-on-second-tab.xlsx` is a cover sheet followed by the return, which
+is an ordinary way for a taxpayer to send one. Uploaded stating `VAT_RETURN`,
+*both* tabs are assigned VAT_RETURN — the cover included, because the only test
+applied is whether the sheet has any rows at all. `_ingest_vat_return` then parses
+`sources[0]`, which is the cover, finds no boxes, and the case holds a VAT return
+dataset with nothing in it:
+
+    vat-return-05-on-second-tab.xlsx    total sales: -    output VAT: -
+    sheets: Cover=VAT_RETURN, Return=VAT_RETURN
+
+With no kind stated, classification handles this correctly on its own: the cover
+scores zero and only the return is assigned. So this is the same shape as 1.1 —
+a stated kind applied without reference to what the sheet actually is — and it
+produces the failure the solution design calls the most expensive way to be
+wrong: a false *"they did not send it"* about a document the taxpayer did send.
+
+The fix belongs with 1.1's: a stated kind should be applied to the sheets that
+could plausibly be that kind, not to every sheet in the file.
+
+### Sample returns
+
+`docs/samples/` carries five complete, internally consistent returns for the same
+taxpayer and period. Same figures throughout — standard rated sales
+42,810,938.07, output VAT 6,421,640.71, net VAT due 3,362,859.43 — so any
+difference between them is the layout and nothing else.
+
+| File | Layout | Before | Now |
+|---|---|---|---|
+| 01 standard | label, value, VAT | correct | correct |
+| 02 with rate column | header naming the columns, rate between | VAT read as 0.15 | correct |
+| 03 rate no header | rate column, nothing naming it | VAT read as 0.15 | correct |
+| 04 rate as percent | rate written as 15 | VAT read as 15.00 | correct |
+| 05 on second tab | cover sheet, then the return | empty dataset | **still empty — see 2.4** |

@@ -199,6 +199,28 @@ class TestReturnParsing:
         assert parsed.vat("standard_rated_sales") == Decimal("6421640.71")
         assert parsed.amount("standard_rated_sales") == Decimal("42810938.07")
 
+    def test_a_nil_box_does_not_clear_a_rate_column(self):
+        """A real return carries boxes declared at nil, and a rate sits beside
+        them like any other line.
+
+        There is nothing on such a row to compare the rate against, so the row
+        can say nothing about what that column is. It must abstain: counting it
+        as evidence *against* lets one nil line clear a whole column of
+        suspicion, and the rate is read as the VAT again on every other row.
+        """
+        parsed = parse_vat_return(
+            _return_book(
+                [
+                    ["VAT Return"],
+                    ["Standard rated sales", 42810938.07, 0.15, 6421640.71],
+                    ["Private healthcare / education to citizens", 0.00, 0.15, 0.00],
+                    ["Imports subject to VAT paid at customs", 688666.63, 0.15, 103299.99],
+                ]
+            )
+        )
+        assert parsed.vat("standard_rated_sales") == Decimal("6421640.71")
+        assert parsed.vat("imports_vat_at_customs") == Decimal("103299.99")
+
     def test_a_percentage_written_as_a_whole_number_is_also_a_rate(self):
         """Rates are written both ways. 15 beside a value in the millions is a
         rate; it is not the VAT on it either."""
