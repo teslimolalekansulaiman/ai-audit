@@ -124,6 +124,7 @@ async def _build_views(session: AsyncSession, datasets: list[Dataset]) -> dict[D
                         r.vat_charged,
                         r.total_incl_vat,
                         r.implied_vat_rate,
+                        r.original_invoice_number,
                     )
                     for r in rows
                 ],

@@ -430,6 +430,7 @@ def _ingest_registers(
                     dataset_id=dataset.id,
                     row_number=offset + row.row_number,
                     invoice_number=row.invoice_number,
+                    original_invoice_number=row.original_invoice_number,
                     invoice_date=row.invoice_date,
                     counterparty_tax_id=row.counterparty_tax_id,
                     counterparty_name=row.counterparty_name,

@@ -273,6 +273,9 @@ class RegisterRow(Base):
     dataset_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("datasets.id", ondelete="CASCADE"), index=True)
     row_number: Mapped[int] = mapped_column(Integer, nullable=False)
     invoice_number: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
+    #: The invoice this line adjusts. Present only on a credit note, and the
+    #: only thing on a register that identifies one.
+    original_invoice_number: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
     invoice_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
     counterparty_tax_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     counterparty_name: Mapped[str | None] = mapped_column(String(255), nullable=True)

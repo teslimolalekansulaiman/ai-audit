@@ -336,6 +336,151 @@ class TestEvidenceFigures:
         assert "18,189,061.93" in outcome.summary
 
 
+def _register_book(rows: list[list], headers: list[str] | None = None) -> bytes:
+    """A sales register workbook, header on row 3 as they usually arrive."""
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Sales Register"
+    sheet.append(["Sales Register"])
+    sheet.append([])
+    sheet.append(
+        headers
+        or [
+            "Invoice No.", "Invoice Date", "Customer Tax ID", "Customer Name",
+            "Description", "Amount Excl. VAT", "VAT Amount", "Total Incl. VAT",
+        ]
+    )
+    for row in rows:
+        sheet.append(row)
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
+WITH_REFERENCE = [
+    "Invoice No.", "Original Invoice No.", "Invoice Date", "Customer Tax ID", "Customer Name",
+    "Description", "Amount Excl. VAT", "VAT Amount", "Total Incl. VAT",
+]
+
+
+class TestCreditNotes:
+    """A credit note cancels or reduces an invoice, so it must reduce the tax.
+
+    It was recognisable only by a negative amount. A note written positively -
+    ordinary in an export from an accounting system that keeps the sign in a
+    document-type column instead - was read as another sale and *added* to
+    output tax. The taxpayer then appears to owe twice the value of the note
+    more than they do, which is the direction that accuses them.
+
+    What actually identifies a credit note is that it references an earlier
+    invoice. Nothing else on a register does.
+    """
+
+    def test_a_reference_column_is_read(self):
+        parsed = parse_register(
+            _register_book(
+                [["CN-001", "INV-0001", "2025-02-01", "300000000000003", "Acme", "Return", 1000, 150, 1150]],
+                WITH_REFERENCE,
+            ),
+            DocumentKind.SALES_REGISTER,
+        )
+        assert parsed.rows[0].original_invoice_number == "INV-0001"
+        assert parsed.rows[0].is_credit_note is True
+
+    def test_a_note_written_positively_still_reduces_the_totals(self):
+        """The line reads 1,000 because that is what the taxpayer wrote. What it
+        contributes to the period is -1,000, because it cancels a supply."""
+        parsed = parse_register(
+            _register_book(
+                [
+                    ["INV-0001", None, "2025-01-05", "300000000000003", "Acme", "Goods", 5000, 750, 5750],
+                    ["CN-001", "INV-0001", "2025-02-01", "300000000000003", "Acme", "Return", 1000, 150, 1150],
+                ],
+                WITH_REFERENCE,
+            ),
+            DocumentKind.SALES_REGISTER,
+        )
+        # The row keeps what arrived: it is evidence of what the taxpayer sent.
+        assert parsed.rows[1].amount_excl_vat == Decimal("1000.00")
+        # The population does not.
+        assert parsed.total_amount == Decimal("4000.00")
+        assert parsed.total_vat == Decimal("600.00")
+
+    def test_a_note_already_written_negatively_is_not_reversed_twice(self):
+        """Both conventions exist. Reading a negative note as a reduction and
+        then negating it again would turn a credit into a charge."""
+        parsed = parse_register(
+            _register_book(
+                [
+                    ["INV-0001", None, "2025-01-05", "300000000000003", "Acme", "Goods", 5000, 750, 5750],
+                    ["CN-001", "INV-0001", "2025-02-01", "300000000000003", "Acme", "Return", -1000, -150, -1150],
+                ],
+                WITH_REFERENCE,
+            ),
+            DocumentKind.SALES_REGISTER,
+        )
+        assert parsed.total_amount == Decimal("4000.00")
+        assert parsed.total_vat == Decimal("600.00")
+
+    def test_a_register_with_no_reference_column_behaves_as_before(self):
+        """Most registers carry no such column, and must be unaffected."""
+        parsed = parse_register(
+            _register_book(
+                [
+                    ["INV-0001", "2025-01-05", "300000000000003", "Acme", "Goods", 5000, 750, 5750],
+                    ["CN-001", "2025-02-01", "300000000000003", "Acme", "Return", -1000, -150, -1150],
+                ]
+            ),
+            DocumentKind.SALES_REGISTER,
+        )
+        assert all(row.original_invoice_number is None for row in parsed.rows)
+        assert all(row.is_credit_note is False for row in parsed.rows)
+        assert parsed.total_amount == Decimal("4000.00")
+
+    def test_a_note_against_an_invoice_that_is_not_here_is_reported(self):
+        """A credit note is only evidence of a reduction if the supply it
+        reduces is in the population. One pointing at nothing may be reducing a
+        supply from another period, or from no period at all."""
+        from app.rules.registry import execute, get_rule
+
+        parsed = parse_register(
+            _register_book(
+                [
+                    ["INV-0001", None, "2025-01-05", "300000000000003", "Acme", "Goods", 5000, 750, 5750],
+                    ["CN-001", "INV-9999", "2025-02-01", "300000000000003", "Acme", "Return", 1000, 150, 1150],
+                ],
+                WITH_REFERENCE,
+            ),
+            DocumentKind.SALES_REGISTER,
+        )
+        view = RegisterView(
+            dataset_id="d",
+            kind=DatasetKind.SALES_REGISTER,
+            rows=[
+                RowView(
+                    r.row_number, r.row_number, r.invoice_number, r.invoice_date,
+                    r.counterparty_tax_id, r.counterparty_name, r.description,
+                    r.amount_excl_vat, r.vat_charged, r.total_incl_vat, r.implied_vat_rate,
+                    r.original_invoice_number,
+                )
+                for r in parsed.rows
+            ],
+            total_amount=parsed.total_amount,
+            total_vat=parsed.total_vat,
+        )
+        context = RuleContext(
+            datasets={DatasetKind.SALES_REGISTER: view},
+            tolerance=TolerancePolicy(),
+            materiality=MaterialityPolicy(),
+            round_number=1,
+            period_from=date(2025, 1, 1),
+            period_to=date(2025, 3, 31),
+        )
+        outcome = execute(context, [get_rule("SR-CRN-001")])[0].outcome
+        assert outcome.status is RuleStatus.WARNING
+        assert "INV-9999" in str(outcome.exceptions[0].computed) or "1" in outcome.summary
+
+
 class TestLegalBasis:
     """Which article founds which finding.
 

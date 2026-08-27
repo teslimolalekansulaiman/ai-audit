@@ -37,10 +37,24 @@ class RowView:
     vat_charged: Decimal | None
     total_incl_vat: Decimal | None
     implied_vat_rate: Decimal | None
+    #: The invoice this line adjusts, where it adjusts one. Only a credit note
+    #: references an earlier document, which is what identifies it - the sign
+    #: cannot, because both conventions for writing one are in use.
+    original_invoice_number: str | None = None
 
     @property
     def reference(self) -> str:
         return self.invoice_number or f"row {self.row_number}"
+
+    @property
+    def is_credit_note(self) -> bool:
+        return bool(self.original_invoice_number)
+
+    def contributes(self, value: Decimal | None) -> Decimal | None:
+        """What this line adds to the period. A note reduces it, either sign."""
+        if value is None or not self.is_credit_note:
+            return value
+        return -abs(value)
 
 
 @dataclass(slots=True)

@@ -35,7 +35,7 @@ want of the purchase register, sales invoices, sales register and trial balance.
 
 | # | Step | Status |
 |---|------|--------|
-| 1 | Upload & classify | reviewed · 1.1 fixed · 1.2-1.4 open |
+| 1 | Upload & classify | reviewed · 1.1, 1.3 fixed · 1.2, 1.4 open |
 | 2 | Parse | reviewed · 2.1, 2.5 fixed · 2.2-2.3 open · 2.4 deferred |
 | 3 | Run the checks | in review |
 | 4 | Raise flags | not started |
@@ -457,3 +457,80 @@ another form: what makes a round a round.
 The case period is 2025-01-01 to 2025-12-31 and the return uploaded covers
 2025-01-01 to 2025-03-31. Nothing remarked on it, which is 3.4 reproduced in
 ordinary use rather than in a constructed test.
+
+---
+
+## Later work
+
+### 1.3 · Credit notes cannot be represented — FIXED
+
+A credit note cancels or reduces an earlier supply, so it must reduce the tax
+for the period. It was recognisable only by a negative amount, and both
+conventions for writing one are in use: some systems write the figures negative,
+others keep the sign in a document-type column and write them positive. A note
+written positively was read as another supply and **added** to the tax due.
+
+    INV-0001                                    100,000.00   VAT 15,000.00
+    INV-0002                                     60,000.00   VAT  9,000.00
+    CN-0001  adjusts INV-0001, written as       +40,000.00   VAT +6,000.00
+
+    before   200,000.00 / 30,000.00
+    after    120,000.00 / 18,000.00
+
+An error of double the note's own value, in the direction that accuses the
+taxpayer.
+
+**What identifies a credit note is that it references an earlier invoice.**
+Nothing else on a register does, which is why the sign could never do this job.
+`original_invoice_number` is now a canonical field with its own aliases, stored
+on the row and indexed.
+
+The line keeps the figures as the taxpayer wrote them, because that is evidence
+of what arrived. What changes is what the line *contributes*: a referenced line
+reduces the period whichever sign it carries, and one already written negatively
+is not negated a second time. Only aggregation is signed — per-line checks read
+the raw figures, because `amount + VAT = total` still holds on a note written
+either way.
+
+**A new check, SR-CRN-001 / PR-CRN-001.** A credit note only evidences a
+reduction if the supply it reduces is in the population. One pointing at an
+invoice the register does not contain may be adjusting a supply from an earlier
+period or from none at all, and an untraceable reduction in tax is exactly what
+an auditor is looking for.
+
+**NEG-001 changed meaning.** It excludes lines already identified as credit
+notes and reports what is left: a negative nobody has explained, which is the
+case it was always about. The CREDIT-NOTES flag now gathers both, and its
+wording says which is which.
+
+Changed: `ingest/mapping.py`, `ingest/registers.py`, `rules/registry.py`,
+`rules/registers.py`, `investigation/models.py`, `ingestion.py`,
+`orchestrator.py`, `flags.py`, migration `0011`.
+Tests: five added, 583 pass.
+Sample: `docs/samples/sales-register-with-credit-note.xlsx`.
+
+### L1a · The legal basis comes from a reviewed table — FIXED
+
+A confirmed finding took its citation from a similarity search over the corpus:
+the flag's topic tags were embedded and the highest-scoring passages became the
+legal basis, travelling on into the taxpayer's letter. Nobody chose them. On the
+worked case a zero-rating evidence question was founded on the rule about time
+of supply, because both mention exports.
+
+Two runs over identical evidence could cite differently, which is the property a
+tax authority cannot defend.
+
+`app/domain/legal_basis.py` holds the reviewed mapping, **committed empty**. A
+finding whose code is not in it carries no basis at all, and the auditor supplies
+one — the outcome screen already allows it. An empty field somebody must
+complete is honest where a plausible article nobody selected is not.
+
+Retrieval is untouched and keeps its own job: showing an auditor what a passage
+says. It no longer decides.
+
+**Outstanding: L1b.** Thirteen rows, one per flag the platform can raise, each
+needing an instrument, an article and what follows. A specialist's afternoon,
+not an engineering task. `unmapped()` lists what is left.
+
+Changed: `app/domain/legal_basis.py` (new), `investigation/service.py`.
+Tests: five added.
