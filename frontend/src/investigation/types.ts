@@ -122,6 +122,26 @@ export interface InvestigatorView {
   unavailableReason: string | null
 }
 
+/** One turn of a conversation about a case. */
+export interface ChatMessage {
+  id: string
+  role: 'auditor' | 'platform'
+  body: string
+  roundNumber: number | null
+  /** References into the case, so an answer can be opened rather than trusted. */
+  citations: string[]
+  toolCalls: Record<string, unknown>[]
+  /** True when the platform declined because the case does not hold it. */
+  unanswered: boolean
+  actor: string
+  createdAt: string
+}
+
+export interface ChatView {
+  messages: ChatMessage[]
+  suggestions: string[]
+}
+
 export interface DocumentKindOption {
   value: string; label: string; core: boolean; analysed: boolean
 }

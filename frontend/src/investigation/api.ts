@@ -3,7 +3,7 @@
 import { ApiError } from '../lib/api'
 import type {
   AgentFinding, AgentRun, AssessmentView, AuditReport, AuditorDecisionKind, ConfirmationResult,
-  Correspondence,
+  ChatView, Correspondence,
   CorrespondenceView,
   EvidenceView, Finding, FlagDetail, FlagsView, InvestigationSummary, OutcomeView,
   InvestigatorView, ReconciliationView, RegulatoryView, ReportTemplate, RoundSummary,
@@ -102,6 +102,19 @@ export const investigationApi = {
         included: payload.included ?? null,
         override_reason: payload.overrideReason ?? '',
       }),
+    })
+  },
+
+  /** The conversation so far, and what is worth asking of this case. */
+  chat(caseId: string): Promise<ChatView> {
+    return request(`/cases/${caseId}/investigation/chat`)
+  },
+
+  /** Asks a question about this case. Read-only: nothing here changes it. */
+  askAboutCase(caseId: string, question: string, round?: number | null): Promise<ChatView> {
+    return request(`/cases/${caseId}/investigation/chat`, {
+      method: 'POST',
+      body: JSON.stringify({ question, round_number: round ?? null }),
     })
   },
 

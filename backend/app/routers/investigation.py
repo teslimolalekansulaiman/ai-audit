@@ -20,7 +20,7 @@ from ..domain.documents import (
 from ..domain.spreadsheet import MAX_UPLOAD_BYTES, SpreadsheetError, checksum, inspect_workbook
 from ..ingest.classify import check_consistency
 from ..ingest.workbook import read_sheet
-from ..investigation import agent_service, docx_template, service
+from ..investigation import agent_service, chat_service, docx_template, service
 from ..investigation import outcome as outcome_service
 from ..investigation import report as report_service
 from ..investigation import schemas as S
@@ -562,6 +562,33 @@ async def review_agent_finding(
     )
     await session.commit()
     return agent_service._finding_out(finding)
+
+
+# ---------------------------------------------------- case-aware conversation
+@router.get("/chat", response_model=S.ChatView)
+async def read_chat(case_id: uuid.UUID, session: AsyncSession = Depends(get_session)):
+    """The conversation so far, and what is worth asking of this case."""
+    await _require_case(session, case_id)
+    return await chat_service.view(session, case_id)
+
+
+@router.post("/chat", response_model=S.ChatView, status_code=http_status.HTTP_201_CREATED)
+async def ask_about_case(
+    case_id: uuid.UUID, payload: S.AskBody, session: AsyncSession = Depends(get_session)
+):
+    """Answers a question about this case, from this case.
+
+    Read-only. Nothing asked here changes the case: a conversation that can
+    dismiss a flag is one that can dismiss a flag by accident, and the trail
+    would record it as the auditor's own act.
+    """
+    await _require_case(session, case_id)
+    llm, _ = build_traced_llm_service()
+    view = await chat_service.ask(session, case_id, payload, llm)
+    if view is None:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Audit case not found.")
+    await session.commit()
+    return view
 
 
 # --------------------------------------------------------------- tab views

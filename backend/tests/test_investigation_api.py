@@ -972,6 +972,85 @@ class TestTheInvestigativeAgent:
         assert (await client.get(f"/api/cases/{case_id}/investigation/agent")).json()["run"] is None
 
 
+class TestAskingAboutTheCase:
+    """The conversation, and what it does when it cannot answer."""
+
+    async def test_the_suggested_questions_come_from_this_case(self, client, case_id, pack):
+        """A fixed list teaches the auditor that the panel knows nothing.
+
+        Offering "what documents are still outstanding?" on a case where nothing
+        has been requested is the first impression worth avoiding.
+        """
+        empty = (await client.get(f"/api/cases/{case_id}/investigation/chat")).json()
+        assert empty["messages"] == []
+        assert "What do you need before the analysis can run?" in empty["suggestions"]
+        assert not any("outstanding" in s.lower() for s in empty["suggestions"])
+
+        await _upload_pack(client, case_id, pack)
+        await _run_round(client, case_id)
+        after = (await client.get(f"/api/cases/{case_id}/investigation/chat")).json()
+        assert any("found in this round" in s for s in after["suggestions"])
+
+    async def test_a_question_and_its_answer_are_both_kept(self, client, case_id, pack):
+        """Part of the case file, not the browser.
+
+        What an auditor asked and what they were told is part of how the audit
+        was conducted; a wrong answer has to be findable afterwards.
+        """
+        await _upload_pack(client, case_id, pack)
+        await _run_round(client, case_id)
+
+        response = await client.post(
+            f"/api/cases/{case_id}/investigation/chat",
+            json={"question": "Where does this case stand today?"},
+        )
+        assert response.status_code == 201, response.text
+        messages = response.json()["messages"]
+        assert [m["role"] for m in messages] == ["auditor", "platform"]
+        assert messages[0]["body"] == "Where does this case stand today?"
+
+        # And it survives a reload, because it is on the case rather than in
+        # component state.
+        again = (await client.get(f"/api/cases/{case_id}/investigation/chat")).json()
+        assert len(again["messages"]) == 2
+
+    async def test_with_no_model_it_says_so_rather_than_answering_anyway(
+        self, client, case_id, pack
+    ):
+        await _upload_pack(client, case_id, pack)
+        await _run_round(client, case_id)
+
+        response = await client.post(
+            f"/api/cases/{case_id}/investigation/chat",
+            json={"question": "What is the total VAT declared?"},
+        )
+        answer = response.json()["messages"][-1]
+        assert answer["unanswered"] is True
+        assert "no model configured" in answer["body"].lower()
+        assert answer["citations"] == []
+
+    async def test_a_calculation_is_recomputed_even_when_no_model_answers(
+        self, client, case_id, pack
+    ):
+        """The arithmetic never depended on the model in the first place.
+
+        Which is the point: the exact figure is computed by the platform, and
+        the model's only job is explaining a difference it is shown.
+        """
+        await _upload_pack(client, case_id, pack)
+        await _run_round(client, case_id)
+
+        response = await client.post(
+            f"/api/cases/{case_id}/investigation/chat",
+            json={"question": "I calculated 1500000 * 0.15 and got 250000. Is that right?"},
+        )
+        answer = response.json()["messages"][-1]
+        calls = [call for call in answer["tool_calls"] if call["tool"] == "check_arithmetic"]
+        assert calls, "the sum is computed before anything is generated"
+        assert calls[0]["result"]["result"] == "225000.00"
+        assert calls[0]["result"]["matches"] is False
+
+
 class TestEvidenceCompleteness:
     """Whether what came back actually answers what was asked."""
 

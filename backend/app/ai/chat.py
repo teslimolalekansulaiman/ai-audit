@@ -1,0 +1,231 @@
+"""Answering questions about one case, from that case.
+
+Not a chatbot with the case attached. The distinction is enforced in three
+places, and each of them is a thing that would otherwise be a prompt line
+somebody hopes holds:
+
+**Arithmetic is answered before the model sees the question.** *I calculated X
+and got Z, is that right?* is the most dangerous question an auditor can ask,
+and the danger is not that the model computes badly - it is that models are
+agreeable. Asked to check a figure, one will often confirm it. So the figure is
+recomputed in exact decimal first, and the model is handed both numbers and left
+with the only job it is actually good at: explaining why they differ.
+
+**"I don't have that" is a return value.** When nothing in the snapshot bears on
+the question, the refusal is produced without a model call. A prompt asking a
+model to admit ignorance is a request; this is a branch.
+
+**The tools are read-only.** Chat can look at anything and change nothing. A
+conversation that can dismiss a flag is a conversation that can dismiss one by
+accident, and the audit trail would record it as the auditor's act.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ..llm import CallContext, Capability, LLMService, ModelRole, requires
+from . import prompts
+from .context import CaseContext, EvidenceRef
+from .guards import check_numbers, check_references
+from .regulation import RegulationSource, null_source
+from .tools import Capability as ToolCapability
+from .tools import ToolCall, ToolContext, invoke
+
+#: Turns of history sent with a question. Enough to follow a follow-up, not so
+#: much that an early answer keeps shaping every later one.
+HISTORY_TURNS = 6
+
+#: An arithmetic expression written out in a question, e.g. "1500000 * 0.15".
+#: Deliberately narrow: only what `check_arithmetic` can evaluate exactly.
+_EXPRESSION = re.compile(r"(?<![\w.])(\d[\d,]*(?:\.\d+)?(?:\s*[-+*/]\s*\(?\d[\d,]*(?:\.\d+)?\)?)+)")
+
+#: A figure the auditor states as their answer: "and got 4,812,330.00".
+_CLAIMED = re.compile(
+    r"\b(?:got|gives?|equals?|comes? to|is|=)\s*(?:SAR\s*)?(\d[\d,]*(?:\.\d+)?)", re.IGNORECASE
+)
+
+#: Words that mean the question is about a calculation rather than about a fact.
+_CALCULATION_WORDS = ("calculat", "computed", "worked out", "is that right", "correct", "check my")
+
+
+@dataclass(slots=True)
+class Turn:
+    """One prior exchange, as the model is shown it."""
+
+    role: str
+    body: str
+
+
+@dataclass(slots=True)
+class Answer:
+    """What one question produced."""
+
+    body: str
+    citations: tuple[str, ...] = ()
+    tool_calls: list[ToolCall] = field(default_factory=list)
+    #: True when the platform declined because the case does not hold it.
+    unanswered: bool = False
+    model: str = ""
+    prompt_version: str = ""
+
+
+async def ask(
+    session: AsyncSession,
+    *,
+    case_id: uuid.UUID,
+    question: str,
+    context: CaseContext,
+    llm: LLMService,
+    history: Sequence[Turn] = (),
+    regulation: RegulationSource | None = None,
+) -> Answer:
+    """Answers one question about one case."""
+    text = (question or "").strip()
+    if not text:
+        return Answer(body="Ask me something about this case.", unanswered=True)
+
+    tools = ToolContext(
+        session=session,
+        case_id=case_id,
+        round_id=context.round.round_id if context.round else None,
+        round_number=context.round.round_number if context.round else None,
+        regulation=regulation or null_source(),
+    )
+
+    # Computed before the model is involved, so the figure in the answer is the
+    # platform's and not a continuation of the auditor's sentence.
+    await _precompute(tools, text)
+
+    payload = await _complete(llm, context, text, history, tools)
+    if payload is None:
+        return Answer(
+            body=(
+                "I could not reach a model to answer that. The case data is all here - the "
+                "validation, reconciliation and flags tabs show it directly - but there is no "
+                "model configured to talk about it."
+            ),
+            tool_calls=tools.calls,
+            unanswered=True,
+        )
+
+    body = str(payload.get("answer", "")).strip()
+    citations = _resolvable(payload.get("citations"), context)
+    unanswered = bool(payload.get("answered") is False) or not body
+
+    # The same guards the investigator's output passes. An answer is read and
+    # acted on exactly as a finding is, and a figure nobody measured is no more
+    # acceptable for being conversational.
+    allowed = [
+        str(value) for call in tools.calls if call.ok and call.result for value in call.result.values()
+    ]
+    report = check_numbers(body, context, extra=allowed).merge(check_references(body, context))
+    if not report.clean:
+        return Answer(
+            body=(
+                "I drafted an answer that referred to figures this case does not hold, so I have "
+                "not shown it. What went wrong: " + report.summary()
+            ),
+            tool_calls=tools.calls,
+            unanswered=True,
+            model=llm.model_for(ModelRole.AUDIT_REASONING).model,
+            prompt_version=prompts.CASE_CHAT.version,
+        )
+
+    return Answer(
+        body=body,
+        citations=citations,
+        tool_calls=tools.calls,
+        unanswered=unanswered,
+        model=llm.model_for(ModelRole.AUDIT_REASONING).model,
+        prompt_version=prompts.CASE_CHAT.version,
+    )
+
+
+async def _precompute(tools: ToolContext, question: str) -> None:
+    """Runs whatever the question asks for, before anything is generated.
+
+    Only arithmetic for now, and only when the question is actually about a
+    calculation: an invoice number is a run of digits too, and evaluating one
+    would put a meaningless figure in front of the model.
+    """
+    lowered = question.lower()
+    if not any(word in lowered for word in _CALCULATION_WORDS):
+        return
+
+    match = _EXPRESSION.search(question)
+    if match is None:
+        return
+
+    arguments: dict[str, Any] = {"expression": match.group(1).replace(",", "")}
+    claimed = _claimed_after(question, match.end())
+    if claimed is not None:
+        arguments["expected"] = claimed
+    await invoke(tools, ToolCapability.CHAT, "check_arithmetic", arguments)
+
+
+def _claimed_after(question: str, position: int) -> str | None:
+    """The figure the auditor says they arrived at, if they stated one."""
+    match = _CLAIMED.search(question, position)
+    return match.group(1).replace(",", "") if match else None
+
+
+async def _complete(
+    llm: LLMService,
+    context: CaseContext,
+    question: str,
+    history: Sequence[Turn],
+    tools: ToolContext,
+) -> dict[str, Any] | None:
+    """One model call. Returns None when no model answered."""
+    recent = list(history)[-HISTORY_TURNS:]
+    try:
+        result = await llm.complete(
+            role=ModelRole.AUDIT_REASONING,
+            messages=prompts.CASE_CHAT.render(
+                case_id=context.case.case_number,
+                context=json.dumps(context.as_prompt_dict(), default=str, ensure_ascii=False),
+                tool_results=json.dumps([call.as_dict() for call in tools.calls], default=str),
+                history="\n".join(f"{turn.role}: {turn.body}" for turn in recent) or "Nothing yet.",
+                question=question,
+            ),
+            requires=requires(Capability.JSON_OUTPUT),
+            json_output=True,
+            context=CallContext(
+                agent="case_chat",
+                case_id=context.case.case_number,
+                prompt_version=prompts.CASE_CHAT.version,
+            ),
+        )
+    except Exception:
+        return None
+
+    try:
+        payload = json.loads((result.text or "").strip())
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(payload, dict) or payload.get("stand_in"):
+        return None
+    return payload
+
+
+def _resolvable(value: Any, context: CaseContext) -> tuple[str, ...]:
+    """Keeps only the citations that point at something in this case."""
+    known = context.known_refs()
+    out = []
+    for item in value if isinstance(value, list) else []:
+        text = str(item).strip()
+        if text in known:
+            out.append(text)
+            continue
+        parsed = EvidenceRef.parse(text)
+        if parsed is not None and any(ref.startswith(f"{parsed.kind.value}:{parsed.key}") for ref in known):
+            out.append(text)
+    return tuple(dict.fromkeys(out))

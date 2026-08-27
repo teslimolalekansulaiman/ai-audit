@@ -11,6 +11,7 @@ import { JourneyStrip } from './JourneyStrip'
 import { OutcomeTab } from './OutcomeTab'
 import { ReportTab } from './ReportTab'
 import { EvidenceTab } from './EvidenceTab'
+import { CaseChat, CaseChatButton } from './CaseChat'
 import { FlagsTab } from './FlagsTab'
 import { InvestigationTab } from './InvestigationTab'
 import { HistoryTab } from './HistoryTab'
@@ -29,6 +30,7 @@ export function InvestigationWorkspace({ caseId, tab, onSelectTab }: Props) {
   const [error, setError] = useState<string | null>(null)
   const [reload, setReload] = useState(0)
   const [isRunning, setIsRunning] = useState(false)
+  const [chatOpen, setChatOpen] = useState(false)
   /** null while unknown; the report tab stays gated until the outcome says so. */
   const [finalized, setFinalized] = useState<boolean | null>(null)
   const [outcome, setOutcome] = useState<OutcomeView | null>(null)
@@ -122,22 +124,25 @@ export function InvestigationWorkspace({ caseId, tab, onSelectTab }: Props) {
           })}
         </nav>
 
-        {summary.rounds.length > 0 ? (
-          <label className="flex items-center gap-2 text-xs text-slate-600">
-            Viewing
-            <select
-              value={pinnedRound ?? ''}
-              onChange={(event) => setPinnedRound(event.target.value ? Number(event.target.value) : null)}
-              className="field-input w-auto py-1 text-xs"
-              aria-label="Investigation round"
-            >
-              <option value="">Latest (Round {latest})</option>
-              {summary.rounds.map((round) => (
-                <option key={round.id} value={round.roundNumber}>Round {round.roundNumber}</option>
-              ))}
-            </select>
-          </label>
-        ) : null}
+        <div className="flex items-center gap-3">
+          <CaseChatButton open={chatOpen} onToggle={() => setChatOpen((current) => !current)} />
+          {summary.rounds.length > 0 ? (
+            <label className="flex items-center gap-2 text-xs text-slate-600">
+              Viewing
+              <select
+                value={pinnedRound ?? ''}
+                onChange={(event) => setPinnedRound(event.target.value ? Number(event.target.value) : null)}
+                className="field-input w-auto py-1 text-xs"
+                aria-label="Investigation round"
+              >
+                <option value="">Latest (Round {latest})</option>
+                {summary.rounds.map((round) => (
+                  <option key={round.id} value={round.roundNumber}>Round {round.roundNumber}</option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+        </div>
       </div>
 
       {isPinned ? (
@@ -162,6 +167,13 @@ export function InvestigationWorkspace({ caseId, tab, onSelectTab }: Props) {
                   onGoToOutcome={() => onSelectTab('outcome')}
                   onOpenRound={(value) => setPinnedRound(value)} />
       )}
+
+      <CaseChat
+        caseId={caseId}
+        round={viewingRound ?? null}
+        open={chatOpen}
+        onClose={() => setChatOpen(false)}
+      />
     </div>
   )
 }

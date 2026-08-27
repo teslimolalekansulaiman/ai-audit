@@ -15,10 +15,12 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     Date,
     DateTime,
     ForeignKey,
+    Identity,
     Integer,
     Numeric,
     String,
@@ -975,4 +977,37 @@ class AgentFinding(Base):
     challenged: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     dismissed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     dismissed_by: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    created_at: Mapped[datetime] = _now()
+
+
+class ChatMessage(Base):
+    """One turn of a conversation about a case.
+
+    Kept on the case rather than in the browser. What an auditor asked and what
+    they were told is part of how the audit was conducted: if an answer was
+    wrong, it has to be findable afterwards, and the working behind it has to
+    still be there.
+    """
+
+    __tablename__ = "chat_messages"
+
+    id: Mapped[uuid.UUID] = _pk()
+    #: Turn order. created_at cannot give it: both halves of one exchange are
+    #: written in the same transaction, and now() returns the transaction's own
+    #: time, so the two rows carry an identical timestamp.
+    seq: Mapped[int] = mapped_column(BigInteger, Identity(always=True), nullable=False)
+    case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("audit_cases.id", ondelete="CASCADE"), index=True)
+    #: "auditor" or "platform".
+    role: Mapped[str] = mapped_column(String(16), nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    round_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    #: References into the case snapshot, so an answer can be opened.
+    citations: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    tool_calls: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    #: True when the platform declined because the case does not hold it. A
+    #: refusal is a result, and is stored as one rather than as an empty answer.
+    unanswered: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    model: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    prompt_version: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    actor: Mapped[str] = mapped_column(String(120), nullable=False, default="Auditor")
     created_at: Mapped[datetime] = _now()

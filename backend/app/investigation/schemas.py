@@ -924,3 +924,32 @@ class RunInvestigationBody(BaseModel):
 
     round_number: int | None = None
     actor: str = "Auditor"
+
+
+# ---------------------------------------------------- case-aware conversation
+class ChatMessageOut(Model):
+    """One turn, with what the answer was built from."""
+
+    id: uuid.UUID
+    role: str
+    body: str
+    round_number: int | None = None
+    #: References into the case, so an answer can be opened rather than trusted.
+    citations: list[str] = []
+    tool_calls: list = []
+    #: True when the platform declined because the case does not hold it.
+    unanswered: bool = False
+    actor: str = "Auditor"
+    created_at: datetime
+
+
+class ChatView(Model):
+    messages: list[ChatMessageOut] = []
+    #: Questions worth asking of this case specifically, given its state.
+    suggestions: list[str] = []
+
+
+class AskBody(BaseModel):
+    question: str
+    round_number: int | None = None
+    actor: str = "Auditor"
