@@ -36,8 +36,8 @@ want of the purchase register, sales invoices, sales register and trial balance.
 | # | Step | Status |
 |---|------|--------|
 | 1 | Upload & classify | reviewed · 1.1 fixed · 1.2-1.4 open |
-| 2 | Parse | reviewed · 2.1 fixed · 2.2-2.4 open |
-| 3 | Run the checks | not started |
+| 2 | Parse | reviewed · 2.1 fixed · 2.2-2.3 open · 2.4 deferred |
+| 3 | Run the checks | in review |
 | 4 | Raise flags | not started |
 | 5 | Recommend evidence | not started |
 | 6 | Hand off to round 2 | not started |
@@ -305,7 +305,12 @@ their rows were minimal; the sample workbooks, built as a real return, found it
 immediately. Worth remembering: the fixtures that look like the real document
 are the ones that catch this class of bug.
 
-### 2.4 · A stated kind is assigned to sheets that plainly are not it — OPEN
+### 2.4 · A stated kind is assigned to sheets that plainly are not it — DEFERRED
+
+Not for now, by the auditor's call. It needs a multi-tab file *and* a stated
+kind to reach, and uploading the same file unlabelled works. Recorded so it
+is a known boundary rather than a surprise: `vat-return-05-on-second-tab.xlsx`
+will keep producing an empty return until this is picked up.
 
 **Severity: high.** Found while checking the samples through the API.
 
