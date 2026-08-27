@@ -59,6 +59,13 @@ class PackSheetOut(Model):
     included: bool = True
     #: False for a kind the engine stores but has no rules for yet.
     analysed: bool = True
+    #: Until this is true the sheet feeds nothing and no round can run.
+    confirmed: bool = False
+    confirmed_by: str = ""
+    #: What the structural check said: CONSISTENT, UNVERIFIED or CONTRADICTED,
+    #: with the reason and, where it contradicts, what it reads as instead.
+    consistency: dict = {}
+    override_reason: str = ""
 
 
 class PackSlot(Model):
@@ -103,11 +110,38 @@ class DocumentKindOption(Model):
 
 
 class SheetAssignment(BaseModel):
-    """Reassigning one worksheet, or setting it aside."""
+    """Confirming what one worksheet is, or setting it aside.
+
+    Naming a kind confirms it: there is no separate confirm step, because a
+    two-step flow would leave sheets sitting named-but-unconfirmed, which is the
+    ambiguous state the whole change exists to remove.
+    """
 
     document_kind: DocumentKind | None = None
     included: bool | None = None
     assigned_by: str = "Auditor"
+    #: Required when the structural check contradicts the chosen kind. The
+    #: auditor may always overrule it, but the reason is part of the record.
+    override_reason: str = ""
+
+
+class SheetConfirmation(BaseModel):
+    """Accepting the detected kinds for every sheet still awaiting one.
+
+    The reason confirmation can be required without being tedious: a twelve-tab
+    workbook the classifier read correctly is one action, not twelve.
+    """
+
+    sheet_ids: list[uuid.UUID] | None = None
+    confirmed_by: str = "Auditor"
+
+
+class SheetConfirmationResult(Model):
+    confirmed: int
+    #: Sheets left unconfirmed because the structure contradicts the detection.
+    #: These need a decision, so they are never swept up by a bulk accept.
+    needs_attention: list[PackSheetOut] = []
+    datasets: dict = {}
 
 
 class EvidenceDocument(Model):

@@ -14,6 +14,7 @@ back unassigned, with both candidates, for the auditor to settle.
 
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
+from enum import StrEnum
 
 from ..domain.documents import DocumentKind
 from ..domain.vat_return import BOX_ALIASES
@@ -167,34 +168,7 @@ def classify_sheet(name: str, rows: list[list[object]], *, position: int = 0) ->
             data_rows=0,
         )
 
-    title = _title_text(name, rows)
-    scores: dict[DocumentKind, tuple[float, str]] = {}
-
-    boxes, box_row = _vat_return_score(rows)
-    if boxes:
-        scores[DocumentKind.VAT_RETURN] = (
-            boxes,
-            f"{box_row} VAT return box label(s) matched down the first column",
-        )
-
-    for kind in _REGISTERS:
-        score, reason, header_row = _register_score(rows, kind, title)
-        if score:
-            scores[kind] = (score, reason)
-
-    for kind, concepts in _HEADER_CONCEPTS.items():
-        score, reason = _concept_score(rows, concepts)
-        if score:
-            scores[kind] = (score, reason)
-
-    for kind, words in _TITLE_WORDS.items():
-        hit = next((w for w in words if w in title), None)
-        if hit is None:
-            continue
-        bonus = 0.25 if len(hit) > 3 else 0.1
-        current, reason = scores.get(kind, (0.0, ""))
-        merged = f'{reason}; titled "{hit}"' if reason else f'the sheet is titled "{hit}"'
-        scores[kind] = (min(current + bonus, 1.0), merged)
+    scores = _score_sheet(name, rows)
 
     if not scores:
         return SheetClassification(
@@ -240,6 +214,46 @@ def classify_sheet(name: str, rows: list[list[object]], *, position: int = 0) ->
         data_rows=data_rows,
         alternatives=alternatives,
     )
+
+
+def _score_sheet(name: str, rows: list[list[object]]) -> dict[DocumentKind, tuple[float, str]]:
+    """How strongly this sheet reads as each shape the engine can parse.
+
+    Shared by the classifier and the consistency check, so that what a detection
+    proposes and what a confirmation is measured against are the same
+    judgement - two scorers would eventually disagree, and the disagreement
+    would surface as the platform contradicting its own suggestion.
+    """
+    title = _title_text(name, rows)
+    scores: dict[DocumentKind, tuple[float, str]] = {}
+
+    boxes, box_row = _vat_return_score(rows)
+    if boxes:
+        scores[DocumentKind.VAT_RETURN] = (
+            boxes,
+            f"{box_row} VAT return box label(s) matched down the first column",
+        )
+
+    for kind in _REGISTERS:
+        score, reason, _ = _register_score(rows, kind, title)
+        if score:
+            scores[kind] = (score, reason)
+
+    for kind, concepts in _HEADER_CONCEPTS.items():
+        score, reason = _concept_score(rows, concepts)
+        if score:
+            scores[kind] = (score, reason)
+
+    for kind, words in _TITLE_WORDS.items():
+        hit = next((w for w in words if w in title), None)
+        if hit is None:
+            continue
+        bonus = 0.25 if len(hit) > 3 else 0.1
+        current, reason = scores.get(kind, (0.0, ""))
+        merged = f'{reason}; titled "{hit}"' if reason else f'the sheet is titled "{hit}"'
+        scores[kind] = (min(current + bonus, 1.0), merged)
+
+    return scores
 
 
 def _name(kind: DocumentKind) -> str:
@@ -353,3 +367,121 @@ def _is_number(text: str) -> bool:
     except (InvalidOperation, ArithmeticError, ValueError):
         return False
     return True
+
+
+# --------------------------------------------------------------- consistency
+#: A stated kind scoring at least this much is taken as consistent. Well below
+#: CONFIDENT on purpose: this is not classifying the sheet, it is checking that
+#: the auditor's answer is not contradicted by what the sheet contains.
+SUPPORTED = 0.30
+
+#: How far another kind must outscore the stated one before the difference is
+#: treated as an objection rather than as overlap. Two registers share every
+#: invoice column, so a small lead means nothing; a decisive one means the sheet
+#: names the other side's counterparty throughout.
+DECISIVE = 0.25
+
+#: Kinds with a structural signature to check against. Anything else - a
+#: contract, a payment confirmation, a schedule someone assembled by hand - has
+#: no expected shape, and inventing one would block legitimate uploads.
+VERIFIABLE: frozenset[DocumentKind] = frozenset({DocumentKind.VAT_RETURN, *_REGISTERS, *_HEADER_CONCEPTS})
+
+
+class Consistency(StrEnum):
+    """Whether a sheet looks like what the auditor said it is."""
+
+    CONSISTENT = "CONSISTENT"
+    #: Nothing to check against: no structural signature for this kind, or the
+    #: sheet is too thin to say. Not a problem, and never blocks.
+    UNVERIFIED = "UNVERIFIED"
+    #: The structure positively argues for something else.
+    CONTRADICTED = "CONTRADICTED"
+
+
+@dataclass(frozen=True, slots=True)
+class ConsistencyReport:
+    """What the structure says about a stated document kind."""
+
+    verdict: Consistency
+    stated: DocumentKind
+    reason: str
+    #: What the structure reads as instead, when it contradicts.
+    suggests: DocumentKind | None = None
+
+    @property
+    def blocks(self) -> bool:
+        return self.verdict is Consistency.CONTRADICTED
+
+    def as_dict(self) -> dict:
+        return {
+            "verdict": self.verdict.value,
+            "stated": self.stated.value,
+            "reason": self.reason,
+            "suggests": self.suggests.value if self.suggests else None,
+        }
+
+
+def check_consistency(name: str, rows: list[list[object]], stated: DocumentKind) -> ConsistencyReport:
+    """Checks a confirmed document kind against the sheet's own structure.
+
+    This is the half that makes confirmation mean something. Asking the auditor
+    to name each sheet removes the guessing; it does not stop a mis-click, and a
+    purchase register confirmed as a sales register would put input VAT on the
+    output side of the return - which no later rule would catch, because every
+    rule would then be reading a coherent register that happens to be the wrong
+    one.
+
+    Deliberately one-sided. It only speaks when the structure argues positively
+    for something else; an unrecognised shape is silence, not an objection.
+    """
+    populated = [row for row in rows if any(cell is not None and str(cell).strip() for cell in row)]
+    if not populated:
+        return ConsistencyReport(Consistency.UNVERIFIED, stated, "The sheet is empty.")
+
+    if stated not in VERIFIABLE:
+        return ConsistencyReport(
+            Consistency.UNVERIFIED,
+            stated,
+            f"There is no expected column layout for {_name(stated)}, so nothing was checked.",
+        )
+
+    scores = _score_sheet(name, rows)
+    own_score, own_reason = scores.get(stated, (0.0, ""))
+
+    others = sorted(
+        ((kind, score, reason) for kind, (score, reason) in scores.items() if kind is not stated),
+        key=lambda entry: entry[1],
+        reverse=True,
+    )
+
+    # Checked before the stated kind's own score, and this ordering is the whole
+    # point. A purchase register scores respectably as a sales register too -
+    # they share every invoice column - so a floor alone would pass the one
+    # mis-assignment that matters most, which puts input VAT on the output side
+    # of the return where no later rule would question it. What separates them
+    # is that one reads *better*, so the margin is what is tested.
+    if others and others[0][1] >= CONFIDENT and others[0][1] - own_score >= DECISIVE:
+        best, _, reason = others[0]
+        return ConsistencyReport(
+            Consistency.CONTRADICTED,
+            stated,
+            (
+                f"This reads as {_name(best)} rather than {_name(stated)}: {reason}. "
+                f"Change the type, or record why it should be read as {_name(stated)} anyway."
+            ),
+            suggests=best,
+        )
+
+    if own_score >= SUPPORTED:
+        return ConsistencyReport(
+            Consistency.CONSISTENT, stated, own_reason or f"The sheet reads as {_name(stated)}."
+        )
+
+    return ConsistencyReport(
+        Consistency.UNVERIFIED,
+        stated,
+        (
+            f"The sheet does not clearly read as {_name(stated)}, but it does not "
+            "read as anything else either."
+        ),
+    )

@@ -123,6 +123,27 @@ class PackSheet(Base):
     data_rows: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = _now()
 
+    #: Set when the auditor says what this sheet is. Until then the sheet feeds
+    #: no dataset and no round can run: a detection is a suggestion, and an
+    #: analysis built on a suggestion nobody looked at is the ambiguity the
+    #: whole confirmation step exists to remove.
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    confirmed_by: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    #: What the structural check said at the moment of confirmation, kept rather
+    #: than recomputed so the record shows what the auditor was actually told.
+    consistency: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    #: Why a contradicted kind was confirmed anyway. Required in that case.
+    override_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+    @property
+    def confirmed(self) -> bool:
+        return self.confirmed_at is not None
+
+    @property
+    def analysable(self) -> bool:
+        """Whether this sheet may feed a dataset."""
+        return self.confirmed and self.included and self.document_kind is not None
+
 
 class Dataset(Base):
     """A parsed, versioned view of the worksheets assigned to one kind."""

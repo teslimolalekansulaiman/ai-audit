@@ -2,7 +2,8 @@
 
 import { ApiError } from '../lib/api'
 import type {
-  AssessmentView, AuditReport, AuditorDecisionKind, Correspondence, CorrespondenceView,
+  AssessmentView, AuditReport, AuditorDecisionKind, ConfirmationResult, Correspondence,
+  CorrespondenceView,
   EvidenceView, Finding, FlagDetail, FlagsView, InvestigationSummary, OutcomeView,
   ReconciliationView, RegulatoryView, ReportTemplate, RoundSummary, RuleExceptionRow,
   RequestItem, Submission, TimelineEntry, UploadResult, ValidationView,
@@ -81,18 +82,32 @@ export const investigationApi = {
     return request(`/cases/${caseId}/investigation/documents`, { method: 'POST', body: form })
   },
 
-  /** Says what a worksheet really is, or sets it aside. */
+  /**
+   * Says what a worksheet is, or sets it aside. Naming the kind confirms it.
+   *
+   * Rejects with 409 when the sheet's own columns argue for a different kind
+   * and no reason for overruling that was given.
+   */
   assignSheet(
     caseId: string,
     sheetId: string,
-    payload: { documentKind?: string; included?: boolean },
+    payload: { documentKind?: string; included?: boolean; overrideReason?: string },
   ): Promise<{ sheetId: string }> {
     return request(`/cases/${caseId}/investigation/documents/sheets/${sheetId}`, {
       method: 'PATCH',
       body: JSON.stringify({
         document_kind: payload.documentKind ?? null,
         included: payload.included ?? null,
+        override_reason: payload.overrideReason ?? '',
       }),
+    })
+  },
+
+  /** Accepts the detected kind for every sheet still awaiting one. */
+  confirmSheets(caseId: string, sheetIds?: string[]): Promise<ConfirmationResult> {
+    return request(`/cases/${caseId}/investigation/documents/sheets/confirm`, {
+      method: 'POST',
+      body: JSON.stringify({ sheet_ids: sheetIds ?? null }),
     })
   },
 

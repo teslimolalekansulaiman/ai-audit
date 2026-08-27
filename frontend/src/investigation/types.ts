@@ -29,6 +29,18 @@ export interface PackSheet {
   detectionConfidence: number | null; detectionReason: string
   alternatives: { documentKind: string; confidence: number }[]
   assignedBy: string; included: boolean; analysed: boolean
+  /** Until this is true the sheet feeds nothing and no round can run. */
+  confirmed: boolean; confirmedBy: string
+  consistency: SheetConsistency | Record<string, never>
+  overrideReason: string
+}
+
+/** What the sheet's own columns say about the kind chosen for it. */
+export interface SheetConsistency {
+  verdict: 'CONSISTENT' | 'UNVERIFIED' | 'CONTRADICTED'
+  stated: string
+  reason: string
+  suggests: string | null
 }
 
 /** Everything attached under one kind, and what it adds up to. */
@@ -41,6 +53,12 @@ export interface PackSlot {
   invoiceCount: number | null; totalAmount: string | null; totalVat: string | null
   missingFields: string[]; skippedRows: number
   mappingConfidence: { field: string; source_header: string; confidence: number }[]
+}
+
+export interface ConfirmationResult {
+  confirmed: number
+  needsAttention: PackSheet[]
+  datasets: Record<string, number>
 }
 
 export interface DocumentKindOption {

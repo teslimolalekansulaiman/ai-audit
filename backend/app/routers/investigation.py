@@ -18,6 +18,8 @@ from ..domain.documents import (
     ValidationStatus,
 )
 from ..domain.spreadsheet import MAX_UPLOAD_BYTES, SpreadsheetError, checksum, inspect_workbook
+from ..ingest.classify import check_consistency
+from ..ingest.workbook import read_sheet
 from ..investigation import docx_template, service
 from ..investigation import outcome as outcome_service
 from ..investigation import report as report_service
@@ -208,6 +210,51 @@ async def upload_documents(
     }
 
 
+async def _confirm(
+    session: AsyncSession,
+    sheet: PackSheet,
+    kind: DocumentKind,
+    *,
+    by: str,
+    override_reason: str = "",
+) -> None:
+    """Records a sheet's kind as settled, after checking the sheet agrees.
+
+    The check is not a veto - the auditor can always overrule it - but a
+    contradiction has to be answered rather than clicked past, because the
+    mis-assignment it catches is invisible downstream. A purchase register
+    confirmed as sales produces a perfectly coherent analysis of the wrong side
+    of the return, and no rule further along has any way to notice.
+    """
+    report = await _consistency(session, sheet, kind)
+    if report is not None and report.blocks and not override_reason.strip():
+        raise HTTPException(
+            status_code=http_status.HTTP_409_CONFLICT,
+            detail=report.reason,
+        )
+
+    sheet.document_kind = kind
+    sheet.assigned_by = ClassifiedBy.AUDITOR_CONFIRMED
+    sheet.confirmed_at = datetime.now(UTC)
+    sheet.confirmed_by = by or "Auditor"
+    sheet.consistency = report.as_dict() if report is not None else {}
+    sheet.override_reason = override_reason.strip()
+
+
+async def _consistency(session: AsyncSession, sheet: PackSheet, kind: DocumentKind):
+    """Runs the structural check, or returns None if the sheet cannot be read."""
+    document = await session.get(CaseDocument, sheet.document_id)
+    if document is None or not document.data:
+        return None
+    try:
+        _, rows = read_sheet(document.data, sheet.sheet_name)
+    except Exception:
+        # A sheet that will not open is a parse problem the pack already
+        # reports; it is not evidence for or against the chosen kind.
+        return None
+    return check_consistency(sheet.sheet_name, rows, kind)
+
+
 async def _rebuild(session: AsyncSession, case_id: uuid.UUID, kinds: set[DocumentKind]) -> list[dict]:
     """Reparses each affected kind, and reports what its population now is."""
     results = []
@@ -235,11 +282,15 @@ async def assign_sheet(
     payload: S.SheetAssignment,
     session: AsyncSession = Depends(get_session),
 ) -> dict:
-    """Says what a worksheet really is, or sets it aside.
+    """Says what a worksheet is, or sets it aside.
 
-    The auditor's word replaces the detection, and both kinds are reparsed - the
-    one the sheet left and the one it joined - so no dataset is left holding
-    rows that are no longer assigned to it.
+    Naming the kind confirms it, and confirmation is what makes the sheet
+    readable at all. Both kinds are reparsed - the one the sheet left and the
+    one it joined - so no dataset is left holding rows that are no longer
+    assigned to it.
+
+    Refused with 409 when the sheet's own columns argue for a different kind and
+    no reason for overruling that was given.
     """
     await _require_case(session, case_id)
     sheet = await session.get(PackSheet, sheet_id)
@@ -252,9 +303,20 @@ async def assign_sheet(
 
     if payload.included is not None:
         sheet.included = payload.included
+        # Setting a sheet aside settles it as surely as naming it does. Both are
+        # a person deciding what happens to this worksheet, which is the only
+        # thing the confirmation gate is actually waiting for.
+        if not payload.included and sheet.confirmed_at is None:
+            sheet.confirmed_at = datetime.now(UTC)
+            sheet.confirmed_by = payload.assigned_by or "Auditor"
     if payload.document_kind is not None:
-        sheet.document_kind = payload.document_kind
-        sheet.assigned_by = ClassifiedBy.AUDITOR_CONFIRMED
+        await _confirm(
+            session,
+            sheet,
+            payload.document_kind,
+            by=payload.assigned_by,
+            override_reason=payload.override_reason,
+        )
         sheet.included = True if payload.included is None else payload.included
         touched.add(payload.document_kind)
 
@@ -268,6 +330,8 @@ async def assign_sheet(
                 "sheet_name": sheet.sheet_name,
                 "document_kind": sheet.document_kind.value if sheet.document_kind else None,
                 "included": sheet.included,
+                "consistency": (sheet.consistency or {}).get("verdict"),
+                "override_reason": sheet.override_reason or None,
             },
             actor="Auditor",
         )
@@ -275,6 +339,80 @@ async def assign_sheet(
     datasets = await _rebuild(session, case_id, touched)
     await session.commit()
     return {"sheet_id": str(sheet.id), "datasets": datasets}
+
+
+@router.post(
+    "/documents/sheets/confirm",
+    response_model=S.SheetConfirmationResult,
+    status_code=http_status.HTTP_200_OK,
+)
+async def confirm_sheets(
+    case_id: uuid.UUID,
+    payload: S.SheetConfirmation,
+    session: AsyncSession = Depends(get_session),
+) -> S.SheetConfirmationResult:
+    """Accepts the detected kind for every worksheet still awaiting one.
+
+    Required confirmation would be unusable without this: a twelve-tab workbook
+    the classifier read correctly should cost one action, not twelve. What it
+    will not do is sweep up the sheets that actually need a person - anything
+    the classifier could not name, and anything whose columns contradict what it
+    proposed, is returned for a decision instead of being confirmed silently.
+    """
+    await _require_case(session, case_id)
+
+    query = select(PackSheet).where(PackSheet.case_id == case_id, PackSheet.confirmed_at.is_(None))
+    if payload.sheet_ids:
+        query = query.where(PackSheet.id.in_(payload.sheet_ids))
+    sheets = (await session.execute(query.order_by(PackSheet.position))).scalars().all()
+
+    confirmed, needs_attention, touched = 0, [], set()
+    for sheet in sheets:
+        proposed = sheet.document_kind or sheet.detected_kind
+        if proposed is None:
+            needs_attention.append(sheet)
+            continue
+        report = await _consistency(session, sheet, proposed)
+        if report is not None and report.blocks:
+            needs_attention.append(sheet)
+            continue
+
+        sheet.document_kind = proposed
+        sheet.assigned_by = ClassifiedBy.AUDITOR_CONFIRMED
+        sheet.confirmed_at = datetime.now(UTC)
+        sheet.confirmed_by = payload.confirmed_by or "Auditor"
+        sheet.consistency = report.as_dict() if report is not None else {}
+        confirmed += 1
+        touched.add(proposed)
+
+    if confirmed:
+        session.add(
+            InvestigationEvent(
+                case_id=case_id,
+                event_type=EventType.DOCUMENT_UPLOADED,
+                title=f"{confirmed} worksheet(s) confirmed",
+                detail={
+                    "confirmed": confirmed,
+                    "kinds": sorted(kind.value for kind in touched),
+                    "left_for_review": len(needs_attention),
+                },
+                actor=payload.confirmed_by or "Auditor",
+            )
+        )
+    await session.flush()
+    datasets = await _rebuild(session, case_id, touched)
+    await session.commit()
+
+    out = []
+    for sheet in needs_attention:
+        document = await session.get(CaseDocument, sheet.document_id)
+        if document is not None:
+            out.append(service._sheet_out(sheet, document))
+    return S.SheetConfirmationResult(
+        confirmed=confirmed,
+        needs_attention=out,
+        datasets={entry["document_kind"]: entry["row_count"] for entry in datasets},
+    )
 
 
 @router.delete("/documents/{document_id}", status_code=http_status.HTTP_200_OK)
@@ -319,6 +457,32 @@ async def run_investigation_round(
     from ..investigation.orchestrator import run_round
 
     case = await _require_case(session, case_id)
+
+    # A round that silently skipped unnamed worksheets would report a clean
+    # analysis of part of the pack, and the part it left out is invisible in
+    # every number it produces. Better to refuse and say which sheets.
+    awaiting = (
+        (
+            await session.execute(
+                select(PackSheet)
+                .where(PackSheet.case_id == case_id, PackSheet.confirmed_at.is_(None))
+                .order_by(PackSheet.position)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if awaiting:
+        names = ", ".join(f"'{sheet.sheet_name}'" for sheet in awaiting[:5])
+        more = f" and {len(awaiting) - 5} more" if len(awaiting) > 5 else ""
+        raise HTTPException(
+            status_code=http_status.HTTP_409_CONFLICT,
+            detail=(
+                f"{len(awaiting)} worksheet(s) are waiting for you to confirm what they are: "
+                f"{names}{more}. Confirm or set them aside before running the analysis."
+            ),
+        )
+
     trigger = (
         RoundTrigger(payload.trigger) if payload.trigger in RoundTrigger.__members__ else RoundTrigger.INITIAL
     )

@@ -57,6 +57,13 @@ def answers():
     return [documents["sales_invoices"], documents["trial_balance"]]
 
 
+async def _confirm_sheets(client, case_id) -> dict:
+    """Accepts the detected kind for every sheet still awaiting one."""
+    response = await client.post(f"/api/cases/{case_id}/investigation/documents/sheets/confirm", json={})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
 async def _upload_pack(client, case_id, pack) -> None:
     await _upload(client, case_id, "VAT_RETURN", "return.xlsx", pack.vat_return)
     await _upload(client, case_id, "SALES_REGISTER", "sales.xlsx", pack.sales_register)
@@ -473,9 +480,15 @@ class TestAnOpenPack:
         # Every detection says what it matched on, so nothing is taken on trust.
         assert all(entry["reason"] for entry in body["detected"])
 
+        # Read, named and shown - and analysed by nothing until someone accepts
+        # the reading, which is what the readiness line now says.
+        summary = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
+        assert summary["readiness"]["can_run"] is False
+        assert summary["unassigned"] == []
+
+        await _confirm_sheets(client, case_id)
         summary = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
         assert summary["readiness"]["can_run"] is True
-        assert summary["unassigned"] == []
 
     async def test_one_workbook_can_carry_the_whole_pack(self, client, case_id, pack):
         """Three tabs of one file: reading only the first would drop two."""
@@ -495,6 +508,18 @@ class TestAnOpenPack:
         summary = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
         held = {slot["document_kind"]: slot for slot in summary["pack"] if slot["sheets"]}
         assert set(held) == {"VAT_RETURN", "SALES_REGISTER", "PURCHASE_REGISTER"}
+
+        # Detected, shown, and analysed by nothing: a reading is a proposal, and
+        # until someone accepts it the population is empty rather than assumed.
+        assert held["SALES_REGISTER"]["invoice_count"] is None
+        assert all(not sheet["confirmed"] for slot in held.values() for sheet in slot["sheets"])
+
+        accepted = await _confirm_sheets(client, case_id)
+        assert accepted["confirmed"] == 3
+        assert accepted["needs_attention"] == []
+
+        summary = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
+        held = {slot["document_kind"]: slot for slot in summary["pack"] if slot["sheets"]}
         assert held["SALES_REGISTER"]["invoice_count"] > 0
 
         # One file, three sheets, three datasets - and the round runs on them.
@@ -596,23 +621,35 @@ class TestAnOpenPack:
         purchases = [s for s in summary["pack"] if s["document_kind"] == "PURCHASE_REGISTER"]
         assert all(not slot["sheets"] for slot in purchases)
 
-    async def test_a_kind_nobody_chose_is_not_recorded_as_auditor_confirmed(self, client, case_id):
+    async def test_a_kind_nobody_chose_is_not_recorded_as_auditor_confirmed(self, client, case_id, pack):
         """AUDITOR_CONFIRMED has to mean an auditor confirmed it.
 
-        On upload the kind arrives in a form field. Recording that as a person's
-        decision leaves the case file unable to distinguish a judgement someone
-        made from a default nobody looked at.
+        The distinction the case file has to keep is between a judgement someone
+        made and a reading the engine offered. Selecting the type on upload is
+        the former - it is the auditor saying what the file is, which is the
+        whole point of asking - so it confirms. A detection is the latter: it is
+        recorded with its reason, feeds nothing, and waits.
         """
-        book = _sheet("Contracts", [["Contract"], ["Party", "Value"], ["Acme", 100]])
+        chosen = _sheet("Contracts", [["Contract"], ["Party", "Value"], ["Acme", 100]])
         await client.post(
             f"/api/cases/{case_id}/investigation/documents",
             data={"document_kind": "CONTRACT"},
-            files=_files("contracts.xlsx", book),
+            files=_files("contracts.xlsx", chosen),
+        )
+        await client.post(
+            f"/api/cases/{case_id}/investigation/documents",
+            files=_files("mystery.xlsx", pack.sales_register),
         )
 
         summary = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
-        slot = next(s for s in summary["pack"] if s["document_kind"] == "CONTRACT")
-        assert slot["sheets"][0]["assigned_by"] == "SYSTEM_PROPOSED"
+        stated = next(s for s in summary["pack"] if s["document_kind"] == "CONTRACT")["sheets"][0]
+        assert stated["assigned_by"] == "AUDITOR_CONFIRMED"
+        assert stated["confirmed"] is True
+
+        detected = next(s for s in summary["pack"] if s["document_kind"] == "SALES_REGISTER")["sheets"][0]
+        assert detected["assigned_by"] == "SYSTEM_PROPOSED"
+        assert detected["confirmed"] is False
+        assert detected["detection_reason"]
 
     async def test_the_auditor_can_move_a_sheet_to_another_kind(self, client, case_id, pack):
         """Moving a sheet the engine filed, which is the ordinary correction.
@@ -627,9 +664,22 @@ class TestAnOpenPack:
         sales = next(s for s in summary["pack"] if s["document_kind"] == "SALES_REGISTER")
         sheet_id = sales["sheets"][0]["id"]
 
-        moved = await client.patch(
+        # The columns name a customer throughout, so the platform says so and
+        # asks for a reason rather than filing output VAT as input VAT quietly.
+        refused = await client.patch(
             f"/api/cases/{case_id}/investigation/documents/sheets/{sheet_id}",
             json={"document_kind": "PURCHASE_REGISTER"},
+        )
+        assert refused.status_code == 409
+        assert "reads as sales register" in refused.json()["detail"]
+
+        # The auditor still decides. The reason is what joins the record.
+        moved = await client.patch(
+            f"/api/cases/{case_id}/investigation/documents/sheets/{sheet_id}",
+            json={
+                "document_kind": "PURCHASE_REGISTER",
+                "override_reason": "Supplier rebates invoiced on the sales template.",
+            },
         )
         assert moved.status_code == 200, moved.text
 
@@ -664,6 +714,194 @@ class TestAnOpenPack:
         assert {"VAT_RETURN", "SALES_REGISTER", "PURCHASE_REGISTER"} <= values
         assert {"GENERAL_LEDGER", "BANK_STATEMENT", "TRIAL_BALANCE", "OTHER"} <= values
         assert sum(1 for option in summary["kind_options"] if option["core"]) == 3
+
+
+class TestConfirmingWhatEachSheetIs:
+    """Nothing is analysed until a person says what it is.
+
+    The open pack made any workbook acceptable, which left the engine's reading
+    deciding what a population was. A reading is worth offering and is usually
+    right; it is not worth silently treating as a fact, because the one case
+    where it is wrong produces a coherent analysis of the wrong data and nothing
+    downstream can tell.
+    """
+
+    async def test_an_unconfirmed_sheet_feeds_nothing(self, client, case_id, pack):
+        await client.post(
+            f"/api/cases/{case_id}/investigation/documents",
+            files=_files("mystery.xlsx", pack.sales_register),
+        )
+        summary = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
+        slot = next(s for s in summary["pack"] if s["document_kind"] == "SALES_REGISTER")
+        assert slot["sheets"], "the sheet is attached and visible"
+        assert slot["invoice_count"] is None, "and contributes nothing until confirmed"
+
+    async def test_a_round_will_not_run_over_sheets_nobody_has_named(self, client, case_id, pack):
+        """Refused, rather than run on the part of the pack that was settled.
+
+        A round that quietly skipped them would report a clean analysis whose
+        omissions are invisible in every number it produced.
+        """
+        await _upload_pack(client, case_id, pack)
+        await client.post(
+            f"/api/cases/{case_id}/investigation/documents",
+            files=_files("extra.xlsx", _merge_sheets([("Sales Register Q2", pack.sales_register)])),
+        )
+        response = await client.post(
+            f"/api/cases/{case_id}/investigation/rounds", json={"trigger": "INITIAL"}
+        )
+        assert response.status_code == 409
+        detail = response.json()["detail"]
+        assert "waiting for you to confirm" in detail
+        assert "Sales Register Q2" in detail
+
+    async def test_confirming_is_one_action_for_a_whole_workbook(self, client, case_id, pack):
+        """Required confirmation would be unusable one sheet at a time."""
+        workbook = _merge_sheets(
+            [
+                ("VAT Return", pack.vat_return),
+                ("Sales Register", pack.sales_register),
+                ("Purchase Register", pack.purchase_register),
+            ]
+        )
+        await client.post(
+            f"/api/cases/{case_id}/investigation/documents", files=_files("everything.xlsx", workbook)
+        )
+        result = await _confirm_sheets(client, case_id)
+        assert result["confirmed"] == 3
+        assert result["datasets"]["SALES_REGISTER"] > 0
+
+    async def test_a_bulk_accept_does_not_sweep_up_what_needs_a_person(self, client, case_id, pack):
+        """The sheets a bulk action must not decide are exactly the hard ones.
+
+        A sheet the classifier could not name is the case where accepting "the
+        detection" means accepting nothing at all, so it is handed back rather
+        than confirmed as whatever ranked first.
+        """
+        blank = _sheet("Notes", [["Prepared by"], ["A. Person"]])
+        await client.post(
+            f"/api/cases/{case_id}/investigation/documents", files=_files("notes.xlsx", blank)
+        )
+        await client.post(
+            f"/api/cases/{case_id}/investigation/documents", files=_files("sales.xlsx", pack.sales_register)
+        )
+
+        result = await _confirm_sheets(client, case_id)
+        assert result["confirmed"] == 1
+        assert [sheet["sheet_name"] for sheet in result["needs_attention"]] == ["Notes"]
+
+    async def test_the_structure_is_checked_against_the_chosen_kind(self, client, case_id, pack):
+        """The check that makes confirmation worth asking for.
+
+        Naming each sheet removes the guessing. It does not stop a mis-click,
+        and a purchase register confirmed as sales would put input VAT on the
+        output side of the return, where every later rule would read a perfectly
+        coherent register that happens to be the wrong one.
+        """
+        await _upload(client, case_id, "PURCHASE_REGISTER", "purchases.xlsx", pack.purchase_register)
+        summary = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
+        sheet = next(s for s in summary["pack"] if s["document_kind"] == "PURCHASE_REGISTER")["sheets"][0]
+        assert sheet["consistency"] == {}, "an upload states its kind; the check runs on a change"
+
+        refused = await client.patch(
+            f"/api/cases/{case_id}/investigation/documents/sheets/{sheet['id']}",
+            json={"document_kind": "SALES_REGISTER"},
+        )
+        assert refused.status_code == 409
+        assert "reads as purchase register" in refused.json()["detail"]
+
+    async def test_the_check_is_silent_where_it_has_no_expectation(self, client, case_id):
+        """It only speaks when the structure argues positively for something else.
+
+        A contract, a payment confirmation, a schedule someone assembled by
+        hand - none has a column layout to check against, and objecting to them
+        would make the check something auditors learn to click past.
+        """
+        book = _sheet("Contracts", [["Contract"], ["Party", "Value"], ["Acme", 100]])
+        await client.post(
+            f"/api/cases/{case_id}/investigation/documents", files=_files("contracts.xlsx", book)
+        )
+        summary = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
+        sheet = next(s for s in summary["unassigned"] if s["filename"] == "contracts.xlsx")
+        moved = await client.patch(
+            f"/api/cases/{case_id}/investigation/documents/sheets/{sheet['id']}",
+            json={"document_kind": "CONTRACT"},
+        )
+        assert moved.status_code == 200, moved.text
+
+        summary = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
+        confirmed = next(s for s in summary["pack"] if s["document_kind"] == "CONTRACT")["sheets"][0]
+        assert confirmed["consistency"]["verdict"] == "UNVERIFIED"
+
+    async def test_an_override_is_recorded_rather_than_prevented(self, client, case_id, pack):
+        """The auditor decides. What changes is that the reason joins the file."""
+        await _upload(client, case_id, "SALES_REGISTER", "sales.xlsx", pack.sales_register)
+        summary = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
+        sales = next(s for s in summary["pack"] if s["document_kind"] == "SALES_REGISTER")
+        sheet_id = sales["sheets"][0]["id"]
+
+        moved = await client.patch(
+            f"/api/cases/{case_id}/investigation/documents/sheets/{sheet_id}",
+            json={
+                "document_kind": "PURCHASE_REGISTER",
+                "override_reason": "Rebates invoiced on the sales template.",
+            },
+        )
+        assert moved.status_code == 200, moved.text
+
+        summary = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
+        purchases = next(s for s in summary["pack"] if s["document_kind"] == "PURCHASE_REGISTER")
+        moved_sheet = purchases["sheets"][0]
+        assert moved_sheet["consistency"]["verdict"] == "CONTRADICTED"
+        assert moved_sheet["consistency"]["suggests"] == "SALES_REGISTER"
+        assert moved_sheet["override_reason"] == "Rebates invoiced on the sales template."
+
+    async def test_the_run_button_and_the_api_agree_about_what_is_ready(self, client, case_id, pack):
+        """Readiness has to be the same judgement the round endpoint makes.
+
+        Offering the button and then refusing the request is the same omission
+        moved one click later, and it is worse: the auditor has already been
+        told the pack was ready.
+        """
+        await _upload_pack(client, case_id, pack)
+        await client.post(
+            f"/api/cases/{case_id}/investigation/documents",
+            files=_files("extra.xlsx", _merge_sheets([("Sales Register Q2", pack.sales_register)])),
+        )
+        summary = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
+        assert summary["readiness"]["can_run"] is False
+        assert "waiting for you to confirm" in summary["readiness"]["message"]
+
+        await _confirm_sheets(client, case_id)
+        summary = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
+        assert summary["readiness"]["can_run"] is True
+        await _run_round(client, case_id)
+
+    async def test_setting_a_sheet_aside_settles_it(self, client, case_id, pack):
+        """A cover note is not evidence, and saying so has to unblock the round.
+
+        Both actions are a person deciding what happens to a worksheet, which is
+        the only thing the gate is waiting for. Requiring a *kind* would leave
+        the auditor naming sheets they have just said are irrelevant.
+        """
+        await _upload_pack(client, case_id, pack)
+        await client.post(
+            f"/api/cases/{case_id}/investigation/documents",
+            files=_files("notes.xlsx", _sheet("Notes", [["Prepared by"], ["A. Person"]])),
+        )
+        summary = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
+        assert summary["readiness"]["can_run"] is False
+        sheet_id = next(s for s in summary["unassigned"] if s["filename"] == "notes.xlsx")["id"]
+
+        aside = await client.patch(
+            f"/api/cases/{case_id}/investigation/documents/sheets/{sheet_id}",
+            json={"included": False},
+        )
+        assert aside.status_code == 200, aside.text
+
+        summary = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
+        assert summary["readiness"]["can_run"] is True
+        await _run_round(client, case_id)
 
 
 class TestEvidenceCompleteness:
@@ -1086,6 +1324,7 @@ class TestProbes:
         )
         item = request["items"][0]
         await _upload(client, case_id, item["document_kind"], "answer.xlsx", answers[0], item["id"])
+        await _confirm_sheets(client, case_id)
         await _run_round(client, case_id, "ENHANCED")
 
         first = (

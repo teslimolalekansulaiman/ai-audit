@@ -16,6 +16,7 @@ the file and tab it came from.
 import hashlib
 import uuid
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from sqlalchemy import delete, select, update
@@ -127,7 +128,13 @@ def _match_evidence_headers(headers: list[object], kind: DatasetKind) -> dict[st
 async def sheets_for(
     session: AsyncSession, case_id: uuid.UUID, kind: DocumentKind
 ) -> list[tuple[PackSheet, CaseDocument]]:
-    """Every included worksheet assigned to a kind, in attachment order."""
+    """Every confirmed, included worksheet assigned to a kind, in attachment order.
+
+    Confirmation is a condition of being read at all. A sheet the auditor has
+    not yet named contributes nothing rather than contributing on the strength
+    of a detection nobody looked at - which is the difference between a pack
+    whose contents are known and one whose contents were guessed.
+    """
     rows = (
         await session.execute(
             select(PackSheet, CaseDocument)
@@ -136,6 +143,7 @@ async def sheets_for(
                 PackSheet.case_id == case_id,
                 PackSheet.document_kind == kind,
                 PackSheet.included.is_(True),
+                PackSheet.confirmed_at.is_not(None),
                 CaseDocument.superseded_by.is_(None),
             )
             # Files attached in one request share a timestamp to the
@@ -160,9 +168,7 @@ def _alternatives(found, stated_kind: DocumentKind | None) -> list[dict]:
     to settle exactly that.
     """
     options = [{"document_kind": kind.value, "confidence": score} for kind, score in found.alternatives]
-    listed = {option["document_kind"] for option in options} | {
-        found.kind.value if found.kind else None
-    }
+    listed = {option["document_kind"] for option in options} | {found.kind.value if found.kind else None}
     if stated_kind is not None and stated_kind.value not in listed:
         options.append({"document_kind": stated_kind.value, "confidence": 0.0})
     return options
@@ -185,8 +191,11 @@ async def attach_document(
     nor the auditor's drop target knows which. Settling that silently either way
     puts a whole population on the wrong side of the business without saying so.
 
-    Only :func:`assign_sheet` records AUDITOR_CONFIRMED, because only there has
-    someone actually chosen.
+    Stating the kind *is* the choosing, so those sheets are confirmed here and
+    are readable immediately - asking someone to confirm the type they just
+    selected is ceremony, not control. A detected kind is only ever a proposal:
+    it is recorded, shown with its reason, and contributes to nothing until a
+    person accepts it.
     """
     classifications = classify_workbook(document.data)
     sheets: list[PackSheet] = []
@@ -205,6 +214,7 @@ async def attach_document(
         else:
             assigned = found.kind if found.confident else None
 
+        stated = stated_kind is not None and assigned is not None
         sheet = PackSheet(
             case_id=document.case_id,
             document_id=document.id,
@@ -215,9 +225,11 @@ async def attach_document(
             detection_confidence=Decimal(str(found.confidence)),
             detection_reason=reason,
             alternatives=_alternatives(found, stated_kind),
-            assigned_by=ClassifiedBy.SYSTEM_PROPOSED,
+            assigned_by=ClassifiedBy.AUDITOR_CONFIRMED if stated else ClassifiedBy.SYSTEM_PROPOSED,
             included=assigned is not None,
             data_rows=found.data_rows,
+            confirmed_at=datetime.now(UTC) if stated else None,
+            confirmed_by="Auditor" if stated else "",
         )
         session.add(sheet)
         sheets.append(sheet)

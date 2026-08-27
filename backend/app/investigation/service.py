@@ -110,7 +110,13 @@ async def summary(session: AsyncSession, case_id: uuid.UUID) -> S.InvestigationS
 
     grouped: dict[DocumentKind, list[tuple[PackSheet, CaseDocument]]] = {}
     unassigned: list[S.PackSheetOut] = []
+    # Sheets nobody has decided about yet - unnamed, or named by the engine and
+    # not yet accepted. This is the same set the round endpoint refuses on, and
+    # it has to be, or the button offers something the API will reject.
+    awaiting = 0
     for sheet, document in sheets:
+        if sheet.confirmed_at is None:
+            awaiting += 1
         if sheet.document_kind is None or not sheet.included:
             unassigned.append(_sheet_out(sheet, document))
             continue
@@ -212,7 +218,7 @@ async def summary(session: AsyncSession, case_id: uuid.UUID) -> S.InvestigationS
         additional_evidence=evidence,
         rounds=rounds,
         latest_round=rounds[-1].round_number if rounds else None,
-        readiness=_readiness(available, bool(evidence), len(unassigned)),
+        readiness=_readiness(available, bool(evidence), len(unassigned), awaiting),
     )
 
 
@@ -237,10 +243,14 @@ def _sheet_out(sheet: PackSheet, document: CaseDocument, parsed_rows: int | None
         assigned_by=sheet.assigned_by.value,
         included=sheet.included,
         analysed=sheet.document_kind in _SLOT_DATASETS if sheet.document_kind else False,
+        confirmed=sheet.confirmed_at is not None,
+        confirmed_by=sheet.confirmed_by,
+        consistency=dict(sheet.consistency or {}),
+        override_reason=sheet.override_reason,
     )
 
 
-def _readiness(available: list[str], has_evidence: bool, unassigned: int = 0) -> dict:
+def _readiness(available: list[str], has_evidence: bool, unassigned: int = 0, awaiting: int = 0) -> dict:
     """States plainly which analyses will run and which will be skipped.
 
     The pack takes any workbook, so the message reports what is attached rather
@@ -269,13 +279,26 @@ def _readiness(available: list[str], has_evidence: bool, unassigned: int = 0) ->
         if extra:
             parts.append(f"{extra} further dataset{'' if extra == 1 else 's'}")
         message = " and ".join(parts) + " attached."
-    if unassigned == 1:
-        message += " 1 sheet still needs a kind."
-    elif unassigned:
-        message += f" {unassigned} sheets still need a kind."
+    # One sentence, because an unnamed sheet is also an awaiting sheet and
+    # reporting both counts reads as two separate problems.
+    if awaiting:
+        subject = "1 worksheet is" if awaiting == 1 else f"{awaiting} worksheets are"
+        if unassigned >= awaiting:
+            message += f" {subject} attached that the engine could not identify."
+        elif unassigned:
+            message += (
+                f" {subject} waiting for you: {awaiting - unassigned} detected, "
+                f"{unassigned} the engine could not identify."
+            )
+        else:
+            what = "it holds" if awaiting == 1 else "they hold"
+            message += f" {subject} waiting for you to confirm what {what}."
 
     return {
-        "can_run": bool(available),
+        # Nothing is analysed on an undecided sheet, so nothing runs while one
+        # is outstanding. Offering the button and then refusing the request
+        # would be the same omission, moved one click later.
+        "can_run": bool(available) and awaiting == 0,
         "present": available,
         "unassigned": unassigned,
         "will_run": will_run,

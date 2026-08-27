@@ -4,6 +4,7 @@ import { humanise, sar } from '../../investigation/display'
 import type {
   DocumentKindOption, InvestigationSummary, PackSheet, PackSlot, SheetDetection,
 } from '../../investigation/types'
+import { ApiError } from '../../lib/api'
 import { CloseIcon, SparkIcon, SpreadsheetIcon, TrashIcon, UploadIcon } from '../Icons'
 import { StateNotice } from '../StateNotice'
 import { Chip, EmptyState, Figure, Notice } from './primitives'
@@ -15,6 +16,13 @@ const STATUS_TONE: Record<string, string> = {
   PROCESSING: 'bg-violet-50 text-violet-700 ring-violet-200',
   VALIDATED: 'bg-brand-50 text-brand-700 ring-brand-200',
   ERROR: 'bg-rose-50 text-rose-700 ring-rose-200',
+}
+
+/** An assignment the sheet's own columns argue against. */
+interface Challenge {
+  sheetId: string
+  documentKind: string
+  reason: string
 }
 
 interface Props {
@@ -30,6 +38,8 @@ export function DataDocumentsTab({ caseId, summary, isRunning, onRefresh, onRunR
   const [detections, setDetections] = useState<SheetDetection[]>([])
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  //: An assignment the structural check objected to, awaiting a reason.
+  const [challenged, setChallenged] = useState<Challenge | null>(null)
 
   /** Attaches files. A null kind leaves it to the engine to work out. */
   async function upload(documentKind: string | null, files: FileList | null, key: string) {
@@ -48,15 +58,52 @@ export function DataDocumentsTab({ caseId, summary, isRunning, onRefresh, onRunR
     }
   }
 
-  async function assign(sheetId: string, payload: { documentKind?: string; included?: boolean }) {
+  /**
+   * Names a sheet, which also confirms it.
+   *
+   * A 409 here is the structural check objecting: the sheet's own columns read
+   * as something else. The auditor is shown what it found and can go ahead by
+   * giving a reason, which is then part of the record.
+   */
+  async function assign(
+    sheetId: string,
+    payload: { documentKind?: string; included?: boolean; overrideReason?: string },
+  ) {
     setBusy(sheetId)
     setError(null)
     try {
       await investigationApi.assignSheet(caseId, sheetId, payload)
       setDetections([])
+      setChallenged(null)
       onRefresh()
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not reassign the sheet.')
+      const message = cause instanceof Error ? cause.message : 'Could not reassign the sheet.'
+      if (cause instanceof ApiError && cause.status === 409 && payload.documentKind) {
+        setChallenged({ sheetId, documentKind: payload.documentKind, reason: message })
+      } else {
+        setError(message)
+      }
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  /** Accepts the detected kind for every sheet still waiting on one. */
+  async function confirmAll() {
+    setBusy('confirm')
+    setError(null)
+    try {
+      const result = await investigationApi.confirmSheets(caseId)
+      setDetections([])
+      if (result.needsAttention.length > 0) {
+        setError(
+          `${result.confirmed} confirmed. ${result.needsAttention.length} still need you to say ` +
+          `what they are: ${result.needsAttention.map((sheet) => sheet.sheetName).join(', ')}.`,
+        )
+      }
+      onRefresh()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not confirm the worksheets.')
     } finally {
       setBusy(null)
     }
@@ -80,6 +127,12 @@ export function DataDocumentsTab({ caseId, summary, isRunning, onRefresh, onRunR
   const nextTrigger = hasRounds ? 'ENHANCED' : 'INITIAL'
   // Kinds with nothing attached stay out of the way unless they are core.
   const slots = summary.pack.filter((slot) => slot.core || slot.sheets.length > 0)
+  // Everything the engine has read but nobody has yet accepted. These feed no
+  // dataset, so the pack totals beside them are genuinely empty rather than low.
+  const awaiting = [
+    ...summary.unassigned,
+    ...summary.pack.flatMap((slot) => slot.sheets.filter((sheet) => !sheet.confirmed)),
+  ]
 
   return (
     <div className="space-y-5">
@@ -110,6 +163,25 @@ export function DataDocumentsTab({ caseId, summary, isRunning, onRefresh, onRunR
               : 'Run Initial Investigation'}
         </button>
       </section>
+
+      {awaiting.length > 0 ? (
+        <AwaitingConfirmation
+          sheets={awaiting}
+          busy={busy === 'confirm'}
+          onConfirmAll={confirmAll}
+        />
+      ) : null}
+
+      {challenged ? (
+        <OverrideRequired
+          challenge={challenged}
+          busy={busy === challenged.sheetId}
+          onCancel={() => setChallenged(null)}
+          onConfirm={(overrideReason) =>
+            assign(challenged.sheetId, { documentKind: challenged.documentKind, overrideReason })
+          }
+        />
+      ) : null}
 
       {error ? <StateNotice tone="error" title="Upload problem" message={error} /> : null}
 
@@ -333,6 +405,106 @@ function DetectionReport({
 }
 
 /** Sheets nothing will analyse until the auditor says what they are. */
+/**
+ * Every sheet the engine has read but nobody has accepted.
+ *
+ * Shown as one action rather than a list of decisions: a twelve-tab workbook the
+ * classifier read correctly should cost one click. The sheets it could not name
+ * are listed separately below, because those are the ones that actually need a
+ * person and a bulk accept deliberately leaves them alone.
+ */
+function AwaitingConfirmation({
+  sheets,
+  busy,
+  onConfirmAll,
+}: {
+  sheets: PackSheet[]
+  busy: boolean
+  onConfirmAll: () => void
+}) {
+  const named = sheets.filter((sheet) => sheet.documentKind ?? sheet.detectedKind)
+  return (
+    <section className="rounded-xl border border-amber-300 bg-amber-50 px-5 py-4" role="status">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-amber-900">
+            {sheets.length} worksheet{sheets.length === 1 ? '' : 's'} waiting for you to confirm
+            {sheets.length === 1 ? ' what it is' : ' what they are'}
+          </p>
+          <p className="mt-1 max-w-2xl text-xs text-amber-900/80">
+            What a sheet is decides which rules run against it and whether its VAT is output or
+            input, so a reading is offered rather than acted on. Until you confirm, these feed no
+            dataset and the analysis will not run.
+          </p>
+        </div>
+        {named.length > 0 ? (
+          <button type="button" className="btn-primary shrink-0" disabled={busy} onClick={onConfirmAll}>
+            {busy ? 'Confirming…' : `Confirm ${named.length} detected`}
+          </button>
+        ) : null}
+      </div>
+    </section>
+  )
+}
+
+/**
+ * The structural check objected, and the auditor is being asked why.
+ *
+ * Not a veto. The columns are evidence, not authority - a business really can
+ * invoice supplier rebates on its sales template - so the auditor goes ahead by
+ * saying so, and the reason joins the case file next to the sheet.
+ */
+function OverrideRequired({
+  challenge,
+  busy,
+  onCancel,
+  onConfirm,
+}: {
+  challenge: Challenge
+  busy: boolean
+  onCancel: () => void
+  onConfirm: (reason: string) => void
+}) {
+  const [reason, setReason] = useState('')
+  return (
+    <section className="rounded-xl border border-rose-300 bg-rose-50 px-5 py-4" role="alert">
+      <div className="flex items-start justify-between gap-3">
+        <p className="text-sm font-semibold text-rose-900">This sheet reads as something else</p>
+        <button type="button" onClick={onCancel} aria-label="Cancel"
+                className="rounded p-1 text-rose-700 transition hover:bg-rose-100">
+          <CloseIcon className="h-4 w-4" />
+        </button>
+      </div>
+      <p className="mt-1 text-xs text-rose-900/80">{challenge.reason}</p>
+      <label className="mt-3 block text-xs font-medium text-rose-900" htmlFor="override-reason">
+        Why should it be read as {humanise(challenge.documentKind)} anyway?
+      </label>
+      <textarea
+        id="override-reason"
+        rows={2}
+        value={reason}
+        onChange={(event) => setReason(event.target.value)}
+        placeholder="e.g. Supplier rebates are invoiced on the sales template."
+        className="mt-1.5 w-full rounded-lg border border-rose-200 bg-white px-3 py-2 text-sm
+                   text-slate-900 placeholder:text-slate-400 focus:border-rose-400 focus:outline-none"
+      />
+      <div className="mt-2 flex items-center gap-2">
+        <button
+          type="button"
+          className="btn-primary"
+          disabled={busy || reason.trim().length === 0}
+          onClick={() => onConfirm(reason.trim())}
+        >
+          {busy ? 'Saving…' : 'Confirm anyway'}
+        </button>
+        <button type="button" className="btn-ghost" onClick={onCancel}>
+          Leave it as it is
+        </button>
+      </div>
+    </section>
+  )
+}
+
 function UnassignedSheets({
   sheets,
   options,
@@ -343,7 +515,10 @@ function UnassignedSheets({
   sheets: PackSheet[]
   options: DocumentKindOption[]
   busy: string | null
-  onAssign: (sheetId: string, payload: { documentKind?: string; included?: boolean }) => void
+  onAssign: (
+    sheetId: string,
+    payload: { documentKind?: string; included?: boolean; overrideReason?: string },
+  ) => void
   onDetach: (documentId: string) => void
 }) {
   return (
@@ -377,6 +552,17 @@ function UnassignedSheets({
                   disabled={busy === sheet.id}
                   onChange={(documentKind) => onAssign(sheet.id, { documentKind })}
                 />
+                {/* Leaving a sheet out is a decision too, and it is the one the
+                    auditor needs for a cover note or a tab of workings. */}
+                <button
+                  type="button"
+                  disabled={busy === sheet.id}
+                  onClick={() => onAssign(sheet.id, { included: false })}
+                  className="shrink-0 rounded-lg border border-slate-200 px-2 py-1 text-xs
+                             text-slate-600 transition hover:bg-slate-50"
+                >
+                  Set aside
+                </button>
                 <button
                   type="button"
                   aria-label={`Detach ${sheet.filename}`}
@@ -459,7 +645,10 @@ function PackCard({
   options: DocumentKindOption[]
   busy: string | null
   onUpload: (files: FileList | null) => void
-  onAssign: (sheetId: string, payload: { documentKind?: string; included?: boolean }) => void
+  onAssign: (
+    sheetId: string,
+    payload: { documentKind?: string; included?: boolean; overrideReason?: string },
+  ) => void
   onDetach: (documentId: string) => void
 }) {
   const inputRef = useRef<HTMLInputElement>(null)
@@ -535,9 +724,23 @@ function PackCard({
 
           <ul className="mt-3 space-y-2 border-t border-slate-100 pt-2.5">
             {slot.sheets.map((sheet) => (
-              <li key={sheet.id}>
+              <li key={sheet.id} className={sheet.confirmed ? undefined : 'opacity-70'}>
                 <p className="truncate text-xs font-medium text-slate-700" title={sheet.filename}>
                   {sheet.filename}
+                  {sheet.confirmed ? null : (
+                    <span className="ml-1.5 rounded bg-amber-100 px-1 py-px text-[10px]
+                                     font-medium text-amber-800">
+                      awaiting you
+                    </span>
+                  )}
+                  {sheet.overrideReason ? (
+                    <span
+                      title={sheet.overrideReason}
+                      className="ml-1.5 rounded bg-slate-100 px-1 py-px text-[10px] font-medium text-slate-600"
+                    >
+                      overruled
+                    </span>
+                  ) : null}
                 </p>
                 <div className="mt-0.5 flex items-center gap-2">
                   <p className="min-w-0 flex-1 truncate text-[11px] text-slate-400">
