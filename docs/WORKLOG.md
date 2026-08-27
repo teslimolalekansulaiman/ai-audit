@@ -260,14 +260,34 @@ Changed: `app/ingest/returns.py`. Tests: six added, 565 pass.
 Samples: `docs/samples/vat-return-layouts.xlsx` — five layouts, what each
 produced before and after.
 
-### 2.2 · `zero_rated_sales` has no aliases — OPEN
+### 2.2 · A return's box labels have one spelling each — OPEN
 
-**Severity: high.** `BOX_ALIASES` has an entry for the box and no spellings under
-it, so `"Zero rated sales"` matches nothing and the box is never read off a
-return. Zero-rating is where export mis-treatment hides, and the worked case
-carries SAR 1.86m of it.
+**Corrected.** This was first recorded as `zero_rated_sales` having no aliases.
+That key does not exist: the box is `zero_rated_domestic_sales` and it does have
+one. The check behind the original entry used a key that was never in the
+schema, and the entry stood until it was re-read.
 
-Data, not logic.
+The real defect is thinner and wider. Every box carries exactly one spelling
+plus its number:
+
+    standard_rated_sales        ('standard rated sales', '1', 'box 1')
+    zero_rated_domestic_sales   ('zero rated domestic sales', '3', 'box 3')
+    exempt_sales                ('exempt sales', '5', 'box 5')
+
+and `_match_box` compares by equality or substring, with no fuzzy fallback. So a
+return that words a box even slightly differently loses it:
+
+    "Zero rated domestic sales"  -> matches
+    "Zero rated sales"           -> no match
+
+The register's dictionary carries five to eight spellings per field, Arabic
+among them, and falls back to character similarity for anything misspelt. The
+return, which is the document an audit usually starts from, has neither.
+
+Taken with 2.3 this is one defect rather than two: an unrecognised box goes to
+`unmatched_rows` and is discarded, so a return can lose a box and say nothing.
+What the sales boxes are actually called on a real ZATCA return is the open
+question, and it is why a genuine return heads the sample request.
 
 ### 2.3 · Unrecognised rows are collected and thrown away — OPEN
 
