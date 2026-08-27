@@ -68,7 +68,10 @@ class _Evidence:
 def _tb_context(rows: list[dict]) -> RuleContext:
     """A return and a trial balance, which is what EV-TB-001 reads."""
     stored = [
-        {field: _evidence_row(DatasetKind.TRIAL_BALANCE, {field: value})[field] for field, value in row.items()}
+        {
+            field: _evidence_row(DatasetKind.TRIAL_BALANCE, {field: value})[field]
+            for field, value in row.items()
+        }
         for row in rows
     ]
     return RuleContext(
@@ -394,7 +397,10 @@ class TestCreditNotes:
             _register_book(
                 [
                     ["INV-0001", None, "2025-01-05", "300000000000003", "Acme", "Goods", 5000, 750, 5750],
-                    ["CN-001", "INV-0001", "2025-02-01", "300000000000003", "Acme", "Return", 1000, 150, 1150],
+                    # fmt: off
+                    ["CN-001", "INV-0001", "2025-02-01", "300000000000003",
+                     "Acme", "Return", 1000, 150, 1150],
+                    # fmt: on
                 ],
                 WITH_REFERENCE,
             ),
@@ -413,7 +419,10 @@ class TestCreditNotes:
             _register_book(
                 [
                     ["INV-0001", None, "2025-01-05", "300000000000003", "Acme", "Goods", 5000, 750, 5750],
-                    ["CN-001", "INV-0001", "2025-02-01", "300000000000003", "Acme", "Return", -1000, -150, -1150],
+                    # fmt: off
+                    ["CN-001", "INV-0001", "2025-02-01", "300000000000003",
+                     "Acme", "Return", -1000, -150, -1150],
+                    # fmt: on
                 ],
                 WITH_REFERENCE,
             ),
@@ -447,7 +456,10 @@ class TestCreditNotes:
             _register_book(
                 [
                     ["INV-0001", None, "2025-01-05", "300000000000003", "Acme", "Goods", 5000, 750, 5750],
-                    ["CN-001", "INV-9999", "2025-02-01", "300000000000003", "Acme", "Return", 1000, 150, 1150],
+                    # fmt: off
+                    ["CN-001", "INV-9999", "2025-02-01", "300000000000003",
+                     "Acme", "Return", 1000, 150, 1150],
+                    # fmt: on
                 ],
                 WITH_REFERENCE,
             ),

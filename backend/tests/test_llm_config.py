@@ -131,3 +131,42 @@ class TestAdapterSelection:
 
     def test_humain_protocol_defaults_to_openai_compatible(self):
         assert LLMSettings().humain_protocol is HumainProtocol.OPENAI
+
+
+class TestReadiness:
+    """What an operator is told about whether the AI actually works.
+
+    Every AI capability here degrades to something honest with no model
+    configured - the investigation refuses and says why, chat points at the tabs
+    holding the data, a letter falls back to its standard wording. That is the
+    right behaviour and it is also, at a glance, indistinguishable from a
+    platform whose AI does nothing at all. The distinction has to be stated
+    somewhere, because nobody will infer it from a working screen.
+    """
+
+    async def test_it_reports_the_stand_in_rather_than_appearing_ready(self, client):
+        response = await client.get("/api/llm/readiness")
+        assert response.status_code == 200
+        body = response.json()
+        assert body["model_configured"] is False
+        assert body["target"] == "echo"
+        for name, capability in body["capabilities"].items():
+            assert capability["available"] is False, name
+            assert capability["blocked_by"], f"{name} must say what is missing"
+            assert capability["degrades_to"], f"{name} must say what happens instead"
+
+    async def test_regulatory_citation_is_reported_separately(self, client):
+        """A missing corpus is not the same problem as a missing model.
+
+        Connecting one does not fix the other, and reporting them together
+        would leave an operator who has configured a model wondering why
+        citations still do not appear.
+        """
+        body = (await client.get("/api/llm/readiness")).json()
+        assert "regulation source" in body["capabilities"]["regulatory_citation"]["blocked_by"]
+        assert "invented" in body["capabilities"]["regulatory_citation"]["degrades_to"]
+
+    async def test_it_states_that_conversation_cannot_change_the_case(self, client):
+        body = (await client.get("/api/llm/readiness")).json()
+        assert body["read_only_in_conversation"] is True
+        assert [t["name"] for t in body["tools"] if t["mutates"]] == ["run_probe"]

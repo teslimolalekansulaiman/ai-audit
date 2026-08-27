@@ -56,6 +56,13 @@ exclude = ["alembic/versions/*.py"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+markers = [
+    # Scored against the demo pack's planted defects rather than asserted, and
+    # only meaningful with a real model configured. Excluded from the default
+    # run so the suite stays deterministic: `pytest -m eval` opts in.
+    "eval: measures investigation quality against a configured model",
+]
+addopts = "-m 'not eval'"
 filterwarnings = [
     # LiteLLM's background logging worker is torn down after the event loop
     # closes; the warning is from its cleanup, not from our call path.

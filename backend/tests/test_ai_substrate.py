@@ -260,3 +260,94 @@ class TestToolAccess:
             schema = tool.schema()
             assert schema["name"] and schema["description"]
             assert schema["parameters"]["type"] == "object"
+
+
+class TestProposedProbesStayAttributable:
+    """A stored spec is the record of what produced a number.
+
+    Two clusters proposing the same key with different questions is ordinary -
+    a model has no view of what it named elsewhere in the same run. What is not
+    acceptable is the second result being filed against the first's spec, which
+    would attribute a measurement to a question nobody asked.
+    """
+
+    async def test_a_colliding_key_with_a_different_spec_gets_its_own(self, clean_tables):
+        from sqlalchemy import select
+
+        from app.ai.tools import Capability as ToolCapability
+        from app.ai.tools import ToolContext, invoke
+        from app.db import SessionLocal
+        from app.investigation.models import CaseProbe
+
+        async with SessionLocal() as session:
+            case = await _seed_case(session)
+            ctx = ToolContext(session=session, case_id=case.id, round_number=1)
+
+            base = {
+                "dataset": "SALES_REGISTER",
+                "shape": "COUNT",
+                "where": [{"field": "vat_charged", "op": "eq", "value": "0"}],
+            }
+            await invoke(ctx, ToolCapability.INVESTIGATOR, "run_probe", {"key": "shared", "spec": base})
+            await invoke(
+                ctx,
+                ToolCapability.INVESTIGATOR,
+                "run_probe",
+                {"key": "shared", "spec": {**base, "shape": "SHARE", "measure": "amount_excl_vat"}},
+            )
+
+            keys = sorted(
+                (await session.execute(select(CaseProbe.key).where(CaseProbe.case_id == case.id)))
+                .scalars()
+                .all()
+            )
+            assert keys == ["shared", "shared-2"]
+
+    async def test_the_same_question_twice_is_stored_once(self, clean_tables):
+        from sqlalchemy import func, select
+
+        from app.ai.tools import Capability as ToolCapability
+        from app.ai.tools import ToolContext, invoke
+        from app.db import SessionLocal
+        from app.investigation.models import CaseProbe
+
+        async with SessionLocal() as session:
+            case = await _seed_case(session)
+            ctx = ToolContext(session=session, case_id=case.id, round_number=1)
+            spec = {"key": "repeated", "spec": {"dataset": "SALES_REGISTER", "shape": "COUNT"}}
+            await invoke(ctx, ToolCapability.INVESTIGATOR, "run_probe", spec)
+            await invoke(ctx, ToolCapability.INVESTIGATOR, "run_probe", spec)
+
+            count = await session.scalar(select(func.count(CaseProbe.id)).where(CaseProbe.case_id == case.id))
+            assert count == 1
+
+
+async def _seed_case(session):
+    """The smallest case a probe can be proposed against."""
+    from datetime import date
+
+    from app.models import AuditCase, Taxpayer
+
+    taxpayer = Taxpayer(
+        name="Example Trading Co",
+        tin="3001234567",
+        vat_number="300123456700003",
+        contact_phone="+966500000000",
+        contact_address="Riyadh",
+        email="finance@example.test",
+    )
+    session.add(taxpayer)
+    await session.flush()
+    case = AuditCase(
+        case_number="VAT-2026-09001",
+        taxpayer_id=taxpayer.id,
+        creation_reason="Probe attribution test",
+        tax_period_from=date(2025, 1, 1),
+        tax_period_to=date(2025, 3, 31),
+        audit_manager="B. Manager",
+        audit_supervisor="C. Supervisor",
+        audit_officer="A. Officer",
+    )
+    session.add(case)
+    await session.flush()
+    return case

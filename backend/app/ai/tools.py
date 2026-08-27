@@ -26,7 +26,7 @@ from __future__ import annotations
 import ast
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal, DivisionByZero, InvalidOperation
 from enum import StrEnum
 from typing import Any
@@ -175,9 +175,26 @@ async def _run_probe(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     rule_ctx = await build_rule_context(ctx.session, ctx.case_id, round_number=ctx.round_number or 0)
     result = engine.execute(probe, rule_ctx)
 
+    # A stored probe is the record of what produced a number, so a key that
+    # already exists against a *different* spec cannot quietly be reused: the
+    # result recorded here would then be attributed to a question nobody asked.
+    # The proposal gets its own key instead.
+    stored = probe.to_json()
     existing = await ctx.session.scalar(
         select(CaseProbe).where(CaseProbe.case_id == ctx.case_id, CaseProbe.key == probe.key)
     )
+    if existing is not None and existing.spec != stored:
+        suffix = 2
+        while await ctx.session.scalar(
+            select(CaseProbe).where(
+                CaseProbe.case_id == ctx.case_id, CaseProbe.key == f"{probe.key}-{suffix}"
+            )
+        ):
+            suffix += 1
+        probe = replace(probe, key=f"{probe.key}-{suffix}")
+        stored = probe.to_json()
+        existing = None
+
     if existing is None:
         ctx.session.add(
             CaseProbe(
@@ -187,7 +204,7 @@ async def _run_probe(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
                 question=probe.question,
                 rationale=probe.rationale,
                 dataset_kind=probe.dataset,
-                spec=probe.to_json(),
+                spec=stored,
                 origin=ProbeOrigin.MODEL_PROPOSED,
                 status=ProbeState.PROPOSED,
                 proposed_by="investigator",
