@@ -30,6 +30,7 @@ from app.investigation.enums import DatasetKind, RuleCategory
 from app.investigation.flags import DEFINITIONS_BY_CODE
 from app.rules.registry import (
     RegisterView,
+    ReturnView,
     RowView,
     RuleContext,
     RuleStatus,
@@ -49,6 +50,44 @@ def _return_book(rows: list[list]) -> bytes:
     buffer = io.BytesIO()
     workbook.save(buffer)
     return buffer.getvalue()
+
+
+def _evidence_row(kind: DatasetKind, values: dict[str, str]) -> dict[str, str]:
+    """One evidence row as ingestion would store it."""
+    from app.investigation.ingestion import evidence_value
+
+    return {field: evidence_value(kind, field, value) for field, value in values.items()}
+
+
+class _Evidence:
+    def __init__(self, rows: list[dict]) -> None:
+        self.rows = rows
+        self.dataset_id = "evidence"
+
+
+def _tb_context(rows: list[dict]) -> RuleContext:
+    """A return and a trial balance, which is what EV-TB-001 reads."""
+    stored = [
+        {field: _evidence_row(DatasetKind.TRIAL_BALANCE, {field: value})[field] for field, value in row.items()}
+        for row in rows
+    ]
+    return RuleContext(
+        datasets={
+            DatasetKind.VAT_RETURN: ReturnView(
+                "r",
+                {"total_sales": Decimal("42810938.07")},
+                {"standard_rated_sales": Decimal("6421640.71")},
+                date(2025, 1, 1),
+                date(2025, 3, 31),
+            ),
+            DatasetKind.TRIAL_BALANCE: _Evidence(stored),
+        },
+        tolerance=TolerancePolicy(),
+        materiality=MaterialityPolicy(),
+        round_number=1,
+        period_from=date(2025, 1, 1),
+        period_to=date(2025, 3, 31),
+    )
 
 
 class TestMoney:
@@ -242,6 +281,59 @@ class TestReturnParsing:
         )
         assert parsed.amount("exempt_sales") == Decimal("120000.00")
         assert parsed.vat("exempt_sales") is None
+
+
+class TestEvidenceFigures:
+    """Figures on a supporting document, read the way a register's are.
+
+    A register's cells go through ``money``, which strips separators, currency
+    symbols and accounting brackets. Evidence sheets - the trial balance, the
+    invoice sample - were stored as raw text and handed to rules that called
+    ``Decimal`` on them directly, so a trial balance exported the way accounting
+    systems export one made the rule raise. The round survived, because the
+    executor catches it, and the auditor was shown a Python exception as the
+    reason a check had not run.
+    """
+
+    FORMATS = ("61000000", "61,000,000.00", "SAR 61,000,000.00", " 61000000.00 ")
+
+    def test_a_money_column_is_parsed_however_it_is_written(self):
+        for written in self.FORMATS:
+            row = _evidence_row(DatasetKind.TRIAL_BALANCE, {"credit": written, "debit": "0"})
+            assert row["credit"] == "61000000.00", f"{written!r} did not read as a figure"
+
+    def test_a_label_column_is_left_alone(self):
+        """Only the columns that carry money are parsed. An account code is an
+        identifier, and 4000 becoming 4000.00 would stop it matching."""
+        row = _evidence_row(
+            DatasetKind.TRIAL_BALANCE,
+            {"account_code": "4000", "account_name": "Revenue - goods", "category": "REVENUE"},
+        )
+        assert row["account_code"] == "4000"
+        assert row["account_name"] == "Revenue - goods"
+
+    def test_an_unreadable_figure_stops_a_check_by_name_not_by_exception(self):
+        """Junk in a money column must still produce a stated reason.
+
+        The check cannot run on it either way; what matters is that the auditor
+        is told which document could not be read, rather than shown the name of
+        a Python exception.
+        """
+        from app.rules.registry import execute, get_rule
+
+        context = _tb_context([{"category": "REVENUE", "credit": "see attached", "debit": "0"}])
+        outcome = execute(context, [get_rule("EV-TB-001")])[0].outcome
+        assert outcome.status is RuleStatus.NOT_RUN
+        assert "InvalidOperation" not in outcome.summary
+        assert "trial balance" in outcome.summary.lower()
+
+    def test_the_check_runs_on_a_formatted_trial_balance(self):
+        from app.rules.registry import execute, get_rule
+
+        context = _tb_context([{"category": "REVENUE", "credit": "61,000,000.00", "debit": "0.00"}])
+        outcome = execute(context, [get_rule("EV-TB-001")])[0].outcome
+        assert outcome.status is RuleStatus.EXCEPTION
+        assert "18,189,061.93" in outcome.summary
 
 
 class TestRuleRegistry:

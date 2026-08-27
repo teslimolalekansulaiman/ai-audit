@@ -22,7 +22,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..domain.documents import DocumentKind, ValidationStatus
-from ..domain.money import total
+from ..domain.money import money, total
 from ..ingest import classify_workbook, parse_register, parse_vat_return
 from ..ingest.workbook import read_sheet
 from ..models import CaseDocument
@@ -64,6 +64,35 @@ _EVIDENCE_ALIASES: dict[DatasetKind, dict[str, tuple[str, ...]]] = {
         "credit": ("credit", "cr"),
     },
 }
+
+
+#: Evidence columns that carry money, and so are read through the same parser a
+#: register's cells are. Everything else is left as written: an account code is
+#: an identifier, and 4000 becoming 4000.00 would stop it matching anything.
+_EVIDENCE_FIGURES: dict[DatasetKind, frozenset[str]] = {
+    DatasetKind.SALES_INVOICE: frozenset({"amount_excl_vat"}),
+    DatasetKind.TRIAL_BALANCE: frozenset({"debit", "credit"}),
+}
+
+
+def evidence_value(kind: DatasetKind, field: str, value: object) -> str:
+    """One evidence cell as it is stored.
+
+    A figure is normalised here rather than where it is read, so every rule
+    against every evidence type gets the same treatment a register already
+    gets - separators, currency symbols and accounting brackets removed. A
+    trial balance exported the ordinary way used to reach the rules as
+    "61,000,000.00" and raise on the first arithmetic done to it.
+
+    A figure that will not parse is stored as written. It is the auditor's
+    document and the text is evidence of what arrived; the rules report it
+    as unreadable rather than guessing at it.
+    """
+    if field in _EVIDENCE_FIGURES.get(kind, frozenset()):
+        parsed = money(value)
+        if parsed is not None:
+            return str(parsed)
+    return str(value)
 
 
 async def _next_version(session: AsyncSession, case_id: uuid.UUID, kind: DatasetKind) -> int:
@@ -492,7 +521,7 @@ def _ingest_evidence(
                     dataset_id=dataset.id,
                     row_number=offset + line,
                     data={
-                        **{k: str(v) for k, v in record.items()},
+                        **{k: evidence_value(kind, k, v) for k, v in record.items()},
                         "_source_file": document.filename,
                         "_source_sheet": sheet.sheet_name,
                     },

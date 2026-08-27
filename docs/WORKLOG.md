@@ -36,7 +36,7 @@ want of the purchase register, sales invoices, sales register and trial balance.
 | # | Step | Status |
 |---|------|--------|
 | 1 | Upload & classify | reviewed · 1.1 fixed · 1.2-1.4 open |
-| 2 | Parse | reviewed · 2.1 fixed · 2.2-2.3 open · 2.4 deferred |
+| 2 | Parse | reviewed · 2.1, 2.5 fixed · 2.2-2.3 open · 2.4 deferred |
 | 3 | Run the checks | in review |
 | 4 | Raise flags | not started |
 | 5 | Recommend evidence | not started |
@@ -347,3 +347,49 @@ difference between them is the layout and nothing else.
 | 03 rate no header | rate column, nothing naming it | VAT read as 0.15 | correct |
 | 04 rate as percent | rate written as 15 | VAT read as 15.00 | correct |
 | 05 on second tab | cover sheet, then the return | empty dataset | **still empty — see 2.4** |
+
+### 2.5 · Evidence figures bypassed the money parser — FIXED
+
+**Severity: high.** Found by asking why only the return had been examined.
+
+A register's cells go through `money()`, which handles the ways a figure is
+actually written. Eight variants put through the register parser, seven read
+correctly: `"1,000.00"`, `"SAR 1,000.00"`, `"(1,000.00)"` as a negative,
+`"05/01/2025"` as a date, a subtotal mid-sheet, a blank row inside the data. Only
+a header below row twelve failed, and it failed loudly.
+
+Evidence sheets went through none of it. `_ingest_evidence` stored every cell as
+raw text, and the rules called `Decimal()` on it:
+
+    "61000000"           -> EXCEPTION  Declared sales differ by SAR 18,189,061.93
+    "61,000,000.00"      -> NOT_RUN    Rule did not complete: InvalidOperation
+    "SAR 61,000,000.00"  -> NOT_RUN    Rule did not complete: InvalidOperation
+
+A trial balance exported the ordinary way disabled the trial-balance checks. The
+round survived, because the executor catches a rule that raises — that part was
+right — but the auditor was shown a Python exception class as the reason, and
+`checks_ran` simply dropped with nothing said. Accounting systems export with
+separators by default, so on real files these checks had probably never run.
+
+**Fixed at ingest.** Evidence columns that carry money are declared per dataset
+kind and parsed through `money()` on the way in, so every rule against every
+evidence type gets what a register already gets. Only those columns: an account
+code is an identifier, and `4000` becoming `4000.00` would stop it matching.
+
+A figure that still will not parse is stored as written — it is the auditor's
+document and the text is evidence of what arrived — and the rules now report it
+by name rather than raising: *"A revenue line in the trial balance could not be
+read: credit reads 'see attached'."*
+
+Verified end to end with `docs/samples/trial-balance-formatted.xlsx`, whose
+figures carry a currency prefix and separators:
+
+    EV-TB-001  EXCEPTION  Declared sales differ from trial balance revenue by SAR 2,193,630.07.
+    EV-TB-002  PASSED     Output VAT agrees with the control account.
+
+Changed: `app/investigation/ingestion.py`, `app/rules/evidence.py`.
+Tests: four added, 569 pass.
+
+Alongside it, unfixed: the evidence alias table is thin. `Dr`/`Cr`, `Code`,
+`Type` and `Description` all map, but `"Account Title"` does not reach
+`account_name`.
