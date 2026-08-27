@@ -24,6 +24,8 @@ _SUBTOTAL_MARKERS = re.compile(r"\b(total|subtotal|sum|grand total|الإجما�
 class RegisterRow:
     row_number: int
     invoice_number: str | None = None
+    #: The invoice this line adjusts, where it adjusts one.
+    original_invoice_number: str | None = None
     invoice_date: date | None = None
     counterparty_tax_id: str | None = None
     counterparty_name: str | None = None
@@ -33,6 +35,35 @@ class RegisterRow:
     total_incl_vat: Decimal | None = None
     implied_vat_rate: Decimal | None = None
     raw: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def is_credit_note(self) -> bool:
+        """Whether this line adjusts an earlier supply rather than making one."""
+        return bool(self.original_invoice_number)
+
+    def _signed(self, value: Decimal | None) -> Decimal | None:
+        """What this line contributes to the period, whatever sign it carries.
+
+        Both conventions are in use: some systems write a credit note negative,
+        others keep the sign in a document-type column and write the figures
+        positive. A note reduces the period either way, and one already written
+        negatively must not be negated a second time.
+        """
+        if value is None or not self.is_credit_note:
+            return value
+        return -abs(value)
+
+    @property
+    def contributes_amount(self) -> Decimal | None:
+        return self._signed(self.amount_excl_vat)
+
+    @property
+    def contributes_vat(self) -> Decimal | None:
+        return self._signed(self.vat_charged)
+
+    @property
+    def contributes_gross(self) -> Decimal | None:
+        return self._signed(self.total_incl_vat)
 
 
 @dataclass(slots=True)
@@ -58,15 +89,16 @@ class ParsedRegister:
 
     @property
     def total_amount(self) -> Decimal:
-        return total(row.amount_excl_vat for row in self.rows)
+        """What the population comes to, with adjustments reducing it."""
+        return total(row.contributes_amount for row in self.rows)
 
     @property
     def total_vat(self) -> Decimal:
-        return total(row.vat_charged for row in self.rows)
+        return total(row.contributes_vat for row in self.rows)
 
     @property
     def total_gross(self) -> Decimal:
-        return total(row.total_incl_vat for row in self.rows)
+        return total(row.contributes_gross for row in self.rows)
 
     @property
     def period(self) -> tuple[date | None, date | None]:
@@ -125,6 +157,7 @@ def parse_register(data: bytes, kind: DocumentKind, sheet_name: str | None = Non
         record = RegisterRow(
             row_number=offset,
             invoice_number=invoice_number,
+            original_invoice_number=to_text(cell(row, "original_invoice_number")),
             invoice_date=to_date(cell(row, "invoice_date")),
             counterparty_tax_id=to_text(cell(row, "counterparty_tax_id")),
             counterparty_name=to_text(cell(row, "counterparty_name")),

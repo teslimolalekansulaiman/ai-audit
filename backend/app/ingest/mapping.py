@@ -19,6 +19,7 @@ from ..domain.documents import DocumentKind
 #: counterparty is a customer in one and a supplier in the other.
 REGISTER_FIELDS: tuple[str, ...] = (
     "invoice_number",
+    "original_invoice_number",
     "invoice_date",
     "counterparty_tax_id",
     "counterparty_name",
@@ -47,6 +48,20 @@ _COMMON_ALIASES: dict[str, tuple[str, ...]] = {
         "document number",
         "doc no",
         "رقم الفاتورة",
+    ),
+    # The one column that identifies a credit note. Nothing else on a register
+    # references an earlier document, which is why the sign cannot do this job:
+    # a note recorded positively is indistinguishable from a supply without it.
+    "original_invoice_number": (
+        "original invoice number",
+        "original invoice no",
+        "original invoice",
+        "against invoice",
+        "reference invoice",
+        "credit note against",
+        "related invoice",
+        "adjusted invoice",
+        "رقم الفاتورة الأصلية",
     ),
     "invoice_date": ("invoice date", "date", "issue date", "document date", "تاريخ الفاتورة", "التاريخ"),
     "description": ("description", "details", "item", "narrative", "particulars", "البيان", "الوصف"),

@@ -384,14 +384,16 @@ FLAG_DEFINITIONS: tuple[FlagDefinition, ...] = (
     ),
     FlagDefinition(
         code="CREDIT-NOTES",
-        title="Negative lines require credit-note confirmation",
+        title="Adjustments to earlier supplies require confirmation",
         base_severity=Severity.LOW,
-        contributing_rules=("SR-NEG-001", "PR-NEG-001"),
-        observation="Negative lines appear in the registers.",
-        why_flagged="Negative amounts were identified. They are most likely credit notes; the register "
-        "has no document-type field to confirm it.",
+        contributing_rules=("SR-NEG-001", "PR-NEG-001", "SR-CRN-001", "PR-CRN-001"),
+        observation="The registers carry adjustments to supplies, or negative lines the register does "
+        "not explain.",
+        why_flagged="Two things are gathered here. A credit note naming an invoice that is not in the "
+        "register reduces a supply this period cannot show. A negative line naming no invoice at all is "
+        "most likely a credit note, but the register carries nothing to confirm it.",
         recommended_step="Obtain the credit notes to confirm the adjustment and its period.",
-        evidence_missing=("Credit notes for the negative lines",),
+        evidence_missing=("Credit notes for the lines identified",),
         strategies=(
             EvidenceStrategy(
                 DocumentKind.CREDIT_NOTE,

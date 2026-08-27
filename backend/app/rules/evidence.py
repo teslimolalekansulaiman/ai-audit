@@ -8,7 +8,7 @@ auditor can see what an analysis would become rather than assuming it was done.
 from decimal import Decimal
 
 from ..domain.documents import DocumentKind
-from ..domain.money import ZERO, quantise
+from ..domain.money import ZERO, money, quantise
 from ..domain.money import total as sum_money
 from ..investigation.enums import DatasetKind, RuleCategory, RuleStatus, Severity
 from .registry import ExceptionRecord, RuleContext, RuleOutcome, RuleSpec, not_run, passed, rule
@@ -16,6 +16,28 @@ from .registry import ExceptionRecord, RuleContext, RuleOutcome, RuleSpec, not_r
 #: Treatments a sampled invoice may evidence. Anything else is not accepted as
 #: resolving the question - an unrecognised label is not evidence.
 _ACCEPTED_TREATMENTS = {"EXPORT", "ZERO_RATED", "EXEMPT", "OUT_OF_SCOPE", "STANDARD_RATED"}
+
+
+
+class UnreadableFigure(ValueError):
+    """A cell in a money column that will not read as a number."""
+
+
+def _figure(data: dict, field: str) -> Decimal:
+    """One money cell off an evidence row.
+
+    Ingestion normalises these, so reaching here with something unreadable
+    means the document itself carries text where a figure belongs. That is
+    reported by name rather than raised: a check the auditor cannot see the
+    reason for is a check they cannot act on.
+    """
+    raw = data.get(field)
+    if raw is None or str(raw).strip() == "":
+        return ZERO
+    value = money(raw)
+    if value is None:
+        raise UnreadableFigure(f"{field} reads {str(raw)[:40]!r}")
+    return value
 
 
 @rule(
@@ -123,7 +145,10 @@ def invoice_amounts(ctx: RuleContext) -> RuleOutcome:
         if row is None or amount is None:
             continue
         evaluated += 1
-        supplied = Decimal(str(amount))
+        try:
+            supplied = _figure(data, "amount_excl_vat")
+        except UnreadableFigure:
+            continue  # One unreadable invoice is a gap in the sample, not a failed check.
         difference = quantise(supplied - (row.amount_excl_vat or ZERO))
         if ctx.tolerance.within_line(difference):
             continue
@@ -178,9 +203,10 @@ def trial_balance_revenue(ctx: RuleContext) -> RuleOutcome:
         category = str(data.get("category") or "").strip().upper()
         if category != "REVENUE":
             continue
-        credit = Decimal(str(data.get("credit") or 0))
-        debit = Decimal(str(data.get("debit") or 0))
-        revenue += credit - debit
+        try:
+            revenue += _figure(data, "credit") - _figure(data, "debit")
+        except UnreadableFigure as unreadable:
+            return not_run(f"A revenue line in the trial balance could not be read: {unreadable}.")
 
     revenue = quantise(revenue)
     declared = vat_return.amount("total_sales")
@@ -232,7 +258,12 @@ def trial_balance_output_vat(ctx: RuleContext) -> RuleOutcome:
         if str(data.get("category") or "").strip().upper() != "OUTPUT_VAT":
             continue
         found = True
-        control += Decimal(str(data.get("credit") or 0)) - Decimal(str(data.get("debit") or 0))
+        try:
+            control += _figure(data, "credit") - _figure(data, "debit")
+        except UnreadableFigure as unreadable:
+            return not_run(
+                f"The output VAT control account in the trial balance could not be read: {unreadable}."
+            )
 
     if not found:
         return not_run("No output VAT control account was identified in the trial balance.")

@@ -22,7 +22,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..domain.documents import DocumentKind, ValidationStatus
-from ..domain.money import total
+from ..domain.money import money, total
 from ..ingest import classify_workbook, parse_register, parse_vat_return
 from ..ingest.workbook import read_sheet
 from ..models import CaseDocument
@@ -64,6 +64,35 @@ _EVIDENCE_ALIASES: dict[DatasetKind, dict[str, tuple[str, ...]]] = {
         "credit": ("credit", "cr"),
     },
 }
+
+
+#: Evidence columns that carry money, and so are read through the same parser a
+#: register's cells are. Everything else is left as written: an account code is
+#: an identifier, and 4000 becoming 4000.00 would stop it matching anything.
+_EVIDENCE_FIGURES: dict[DatasetKind, frozenset[str]] = {
+    DatasetKind.SALES_INVOICE: frozenset({"amount_excl_vat"}),
+    DatasetKind.TRIAL_BALANCE: frozenset({"debit", "credit"}),
+}
+
+
+def evidence_value(kind: DatasetKind, field: str, value: object) -> str:
+    """One evidence cell as it is stored.
+
+    A figure is normalised here rather than where it is read, so every rule
+    against every evidence type gets the same treatment a register already
+    gets - separators, currency symbols and accounting brackets removed. A
+    trial balance exported the ordinary way used to reach the rules as
+    "61,000,000.00" and raise on the first arithmetic done to it.
+
+    A figure that will not parse is stored as written. It is the auditor's
+    document and the text is evidence of what arrived; the rules report it
+    as unreadable rather than guessing at it.
+    """
+    if field in _EVIDENCE_FIGURES.get(kind, frozenset()):
+        parsed = money(value)
+        if parsed is not None:
+            return str(parsed)
+    return str(value)
 
 
 async def _next_version(session: AsyncSession, case_id: uuid.UUID, kind: DatasetKind) -> int:
@@ -119,6 +148,26 @@ async def sheets_for(
     return [(sheet, document) for sheet, document in rows]
 
 
+def _name(kind: DocumentKind | None) -> str:
+    return "unknown" if kind is None else kind.value.replace("_", " ").lower()
+
+
+def _alternatives(found, stated_kind: DocumentKind | None) -> list[dict]:
+    """The readings on offer, so a held sheet names both sides of the argument.
+
+    A contradicted expectation is one of the choices even when it scored nothing
+    -- it is what somebody thought the file was, and the auditor is being asked
+    to settle exactly that.
+    """
+    options = [{"document_kind": kind.value, "confidence": score} for kind, score in found.alternatives]
+    listed = {option["document_kind"] for option in options} | {
+        found.kind.value if found.kind else None
+    }
+    if stated_kind is not None and stated_kind.value not in listed:
+        options.append({"document_kind": stated_kind.value, "confidence": 0.0})
+    return options
+
+
 async def attach_document(
     session: AsyncSession, document: CaseDocument, *, stated_kind: DocumentKind | None = None
 ) -> list[PackSheet]:
@@ -126,19 +175,33 @@ async def attach_document(
 
     With no kind stated the sheets are classified, which is how an auditor can
     drop whatever the taxpayer sent and have the engine work out what it holds.
-    A stated kind - answering a request item, or an auditor correcting the
-    engine - is taken at its word for every sheet with data in it, while the
-    detection is still recorded beside it so a disagreement stays visible.
+
+    A stated kind is an *expectation*, not a reading: it comes from the pack
+    card the file was dropped on, or from the request item it answers - which
+    means the taxpayer chose the file and nobody on this side has looked at it.
+    Where it agrees with the detection, or the detection could not commit, the
+    expectation stands. Where it contradicts a confident reading the sheet is
+    held for a person, because one of the two is wrong and neither this function
+    nor the auditor's drop target knows which. Settling that silently either way
+    puts a whole population on the wrong side of the business without saying so.
+
+    Only :func:`assign_sheet` records AUDITOR_CONFIRMED, because only there has
+    someone actually chosen.
     """
     classifications = classify_workbook(document.data)
     sheets: list[PackSheet] = []
 
     for found in classifications:
         assigned: DocumentKind | None
-        by = ClassifiedBy.SYSTEM_PROPOSED
+        reason = found.reason
         if stated_kind is not None:
-            assigned = stated_kind if found.data_rows else None
-            by = ClassifiedBy.AUDITOR_CONFIRMED
+            contradicted = found.confident and found.kind is not stated_kind
+            assigned = None if contradicted else (stated_kind if found.data_rows else None)
+            if contradicted:
+                reason = (
+                    f"Filed as {_name(stated_kind)}, but reads as a {_name(found.kind)}: "
+                    f"{found.reason}. Choose which it is."
+                )
         else:
             assigned = found.kind if found.confident else None
 
@@ -150,11 +213,9 @@ async def attach_document(
             document_kind=assigned,
             detected_kind=found.kind,
             detection_confidence=Decimal(str(found.confidence)),
-            detection_reason=found.reason,
-            alternatives=[
-                {"document_kind": kind.value, "confidence": score} for kind, score in found.alternatives
-            ],
-            assigned_by=by if assigned is not None else ClassifiedBy.SYSTEM_PROPOSED,
+            detection_reason=reason,
+            alternatives=_alternatives(found, stated_kind),
+            assigned_by=ClassifiedBy.SYSTEM_PROPOSED,
             included=assigned is not None,
             data_rows=found.data_rows,
         )
@@ -369,6 +430,7 @@ def _ingest_registers(
                     dataset_id=dataset.id,
                     row_number=offset + row.row_number,
                     invoice_number=row.invoice_number,
+                    original_invoice_number=row.original_invoice_number,
                     invoice_date=row.invoice_date,
                     counterparty_tax_id=row.counterparty_tax_id,
                     counterparty_name=row.counterparty_name,
@@ -460,7 +522,7 @@ def _ingest_evidence(
                     dataset_id=dataset.id,
                     row_number=offset + line,
                     data={
-                        **{k: str(v) for k, v in record.items()},
+                        **{k: evidence_value(kind, k, v) for k, v in record.items()},
                         "_source_file": document.filename,
                         "_source_sheet": sheet.sheet_name,
                     },

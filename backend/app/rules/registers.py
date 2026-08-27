@@ -382,10 +382,20 @@ def _register_rules(kind: DatasetKind, prefix: str, side: str, tax_id_severity: 
         )
     )
     def negatives(ctx: RuleContext) -> RuleOutcome:
+        """Negative lines the register does not otherwise explain.
+
+        A line that references the invoice it adjusts is a credit note and is
+        already accounted for as one. What is left here is a negative nobody has
+        explained, which is the case this rule was always about.
+        """
         view = _view(ctx, kind)
-        negative = [r for r in view.rows if r.amount_excl_vat is not None and r.amount_excl_vat < 0]
+        negative = [
+            r
+            for r in view.rows
+            if r.amount_excl_vat is not None and r.amount_excl_vat < 0 and not r.is_credit_note
+        ]
         if not negative:
-            return passed("No negative lines.", evaluated=len(view.rows))
+            return passed("No unexplained negative lines.", evaluated=len(view.rows))
         return RuleOutcome(
             RuleStatus.WARNING,
             f"{len(negative)} negative line(s), most likely credit notes.",
@@ -406,6 +416,60 @@ def _register_rules(kind: DatasetKind, prefix: str, side: str, tax_id_severity: 
                 for r in negative
             ],
             amount_affected=sum_money(r.amount_excl_vat for r in negative),
+        )
+
+    @rule(
+        spec(
+            "CRN-001",
+            f"{side.title()} credit notes adjust an invoice in the population",
+            Severity.MEDIUM,
+            "Each credit note names the invoice it adjusts, and that invoice is present in the "
+            "register. A note against a supply that is not here reduces something this period "
+            "cannot show.",
+            evidence_hints=(DocumentKind.CREDIT_NOTE,),
+            regulatory_tags=("credit note", "adjustment"),
+        )
+    )
+    def credit_notes(ctx: RuleContext) -> RuleOutcome:
+        """A credit note only evidences a reduction if the supply it reduces is here.
+
+        One pointing at an invoice the register does not contain may be adjusting
+        a supply from an earlier period, or from no period at all. Either way the
+        reduction it makes to this period's tax cannot be traced, and an
+        untraceable reduction is exactly what an auditor is looking for.
+        """
+        view = _view(ctx, kind)
+        notes = [r for r in view.rows if r.is_credit_note]
+        if not notes:
+            return passed("No credit notes are identified in this register.", evaluated=len(view.rows))
+
+        present = {(r.invoice_number or "").strip().upper() for r in view.rows if r.invoice_number}
+        orphans = [r for r in notes if (r.original_invoice_number or "").strip().upper() not in present]
+        if not orphans:
+            return passed(
+                f"All {len(notes)} credit note(s) adjust an invoice in the register.",
+                evaluated=len(notes),
+            )
+        return RuleOutcome(
+            RuleStatus.WARNING,
+            f"{len(orphans)} of {len(notes)} credit note(s) adjust an invoice that is not in the register.",
+            records_evaluated=len(notes),
+            exceptions=[
+                _exception(
+                    r,
+                    {
+                        "adjusts": r.original_invoice_number or "",
+                        "amount_excl_vat": str(r.amount_excl_vat),
+                        "vat_charged": str(r.vat_charged),
+                        "reduces_the_period_by": str(r.contributes(r.vat_charged)),
+                    },
+                    view,
+                    amount=r.amount_excl_vat,
+                    vat=r.vat_charged,
+                )
+                for r in orphans
+            ],
+            amount_affected=sum_money(r.amount_excl_vat for r in orphans),
         )
 
     @rule(

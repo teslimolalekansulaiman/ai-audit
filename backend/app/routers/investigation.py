@@ -132,10 +132,15 @@ async def upload_documents(
                 {
                     "filename": filename,
                     "sheet_name": sheet.sheet_name,
+                    # What the sheet is filed as - null while it waits for a person.
                     "document_kind": sheet.document_kind.value if sheet.document_kind else None,
                     "kind_label": (
                         DOCUMENT_KIND_LABELS[sheet.document_kind] if sheet.document_kind else None
                     ),
+                    # What the engine read, and how sure it was. Reported against
+                    # its own kind: a confidence quoted beside a kind the engine
+                    # did not choose asserts a certainty nobody has.
+                    "detected_kind": sheet.detected_kind.value if sheet.detected_kind else None,
                     "confidence": float(sheet.detection_confidence or 0),
                     "reason": sheet.detection_reason,
                     "rows": sheet.data_rows,
