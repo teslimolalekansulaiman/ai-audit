@@ -390,12 +390,21 @@ async def _completeness(
             )
         )
 
+    # Requests are pinned to the round the same way the datasets are. A request
+    # sent after a round was not known to it, and reporting today's answers
+    # against an earlier round would say the audit had evidence it did not.
+    #
+    # Workbooks the auditor attached are never counted here. They are inputs to
+    # the investigation, not answers to anything: nothing was asked for, so
+    # there is no denominator for them to belong to.
+    as_at = round_.finished_at or round_.started_at
     requests = list(
         (
             await session.execute(
                 select(TaxpayerRequest).where(
                     TaxpayerRequest.case_id == case_id,
-                    TaxpayerRequest.status != RequestStatus.DRAFT,
+                    TaxpayerRequest.sent_at.is_not(None),
+                    TaxpayerRequest.sent_at <= as_at,
                 )
             )
         ).scalars()
@@ -405,8 +414,8 @@ async def _completeness(
     for request in requests:
         request_progress = S.RequestProgress()
         for item in request.items:
-            submissions = await _submissions_for(session, item.id)
-            _count_item(request_progress, item.status, submissions)
+            submissions = await _submissions_for(session, item.id, as_at=as_at)
+            _count_item(request_progress, _status_as_at(item, submissions), submissions)
         for field in S.RequestProgress.model_fields:
             setattr(progress, field, getattr(progress, field) + getattr(request_progress, field))
         if _is_overdue(request, request_progress):
@@ -830,19 +839,23 @@ def _decision_dict(decision: FlagDecision | None) -> dict | None:
 _ANSWERED = (RequestItemStatus.RECEIVED,)
 
 
-async def _submissions_for(session: AsyncSession, item_id: uuid.UUID) -> list[S.SubmissionOut]:
-    rows = (
-        (
-            await session.execute(
-                select(EvidenceSubmission, CaseDocument.filename)
-                .join(CaseDocument, CaseDocument.id == EvidenceSubmission.document_id)
-                .where(EvidenceSubmission.request_item_id == item_id)
-                .order_by(EvidenceSubmission.received_at)
-            )
-        )
-        .tuples()
-        .all()
+async def _submissions_for(
+    session: AsyncSession, item_id: uuid.UUID, *, as_at: datetime | None = None
+) -> list[S.SubmissionOut]:
+    """What has come back against one request item.
+
+    ``as_at`` restricts the answer to what had arrived by a moment in time, so a
+    round can report what it knew rather than what the case holds today.
+    """
+    query = (
+        select(EvidenceSubmission, CaseDocument.filename)
+        .join(CaseDocument, CaseDocument.id == EvidenceSubmission.document_id)
+        .where(EvidenceSubmission.request_item_id == item_id)
+        .order_by(EvidenceSubmission.received_at)
     )
+    if as_at is not None:
+        query = query.where(EvidenceSubmission.received_at <= as_at)
+    rows = (await session.execute(query)).tuples().all()
     return [
         S.SubmissionOut(
             id=submission.id,
@@ -875,6 +888,23 @@ def _count_item(
         progress.awaiting_review += 1
     if status in (RequestItemStatus.OUTSTANDING, RequestItemStatus.INSUFFICIENT):
         progress.outstanding += 1
+
+
+def _status_as_at(item: RequestItem, submissions: list[S.SubmissionOut]) -> RequestItemStatus:
+    """An item's status from what had arrived by a given moment.
+
+    Withdrawal is the auditor's decision and carries no history, so it is read
+    as it stands. Everything else follows from the submissions in hand.
+    """
+    if item.status is RequestItemStatus.WITHDRAWN:
+        return RequestItemStatus.WITHDRAWN
+    if not submissions:
+        return RequestItemStatus.OUTSTANDING
+    judgements = {submission.sufficiency for submission in submissions}
+    if EvidenceSufficiency.INSUFFICIENT.value in judgements:
+        if EvidenceSufficiency.SUFFICIENT.value not in judgements:
+            return RequestItemStatus.INSUFFICIENT
+    return RequestItemStatus.RECEIVED
 
 
 def _is_overdue(request: TaxpayerRequest, progress: S.RequestProgress) -> bool:

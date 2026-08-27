@@ -808,6 +808,9 @@ class TestCoverage:
             f"/api/cases/{case_id}/investigation/requests/{created.json()['id']}",
             json={"status": "SENT"},
         )
+        # A round only reports the requests it knew about, so the outstanding
+        # item shows once the investigation has been re-run over it.
+        await _run_round(client, case_id, "ENHANCED")
 
         validation = (await client.get(f"/api/cases/{case_id}/investigation/validation")).json()
         completeness = validation["completeness"]
@@ -930,3 +933,63 @@ class TestProbes:
         )
         timeline = (await client.get(f"/api/cases/{investigated}/investigation/timeline")).json()
         assert [e for e in timeline["entries"] if e["event_type"] == "PROBE_UPDATED"]
+
+    async def test_uploading_the_pack_creates_no_requested_or_received_count(self, client, case_id, pack):
+        """The auditor's own workbooks are inputs, not answers.
+
+        Nothing was asked for, so there is no denominator: a "received" count
+        drawn from the initial pack would be a ratio that does not exist.
+        """
+        await _upload_pack(client, case_id, pack)
+        await _run_round(client, case_id)
+
+        completeness = (await client.get(f"/api/cases/{case_id}/investigation/validation")).json()[
+            "completeness"
+        ]
+        assert completeness["requests_sent"] == 0
+        assert completeness["items_asked"] == 0
+        assert completeness["items_received"] == 0
+        assert completeness["items_outstanding"] == 0
+        # And the statement says nothing about the taxpayer at all.
+        assert "requested from the taxpayer" not in completeness["statement"]
+        assert "outstanding" not in completeness["statement"]
+
+    async def test_a_round_reports_the_requests_it_knew_about(self, client, case_id, pack, answers):
+        """A request sent after a round was not known to it.
+
+        This is the same pinning the data block gets: reporting today's answers
+        against an earlier round would say the audit held evidence it did not.
+        """
+        await _upload_pack(client, case_id, pack)
+        await _run_round(client, case_id)
+
+        # Only now is anything asked of the taxpayer, and answered.
+        view = (await client.get(f"/api/cases/{case_id}/investigation/evidence")).json()
+        chosen = [view["recommendations"][0]["id"]]
+        await client.patch(
+            f"/api/cases/{case_id}/investigation/recommendations/{chosen[0]}",
+            json={"status": "APPROVED"},
+        )
+        created = await client.post(
+            f"/api/cases/{case_id}/investigation/requests",
+            json={"recommendation_ids": chosen, "notes": ""},
+        )
+        request = created.json()
+        await client.patch(
+            f"/api/cases/{case_id}/investigation/requests/{request['id']}", json={"status": "SENT"}
+        )
+        item = request["items"][0]
+        await _upload(client, case_id, item["document_kind"], "answer.xlsx", answers[0], item["id"])
+        await _run_round(client, case_id, "ENHANCED")
+
+        first = (
+            await client.get(f"/api/cases/{case_id}/investigation/validation", params={"round": 1})
+        ).json()["completeness"]
+        latest = (await client.get(f"/api/cases/{case_id}/investigation/validation")).json()["completeness"]
+
+        assert first["requests_sent"] == 0, "round 1 predates the request"
+        assert first["items_asked"] == 0
+        assert first["items_received"] == 0
+        assert latest["requests_sent"] == 1
+        assert latest["items_asked"] == 1
+        assert latest["items_received"] == 1

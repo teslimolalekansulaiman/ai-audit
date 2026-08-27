@@ -229,8 +229,13 @@ function CompletenessPanel({ completeness }: { completeness: Completeness }) {
           <p className="text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
             Requested from the taxpayer
           </p>
-          {requestsSent === 0 ? (
-            <p className="mt-1.5 text-sm text-slate-500">Nothing has been requested yet.</p>
+          {requestsSent === 0 || itemsAsked === 0 ? (
+            /* No request, so no denominator. The workbooks the auditor attached
+               are inputs to the investigation, not answers to anything, and
+               counting them here would invent a ratio that does not exist. */
+            <p className="mt-1.5 text-sm text-slate-500">
+              No documents requested from the taxpayer yet.
+            </p>
           ) : (
             <>
               <p className="mt-1.5 text-sm text-slate-900">
