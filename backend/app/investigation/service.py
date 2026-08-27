@@ -18,6 +18,7 @@ from ..domain.documents import (
     EvidenceSufficiency,
     ValidationStatus,
 )
+from ..domain.legal_basis import reference_for
 from ..domain.money import MaterialityPolicy, quantise
 from ..models import AuditCase, CaseDocument, Taxpayer
 from . import correspondence as corr
@@ -1597,19 +1598,12 @@ async def record_decision(
             # Seeded from the flag so the auditor has somewhere to start. Every
             # field is theirs to rewrite afterwards, and once they do the
             # engine never writes over it.
-            citations = (
-                (
-                    await session.execute(
-                        select(RegulatoryCitation.article)
-                        .where(RegulatoryCitation.flag_state_id == state.id)
-                        .order_by(RegulatoryCitation.retrieval_score.desc())
-                    )
-                )
-                .scalars()
-                .all()
-                if state is not None
-                else []
-            )
+            #
+            # The legal basis comes from the reviewed table and from nowhere
+            # else. It was taken from the highest-scoring retrieved passage,
+            # which nobody had chosen and which could differ between two runs
+            # over the same evidence. Where the table has no entry the finding
+            # carries no basis and the auditor supplies one.
             evidence = (
                 (
                     await session.execute(
@@ -1633,7 +1627,7 @@ async def record_decision(
                     rationale=payload.rationale,
                     amount=state.amount_affected if state else None,
                     vat_impact=state.vat_impact if state else None,
-                    regulatory_reference="; ".join(dict.fromkeys(citations)),
+                    regulatory_reference=reference_for(flag.flag_code),
                     supporting_evidence=sorted(set(evidence)),
                 )
             )

@@ -299,6 +299,43 @@ class TestAuditorDecision:
         assert len(assessment["findings"]) == 1
         assert Decimal(assessment["confirmed_vat_impact"]) != 0
 
+    async def test_a_finding_is_not_founded_on_whatever_ranked_first(self, client, investigated):
+        """A confirmed finding used to carry the top-scoring retrieved passages
+        as its legal basis, and to pass them on to the taxpayer's letter.
+
+        Nobody chose them. Until a reviewed mapping says which article founds
+        this finding, the basis must be empty and left for the auditor - an
+        empty field they have to fill is honest, and a plausible article nobody
+        selected is not.
+        """
+        flags = (await client.get(f"/api/cases/{investigated}/investigation/flags")).json()["flags"]
+        target = flags[0]
+        await client.post(
+            f"/api/cases/{investigated}/investigation/flags/{target['flag_id']}/decision",
+            json={
+                "decision": "CONFIRM_FINDING",
+                "rationale": "Unexplained after review.",
+                "decided_by": "Audit Officer",
+            },
+        )
+
+        outcome = (await client.get(f"/api/cases/{investigated}/investigation/outcome")).json()
+        finding = outcome["findings"][0]
+        assert finding["regulatory_reference"] == ""
+
+        # And it stays the auditor's to write, so an empty basis is a field to
+        # fill rather than a dead end.
+        update = await client.patch(
+            f"/api/cases/{investigated}/investigation/findings/{finding['id']}",
+            json={"regulatory_reference": "VAT Implementing Regulations, Article 00"},
+        )
+        assert update.status_code == 200, update.text
+        assert update.json()["regulatory_reference"] == "VAT Implementing Regulations, Article 00"
+
+        # Retrieval is untouched and keeps its own job - showing an auditor what
+        # a passage says. It simply no longer decides. Covered by
+        # TestRegulatoryLayer, which runs with a corpus loaded.
+
     async def test_dismissing_a_flag_creates_no_finding(self, client, investigated):
         flags = (await client.get(f"/api/cases/{investigated}/investigation/flags")).json()["flags"]
         target = flags[0]

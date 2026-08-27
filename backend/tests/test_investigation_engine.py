@@ -336,6 +336,52 @@ class TestEvidenceFigures:
         assert "18,189,061.93" in outcome.summary
 
 
+class TestLegalBasis:
+    """Which article founds which finding.
+
+    A legal basis is a judgement somebody made and wrote down. It was being
+    taken instead from a similarity search over the corpus: the flag's topic
+    tags were embedded, the highest-scoring passages won, and whatever came back
+    was written into the finding and from there into the taxpayer's letter. Two
+    runs over identical evidence could cite differently, which is the one
+    property a tax authority cannot defend.
+
+    The table is the replacement. It is expected to be incomplete - it is filled
+    by a specialist, not by this code - and an entry that is missing must resolve
+    to nothing at all rather than to whatever ranked first.
+    """
+
+    def test_every_row_names_a_finding_that_can_actually_be_raised(self):
+        """The mapping is keyed on flag codes, so a typo in one is a citation
+        that will never be found. Caught here rather than in a case file."""
+        from app.domain.legal_basis import BASIS
+
+        known = set(DEFINITIONS_BY_CODE)
+        for code in BASIS:
+            assert code in known, f"{code} is not a flag this platform raises"
+
+    def test_an_unmapped_finding_resolves_to_nothing(self):
+        from app.domain.legal_basis import basis_for
+
+        assert basis_for("A-CODE-NOBODY-REVIEWED") is None
+
+    def test_a_mapped_finding_resolves_to_exactly_what_was_reviewed(self):
+        from app.domain.legal_basis import LegalBasis, basis_for
+
+        entry = LegalBasis(instrument="VAT Implementing Regulations", article="Article 00")
+        assert basis_for("SALES-RECON", table={"SALES-RECON": entry}) is entry
+        assert entry.reference() == "VAT Implementing Regulations, Article 00"
+
+    def test_what_is_still_unmapped_can_be_listed(self):
+        """The specialist filling this in needs to know what is left, and the
+        platform needs to be able to say how much of its vocabulary is founded."""
+        from app.domain.legal_basis import unmapped
+
+        outstanding = unmapped(DEFINITIONS_BY_CODE)
+        assert set(outstanding) <= set(DEFINITIONS_BY_CODE)
+        assert outstanding == sorted(outstanding)
+
+
 class TestRuleRegistry:
     def test_every_rule_declares_what_it_needs_and_why(self):
         for rule in all_rules():
