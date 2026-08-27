@@ -4,11 +4,13 @@ Nothing here touches a model or a database. These are the calculations an audit
 finding would ultimately rest on, so they are tested as pure functions.
 """
 
+import io
 from collections import Counter
 from datetime import date
 from decimal import Decimal
 
 import pytest
+from openpyxl import Workbook
 
 from app.demo.pack import PLANTED, SEQUENCE_GAP, generate_pack
 from app.domain.documents import DocumentKind
@@ -23,6 +25,7 @@ from app.domain.money import (
 )
 from app.domain.vat_return import CORRECTION_LIMIT, TOTAL_COMPONENTS
 from app.ingest.registers import parse_register
+from app.ingest.returns import parse_vat_return
 from app.investigation.enums import DatasetKind, RuleCategory
 from app.investigation.flags import DEFINITIONS_BY_CODE
 from app.rules.registry import (
@@ -34,6 +37,18 @@ from app.rules.registry import (
     execute,
     get_rule,
 )
+
+
+def _return_book(rows: list[list]) -> bytes:
+    """A one-sheet VAT return workbook, written as the rows are given."""
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "VAT Return"
+    for row in rows:
+        sheet.append(row)
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
 
 
 class TestMoney:
@@ -109,6 +124,102 @@ class TestReturnSchema:
 
     def test_correction_limit_is_the_published_one(self):
         assert money(CORRECTION_LIMIT) == Decimal("5000.00")
+
+
+class TestReturnParsing:
+    """How a return's figures are found on the sheet.
+
+    A register is read by mapping its header to canonical names, so a column
+    nobody asked for is simply never read. A return had no such step: it took
+    the first two numbers on the row as the value and the VAT, whatever they
+    were. A rate column between them therefore became the VAT figure, and the
+    output VAT of a compliant taxpayer read as fifteen halalas - after which the
+    reconciliation reports their entire output VAT as undeclared.
+
+    These cover both layouts a return arrives in. The bare one, which the demo
+    pack produces, has to keep working exactly as it did.
+    """
+
+    def test_the_bare_layout_still_reads_by_position(self):
+        """Label, amount, VAT and nothing else. No header to map, so position is
+        all there is - and it is correct here."""
+        parsed = parse_vat_return(
+            _return_book(
+                [
+                    ["VAT Return"],
+                    ["Period from", date(2025, 1, 1), "to", date(2025, 3, 31)],
+                    [],
+                    ["Standard rated sales", 42810938.07, 6421640.71],
+                    ["Exempt sales", 120000.00, 0],
+                ]
+            )
+        )
+        assert parsed.amount("standard_rated_sales") == Decimal("42810938.07")
+        assert parsed.vat("standard_rated_sales") == Decimal("6421640.71")
+        assert parsed.period_from == date(2025, 1, 1)
+        assert parsed.period_to == date(2025, 3, 31)
+
+    def test_a_header_decides_which_column_is_the_vat(self):
+        """With a header the columns are read by name, so an extra column
+        between the value and the VAT is not read at all."""
+        parsed = parse_vat_return(
+            _return_book(
+                [
+                    ["VAT Return"],
+                    ["Period from", date(2025, 1, 1), "to", date(2025, 3, 31)],
+                    [],
+                    ["Description", "Amount (SAR)", "Rate", "VAT (SAR)"],
+                    ["Standard rated sales", 42810938.07, 0.15, 6421640.71],
+                    ["Exempt sales", 120000.00, 0.0, 0],
+                ]
+            )
+        )
+        assert parsed.amount("standard_rated_sales") == Decimal("42810938.07")
+        assert parsed.vat("standard_rated_sales") == Decimal("6421640.71")
+
+    def test_a_rate_column_is_not_mistaken_for_vat_without_a_header(self):
+        """No header, but a rate column all the same.
+
+        Position cannot settle this, so the figures are checked against the rate
+        in force: 0.15 against a value in the millions is not the VAT on it, and
+        a column reading 0.15, 0.05, 0.15 down the sheet is a rate for the whole
+        return rather than a coincidence on one line.
+        """
+        parsed = parse_vat_return(
+            _return_book(
+                [
+                    ["VAT Return"],
+                    ["Period from", date(2025, 1, 1), "to", date(2025, 3, 31)],
+                    [],
+                    ["Standard rated sales", 42810938.07, 0.15, 6421640.71],
+                    ["Exempt sales", 120000.00, 0.0, 0],
+                ]
+            )
+        )
+        assert parsed.vat("standard_rated_sales") == Decimal("6421640.71")
+        assert parsed.amount("standard_rated_sales") == Decimal("42810938.07")
+
+    def test_a_percentage_written_as_a_whole_number_is_also_a_rate(self):
+        """Rates are written both ways. 15 beside a value in the millions is a
+        rate; it is not the VAT on it either."""
+        parsed = parse_vat_return(
+            _return_book(
+                [
+                    ["VAT Return"],
+                    ["Standard rated sales", 42810938.07, 15, 6421640.71],
+                ]
+            )
+        )
+        assert parsed.vat("standard_rated_sales") == Decimal("6421640.71")
+
+    def test_a_box_with_only_a_value_keeps_a_null_vat(self):
+        """Absent is not zero. A box carrying no VAT figure must not acquire
+        one, or a gap in the return reads as a declaration of nil."""
+        parsed = parse_vat_return(
+            _return_book([["VAT Return"], ["Exempt sales", 120000.00]])
+        )
+        assert parsed.amount("exempt_sales") == Decimal("120000.00")
+        assert parsed.vat("exempt_sales") is None
 
 
 class TestRuleRegistry:

@@ -36,7 +36,7 @@ want of the purchase register, sales invoices, sales register and trial balance.
 | # | Step | Status |
 |---|------|--------|
 | 1 | Upload & classify | reviewed · 1.1 fixed · 1.2-1.4 open |
-| 2 | Parse | in review |
+| 2 | Parse | reviewed · 2.1 fixed · 2.2-2.3 open |
 | 3 | Run the checks | not started |
 | 4 | Raise flags | not started |
 | 5 | Recommend evidence | not started |
@@ -205,3 +205,85 @@ Postgres:
       uv run --extra dev pytest
 
 Worth settling that default rather than leaving the suite looking broken.
+
+---
+
+## Step 2 · Parse
+
+**What it does.** Turns mapped columns into stored rows. Registers go through
+`app/ingest/registers.py`, the return through `app/ingest/returns.py`. On the
+worked case: 16 boxes, 1,870 sales lines, 918 purchase lines, one subtotal
+skipped from each register with its reason and source recorded.
+
+The register parser is careful. It finds its header wherever it sits, maps the
+columns to canonical names, and afterwards reads every cell **by name**, so a
+column nobody asked for is never read. Subtotal lines are separated with a
+stated reason rather than counted as invoices.
+
+The return parser was not, and in this flow the return is the document that
+usually arrives first and alone.
+
+### 2.1 · A rate column became the VAT figure — FIXED
+
+**Severity: critical.** The return parser took the first two numbers on a row as
+the value and the VAT, wherever they sat. It never read a header. Many returns
+carry a rate between the two:
+
+```
+Description            Amount        Rate    VAT
+Standard rated sales   42,810,938    0.15    6,421,640
+
+parsed →  amount = 42,810,938.07     vat = 0.15
+```
+
+Output VAT of 6.4 million read as fifteen halalas, silently. The reconciliation
+then compares that against the register's real output VAT and reports the whole
+6.4 million as an unexplained difference — a fabricated under-declaration
+against a taxpayer who filed correctly.
+
+It had never surfaced because the demo pack writes label, amount, VAT and
+nothing else. The only layout ever exercised is the one the heuristic happens to
+get right.
+
+**Fixed in two layers.** Where the sheet carries a header, the columns are read
+by name exactly as a register's are, so an extra column is not read at all.
+Where it does not, position is used but checked first: a rate is written either
+as a fraction or as a whole percentage, and either way it is tiny beside the
+figure it is charged on. The judgement is made per column over the whole sheet
+rather than per row, because one line can be ambiguous — a zero-rated box reads
+0.00 either way — while a column carrying 0.15 down a return is not.
+
+The guard is bounded so it cannot overfire: VAT of 15.00 on sales of 100.00 stays
+a VAT figure, because nothing on that row is a hundred times larger.
+
+Changed: `app/ingest/returns.py`. Tests: five added, 564 pass.
+Samples: `docs/samples/vat-return-layouts.xlsx` — five layouts, what each
+produced before and after.
+
+### 2.2 · `zero_rated_sales` has no aliases — OPEN
+
+**Severity: high.** `BOX_ALIASES` has an entry for the box and no spellings under
+it, so `"Zero rated sales"` matches nothing and the box is never read off a
+return. Zero-rating is where export mis-treatment hides, and the worked case
+carries SAR 1.86m of it.
+
+Data, not logic.
+
+### 2.3 · Unrecognised rows are collected and thrown away — OPEN
+
+**Severity: medium.** `unmatched_rows` is populated at `returns.py` and read by
+nothing — not stored on the dataset, not returned by the API. A line the parser
+does not recognise disappears without trace, which is also what makes 2.2
+invisible: the zero-rated line lands there and is discarded.
+
+The register's equivalent, `skipped_rows`, is stored and surfaced with a reason
+and a source. The return should do the same.
+
+### Noted for step 3
+
+The register's arithmetic check (`SR-ARI-001`) verifies amount + VAT = total on
+every line, and the return has footing checks of its own. Both would catch a
+mis-parse — but both run at step 3 and report it as **the taxpayer's arithmetic
+error**. A parsing mistake filed as misconduct, at HIGH severity, on a path that
+can reach a letter. Worth settling when step 3 is reviewed: the same arithmetic
+means one thing when scattered rows fail and another when every row does.
