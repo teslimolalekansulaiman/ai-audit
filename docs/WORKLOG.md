@@ -40,7 +40,7 @@ want of the purchase register, sales invoices, sales register and trial balance.
 | 3 | Run the checks | in review |
 | 4 | Raise flags | not started |
 | 5 | Recommend evidence | not started |
-| 6 | Hand off to round 2 | not started |
+| 6 | Hand off to round 2 | not started · 6.1 found in walkthrough |
 
 ---
 
@@ -413,3 +413,47 @@ Tests: four added, 569 pass.
 Alongside it, unfixed: the evidence alias table is thin. `Dr`/`Cr`, `Code`,
 `Type` and `Description` all map, but `"Account Title"` does not reach
 `account_name`.
+
+---
+
+## Step 6 · Rounds and the handoff
+
+Not reviewed. One finding so far, met while walking the app rather than reading it.
+
+### 6.1 · A round can be re-run over evidence that has not moved — OPEN
+
+**Severity: medium.** Found by an auditor clicking the button twice on a case
+holding one document.
+
+A round is meant to be an immutable analysis of a pinned set of inputs. Nothing
+checks whether those inputs have changed since the last one, so a second click
+produces a second round over the same bytes:
+
+    round 1  INITIAL   57 checks  0 flags  pinned 2eb2dbd9
+    round 2  ENHANCED  57 checks  0 flags  pinned 2eb2dbd9
+
+Identical checksum, identical result. The trigger changed from INITIAL to
+ENHANCED, so the platform distinguishes the two clicks; it just does not ask
+whether there was anything new to analyse.
+
+**Why it matters.** The round count reaches the audit report, which states
+*"N round(s) executed"*. The case file would then claim the audit was worked
+twice where one analysis happened — not a wrong figure about the taxpayer, but a
+wrong statement about what the Authority did, in a document that gets signed.
+Every lifecycle comparison between the two rounds also reads UNCHANGED, which is
+noise in a trail meant to show what moved.
+
+**What it should do.** The checksum is already pinned per round, so the inputs
+are known to be identical before anything runs. Either decline and say the
+evidence has not changed since round N, or make it a deliberate act — a button
+that reads *re-run over unchanged evidence* rather than one that looks like
+ordinary progress.
+
+Worth settling alongside the rest of step 6, since it is the same question in
+another form: what makes a round a round.
+
+### Noted from the same walkthrough
+
+The case period is 2025-01-01 to 2025-12-31 and the return uploaded covers
+2025-01-01 to 2025-03-31. Nothing remarked on it, which is 3.4 reproduced in
+ordinary use rather than in a constructed test.
