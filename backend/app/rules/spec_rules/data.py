@@ -449,6 +449,14 @@ def _plausible_window(ctx: RuleContext) -> tuple[date, date]:
 
 
 def _percent(rate: Decimal | None) -> str:
+    """A rate as an auditor writes it: 15%, 5.5%, 0%.
+
+    Trailing zeros are trimmed by hand rather than with ``Decimal.normalize``,
+    which turns 10.00 into 1E+1 and put "carries a rate of 1E+1%" in front of
+    an auditor.
+    """
     if rate is None:
         return "no rate"
-    return f"{(rate * Decimal('100')).quantize(Decimal('0.01')).normalize()}%"
+    value = (rate * Decimal("100")).quantize(Decimal("0.01"))
+    text = f"{value:f}".rstrip("0").rstrip(".")
+    return f"{text or '0'}%"

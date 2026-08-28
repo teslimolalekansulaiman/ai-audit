@@ -77,9 +77,10 @@ def seq_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
         value=lambda item: item[0],
         subject="numbering",
         against="the order the invoices were dated",
-        one=lambda row, number, highest: (
+        one=lambda row, number, neighbour: (
             f"Invoice {row.reference} dated {row.invoice_date.isoformat()} carries number "
-            f"{number}, below {highest} already used earlier in the series."
+            f"{number}, out of step with the invoices dated around it, which are numbered "
+            f"near {neighbour}."
         ),
     )
 
@@ -103,9 +104,9 @@ def seq_003(ctx: RuleContext, rule: SpecRule) -> Outcome:
         value=lambda item: item[1].invoice_date,
         subject="dating",
         against="the order the invoices were numbered",
-        one=lambda row, date_, latest: (
-            f"Invoice {row.reference} is dated {date_.isoformat()}, earlier than "
-            f"{latest.isoformat()} on a lower number in the same series."
+        one=lambda row, date_, neighbour: (
+            f"Invoice {row.reference} is dated {date_.isoformat()}, out of step with the "
+            f"invoices numbered around it, which are dated near {neighbour.isoformat()}."
         ),
     )
 
@@ -298,6 +299,62 @@ MANY = 20
 EXAMPLES = 5
 
 
+def _out_of_place(ordered: list, value, inverted) -> list[tuple]:
+    """The fewest rows whose removal would leave the series running in step.
+
+    A running maximum gets this badly wrong. One invoice numbered 0012 dated in
+    January raises the maximum to 12, and then 0001 through 0011 - every one of
+    them correctly placed - are each reported as being "below 12 already used".
+    One back-dated document produces eleven findings and ten of them name an
+    innocent invoice, which is exactly the kind of output that teaches an
+    auditor to stop reading.
+
+    So what is reported is the anomaly itself: everything outside the longest
+    run that is already in order. Ties keep the earlier row, so a genuine
+    duplicate number is reported once rather than twice.
+
+    Each break is returned with the values it sits between, so the finding can
+    say what it is out of step with rather than just that it is.
+    """
+    values = [value(item) for item in ordered]
+    if len(values) < 2:
+        return []
+
+    # Longest non-decreasing subsequence, by index. tails[k] is the index of the
+    # smallest possible tail of a run of length k+1.
+    tails: list[int] = []
+    previous: list[int | None] = [None] * len(values)
+    for i, current in enumerate(values):
+        low, high = 0, len(tails)
+        while low < high:
+            middle = (low + high) // 2
+            # Strictly-after: a value equal to the tail extends the run.
+            if inverted(current, values[tails[middle]]):
+                high = middle
+            else:
+                low = middle + 1
+        previous[i] = tails[low - 1] if low else None
+        if low == len(tails):
+            tails.append(i)
+        else:
+            tails[low] = i
+
+    keep = set()
+    cursor = tails[-1] if tails else None
+    while cursor is not None:
+        keep.add(cursor)
+        cursor = previous[cursor]
+
+    breaks = []
+    for i, item in enumerate(ordered):
+        if i in keep:
+            continue
+        before = next((values[j] for j in range(i - 1, -1, -1) if j in keep), None)
+        after = next((values[j] for j in range(i + 1, len(values)) if j in keep), None)
+        breaks.append((item[1], values[i], before if before is not None else after))
+    return breaks
+
+
 def _ordering_check(view: RegisterView, *, by, inverted, value, subject: str, against: str, one) -> Outcome:
     """Whether a series runs in step, reported at the scale the fault occurs at.
 
@@ -330,15 +387,7 @@ def _ordering_check(view: RegisterView, *, by, inverted, value, subject: str, ag
     for prefix, entries in by_series.items():
         ordered = sorted(entries, key=by)
         evaluated += len(ordered)
-        breaks: list[tuple[RowView, object, object]] = []
-        highest = None
-        for item in ordered:
-            current = value(item)
-            if highest is not None and inverted(current, highest):
-                breaks.append((item[1], current, highest))
-            else:
-                highest = current
-
+        breaks = _out_of_place(ordered, value, inverted)
         if not breaks:
             continue
 

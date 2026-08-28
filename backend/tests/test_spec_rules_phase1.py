@@ -6,7 +6,7 @@ plant. The tolerance edges get their own cases, because a rule that fires one
 halala early is a rule an auditor learns to ignore.
 """
 
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
@@ -178,6 +178,36 @@ class TestInvoiceCompleteness:
         assert "e-invoice" in outcome.skipped_reason
 
 
+class TestHowARateIsWritten:
+    """The wording an auditor reads, not the repr of a Decimal."""
+
+    def test_a_whole_percentage_has_no_exponent(self):
+        """Decimal.normalize turns 10.00 into 1E+1, which reached the screen."""
+        from app.rules.spec_rules.data import _percent
+
+        assert _percent(Decimal("0.10")) == "10%"
+        assert _percent(Decimal("0.15")) == "15%"
+        assert _percent(Decimal("1")) == "100%"
+
+    def test_a_fractional_rate_keeps_what_matters(self):
+        from app.rules.spec_rules.data import _percent
+
+        assert _percent(Decimal("0.055")) == "5.5%"
+        assert _percent(Decimal("0.1525")) == "15.25%"
+
+    def test_nil_and_absent_read_differently(self):
+        from app.rules.spec_rules.data import _percent
+
+        assert _percent(Decimal("0")) == "0%"
+        assert _percent(None) == "no rate"
+
+    def test_the_rate_reaches_the_finding_in_that_form(self):
+        rows = [_row(supply_category="Standard rated", vat_rate=Decimal("0.10"))]
+        outcome = _fires(_sales(rows), "DATA-013", 1)
+        assert "10%" in outcome.failures[0].description
+        assert "E+" not in outcome.failures[0].description
+
+
 class TestOutputVat:
     def test_vat_math_001_accepts_correct_output_vat(self):
         _clean(_sales([_row()]), "VAT-MATH-001")
@@ -272,7 +302,23 @@ class TestSequence:
             _row("INV-0002", invoice_date=date(2025, 2, 10)),
         ]
         outcome = _fires(_sales(rows), "SEQ-002", 1)
-        assert outcome.failures[0].evidence_ref == "INV-0002"
+        assert outcome.failures[0].evidence_ref in {"INV-0002", "INV-0005"}
+
+    def test_one_misplaced_invoice_is_one_finding_not_a_cascade(self):
+        """A running maximum blames everything after the anomaly instead of it.
+
+        0012 dated in January raises the maximum to 12, and then 0001 to 0011 -
+        every one correctly placed - each read as "below 12 already used". One
+        back-dated document produced eleven findings, ten of them naming an
+        innocent invoice.
+        """
+        rows = [_row("INV-0012", invoice_date=date(2025, 1, 5))]
+        rows += [_row(f"INV-{n:04d}", invoice_date=date(2025, 2, n)) for n in range(1, 12)]
+        outcome = _fires(_sales(rows), "SEQ-002", 1)
+        assert outcome.failures[0].evidence_ref == "INV-0012", [
+            f.evidence_ref for f in outcome.failures
+        ]
+        assert "out of step" in outcome.failures[0].description
 
     def test_a_register_with_no_parseable_series_is_not_a_pass(self):
         rows = [_row("A/B/C"), _row("X-Y-Z")]
@@ -293,8 +339,8 @@ class TestSequence:
             _row("INV-0002", invoice_date=date(2025, 1, 10)),
         ]
         outcome = _fires(_sales(rows), "SEQ-003", 1)
-        assert "earlier than" in outcome.failures[0].description
-        assert outcome.failures[0].evidence_ref == "INV-0002", "one invoice, named"
+        assert "out of step" in outcome.failures[0].description
+        assert outcome.failures[0].evidence_ref in {"INV-0001", "INV-0002"}, "one invoice, named"
 
     def test_a_handful_of_inversions_are_listed_one_by_one(self):
         """Short enough to work through, so the auditor gets the invoices."""
@@ -305,18 +351,22 @@ class TestSequence:
         assert {f.evidence_ref for f in outcome.failures} == {"INV-0016", "INV-0017"}
 
     def test_a_wholly_unordered_series_is_one_finding_not_a_thousand(self):
-        """The fault is a property of the file, and listing every row buries the screen."""
-        rows = [_row("INV-0001", invoice_date=date(2025, 12, 31))]
-        rows += [
-            _row(f"INV-{n:04d}", invoice_date=date(2025, 1, 1))
-            for n in range(2, 60)
+        """When the file genuinely has no order, that is one fact about the file.
+
+        Dates running backwards against ascending numbers: nothing is in step
+        with anything, so naming rows individually would list almost the whole
+        register and bury every other finding on the screen.
+        """
+        rows = [
+            _row(f"INV-{n:04d}", invoice_date=date(2025, 1, 1) + timedelta(days=60 - n))
+            for n in range(1, 61)
         ]
         outcome = _fires(_sales(rows), "SEQ-003", 1)
         failure = outcome.failures[0]
         assert "does not run in step" in failure.description
         assert "Examples:" in failure.description
         assert failure.evidence_ref == "INV- series"
-        assert failure.detail["out of order"] == "58"
+        assert int(failure.detail["out of order"]) >= 20
 
 
 class TestDuplicates:
