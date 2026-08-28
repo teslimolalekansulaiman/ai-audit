@@ -326,6 +326,33 @@ class FieldSource(StrEnum):
     #: distinct from POPULATED so nothing generated is ever mistaken for
     #: something the case record supplied.
     DRAFTED = "DRAFTED"
+    #: The auditor recorded that this field does not apply, and why. §13 allows
+    #: it "only with a valid basis", so the basis is stored with it - a field
+    #: marked not applicable without a reason cannot be told from one somebody
+    #: skipped, and the report is signed either way.
+    NOT_APPLICABLE = "NOT_APPLICABLE"
+
+
+class FieldType(StrEnum):
+    """What kind of value a report field will accept.
+
+    §13 asks for type validation and gives the case that matters: a date field
+    cannot receive a narrative sentence. The failure is quiet and serious -
+    "shortly after the period end" written into a report date reads, on the
+    signed document, exactly like a date somebody established.
+
+    A value that will not read as its type is refused rather than coerced.
+    Parsing a sentence into a date means choosing which date it meant, and that
+    is the auditor's to decide.
+    """
+
+    TEXT = "TEXT"
+    DATE = "DATE"
+    #: Two dates. A period written as one date is a period nobody can bound.
+    DATE_RANGE = "DATE_RANGE"
+    MONEY = "MONEY"
+    #: Free prose. The default, and the only type that accepts anything.
+    NARRATIVE = "NARRATIVE"
 
 
 class ReconciliationSide(StrEnum):

@@ -1462,6 +1462,11 @@ class ReportUpdate(BaseModel):
     value: str | None = None
     status: ReportStatus | None = None
     approved_by: str | None = None
+    #: Marks the field as not applicable rather than writing a value into it.
+    not_applicable: bool | None = None
+    #: Required with the above. §13 allows the state "only with a valid basis",
+    #: and a field cleared without a reason reads like one nobody filled in.
+    basis: str | None = None
 
 
 # ------------------------------------------------- the investigative agent

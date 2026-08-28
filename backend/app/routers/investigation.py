@@ -1152,6 +1152,20 @@ async def finalize_investigation(
             "warnings": [w.model_dump(mode="json") for w in warnings],
         }
     if record is None:
+        # Three different situations reach here and only one of them is that
+        # the outcome is already frozen. Saying so for all of them tells an
+        # auditor with twenty-seven open Criticals that their work is finished,
+        # which is the opposite of what is happening - so the reason is read
+        # back from the position rather than assumed.
+        view = await outcome_service.build(session, case_id)
+        if view.blockers:
+            raise HTTPException(
+                status_code=http_status.HTTP_409_CONFLICT,
+                detail=(
+                    "This investigation cannot be finalized yet: "
+                    + " ".join(blocker.message for blocker in view.blockers)
+                ),
+            )
         raise HTTPException(
             status_code=http_status.HTTP_409_CONFLICT,
             detail="This investigation is already finalized.",
@@ -1261,7 +1275,16 @@ async def edit_report(
             status_code=http_status.HTTP_404_NOT_FOUND, detail="No audit report has been drafted."
         )
 
-    changed = report_service.apply_edit(record, payload)
+    # A refusal is the auditor's to see and fix, not a server fault: the value
+    # they typed will not read as what the field carries, and the message says
+    # which. Writing it anyway is how a sentence ends up in a date on a signed
+    # report looking exactly like a date somebody established.
+    try:
+        changed = report_service.apply_edit(record, payload)
+    except report_service.FieldRejected as refusal:
+        raise HTTPException(
+            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(refusal)
+        ) from refusal
     approving = payload.status is ReportStatus.APPROVED
     if payload.status is not None:
         record.status = payload.status

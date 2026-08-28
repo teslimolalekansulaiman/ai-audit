@@ -30,10 +30,11 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
+from ..domain.money import money
 from ..models import AuditCase
 from . import docx_template
 from . import schemas as S
-from .enums import FieldSource, ReportStatus
+from .enums import FieldSource, FieldType, ReportStatus
 from .models import AuditReport, InvestigationOutcome, ReportTemplate
 
 logger = logging.getLogger(__name__)
@@ -507,9 +508,7 @@ async def latest(session: AsyncSession, case_id: uuid.UUID) -> AuditReport | Non
     )
 
 
-async def _draft_narratives(
-    case: AuditCase, outcome: InvestigationOutcome, sections: list[dict]
-) -> None:
+async def _draft_narratives(case: AuditCase, outcome: InvestigationOutcome, sections: list[dict]) -> None:
     """Offers a first draft of the sections the auditor would otherwise write.
 
     Only the narrative ones - the fields carrying figures are populated from the
@@ -622,6 +621,86 @@ def export_filename(record: AuditReport, case_number: str) -> str:
     return f"audit-report-{safe}-v{record.version}.docx"
 
 
+#: What each field will accept. Only the fields whose type is not prose are
+#: listed: everything else is narrative, which accepts anything, and listing
+#: those would be a table nobody maintains.
+FIELD_TYPES: dict[str, FieldType] = {
+    # The supplied ZATCA template's own keys, which are what a real report
+    # carries. Typing only the fallback template's would have validated a
+    # document nobody drafts.
+    "audit_creation_date": FieldType.DATE,
+    "date_audit_closed": FieldType.DATE,
+    "meeting_date": FieldType.DATE,
+    "field_audit_report_date": FieldType.DATE,
+    "audit_case_tax_period": FieldType.DATE_RANGE,
+    # The fallback template, used when the .docx cannot be read.
+    "report_date": FieldType.DATE,
+    "audit_period": FieldType.DATE_RANGE,
+    "period_covered": FieldType.DATE_RANGE,
+    "vat_impact": FieldType.MONEY,
+}
+
+#: Dates as the platform writes and reads them. A value that is not one of
+#: these is not reinterpreted - deciding what "shortly after the period end"
+#: means is choosing a date, and that is the auditor's to choose.
+_DATE_FORMATS: tuple[str, ...] = ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%d %B %Y", "%d %b %Y")
+
+
+class FieldRejected(ValueError):
+    """A value that will not read as the type the field declares.
+
+    Raised rather than coerced. A report is signed, and a narrative sentence
+    sitting in a date field looks on the signed page exactly like a date
+    somebody established.
+    """
+
+
+def validate_field(key: str, value: str) -> str:
+    """The value as it will be stored, or a refusal saying what was expected.
+
+    Empty passes whatever the type: clearing a field is how an auditor says
+    they do not have it, and §13 wants that blank rather than filled.
+    """
+    text = (value or "").strip()
+    declared = FIELD_TYPES.get(key, FieldType.NARRATIVE)
+    if not text or declared is FieldType.NARRATIVE or declared is FieldType.TEXT:
+        return text
+
+    if declared is FieldType.DATE:
+        if _as_date(text) is None:
+            raise FieldRejected(
+                f"'{text}' is not a date. This field carries a date and nothing else, because a "
+                f"sentence here reads on the signed report exactly like a date somebody "
+                f"established. Write it as YYYY-MM-DD."
+            )
+        return text
+
+    if declared is FieldType.DATE_RANGE:
+        parts = [part.strip() for part in re.split(r"\s+to\s+|\s+-\s+|\s+–\s+", text) if part.strip()]
+        if len(parts) != 2 or any(_as_date(part) is None for part in parts):
+            raise FieldRejected(
+                f"'{text}' is not a period. This field carries two dates - write them as "
+                f"YYYY-MM-DD to YYYY-MM-DD."
+            )
+        return text
+
+    if declared is FieldType.MONEY and money(text) is None:
+        raise FieldRejected(
+            f"'{text}' is not an amount. This field carries a figure, and a figure that cannot "
+            f"be read is one nobody can add up."
+        )
+    return text
+
+
+def _as_date(text: str) -> date | None:
+    for pattern in _DATE_FORMATS:
+        try:
+            return datetime.strptime(text.strip(), pattern).date()
+        except ValueError:
+            continue
+    return None
+
+
 def apply_edit(record: AuditReport, payload: S.ReportUpdate) -> bool:
     """Writes one auditor edit into the draft. Returns whether anything changed.
 
@@ -630,8 +709,22 @@ def apply_edit(record: AuditReport, payload: S.ReportUpdate) -> bool:
     very object an in-place edit would have changed, so the change would be
     invisible and the edit would be lost on the next read.
     """
-    if payload.section_key is None or payload.block_key is None or payload.value is None:
+    marking = payload.not_applicable is True
+    if payload.section_key is None or payload.block_key is None:
         return False
+    if not marking and payload.value is None:
+        return False
+
+    # §13 allows a field to be marked not applicable "only with a valid basis".
+    # Without the reason stored beside it, a field somebody deliberately
+    # cleared and a field somebody skipped read identically on a signed report.
+    if marking and not (payload.basis or "").strip():
+        raise FieldRejected(
+            "Marking a field as not applicable needs a basis. Without one it cannot be told "
+            "from a field nobody filled in, and the report is signed either way."
+        )
+
+    value = "" if marking else validate_field(payload.block_key, payload.value or "")
 
     sections = deepcopy(record.sections or [])
     for section in sections:
@@ -640,9 +733,11 @@ def apply_edit(record: AuditReport, payload: S.ReportUpdate) -> bool:
         for block in section.get("blocks", []):
             if block["key"] != payload.block_key:
                 continue
-            block["value"] = payload.value
-            block["source"] = FieldSource.AUDITOR_EDITED.value
-            block["guidance"] = ""
+            block["value"] = value
+            block["source"] = (
+                FieldSource.NOT_APPLICABLE.value if marking else FieldSource.AUDITOR_EDITED.value
+            )
+            block["guidance"] = (payload.basis or "").strip() if marking else ""
             record.sections = sections
             flag_modified(record, "sections")
             record.updated_at = datetime.now(UTC)
