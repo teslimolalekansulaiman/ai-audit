@@ -1,0 +1,445 @@
+"""Binding a real file's columns to the canonical schema, at runtime.
+
+No column name is ever assumed. The same taxpayer will send a different layout
+next quarter, two clients on the same accounting system will export different
+headers, and a register that arrives clean once will arrive with a title row and
+a merged cell the time after. So the header row is found, each header is matched
+to a canonical field by its vocabulary, and the result is one of three things -
+never a guess.
+
+**Resolved.** One field, one column, confidently.
+
+**Ambiguous.** Two fields want the same column, or one field's best two
+candidates are too close to separate. "VAT" on a purchase register could be the
+input VAT or the rate; "Amount" could be net or gross. The auditor is asked, and
+their answer is remembered.
+
+**Unresolved.** A required field matched nothing. That is a Critical
+field-mapping failure and it stops before a single rule runs, because every
+validation result computed on a mis-bound column is confidently wrong and looks
+exactly like a correct one.
+
+A confirmed mapping is stored as a profile keyed by a hash of the header row.
+The same export format then resolves automatically next quarter, and a changed
+one misses the hash and comes back for confirmation - which is the behaviour
+worth having, because a format that changed silently is precisely when a column
+moves under you.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import unicodedata
+from dataclasses import dataclass
+from difflib import SequenceMatcher
+from enum import StrEnum
+
+from ..domain.documents import DocumentKind
+from .canonical import CanonicalField, mappable_fields, required_fields, schema_for
+
+#: At or above this a match is acted on without asking.
+CONFIDENT = 0.85
+
+#: Below this a header is not considered a candidate at all.
+PLAUSIBLE = 0.60
+
+#: Two candidates closer than this cannot be separated on score, so the auditor
+#: decides. Deliberately generous: a wrong column bound silently is far more
+#: expensive than one confirmation.
+INDISTINGUISHABLE = 0.08
+
+#: Rows scanned when looking for the header. Registers carry a title, a period
+#: line, a blank row and sometimes a logo before the real one.
+HEADER_SCAN = 15
+
+
+class Resolution(StrEnum):
+    """How a canonical field was bound, if it was."""
+
+    #: Matched confidently on the header vocabulary.
+    MATCHED = "MATCHED"
+    #: Taken from a stored profile for this exact header row.
+    PROFILE = "PROFILE"
+    #: The auditor said which column it is.
+    CONFIRMED = "CONFIRMED"
+    #: Candidates exist but cannot be separated. Needs a person.
+    AMBIGUOUS = "AMBIGUOUS"
+    #: Nothing plausible in this file.
+    UNRESOLVED = "UNRESOLVED"
+
+
+@dataclass(frozen=True, slots=True)
+class Candidate:
+    """One column that might be a given field."""
+
+    column_index: int
+    header: str
+    confidence: float
+
+
+@dataclass(frozen=True, slots=True)
+class FieldBinding:
+    """What became of one canonical field."""
+
+    field: str
+    resolution: Resolution
+    column_index: int | None = None
+    header: str = ""
+    confidence: float = 0.0
+    #: Populated when ambiguous, so the auditor chooses rather than types.
+    candidates: tuple[Candidate, ...] = ()
+    #: Why it could not be settled, in words an auditor can act on.
+    note: str = ""
+
+    @property
+    def bound(self) -> bool:
+        return self.column_index is not None
+
+    def as_dict(self) -> dict:
+        return {
+            "field": self.field,
+            "resolution": self.resolution.value,
+            "column_index": self.column_index,
+            "header": self.header,
+            "confidence": round(self.confidence, 3),
+            "candidates": [
+                {"column_index": c.column_index, "header": c.header, "confidence": round(c.confidence, 3)}
+                for c in self.candidates
+            ],
+            "note": self.note,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class Mapping:
+    """The whole binding for one sheet."""
+
+    document_kind: DocumentKind
+    header_row: int | None
+    headers: tuple[str, ...]
+    fingerprint: str
+    bindings: tuple[FieldBinding, ...] = ()
+
+    def by_field(self) -> dict[str, FieldBinding]:
+        return {binding.field: binding for binding in self.bindings}
+
+    def column_of(self, field_name: str) -> int | None:
+        binding = self.by_field().get(field_name)
+        return binding.column_index if binding else None
+
+    @property
+    def ambiguous(self) -> tuple[FieldBinding, ...]:
+        return tuple(b for b in self.bindings if b.resolution is Resolution.AMBIGUOUS)
+
+    @property
+    def unresolved_required(self) -> tuple[FieldBinding, ...]:
+        required = set(required_fields(self.document_kind))
+        return tuple(b for b in self.bindings if b.field in required and not b.bound)
+
+    @property
+    def complete(self) -> bool:
+        """Every required field bound, and nothing left for a person to settle."""
+        return not self.unresolved_required and not self.ambiguous
+
+    def failure(self) -> str | None:
+        """The Critical field-mapping failure, if there is one.
+
+        Required fields only. An optional field nobody could find is a reason
+        some rules will not run, reported where those rules are - not a reason
+        to refuse the file.
+        """
+        if self.header_row is None:
+            return (
+                f"No header row was found in the first {HEADER_SCAN} rows. The sheet may be a "
+                "different document type, or its headers may sit further down."
+            )
+        missing = self.unresolved_required
+        if not missing:
+            return None
+        names = ", ".join(_readable(b.field) for b in missing)
+        return (
+            f"Required column(s) could not be identified: {names}. "
+            "Confirm which column holds each, or attach a file that includes them - "
+            "nothing is analysed on a guessed column."
+        )
+
+    def as_dict(self) -> dict:
+        return {
+            "document_kind": self.document_kind.value,
+            "header_row": self.header_row,
+            "headers": list(self.headers),
+            "fingerprint": self.fingerprint,
+            "bindings": [binding.as_dict() for binding in self.bindings],
+            "complete": self.complete,
+        }
+
+
+# ------------------------------------------------------------------- normalising
+def normalise_header(value: object) -> str:
+    """Lowercase, strip accents and punctuation, collapse whitespace.
+
+    Also drops the decoration accounting exports add - a trailing unit, a
+    currency in brackets, a leading index - so ``3. Net Amount (SAR)`` and
+    ``net amount`` are the same header.
+    """
+    if value is None:
+        return ""
+    text = unicodedata.normalize("NFKC", str(value)).strip().lower()
+    text = re.sub(r"^\s*\d+\s*[.)\-]\s*", "", text)
+    text = re.sub(r"\((?:sar|usd|eur|ر\.س)\)", " ", text)
+    text = re.sub(r"[._/\\|\-()\[\]:*#,]+", " ", text)
+    text = re.sub(r"\s+", " ", text)
+    return text.strip()
+
+
+def fingerprint(headers: list[object]) -> str:
+    """A stable identity for one header row.
+
+    Order-sensitive on purpose: two files with the same column names in a
+    different order are different layouts, and binding by position is exactly
+    what a profile does.
+    """
+    joined = "\x1f".join(normalise_header(header) for header in headers)
+    return hashlib.sha256(joined.encode("utf-8")).hexdigest()[:32]
+
+
+# ---------------------------------------------------------------------- scoring
+def score(header: str, alias: str) -> float:
+    """How strongly a header reads as a given alias."""
+    if not header or not alias:
+        return 0.0
+    if header == alias:
+        return 1.0
+
+    header_tokens, alias_tokens = header.split(), alias.split()
+    if alias_tokens and set(alias_tokens) <= set(header_tokens):
+        # The alias appears whole inside the header. Longer aliases matching
+        # this way are stronger evidence: "customer vat number" inside
+        # "customer vat number (trn)" says more than "vat" inside anything.
+        return min(0.98, 0.86 + 0.04 * len(alias_tokens))
+    if alias in header or header in alias:
+        return 0.88
+    return SequenceMatcher(None, header, alias).ratio()
+
+
+def _candidates(headers: list[str], canonical: CanonicalField) -> list[Candidate]:
+    found = []
+    for index, header in enumerate(headers):
+        if not header:
+            continue
+        best = max(score(header, alias) for alias in canonical.aliases) if canonical.aliases else 0.0
+        if best >= PLAUSIBLE:
+            found.append(Candidate(index, header, best))
+    found.sort(key=lambda c: -c.confidence)
+    return found
+
+
+# ---------------------------------------------------------------------- mapping
+def map_headers(
+    headers: list[object],
+    kind: DocumentKind,
+    *,
+    header_row: int | None = 0,
+    profile: dict[str, int] | None = None,
+) -> Mapping:
+    """Binds one header row to the canonical schema for a document type.
+
+    ``profile`` is a previously confirmed field-to-column mapping for this exact
+    header row. It is applied first and taken at its word: a person already
+    settled it, and re-deriving it would mean a scoring change could silently
+    move a column they had pinned down.
+    """
+    normalised = [normalise_header(header) for header in headers]
+    raw = [str(header).strip() if header is not None else "" for header in headers]
+    schema = mappable_fields(kind)
+
+    bindings: dict[str, FieldBinding] = {}
+    claimed: set[int] = set()
+
+    for name, column in (profile or {}).items():
+        canonical = next((f for f in schema if f.name == name), None)
+        if canonical is None or not 0 <= column < len(raw):
+            continue
+        bindings[name] = FieldBinding(
+            field=name,
+            resolution=Resolution.PROFILE,
+            column_index=column,
+            header=raw[column],
+            confidence=1.0,
+            note="Confirmed previously for this exact layout.",
+        )
+        claimed.add(column)
+
+    # Everything the profile did not settle, scored and allocated best-first so
+    # a strong match takes its column before a weaker claim on the same one.
+    pending = [f for f in schema if f.name not in bindings]
+    scored = {f.name: _candidates(normalised, f) for f in pending}
+    ranked = sorted(
+        ((c.confidence, f.name, c) for f in pending for c in scored[f.name]),
+        key=lambda item: -item[0],
+    )
+
+    for confidence, name, candidate in ranked:
+        if name in bindings or candidate.column_index in claimed:
+            continue
+        alternatives = [
+            Candidate(c.column_index, raw[c.column_index], c.confidence)
+            for c in scored[name]
+            if c.column_index not in claimed
+        ]
+        runner_up = alternatives[1].confidence if len(alternatives) > 1 else 0.0
+
+        # Two columns this field reads as equally well. Which one it is decides
+        # what every downstream figure means, so it is not decided on a coin toss.
+        if runner_up and confidence - runner_up < INDISTINGUISHABLE:
+            bindings[name] = FieldBinding(
+                field=name,
+                resolution=Resolution.AMBIGUOUS,
+                candidates=tuple(alternatives[:4]),
+                note=(
+                    f"'{alternatives[0].header}' and '{alternatives[1].header}' both read as "
+                    f"{_readable(name)}. Choose which one it is."
+                ),
+            )
+            continue
+
+        if confidence < CONFIDENT:
+            bindings[name] = FieldBinding(
+                field=name,
+                resolution=Resolution.AMBIGUOUS,
+                candidates=tuple(alternatives[:4]),
+                note=(
+                    f"'{raw[candidate.column_index]}' may be {_readable(name)}, "
+                    "but not clearly enough to assume it."
+                ),
+            )
+            continue
+
+        bindings[name] = FieldBinding(
+            field=name,
+            resolution=Resolution.MATCHED,
+            column_index=candidate.column_index,
+            header=raw[candidate.column_index],
+            confidence=confidence,
+        )
+        claimed.add(candidate.column_index)
+
+    for canonical in schema:
+        bindings.setdefault(
+            canonical.name,
+            FieldBinding(
+                field=canonical.name,
+                resolution=Resolution.UNRESOLVED,
+                note=f"No column in this sheet reads as {_readable(canonical.name)}.",
+            ),
+        )
+
+    order = {f.name: i for i, f in enumerate(schema_for(kind))}
+    return Mapping(
+        document_kind=kind,
+        header_row=header_row,
+        headers=tuple(raw),
+        fingerprint=fingerprint(headers),
+        bindings=tuple(sorted(bindings.values(), key=lambda b: order.get(b.field, 99))),
+    )
+
+
+def find_header_row(rows: list[list[object]], kind: DocumentKind, *, scan: int = HEADER_SCAN) -> int | None:
+    """The row that binds the most required fields.
+
+    Scored rather than taken as the first non-empty row: a register's title
+    line, its period line and a merged banner all look like headers to a naive
+    reader, and picking one of those makes every row after it an off-by-N.
+    """
+    required = set(required_fields(kind))
+    if not required:
+        return None
+
+    best_index, best_score = None, 0.0
+    for index, row in enumerate(rows[:scan]):
+        if not any(cell is not None and str(cell).strip() for cell in row):
+            continue
+        mapping = map_headers(row, kind, header_row=index)
+        bound = mapping.by_field()
+        hits = sum(
+            1
+            for name in required
+            if (b := bound.get(name)) and b.resolution in (Resolution.MATCHED, Resolution.PROFILE)
+        )
+        # A row that is mostly numbers is data, however many headers it seems to
+        # match - which is how a first data row wins on a sheet with no header.
+        cells = [str(cell).strip() for cell in row if cell is not None and str(cell).strip()]
+        numeric = sum(1 for cell in cells if _looks_numeric(cell))
+        if cells and numeric / len(cells) > 0.5:
+            continue
+
+        value = hits + 0.01 * len(cells)
+        if value > best_score:
+            best_index, best_score = index, value
+
+    return best_index if best_score >= 2 else None
+
+
+def apply_confirmation(mapping: Mapping, choices: dict[str, int | None]) -> Mapping:
+    """The mapping with the auditor's answers applied.
+
+    A choice of ``None`` means "this file does not have that column", which is a
+    legitimate answer and is recorded as such rather than left open.
+    """
+    bindings = []
+    claimed = {b.column_index for b in mapping.bindings if b.bound and b.field not in choices}
+    for binding in mapping.bindings:
+        if binding.field not in choices:
+            bindings.append(binding)
+            continue
+        column = choices[binding.field]
+        if column is None or not 0 <= column < len(mapping.headers):
+            bindings.append(
+                FieldBinding(
+                    field=binding.field,
+                    resolution=Resolution.UNRESOLVED,
+                    note="The auditor confirmed this file does not carry that column.",
+                )
+            )
+            continue
+        bindings.append(
+            FieldBinding(
+                field=binding.field,
+                resolution=Resolution.CONFIRMED,
+                column_index=column,
+                header=mapping.headers[column],
+                confidence=1.0,
+                note="Set by the auditor.",
+            )
+        )
+        claimed.add(column)
+
+    return Mapping(
+        document_kind=mapping.document_kind,
+        header_row=mapping.header_row,
+        headers=mapping.headers,
+        fingerprint=mapping.fingerprint,
+        bindings=tuple(bindings),
+    )
+
+
+def as_profile(mapping: Mapping) -> dict[str, int]:
+    """The field-to-column bindings worth remembering for this layout."""
+    return {b.field: b.column_index for b in mapping.bindings if b.bound and b.column_index is not None}
+
+
+# --------------------------------------------------------------------- helpers
+def _readable(field_name: str) -> str:
+    return field_name.replace("_", " ")
+
+
+def _looks_numeric(text: str) -> bool:
+    stripped = text.replace(",", "").replace(" ", "").lstrip("-+")
+    if not stripped:
+        return False
+    try:
+        float(stripped)
+    except ValueError:
+        return False
+    return True

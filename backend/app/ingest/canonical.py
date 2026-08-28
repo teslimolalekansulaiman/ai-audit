@@ -1,0 +1,635 @@
+"""The canonical field schema every uploaded file is mapped onto.
+
+The rule spec names the fields each document type must yield; nothing downstream
+ever sees a real column name. This module is where those names are declared,
+what type each carries, whether a rule can run without it, and the vocabulary a
+real-world header might use for it.
+
+Two decisions worth stating, because both differ from a literal reading of the
+spec and both are deliberate.
+
+**A register's counterparty is stored once, not twice.** The spec calls the same
+column ``customer_vatin`` on a sales register and ``vendor_vatin`` on a purchase
+register. They are the same fact - who the other party was - and the direction
+is already carried by which register the row is in. Storing them under one name
+means a rule about unidentified counterparties is written once instead of twice,
+and it is impossible to write one that silently checks only half the population.
+The spec's names remain the mapping vocabulary; :attr:`CanonicalField.stored_as`
+records where each lands.
+
+**Some fields the spec asks for cannot come from a register at all.** A QR code
+and a cryptographic stamp live in an e-invoice, not in a spreadsheet export of
+one. They are declared here as :attr:`Availability.NOT_IN_REGISTER` so the rules
+that need them report why they did not run, rather than passing on absent
+evidence.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from enum import StrEnum
+from functools import lru_cache
+from pathlib import Path
+
+from ..domain.documents import DocumentKind
+
+#: The spec, vendored so the build does not depend on a path outside the repo.
+SPEC_FILE = Path(__file__).resolve().parent.parent / "spec" / "audit_rules_spec.json"
+
+#: How the spec names each document type, and what we call it.
+SPEC_DOCUMENTS: dict[str, DocumentKind] = {
+    "VAT_RETURN": DocumentKind.VAT_RETURN,
+    "SALES_REG": DocumentKind.SALES_REGISTER,
+    "PURCHASE_REG": DocumentKind.PURCHASE_REGISTER,
+    "BANK_STMT": DocumentKind.BANK_STATEMENT,
+    "TRIAL_BAL": DocumentKind.TRIAL_BALANCE,
+}
+
+
+class FieldType(StrEnum):
+    """What a mapped column holds, and therefore how it is parsed and compared."""
+
+    MONEY = "MONEY"
+    DATE = "DATE"
+    TEXT = "TEXT"
+    #: A VAT identification number, checked against the KSA format.
+    TAX_ID = "TAX_ID"
+    #: A rate expressed either as 0.15 or as 15%.
+    RATE = "RATE"
+    #: Yes/no, in whatever spelling a system exports it.
+    FLAG = "FLAG"
+    #: A closed vocabulary, e.g. standard / zero-rated / exempt.
+    CATEGORY = "CATEGORY"
+
+
+class Need(StrEnum):
+    """Whether a rule can run without this field."""
+
+    #: Mapping fails as a Critical exception if this cannot be resolved.
+    REQUIRED = "REQUIRED"
+    #: Rules that use it report NOT RUN; everything else proceeds.
+    OPTIONAL = "OPTIONAL"
+
+
+class Availability(StrEnum):
+    """Whether this document could carry the field at all."""
+
+    IN_DOCUMENT = "IN_DOCUMENT"
+    #: The fact exists, but not in a register export - it lives in the e-invoice
+    #: itself. Declared so a rule needing it says so rather than passing.
+    NOT_IN_REGISTER = "NOT_IN_REGISTER"
+
+
+@dataclass(frozen=True, slots=True)
+class CanonicalField:
+    """One field a document type must yield, and how to recognise it."""
+
+    name: str
+    type: FieldType
+    need: Need = Need.OPTIONAL
+    #: The column it lands in, when that differs from the spec's name for it.
+    stored_as: str = ""
+    availability: Availability = Availability.IN_DOCUMENT
+    #: Header text a real file might use. Matched case- and punctuation-blind.
+    aliases: tuple[str, ...] = ()
+
+    @property
+    def column(self) -> str:
+        return self.stored_as or self.name
+
+    @property
+    def required(self) -> bool:
+        return self.need is Need.REQUIRED
+
+    @property
+    def mappable(self) -> bool:
+        return self.availability is Availability.IN_DOCUMENT
+
+
+def _f(
+    name: str,
+    type_: FieldType,
+    *aliases: str,
+    need: Need = Need.OPTIONAL,
+    stored_as: str = "",
+    availability: Availability = Availability.IN_DOCUMENT,
+) -> CanonicalField:
+    return CanonicalField(name, type_, need, stored_as, availability, aliases)
+
+
+# The vocabulary for a counterparty is a small cross-product, not a list. Every
+# accounting system writes the party word and the identifier word its own way,
+# and hand-enumerating the combinations means the one nobody thought of - "buyer
+# TRN" - falls through to a confirmation an auditor should never have been asked
+# for. Generating them keeps the recall high without a list that rots.
+_PARTY_WORDS: dict[str, tuple[str, ...]] = {
+    "customer": ("customer", "client", "buyer", "sold to", "debtor", "receivable"),
+    "vendor": ("vendor", "supplier", "seller", "payee", "creditor", "payable"),
+}
+_ID_WORDS: tuple[str, ...] = (
+    "vatin",
+    "vat number",
+    "vat no",
+    "vat reg",
+    "vat registration",
+    "vat registration number",
+    "tax id",
+    "tax number",
+    "tax no",
+    "tax registration number",
+    "trn",
+    "tin",
+    "vat id",
+)
+_NAME_WORDS: tuple[str, ...] = ("name", "")
+
+
+def _party_aliases(side: str, words: tuple[str, ...]) -> tuple[str, ...]:
+    """Every way a system might write "<party> <identifier>"."""
+    return tuple(f"{party} {word}".strip() for party in _PARTY_WORDS[side] for word in words)
+
+
+# --------------------------------------------------------------- sales register
+#: Aliases that mean the same thing on either register, kept together so a
+#: vocabulary learned from one file helps with the other.
+_SHARED_DATE = (
+    "invoice date",
+    "date",
+    "issue date",
+    "document date",
+    "tax point",
+    "posting date",
+    "تاريخ الفاتورة",
+    "التاريخ",
+)
+_SHARED_NET = (
+    "net consideration",
+    "net",
+    "net amount",
+    "amount excl vat",
+    "amount excluding vat",
+    "taxable amount",
+    "taxable value",
+    "amount before vat",
+    "base amount",
+    "excl vat",
+    "subtotal",
+    "المبلغ قبل الضريبة",
+    "الوعاء الضريبي",
+)
+_SHARED_GROSS = (
+    "gross amount",
+    "gross",
+    "total incl vat",
+    "total including vat",
+    "total amount",
+    "amount incl vat",
+    "total",
+    "invoice total",
+    "الإجمالي",
+    "المبلغ الإجمالي",
+)
+_SHARED_RATE = ("vat rate", "tax rate", "rate", "vat %", "vat percent", "نسبة الضريبة")
+_SHARED_CATEGORY = (
+    "supply category",
+    "tax code",
+    "vat code",
+    "supply type",
+    "tax treatment",
+    "treatment",
+    "vat treatment",
+    "category",
+    "نوع التوريد",
+)
+
+SALES_FIELDS: tuple[CanonicalField, ...] = (
+    _f(
+        "invoice_number",
+        FieldType.TEXT,
+        "invoice number",
+        "invoice no",
+        "invoice #",
+        "inv no",
+        "inv number",
+        "document number",
+        "doc no",
+        "tax invoice number",
+        "رقم الفاتورة",
+        need=Need.REQUIRED,
+    ),
+    _f("invoice_date", FieldType.DATE, *_SHARED_DATE, need=Need.REQUIRED),
+    _f(
+        "customer_name",
+        FieldType.TEXT,
+        *_party_aliases("customer", _NAME_WORDS),
+        "اسم العميل",
+        stored_as="counterparty_name",
+    ),
+    _f(
+        "customer_vatin",
+        FieldType.TAX_ID,
+        *_party_aliases("customer", _ID_WORDS),
+        "vat registration number",
+        "الرقم الضريبي للعميل",
+        stored_as="counterparty_tax_id",
+    ),
+    _f("supply_category", FieldType.CATEGORY, *_SHARED_CATEGORY),
+    _f("vat_rate", FieldType.RATE, *_SHARED_RATE),
+    _f("net_consideration", FieldType.MONEY, *_SHARED_NET, need=Need.REQUIRED, stored_as="amount_excl_vat"),
+    _f(
+        "output_vat",
+        FieldType.MONEY,
+        "output vat",
+        "output tax",
+        "vat charged",
+        "vat amount",
+        "vat",
+        "tax amount",
+        "vat value",
+        "sales tax",
+        "الضريبة",
+        "ضريبة القيمة المضافة",
+        need=Need.REQUIRED,
+        stored_as="vat_charged",
+    ),
+    _f("gross_amount", FieldType.MONEY, *_SHARED_GROSS, need=Need.REQUIRED, stored_as="total_incl_vat"),
+    _f(
+        "payment_status",
+        FieldType.CATEGORY,
+        "payment status",
+        "status",
+        "paid",
+        "settlement status",
+        "paid status",
+        "حالة السداد",
+    ),
+    # Beyond the spec's list, and load-bearing: it is the only thing that
+    # identifies a credit note. The sign cannot do it, because both conventions
+    # for writing one are in use.
+    _f(
+        "original_invoice_number",
+        FieldType.TEXT,
+        "original invoice number",
+        "original invoice no",
+        "original invoice",
+        "against invoice",
+        "reference invoice",
+        "credit note against",
+        "related invoice",
+        "adjusted invoice",
+        "رقم الفاتورة الأصلية",
+    ),
+    _f(
+        "description",
+        FieldType.TEXT,
+        "description",
+        "details",
+        "item",
+        "narrative",
+        "particulars",
+        "البيان",
+        "الوصف",
+    ),
+    # In the e-invoice, never in an export of one.
+    _f("qr_code", FieldType.TEXT, "qr code", "qr", availability=Availability.NOT_IN_REGISTER),
+    _f(
+        "cryptographic_stamp",
+        FieldType.TEXT,
+        "cryptographic stamp",
+        "stamp",
+        "invoice hash",
+        "previous invoice hash",
+        "pih",
+        availability=Availability.NOT_IN_REGISTER,
+    ),
+)
+
+# ------------------------------------------------------------ purchase register
+PURCHASE_FIELDS: tuple[CanonicalField, ...] = (
+    _f(
+        "vendor_invoice_number",
+        FieldType.TEXT,
+        "vendor invoice number",
+        "supplier invoice number",
+        "invoice number",
+        "invoice no",
+        "invoice #",
+        "inv no",
+        "document number",
+        "doc no",
+        "bill number",
+        "رقم الفاتورة",
+        need=Need.REQUIRED,
+        stored_as="invoice_number",
+    ),
+    _f("invoice_date", FieldType.DATE, *_SHARED_DATE, need=Need.REQUIRED),
+    _f(
+        "vendor_name",
+        FieldType.TEXT,
+        *_party_aliases("vendor", _NAME_WORDS),
+        "اسم المورد",
+        stored_as="counterparty_name",
+    ),
+    _f(
+        "vendor_vatin",
+        FieldType.TAX_ID,
+        *_party_aliases("vendor", _ID_WORDS),
+        "الرقم الضريبي للمورد",
+        stored_as="counterparty_tax_id",
+    ),
+    _f("supply_category", FieldType.CATEGORY, *_SHARED_CATEGORY),
+    _f("net_consideration", FieldType.MONEY, *_SHARED_NET, need=Need.REQUIRED, stored_as="amount_excl_vat"),
+    _f(
+        "input_vat",
+        FieldType.MONEY,
+        "input vat",
+        "input tax",
+        "vat charged",
+        "vat amount",
+        "vat",
+        "tax amount",
+        "vat value",
+        "purchase tax",
+        "الضريبة",
+        "ضريبة القيمة المضافة",
+        need=Need.REQUIRED,
+        stored_as="vat_charged",
+    ),
+    _f("gross_amount", FieldType.MONEY, *_SHARED_GROSS, need=Need.REQUIRED, stored_as="total_incl_vat"),
+    _f(
+        "recoverable_flag",
+        FieldType.FLAG,
+        "recoverable flag",
+        "recoverable",
+        "is recoverable",
+        "deductible",
+        "claimable",
+        "vat recoverable",
+        "قابل للخصم",
+    ),
+    _f(
+        "non_recoverable_amount",
+        FieldType.MONEY,
+        "non recoverable amount",
+        "non recoverable vat",
+        "blocked vat",
+        "irrecoverable vat",
+        "non deductible vat",
+        "الضريبة غير القابلة للخصم",
+    ),
+    _f(
+        "gl_account",
+        FieldType.TEXT,
+        "gl account",
+        "gl code",
+        "account code",
+        "nominal account",
+        "account",
+        "cost centre",
+        "الحساب",
+    ),
+    _f("vat_rate", FieldType.RATE, *_SHARED_RATE),
+    _f(
+        "original_invoice_number",
+        FieldType.TEXT,
+        "original invoice number",
+        "original invoice",
+        "against invoice",
+        "credit note against",
+        "رقم الفاتورة الأصلية",
+    ),
+    _f(
+        "description",
+        FieldType.TEXT,
+        "description",
+        "details",
+        "item",
+        "narrative",
+        "particulars",
+        "البيان",
+        "الوصف",
+    ),
+)
+
+# --------------------------------------------------------------- bank statement
+BANK_FIELDS: tuple[CanonicalField, ...] = (
+    _f(
+        "transaction_date",
+        FieldType.DATE,
+        "transaction date",
+        "value date",
+        "date",
+        "posting date",
+        "booking date",
+        "تاريخ العملية",
+        need=Need.REQUIRED,
+    ),
+    _f(
+        "description",
+        FieldType.TEXT,
+        "description",
+        "narrative",
+        "particulars",
+        "details",
+        "transaction details",
+        "reference",
+        "البيان",
+        need=Need.REQUIRED,
+    ),
+    _f(
+        "counterparty_ref",
+        FieldType.TEXT,
+        "counterparty ref",
+        "counterparty",
+        "beneficiary",
+        "payer",
+        "remitter",
+        "originator",
+        "against account",
+    ),
+    _f(
+        "deposit_amount",
+        FieldType.MONEY,
+        "deposit amount",
+        "deposit",
+        "credit",
+        "credit amount",
+        "money in",
+        "paid in",
+        "receipts",
+        "دائن",
+    ),
+    _f(
+        "withdrawal_amount",
+        FieldType.MONEY,
+        "withdrawal amount",
+        "withdrawal",
+        "debit",
+        "debit amount",
+        "money out",
+        "paid out",
+        "payments",
+        "مدين",
+    ),
+    _f(
+        "running_balance",
+        FieldType.MONEY,
+        "running balance",
+        "balance",
+        "closing balance",
+        "ledger balance",
+        "الرصيد",
+    ),
+    _f("opening_balance", FieldType.MONEY, "opening balance", "brought forward", "b/f", "الرصيد الافتتاحي"),
+    _f("closing_balance", FieldType.MONEY, "closing balance", "carried forward", "c/f", "الرصيد الختامي"),
+)
+
+# ----------------------------------------------------------------- trial balance
+TRIAL_BALANCE_FIELDS: tuple[CanonicalField, ...] = (
+    _f(
+        "gl_account_code",
+        FieldType.TEXT,
+        "gl account code",
+        "gl account",
+        "account code",
+        "account no",
+        "gl code",
+        "nominal code",
+        "رمز الحساب",
+        need=Need.REQUIRED,
+    ),
+    _f(
+        "account_name",
+        FieldType.TEXT,
+        "account name",
+        "account description",
+        "description",
+        "account",
+        "اسم الحساب",
+        need=Need.REQUIRED,
+    ),
+    _f(
+        "account_type", FieldType.CATEGORY, "account type", "type", "classification", "category", "نوع الحساب"
+    ),
+    _f("opening_debit", FieldType.MONEY, "opening debit", "opening dr", "b/f debit"),
+    _f("opening_credit", FieldType.MONEY, "opening credit", "opening cr", "b/f credit"),
+    _f(
+        "period_debit",
+        FieldType.MONEY,
+        "period debit",
+        "debit",
+        "dr",
+        "debit movement",
+        "movement debit",
+        "مدين",
+    ),
+    _f(
+        "period_credit",
+        FieldType.MONEY,
+        "period credit",
+        "credit",
+        "cr",
+        "credit movement",
+        "movement credit",
+        "دائن",
+    ),
+    _f("closing_debit", FieldType.MONEY, "closing debit", "closing dr", "c/f debit", "balance debit"),
+    _f("closing_credit", FieldType.MONEY, "closing credit", "closing cr", "c/f credit", "balance credit"),
+)
+
+# -------------------------------------------------------------------- VAT return
+#: A return is read as labelled boxes down a column rather than as a table, so
+#: its "mapping" is box-label matching. Declared here for completeness of the
+#: schema and so the spec check below has something to compare against.
+VAT_RETURN_FIELDS: tuple[CanonicalField, ...] = (
+    _f(
+        "tax_period",
+        FieldType.TEXT,
+        "tax period",
+        "period",
+        "return period",
+        "الفترة الضريبية",
+        need=Need.REQUIRED,
+    ),
+    _f("filing_frequency", FieldType.CATEGORY, "filing frequency", "frequency", "monthly", "quarterly"),
+    _f("standard_sales_net", FieldType.MONEY, "standard rated sales", "standard sales", "box 1"),
+    _f("standard_output_vat", FieldType.MONEY, "standard output vat", "output vat", "vat on sales"),
+    _f("zero_rated_sales", FieldType.MONEY, "zero rated sales", "zero rated domestic sales", "box 3"),
+    _f("exempt_sales", FieldType.MONEY, "exempt sales", "box 5"),
+    _f("rcm_output_vat", FieldType.MONEY, "reverse charge", "rcm output vat", "reverse charge vat"),
+    _f("recoverable_input_vat", FieldType.MONEY, "recoverable input vat", "input vat", "vat on purchases"),
+    _f("net_vat_payable", FieldType.MONEY, "net vat due", "net vat payable", "vat payable", "box 16"),
+    _f(
+        "prior_period_adjustments",
+        FieldType.MONEY,
+        "corrections from previous period",
+        "prior period adjustments",
+        "box 14",
+    ),
+)
+
+
+SCHEMAS: dict[DocumentKind, tuple[CanonicalField, ...]] = {
+    DocumentKind.SALES_REGISTER: SALES_FIELDS,
+    DocumentKind.PURCHASE_REGISTER: PURCHASE_FIELDS,
+    DocumentKind.BANK_STATEMENT: BANK_FIELDS,
+    DocumentKind.TRIAL_BALANCE: TRIAL_BALANCE_FIELDS,
+    DocumentKind.VAT_RETURN: VAT_RETURN_FIELDS,
+}
+
+#: The types that are read as a row-per-record table, and so go through the
+#: column mapper. A return does not: it is labelled boxes down a column.
+TABULAR_KINDS: tuple[DocumentKind, ...] = (
+    DocumentKind.SALES_REGISTER,
+    DocumentKind.PURCHASE_REGISTER,
+    DocumentKind.BANK_STATEMENT,
+    DocumentKind.TRIAL_BALANCE,
+)
+
+
+def schema_for(kind: DocumentKind) -> tuple[CanonicalField, ...]:
+    """The canonical fields for a document type, or nothing if it has none."""
+    return SCHEMAS.get(kind, ())
+
+
+def field_for(kind: DocumentKind, name: str) -> CanonicalField | None:
+    return next((f for f in schema_for(kind) if f.name == name), None)
+
+
+def required_fields(kind: DocumentKind) -> tuple[str, ...]:
+    return tuple(f.name for f in schema_for(kind) if f.required)
+
+
+def mappable_fields(kind: DocumentKind) -> tuple[CanonicalField, ...]:
+    """Fields a header could plausibly carry - excludes e-invoice-only ones."""
+    return tuple(f for f in schema_for(kind) if f.mappable)
+
+
+@lru_cache(maxsize=1)
+def spec_document() -> dict:
+    """The vendored rule spec, read once."""
+    return json.loads(SPEC_FILE.read_text(encoding="utf-8"))
+
+
+def spec_canonical_fields() -> dict[DocumentKind, tuple[str, ...]]:
+    """What the spec says each document type must yield."""
+    declared = spec_document()["field_mapping"]["canonical_fields"]
+    return {
+        SPEC_DOCUMENTS[name]: tuple(fields) for name, fields in declared.items() if name in SPEC_DOCUMENTS
+    }
+
+
+def missing_against_spec() -> dict[DocumentKind, tuple[str, ...]]:
+    """Spec fields this schema does not declare. Empty is the only acceptable value.
+
+    Checked by a test rather than at import: a schema that has drifted from the
+    spec should fail the build loudly, not degrade a running audit quietly.
+    """
+    gaps: dict[DocumentKind, tuple[str, ...]] = {}
+    for kind, wanted in spec_canonical_fields().items():
+        have = {f.name for f in schema_for(kind)}
+        absent = tuple(name for name in wanted if name not in have)
+        if absent:
+            gaps[kind] = absent
+    return gaps

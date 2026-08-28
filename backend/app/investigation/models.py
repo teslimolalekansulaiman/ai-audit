@@ -139,6 +139,12 @@ class PackSheet(Base):
     #: Why a contradicted kind was confirmed anyway. Required in that case.
     override_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
 
+    #: What the column mapper bound for this sheet, kept rather than recomputed.
+    #: A binding confirmed differently later would otherwise silently change
+    #: what an earlier round's numbers meant.
+    mapping: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    mapping_fingerprint: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+
     @property
     def confirmed(self) -> bool:
         return self.confirmed_at is not None
@@ -1010,4 +1016,33 @@ class ChatMessage(Base):
     model: Mapped[str] = mapped_column(String(120), nullable=False, default="")
     prompt_version: Mapped[str] = mapped_column(String(32), nullable=False, default="")
     actor: Mapped[str] = mapped_column(String(120), nullable=False, default="Auditor")
+    created_at: Mapped[datetime] = _now()
+
+
+class MappingProfile(Base):
+    """A column mapping an auditor confirmed, remembered by layout.
+
+    Keyed on a hash of the header row rather than on the taxpayer. The same
+    accounting system exports the same layout for every client that uses it, so
+    a confirmation made once resolves the next firm's file too - and a layout
+    that changes misses the hash and comes back to be confirmed, which is
+    exactly the moment a column has moved under you.
+    """
+
+    __tablename__ = "mapping_profiles"
+    __table_args__ = (UniqueConstraint("fingerprint", "document_kind", name="uq_mapping_profile"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    fingerprint: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    document_kind: Mapped[DocumentKind] = mapped_column(
+        SAEnum(DocumentKind, name="document_kind", create_type=False), nullable=False
+    )
+    #: Canonical field name to column index, as the auditor settled it.
+    bindings: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    #: The header row itself, so the profile list reads as layouts not hashes.
+    headers: Mapped[list] = mapped_column(ARRAY(Text), nullable=False, default=list)
+    label: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    confirmed_by: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    times_used: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = _now()
