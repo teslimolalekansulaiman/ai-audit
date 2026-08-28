@@ -319,10 +319,60 @@ export interface RuleOutcome {
   metrics: Record<string, string>; skippedReason: string | null
 }
 
+/** A fact about a document that changes how its findings read. */
+export interface DocumentObservation {
+  kind: string
+  document: string
+  statement: string
+  /** What it means for the findings beneath it. */
+  consequence: string
+  detail: Record<string, string>
+  /** Rules whose findings this explains rather than contradicts. */
+  qualifies: string[]
+}
+
+/**
+ * One cause, and every transaction it affected.
+ *
+ * What an auditor works from. The individual exceptions are still there and
+ * still carry their own dispositions; this is the level above them.
+ */
+export interface ConsolidatedIssue {
+  key: string
+  ruleId: string
+  domain: string
+  severity: Severity
+  phase: number
+  description: string
+  /** The cause plus how much of the file it touched. The line to read first. */
+  headline: string
+  /** One member's own unaltered sentence — something to go and look at. */
+  example: string
+  remediation: string
+  requiredDocuments: string[]
+  count: number
+  exposure: string | null
+  /** How many members carried an amount. An exposure over 3 of 78 is not one. */
+  priced: number
+  status: ExceptionStatus
+  openCount: number
+  owners: string[]
+  stillPresent: boolean
+  unconfirmedReason: string
+  /** Document-level observations explaining why this fired at all. */
+  qualifiedBy: string[]
+  references: string[]
+  memberIds: string[]
+}
+
 /** Everything the rulebook has to say about a case at one moment. */
 export interface ExceptionLogView {
   phase: number | null
   documentsHeld: string[]
+  /** What kind of file this is, established before anything judged its contents. */
+  observations: DocumentObservation[]
+  /** One entry per underlying cause. What the screen leads with. */
+  issues: ConsolidatedIssue[]
   exceptions: SpecException[]
   pending: PendingRule[]
   outcomes: RuleOutcome[]

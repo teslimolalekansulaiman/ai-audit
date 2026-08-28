@@ -21,7 +21,10 @@ import {
   EXCEPTION_STATUS_STYLES, RULE_STATUS_STYLES, SEVERITY_STYLES,
   count, documentLabel, humanise, sar,
 } from '../../investigation/display'
-import type { ExceptionLogView, ExceptionStatus, PendingRule, RuleOutcome, SpecException } from '../../investigation/types'
+import type {
+  ConsolidatedIssue, DocumentObservation, ExceptionLogView, ExceptionStatus,
+  PendingRule, RuleOutcome, SpecException,
+} from '../../investigation/types'
 import { ChevronIcon } from '../Icons'
 import { Chip, EmptyState, Figure, Notice, Panel } from './primitives'
 
@@ -75,6 +78,10 @@ export function ExceptionLog({
 
   const live = view.exceptions.filter((found) => found.stillPresent)
   const withdrawn = view.exceptions.filter((found) => !found.stillPresent)
+  const liveIssues = (view.issues ?? []).filter((issue) => issue.stillPresent)
+  // Drill-down: the members are the exception rows themselves, so an issue can
+  // open into the transactions under it without a second fetch.
+  const byId = new Map(view.exceptions.map((found) => [found.id, found]))
   const nothingHeld = view.documentsHeld.length === 0
   const hidden = (view.counts.withdrawn ?? 0) - withdrawn.length
 
@@ -84,21 +91,38 @@ export function ExceptionLog({
 
       {view.blocking.length > 0 ? <BlockingBanner blocking={view.blocking} /> : null}
 
+      {/*
+        What kind of file this is, before anything judges what is in it. An
+        anonymised extract explains a whole screen of identifier findings, and
+        an auditor told that once reads past them.
+      */}
+      <ObservationPanel observations={view.observations ?? []} />
+
       {nothingHeld ? (
         <EmptyState title={emptyTitle} message={emptyMessage} />
-      ) : live.length === 0 ? (
+      ) : liveIssues.length === 0 ? (
         <Notice>
           No exceptions from the {count(view.outcomes.length)} rule(s) that ran. This is not a clean bill
           of health on its own — see what could not run below.
         </Notice>
       ) : (
         <Panel
-          title="Exceptions"
-          subtitle={`${count(live.length)} open against this case, worst first`}
+          title="Issues"
+          subtitle={
+            live.length > liveIssues.length
+              ? `${count(liveIssues.length)} causes behind ${count(live.length)} affected transactions, worst first`
+              : `${count(liveIssues.length)} open against this case, worst first`
+          }
         >
           <ul className="divide-y divide-slate-100">
-            {live.map((found) => (
-              <ExceptionRow key={found.id} caseId={caseId} found={found} onDecided={reload} />
+            {liveIssues.map((issue) => (
+              <IssueRow
+                key={issue.key}
+                caseId={caseId}
+                issue={issue}
+                members={byId}
+                onDecided={reload}
+              />
             ))}
           </ul>
         </Panel>
@@ -472,5 +496,239 @@ function OutcomesPanel({ outcomes }: { outcomes: RuleOutcome[] }) {
         </ul>
       )}
     </Panel>
+  )
+}
+
+/**
+ * What kind of file this is, before anything judges what is in it.
+ *
+ * Sits above the issues because it changes how they read. An anonymised
+ * extract makes every identifier check fire on every row, and those findings
+ * are about the substitution rather than about the taxpayer — told that once,
+ * an auditor reads past a screen of them; not told it, they work through
+ * seventy-eight rows before working it out.
+ */
+function ObservationPanel({ observations }: { observations: DocumentObservation[] }) {
+  if (observations.length === 0) return null
+  return (
+    <section className="rounded-xl border border-amber-200 bg-amber-50/60">
+      <header className="border-b border-amber-200 px-5 py-3">
+        <h3 className="text-sm font-semibold text-amber-900">What these documents are</h3>
+        <p className="mt-0.5 text-xs text-amber-900/70">
+          Established before any rule ran. Read this first — it explains findings below that are
+          about the file rather than about the taxpayer.
+        </p>
+      </header>
+      <ul className="divide-y divide-amber-200/70">
+        {observations.map((observation, index) => (
+          <li key={index} className="px-5 py-3">
+            <div className="flex flex-wrap items-baseline gap-2">
+              <Chip
+                label={humanise(observation.kind)}
+                tone="bg-amber-100 text-amber-900 ring-amber-300"
+              />
+              <span className="text-xs text-amber-900/60">{documentLabel(observation.document)}</span>
+            </div>
+            <p className="mt-1 text-sm text-amber-950">{observation.statement}</p>
+            <p className="mt-1 text-xs leading-relaxed text-amber-900/80">{observation.consequence}</p>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+/**
+ * One cause, and every transaction under it.
+ *
+ * Opens into the affected rows, because a consolidated count an auditor cannot
+ * drill into is a statistic. The decision is recorded once against the cause
+ * and written to every exception it covers.
+ */
+function IssueRow({
+  caseId,
+  issue,
+  members,
+  onDecided,
+}: {
+  caseId: string
+  issue: ConsolidatedIssue
+  members: Map<string, SpecException>
+  onDecided: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const sev = issue.severity.toLowerCase()
+  const rows = issue.memberIds.map((id) => members.get(id)).filter((r): r is SpecException => !!r)
+
+  return (
+    <li className={issue.stillPresent ? '' : 'opacity-60'}>
+      <button
+        type="button"
+        onClick={() => setOpen((value) => !value)}
+        className="flex w-full items-start gap-3 px-5 py-3 text-left transition hover:bg-slate-50"
+      >
+        <ChevronIcon className={`mt-0.5 h-4 w-4 shrink-0 text-slate-400 transition ${open ? '' : '-rotate-90'}`} />
+        <span className="min-w-0 flex-1">
+          <span className="flex flex-wrap items-center gap-2">
+            <Chip label={issue.severity} tone={SEVERITY_STYLES[issue.severity]} />
+            <span className="font-mono text-xs text-slate-500">{issue.ruleId}</span>
+            <Chip
+              label={humanise(issue.status)}
+              tone={EXCEPTION_STATUS_STYLES[issue.status] ?? 'bg-slate-100 text-slate-600 ring-slate-200'}
+            />
+            {issue.count > 1 ? (
+              <span className="text-xs font-medium text-slate-600">
+                {count(issue.count)} transactions
+              </span>
+            ) : null}
+            {issue.owners.map((owner) => (
+              <span key={owner} className="text-xs text-slate-500">· {owner}</span>
+            ))}
+          </span>
+          <span className="mt-1 block text-sm text-slate-800">{issue.headline}</span>
+          {issue.count > 1 ? (
+            <span className="mt-0.5 block text-xs text-slate-500">e.g. {issue.example}</span>
+          ) : null}
+          {issue.qualifiedBy.map((why, index) => (
+            <span
+              key={index}
+              className="mt-1.5 block rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] leading-snug text-amber-900"
+            >
+              {why}
+            </span>
+          ))}
+        </span>
+        <Figure
+          value={issue.exposure ? sar(issue.exposure) : '—'}
+          className={`mt-0.5 shrink-0 ${sev === 'critical' ? 'text-rose-700' : ''}`}
+        />
+      </button>
+
+      {open ? (
+        <div className="space-y-3 border-t border-slate-100 bg-slate-50/60 px-5 py-4">
+          {issue.remediation ? (
+            <p className="text-xs text-slate-700">
+              <span className="font-medium text-slate-900">Remediation: </span>
+              {issue.remediation}
+            </p>
+          ) : null}
+          {issue.priced > 0 && issue.priced < issue.count ? (
+            <p className="text-xs text-slate-600">
+              {count(issue.priced)} of {count(issue.count)} affected transactions state an amount;
+              the exposure covers only those.
+            </p>
+          ) : null}
+
+          {rows.length > 0 ? (
+            <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
+              <p className="border-b border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] font-medium tracking-wide text-slate-500 uppercase">
+                Affected transactions
+              </p>
+              <ul className="max-h-80 divide-y divide-slate-100 overflow-y-auto">
+                {rows.map((row) => (
+                  <li key={row.id} className="flex items-start gap-3 px-3 py-2">
+                    <span className="font-mono text-[11px] text-slate-500">{row.evidenceRef}</span>
+                    <span className="min-w-0 flex-1 text-xs text-slate-700">{row.description}</span>
+                    <Figure
+                      value={row.amountSar ? sar(row.amountSar) : '—'}
+                      className="shrink-0 text-[11px]"
+                    />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
+          <IssueDecision caseId={caseId} issue={issue} onDecided={onDecided} />
+        </div>
+      ) : null}
+    </li>
+  )
+}
+
+/** One judgement about the cause, written to every transaction under it. */
+function IssueDecision({
+  caseId,
+  issue,
+  onDecided,
+}: {
+  caseId: string
+  issue: ConsolidatedIssue
+  onDecided: () => void
+}) {
+  const [status, setStatus] = useState<ExceptionStatus>(issue.status)
+  const [owner, setOwner] = useState(issue.owners[0] ?? '')
+  const [note, setNote] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+
+  const needsReason = status === 'ACCEPTED' && note.trim() === ''
+
+  async function save() {
+    setSaving(true)
+    setProblem(null)
+    try {
+      await investigationApi.decideIssue(caseId, issue.key, { status, owner, note })
+      onDecided()
+    } catch (cause) {
+      setProblem(cause instanceof Error ? cause.message : 'Could not record the decision.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        {STATUSES.map((option) => (
+          <button
+            key={option}
+            type="button"
+            onClick={() => setStatus(option)}
+            className={`rounded-full px-2.5 py-1 text-[11px] font-medium ring-1 ring-inset transition ${
+              status === option
+                ? EXCEPTION_STATUS_STYLES[option]
+                : 'bg-white text-slate-500 ring-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            {humanise(option)}
+          </button>
+        ))}
+        <input
+          value={owner}
+          onChange={(event) => setOwner(event.target.value)}
+          placeholder="Owner"
+          className="min-w-0 flex-1 rounded-lg border border-slate-300 px-2.5 py-1 text-xs"
+        />
+      </div>
+
+      <textarea
+        value={note}
+        onChange={(event) => setNote(event.target.value)}
+        rows={2}
+        placeholder={status === 'ACCEPTED' ? 'Reason for accepting (required)' : 'Note (optional)'}
+        className={`w-full rounded-lg border px-2.5 py-1.5 text-xs ${
+          needsReason ? 'border-rose-300 bg-rose-50/40' : 'border-slate-300'
+        }`}
+      />
+
+      {problem ? <p className="text-xs text-rose-700">{problem}</p> : null}
+
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-[11px] text-slate-500">
+          {issue.count > 1
+            ? `Applies to all ${count(issue.count)} transactions under this cause.`
+            : 'Applies to this transaction.'}
+        </p>
+        <button
+          type="button"
+          onClick={() => void save()}
+          disabled={saving || needsReason}
+          className="shrink-0 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-slate-700 disabled:opacity-40"
+        >
+          {saving ? 'Saving…' : 'Record'}
+        </button>
+      </div>
+    </div>
   )
 }

@@ -5,6 +5,9 @@ import type {
   ReconciliationView, RegulatoryView, TimelineEntry, ValidationView,
 } from '../../investigation/types'
 import { GATED_TABS, INVESTIGATION_TABS, type InvestigationTabKey } from '../../navigation'
+
+/** Tabs that do not need a pinned round to have something to say. */
+const RUNS_WITHOUT_A_ROUND: ReadonlySet<string> = new Set(['history', 'validation', 'reconciliation'])
 import { StateNotice } from '../StateNotice'
 import { DataDocumentsTab } from './DataDocumentsTab'
 import { JourneyStrip } from './JourneyStrip'
@@ -222,7 +225,12 @@ function RoundTab({
   if (tab === 'report') {
     return <ReportTab caseId={caseId} finalized={reportUnlocked} onGoToOutcome={onGoToOutcome} />
   }
-  if (!hasRounds && tab !== 'history') {
+  // Validation and Reconciliation run the rulebook live against whatever
+  // documents are attached, so they have something to show before any round has
+  // been run - and what they show is the current answer rather than a pinned
+  // one. Gating them behind a round hid the exception log entirely on a case
+  // where files had been uploaded and nothing else done yet.
+  if (!hasRounds && !RUNS_WITHOUT_A_ROUND.has(tab)) {
     return (
       <StateNotice
         tone="empty"

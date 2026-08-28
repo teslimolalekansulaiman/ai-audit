@@ -9,6 +9,7 @@ import type {
   InvestigationSummary, OutcomeView,
   InvestigatorView, MappingWorkView, ReconciliationView, RegulatoryView, ReportTemplate,
   RoundSummary, SheetMapping,
+  ConsolidatedIssue,
   RuleExceptionRow, SpecException,
   RequestItem, Submission, TimelineEntry, UploadResult, ValidationView,
 } from './types'
@@ -244,6 +245,23 @@ export const investigationApi = {
     if (!rerun) query.set('rerun', 'false')
     const suffix = query.toString() ? `?${query}` : ''
     return request(`/cases/${caseId}/investigation/exceptions${suffix}`)
+  },
+
+  /**
+   * Records one decision against a whole issue, and every transaction under it.
+   *
+   * Accepting seventy-eight rows one at a time is data entry, not review, and
+   * the reason recorded would be the same seventy-eight times.
+   */
+  decideIssue(
+    caseId: string,
+    key: string,
+    decision: { status: ExceptionStatus; owner?: string; note?: string },
+  ): Promise<ConsolidatedIssue> {
+    return request(`/cases/${caseId}/investigation/issues/${encodeURIComponent(key)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(decision),
+    })
   },
 
   /** Records what the auditor decided about one exception. */
