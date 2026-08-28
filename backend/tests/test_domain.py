@@ -135,3 +135,30 @@ class TestGastat:
 
     def test_reports_unknown_codes(self):
         assert unknown_codes(["46", "99", "AB"]) == ["AB"]
+
+
+class TestTheUploadLimitIsOneNumber:
+    """The proxy must not refuse a file the application would accept.
+
+    nginx defaults to one megabyte. The application accepts ten. Between those
+    two numbers sits an ordinary purchase register, refused at the proxy with a
+    413 that the screen reports as a problem with the file - and no amount of
+    reading the application's own limit explains it, because the request never
+    arrived. Two places state this limit, so a test holds them together.
+    """
+
+    @staticmethod
+    def _proxy_limit() -> int:
+        import re
+        from pathlib import Path
+
+        conf = Path(__file__).resolve().parents[2] / "frontend" / "nginx.conf"
+        found = re.search(r"client_max_body_size\s+(\d+)([kmg])?;", conf.read_text(), re.I)
+        assert found, "nginx.conf sets no client_max_body_size, so the proxy allows 1 MB"
+        scale = {"k": 1024, "m": 1024**2, "g": 1024**3}
+        return int(found.group(1)) * scale.get((found.group(2) or "").lower(), 1)
+
+    def test_the_proxy_allows_what_the_application_accepts(self):
+        from app.domain.spreadsheet import MAX_UPLOAD_BYTES
+
+        assert self._proxy_limit() >= MAX_UPLOAD_BYTES

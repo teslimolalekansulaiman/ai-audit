@@ -74,6 +74,17 @@ export const investigationApi = {
    * Attaches workbooks. Omit the kind and each sheet is classified instead,
    * which is how the auditor drops whatever the taxpayer sent.
    */
+  /**
+   * Attaches files, and insists the answer is one a caller can read.
+   *
+   * An upload is the one call whose result the screen renders directly - which
+   * files were rejected, which sheets were detected - so a response missing
+   * those lists is not an upload that found nothing. It is an upload whose
+   * outcome is unknown, and the difference matters: returning empty arrays
+   * would put "0 rejected, 0 detected" on the screen and read as a clean
+   * result, while reading them unchecked took the whole workspace down with a
+   * TypeError the moment anything answered in another shape.
+   */
   async uploadDocuments(
     caseId: string,
     documentKind: string | null,
@@ -84,7 +95,18 @@ export const investigationApi = {
     if (documentKind) form.append('document_kind', documentKind)
     if (requestItemId) form.append('request_item_id', requestItemId)
     for (const file of files) form.append('files', file)
-    return request(`/cases/${caseId}/investigation/documents`, { method: 'POST', body: form })
+    const result = await request<UploadResult>(`/cases/${caseId}/investigation/documents`, {
+      method: 'POST',
+      body: form,
+    })
+    if (!Array.isArray(result?.rejected) || !Array.isArray(result?.detected)) {
+      throw new Error(
+        'The upload was accepted but the reply did not say what happened to the files. ' +
+          'Nothing has been recorded against the case - reload and check Data & Documents ' +
+          'before attaching them again.',
+      )
+    }
+    return { ...result, accepted: result.accepted ?? [], datasets: result.datasets ?? [] }
   },
 
   /**

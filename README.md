@@ -30,6 +30,40 @@ docker compose up --build
 The backend applies migrations and loads ten demo cases on first boot; the seed
 is a no-op once the database already holds cases.
 
+No credentials are needed. `.env.example` leaves `LLM_TARGET=echo`, and every
+rule, the exception log, reconciliation and the reports are deterministic
+Python that runs in full without a model. Only the AI investigator and the case
+chat want one, and without it they say so rather than failing. Point them at a
+model when you have one — see [docs/RUNNING-WITH-A-MODEL.md](docs/RUNNING-WITH-A-MODEL.md).
+
+### Auditing your own register
+
+The engine reads whatever column names a real export happens to use, so a
+register from any accounting system can be attached as-is:
+
+1. Open a case, or create one — the tax period you give it is the period every
+   cut-off rule measures against.
+2. **Data & Documents** → drop the workbook in. Every sheet of every workbook is
+   read and identified on its own, so a whole pack can arrive as one file.
+3. **Confirm what each sheet holds.** The detection proposes a document type
+   with its confidence and reasoning; nothing is analysed until you accept it or
+   correct it. This is deliberate: a sheet analysed as the wrong document type
+   produces findings that look real.
+4. **Validation & Calculations** — the rules run against what is attached. Read
+   the two panels above the findings first: what the documents *are*, and what
+   they *gave the rules to check*. A file supplying eight of fourteen declared
+   fields will pass a great many checks, and each of those passes covers a
+   narrower file than it appears to.
+
+A worked example, from a real 78-line purchase register with no treatment
+column and anonymised suppliers: 9 of 27 phase-1 rules reach a verdict, three
+document observations explain why a whole screen of identifier findings is
+about the file rather than the taxpayer, and 166 exceptions consolidate to 4
+causes.
+
+Uploads are capped at 10 MB per file, in the application and in the nginx
+proxy alike.
+
 ### Without Docker
 
 **Database**
