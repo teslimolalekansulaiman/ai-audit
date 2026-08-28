@@ -735,6 +735,50 @@ class LegOut(Model):
     blocked: str = ""
 
 
+class LineDifferenceOut(Model):
+    """One field on which two matched transactions disagree."""
+
+    field: str
+    label: str
+    left: str = ""
+    right: str = ""
+    delta: Decimal | None = None
+
+
+class PairingOut(Model):
+    """One transaction reference, and what the two populations say about it."""
+
+    reference: str
+    state: str
+    #: Longer than one field means the reference alone did not identify a line.
+    key_fields: list[str] = []
+    left_rows: list[int] = []
+    right_rows: list[int] = []
+    differences: list[LineDifferenceOut] = []
+    #: Why it could not be resolved, where it could not.
+    reason: str = ""
+
+
+class LineComparisonOut(Model):
+    """The register against the invoices, transaction by transaction.
+
+    The aggregate legs answer how much. This answers which, and two populations
+    can agree to the riyal while describing different documents.
+    """
+
+    left_label: str = ""
+    right_label: str = ""
+    reading: str = ""
+    matched: int = 0
+    differing: int = 0
+    only_left: int = 0
+    only_right: int = 0
+    ambiguous: int = 0
+    #: The pairings worth an auditor's attention: everything except the matched
+    #: lines that agree. A screen listing two thousand agreements hides the six.
+    pairs: list[PairingOut] = []
+
+
 class TriangleOut(Model):
     """One side of the return, seen from every source that can speak to it.
 
@@ -751,6 +795,8 @@ class TriangleOut(Model):
     odd_one_out: str | None = None
     sources: list[SourceOut] = []
     legs: list[LegOut] = []
+    #: Present only where both the register and the invoices are attached.
+    lines: LineComparisonOut | None = None
 
 
 class ReconciliationSideOut(Model):

@@ -513,6 +513,31 @@ export interface ReconciliationLeg {
  * because when two agree and one does not, the odd one out is where the error
  * is — and no pair of two-way reconciliations reaches that conclusion.
  */
+/** What became of one reference across the two populations. */
+export type MatchState = 'MATCHED' | 'AMBIGUOUS' | 'ONLY_LEFT' | 'ONLY_RIGHT'
+
+export interface LineDifference {
+  field: string; label: string; left: string; right: string; delta: string | null
+}
+
+export interface Pairing {
+  reference: string; state: MatchState
+  /** More than one field means the reference alone did not identify a line. */
+  keyFields: string[]
+  leftRows: number[]; rightRows: number[]
+  differences: LineDifference[]
+  reason: string
+}
+
+/** The register against the invoices, transaction by transaction. */
+export interface LineComparison {
+  leftLabel: string; rightLabel: string; reading: string
+  matched: number; differing: number
+  onlyLeft: number; onlyRight: number; ambiguous: number
+  /** Everything except the matched lines that agree. */
+  pairs: Pairing[]
+}
+
 export interface Triangle {
   side: string
   label: string
@@ -521,6 +546,8 @@ export interface Triangle {
   oddOneOut: string | null
   sources: ReconciliationSource[]
   legs: ReconciliationLeg[]
+  /** Present only where both the register and the invoices are attached. */
+  lines: LineComparison | null
 }
 
 /**

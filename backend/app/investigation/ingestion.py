@@ -59,14 +59,38 @@ DOCUMENT_TO_DATASET: dict[DocumentKind, DatasetKind] = {
 #: workbook never collides with a line in the first.
 _ROW_BLOCK = 1_000_000
 
+#: What an invoice extract carries, under the canonical names the rest of the
+#: engine reads. The date, VAT and counterparty were added for the line-level
+#: comparison in `app/rules/transactions.py`: matching a register against
+#: invoices on the reference alone answers which documents are missing and
+#: nothing about whether the ones present agree. Absent columns stay absent -
+#: an extract with no VAT column produces no VAT, and the comparison reports
+#: that it could not test VAT rather than that VAT disagreed.
+_INVOICE_ALIASES: dict[str, tuple[str, ...]] = {
+    "invoice_number": ("invoice number", "invoice no", "invoice"),
+    "tax_treatment": ("tax treatment", "treatment", "vat treatment"),
+    "evidence_reference": ("evidence reference", "evidence", "proof", "customs declaration"),
+    "amount_excl_vat": ("amount excl vat", "amount", "net amount", "taxable amount"),
+    "vat_amount": ("vat amount", "vat", "tax amount", "vat charged"),
+    "invoice_date": ("invoice date", "date", "document date", "issue date"),
+    "counterparty_name": (
+        "counterparty",
+        "counterparty name",
+        "customer",
+        "customer name",
+        "supplier",
+        "supplier name",
+    ),
+}
+
 #: Header aliases for evidence sheets, which are simpler than the registers.
 _EVIDENCE_ALIASES: dict[DatasetKind, dict[str, tuple[str, ...]]] = {
-    DatasetKind.SALES_INVOICE: {
-        "invoice_number": ("invoice number", "invoice no", "invoice"),
-        "tax_treatment": ("tax treatment", "treatment", "vat treatment"),
-        "evidence_reference": ("evidence reference", "evidence", "proof", "customs declaration"),
-        "amount_excl_vat": ("amount excl vat", "amount", "net amount"),
-    },
+    # Both invoice sides read the same way. The purchase side previously had no
+    # aliases at all, so a purchase invoice extract parsed into rows carrying
+    # nothing the rules could name - and every comparison that needed it
+    # reported the source absent when the file was sitting right there.
+    DatasetKind.SALES_INVOICE: _INVOICE_ALIASES,
+    DatasetKind.PURCHASE_INVOICE: _INVOICE_ALIASES,
     DatasetKind.TRIAL_BALANCE: {
         "account_code": ("account code", "code", "account"),
         "account_name": ("account name", "name", "description"),
@@ -81,7 +105,8 @@ _EVIDENCE_ALIASES: dict[DatasetKind, dict[str, tuple[str, ...]]] = {
 #: register's cells are. Everything else is left as written: an account code is
 #: an identifier, and 4000 becoming 4000.00 would stop it matching anything.
 _EVIDENCE_FIGURES: dict[DatasetKind, frozenset[str]] = {
-    DatasetKind.SALES_INVOICE: frozenset({"amount_excl_vat"}),
+    DatasetKind.SALES_INVOICE: frozenset({"amount_excl_vat", "vat_amount"}),
+    DatasetKind.PURCHASE_INVOICE: frozenset({"amount_excl_vat", "vat_amount"}),
     DatasetKind.TRIAL_BALANCE: frozenset({"debit", "credit"}),
 }
 
@@ -394,9 +419,7 @@ def _ingest_vat_return(
         )
 
 
-async def _parse_with_profile(
-    session: AsyncSession, data: bytes, kind: DocumentKind, sheet_name: str
-):
+async def _parse_with_profile(session: AsyncSession, data: bytes, kind: DocumentKind, sheet_name: str):
     """Parses a register, applying a mapping an auditor settled for this layout.
 
     Two passes, and only when the first one left something open. The mapper

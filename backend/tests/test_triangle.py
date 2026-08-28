@@ -12,9 +12,11 @@ than one being derived from the other two:
     register vs e-invoices  completeness - cleared but not booked, or the reverse
     e-invoices vs return    declared against the authority's own record
 
-The e-invoice source has no defined extract format yet, so every test that needs
-it constructs one. That is the point of the framework being built ahead of the
-mapping: the shape above is settled and only the parser is outstanding.
+The e-invoice source is read from the extract's own lines, under the canonical
+names the ingestion layer maps headers onto. The stand-in below builds rows in
+that shape rather than asserting totals directly, so these tests exercise the
+same path a real extract takes - including the part that matters most, which is
+that a column the extract does not carry produces nothing rather than a zero.
 """
 
 from __future__ import annotations
@@ -32,15 +34,24 @@ from .spec_fixtures import context, register, row, vat_return
 
 @dataclass
 class Extract:
-    """Stands in for a cleared-invoice extract, whatever shape it finally takes."""
+    """A cleared-invoice extract, in the shape the ingestion layer produces.
+
+    Rows carrying the canonical field names, because that is what the source
+    reads. `total_vat=None` builds rows with no VAT column at all, which is the
+    case the totals must report as unknown rather than as zero.
+    """
 
     total_amount: Decimal
-    total_vat: Decimal
+    total_vat: Decimal | None = None
     rows: list = None
 
     def __post_init__(self):
-        if self.rows is None:
-            self.rows = []
+        if self.rows is not None:
+            return
+        line = {"invoice_number": "SI-0001", "amount_excl_vat": str(self.total_amount)}
+        if self.total_vat is not None:
+            line["vat_amount"] = str(self.total_vat)
+        self.rows = [line]
 
 
 def sales_case(*, register_vat="150.00", return_vat="150.00", invoice_vat=None, invoices=True):
@@ -85,9 +96,7 @@ class TestTheShapeOfIt:
         """It is a net position, not a population three sources can speak to."""
         assert triangle(sales_case(), ReconciliationSide.OVERVIEW) is None
 
-    @pytest.mark.parametrize(
-        "side", [ReconciliationSide.SALES, ReconciliationSide.PURCHASES]
-    )
+    @pytest.mark.parametrize("side", [ReconciliationSide.SALES, ReconciliationSide.PURCHASES])
     def test_both_sides_are_built_the_same_way(self, side):
         found = triangle(context(), side)
         assert found is not None
@@ -197,21 +206,156 @@ class TestTolerance:
 
 
 class TestNeutrality:
-    def test_the_framework_names_no_column_and_no_file(self):
-        """It compares totals three sources assert. What produced them is theirs."""
+    def test_no_header_wording_and_no_file_name_appears(self):
+        """The canonical names are this engine's; the headers are the file's.
+
+        Reading `invoice_number` is reading the schema every rule reads, and
+        the ingestion layer is what maps a taxpayer's actual column titles onto
+        it. A header alias appearing here would mean the triangle had opinions
+        about how one accounting package writes its exports.
+        """
         import inspect
 
         from app.rules import triangle as module
 
         source = inspect.getsource(module)
-        for banned in ("invoice_number", "supplier", "customer_name", ".xlsx"):
-            assert banned not in source
+        for banned in ("invoice no", "customer name", "supplier name", ".xlsx", ".csv"):
+            assert banned not in source.lower()
 
-    def test_the_e_invoice_reader_is_the_only_place_the_format_lands(self):
-        """So that supplying the extract is one change, not a change everywhere."""
+    def test_the_extract_lands_in_one_place(self):
+        """So that a change of shape is one change, not a change everywhere.
+
+        Pinned on how the extract is read - a mapping of loose keys - rather
+        than on the names themselves. The register is read too, and through the
+        same canonical row model every other rule uses; it is the extract whose
+        shape is newest and most likely to move.
+        """
         import inspect
 
         from app.rules import triangle as module
 
-        source = inspect.getsource(module._from_invoices)
-        assert "total_amount" in source and "total_vat" in source
+        elsewhere = inspect.getsource(module).replace(inspect.getsource(module.invoice_lines), "")
+        assert "data.get(" not in elsewhere, "the extract is unpacked outside invoice_lines"
+
+    def test_the_reader_takes_what_it_is_given_rather_than_naming_a_side(self):
+        """One reader for sales and purchases. Two would drift."""
+        import inspect
+
+        source = inspect.getsource(__import__("app.rules.triangle", fromlist=["x"]).invoice_lines)
+        assert "SALES" not in source and "PURCHASE" not in source
+
+
+class TestTheExtractIsReadRatherThanAsserted:
+    """The source used to ask the dataset for totals it does not carry."""
+
+    def test_totals_are_summed_from_the_lines(self):
+        found = triangle(
+            context(
+                **{
+                    DatasetKind.SALES_REGISTER: register(
+                        [row(vat_charged=Decimal("150.00"), amount_excl_vat=Decimal("1000.00"))]
+                    ),
+                    DatasetKind.SALES_INVOICE: Extract(
+                        total_amount=Decimal("0"),
+                        rows=[
+                            {"invoice_number": "A", "amount_excl_vat": "600.00", "vat_amount": "90.00"},
+                            {"invoice_number": "B", "amount_excl_vat": "400.00", "vat_amount": "60.00"},
+                        ],
+                    ),
+                }
+            ),
+            ReconciliationSide.SALES,
+        )
+        invoices = next(s for s in found.sources if s.key is SourceKey.E_INVOICE)
+        assert invoices.available
+        assert invoices.net == Decimal("1000.00")
+        assert invoices.vat == Decimal("150.00")
+        assert invoices.lines == 2
+
+    def test_a_column_the_extract_lacks_is_unknown_rather_than_zero(self):
+        """A zero here would report the taxpayer's whole output tax as missing."""
+        found = triangle(
+            context(
+                **{
+                    DatasetKind.SALES_REGISTER: register([row(vat_charged=Decimal("150.00"))]),
+                    DatasetKind.SALES_INVOICE: Extract(
+                        total_amount=Decimal("0"),
+                        rows=[{"invoice_number": "A", "amount_excl_vat": "1000.00"}],
+                    ),
+                }
+            ),
+            ReconciliationSide.SALES,
+        )
+        invoices = next(s for s in found.sources if s.key is SourceKey.E_INVOICE)
+        assert invoices.net == Decimal("1000.00")
+        assert invoices.vat is None
+
+    def test_an_extract_with_no_readable_line_reports_itself_absent(self):
+        found = triangle(
+            context(
+                **{
+                    DatasetKind.SALES_REGISTER: register([row()]),
+                    DatasetKind.SALES_INVOICE: Extract(total_amount=Decimal("0"), rows=[]),
+                }
+            ),
+            ReconciliationSide.SALES,
+        )
+        invoices = next(s for s in found.sources if s.key is SourceKey.E_INVOICE)
+        assert not invoices.available
+        assert "no readable lines" in invoices.absent
+
+
+class TestTheRegisterAgainstTheInvoicesLineByLine:
+    """§11: the one edge where totals are not the question."""
+
+    def _case(self, invoice_rows):
+        return triangle(
+            context(
+                **{
+                    DatasetKind.SALES_REGISTER: register(
+                        [
+                            row(invoice_number="SI-1", amount_excl_vat=Decimal("100.00")),
+                            row(invoice_number="SI-2", amount_excl_vat=Decimal("200.00")),
+                        ]
+                    ),
+                    DatasetKind.SALES_INVOICE: Extract(total_amount=Decimal("0"), rows=invoice_rows),
+                }
+            ),
+            ReconciliationSide.SALES,
+        )
+
+    def test_the_leg_carries_a_transaction_comparison(self):
+        found = self._case([{"invoice_number": "SI-1", "amount_excl_vat": "100.00"}])
+        assert found.lines is not None
+
+    def test_a_booked_line_absent_from_the_invoices_is_named(self):
+        found = self._case([{"invoice_number": "SI-1", "amount_excl_vat": "100.00"}])
+        assert [p.reference for p in found.lines.only_left] == ["SI-2"]
+
+    def test_a_cleared_line_never_booked_is_named_the_other_way(self):
+        found = self._case(
+            [
+                {"invoice_number": "SI-1", "amount_excl_vat": "100.00"},
+                {"invoice_number": "SI-2", "amount_excl_vat": "200.00"},
+                {"invoice_number": "SI-9", "amount_excl_vat": "900.00"},
+            ]
+        )
+        assert [p.reference for p in found.lines.only_right] == ["SI-9"]
+
+    def test_two_populations_agreeing_in_total_can_still_differ_by_line(self):
+        """The whole reason a line-level comparison exists beside the bridges."""
+        found = self._case(
+            [
+                {"invoice_number": "SI-1", "amount_excl_vat": "150.00"},
+                {"invoice_number": "SI-2", "amount_excl_vat": "150.00"},
+            ]
+        )
+        assert sum(len(p.differences) for p in found.lines.matched) == 2
+
+    def test_no_comparison_is_drawn_against_an_absent_extract(self):
+        """It would report every booked line as missing from a file nobody sent."""
+        found = triangle(
+            context(**{DatasetKind.SALES_REGISTER: register([row()])}),
+            ReconciliationSide.SALES,
+        )
+        assert found.lines is None

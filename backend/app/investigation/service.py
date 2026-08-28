@@ -23,6 +23,7 @@ from ..domain.money import MaterialityPolicy, quantise
 from ..models import AuditCase, CaseDocument, Taxpayer
 from ..rules.coverage import DocumentCoverage
 from ..rules.rulebook import Phase, rulebook
+from ..rules.transactions import Comparison
 from ..rules.triangle import Triangle, triangle
 from . import correspondence as corr
 from . import exception_log as exception_log_service
@@ -781,6 +782,56 @@ def _triangle_out(found: Triangle) -> S.TriangleOut:
                 blocked=leg.blocked,
             )
             for leg in found.legs
+        ],
+        lines=_lines_out(found.lines),
+    )
+
+
+#: How many pairings the line-level comparison sends to the screen. A register
+#: of two thousand invoices produces two thousand pairings, and the auditor
+#: needs the ones that did not agree - the count of those that did is enough.
+_PAIRING_LIMIT = 200
+
+
+def _lines_out(found: Comparison | None) -> S.LineComparisonOut | None:
+    """The transaction-level comparison, worst first and capped.
+
+    Everything except the matched lines that agree: a screen listing two
+    thousand agreements hides the six that did not, and the six are the audit.
+    """
+    if found is None:
+        return None
+
+    interesting = [*found.ambiguous, *found.differing, *found.only_left, *found.only_right]
+    return S.LineComparisonOut(
+        left_label=found.left_label,
+        right_label=found.right_label,
+        reading=found.reading(),
+        matched=len(found.matched),
+        differing=len(found.differing),
+        only_left=len(found.only_left),
+        only_right=len(found.only_right),
+        ambiguous=len(found.ambiguous),
+        pairs=[
+            S.PairingOut(
+                reference=pair.reference,
+                state=pair.state.value,
+                key_fields=list(pair.key_fields),
+                left_rows=[line.row_number for line in pair.left if line.row_number],
+                right_rows=[line.row_number for line in pair.right if line.row_number],
+                differences=[
+                    S.LineDifferenceOut(
+                        field=difference.field,
+                        label=difference.label,
+                        left=str(difference.left),
+                        right=str(difference.right),
+                        delta=difference.delta,
+                    )
+                    for difference in pair.differences
+                ],
+                reason=pair.reason,
+            )
+            for pair in interesting[:_PAIRING_LIMIT]
         ],
     )
 

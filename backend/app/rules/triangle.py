@@ -22,25 +22,33 @@ The value is not three comparisons. It is that **when two agree and one
 disagrees, the odd one out is where the error is**, and no pair of two-way
 reconciliations produces that conclusion.
 
-What this module does *not* do is invent the third source. The e-invoice extract
-has no defined shape here yet - whether it carries line detail or invoice
-totals, whether the buyer's identifier is present on the purchase side, whether
-it covers cleared invoices only. Guessing any of that would be inventing a
-document mapping. So the framework is complete and the source reports itself
-absent, each leg that needs it says which source it was waiting for, and the
-triangulation says plainly that it could not be drawn. That is the honest state,
-and it is the state a real case is in until the extract arrives.
+The third source is now read rather than declared absent. An invoice extract is
+rows, and the totals are summed from them under the canonical names the
+ingestion layer maps headers onto - so an extract whose columns are titled
+differently still arrives here the same way, and one missing a column produces
+nothing for that column rather than a zero. That distinction carries the whole
+VAT leg: an extract with no VAT column has said nothing about VAT, and a zero
+there would report the taxpayer's entire output tax as a discrepancy.
+
+Two of the edges compare totals. The register against the invoices compares
+something totals cannot: *which* transactions, one by one. Two populations can
+agree to the riyal and describe different documents, so that leg carries a
+line-level comparison as well - and where an invoice reference does not
+identify a single line, it reports the candidates rather than pairing them off.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
 
-from ..domain.money import quantise
+from ..domain.money import money, quantise
 from ..investigation.enums import DatasetKind, ReconciliationSide
 from .registry import RegisterView, RuleContext
+from .transactions import Comparison, Line, compare
 
 #: A difference below which two sources agree. Rounding, not a discrepancy.
 NOISE = Decimal("1.00")
@@ -137,6 +145,9 @@ class Triangle:
     label: str
     sources: tuple[Source, ...]
     legs: tuple[Leg, ...]
+    #: The register against the invoices, transaction by transaction. Present
+    #: only where both sources are, because a comparison needs two populations.
+    lines: Comparison | None = None
 
     @property
     def complete(self) -> bool:
@@ -215,6 +226,34 @@ def triangle(ctx: RuleContext, side: ReconciliationSide) -> Triangle | None:
         label=label,
         sources=sources,
         legs=tuple(_leg(by_key[left], by_key[right]) for left, right in EDGES),
+        lines=_line_by_line(register, invoices, label),
+    )
+
+
+def _line_by_line(register: RegisterView | None, invoices: object | None, label: str) -> Comparison | None:
+    """The register against the invoices, one transaction at a time.
+
+    Drawn only where both populations exist. A comparison against nothing would
+    report every booked line as missing from the invoices, which is a statement
+    about an absent file dressed up as a statement about the taxpayer.
+    """
+    if register is None or invoices is None:
+        return None
+    return compare(
+        [
+            Line(
+                reference=row.invoice_number or "",
+                amount=row.amount_excl_vat,
+                vat=row.vat_charged,
+                when=row.invoice_date,
+                counterparty=row.counterparty_name or "",
+                row_number=row.row_number,
+            )
+            for row in register.rows
+        ],
+        invoice_lines(invoices),
+        left_label=f"the {label.lower()} register",
+        right_label="the cleared invoices",
     )
 
 
@@ -253,14 +292,14 @@ def _from_return(ctx: RuleContext, boxes: tuple[str, str]) -> Source:
 
 
 def _from_invoices(dataset: object | None, side: ReconciliationSide) -> Source:
-    """The authority's own record of what was cleared.
+    """The authority's own record of what was cleared, read from its lines.
 
-    Reports itself absent rather than guessed. The extract's shape is not
-    defined anywhere in this repository or in the specification - line detail or
-    invoice totals, whether the counterparty identifier is carried on the
-    purchase side - and inventing one would be inventing a document mapping.
-    When the format arrives this is the single place that changes; every leg,
-    reading and screen above it already handles the source being present.
+    This used to report itself absent whatever was attached, because it asked
+    the dataset for totals an evidence dataset does not carry. An invoice
+    extract is rows, so the totals are summed from them - and a column the
+    extract does not have stays None rather than zero. The distinction matters
+    on the VAT leg: an extract with no VAT column has said nothing about VAT,
+    and a zero there would read as a taxpayer who cleared none.
     """
     name = "sales" if side is ReconciliationSide.SALES else "purchase"
     if dataset is None:
@@ -272,14 +311,84 @@ def _from_invoices(dataset: object | None, side: ReconciliationSide) -> Source:
                 f"on this side need it, and neither is reported as passing without it."
             ),
         )
-    rows = getattr(dataset, "rows", ())
+
+    rows = list(invoice_lines(dataset))
+    if not rows:
+        return Source(
+            key=SourceKey.E_INVOICE,
+            label=SOURCE_LABELS[SourceKey.E_INVOICE],
+            absent=(
+                f"The attached {name} e-invoice extract carries no readable lines, so it can "
+                f"stand against neither the register nor the return."
+            ),
+        )
+
     return Source(
         key=SourceKey.E_INVOICE,
         label=SOURCE_LABELS[SourceKey.E_INVOICE],
-        net=getattr(dataset, "total_amount", None),
-        vat=getattr(dataset, "total_vat", None),
+        net=_total(row.amount for row in rows),
+        vat=_total(row.vat for row in rows),
         lines=len(rows),
     )
+
+
+def _total(values: Iterable[Decimal | None]) -> Decimal | None:
+    """A column's total, or None where the extract does not carry the column.
+
+    Summing absent values to zero is the failure this exists to avoid: an
+    extract with no VAT column would otherwise report zero VAT cleared, and the
+    leg against the return would call the whole of the taxpayer's output tax a
+    discrepancy.
+    """
+    present = [value for value in values if value is not None]
+    return quantise(sum(present, start=Decimal(0))) if present else None
+
+
+def invoice_lines(dataset: object | None) -> list[Line]:
+    """An invoice extract as transactions, for comparing against a register.
+
+    Reads the canonical names the ingestion layer maps headers onto, so an
+    extract whose columns are titled differently still arrives here under the
+    same keys - and one missing a column produces lines with that field unset
+    rather than lines that lie about it.
+    """
+    built: list[Line] = []
+    for index, item in enumerate(getattr(dataset, "rows", ()) or (), start=1):
+        data = item if isinstance(item, dict) else getattr(item, "data", {}) or {}
+        reference = str(data.get("invoice_number") or "").strip()
+        if not reference:
+            continue
+        built.append(
+            Line(
+                reference=reference,
+                amount=money(data.get("amount_excl_vat")),
+                vat=money(data.get("vat_amount")),
+                when=_as_date(data.get("invoice_date")),
+                counterparty=str(data.get("counterparty_name") or "").strip(),
+                row_number=getattr(item, "row_number", None) or index,
+            )
+        )
+    return built
+
+
+def _as_date(value: object) -> date | None:
+    """A cell as a date, or nothing where it will not read as one.
+
+    A value that does not parse is left unset rather than guessed at. The
+    comparison then reports that it could not test the date, which is true,
+    instead of a date difference against a value nobody could read.
+    """
+    if isinstance(value, date):
+        return value
+    text = str(value or "").strip()
+    if not text:
+        return None
+    for pattern in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%Y/%m/%d"):
+        try:
+            return datetime.strptime(text[:10], pattern).date()
+        except ValueError:
+            continue
+    return None
 
 
 def _leg(left: Source, right: Source) -> Leg:

@@ -2,12 +2,13 @@ import { useEffect, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import { humanise, sar } from '../../investigation/display'
 import type {
-  Breakdown, Reconciliation, ReconciliationSide, ReconciliationView, Triangle,
+  Breakdown, LineComparison, MatchState, Reconciliation, ReconciliationSide,
+  ReconciliationView, Triangle,
 } from '../../investigation/types'
 import { ChevronIcon } from '../Icons'
 import { StateNotice } from '../StateNotice'
 import { ExceptionLog } from './ExceptionLog'
-import { Figure, Notice } from './primitives'
+import { Chip, Figure, Notice } from './primitives'
 
 type FigureName = 'declared' | 'reconstructed' | 'explained' | 'unexplained'
 
@@ -144,6 +145,120 @@ function Side({ caseId, round, side }: {
  * for, never omitted: a comparison an auditor cannot see missing is a clean
  * result they have no reason to doubt.
  */
+/** How a pairing reads at a glance. Ambiguity is the one that stops the eye. */
+const PAIRING_TONE: Record<MatchState, string> = {
+  AMBIGUOUS: 'bg-violet-50 text-violet-700 ring-violet-200',
+  MATCHED: 'bg-amber-50 text-amber-800 ring-amber-200',
+  ONLY_LEFT: 'bg-rose-50 text-rose-700 ring-rose-200',
+  ONLY_RIGHT: 'bg-sky-50 text-sky-700 ring-sky-200',
+}
+
+const PAIRING_LABEL: Record<MatchState, string> = {
+  AMBIGUOUS: 'Ambiguous',
+  MATCHED: 'Differs',
+  ONLY_LEFT: 'Booked only',
+  ONLY_RIGHT: 'Cleared only',
+}
+
+/**
+ * The register against the invoices, one transaction at a time.
+ *
+ * The legs above answer how much. This answers which, and the two fail
+ * differently: two populations can agree to the riyal while describing
+ * different documents, and only this says so.
+ *
+ * Only the pairings worth attention are listed — everything except the matched
+ * lines that agreed. A screen listing two thousand agreements hides the six
+ * that did not, and the six are the audit.
+ */
+function LineComparisonPanel({ comparison }: { comparison: LineComparison | null }) {
+  const [open, setOpen] = useState(false)
+  if (!comparison) return null
+
+  const counts: [string, number][] = [
+    ['matched', comparison.matched],
+    ['differing', comparison.differing],
+    ['booked but not cleared', comparison.onlyLeft],
+    ['cleared but not booked', comparison.onlyRight],
+    ['ambiguous', comparison.ambiguous],
+  ]
+
+  return (
+    <div className="mt-3 rounded-lg border border-slate-200 bg-white px-4 py-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h5 className="text-[11px] font-semibold tracking-wide text-slate-600 uppercase">
+          Transaction by transaction
+        </h5>
+        <span className="text-[11px] text-slate-500">
+          {counts.filter(([, n]) => n > 0).map(([label, n]) => `${n} ${label}`).join(' · ')}
+        </span>
+      </div>
+      <p className="mt-1 max-w-3xl text-xs leading-relaxed text-slate-600">{comparison.reading}</p>
+
+      {comparison.pairs.length > 0 ? (
+        <>
+          <button
+            type="button"
+            onClick={() => setOpen((value) => !value)}
+            className="mt-2 flex items-center gap-1.5 text-xs text-brand-700 hover:underline"
+          >
+            <ChevronIcon className={`h-3.5 w-3.5 transition ${open ? '' : '-rotate-90'}`} />
+            {open ? 'Hide' : 'Show'} the {comparison.pairs.length} that need looking at
+          </button>
+          {open ? (
+            <div className="mt-2 overflow-x-auto rounded-lg border border-slate-200">
+              <table className="w-full min-w-[560px] text-left text-xs">
+                <thead className="bg-slate-50 text-[10px] tracking-wide text-slate-500 uppercase">
+                  <tr>
+                    <th className="px-3 py-1.5 font-medium">Reference</th>
+                    <th className="px-3 py-1.5 font-medium">State</th>
+                    <th className="px-3 py-1.5 font-medium">What differs</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {comparison.pairs.map((pair, index) => (
+                    <tr key={`${pair.reference}-${index}`}>
+                      <td className="px-3 py-1.5 align-top font-mono text-[11px] text-slate-700">
+                        {pair.reference}
+                        {pair.keyFields.length > 1 ? (
+                          <span className="ml-1 text-[10px] text-slate-400" title="The reference alone did not identify one line; the amount separated them.">
+                            +amount
+                          </span>
+                        ) : null}
+                      </td>
+                      <td className="px-3 py-1.5 align-top">
+                        <Chip label={PAIRING_LABEL[pair.state]} tone={PAIRING_TONE[pair.state]} />
+                      </td>
+                      <td className="px-3 py-1.5 align-top text-slate-600">
+                        {pair.reason ? (
+                          <span className="text-violet-800">{pair.reason}</span>
+                        ) : pair.differences.length > 0 ? (
+                          <ul className="space-y-0.5">
+                            {pair.differences.map((difference) => (
+                              <li key={difference.field}>
+                                {difference.label}:{' '}
+                                <span className="font-mono text-[11px]">{difference.left}</span>
+                                {' vs '}
+                                <span className="font-mono text-[11px]">{difference.right}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+        </>
+      ) : null}
+    </div>
+  )
+}
+
 function TrianglePanel({ triangle }: { triangle: Triangle }) {
   const missing = triangle.sources.filter((source) => source.absent).length
 
@@ -194,6 +309,8 @@ function TrianglePanel({ triangle }: { triangle: Triangle }) {
           )
         })}
       </div>
+
+      <LineComparisonPanel comparison={triangle.lines} />
 
       <ul className="mt-3 space-y-1.5">
         {triangle.legs.map((leg) => {
