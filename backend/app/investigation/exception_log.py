@@ -34,7 +34,7 @@ from ..rules.engine import Run, available_documents, run
 from ..rules.profile import DocumentObservation, profile
 from ..rules.registry import RuleContext
 from ..rules.rulebook import Phase, blocking_severities, rulebook
-from .enums import ExceptionStatus, RuleStatus, Severity
+from .enums import RAN_STATUSES, ExceptionStatus, RuleStatus, Severity
 from .models import SpecException
 
 #: Statuses that no longer hold up a sign-off.
@@ -254,12 +254,21 @@ def _withdraw(
     can say the check behind it could not re-confirm it rather than leaving a
     stale Critical looking freshly proven.
 
+    A rule that has established the rows are *not assessable* is the opposite of
+    that, and withdraws. "Nobody looked" and "the file carries a substituted
+    value where this rule reads" are different facts: the first may be answered
+    by the next upload, while the second says this file will never confirm the
+    finding. Leaving it standing would keep a Critical blocking sign-off over a
+    property of the export, which is the thing the suppression exists to stop.
+
     A rule outside this run's scope - a phase the caller did not ask for - is
     never loaded here in the first place.
     """
     ran, declined = set(), {}
     for outcome in result.outcomes:
-        if outcome.status in (RuleStatus.PASSED, RuleStatus.EXCEPTION):
+        if outcome.status in RAN_STATUSES:
+            ran.add(outcome.rule_id)
+        elif outcome.status is RuleStatus.NOT_RUN and outcome.not_assessable:
             ran.add(outcome.rule_id)
         elif outcome.status is RuleStatus.NOT_RUN:
             declined[outcome.rule_id] = outcome.skipped_reason or "The rule could not run."

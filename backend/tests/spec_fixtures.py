@@ -12,7 +12,7 @@ from datetime import date
 from decimal import Decimal
 
 from app.domain.money import MaterialityPolicy, TolerancePolicy
-from app.investigation.enums import DatasetKind, RuleStatus
+from app.investigation.enums import CLEAN_STATUSES, DatasetKind, RuleStatus
 from app.rules.engine import run
 from app.rules.registry import (
     BankLineView,
@@ -194,9 +194,25 @@ def fires(ctx: RuleContext, rule_id: str, expected: int | None = None):
     return outcome
 
 
-def clean(ctx: RuleContext, rule_id: str):
+def tolerated(ctx: RuleContext, rule_id: str):
+    """Passed, and only because the spec's tolerance absorbed a real difference.
+
+    A distinct assertion from :func:`clean`, because they are distinct claims: a
+    register that agrees exactly and one that is a halala out on every line are
+    different files, and a test that accepts either has stopped checking which.
+    """
     outcome = outcome_of(ctx, rule_id)
-    assert outcome.status is RuleStatus.PASSED, (
+    assert outcome.status is RuleStatus.PASS_WITH_TOLERANCE, (
+        outcome.skipped_reason or [f.description for f in outcome.failures]
+    )
+    assert "within_tolerance" in outcome.metrics
+    return outcome
+
+
+def clean(ctx: RuleContext, rule_id: str):
+    """Ran and found nothing - whether exactly, or within what the spec allows."""
+    outcome = outcome_of(ctx, rule_id)
+    assert outcome.status in CLEAN_STATUSES, (
         outcome.skipped_reason or [f.description for f in outcome.failures]
     )
     return outcome

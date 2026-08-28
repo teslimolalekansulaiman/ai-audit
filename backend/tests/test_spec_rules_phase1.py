@@ -16,7 +16,7 @@ from app.investigation.enums import DatasetKind, RuleStatus
 from app.rules.engine import run
 from app.rules.registry import LedgerView, ReturnView
 from tests.spec_fixtures import account as _account
-from tests.spec_fixtures import clean, context, fires, outcome_of, register
+from tests.spec_fixtures import clean, context, fires, outcome_of, register, tolerated
 from tests.spec_fixtures import row as _row
 
 _register = register
@@ -24,6 +24,7 @@ _ctx = context
 _outcome = outcome_of
 _fires = fires
 _clean = clean
+_tolerated = tolerated
 
 
 def _sales(rows):
@@ -140,9 +141,9 @@ class TestFormatAndRange:
     def test_data_014_accepts_a_line_that_adds_up(self):
         _clean(_both([_row()], [_row("PI-1")]), "DATA-014")
 
-    def test_data_014_tolerates_one_halala(self):
+    def test_data_014_reports_a_halala_as_tolerated_rather_than_exact(self):
         """SAR 0.01 is the spec's rounding allowance, and it means inclusive."""
-        _clean(_both([_row(total_incl_vat=Decimal("1150.01"))], [_row("PI-1")]), "DATA-014")
+        _tolerated(_both([_row(total_incl_vat=Decimal("1150.01"))], [_row("PI-1")]), "DATA-014")
 
     def test_data_014_fires_at_two_halalas(self):
         _fires(_both([_row(total_incl_vat=Decimal("1150.02"))], [_row("PI-1")]), "DATA-014", 1)
@@ -278,8 +279,8 @@ class TestOutputVat:
         outcome = _fires(_sales([_row(vat_charged=Decimal("50.00"))]), "VAT-MATH-001", 1)
         assert outcome.failures[0].amount_sar == Decimal("100.00")
 
-    def test_vat_math_001_tolerates_a_riyal_per_invoice(self):
-        _clean(_sales([_row(vat_charged=Decimal("151.00"))]), "VAT-MATH-001")
+    def test_vat_math_001_reports_a_riyal_as_tolerated_rather_than_exact(self):
+        _tolerated(_sales([_row(vat_charged=Decimal("151.00"))]), "VAT-MATH-001")
 
     def test_vat_math_001_fires_just_beyond_the_tolerance(self):
         _fires(_sales([_row(vat_charged=Decimal("151.01"))]), "VAT-MATH-001", 1)

@@ -28,10 +28,29 @@ SEVERITY_ORDER: tuple[Severity, ...] = (
 
 class RuleStatus(StrEnum):
     PASSED = "PASSED"
+    #: Passed, but only because the spec's tolerance absorbed a real difference.
+    #: Not an exception - the spec says that much variance is acceptable - and
+    #: not the same as agreeing exactly, which is what a bare PASSED claims. A
+    #: register where every line is a halala out and one where every line is
+    #: exact are different files, and reporting both as "passed" loses the only
+    #: signal that would tell an auditor which they are reading.
+    PASS_WITH_TOLERANCE = "PASS_WITH_TOLERANCE"
     WARNING = "WARNING"
     EXCEPTION = "EXCEPTION"
     #: Required input was absent. Never a pass, never a failure.
     NOT_RUN = "NOT_RUN"
+
+
+#: Statuses that mean the rule ran and found nothing to report.
+CLEAN_STATUSES: tuple[RuleStatus, ...] = (RuleStatus.PASSED, RuleStatus.PASS_WITH_TOLERANCE)
+
+#: Statuses that mean the rule ran, whatever it concluded.
+RAN_STATUSES: tuple[RuleStatus, ...] = (
+    RuleStatus.PASSED,
+    RuleStatus.PASS_WITH_TOLERANCE,
+    RuleStatus.WARNING,
+    RuleStatus.EXCEPTION,
+)
 
 
 class RuleCategory(StrEnum):

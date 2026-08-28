@@ -23,12 +23,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..domain.money import MaterialityPolicy, quantise
 from ..models import CaseDocument
+from ..rules.rulebook import blocking_severities
 from . import schemas as S
 from . import service
 from .enums import (
     AuditorDecision,
     EventType,
     EvidenceStatus,
+    ExceptionStatus,
     FlagStatus,
     OutcomeStatus,
     RequestStatus,
@@ -43,6 +45,7 @@ from .models import (
     InvestigationOutcome,
     InvestigationRound,
     RequestItem,
+    SpecException,
     TaxpayerRequest,
 )
 
@@ -220,6 +223,49 @@ async def _outstanding_evidence(session: AsyncSession, case_id: uuid.UUID) -> in
             )
         )
     ) or 0
+
+
+async def _overrides(session: AsyncSession, case_id: uuid.UUID) -> list[dict]:
+    """Every blocker that stood and was cleared by an auditor, at the moment of finalizing.
+
+    A finalized outcome with no blockers is either a clean return or a return
+    whose blockers somebody accepted, and those are not the same audit. The
+    acceptances themselves are already attributable - each carries the auditor
+    and a mandatory reason - but they are scattered across the exception log,
+    and a report built from this outcome should not have to go and reassemble
+    them. So the snapshot is taken here, in the same transaction as the
+    finalize, and it records what was overridden rather than only what remained.
+
+    Note what this is not: it is not a route past the gate. Nothing here lets a
+    blocker be waved through at finalize time - a Critical is cleared by
+    deciding it, one at a time, with a reason recorded against whoever decided.
+    This is the record of those decisions, not an alternative to them.
+    """
+    accepted = (
+        (
+            await session.execute(
+                select(SpecException).where(
+                    SpecException.case_id == case_id,
+                    SpecException.severity.in_(blocking_severities()),
+                    SpecException.status == ExceptionStatus.ACCEPTED,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [
+        {
+            "rule_id": found.rule_id,
+            "evidence_ref": found.evidence_ref,
+            "severity": found.severity.value,
+            "amount_sar": str(found.amount_sar) if found.amount_sar is not None else None,
+            "accepted_by": found.resolved_by or found.owner,
+            "reason": found.note,
+            "accepted_at": found.resolved_at.isoformat() if found.resolved_at else None,
+        }
+        for found in accepted
+    ]
 
 
 async def _blockers(session: AsyncSession, case_id: uuid.UUID) -> list[S.FinalizeBlocker]:
@@ -531,6 +577,7 @@ async def finalize(
             "note": payload.note,
         },
         unresolved=[w.model_dump(mode="json") for w in view.warnings],
+        overrides=await _overrides(session, case_id),
         finalized_by=payload.finalized_by,
         finalized_at=datetime.now(UTC),
     )

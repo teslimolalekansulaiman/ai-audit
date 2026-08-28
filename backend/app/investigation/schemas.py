@@ -437,6 +437,12 @@ class DocumentObservationOut(Model):
     detail: dict[str, str] = {}
     #: Rules whose findings this explains rather than contradicts.
     qualifies: list[str] = []
+    #: How many rows the limitation covers, where it covers rows rather than
+    #: the whole document.
+    covers: int = 0
+    #: Whether findings on the covered rows are withheld rather than explained.
+    #: A scrubbed identifier withholds; a sign convention only explains.
+    suppresses: bool = False
 
 
 class ConsolidatedIssueOut(Model):

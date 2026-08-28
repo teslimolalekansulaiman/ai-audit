@@ -22,13 +22,14 @@ clean, and only one of those means the taxpayer is compliant.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
 
 from ..domain.documents import DocumentKind
 from ..investigation.enums import DatasetKind, RuleStatus, Severity
+from .profile import DocumentObservation, profile
 from .registry import RuleContext
 from .rulebook import Phase, SpecRule, implementation, rulebook
 
@@ -92,6 +93,13 @@ class Outcome:
     #: which turns it round and shows each missing column with the checks it
     #: cost. A rule that declines for another reason leaves it empty.
     blocked_fields: tuple[str, ...] = ()
+    #: NOT_RUN because the data positively cannot answer this rule, rather than
+    #: because nobody looked. The two are opposite for a finding raised earlier:
+    #: a rule that could not look leaves it standing, and a rule that has
+    #: established the rows are not assessable withdraws it, because the file
+    #: will never confirm it and a Critical that can never be confirmed should
+    #: not go on blocking sign-off.
+    not_assessable: bool = False
 
     @property
     def count(self) -> int:
@@ -312,6 +320,9 @@ def run(ctx: RuleContext, *, phase: Phase | None = None, only: Iterable[str] | N
     book = rulebook()
     held = available_documents(ctx)
     wanted = set(only) if only is not None else None
+    # Established before any rule looks at a row, because a limitation decides
+    # which rows a rule may speak about at all.
+    limitations = profile(ctx)
 
     outcomes: list[Outcome] = []
     pending: list[Pending] = []
@@ -334,9 +345,105 @@ def run(ctx: RuleContext, *, phase: Phase | None = None, only: Iterable[str] | N
             )
             continue
 
-        outcomes.append(_execute(rule, ctx))
+        outcomes.append(_limit(_execute(rule, ctx), rule, limitations))
 
     return Run(outcomes=outcomes, pending=pending)
+
+
+def _limit(
+    outcome: Outcome, rule: SpecRule, limitations: list[DocumentObservation]
+) -> Outcome:
+    """Drops the findings a document limitation makes meaningless, and says so.
+
+    A register whose supplier identifiers were replaced before it was sent fails
+    every identifier check on every row. Those findings are correct about the
+    file and worthless about the taxpayer, and left standing they are a screen
+    of Criticals that blocks sign-off over a fact about the export.
+
+    Narrow deliberately. The limitation names the rows the substitution actually
+    reached, so a file that scrubbed sixty of its seventy-eight identifiers has
+    sixty findings dropped and eighteen still tested - and those eighteen are the
+    ones most worth looking at, because they are what was left real. Suppressing
+    the whole rule would discard them.
+
+    The counts are always reported. A rule that tested less than the whole
+    population must say so, and a rule left with nothing to test reports NOT_RUN
+    with the limitation as its reason rather than a pass over an empty set.
+    """
+    covered: set[object] = set()
+    reasons: list[str] = []
+    for limitation in limitations:
+        if not limitation.suppresses or rule.id not in limitation.qualifies:
+            continue
+        if not limitation.covers:
+            continue
+        covered |= set(limitation.covers)
+        reasons.append(limitation.statement)
+
+    if not covered:
+        return outcome
+
+    kept = [f for f in outcome.failures if f.row_id not in covered]
+    dropped = len(outcome.failures) - len(kept)
+    if not dropped:
+        return outcome
+
+    examined = max(outcome.evaluated - dropped, 0)
+    metrics = dict(outcome.metrics)
+    metrics["not_assessable"] = (
+        f"{dropped} row(s) were not tested because the file does not carry a real value to "
+        f"test: {' '.join(reasons)}"
+    )
+
+    if examined == 0:
+        return Outcome(
+            rule_id=outcome.rule_id,
+            status=RuleStatus.NOT_RUN,
+            evaluated=0,
+            metrics=metrics,
+            not_assessable=True,
+            skipped_reason=(
+                f"Every row this rule applies to carries a substituted value, so there is nothing "
+                f"here to assess. {' '.join(reasons)} This is a limitation of the file rather than "
+                f"a result about the taxpayer, and it is not a pass."
+            ),
+        )
+
+    return Outcome(
+        rule_id=outcome.rule_id,
+        status=RuleStatus.EXCEPTION if kept else RuleStatus.PASSED,
+        failures=kept,
+        evaluated=examined,
+        metrics=metrics,
+    )
+
+
+class _CountingTolerance:
+    """The rule's own tolerance, counting the differences it absorbs.
+
+    Wrapped here rather than reported by each rule, for two reasons. Twenty-one
+    call sites would each have to remember to count, and the twenty-second - the
+    next rule anybody writes - would not. And a rule should be written to say
+    what is wrong, not to keep statistics about how it decided.
+
+    Counts comparisons rather than rows: a rule may test a line more than once,
+    and claiming rows here would overstate what was seen.
+    """
+
+    __slots__ = ("_inner", "absorbed")
+
+    def __init__(self, inner) -> None:
+        self._inner = inner
+        self.absorbed = 0
+
+    def allows(self, difference: Decimal | None, reference: Decimal | None = None) -> bool:
+        permitted = self._inner.allows(difference, reference)
+        if permitted and difference is not None and difference != 0:
+            self.absorbed += 1
+        return permitted
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
 
 
 def _execute(rule: SpecRule, ctx: RuleContext) -> Outcome:
@@ -355,10 +462,25 @@ def _execute(rule: SpecRule, ctx: RuleContext) -> Outcome:
         outcome.rule_id = rule.id
         return outcome
 
+    counting = _CountingTolerance(rule.tolerance)
     try:
-        outcome = fn(ctx, rule)
+        outcome = fn(ctx, replace(rule, tolerance=counting))
     except Exception as error:  # noqa: BLE001 - a failing rule must not stop the rest
         outcome = not_run(f"{rule.id} could not complete: {type(error).__name__}: {error}")
 
     outcome.rule_id = rule.id
+
+    # A pass that only holds because the spec's tolerance absorbed a real
+    # difference is not the same statement as a pass that holds exactly, and
+    # reporting both as PASSED loses the one signal that separates a register
+    # rounding consistently in one direction from a register that agrees.
+    if outcome.status is RuleStatus.PASSED and counting.absorbed:
+        outcome.status = RuleStatus.PASS_WITH_TOLERANCE
+        outcome.metrics = {
+            **outcome.metrics,
+            "within_tolerance": (
+                f"{counting.absorbed} comparison(s) differed but by no more than "
+                f"{rule.tolerance.describe()}, which the spec allows"
+            ),
+        }
     return outcome

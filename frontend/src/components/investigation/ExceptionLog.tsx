@@ -641,9 +641,24 @@ function ObservationPanel({ observations }: { observations: DocumentObservation[
                 tone="bg-amber-100 text-amber-900 ring-amber-300"
               />
               <span className="text-xs text-amber-900/60">{documentLabel(observation.document)}</span>
+              {observation.suppresses && observation.covers > 0 ? (
+                <Chip
+                  label={`${count(observation.covers)} row(s) not tested`}
+                  tone="bg-white text-amber-900 ring-amber-300"
+                />
+              ) : null}
             </div>
             <p className="mt-1 text-sm text-amber-950">{observation.statement}</p>
             <p className="mt-1 text-xs leading-relaxed text-amber-900/80">{observation.consequence}</p>
+            {observation.suppresses && observation.covers > 0 ? (
+              <p className="mt-1.5 text-xs leading-relaxed text-amber-900/80">
+                Checks on that field are withheld for those rows rather than reported against the
+                taxpayer. Any row of this register that kept a real value is still tested, and{' '}
+                {observation.qualifies.length > 0
+                  ? `${observation.qualifies.join(', ')} say how much of the population they could reach.`
+                  : 'the affected checks say how much of the population they could reach.'}
+              </p>
+            ) : null}
           </li>
         ))}
       </ul>

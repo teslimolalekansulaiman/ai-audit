@@ -28,6 +28,7 @@ from . import exception_log as exception_log_service
 from . import schemas as S
 from .consolidation import ConsolidatedIssue, consolidate
 from .enums import (
+    CLEAN_STATUSES,
     RECONCILIATION_SIDES,
     AuditorDecision,
     CorrespondenceStatus,
@@ -578,7 +579,7 @@ async def validation(session: AsyncSession, case_id: uuid.UUID, round_number: in
                 label=label,
                 available=any(r.status is not RuleStatus.NOT_RUN for r in subset),
                 records_analysed=dataset.row_count if dataset else analysed,
-                passed=sum(1 for r in subset if r.status is RuleStatus.PASSED),
+                passed=sum(1 for r in subset if r.status in CLEAN_STATUSES),
                 warnings=sum(1 for r in subset if r.status is RuleStatus.WARNING),
                 exceptions=sum(1 for r in subset if r.status is RuleStatus.EXCEPTION),
                 not_run=sum(1 for r in subset if r.status is RuleStatus.NOT_RUN),

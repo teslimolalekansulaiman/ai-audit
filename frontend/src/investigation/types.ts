@@ -1,7 +1,13 @@
 /** Types for the VAT investigation workspace, mirroring the backend API. */
 
 export type Severity = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW' | 'INFO'
-export type RuleStatus = 'PASSED' | 'WARNING' | 'EXCEPTION' | 'NOT_RUN'
+export type RuleStatus =
+  | 'PASSED'
+  /** Passed only because the spec's tolerance absorbed a real difference. */
+  | 'PASS_WITH_TOLERANCE'
+  | 'WARNING'
+  | 'EXCEPTION'
+  | 'NOT_RUN'
 export type FlagStatus =
   | 'OPEN' | 'EVIDENCE_REQUIRED' | 'UNDER_REVIEW' | 'POTENTIAL_FINDING' | 'RESOLVED' | 'NOT_APPLICABLE'
 export type Transition =
@@ -329,6 +335,10 @@ export interface DocumentObservation {
   detail: Record<string, string>
   /** Rules whose findings this explains rather than contradicts. */
   qualifies: string[]
+  /** How many rows the limitation covers, where it covers rows. */
+  covers: number
+  /** Whether findings on the covered rows are withheld rather than merely explained. */
+  suppresses: boolean
 }
 
 /**

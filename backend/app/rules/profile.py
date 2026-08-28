@@ -70,6 +70,16 @@ class DocumentObservation:
     detail: dict[str, str] = field(default_factory=dict)
     #: Rules whose findings this observation explains rather than contradicts.
     qualifies: tuple[str, ...] = ()
+    #: The rows the limitation actually covers, where it covers rows rather than
+    #: the document. A file that scrubbed sixty of its seventy-eight identifiers
+    #: leaves eighteen that can still be tested, and suppressing the rule outright
+    #: would throw those away - so the rules named in ``qualifies`` skip these
+    #: rows and test the rest. Empty means the observation explains the findings
+    #: without silencing any of them, which is what a sign convention does.
+    covers: frozenset[object] = frozenset()
+    #: Whether a finding on a covered row is about the file rather than the
+    #: taxpayer, and so should not be raised at all.
+    suppresses: bool = False
 
     def as_dict(self) -> dict:
         return {
@@ -79,6 +89,8 @@ class DocumentObservation:
             "consequence": self.consequence,
             "detail": dict(self.detail),
             "qualifies": list(self.qualifies),
+            "covers": len(self.covers),
+            "suppresses": self.suppresses,
         }
 
 
@@ -132,16 +144,29 @@ def _anonymised(view: RegisterView, document: DocumentKind) -> DocumentObservati
     counterparty names that are one- and two-letter codes. Both are checked
     because a file may scrub one and not the other.
     """
-    ids = [str(r.counterparty_tax_id).strip() for r in view.rows if r.counterparty_tax_id]
-    names = [str(r.counterparty_name).strip() for r in view.rows if r.counterparty_name]
+    stated = [r for r in view.rows if r.counterparty_tax_id]
+    named = [r for r in view.rows if r.counterparty_name]
 
-    short_ids = [v for v in ids if len(v) < PLACEHOLDER_LENGTH]
-    code_names = [v for v in names if len(v) <= 3 and v.isalpha()]
+    scrubbed_ids = [r for r in stated if len(str(r.counterparty_tax_id).strip()) < PLACEHOLDER_LENGTH]
+    scrubbed_names = [
+        r for r in named if _is_code(str(r.counterparty_name).strip())
+    ]
+    ids = [str(r.counterparty_tax_id).strip() for r in stated]
+    short_ids = [str(r.counterparty_tax_id).strip() for r in scrubbed_ids]
+    names = [str(r.counterparty_name).strip() for r in named]
+    code_names = [str(r.counterparty_name).strip() for r in scrubbed_names]
 
     id_share = len(short_ids) / len(ids) if ids else 0.0
     name_share = len(code_names) / len(names) if names else 0.0
     if id_share < PREVALENT and name_share < PREVALENT:
         return None
+
+    # Which rows the substitution actually reached. Prevalence establishes that
+    # the file was scrubbed; this says where, so a file that scrubbed sixty of
+    # its seventy-eight identifiers still has eighteen that can be tested. The
+    # alternative - suppressing the rule outright - would discard exactly the
+    # rows most worth looking at, since they are the ones that were left real.
+    covered = frozenset(r.row_id for r in (*scrubbed_ids, *scrubbed_names) if r.row_id is not None)
 
     # A dense run from 1 is a substitution; scattered short values might not be.
     numeric = sorted({int(v) for v in short_ids if v.isdigit()})
@@ -176,7 +201,20 @@ def _anonymised(view: RegisterView, document: DocumentKind) -> DocumentObservati
             "sequential": "yes" if sequential else "no",
         },
         qualifies=IDENTIFIER_RULES,
+        covers=covered,
+        suppresses=True,
     )
+
+
+def _is_code(value: str) -> bool:
+    """Whether a counterparty name is a placeholder rather than a name.
+
+    One or two letters, or a short run of them - "A", "AB", "AAC". Deliberately
+    not a list of names to exclude: a real company called "BP" would be caught,
+    and being told the file looks scrubbed when it is not is recoverable, while
+    the reverse is a screen of findings about nothing.
+    """
+    return len(value) <= 3 and value.isalpha()
 
 
 def _sign(view: RegisterView, document: DocumentKind) -> DocumentObservation | None:

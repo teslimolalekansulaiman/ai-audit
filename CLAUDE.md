@@ -63,6 +63,34 @@ Three things follow, and all three are enforced:
   absent.** The audit period is the case's; reading it off the VAT return meant
   every cut-off rule silently declined whenever no return had been uploaded.
 
+## 2b. A limitation of the file is not a finding about the taxpayer
+
+A register whose supplier identifiers were replaced before it was sent fails
+every identifier check on every row. Those findings are correct about the file
+and worthless about the taxpayer, and left standing they are a screen of
+Criticals blocking sign-off over a property of the export.
+
+So `app/rules/profile.py` establishes what the file *is* before any rule judges
+what is in it, and `app/rules/engine.py` withholds the findings a limitation
+makes meaningless. Three rules govern how far that goes:
+
+- **Suppress rows, not rules.** The limitation names the rows the substitution
+  actually reached. A file that scrubbed sixty of its seventy-eight identifiers
+  has sixty findings withheld and eighteen still tested — and those eighteen are
+  the ones most worth looking at, because they are what was left real.
+- **A withheld check still reports.** It says how much of the population it
+  could not assess and why, and where nothing was left it reports `NOT_RUN`
+  carrying the limitation. Silence would be the false pass rule 2 exists to
+  prevent.
+- **Only where the file cannot answer.** An observation that merely explains how
+  to read the figures — an all-negative register — withholds nothing. Deciding
+  that such a register means a sign convention rather than a period of reversals
+  would be inventing an accounting convention, which rule 3 forbids. It is
+  highlighted, the figures are carried through unchanged, and the auditor
+  decides.
+
+Enforced by `tests/test_ambiguity_suppression.py`.
+
 ## 3. Nothing is invented
 
 - **No fabricated regulations, article numbers or citations.** An issue is

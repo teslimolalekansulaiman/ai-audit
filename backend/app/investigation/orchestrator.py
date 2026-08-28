@@ -34,6 +34,7 @@ from ..rules.registry import (
     LedgerView,
 )
 from .enums import (
+    CLEAN_STATUSES,
     DatasetKind,
     EventType,
     EvidenceStatus,
@@ -71,6 +72,16 @@ from .models import (
 )
 from .reconciliation import build_bridges, persist_bridges
 from .sampling import select_sample
+
+#: The rounds this platform implements. Round 1 assesses what is held and plans
+#: the evidence to request; Round 2 assesses the response and re-tests the same
+#: issues with it. Neither is a repeat of the other, and there is no third.
+MAX_ROUNDS = 2
+
+
+class RoundLimitReached(Exception):
+    """Raised when a case asks for a round beyond the two that are defined."""
+
 
 #: Dataset kinds that are registers, and so become a RegisterView.
 _REGISTER_KINDS = (DatasetKind.SALES_REGISTER, DatasetKind.PURCHASE_REGISTER)
@@ -304,7 +315,16 @@ async def run_round(
     tolerance: TolerancePolicy | None = None,
     materiality: MaterialityPolicy | None = None,
 ) -> InvestigationRound:
-    """Executes one complete investigation round."""
+    """Executes one complete investigation round.
+
+    Two rounds, and no third. They are not the same analysis run twice: the
+    first works from what the auditor already holds and ends in a request for
+    the minimum extra evidence that would settle what is open; the second starts
+    by asking whether the taxpayer actually sent that, and re-tests the same
+    issues with whatever did arrive. A third has no defined meaning here, and
+    creating one silently would turn "we still do not know" - which is a real
+    audit outcome - into an invitation to keep running until something changes.
+    """
     tolerance = tolerance or TolerancePolicy()
     materiality = materiality or MaterialityPolicy()
 
@@ -312,6 +332,12 @@ async def run_round(
         select(func.count(InvestigationRound.id)).where(InvestigationRound.case_id == case_id)
     )
     round_number = (previous_count or 0) + 1
+    if round_number > MAX_ROUNDS:
+        raise RoundLimitReached(
+            f"This case has already run its {MAX_ROUNDS} rounds. Where evidence is still "
+            f"insufficient after the second, that is the outcome to record - further evidence "
+            f"required - rather than another round."
+        )
 
     round_ = InvestigationRound(
         case_id=case_id,
@@ -629,7 +655,9 @@ def _summarise(executed: list[ExecutedRule], states) -> dict:
     impact = quantise(sum((s.vat_impact or Decimal(0) for _, s in states), start=Decimal(0)))
     return {
         "rules_executed": len([s for s in statuses if s is not RuleStatus.NOT_RUN]),
-        "rules_passed": statuses.count(RuleStatus.PASSED),
+        # A tolerance pass is a pass for counting purposes; the distinction is
+        # carried on the rule's own result, where an auditor can act on it.
+        "rules_passed": sum(statuses.count(status) for status in CLEAN_STATUSES),
         "rules_warning": statuses.count(RuleStatus.WARNING),
         "rules_exception": statuses.count(RuleStatus.EXCEPTION),
         "rules_not_run": statuses.count(RuleStatus.NOT_RUN),

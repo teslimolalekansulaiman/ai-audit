@@ -12,6 +12,10 @@ export const SEVERITY_STYLES: Record<Severity, string> = {
 
 export const RULE_STATUS_STYLES: Record<RuleStatus, string> = {
   PASSED: 'bg-brand-50 text-brand-700 ring-brand-200',
+  // Green, but not the same green: it passed, and only because the tolerance
+  // absorbed a real difference. A register a halala out on every line and one
+  // that agrees exactly are different files.
+  PASS_WITH_TOLERANCE: 'bg-teal-50 text-teal-700 ring-teal-200',
   WARNING: 'bg-amber-50 text-amber-800 ring-amber-200',
   EXCEPTION: 'bg-rose-50 text-rose-700 ring-rose-200',
   NOT_RUN: 'bg-slate-100 text-slate-500 ring-slate-200',

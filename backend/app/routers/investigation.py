@@ -456,7 +456,7 @@ async def run_investigation_round(
 ):
     """Runs a round over whatever data is present, then adds the AI and
     regulatory layers on top of the completed deterministic result."""
-    from ..investigation.orchestrator import run_round
+    from ..investigation.orchestrator import RoundLimitReached, run_round
 
     case = await _require_case(session, case_id)
 
@@ -488,7 +488,15 @@ async def run_investigation_round(
     trigger = (
         RoundTrigger(payload.trigger) if payload.trigger in RoundTrigger.__members__ else RoundTrigger.INITIAL
     )
-    round_ = await run_round(session, case_id, trigger=trigger)
+    try:
+        round_ = await run_round(session, case_id, trigger=trigger)
+    except RoundLimitReached as limit:
+        # Refused rather than silently created. "We still do not know" is a real
+        # audit outcome, and a third round would let it be spent instead of
+        # recorded.
+        raise HTTPException(
+            status_code=http_status.HTTP_409_CONFLICT, detail=str(limit)
+        ) from limit
 
     llm, sink = build_traced_llm_service()
     await service.enrich_round(session, case_id, round_, llm, sink, case.case_number)
