@@ -494,6 +494,58 @@ class TestCutOff:
         assert "no supplier invoice number" in outcome.failures[0].description
 
 
+class TestWhatTheDescriptionSays:
+    """Two rules were blind because they read only the columns.
+
+    The register a real taxpayer sends keys on its own voucher numbers and puts
+    the supplier's invoice reference, and the period the charge is for, in the
+    narrative. A rule reading the date column alone passes a bill raised in
+    April for March; a rule reading the number column alone passes a line whose
+    description says "invoice #-".
+    """
+
+    def test_cut_005_catches_an_invoice_reference_announced_and_not_given(self):
+        rows = [_row("VCH-001", description="Payment against invoice # for security services")]
+        outcome = _fires(_purchases(rows), "CUT-005", 1)
+        assert "without giving its number" in outcome.failures[0].description
+
+    def test_cut_005_still_passes_a_line_that_gives_one(self):
+        rows = [_row("VCH-001", description="Payment against invoice #4471")]
+        _clean(_purchases(rows), "CUT-005")
+
+    def test_cut_002_catches_a_charge_for_a_period_outside_the_one_audited(self):
+        """Dated inside the quarter, described as being for the month before it."""
+        rows = [_row("INV-1", invoice_date=date(2025, 1, 8), description="Mobile bill for December 2024")]
+        outcome = _fires(_sales(rows), "CUT-002", 1)
+        assert "names 2024-12" in outcome.failures[0].description
+        assert "tax point follows the supply" in outcome.failures[0].description
+
+    def test_cut_002_leaves_a_period_inside_the_quarter_alone(self):
+        rows = [_row("INV-1", invoice_date=date(2025, 2, 8), description="Mobile bill for January 2025")]
+        _clean(_sales(rows), "CUT-002")
+
+    def test_a_month_with_no_year_is_not_guessed_at(self):
+        """Which March it means is not in the file, and guessing is how a
+        cut-off finding becomes wrong."""
+        rows = [_row("INV-1", invoice_date=date(2025, 2, 8), description="Bill for March")]
+        _clean(_sales(rows), "CUT-002")
+
+    def test_a_term_spanning_periods_is_counted_not_raised_per_row(self):
+        """A twelve-month service invoiced once is a timing question, not an error."""
+        rows = [_row("INV-1", description="Hosting renewal for 12 months")]
+        outcome = _clean(_sales(rows), "CUT-002")
+        assert "spanning_terms" in outcome.metrics
+        assert "taken in full" in outcome.metrics["spanning_terms"]
+
+    def test_the_same_reading_works_in_arabic(self):
+        """None of this is vocabulary: the structure is the same in any language."""
+        rows = [
+            _row("VCH-1", invoice_date=date(2025, 1, 8), description="سداد فاتورة جوال لشهر ديسمبر 2024")
+        ]
+        outcome = _fires(_sales(rows), "CUT-002", 1)
+        assert "names 2024-12" in outcome.failures[0].description
+
+
 class TestNothingPassesWithoutData:
     """The failure mode the whole engine is arranged around."""
 

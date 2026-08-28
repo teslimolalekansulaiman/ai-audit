@@ -17,6 +17,7 @@ from collections import defaultdict
 
 from ...investigation.enums import DatasetKind
 from ..engine import Failure, Outcome, failures, not_run, passed
+from ..narrative import extract
 from ..registry import RegisterView, RowView, RuleContext
 from ..rulebook import SpecRule, implements
 from .support import described, money_or_zero
@@ -188,6 +189,7 @@ def cut_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
 
     found = []
     evaluated = 0
+    spanning = 0
     from .support import registers
 
     for document, view in registers(ctx, rule):
@@ -196,22 +198,87 @@ def cut_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
             if row.invoice_date is None:
                 continue
             evaluated += 1
-            if row.invoice_date <= ctx.period_to:
-                continue
-            found.append(
-                Failure(
-                    description=(
-                        f"{label.capitalize()} line {row.reference} is dated "
-                        f"{row.invoice_date.isoformat()}, after the period end "
-                        f"{ctx.period_to.isoformat()}."
-                    ),
-                    evidence_ref=row.reference,
-                    amount_sar=row.total_incl_vat,
-                    detail=described([("date", row.invoice_date), ("period end", ctx.period_to)]),
-                    row_id=row.row_id,
+            signals = extract(row.description)
+
+            # A term the narrative states, invoiced once. The VAT was taken in
+            # full for a service that spans periods, which is a timing question
+            # rather than an error - counted and reported, not raised per row.
+            if any(
+                (unit == "month" and amount > 3) or unit == "year" for amount, unit in signals.durations
+            ):
+                spanning += 1
+
+            if row.invoice_date > ctx.period_to:
+                found.append(
+                    Failure(
+                        description=(
+                            f"{label.capitalize()} line {row.reference} is dated "
+                            f"{row.invoice_date.isoformat()}, after the period end "
+                            f"{ctx.period_to.isoformat()}."
+                        ),
+                        evidence_ref=row.reference,
+                        amount_sar=row.total_incl_vat,
+                        detail=described([("date", row.invoice_date), ("period end", ctx.period_to)]),
+                        row_id=row.row_id,
+                    )
                 )
-            )
-    return failures(found, evaluated)
+                continue
+
+            # The date column says when the document was raised. The narrative
+            # often says what it is *for*, and where those disagree the tax
+            # point is the question - a bill dated in April for March is a
+            # prior-period supply whatever its invoice date says.
+            outside = _named_outside(signals, ctx)
+            if outside:
+                found.append(
+                    Failure(
+                        description=(
+                            f"{label.capitalize()} line {row.reference} is dated "
+                            f"{row.invoice_date.isoformat()}, inside the period, but its description "
+                            f"names {outside} - outside it. The tax point follows the supply, not "
+                            "the date the document was raised."
+                        ),
+                        evidence_ref=row.reference,
+                        amount_sar=row.total_incl_vat,
+                        detail=described(
+                            [
+                                ("invoice date", row.invoice_date),
+                                ("period named", outside),
+                                ("description", row.description),
+                            ]
+                        ),
+                        row_id=row.row_id,
+                    )
+                )
+
+    metrics = {}
+    if spanning:
+        metrics["spanning_terms"] = (
+            f"{spanning} line(s) state a term of more than three months, so their VAT was taken in "
+            "full for a service spanning periods"
+        )
+    return failures(found, evaluated, **metrics)
+
+
+def _named_outside(signals, ctx) -> str | None:
+    """A period the narrative names that falls outside the one under audit.
+
+    Only where the narrative gives a year. "for March" without one is relative
+    to a period the file does not state, and guessing which March is how a
+    cut-off finding becomes wrong.
+    """
+    if ctx.period_from is None or ctx.period_to is None:
+        return None
+    for year, month in signals.months:
+        if year is None:
+            continue
+        if not (
+            (ctx.period_from.year, ctx.period_from.month)
+            <= (year, month)
+            <= (ctx.period_to.year, ctx.period_to.month)
+        ):
+            return f"{year}-{month:02d}"
+    return None
 
 
 @implements("CUT-005")
@@ -233,14 +300,29 @@ def cut_005(ctx: RuleContext, rule: SpecRule) -> Outcome:
         if claimed == 0:
             continue
         evaluated += 1
-        if row.invoice_number:
+        signals = extract(row.description)
+
+        # The number column is not always the supplier's invoice number. Where a
+        # register keys on its own vouchers, the supplier's reference is written
+        # into the narrative - and a narrative that announces one and gives none
+        # ("invoice #-") is the only place its absence is visible. Reading the
+        # column alone passed every such line.
+        if row.invoice_number and not signals.reference_announced_absent:
             continue
+
+        if signals.reference_announced_absent:
+            problem = (
+                f"Purchase {row.reference} claims {claimed} of input VAT and its description names "
+                "a supplier invoice without giving its number."
+            )
+        else:
+            problem = (
+                f"A purchase of {row.amount_excl_vat} claims {claimed} of input VAT with no "
+                "supplier invoice number recorded against it."
+            )
         found.append(
             Failure(
-                description=(
-                    f"A purchase of {row.amount_excl_vat} claims {claimed} of input VAT with no "
-                    "supplier invoice number recorded against it."
-                ),
+                description=problem,
                 evidence_ref=row.reference,
                 amount_sar=claimed,
                 detail=described(
@@ -248,6 +330,7 @@ def cut_005(ctx: RuleContext, rule: SpecRule) -> Outcome:
                         ("input vat", claimed),
                         ("supplier", row.counterparty_name),
                         ("net", row.amount_excl_vat),
+                        ("description", row.description),
                     ]
                 ),
                 row_id=row.row_id,
