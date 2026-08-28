@@ -153,7 +153,55 @@ def input_vat_bridge(ctx: RuleContext) -> Bridge | None:
     return bridge
 
 
-BRIDGE_BUILDERS = (sales_bridge, output_vat_bridge, purchase_bridge, input_vat_bridge)
+def net_vat_bridge(ctx: RuleContext) -> Bridge | None:
+    """Output less input: the figure the taxpayer actually pays or reclaims.
+
+    The one number on this screen that is money rather than a subtotal, and the
+    reason the two sides are worth reconciling at all. It is built from the same
+    boxes and the same registers as the sides below, so it never disagrees with
+    them - what it adds is direction and scale. Output overstated and input
+    overstated by the same amount is two large differences and no tax effect;
+    output understated and input overstated is two large differences pointing
+    the same way, and that is an assessment.
+
+    Reconstructed from both registers, so it needs both. A case holding one
+    register can still reconcile that side; it cannot state a net position, and
+    saying so is better than netting against a half the file does not contain.
+    """
+    vat_return = ctx.vat_return()
+    sales = ctx.register(DatasetKind.SALES_REGISTER)
+    purchases = ctx.register(DatasetKind.PURCHASE_REGISTER)
+    if vat_return is None or sales is None or purchases is None:
+        return None
+
+    declared = vat_return.vat("net_vat_payable")
+    if declared is None:
+        # The return states the two halves even where it does not state the
+        # net, and the subtraction is ours to do rather than the taxpayer's to
+        # be trusted on.
+        output = vat_return.vat("standard_rated_sales")
+        recoverable = vat_return.vat("standard_rated_purchases")
+        if output is None or recoverable is None:
+            return None
+        declared = quantise(output - recoverable)
+
+    return Bridge(
+        kind=ReconciliationKind.NET_VAT,
+        label="Net VAT due",
+        declared=declared,
+        reconstructed=quantise(sales.total_vat - purchases.total_vat),
+        declared_source="VAT return, net VAT payable",
+        reconstructed_source="Output VAT less input VAT, both registers",
+    )
+
+
+BRIDGE_BUILDERS = (
+    net_vat_bridge,
+    sales_bridge,
+    output_vat_bridge,
+    purchase_bridge,
+    input_vat_bridge,
+)
 
 
 def _outcome_for(ctx: RuleContext, bridge: Bridge | None, evidence: tuple[DocumentKind, ...]) -> RuleOutcome:

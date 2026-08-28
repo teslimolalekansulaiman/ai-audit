@@ -234,11 +234,40 @@ class FieldSource(StrEnum):
     DRAFTED = "DRAFTED"
 
 
+class ReconciliationSide(StrEnum):
+    """Which half of the return a reconciliation belongs to.
+
+    Sales value and output VAT are not two reconciliations. They are one, at
+    two levels: the consideration, and the tax on it. Shown apart, an auditor
+    reads two unrelated differences; shown together, the pair says which of the
+    two is wrong - a base that differs with a tax that does not is a
+    classification question, and a tax that differs with a base that does not is
+    a rate question. The same holds for purchases and input VAT.
+    """
+
+    #: The net position the return actually declares: output less input.
+    OVERVIEW = "OVERVIEW"
+    SALES = "SALES"
+    PURCHASES = "PURCHASES"
+
+
 class ReconciliationKind(StrEnum):
     SALES = "SALES"
     PURCHASE = "PURCHASE"
     OUTPUT_VAT = "OUTPUT_VAT"
     INPUT_VAT = "INPUT_VAT"
+    #: Output less input - the figure the taxpayer pays or reclaims.
+    NET_VAT = "NET_VAT"
+
+
+#: Which side each reconciliation belongs under.
+RECONCILIATION_SIDES: dict[ReconciliationKind, ReconciliationSide] = {
+    ReconciliationKind.NET_VAT: ReconciliationSide.OVERVIEW,
+    ReconciliationKind.SALES: ReconciliationSide.SALES,
+    ReconciliationKind.OUTPUT_VAT: ReconciliationSide.SALES,
+    ReconciliationKind.PURCHASE: ReconciliationSide.PURCHASES,
+    ReconciliationKind.INPUT_VAT: ReconciliationSide.PURCHASES,
+}
 
 
 class ExplanationCategory(StrEnum):

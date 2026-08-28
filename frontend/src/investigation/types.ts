@@ -427,10 +427,33 @@ export interface Reconciliation {
   kind: string; label: string; declared: string | null; reconstructed: string | null
   explained: string; unexplained: string | null
   declaredSource: string; reconstructedSource: string; items: ReconciliationItem[]
+  /** "base" for the consideration, "tax" for the VAT on it. */
+  measures: string
+}
+
+/**
+ * One half of the return, reconciled at both levels at once.
+ *
+ * Sales value and output VAT are not two reconciliations; they are one, seen at
+ * the consideration and at the tax. Which of the two carries a difference is
+ * the first thing an auditor needs, and four flat panels never said it.
+ */
+export interface ReconciliationSide {
+  side: string
+  label: string
+  /** What the pair of figures jointly indicates. Derived in Python. */
+  reading: string
+  /** What this side leaves unexplained at the tax level — the only level that is money. */
+  unexplainedVat: string | null
+  entries: Reconciliation[]
 }
 
 export interface ReconciliationView {
-  roundNumber: number; reconciliations: Reconciliation[]; notices: string[]
+  roundNumber: number
+  /** Grouped for reading: the net position, then each side. */
+  sides: ReconciliationSide[]
+  reconciliations: Reconciliation[]
+  notices: string[]
 }
 
 export interface FlagRow {

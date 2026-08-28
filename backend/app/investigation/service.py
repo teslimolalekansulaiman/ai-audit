@@ -28,6 +28,7 @@ from . import exception_log as exception_log_service
 from . import schemas as S
 from .consolidation import ConsolidatedIssue, consolidate
 from .enums import (
+    RECONCILIATION_SIDES,
     AuditorDecision,
     CorrespondenceStatus,
     CorrespondenceType,
@@ -36,6 +37,8 @@ from .enums import (
     FlagStatus,
     RecommendationOrigin,
     RecommendationStatus,
+    ReconciliationKind,
+    ReconciliationSide,
     RequestItemStatus,
     RequestStatus,
     RuleCategory,
@@ -720,10 +723,121 @@ async def reconciliation_view(
         .scalars()
         .all()
     )
+    entries = [S.ReconciliationOut.model_validate(r, from_attributes=True) for r in records]
+    for entry in entries:
+        entry.measures = _MEASURES.get(entry.kind, "")
     return S.ReconciliationView(
         round_number=round_.round_number,
-        reconciliations=[S.ReconciliationOut.model_validate(r, from_attributes=True) for r in records],
+        sides=_sides(entries),
+        reconciliations=entries,
         notices=list(_NOTICES),
+    )
+
+
+#: Whether a bridge reconciles the consideration or the tax charged on it.
+_MEASURES: dict[ReconciliationKind, str] = {
+    ReconciliationKind.SALES: "base",
+    ReconciliationKind.PURCHASE: "base",
+    ReconciliationKind.OUTPUT_VAT: "tax",
+    ReconciliationKind.INPUT_VAT: "tax",
+    ReconciliationKind.NET_VAT: "tax",
+}
+
+_SIDE_LABELS: dict[ReconciliationSide, str] = {
+    ReconciliationSide.OVERVIEW: "The net position",
+    ReconciliationSide.SALES: "Sales, and the output VAT on them",
+    ReconciliationSide.PURCHASES: "Purchases, and the input VAT on them",
+}
+
+#: An amount below which a difference is rounding rather than a discrepancy.
+_NOISE = Decimal("1.00")
+
+
+def _sides(entries: list[S.ReconciliationOut]) -> list[S.ReconciliationSideOut]:
+    """The bridges grouped into the two halves of the return, and the net.
+
+    Ordered so the money comes first. The net position is the only figure here
+    that is tax rather than a subtotal, and reading it before the workings is
+    the difference between "four numbers disagree" and "the return understates
+    by this much".
+    """
+    grouped: dict[ReconciliationSide, list[S.ReconciliationOut]] = {}
+    for entry in entries:
+        side = RECONCILIATION_SIDES.get(entry.kind)
+        if side is not None:
+            grouped.setdefault(side, []).append(entry)
+
+    order = (ReconciliationSide.OVERVIEW, ReconciliationSide.SALES, ReconciliationSide.PURCHASES)
+    built = []
+    for side in order:
+        found = grouped.get(side)
+        if not found:
+            continue
+        # Base before tax, so the pair reads the way the return is written.
+        found.sort(key=lambda e: 0 if e.measures == "base" else 1)
+        tax = next((e for e in found if e.measures == "tax"), None)
+        built.append(
+            S.ReconciliationSideOut(
+                side=side,
+                label=_SIDE_LABELS[side],
+                reading=_reading(side, found),
+                unexplained_vat=None if tax is None else tax.unexplained,
+                entries=found,
+            )
+        )
+    return built
+
+
+def _reading(side: ReconciliationSide, entries: list[S.ReconciliationOut]) -> str:
+    """What the base and the tax jointly say, which neither says alone.
+
+    The whole reason for putting them on one panel. A base that differs while
+    the tax agrees is a classification question - the same money, sorted into
+    the wrong boxes. A tax that differs while the base agrees is a rate
+    question. Both differing in proportion is a population question: lines the
+    return counted and the register does not, or the reverse.
+
+    Silent where the evidence is one-sided. A reading drawn from one figure
+    would be a guess dressed as a diagnosis.
+    """
+    base = next((e for e in entries if e.measures == "base"), None)
+    tax = next((e for e in entries if e.measures == "tax"), None)
+
+    if side is ReconciliationSide.OVERVIEW:
+        if tax is None or tax.unexplained is None:
+            return "The net position cannot be stated from what is attached."
+        gap = tax.unexplained
+        if abs(gap) < _NOISE:
+            return "The net VAT declared is what the two registers support."
+        direction = "more" if gap > 0 else "less"
+        return (
+            f"The return declares SAR {abs(gap):,.2f} {direction} net VAT than the registers "
+            f"support. Read the two sides below to see which of them carries it."
+        )
+
+    if base is None or tax is None or base.unexplained is None or tax.unexplained is None:
+        return "Only one of the two levels could be reconciled, so neither explains the other."
+
+    base_differs = abs(base.unexplained) >= _NOISE
+    tax_differs = abs(tax.unexplained) >= _NOISE
+
+    if not base_differs and not tax_differs:
+        return "The consideration and the tax on it both agree with the return."
+    if base_differs and not tax_differs:
+        return (
+            "The consideration differs while the tax on it agrees, which is what a "
+            "classification difference looks like: the same money declared under different "
+            "boxes rather than money missing."
+        )
+    if tax_differs and not base_differs:
+        return (
+            "The tax differs while the consideration agrees, which points at the rate applied "
+            "rather than at the population - the same supplies, taxed differently."
+        )
+    return (
+        "Both the consideration and the tax on it differ, which points at the population "
+        "rather than at how it was treated: lines the return counts and the register does "
+        "not, or the reverse."
     )
 
 

@@ -23,6 +23,7 @@ from .enums import (
     ProbeState,
     RecommendationStatus,
     ReconciliationKind,
+    ReconciliationSide,
     ReportStatus,
     RequestItemStatus,
     RequestStatus,
@@ -636,10 +637,35 @@ class ReconciliationOut(Model):
     declared_source: str
     reconstructed_source: str
     items: list[ReconciliationItemOut]
+    #: Whether this is the consideration or the tax on it. The pair read
+    #: together says which of the two a difference is in.
+    measures: str = ""
+
+
+class ReconciliationSideOut(Model):
+    """One half of the return, reconciled at both levels at once.
+
+    Sales value and output VAT are not two reconciliations; they are one, seen
+    at the consideration and at the tax. Which of the two carries the difference
+    is the first thing an auditor needs, and four flat panels never said it.
+    """
+
+    side: ReconciliationSide
+    label: str
+    #: What the pair of figures below jointly indicates. Derived in Python from
+    #: which of them differs, never asserted where the evidence is one-sided.
+    reading: str
+    #: The net difference this side leaves unexplained, at the tax level, which
+    #: is the only level that is money.
+    unexplained_vat: Decimal | None = None
+    entries: list[ReconciliationOut] = []
 
 
 class ReconciliationView(Model):
     round_number: int
+    #: Grouped for reading: the net position, then each side.
+    sides: list[ReconciliationSideOut] = []
+    #: Every bridge, flat, as the API has always returned them.
     reconciliations: list[ReconciliationOut]
     #: Standing caveats the auditor must see beside the numbers.
     notices: list[str]
