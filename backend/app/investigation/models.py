@@ -315,6 +315,22 @@ class RegisterRow(Base):
     vat_charged: Mapped[Decimal | None] = _money(nullable=True)
     total_incl_vat: Mapped[Decimal | None] = _money(nullable=True)
     implied_vat_rate: Mapped[Decimal | None] = mapped_column(Numeric(10, 6), nullable=True)
+
+    #: How the supply was treated. Without it a zero-rated line and an exempt
+    #: line are indistinguishable, and they attract different rules.
+    supply_category: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    #: The rate as the file states it, distinct from the rate the arithmetic
+    #: implies - the difference between the two is what tells a wrong rate from
+    #: a wrong base.
+    vat_rate: Mapped[Decimal | None] = mapped_column(Numeric(10, 6), nullable=True)
+    payment_status: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+    #: Purchases only: whether the input VAT was claimed, how much was not, and
+    #: where it was posted.
+    recoverable_flag: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    non_recoverable_amount: Mapped[Decimal | None] = _money(nullable=True)
+    gl_account: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
     raw: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
 
 
@@ -1046,3 +1062,61 @@ class MappingProfile(Base):
     times_used: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = _now()
+
+
+class BankLine(Base):
+    """One line of a bank statement.
+
+    Parsed rather than held as an untyped row because twelve of the spec's rules
+    reconcile deposits against sales, and none of them can run on text.
+    """
+
+    __tablename__ = "bank_lines"
+
+    id: Mapped[uuid.UUID] = _pk()
+    dataset_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("datasets.id", ondelete="CASCADE"), index=True)
+    row_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    transaction_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    counterparty_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    #: Kept as two columns rather than one signed amount. A statement that
+    #: writes both in one column with a Dr/Cr marker is normalised into these;
+    #: collapsing them would lose which convention the file used.
+    deposit_amount: Mapped[Decimal | None] = _money(nullable=True)
+    withdrawal_amount: Mapped[Decimal | None] = _money(nullable=True)
+    running_balance: Mapped[Decimal | None] = _money(nullable=True)
+    raw: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+
+    @property
+    def net_movement(self) -> Decimal:
+        """What this line did to the balance."""
+        return (self.deposit_amount or Decimal("0.00")) - (self.withdrawal_amount or Decimal("0.00"))
+
+
+class LedgerAccount(Base):
+    """One account of a trial balance.
+
+    Fourteen spec rules reconcile the VAT control accounts, revenue and expense
+    against the registers and the return, so the trial balance has to be data.
+    """
+
+    __tablename__ = "ledger_accounts"
+
+    id: Mapped[uuid.UUID] = _pk()
+    dataset_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("datasets.id", ondelete="CASCADE"), index=True)
+    row_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    gl_account_code: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    account_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    account_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    opening_debit: Mapped[Decimal | None] = _money(nullable=True)
+    opening_credit: Mapped[Decimal | None] = _money(nullable=True)
+    period_debit: Mapped[Decimal | None] = _money(nullable=True)
+    period_credit: Mapped[Decimal | None] = _money(nullable=True)
+    closing_debit: Mapped[Decimal | None] = _money(nullable=True)
+    closing_credit: Mapped[Decimal | None] = _money(nullable=True)
+    raw: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+
+    @property
+    def period_movement(self) -> Decimal:
+        """Debit less credit for the period, which is how a control account moves."""
+        return (self.period_debit or Decimal("0.00")) - (self.period_credit or Decimal("0.00"))

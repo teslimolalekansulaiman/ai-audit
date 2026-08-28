@@ -25,10 +25,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..domain.documents import DocumentKind, ValidationStatus
 from ..domain.money import money, total
 from ..ingest import classify_workbook, parse_register, parse_vat_return
+from ..ingest.statements import parse_bank_statement, parse_trial_balance
 from ..ingest.workbook import read_sheet
 from ..models import CaseDocument
 from .enums import ClassifiedBy, DatasetKind, ParseStatus
-from .models import ColumnMapping, Dataset, EvidenceRow, PackSheet, RegisterRow, VatReturnBox
+from .models import (
+    BankLine,
+    ColumnMapping,
+    Dataset,
+    EvidenceRow,
+    LedgerAccount,
+    PackSheet,
+    RegisterRow,
+    VatReturnBox,
+)
 
 #: Which parsed dataset a document kind produces. Kinds absent from this map are
 #: stored and listed but enable no dataset-specific rules yet.
@@ -301,6 +311,10 @@ async def rebuild_dataset(session: AsyncSession, case_id: uuid.UUID, kind: Docum
         _ingest_vat_return(session, dataset, sources)
     elif dataset_kind in (DatasetKind.SALES_REGISTER, DatasetKind.PURCHASE_REGISTER):
         _ingest_registers(session, dataset, sources, kind)
+    elif dataset_kind is DatasetKind.BANK_STATEMENT:
+        _ingest_bank_statement(session, dataset, sources)
+    elif dataset_kind is DatasetKind.TRIAL_BALANCE:
+        _ingest_trial_balance(session, dataset, sources)
     else:
         _ingest_evidence(session, dataset, sources, dataset_kind)
 
@@ -420,6 +434,10 @@ def _ingest_registers(
 
         # The mapping describes the shape, and every sheet of a kind shares it,
         # so it is recorded once - from the first sheet that actually parsed.
+        if parsed.mapping is not None:
+            sheet.mapping = parsed.mapping.as_dict()
+            sheet.mapping_fingerprint = parsed.mapping.fingerprint
+
         if not mapped:
             for match in parsed.matches:
                 session.add(
@@ -451,6 +469,12 @@ def _ingest_registers(
                     vat_charged=row.vat_charged,
                     total_incl_vat=row.total_incl_vat,
                     implied_vat_rate=row.implied_vat_rate,
+                    supply_category=row.supply_category,
+                    vat_rate=row.vat_rate,
+                    payment_status=row.payment_status,
+                    recoverable_flag=row.recoverable_flag,
+                    non_recoverable_amount=row.non_recoverable_amount,
+                    gl_account=row.gl_account,
                     raw=raw,
                 )
             )
@@ -481,9 +505,154 @@ def _ingest_registers(
     elif errors:
         dataset.parse_status = ParseStatus.NEEDS_MAPPING
         dataset.parse_error = "; ".join(errors)
-    elif missing:
-        # Usable, but the auditor is asked to confirm the mapping first.
+    # Nothing degrades the status here any more. A required field that could
+    # not be bound has already failed the parse outright; what remains in
+    # `missing` is the optional fields, which say which rules will not run
+    # rather than that the file needs attention.
+
+
+def _ingest_bank_statement(
+    session: AsyncSession,
+    dataset: Dataset,
+    sources: Sequence[tuple[PackSheet, CaseDocument]],
+) -> None:
+    """Every statement sheet, read into one population of transactions.
+
+    Held as parsed lines rather than untyped rows because twelve of the rule
+    spec's checks reconcile deposits against sales, and none of them can run on
+    text. Several months of statements are one population, the same way several
+    files of a register are.
+    """
+    names, errors, skipped = [], [], []
+    lines = 0
+    deposits: list[Decimal] = []
+    withdrawals: list[Decimal] = []
+    periods: list[tuple] = []
+    missing: set[str] = set()
+
+    for index, (sheet, document) in enumerate(sources):
+        parsed = parse_bank_statement(document.data, sheet.sheet_name)
+        label = f"{document.filename} / {sheet.sheet_name}"
+        offset = index * _ROW_BLOCK
+        names.append(sheet.sheet_name)
+        if parsed.error:
+            errors.append(f"{label}: {parsed.error}")
+            continue
+        if dataset.header_row is None:
+            dataset.header_row = parsed.header_row
+        missing.update(parsed.missing_fields)
+        skipped.extend({"row": s.row_number, "reason": s.reason, "source": label} for s in parsed.skipped)
+
+        for line in parsed.lines:
+            raw = dict(line.raw)
+            raw["_source_file"] = document.filename
+            raw["_source_sheet"] = sheet.sheet_name
+            session.add(
+                BankLine(
+                    dataset_id=dataset.id,
+                    row_number=offset + line.row_number,
+                    transaction_date=line.transaction_date,
+                    description=line.description,
+                    counterparty_ref=line.counterparty_ref,
+                    deposit_amount=line.deposit_amount,
+                    withdrawal_amount=line.withdrawal_amount,
+                    running_balance=line.running_balance,
+                    raw=raw,
+                )
+            )
+        _note_rows(dataset, index, len(parsed.lines))
+        lines += len(parsed.lines)
+        deposits.append(parsed.total_deposits)
+        withdrawals.append(parsed.total_withdrawals)
+        if any(parsed.period):
+            periods.append(parsed.period)
+
+    dataset.sheet_name = ", ".join(names)
+    dataset.missing_fields = sorted(missing)
+    dataset.skipped_rows = skipped
+    dataset.row_count = lines
+    # Deposits are the side the reconciliations read, so that is the figure the
+    # pack card shows. Withdrawals are kept on the lines themselves.
+    dataset.total_amount = total(deposits)
+    dataset.total_gross = total(withdrawals)
+    if periods:
+        dataset.period_from = min(start for start, _ in periods if start)
+        dataset.period_to = max(end for _, end in periods if end)
+    _finish(dataset, errors, missing, parsed_any=bool(lines))
+
+
+def _ingest_trial_balance(
+    session: AsyncSession,
+    dataset: Dataset,
+    sources: Sequence[tuple[PackSheet, CaseDocument]],
+) -> None:
+    """Trial balance sheets, read as accounts.
+
+    Fourteen spec rules reconcile the VAT control accounts, revenue and expense
+    against the registers and the return, so this has to be data rather than
+    rows of text.
+    """
+    names, errors, skipped = [], [], []
+    accounts = 0
+    debits: list[Decimal] = []
+    credits: list[Decimal] = []
+    missing: set[str] = set()
+
+    for index, (sheet, document) in enumerate(sources):
+        parsed = parse_trial_balance(document.data, sheet.sheet_name)
+        label = f"{document.filename} / {sheet.sheet_name}"
+        offset = index * _ROW_BLOCK
+        names.append(sheet.sheet_name)
+        if parsed.error:
+            errors.append(f"{label}: {parsed.error}")
+            continue
+        if dataset.header_row is None:
+            dataset.header_row = parsed.header_row
+        missing.update(parsed.missing_fields)
+        skipped.extend({"row": s.row_number, "reason": s.reason, "source": label} for s in parsed.skipped)
+
+        for account in parsed.accounts:
+            raw = dict(account.raw)
+            raw["_source_file"] = document.filename
+            raw["_source_sheet"] = sheet.sheet_name
+            session.add(
+                LedgerAccount(
+                    dataset_id=dataset.id,
+                    row_number=offset + account.row_number,
+                    gl_account_code=account.gl_account_code,
+                    account_name=account.account_name,
+                    account_type=account.account_type,
+                    opening_debit=account.opening_debit,
+                    opening_credit=account.opening_credit,
+                    period_debit=account.period_debit,
+                    period_credit=account.period_credit,
+                    closing_debit=account.closing_debit,
+                    closing_credit=account.closing_credit,
+                    raw=raw,
+                )
+            )
+        _note_rows(dataset, index, len(parsed.accounts))
+        accounts += len(parsed.accounts)
+        debits.append(parsed.total_debits)
+        credits.append(parsed.total_credits)
+
+    dataset.sheet_name = ", ".join(names)
+    dataset.missing_fields = sorted(missing)
+    dataset.skipped_rows = skipped
+    dataset.row_count = accounts
+    dataset.total_amount = total(debits)
+    dataset.total_gross = total(credits)
+    _finish(dataset, errors, missing, parsed_any=bool(accounts))
+
+
+def _finish(dataset: Dataset, errors: list[str], missing: set[str], *, parsed_any: bool) -> None:
+    """The parse status the same way every ingestion path decides it."""
+    if errors and not parsed_any:
+        dataset.parse_status = ParseStatus.FAILED
+        dataset.parse_error = "; ".join(errors)
+    elif errors:
         dataset.parse_status = ParseStatus.NEEDS_MAPPING
+        dataset.parse_error = "; ".join(errors)
 
 
 def _ingest_evidence(

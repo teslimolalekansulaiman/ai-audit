@@ -64,7 +64,11 @@ class TestDocumentUpload:
         body = response.json()
         assert [d["filename"] for d in body["accepted"]] == ["returns.xlsx"]
         assert body["rejected"][0]["filename"] == "notes.txt"
-        assert "not an Excel workbook" in body["rejected"][0]["reason"]
+        # The message names what is accepted, which now includes CSV - a plain
+        # .txt is still not a spreadsheet.
+        reason = body["rejected"][0]["reason"]
+        assert "not a spreadsheet this platform can read" in reason
+        assert ".csv" in reason
 
     async def test_rejects_a_renamed_non_workbook(self, client, case):
         """The extension is not trusted; the file must actually open."""

@@ -41,6 +41,9 @@ from .canonical import CanonicalField, mappable_fields, required_fields, schema_
 #: At or above this a match is acted on without asking.
 CONFIDENT = 0.85
 
+#: The header is the alias, written out. Nothing is asked about these.
+EXACT = 0.999
+
 #: Below this a header is not considered a candidate at all.
 PLAUSIBLE = 0.60
 
@@ -290,9 +293,16 @@ def map_headers(
         ]
         runner_up = alternatives[1].confidence if len(alternatives) > 1 else 0.0
 
-        # Two columns this field reads as equally well. Which one it is decides
-        # what every downstream figure means, so it is not decided on a coin toss.
-        if runner_up and confidence - runner_up < INDISTINGUISHABLE:
+        # An exact header match is not a judgement call. "Invoice No." reads
+        # partly as an original-invoice reference too, but one of the two is the
+        # alias written out exactly and the other is not, and asking about that
+        # would mean a confirmation on almost every well-formed register.
+        decisive = confidence >= EXACT and runner_up < EXACT
+
+        # Otherwise: two columns this field reads as equally well. Which one it
+        # is decides what every downstream figure means, so it is not settled on
+        # a coin toss.
+        if not decisive and runner_up and confidence - runner_up < INDISTINGUISHABLE:
             bindings[name] = FieldBinding(
                 field=name,
                 resolution=Resolution.AMBIGUOUS,

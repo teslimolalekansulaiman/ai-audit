@@ -1051,6 +1051,95 @@ class TestAskingAboutTheCase:
         assert calls[0]["result"]["matches"] is False
 
 
+class TestTheOtherThreeDocumentTypes:
+    """Bank statements and trial balances, as data rather than as text.
+
+    They were held as untyped rows, which is why twenty-six of the rule spec's
+    sixty-three checks could not run against them: you cannot reconcile a
+    deposit against a sale, or a VAT control account against a register, on
+    text that was never parsed.
+    """
+
+    async def test_a_bank_statement_becomes_a_population(self, client, case_id):
+        book = _sheet(
+            "Statement",
+            [
+                ["Value Date", "Narrative", "Money In", "Money Out", "Balance"],
+                ["2025-01-05", "Deposit from Acme", 11500, None, 61500],
+                ["2025-01-09", "Supplier payment", None, 5750, 55750],
+                ["TOTAL", None, 11500, 5750, None],
+            ],
+        )
+        await _upload(client, case_id, "BANK_STATEMENT", "bank.xlsx", book)
+
+        summary = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
+        slot = next(s for s in summary["pack"] if s["document_kind"] == "BANK_STATEMENT")
+        assert slot["invoice_count"] == 2, "the totals row is not a transaction"
+        assert slot["period_from"] == "2025-01-05"
+        assert slot["period_to"] == "2025-01-09"
+
+    async def test_a_trial_balance_becomes_accounts(self, client, case_id):
+        book = _sheet(
+            "TB",
+            [
+                ["Account Code", "Account Name", "Debit", "Credit"],
+                ["1100", "Trade receivables", 250000, None],
+                ["2100", "VAT control", None, 44050.50],
+                ["4000", "Revenue", None, 205949.50],
+            ],
+        )
+        await _upload(client, case_id, "TRIAL_BALANCE", "tb.xlsx", book)
+
+        summary = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
+        slot = next(s for s in summary["pack"] if s["document_kind"] == "TRIAL_BALANCE")
+        assert slot["invoice_count"] == 3
+        assert slot["parse_status"] == "PARSED"
+
+    async def test_a_csv_is_read_the_same_as_a_workbook(self, client, case_id):
+        """Accounting systems export CSV as readily as xlsx, and more readily
+        for a large register. Refusing it pushes the auditor into a conversion
+        step where a date silently becomes a serial number."""
+        csv = (
+            b"Account Code,Account Name,Debit,Credit\n"
+            b"1100,Trade receivables,250000,\n"
+            b"4000,Revenue,,250000\n"
+        )
+        response = await client.post(
+            f"/api/cases/{case_id}/investigation/documents",
+            data={"document_kind": "TRIAL_BALANCE"},
+            files=[("files", ("tb.csv", csv, "text/csv"))],
+        )
+        assert response.status_code == 201, response.text
+        assert not response.json()["rejected"], response.json()["rejected"]
+
+        summary = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
+        slot = next(s for s in summary["pack"] if s["document_kind"] == "TRIAL_BALANCE")
+        assert slot["invoice_count"] == 2
+
+    async def test_a_register_carries_the_fields_the_rules_need(self, client, case_id):
+        """supply_category and vat_rate decide which rules can even run.
+
+        Without the category a zero-rated line and an exempt line are the same
+        row, and they attract different treatment.
+        """
+        book = _sheet(
+            "Sales",
+            [
+                ["Invoice No", "Invoice Date", "Customer Name", "Tax Code", "VAT Rate",
+                 "Net Amount", "VAT Amount", "Total"],
+                ["INV-001", "2025-01-05", "Acme", "Standard", "15%", 1000, 150, 1150],
+                ["INV-002", "2025-01-06", "Beta", "Zero-rated", "0%", 2000, 0, 2000],
+            ],
+        )
+        await _upload(client, case_id, "SALES_REGISTER", "sales.xlsx", book)
+
+        summary = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
+        slot = next(s for s in summary["pack"] if s["document_kind"] == "SALES_REGISTER")
+        assert slot["invoice_count"] == 2
+        mapped = {m["field"] for m in slot["mapping_confidence"]}
+        assert {"supply_category", "vat_rate"} <= mapped
+
+
 class TestEvidenceCompleteness:
     """Whether what came back actually answers what was asked."""
 

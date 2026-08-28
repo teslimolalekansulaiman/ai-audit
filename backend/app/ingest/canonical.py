@@ -458,6 +458,11 @@ BANK_FIELDS: tuple[CanonicalField, ...] = (
         "money in",
         "paid in",
         "receipts",
+        # A statement with one amount column lands here and is redirected by
+        # the direction field, which is why these are on the deposit side.
+        "amount",
+        "transaction amount",
+        "value",
         "دائن",
     ),
     _f(
@@ -471,6 +476,23 @@ BANK_FIELDS: tuple[CanonicalField, ...] = (
         "paid out",
         "payments",
         "مدين",
+    ),
+    # Beyond the spec's list, and load-bearing. Plenty of banks export one
+    # amount column with the direction beside it; without reading that column,
+    # every movement lands as a deposit and the whole bank reconciliation is
+    # wrong in one direction while looking perfectly well-formed.
+    _f(
+        "direction",
+        FieldType.CATEGORY,
+        "direction",
+        "type",
+        "transaction type",
+        "dr cr",
+        "debit credit",
+        "dr/cr",
+        "cr dr",
+        "movement type",
+        "نوع الحركة",
     ),
     _f(
         "running_balance",

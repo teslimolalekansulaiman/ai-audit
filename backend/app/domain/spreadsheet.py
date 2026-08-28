@@ -18,7 +18,14 @@ from openpyxl.utils.exceptions import InvalidFileException
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
 #: openpyxl reads the OOXML formats only; legacy .xls is rejected with guidance.
-ALLOWED_EXTENSIONS = (".xlsx", ".xlsm")
+WORKBOOK_EXTENSIONS = (".xlsx", ".xlsm")
+
+#: Delimited text, which accounting systems export as readily as a workbook and
+#: more readily for a large register. Refusing it pushes the auditor through a
+#: conversion step, which is where a date silently becomes a serial number.
+DELIMITED_EXTENSIONS = (".csv", ".tsv")
+
+ALLOWED_EXTENSIONS = WORKBOOK_EXTENSIONS + DELIMITED_EXTENSIONS
 
 EXCEL_CONTENT_TYPES = (
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -46,8 +53,10 @@ def _check_extension(filename: str) -> None:
             f"'{filename}' is a legacy .xls workbook. Save it as .xlsx and attach it again."
         )
     if not lowered.endswith(ALLOWED_EXTENSIONS):
-        allowed = " or ".join(ALLOWED_EXTENSIONS)
-        raise SpreadsheetError(f"'{filename}' is not an Excel workbook. Attach a {allowed} file.")
+        allowed = ", ".join(ALLOWED_EXTENSIONS)
+        raise SpreadsheetError(
+            f"'{filename}' is not a spreadsheet this platform can read. Attach one of: {allowed}."
+        )
 
 
 def inspect_workbook(filename: str, data: bytes) -> WorkbookInfo:
@@ -59,6 +68,13 @@ def inspect_workbook(filename: str, data: bytes) -> WorkbookInfo:
     if len(data) > MAX_UPLOAD_BYTES:
         limit_mb = MAX_UPLOAD_BYTES // (1024 * 1024)
         raise SpreadsheetError(f"'{filename}' exceeds the {limit_mb} MB limit for a single workbook.")
+
+    # The extension decides the reader. A file named .xlsx that is not one is
+    # a mistaken export and worth saying so about - reading it as text instead
+    # would accept a file the auditor believes is a workbook and analyse
+    # whatever happened to be in it.
+    if filename.lower().endswith(DELIMITED_EXTENSIONS):
+        return _inspect_delimited(filename, data)
 
     try:
         # read_only keeps large workbooks off the heap; data_only reads cached
@@ -81,6 +97,23 @@ def inspect_workbook(filename: str, data: bytes) -> WorkbookInfo:
         raise SpreadsheetError(f"'{filename}' contains no worksheets.")
 
     return WorkbookInfo(sheet_names=sheet_names, total_rows=total_rows)
+
+
+def _inspect_delimited(filename: str, data: bytes) -> WorkbookInfo:
+    """A delimited file, reported as the single sheet it is."""
+    from ..ingest.workbook import read_delimited
+
+    try:
+        _, rows = read_delimited(data)
+    except Exception as error:
+        raise SpreadsheetError(
+            f"'{filename}' could not be read as a delimited file. It may be corrupt."
+        ) from error
+
+    populated = [row for row in rows if any(cell not in (None, "") for cell in row)]
+    if not populated:
+        raise SpreadsheetError(f"'{filename}' contains no rows.")
+    return WorkbookInfo(sheet_names=("Sheet1",), total_rows=len(populated))
 
 
 def checksum(data: bytes) -> str:

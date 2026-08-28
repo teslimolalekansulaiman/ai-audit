@@ -184,9 +184,7 @@ def parse_vat_return(data: bytes, sheet_name: str | None = None) -> ParsedVatRet
             continue
 
         cells = {
-            column: money(cell)
-            for column, cell in enumerate(row)
-            if column >= 1 and money(cell) is not None
+            column: money(cell) for column, cell in enumerate(row) if column >= 1 and money(cell) is not None
         }
         pending.append((box, index, label or box.label, cells))
 
@@ -194,9 +192,7 @@ def parse_vat_return(data: bytes, sheet_name: str | None = None) -> ParsedVatRet
 
     for box, index, label, cells in pending:
         amount, vat = _figures(box, cells, header, skip)
-        parsed.boxes[box.key] = BoxValue(
-            box=box, amount=amount, vat=vat, row_number=index, raw_label=label
-        )
+        parsed.boxes[box.key] = BoxValue(box=box, amount=amount, vat=vat, row_number=index, raw_label=label)
 
     if not parsed.boxes:
         parsed.error = "No VAT return boxes were recognised in this workbook."

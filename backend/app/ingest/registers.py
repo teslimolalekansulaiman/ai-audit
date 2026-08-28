@@ -6,18 +6,14 @@ subtotals, trailing notes - are recorded as skipped rather than silently read
 as transactions.
 """
 
-import re
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 
 from ..domain.documents import DocumentKind
-from ..domain.money import implied_rate, money, total
-from .mapping import ColumnMatch, find_header_row, match_columns
-from .workbook import is_blank_row, read_sheet, to_date, to_text
-
-#: Words that mark a summary line rather than an invoice.
-_SUBTOTAL_MARKERS = re.compile(r"\b(total|subtotal|sum|grand total|الإجمالي|المجموع)\b", re.IGNORECASE)
+from ..domain.money import implied_rate, total
+from .mapping import ColumnMatch
+from .tabular import ParsedTable, SkippedRow, parse_table
 
 
 @dataclass(slots=True)
@@ -34,6 +30,21 @@ class RegisterRow:
     vat_charged: Decimal | None = None
     total_incl_vat: Decimal | None = None
     implied_vat_rate: Decimal | None = None
+
+    #: How the file says the supply was treated. Without it a zero-rated line
+    #: and an exempt line are the same row, and they attract different rules.
+    supply_category: str | None = None
+    #: The rate as stated, which is not the rate the arithmetic implies. The
+    #: gap between the two is what separates a wrong rate from a wrong base.
+    vat_rate: Decimal | None = None
+    payment_status: str | None = None
+    #: Purchases: whether the input VAT was claimed, how much was not, and
+    #: where it was posted. None means the file did not say, which is distinct
+    #: from a stated no.
+    recoverable_flag: bool | None = None
+    non_recoverable_amount: Decimal | None = None
+    gl_account: str | None = None
+
     raw: dict[str, str] = field(default_factory=dict)
 
     @property
@@ -67,12 +78,6 @@ class RegisterRow:
 
 
 @dataclass(slots=True)
-class SkippedRow:
-    row_number: int
-    reason: str
-
-
-@dataclass(slots=True)
 class ParsedRegister:
     kind: DocumentKind
     sheet_name: str
@@ -82,6 +87,9 @@ class ParsedRegister:
     rows: list[RegisterRow]
     skipped: list[SkippedRow]
     error: str | None = None
+    #: What the mapper bound, kept so the sheet can record it and an auditor can
+    #: see - and change - which column became which field.
+    mapping: object | None = None
 
     @property
     def invoice_count(self) -> int:
@@ -106,76 +114,101 @@ class ParsedRegister:
         return (dates[0], dates[-1]) if dates else (None, None)
 
 
-def parse_register(data: bytes, kind: DocumentKind, sheet_name: str | None = None) -> ParsedRegister:
-    """Parses a register workbook. Never raises for bad content - reports it."""
-    sheet, rows = read_sheet(data, sheet_name)
-    header_index = find_header_row(rows, kind)
+def parse_register(
+    data: bytes,
+    kind: DocumentKind,
+    sheet_name: str | None = None,
+    *,
+    profile: dict[str, int] | None = None,
+) -> ParsedRegister:
+    """Parses a register workbook. Never raises for bad content - reports it.
 
-    if header_index is None:
+    The reading itself is done by the shared tabular parser, so a register, a
+    bank statement and a trial balance are all bound to their canonical fields
+    by exactly one piece of code. What is left here is what is specific to a
+    register: credit-note direction, the implied rate, and the period totals.
+    """
+    table = parse_table(data, kind, sheet_name, profile=profile)
+    return from_table(table)
+
+
+def from_table(table: ParsedTable) -> ParsedRegister:
+    """A register built from an already-parsed table."""
+    if not table.ok:
         return ParsedRegister(
-            kind=kind,
-            sheet_name=sheet,
-            header_row=None,
-            matches=[],
-            missing_fields=[],
+            kind=table.kind,
+            sheet_name=table.sheet_name,
+            header_row=table.mapping.header_row if table.mapping else None,
+            matches=_matches(table),
+            missing_fields=_missing(table),
             rows=[],
-            skipped=[],
-            error="No recognisable header row was found in the first 12 rows. "
-            "Check the sheet, or map the columns manually.",
+            skipped=[SkippedRow(s.row_number, s.reason) for s in table.skipped],
+            error=table.error,
+            mapping=table.mapping,
         )
 
-    matches, missing = match_columns(rows[header_index], kind)
-    by_field = {m.field: m.column_index for m in matches}
-
-    def cell(row: list[object], name: str) -> object:
-        index = by_field.get(name)
-        return row[index] if index is not None and index < len(row) else None
-
-    parsed: list[RegisterRow] = []
-    skipped: list[SkippedRow] = []
-
-    for offset, row in enumerate(rows[header_index + 1 :], start=header_index + 2):
-        if is_blank_row(row):
-            continue
-
-        invoice_number = to_text(cell(row, "invoice_number"))
-        amount = money(cell(row, "amount_excl_vat"))
-        vat = money(cell(row, "vat_charged"))
-        gross = money(cell(row, "total_incl_vat"))
-        has_money = any(v is not None for v in (amount, vat, gross))
-
-        # A summary line carries amounts but no invoice identity, or says so.
-        joined = " ".join(str(c) for c in row if c is not None)
-        if has_money and (not invoice_number or _SUBTOTAL_MARKERS.search(invoice_number or "")):
-            if _SUBTOTAL_MARKERS.search(joined) or not invoice_number:
-                skipped.append(SkippedRow(offset, "Looks like a subtotal or summary line, not an invoice."))
-                continue
-        if not has_money and not invoice_number:
-            skipped.append(SkippedRow(offset, "No invoice reference and no amounts."))
-            continue
-
-        record = RegisterRow(
-            row_number=offset,
-            invoice_number=invoice_number,
-            original_invoice_number=to_text(cell(row, "original_invoice_number")),
-            invoice_date=to_date(cell(row, "invoice_date")),
-            counterparty_tax_id=to_text(cell(row, "counterparty_tax_id")),
-            counterparty_name=to_text(cell(row, "counterparty_name")),
-            description=to_text(cell(row, "description")),
-            amount_excl_vat=amount,
-            vat_charged=vat,
-            total_incl_vat=gross,
-            implied_vat_rate=implied_rate(amount, vat),
-            raw={name: str(cell(row, name)) for name in by_field if cell(row, name) is not None},
+    rows = []
+    for record in table.rows:
+        amount = record.get("amount_excl_vat")
+        vat = record.get("vat_charged")
+        rows.append(
+            RegisterRow(
+                row_number=record.row_number,
+                invoice_number=record.get("invoice_number"),
+                original_invoice_number=record.get("original_invoice_number"),
+                invoice_date=record.get("invoice_date"),
+                counterparty_tax_id=record.get("counterparty_tax_id"),
+                counterparty_name=record.get("counterparty_name"),
+                description=record.get("description"),
+                amount_excl_vat=amount,
+                vat_charged=vat,
+                total_incl_vat=record.get("total_incl_vat"),
+                implied_vat_rate=implied_rate(amount, vat),
+                supply_category=record.get("supply_category"),
+                vat_rate=record.get("vat_rate"),
+                payment_status=record.get("payment_status"),
+                recoverable_flag=record.get("recoverable_flag"),
+                non_recoverable_amount=record.get("non_recoverable_amount"),
+                gl_account=record.get("gl_account"),
+                raw=dict(record.raw),
+            )
         )
-        parsed.append(record)
 
     return ParsedRegister(
-        kind=kind,
-        sheet_name=sheet,
-        header_row=header_index,
-        matches=matches,
-        missing_fields=missing,
-        rows=parsed,
-        skipped=skipped,
+        kind=table.kind,
+        sheet_name=table.sheet_name,
+        header_row=table.mapping.header_row,
+        matches=_matches(table),
+        missing_fields=_missing(table),
+        rows=rows,
+        skipped=[SkippedRow(s.row_number, s.reason) for s in table.skipped],
+        mapping=table.mapping,
     )
+
+
+def _matches(table: ParsedTable) -> list[ColumnMatch]:
+    """The bindings, in the shape the pack card already reads."""
+    if table.mapping is None:
+        return []
+    return [
+        ColumnMatch(
+            field=binding.field,
+            column_index=binding.column_index,
+            source_header=binding.header,
+            confidence=binding.confidence,
+        )
+        for binding in table.mapping.bindings
+        if binding.column_index is not None
+    ]
+
+
+def _missing(table: ParsedTable) -> list[str]:
+    """Fields nothing in the sheet could be bound to.
+
+    Required ones have already stopped the parse; what is listed here is the
+    optional ones, which is a statement about which rules will not run rather
+    than a fault in the file.
+    """
+    if table.mapping is None:
+        return []
+    return [b.field for b in table.mapping.bindings if b.column_index is None]
