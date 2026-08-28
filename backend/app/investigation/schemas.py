@@ -849,6 +849,14 @@ class SampleOut(Model):
     rank: int
 
 
+class RecommendationIssueOut(Model):
+    """One issue this request would help resolve, and how much of it it covers."""
+
+    flag_code: str
+    flag_title: str
+    covers: int
+
+
 class RecommendationOut(Model):
     id: uuid.UUID
     document_kind: DocumentKind
@@ -856,6 +864,19 @@ class RecommendationOut(Model):
     flag_code: str
     flag_title: str
     proves: str
+    #: What decision becomes possible if this evidence is sufficient. A
+    #: different question from what the document proves, and the one an auditor
+    #: uses to decide whether the request is worth making.
+    expected_resolution: str = ""
+    #: What the case already holds that bears on this request. Non-empty on a
+    #: request that was withheld for that reason.
+    evidence_held: str = ""
+    #: period, transaction refs, counterparties, accounts.
+    scope: dict = {}
+    #: Every issue this would resolve, which survives consolidation.
+    issues: list[RecommendationIssueOut] = []
+    #: Each auditor change, with what it replaced.
+    edits: list[dict] = []
     rationale: str
     population_count: int
     population_value: Decimal | None

@@ -127,6 +127,21 @@ def pack():
 
 
 @pytest.fixture
+async def session(clean_tables):
+    """A database session for testing a service directly.
+
+    Service-layer behaviour is worth testing without a request in the way: a
+    planner or a consolidator is a function of the data, and routing every such
+    test through HTTP tests the router twice and the logic once.
+    """
+    from app.db import SessionLocal
+
+    async with SessionLocal() as handle:
+        yield handle
+        await handle.rollback()
+
+
+@pytest.fixture
 async def case_id(client, case_payload) -> str:
     response = await client.post("/api/cases", json=case_payload)
     assert response.status_code == 201, response.text
@@ -155,8 +170,6 @@ async def investigated(client, case_id, pack) -> str:
     await attach(client, case_id, "VAT_RETURN", "return.xlsx", pack.vat_return)
     await attach(client, case_id, "SALES_REGISTER", "sales.xlsx", pack.sales_register)
     await attach(client, case_id, "PURCHASE_REGISTER", "purchases.xlsx", pack.purchase_register)
-    response = await client.post(
-        f"/api/cases/{case_id}/investigation/rounds", json={"trigger": "INITIAL"}
-    )
+    response = await client.post(f"/api/cases/{case_id}/investigation/rounds", json={"trigger": "INITIAL"})
     assert response.status_code == 201, response.text
     return case_id

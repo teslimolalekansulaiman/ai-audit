@@ -63,6 +63,7 @@ from .models import (
     InvestigationRound,
     PackSheet,
     ProbeResult,
+    RecommendationIssue,
     RecommendationSample,
     Reconciliation,
     RegulatoryCitation,
@@ -1301,6 +1302,11 @@ async def evidence_view(
                 flag_code=flag.flag_code if flag else "",
                 flag_title=flag.title if flag else "",
                 proves=record.proves,
+                expected_resolution=record.expected_resolution,
+                evidence_held=record.evidence_held,
+                scope=dict(record.scope or {}),
+                issues=await _request_issues(session, record.id),
+                edits=list(record.edits or []),
                 rationale=record.rationale,
                 population_count=record.population_count,
                 population_value=record.population_value,
@@ -1561,8 +1567,36 @@ async def record_event(
     return event
 
 
+async def _request_issues(
+    session: AsyncSession, recommendation_id: uuid.UUID
+) -> list[S.RecommendationIssueOut]:
+    """Every issue one request would help resolve.
+
+    Read from the link table rather than from the request's originating flag,
+    because consolidation is what makes a plan small and this is what stops it
+    also making the plan opaque: an auditor approving one request needs to see
+    the three questions it would settle.
+    """
+    rows = (
+        await session.execute(
+            select(RecommendationIssue, FlagState, AuditFlag)
+            .join(FlagState, FlagState.id == RecommendationIssue.flag_state_id)
+            .join(AuditFlag, AuditFlag.id == FlagState.flag_id)
+            .where(RecommendationIssue.recommendation_id == recommendation_id)
+        )
+    ).all()
+    return [
+        S.RecommendationIssueOut(flag_code=flag.flag_code, flag_title=flag.title, covers=link.covers)
+        for link, _state, flag in rows
+    ]
+
+
 async def update_recommendation(
-    session: AsyncSession, recommendation_id: uuid.UUID, payload: S.RecommendationUpdate
+    session: AsyncSession,
+    recommendation_id: uuid.UUID,
+    payload: S.RecommendationUpdate,
+    *,
+    actor: str = "Auditor",
 ) -> EvidenceRecommendation | None:
     """Applies the auditor's changes before the item is asked for.
 
@@ -1570,23 +1604,37 @@ async def update_recommendation(
     document kind, the scope, and the sampled transactions. A recommendation
     the auditor has altered is marked EDITED rather than APPROVED, so the
     request shows which items came from the system unchanged.
+
+    Every change keeps what it replaced. A request that reached the taxpayer in
+    a narrower form than the engine proposed is a decision somebody made, and
+    six months later the question is not what was sent but who narrowed it and
+    from what - which the sent letter alone cannot answer.
     """
     record = await session.get(EvidenceRecommendation, recommendation_id)
     if record is None:
         return None
 
+    changes: list[dict] = []
+
+    def changed(field: str, before, after) -> None:
+        changes.append({"field": field, "before": _plain(before), "after": _plain(after)})
+
     edited = False
-    if payload.priority is not None:
+    if payload.priority is not None and payload.priority != record.priority:
+        changed("priority", record.priority, payload.priority)
         record.priority = payload.priority
     if payload.auditor_comment is not None:
         record.auditor_comment = payload.auditor_comment
     if payload.proves is not None and payload.proves != record.proves:
+        changed("proves", record.proves, payload.proves)
         record.proves = payload.proves
         edited = True
     if payload.document_kind is not None and payload.document_kind != record.document_kind:
+        changed("document_kind", record.document_kind, payload.document_kind)
         record.document_kind = payload.document_kind
         edited = True
     if payload.scope_note is not None and payload.scope_note != record.scope_note:
+        changed("scope_note", record.scope_note, payload.scope_note)
         record.scope_note = payload.scope_note
         edited = True
     if payload.sample_count is not None and payload.sample_count >= 0:
@@ -1602,12 +1650,31 @@ async def update_recommendation(
         edited = True
 
     if payload.status is not None:
+        if payload.status != record.status:
+            changed("status", record.status, payload.status)
         record.status = payload.status
     elif edited and record.status is RecommendationStatus.PROPOSED:
         record.status = RecommendationStatus.EDITED
 
+    if changes:
+        record.edits = [
+            *(record.edits or []),
+            {
+                "at": datetime.now(UTC).isoformat(),
+                "by": actor,
+                "changes": changes,
+            },
+        ]
+
     await session.flush()
     return record
+
+
+def _plain(value) -> str:
+    """A field's value as it goes into the edit record."""
+    if value is None:
+        return ""
+    return getattr(value, "value", str(value))
 
 
 async def _replace_samples(
@@ -2524,9 +2591,7 @@ async def exception_log(
     view = S.ExceptionLogView(
         phase=phase,
         documents_held=sorted(held, key=lambda kind: kind.value),
-        observations=[
-            S.DocumentObservationOut.model_validate(o.as_dict()) for o in observed
-        ],
+        observations=[S.DocumentObservationOut.model_validate(o.as_dict()) for o in observed],
         coverage=[_coverage_out(document) for document in covered],
         issues=[_issue_out(issue, explains) for issue in consolidate(found)],
         exceptions=[

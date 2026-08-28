@@ -583,9 +583,36 @@ export interface SampleItem {
   selectionReason: string; rank: number
 }
 
+/** One open issue a request would help settle, and how much of it it reaches. */
+export interface RecommendationIssue {
+  flagCode: string; flagTitle: string; covers: number
+}
+
+/** One auditor change to a proposed request, with what it replaced. */
+export interface RecommendationEdit {
+  at: string; by: string
+  changes: { field: string; before: string; after: string }[]
+}
+
+/** What is being asked for, narrowly enough to be actionable. */
+export interface RecommendationScope {
+  transactionRefs?: string[]; counterparties?: string[]
+  populationCount?: number; samplingMethod?: string; samplingCriteria?: string[]
+}
+
 export interface Recommendation {
   id: string; documentKind: string; kindLabel: string; flagCode: string; flagTitle: string
   proves: string; rationale: string
+  /** What decision becomes possible if the evidence is sufficient. */
+  expectedResolution: string
+  /** What the case already holds that bears on this. Set where a request was withheld. */
+  evidenceHeld: string
+  /** The auditor's narrowing or widening of the ask, in their own words. */
+  scopeNote: string
+  scope: RecommendationScope
+  /** Every issue this serves. More than one means candidates were consolidated. */
+  issues: RecommendationIssue[]
+  edits: RecommendationEdit[]
   populationCount: number; populationValue: string | null
   sampleCount: number; sampleValue: string | null
   samplingMethod: string; samplingCriteria: string[]

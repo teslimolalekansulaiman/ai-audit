@@ -20,6 +20,7 @@ from decimal import Decimal
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..domain.documents import DocumentKind
 from ..domain.money import MaterialityPolicy, TolerancePolicy, quantise
 from ..models import AuditCase
 from ..probes import catalogue
@@ -49,6 +50,7 @@ from .enums import (
     RoundTrigger,
     RuleStatus,
 )
+from .evidence_plan import Candidate, plan
 from .flags import ConsolidatedFlag, consolidate, transition_for
 from .models import (
     AuditFlag,
@@ -63,6 +65,7 @@ from .models import (
     InvestigationRound,
     LedgerAccount,
     ProbeResult,
+    RecommendationIssue,
     RecommendationSample,
     RegisterRow,
     RoundInput,
@@ -669,8 +672,121 @@ def _summarise(executed: list[ExecutedRule], states) -> dict:
 
 
 async def _recommend_evidence(session, round_, states, exception_ids, result_ids) -> int:
-    """Turns each open flag's strategies into a targeted, sampled request."""
+    """Turns each open issue's strategies into the smallest plan that would settle them.
+
+    Two passes, and the split matters. The first builds a candidate per issue
+    per strategy with a real population and a real sample - deterministic work
+    the engine must do, because a sample nobody can reproduce is a sample nobody
+    can defend. The second asks what the plan should be: what the case already
+    holds and therefore need not be asked for again, and which candidates are
+    one request to a taxpayer rather than several.
+
+    Without the second pass a letter arrives asking for everything that could
+    conceivably help, including documents already sitting in the case, which is
+    how a taxpayer learns their responses are not being read.
+    """
+    candidates, workings = await _candidates(session, round_, states, exception_ids)
+    built = await plan(session, round_.case_id, candidates)
+
     created = 0
+    for request in built.requests:
+        work = workings.get(request.document_kind, [])
+        sample = [item for _, items in work for item in items][: max(len(work), 1) * 12]
+        population_value = request.population_value
+
+        record = EvidenceRecommendation(
+            round_id=round_.id,
+            # The issue that raised it first, kept because the column is not
+            # nullable and every request still has an origin. Every issue it
+            # serves is on the link table below.
+            flag_state_id=next(iter(request.issues)),
+            document_kind=request.document_kind,
+            proves=request.proves,
+            expected_resolution=request.expected_resolution,
+            evidence_held=request.evidence_held,
+            scope=request.scope,
+            rationale=(
+                request.withheld
+                or f"Raised by {'; '.join(request.issue_titles)}. "
+                f"{request.population_count} affected transaction(s) identified."
+            ),
+            population_count=request.population_count,
+            population_value=population_value or None,
+            sample_count=len(sample),
+            sample_value=quantise(
+                sum((abs(item.exception.amount or Decimal(0)) for item in sample), start=Decimal(0))
+            )
+            or None,
+            sampling_method=request.sampling_method,
+            sampling_criteria=list(request.sampling_criteria),
+            priority=request.priority,
+            # A request the plan withheld is put to the auditor as rejected with
+            # its reason rather than hidden: "we did not ask because we already
+            # have it" is a decision they may disagree with.
+            status=(RecommendationStatus.REJECTED if request.withheld else RecommendationStatus.PROPOSED),
+            origin=RecommendationOrigin.SYSTEM,
+        )
+        session.add(record)
+        await session.flush()
+
+        for state_id, covers in request.issues.items():
+            session.add(
+                RecommendationIssue(recommendation_id=record.id, flag_state_id=state_id, covers=covers)
+            )
+
+        for item in sample:
+            session.add(
+                RecommendationSample(
+                    recommendation_id=record.id,
+                    register_row_id=item.exception.register_row_id,
+                    reference=item.exception.reference,
+                    amount=item.exception.amount,
+                    vat_amount=item.exception.vat_impact,
+                    selection_reason=item.reason,
+                    rank=item.rank,
+                )
+            )
+
+        if not request.withheld:
+            created += 1
+            session.add(
+                InvestigationEvent(
+                    case_id=round_.case_id,
+                    round_number=round_.round_number,
+                    event_type=EventType.EVIDENCE_RECOMMENDED,
+                    title=f"Recommended: {request.label()}",
+                    detail={
+                        "issues": len(request.issues),
+                        "population": request.population_count,
+                        "sample": len(sample),
+                        "priority": request.priority,
+                    },
+                )
+            )
+
+    for note in built.notes:
+        session.add(
+            InvestigationEvent(
+                case_id=round_.case_id,
+                round_number=round_.round_number,
+                event_type=EventType.EVIDENCE_RECOMMENDED,
+                title="Evidence plan",
+                detail={"note": note},
+            )
+        )
+    return created
+
+
+async def _candidates(session, round_, states, exception_ids):
+    """One candidate per open issue per strategy, with its population and sample.
+
+    Deterministic throughout: which transactions, how many, worth how much, and
+    which of them the sampling method picked. Nothing here is a judgement, which
+    is why none of it is asked of a model.
+    """
+    candidates: list[Candidate] = []
+    workings: dict[DocumentKind, list] = {}
+
     for flag_data, state in states:
         if state.status in (FlagStatus.RESOLVED, FlagStatus.NOT_APPLICABLE):
             continue
@@ -691,52 +807,24 @@ async def _recommend_evidence(session, round_, states, exception_ids, result_ids
                 sum((abs(item.exception.amount or Decimal(0)) for item in sample), start=Decimal(0))
             )
 
-            recommendation = EvidenceRecommendation(
-                round_id=round_.id,
-                flag_state_id=state.id,
-                document_kind=strategy.document_kind,
-                proves=strategy.proves,
-                rationale=f"Raised by {flag_data.definition.title}. "
-                f"{len(population)} affected transaction(s) identified.",
-                population_count=len(population),
-                population_value=population_value or None,
-                sample_count=len(sample),
-                sample_value=sample_value or None,
-                sampling_method=strategy.sampling.method,
-                sampling_criteria=list(strategy.sampling.criteria),
-                priority=strategy.priority,
-                status=RecommendationStatus.PROPOSED,
-                origin=RecommendationOrigin.SYSTEM,
-            )
-            session.add(recommendation)
-            await session.flush()
-
-            for item in sample:
-                session.add(
-                    RecommendationSample(
-                        recommendation_id=recommendation.id,
-                        register_row_id=item.exception.register_row_id,
-                        reference=item.exception.reference,
-                        amount=item.exception.amount,
-                        vat_amount=item.exception.vat_impact,
-                        selection_reason=item.reason,
-                        rank=item.rank,
-                    )
-                )
-            created += 1
-
-            session.add(
-                InvestigationEvent(
-                    case_id=round_.case_id,
-                    round_number=round_.round_number,
-                    event_type=EventType.EVIDENCE_RECOMMENDED,
-                    title=f"Recommended: {strategy.document_kind.value.replace('_', ' ').title()}",
-                    detail={
-                        "flag": flag_data.definition.code,
-                        "population": len(population),
-                        "sample": len(sample),
-                        "priority": strategy.priority,
-                    },
+            candidates.append(
+                Candidate(
+                    flag_state_id=state.id,
+                    issue_title=flag_data.definition.title,
+                    document_kind=strategy.document_kind,
+                    proves=strategy.proves,
+                    expected_resolution=(
+                        f"Settles {flag_data.definition.title.lower()} for the transactions it "
+                        f"covers, or shows the treatment was right."
+                    ),
+                    priority=strategy.priority,
+                    population_count=len(population),
+                    population_value=population_value or None,
+                    references=tuple(item.exception.reference for item in sample),
+                    sampling_method=strategy.sampling.method,
+                    sampling_criteria=tuple(strategy.sampling.criteria),
                 )
             )
-    return created
+            workings.setdefault(strategy.document_kind, []).append((state.id, sample))
+            _ = sample_value
+    return candidates, workings

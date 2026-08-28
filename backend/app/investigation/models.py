@@ -794,6 +794,23 @@ class EvidenceRecommendation(Base):
     )
     #: An auditor note narrowing or widening what is being asked for.
     scope_note: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    #: What decision becomes possible if this evidence is sufficient. Distinct
+    #: from `proves`, which is what the document would demonstrate: one is the
+    #: fact, the other is what the auditor could then conclude.
+    expected_resolution: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    #: What the case already holds that bears on this request, so the taxpayer
+    #: is never asked twice. Empty means nothing relevant is held; a request
+    #: made anyway despite something being held must say why it is insufficient.
+    evidence_held: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    #: period, transaction_refs, counterparties, accounts. Structured rather
+    #: than prose because the letter has to render it and the auditor has to be
+    #: able to narrow it - a scope only a human can read cannot be edited by one
+    #: and then relied on by the composer.
+    scope: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+    #: Each auditor edit, with what it was before. An approved request that was
+    #: changed is not the same request the engine proposed, and the letter is
+    #: built from the change rather than the proposal.
+    edits: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
     origin: Mapped[RecommendationOrigin] = mapped_column(
         SAEnum(RecommendationOrigin, name="recommendation_origin"), nullable=False
     )
@@ -803,6 +820,30 @@ class EvidenceRecommendation(Base):
     samples: Mapped[list["RecommendationSample"]] = relationship(
         cascade="all, delete-orphan", lazy="selectin"
     )
+
+
+class RecommendationIssue(Base):
+    """Which issues one evidence request would help resolve.
+
+    A request links to several, not one. Two issues asking for the same
+    supplier's invoices are one request to the taxpayer, and consolidating them
+    is what stops the letter reading as a shopping list - but the trace back to
+    every issue it serves has to survive that consolidation, or the auditor
+    cannot see what answering it would settle.
+    """
+
+    __tablename__ = "recommendation_issues"
+    __table_args__ = (UniqueConstraint("recommendation_id", "flag_state_id", name="uq_recommendation_issue"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    recommendation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("evidence_recommendations.id", ondelete="CASCADE"), index=True
+    )
+    flag_state_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("flag_states.id", ondelete="CASCADE"), index=True
+    )
+    #: How many transactions of this issue's population this request covers.
+    covers: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
 
 class RecommendationSample(Base):
