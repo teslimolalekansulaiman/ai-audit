@@ -229,7 +229,11 @@ function RecommendationCard({
           <p className="mt-1.5 text-sm text-slate-700">
             <span className="text-slate-500">Should prove:</span> {recommendation.proves}
           </p>
-          {recommendation.expectedResolution ? (
+          {/* On a consolidated request this sentence is a list of the same issue
+              titles the trace above already carries, with their coverage. The
+              letter has no trace and still needs the sentence; this screen does
+              not need it twice. */}
+          {recommendation.expectedResolution && recommendation.issues.length <= 1 ? (
             <p className="mt-1 text-sm text-slate-700">
               <span className="text-slate-500">If sufficient:</span> {recommendation.expectedResolution}
             </p>

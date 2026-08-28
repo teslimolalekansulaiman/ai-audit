@@ -810,8 +810,12 @@ async def _candidates(session, round_, states, exception_ids):
                     issue_title=flag_data.definition.title,
                     document_kind=strategy.document_kind,
                     proves=strategy.proves,
+                    # The title is quoted rather than folded into the sentence.
+                    # Lowercasing it to read mid-sentence also lowercased the
+                    # proper nouns inside it, and "vat return" is not a thing
+                    # anyone would sign their name under.
                     expected_resolution=(
-                        f"Settles {flag_data.definition.title.lower()} for the transactions it "
+                        f'Settles "{flag_data.definition.title}" for the transactions it '
                         f"covers, or shows the treatment was right."
                     ),
                     priority=strategy.priority,

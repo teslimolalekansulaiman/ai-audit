@@ -284,8 +284,12 @@ function CompletenessPanel({ completeness }: { completeness: Completeness }) {
 
         <div className="bg-white px-5 py-3.5">
           <p className="text-[11px] font-semibold tracking-wider text-slate-500 uppercase">Coverage</p>
+          {/* Denominated in the round's own checks, which is a different
+              population from the phase-1 rule count above: two numbers using
+              the word "check" on one screen, and the reader cannot reconcile
+              them unless each says what it counts. */}
           <p className="mt-1.5 text-sm text-slate-900">
-            {checksRan} of {checksTotal} checks ran
+            {checksRan} of {checksTotal} checks in this round ran
           </p>
           {gaps.length === 0 ? (
             <p className="mt-0.5 text-xs text-brand-700">Every check in the catalogue could run.</p>

@@ -167,6 +167,15 @@ class TestWhatARequestSays:
         proposed = await recommendations(client, investigated)
         assert any(r["scope"].get("counterparties") for r in proposed)
 
+    async def test_it_quotes_the_issue_rather_than_recasing_it(self, client, investigated):
+        """Folding a title into a sentence lowercased the proper nouns inside
+        it, and "vat return" is not something anyone signs their name under."""
+        proposed = await recommendations(client, investigated)
+        single = [r for r in proposed if len(r["issues"]) == 1 and r["expected_resolution"]]
+        assert single, "the demo pack raises issues that each need their own document"
+        for record in single:
+            assert record["issues"][0]["flag_title"] in record["expected_resolution"]
+
 
 class TestTheScopeTheAuditorSetIsReadableBack:
     """A scope that reaches the letter but cannot be read back is a scope the
