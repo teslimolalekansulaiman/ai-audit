@@ -163,8 +163,18 @@ class TestInvoiceCompleteness:
         outcome = _fires(_sales([_row(counterparty_tax_id=None)]), "DATA-021", 1)
         assert "Acme Trading" in outcome.failures[0].description
 
-    def test_data_021_ignores_an_unnamed_retail_sale(self):
-        _clean(_sales([_row(counterparty_name=None, counterparty_tax_id=None)]), "DATA-021")
+    def test_data_021_says_so_when_no_line_names_a_customer(self):
+        """An unnamed cash sale is out of scope, so the rule tested nothing.
+
+        Reporting a pass here would say the customer identification on this
+        register was checked and was fine, when no line carried a customer at
+        all.
+        """
+        outcome = _outcome(
+            _sales([_row(counterparty_name=None, counterparty_tax_id=None)]), "DATA-021"
+        )
+        assert outcome.status is RuleStatus.NOT_RUN
+        assert "nothing was tested" in outcome.skipped_reason
 
     @pytest.mark.parametrize("rule_id", ["DATA-022", "DATA-023"])
     def test_the_e_invoicing_rules_report_that_they_cannot_run(self, rule_id):
@@ -274,10 +284,22 @@ class TestOutputVat:
     def test_vat_math_001_fires_just_beyond_the_tolerance(self):
         _fires(_sales([_row(vat_charged=Decimal("151.01"))]), "VAT-MATH-001", 1)
 
-    def test_vat_math_001_reports_how_much_was_not_examined(self):
-        """A register with no stated treatment leaves nothing to check, and
-        saying "0 exceptions" without saying that would be misleading."""
-        outcome = _clean(_sales([_row(supply_category=None)]), "VAT-MATH-001")
+    def test_vat_math_001_does_not_pass_a_register_it_could_not_rate_check(self):
+        """The failure a real register exposed.
+
+        With no supply category column nothing is labelled standard rated, so
+        the 15% check examines no rows - and used to report "Output VAT is the
+        taxable consideration at the standard rate: passed".
+        """
+        outcome = _outcome(_sales([_row(supply_category=None)]), "VAT-MATH-001")
+        assert outcome.status is RuleStatus.NOT_RUN
+        assert "nothing was tested" in outcome.skipped_reason
+
+    def test_vat_math_001_reports_how_much_it_could_not_examine(self):
+        """Where some lines are labelled and some are not, it says how many."""
+        rows = [_row("INV-1"), _row("INV-2", supply_category=None)]
+        outcome = _clean(_sales(rows), "VAT-MATH-001")
+        assert outcome.evaluated == 1
         assert "not_examined" in outcome.metrics
 
     def test_vat_math_002_checks_the_line_adds_up(self):
@@ -312,8 +334,10 @@ class TestInputVat:
         blocked = _row("PI-1", description="Client entertainment", recoverable_flag=False)
         _clean(_purchases([blocked]), "VAT-MATH-011")
 
-    def test_vat_math_011_ignores_an_ordinary_purchase(self):
-        _clean(_purchases([_row("PI-1", description="Office supplies")]), "VAT-MATH-011")
+    def test_vat_math_011_says_so_when_no_purchase_is_blocked_or_exempt(self):
+        """No blocked purchase means the blocked-expense rule tested nothing."""
+        outcome = _outcome(_purchases([_row("PI-1", description="Office supplies")]), "VAT-MATH-011")
+        assert outcome.status is RuleStatus.NOT_RUN
 
     def test_vat_math_012_requires_a_valid_supplier_vatin(self):
         _clean(_purchases([_row("PI-1")]), "VAT-MATH-012")
@@ -445,8 +469,12 @@ class TestDuplicates:
         note = _row("CN-001", original_invoice_number="INV-0001")
         _fires(_sales([note, _row("CN-001", original_invoice_number="INV-0001")]), "DUP-004", 1)
 
-    def test_dup_004_passes_with_no_credit_notes(self):
-        _clean(_sales([_row()]), "DUP-004")
+    def test_dup_004_says_so_with_no_credit_notes(self):
+        """A register with no credit notes has had its credit notes checked
+        exactly as much as a register with none has credit notes."""
+        outcome = _outcome(_sales([_row()]), "DUP-004")
+        assert outcome.status is RuleStatus.NOT_RUN
+        assert "credit notes" in outcome.skipped_reason.lower()
 
 
 class TestCutOff:

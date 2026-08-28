@@ -292,8 +292,9 @@ class TestOutputReconciliation:
         )
         assert outcome.failures[0].amount_sar == Decimal("150.00")
 
-    def test_a_register_with_no_credit_notes_passes_trivially(self):
-        clean(case(sales=SALES, returned=vat_return()), "REC-OUT-004")
+    def test_a_register_with_no_credit_notes_is_not_a_pass(self):
+        """Nothing to net off is not the same as the netting having been checked."""
+        not_run_for(case(sales=SALES, returned=vat_return()), "REC-OUT-004", "credit notes")
 
 
 class TestInputReconciliation:
