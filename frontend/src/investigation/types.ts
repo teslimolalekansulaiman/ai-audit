@@ -482,6 +482,47 @@ export interface Breakdown {
   items: BreakdownItem[]
 }
 
+/** One assertion of a side's figures, and whether it is available at all. */
+export interface ReconciliationSource {
+  key: string
+  label: string
+  net: string | null
+  vat: string | null
+  lines: number
+  /** Empty when present; otherwise why this source could not be read. */
+  absent: string
+}
+
+/** One edge of the triangle, drawn or explicitly not drawn. */
+export interface ReconciliationLeg {
+  left: string
+  right: string
+  label: string
+  /** What a difference on this edge points at — different for each of the three. */
+  meaning: string
+  netDifference: string | null
+  vatDifference: string | null
+  /** Empty when drawn; otherwise which source was missing. */
+  blocked: string
+}
+
+/**
+ * One side of the return, seen from every source that can speak to it.
+ *
+ * Two sources say the numbers differ. Three can say which of them is wrong,
+ * because when two agree and one does not, the odd one out is where the error
+ * is — and no pair of two-way reconciliations reaches that conclusion.
+ */
+export interface Triangle {
+  side: string
+  label: string
+  reading: string
+  /** The source the other two disagree with, where all three edges were drawn. */
+  oddOneOut: string | null
+  sources: ReconciliationSource[]
+  legs: ReconciliationLeg[]
+}
+
 /**
  * One half of the return, reconciled at both levels at once.
  *
@@ -497,6 +538,8 @@ export interface ReconciliationSide {
   /** What this side leaves unexplained at the tax level — the only level that is money. */
   unexplainedVat: string | null
   entries: Reconciliation[]
+  /** The three sources for this side. Absent on the overview. */
+  triangle: Triangle | null
 }
 
 export interface ReconciliationView {

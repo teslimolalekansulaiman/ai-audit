@@ -68,7 +68,26 @@ def credit_note(number="CN-0001", against="INV-0001", **kwargs) -> RowView:
 
 
 def register(rows, kind=DatasetKind.SALES_REGISTER) -> RegisterView:
-    return RegisterView(dataset_id=None, kind=kind, rows=list(rows))
+    """A register with its totals, computed the way ingestion computes them.
+
+    The totals were left at zero here for a long time, which quietly meant every
+    test comparing a register against a return was comparing against nothing.
+    A credit note reduces the population rather than adding to it, which is what
+    ``contributes`` decides, so the sum has to go through it.
+    """
+    lines = list(rows)
+    return RegisterView(
+        dataset_id=None,
+        kind=kind,
+        rows=lines,
+        total_amount=_total(r.contributes(r.amount_excl_vat) for r in lines),
+        total_vat=_total(r.contributes(r.vat_charged) for r in lines),
+        total_gross=_total(r.contributes(r.total_incl_vat) for r in lines),
+    )
+
+
+def _total(values) -> Decimal:
+    return sum((value for value in values if value is not None), Decimal("0.00"))
 
 
 def vat_return(*, amounts=None, vats=None, period=PERIOD) -> ReturnView:

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import { humanise, sar } from '../../investigation/display'
 import type {
-  Breakdown, Reconciliation, ReconciliationSide, ReconciliationView,
+  Breakdown, Reconciliation, ReconciliationSide, ReconciliationView, Triangle,
 } from '../../investigation/types'
 import { ChevronIcon } from '../Icons'
 import { StateNotice } from '../StateNotice'
@@ -121,12 +121,102 @@ function Side({ caseId, round, side }: {
         )}
       </header>
 
+      {side.triangle ? <TrianglePanel triangle={side.triangle} /> : null}
+
       <div className="divide-y divide-slate-100 border-t border-slate-200">
         {side.entries.map((entry) => (
           <Level key={entry.kind} caseId={caseId} round={round} entry={entry} />
         ))}
       </div>
     </section>
+  )
+}
+
+/**
+ * The three sources for one side, and the comparisons between them.
+ *
+ * A two-way reconciliation says the numbers differ. With two figures and one
+ * difference there is nothing to break the tie, so it cannot say which is
+ * wrong. Three independent sources can — when two agree and one does not, the
+ * odd one out is where the error is.
+ *
+ * A leg that could not be drawn is shown saying which source it was waiting
+ * for, never omitted: a comparison an auditor cannot see missing is a clean
+ * result they have no reason to doubt.
+ */
+function TrianglePanel({ triangle }: { triangle: Triangle }) {
+  const missing = triangle.sources.filter((source) => source.absent).length
+
+  return (
+    <div className="border-t border-slate-200 bg-slate-50/70 px-5 py-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h4 className="text-xs font-semibold tracking-wide text-slate-700 uppercase">
+          Three-way comparison
+        </h4>
+        <span className="text-[11px] text-slate-500">
+          {triangle.sources.length - missing} of {triangle.sources.length} sources held
+        </span>
+      </div>
+      <p className="mt-1 max-w-3xl text-xs leading-relaxed text-slate-600">{triangle.reading}</p>
+
+      <div className="mt-3 grid gap-px overflow-hidden rounded-lg bg-slate-200 sm:grid-cols-3">
+        {triangle.sources.map((source) => {
+          const isOdd = triangle.oddOneOut === source.key
+          return (
+            <div
+              key={source.key}
+              className={`px-4 py-3 ${
+                source.absent ? 'bg-slate-100' : isOdd ? 'bg-rose-50' : 'bg-white'
+              }`}
+            >
+              <p className="flex items-center gap-1.5 text-[11px] tracking-wide text-slate-500 uppercase">
+                {source.label}
+                {isOdd ? (
+                  <span className="rounded bg-rose-100 px-1 py-0.5 text-[9px] font-semibold text-rose-700">
+                    Odd one out
+                  </span>
+                ) : null}
+              </p>
+              {source.absent ? (
+                <p className="mt-1 text-[11px] leading-snug text-slate-500">{source.absent}</p>
+              ) : (
+                <>
+                  <p className="mt-1">
+                    <Figure value={sar(source.vat)} className={isOdd ? 'text-sm font-semibold text-rose-700' : 'text-sm'} />
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-400">
+                    on <Figure value={sar(source.net)} className="text-[11px]" />
+                    {source.lines > 0 ? ` · ${source.lines} line(s)` : ''}
+                  </p>
+                </>
+              )}
+            </div>
+          )
+        })}
+      </div>
+
+      <ul className="mt-3 space-y-1.5">
+        {triangle.legs.map((leg) => {
+          const agrees =
+            !leg.blocked && leg.vatDifference !== null && Math.abs(Number(leg.vatDifference)) < 1
+          return (
+            <li key={`${leg.left}-${leg.right}`} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs">
+              <span className="font-medium text-slate-700">{leg.label}</span>
+              {leg.blocked ? (
+                <span className="text-slate-500">— not drawn. {leg.blocked}</span>
+              ) : (
+                <>
+                  <span className={agrees ? 'text-brand-700' : 'text-rose-700'}>
+                    {agrees ? 'agree' : `differ by SAR ${sar(leg.vatDifference)}`}
+                  </span>
+                  <span className="w-full text-[11px] leading-snug text-slate-500">{leg.meaning}</span>
+                </>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+    </div>
   )
 }
 

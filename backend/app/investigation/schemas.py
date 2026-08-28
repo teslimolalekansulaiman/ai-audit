@@ -706,6 +706,51 @@ class BreakdownOut(Model):
     items: list[BreakdownItemOut] = []
 
 
+class SourceOut(Model):
+    """One assertion of a side's figures, and whether it is available at all."""
+
+    key: str
+    label: str
+    net: Decimal | None = None
+    vat: Decimal | None = None
+    lines: int = 0
+    #: Empty when present; otherwise why this source could not be read.
+    absent: str = ""
+
+
+class LegOut(Model):
+    """One edge of the triangle, drawn or explicitly not drawn."""
+
+    left: str
+    right: str
+    label: str
+    #: What a difference on this particular edge points at - which is different
+    #: for each of the three, and is the reason for drawing three.
+    meaning: str
+    net_difference: Decimal | None = None
+    vat_difference: Decimal | None = None
+    #: Empty when drawn; otherwise which source was missing.
+    blocked: str = ""
+
+
+class TriangleOut(Model):
+    """One side of the return, seen from every source that can speak to it.
+
+    Two sources say the numbers differ. Three can say which of them is wrong,
+    because when two agree and one does not, the odd one out is where the error
+    is - and no pair of two-way reconciliations reaches that conclusion.
+    """
+
+    side: ReconciliationSide
+    label: str
+    #: What the triangle establishes, or why it could not be closed.
+    reading: str
+    #: The source the other two disagree with, where all three edges were drawn.
+    odd_one_out: str | None = None
+    sources: list[SourceOut] = []
+    legs: list[LegOut] = []
+
+
 class ReconciliationSideOut(Model):
     """One half of the return, reconciled at both levels at once.
 
@@ -719,6 +764,9 @@ class ReconciliationSideOut(Model):
     #: What the pair of figures below jointly indicates. Derived in Python from
     #: which of them differs, never asserted where the evidence is one-sided.
     reading: str
+    #: The three sources for this side and the comparisons between them. Absent
+    #: on the overview, which is a net position rather than a population.
+    triangle: TriangleOut | None = None
     #: The net difference this side leaves unexplained, at the tax level, which
     #: is the only level that is money.
     unexplained_vat: Decimal | None = None

@@ -23,6 +23,7 @@ from ..domain.money import MaterialityPolicy, quantise
 from ..models import AuditCase, CaseDocument, Taxpayer
 from ..rules.coverage import DocumentCoverage
 from ..rules.rulebook import Phase, rulebook
+from ..rules.triangle import Triangle, triangle
 from . import correspondence as corr
 from . import exception_log as exception_log_service
 from . import schemas as S
@@ -727,11 +728,57 @@ async def reconciliation_view(
     entries = [S.ReconciliationOut.model_validate(r, from_attributes=True) for r in records]
     for entry in entries:
         entry.measures = _MEASURES.get(entry.kind, "")
+
+    # The three-way sits beside the bridges rather than replacing them: a bridge
+    # explains one difference in full - declared, reconstructed, explained, what
+    # is left - while the triangle says which of three sources to believe. Built
+    # from the current documents, since it is a comparison of what is held.
+    ctx = await build_rule_context(session, case_id)
+    sides = _sides(entries)
+    for side in sides:
+        found = triangle(ctx, side.side)
+        if found is not None:
+            side.triangle = _triangle_out(found)
+
     return S.ReconciliationView(
         round_number=round_.round_number,
-        sides=_sides(entries),
+        sides=sides,
         reconciliations=entries,
         notices=list(_NOTICES),
+    )
+
+
+def _triangle_out(found: Triangle) -> S.TriangleOut:
+    """One side's three sources and three edges, as the API states them."""
+    odd = found.odd_one_out()
+    return S.TriangleOut(
+        side=found.side,
+        label=found.label,
+        reading=found.reading(),
+        odd_one_out=odd.value if odd is not None else None,
+        sources=[
+            S.SourceOut(
+                key=source.key.value,
+                label=source.label,
+                net=source.net,
+                vat=source.vat,
+                lines=source.lines,
+                absent=source.absent,
+            )
+            for source in found.sources
+        ],
+        legs=[
+            S.LegOut(
+                left=leg.left.value,
+                right=leg.right.value,
+                label=leg.label,
+                meaning=leg.meaning,
+                net_difference=leg.net_difference,
+                vat_difference=leg.vat_difference,
+                blocked=leg.blocked,
+            )
+            for leg in found.legs
+        ],
     )
 
 

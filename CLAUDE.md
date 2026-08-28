@@ -101,7 +101,11 @@ Enforced by `tests/test_ambiguity_suppression.py`.
   duplicate scoring, dates and VAT computation are Python. The model chooses
   the question; the engine answers it.
 - **No confidence numbers from a model.** Evidence grade is derived in Python
-  from the tool-call record — which tests ran, and what came back.
+  from the tool-call record — which tests ran, and what came back. This holds
+  for evidence requests too: an AI-proposed request carries a **priority** and a
+  stated **why required**, and no confidence rating. A model's "HIGH" is fake
+  precision an auditor cannot act on; a priority and a reason are both things
+  they can argue with.
 
 ## 4. One issue per cause, not one per row
 
@@ -109,12 +113,19 @@ The consolidation layer (`app/investigation/consolidation.py`) groups by cause.
 A screen of 156 identical findings hides the four that are not identical.
 Optimise for few defensible findings with a next action, never for count.
 
-## 5. The spec is the registry
+## 5. The spec is the registry for rules, and only for rules
 
 `app/spec/audit_rules_spec.json` owns rule identity, phase, required documents,
 tolerance and severity. Python owns the check. `coverage()` compares both
 directions and the build fails if they disagree — a rule in the spec with no
 implementation would otherwise look like a rule that passes.
+
+**It is authoritative over the deterministic rules and nothing else.** Where a
+rule's declared severity or output would contradict the semantic model — an
+observation being raised as a Critical, a limitation of the file being reported
+as taxpayer non-compliance — the model wins and the rule is suppressed,
+downgraded or re-cast accordingly. The registry says what to check; it does not
+get to say what a finding is.
 
 ## 6. No provider knowledge outside the adapter layer
 
