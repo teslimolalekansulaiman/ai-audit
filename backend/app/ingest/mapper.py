@@ -177,6 +177,47 @@ class Mapping:
             "complete": self.complete,
         }
 
+    @classmethod
+    def from_dict(cls, stored: dict) -> Mapping | None:
+        """A mapping read back from what :meth:`as_dict` wrote.
+
+        Used to put an auditor's confirmation against the mapping the file
+        actually produced, rather than against one re-derived from a sheet that
+        may since have been replaced.
+        """
+        kind = stored.get("document_kind")
+        if not kind:
+            return None
+        try:
+            document_kind = DocumentKind(kind)
+        except ValueError:
+            return None
+        return cls(
+            document_kind=document_kind,
+            header_row=stored.get("header_row"),
+            headers=tuple(stored.get("headers") or ()),
+            fingerprint=stored.get("fingerprint", ""),
+            bindings=tuple(
+                FieldBinding(
+                    field=item["field"],
+                    resolution=Resolution(item["resolution"]),
+                    column_index=item.get("column_index"),
+                    header=item.get("header", ""),
+                    confidence=float(item.get("confidence") or 0.0),
+                    candidates=tuple(
+                        Candidate(
+                            column_index=c["column_index"],
+                            header=c.get("header", ""),
+                            confidence=float(c.get("confidence") or 0.0),
+                        )
+                        for c in item.get("candidates") or ()
+                    ),
+                    note=item.get("note", ""),
+                )
+                for item in stored.get("bindings") or ()
+            ),
+        )
+
 
 # ------------------------------------------------------------------- normalising
 def normalise_header(value: object) -> str:

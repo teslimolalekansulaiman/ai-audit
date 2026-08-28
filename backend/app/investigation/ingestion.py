@@ -310,7 +310,7 @@ async def rebuild_dataset(session: AsyncSession, case_id: uuid.UUID, kind: Docum
     if dataset_kind is DatasetKind.VAT_RETURN:
         _ingest_vat_return(session, dataset, sources)
     elif dataset_kind in (DatasetKind.SALES_REGISTER, DatasetKind.PURCHASE_REGISTER):
-        _ingest_registers(session, dataset, sources, kind)
+        await _ingest_registers(session, dataset, sources, kind)
     elif dataset_kind is DatasetKind.BANK_STATEMENT:
         _ingest_bank_statement(session, dataset, sources)
     elif dataset_kind is DatasetKind.TRIAL_BALANCE:
@@ -394,7 +394,43 @@ def _ingest_vat_return(
         )
 
 
-def _ingest_registers(
+async def _parse_with_profile(
+    session: AsyncSession, data: bytes, kind: DocumentKind, sheet_name: str
+):
+    """Parses a register, applying a mapping an auditor settled for this layout.
+
+    Two passes, and only when the first one left something open. The mapper
+    resolves most files on its own, and a stored profile is keyed on a hash of
+    the header row - so the file has to be read before there is anything to
+    look up. A file that maps cleanly never touches the profile store at all,
+    and one whose layout has changed misses the hash and comes back to be
+    confirmed, which is exactly the moment a column has moved.
+    """
+    from ..ingest.profiles import lookup
+
+    parsed = parse_register(data, kind, sheet_name)
+    mapping = parsed.mapping
+    if mapping is None or mapping.complete or not mapping.fingerprint:
+        return parsed
+
+    stored = await lookup(session, mapping.fingerprint, kind)
+    if stored is None:
+        return parsed
+
+    bindings = {
+        name: position
+        for name, position in (stored.bindings or {}).items()
+        if isinstance(position, int) and 0 <= position < len(mapping.headers)
+    }
+    if not bindings:
+        return parsed
+
+    stored.times_used += 1
+    stored.last_used_at = datetime.now(UTC)
+    return parse_register(data, kind, sheet_name, profile=bindings)
+
+
+async def _ingest_registers(
     session: AsyncSession,
     dataset: Dataset,
     sources: Sequence[tuple[PackSheet, CaseDocument]],
@@ -418,7 +454,7 @@ def _ingest_registers(
     periods: list[tuple] = []
 
     for index, (sheet, document) in enumerate(sources):
-        parsed = parse_register(document.data, kind, sheet.sheet_name)
+        parsed = await _parse_with_profile(session, document.data, kind, sheet.sheet_name)
         label = f"{document.filename} / {sheet.sheet_name}"
         # Row numbers are per sheet, so each source gets its own block and an
         # exception still points at a line the auditor can find.

@@ -318,6 +318,67 @@ class ValidationView(Model):
     probes: list[ProbeResultOut] = []
 
 
+# ------------------------------------------------ settling a column mapping
+class MappingCandidateOut(Model):
+    """A column that could be the one, and how well it matched."""
+
+    column_index: int
+    header: str
+    confidence: float
+
+
+class FieldBindingOut(Model):
+    """What became of one canonical field on one sheet."""
+
+    field: str
+    resolution: str
+    column_index: int | None = None
+    header: str = ""
+    confidence: float = 0.0
+    #: Populated when ambiguous, so the auditor picks rather than types. Making
+    #: someone retype a header is how a typo becomes a silently wrong binding.
+    candidates: list[MappingCandidateOut] = []
+    #: Why it could not be settled, in words an auditor can act on.
+    note: str = ""
+
+
+class SheetMappingOut(Model):
+    """One sheet's column binding, and what is still open on it."""
+
+    sheet_id: uuid.UUID
+    filename: str
+    sheet_name: str
+    document_kind: DocumentKind | None
+    header_row: int | None
+    headers: list[str]
+    #: The hash of this header row. A confirmation is remembered against it, so
+    #: the same layout resolves itself next quarter and a changed one does not.
+    fingerprint: str
+    complete: bool
+    #: The Critical field-mapping failure, when a required column is unbound.
+    failure: str | None = None
+    bindings: list[FieldBindingOut] = []
+    needs_confirmation: list[FieldBindingOut] = []
+
+
+class MappingWorkView(Model):
+    sheets: list[SheetMappingOut] = []
+    #: How many sheets the mapper settled without asking.
+    settled: int = 0
+
+
+class MappingConfirmation(BaseModel):
+    """The auditor's answer for each field they were asked about.
+
+    A column index binds the field. ``null`` means "this file does not carry
+    that column", which is a real answer and is recorded as one rather than
+    leaving the question open.
+    """
+
+    choices: dict[str, int | None]
+    confirmed_by: str = ""
+
+
 # ------------------------------------------- the spec's rulebook and its log
 class SpecExceptionOut(Model):
     """One row of the exception log, as the spec defines it.

@@ -20,7 +20,7 @@ from ..domain.documents import (
 from ..domain.spreadsheet import MAX_UPLOAD_BYTES, SpreadsheetError, checksum, inspect_workbook
 from ..ingest.classify import check_consistency
 from ..ingest.workbook import read_sheet
-from ..investigation import agent_service, chat_service, docx_template, service
+from ..investigation import agent_service, chat_service, docx_template, mappings, service
 from ..investigation import outcome as outcome_service
 from ..investigation import report as report_service
 from ..investigation import schemas as S
@@ -609,6 +609,43 @@ async def read_rule_exceptions(
 ):
     await _require_case(session, case_id)
     return await service.rule_exceptions(session, case_id, round, rule_code)
+
+
+@router.get("/documents/mappings", response_model=S.MappingWorkView)
+async def read_mappings(case_id: uuid.UUID, session: AsyncSession = Depends(get_session)):
+    """Sheets with a column binding an auditor still has to settle.
+
+    A sheet the mapper resolved on its own is not listed - only counted. What
+    needs a person is a header that matched two canonical fields, or a required
+    one that matched none, and nothing is analysed on either until it is
+    settled.
+    """
+    await _require_case(session, case_id)
+    return await mappings.pending(session, case_id)
+
+
+@router.post("/documents/mappings/{sheet_id}", response_model=S.SheetMappingOut)
+async def confirm_mapping(
+    case_id: uuid.UUID,
+    sheet_id: uuid.UUID,
+    payload: S.MappingConfirmation,
+    session: AsyncSession = Depends(get_session),
+):
+    """Records the auditor's choice of column, and remembers the layout.
+
+    Remembered only once nothing is left open, keyed on a hash of the header
+    row - so the same export resolves itself next quarter, and a layout that
+    has changed misses the hash and comes back to be confirmed.
+    """
+    await _require_case(session, case_id)
+    settled = await mappings.confirm(session, case_id, sheet_id, payload)
+    if settled is None:
+        raise HTTPException(
+            status_code=http_status.HTTP_404_NOT_FOUND,
+            detail="No such sheet on this case, or it carries no column mapping.",
+        )
+    await session.commit()
+    return settled
 
 
 @router.get("/exceptions", response_model=S.ExceptionLogView)

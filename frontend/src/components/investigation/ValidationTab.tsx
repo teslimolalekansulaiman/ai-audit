@@ -5,6 +5,7 @@ import type {
   Completeness, ProbeResult, RuleExceptionRow, RuleResult, ValidationView,
 } from '../../investigation/types'
 import { ChevronIcon } from '../Icons'
+import { ColumnMapping } from './ColumnMapping'
 import { ExceptionLog } from './ExceptionLog'
 import { Chip, Figure } from './primitives'
 
@@ -35,6 +36,13 @@ export function ValidationTab({
   // this data fit to file a return from".
   return (
     <div className="space-y-6">
+      {/*
+        Above the rules, because a rule cannot check a column nobody has
+        identified — an unsettled mapping is why a check is missing, not a
+        footnote to its result.
+      */}
+      <ColumnMapping caseId={caseId} />
+
       <ExceptionLog
         caseId={caseId}
         phase={1}

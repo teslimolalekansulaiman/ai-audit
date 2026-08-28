@@ -240,6 +240,43 @@ export interface ProbeResult {
   skippedReason: string | null; needs: string[]
 }
 
+/** A column that could be the one, and how well it matched. */
+export interface MappingCandidate {
+  columnIndex: number; header: string; confidence: number
+}
+
+/** What became of one canonical field on one sheet. */
+export interface FieldBinding {
+  field: string
+  resolution: 'MATCHED' | 'PROFILE' | 'CONFIRMED' | 'AMBIGUOUS' | 'UNRESOLVED'
+  columnIndex: number | null
+  header: string
+  confidence: number
+  /** Populated when ambiguous, so the auditor picks a column rather than typing one. */
+  candidates: MappingCandidate[]
+  note: string
+}
+
+export interface SheetMapping {
+  sheetId: string; filename: string; sheetName: string
+  documentKind: string | null
+  headerRow: number | null
+  headers: string[]
+  /** The hash of this header row. A confirmation is remembered against it. */
+  fingerprint: string
+  complete: boolean
+  /** The Critical field-mapping failure, when a required column is unbound. */
+  failure: string | null
+  bindings: FieldBinding[]
+  needsConfirmation: FieldBinding[]
+}
+
+export interface MappingWorkView {
+  sheets: SheetMapping[]
+  /** How many sheets the mapper settled without asking. */
+  settled: number
+}
+
 /**
  * One row of the exception log the rules spec defines.
  *

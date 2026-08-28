@@ -1,0 +1,139 @@
+"""Settling a column binding the mapper could not, and remembering the answer.
+
+The spec is unambiguous that column names are never assumed, which leaves one
+question it cannot answer by itself: what to do when a header genuinely matches
+two canonical fields, or matches none. The answer is to ask - once - and then
+never ask about that layout again.
+
+What makes asking once defensible is the header-row hash. A firm sends the same
+export every quarter and a practice sends the same export for every client on
+that accounting system, so a binding settled in January should resolve April's
+file silently. A layout that has actually changed misses the hash and comes
+back to be confirmed, which is precisely the moment a column has moved under
+you and the moment a silent guess would corrupt a quarter of analysis.
+
+Nothing here is analysed on a guessed column. A required field left unbound is
+a Critical field-mapping failure reported before any rule runs, and confirming
+"this file does not carry that column" is a legitimate answer that is recorded
+as one rather than left open.
+"""
+
+from __future__ import annotations
+
+import uuid
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ..domain.documents import DocumentKind
+from ..ingest.mapper import Mapping, apply_confirmation
+from ..ingest.profiles import remember
+from ..models import CaseDocument
+from . import schemas as S
+from .models import PackSheet
+
+
+async def pending(session: AsyncSession, case_id: uuid.UUID) -> S.MappingWorkView:
+    """Every sheet with a binding an auditor still has to settle."""
+    sheets = await _sheets(session, case_id)
+    outstanding = []
+    settled = 0
+    for sheet, filename in sheets:
+        mapping = Mapping.from_dict(sheet.mapping or {})
+        if mapping is None:
+            continue
+        if mapping.complete:
+            settled += 1
+            continue
+        outstanding.append(_out(sheet, filename, mapping))
+    return S.MappingWorkView(sheets=outstanding, settled=settled)
+
+
+async def confirm(
+    session: AsyncSession,
+    case_id: uuid.UUID,
+    sheet_id: uuid.UUID,
+    payload: S.MappingConfirmation,
+) -> S.SheetMappingOut | None:
+    """Applies the auditor's choices, and stores the layout if nothing is left open.
+
+    Only a mapping with nothing outstanding is remembered. Storing a
+    half-resolved one would mean the next file inherits the same open questions
+    while appearing to have been answered.
+    """
+    found = await _sheet(session, case_id, sheet_id)
+    if found is None:
+        return None
+    sheet, filename = found
+
+    mapping = Mapping.from_dict(sheet.mapping or {})
+    if mapping is None:
+        return None
+
+    settled = apply_confirmation(mapping, dict(payload.choices))
+    sheet.mapping = settled.as_dict()
+    sheet.mapping_fingerprint = settled.fingerprint
+
+    if settled.complete:
+        await remember(session, settled, confirmed_by=payload.confirmed_by or "Auditor")
+    await session.flush()
+    return _out(sheet, filename, settled)
+
+
+# --------------------------------------------------------------------- helpers
+async def _sheets(session: AsyncSession, case_id: uuid.UUID) -> list[tuple[PackSheet, str]]:
+    rows = await session.execute(
+        select(PackSheet, CaseDocument.filename)
+        .join(CaseDocument, CaseDocument.id == PackSheet.document_id)
+        .where(CaseDocument.case_id == case_id)
+        .order_by(CaseDocument.filename, PackSheet.sheet_name)
+    )
+    return [(sheet, filename) for sheet, filename in rows]
+
+
+async def _sheet(
+    session: AsyncSession, case_id: uuid.UUID, sheet_id: uuid.UUID
+) -> tuple[PackSheet, str] | None:
+    row = (
+        await session.execute(
+            select(PackSheet, CaseDocument.filename)
+            .join(CaseDocument, CaseDocument.id == PackSheet.document_id)
+            .where(CaseDocument.case_id == case_id, PackSheet.id == sheet_id)
+        )
+    ).first()
+    return (row[0], row[1]) if row else None
+
+
+def _out(sheet: PackSheet, filename: str, mapping: Mapping) -> S.SheetMappingOut:
+    """One sheet's binding, with what is open stated separately from what is not.
+
+    The candidates travel with each open field so the auditor picks a column
+    rather than typing one - the mapper already knows which columns are
+    plausible, and making a person retype a header is how a typo becomes a
+    silently wrong binding.
+    """
+    kind = _kind(sheet)
+    return S.SheetMappingOut(
+        sheet_id=sheet.id,
+        filename=filename,
+        sheet_name=sheet.sheet_name,
+        document_kind=kind,
+        header_row=mapping.header_row,
+        headers=list(mapping.headers),
+        fingerprint=mapping.fingerprint,
+        complete=mapping.complete,
+        failure=mapping.failure(),
+        bindings=[S.FieldBindingOut.model_validate(b.as_dict()) for b in mapping.bindings],
+        needs_confirmation=[
+            S.FieldBindingOut.model_validate(b.as_dict())
+            for b in (*mapping.ambiguous, *mapping.unresolved_required)
+        ],
+    )
+
+
+def _kind(sheet: PackSheet) -> DocumentKind | None:
+    for name in ("confirmed_kind", "document_kind", "detected_kind"):
+        value = getattr(sheet, name, None)
+        if isinstance(value, DocumentKind):
+            return value
+    return None

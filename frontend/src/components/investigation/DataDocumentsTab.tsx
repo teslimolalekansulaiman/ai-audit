@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
+import { ColumnMapping } from './ColumnMapping'
 import { humanise, sar } from '../../investigation/display'
 import type {
   DocumentKindOption, InvestigationSummary, PackSheet, PackSlot, SheetDetection,
@@ -171,6 +172,12 @@ export function DataDocumentsTab({ caseId, summary, isRunning, onRefresh, onRunR
           onConfirmAll={confirmAll}
         />
       ) : null}
+
+      {/*
+        Which document a sheet is, then which column is which. Both are
+        questions the file cannot answer for itself, and neither is guessed at.
+      */}
+      <ColumnMapping caseId={caseId} onSettled={onRefresh} />
 
       {challenged ? (
         <OverrideRequired

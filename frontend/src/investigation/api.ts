@@ -7,7 +7,8 @@ import type {
   CorrespondenceView,
   EvidenceView, ExceptionLogView, ExceptionStatus, Finding, FlagDetail, FlagsView,
   InvestigationSummary, OutcomeView,
-  InvestigatorView, ReconciliationView, RegulatoryView, ReportTemplate, RoundSummary,
+  InvestigatorView, MappingWorkView, ReconciliationView, RegulatoryView, ReportTemplate,
+  RoundSummary, SheetMapping,
   RuleExceptionRow, SpecException,
   RequestItem, Submission, TimelineEntry, UploadResult, ValidationView,
 } from './types'
@@ -206,6 +207,29 @@ export const investigationApi = {
 
   ruleExceptions(caseId: string, ruleCode: string, round?: number | null): Promise<RuleExceptionRow[]> {
     return request(`/cases/${caseId}/investigation/validation/${ruleCode}/exceptions${roundQuery(round)}`)
+  },
+
+  /** Sheets with a column binding an auditor still has to settle. */
+  mappings(caseId: string): Promise<MappingWorkView> {
+    return request(`/cases/${caseId}/investigation/documents/mappings`)
+  },
+
+  /**
+   * Records the auditor's choice of column, and remembers the layout.
+   *
+   * A column index binds the field; `null` means the file does not carry that
+   * column, which is a real answer rather than a way of skipping the question.
+   */
+  confirmMapping(
+    caseId: string,
+    sheetId: string,
+    choices: Record<string, number | null>,
+    confirmedBy = '',
+  ): Promise<SheetMapping> {
+    return request(`/cases/${caseId}/investigation/documents/mappings/${sheetId}`, {
+      method: 'POST',
+      body: JSON.stringify({ choices, confirmed_by: confirmedBy }),
+    })
   },
 
   /**
