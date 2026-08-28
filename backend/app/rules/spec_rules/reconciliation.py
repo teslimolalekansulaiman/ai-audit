@@ -347,7 +347,8 @@ def rec_inp_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
     if not blocked:
         return not_run(
             "The purchase register marks no VAT as non-recoverable, so there is nothing to trace "
-            "into the ledger. This is not evidence that no blocked VAT was incurred."
+            "into the ledger. This is not evidence that no blocked VAT was incurred.",
+            "non_recoverable_amount",
         )
 
     total = sum((money_or_zero(row.non_recoverable_amount) for row in blocked), ZERO)
@@ -409,7 +410,8 @@ def rec_inp_003(ctx: RuleContext, rule: SpecRule) -> Outcome:
     if all(row.non_recoverable_amount is None for row in testable):
         return not_run(
             "The purchase register does not state a non-recoverable amount, so the split between "
-            "recoverable and blocked input VAT cannot be tested."
+            "recoverable and blocked input VAT cannot be tested.",
+            "non_recoverable_amount",
         )
 
     incurred = sum((money_or_zero(row.vat_charged) for row in testable), ZERO)

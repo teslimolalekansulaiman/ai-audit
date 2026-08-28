@@ -22,7 +22,7 @@ import {
   count, documentLabel, humanise, sar,
 } from '../../investigation/display'
 import type {
-  ConsolidatedIssue, DocumentObservation, ExceptionLogView, ExceptionStatus,
+  ConsolidatedIssue, DocumentCoverage, DocumentObservation, ExceptionLogView, ExceptionStatus,
   PendingRule, RuleOutcome, SpecException,
 } from '../../investigation/types'
 import { ChevronIcon } from '../Icons'
@@ -98,6 +98,12 @@ export function ExceptionLog({
       */}
       <ObservationPanel observations={view.observations ?? []} />
 
+      {/*
+        What the files gave us, before what the rules made of it. A verdict is
+        only ever a statement about the columns that were there to read.
+      */}
+      <CoveragePanel coverage={view.coverage ?? []} />
+
       {nothingHeld ? (
         <EmptyState title={emptyTitle} message={emptyMessage} />
       ) : liveIssues.length === 0 ? (
@@ -158,12 +164,16 @@ export function ExceptionLog({
 function Coverage({ view, busy, onRefresh }: { view: ExceptionLogView; busy: boolean; onRefresh: () => void }) {
   const ran = view.outcomes.filter((o) => o.status !== 'NOT_RUN').length
   const declined = view.outcomes.length - ran
+  // Against the whole rulebook, not against the subset that happened to be
+  // eligible. "7 rules ran" reads as thorough until you know it is 7 of 63.
+  const total = view.outcomes.length + view.pending.length
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-5 py-3">
       <div className="min-w-0 space-y-1">
         <p className="text-sm text-slate-700">
-          {count(ran)} rule(s) ran{declined > 0 ? `, ${count(declined)} could not` : ''}
+          {count(ran)} of {count(total)} rule(s) reached a verdict
+          {declined > 0 ? `, ${count(declined)} could not` : ''}
           {view.pending.length > 0 ? `, ${count(view.pending.length)} waiting on a document` : ''}.
         </p>
         <p className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
@@ -508,6 +518,109 @@ function OutcomesPanel({ outcomes }: { outcomes: RuleOutcome[] }) {
  * an auditor reads past a screen of them; not told it, they work through
  * seventy-eight rows before working it out.
  */
+/**
+ * What each document supplied, field by field.
+ *
+ * The population every verdict below is a statement about. A register carrying
+ * eight of its fourteen declared fields will pass a great many checks, and each
+ * of those passes covers a narrower file than it appears to — so the gaps are
+ * listed before the verdicts, with the checks each gap cost named against it.
+ */
+function CoveragePanel({ coverage }: { coverage: DocumentCoverage[] }) {
+  const [open, setOpen] = useState<string | null>(null)
+  if (coverage.length === 0) return null
+
+  return (
+    <section className="rounded-xl border border-slate-200 bg-white">
+      <header className="border-b border-slate-200 px-5 py-3">
+        <h3 className="text-sm font-semibold text-slate-900">What the files gave us to check</h3>
+        <p className="mt-0.5 text-xs text-slate-500">
+          A check can only speak for the columns it had. Fields the file did not supply are listed
+          first, with the checks their absence cost.
+        </p>
+      </header>
+      <ul className="divide-y divide-slate-100">
+        {coverage.map((document) => {
+          const isOpen = open === document.document
+          const gaps = document.fields.filter((f) => !isCarried(f.state))
+          return (
+            <li key={document.document}>
+              <button
+                type="button"
+                onClick={() => setOpen(isOpen ? null : document.document)}
+                aria-expanded={isOpen}
+                className="flex w-full items-start gap-3 px-5 py-3 text-left transition hover:bg-slate-50"
+              >
+                <ChevronIcon className={`mt-0.5 h-4 w-4 shrink-0 text-slate-400 transition ${isOpen ? 'rotate-90' : ''}`} />
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-baseline gap-2">
+                    <span className="text-sm font-medium text-slate-900">
+                      {documentLabel(document.document)}
+                    </span>
+                    <span className="text-xs text-slate-500">{count(document.rows)} row(s)</span>
+                  </span>
+                  <span className="mt-0.5 block text-xs text-slate-600">{document.headline}</span>
+                </span>
+                {gaps.length > 0 ? (
+                  <Chip
+                    label={`${count(gaps.length)} not supplied`}
+                    tone="bg-amber-50 text-amber-800 ring-amber-200"
+                  />
+                ) : (
+                  <Chip label="Complete" tone="bg-emerald-50 text-emerald-700 ring-emerald-200" />
+                )}
+              </button>
+
+              {isOpen ? (
+                <div className="border-t border-slate-100 bg-slate-50/60 px-5 py-3">
+                  <ul className="space-y-2">
+                    {document.fields.map((entry) => (
+                      <li key={entry.name} className="flex items-start gap-2.5">
+                        <Chip label={humanise(entry.state)} tone={STATE_TONES[entry.state] ?? STATE_TONES.ABSENT} />
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-xs text-slate-700">{entry.statement}</span>
+                          {entry.costs.length > 0 ? (
+                            <span className="mt-0.5 block text-[11px] text-amber-800">
+                              Without it these checks could not run: {entry.costs.join(', ')}.
+                            </span>
+                          ) : null}
+                        </span>
+                        {entry.required ? (
+                          <span className="text-[10px] font-medium uppercase tracking-wide text-slate-400">
+                            Required
+                          </span>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+            </li>
+          )
+        })}
+      </ul>
+    </section>
+  )
+}
+
+/** Whether a field state means the rules had something to read.
+
+    SUPPLIED counts: the file did carry the column, and only this report cannot
+    say how full it is. Counting it as a gap would put the taxpayer's file at
+    fault for a detail of our own plumbing. */
+function isCarried(state: string): boolean {
+  return state !== 'EMPTY' && state !== 'ABSENT' && state !== 'NOT_IN_REGISTER'
+}
+
+const STATE_TONES: Record<string, string> = {
+  COMPLETE: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+  PARTIAL: 'bg-amber-50 text-amber-800 ring-amber-200',
+  EMPTY: 'bg-amber-50 text-amber-800 ring-amber-200',
+  ABSENT: 'bg-slate-100 text-slate-600 ring-slate-200',
+  SUPPLIED: 'bg-sky-50 text-sky-700 ring-sky-200',
+  NOT_IN_REGISTER: 'bg-slate-100 text-slate-500 ring-slate-200',
+}
+
 function ObservationPanel({ observations }: { observations: DocumentObservation[] }) {
   if (observations.length === 0) return null
   return (

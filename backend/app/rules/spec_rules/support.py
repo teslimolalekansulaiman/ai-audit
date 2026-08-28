@@ -9,11 +9,12 @@ rule spans - and nothing that decides an outcome.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from decimal import Decimal
 
 from ...domain.documents import DocumentKind
 from ...domain.ksa import KSA_PREFIX, VAT_LENGTH, VAT_TAX_TYPE_SEGMENT, normalise_digits
+from ...domain.money import quantise
 from ...investigation.enums import DatasetKind
 from ..registry import RegisterView, RuleContext
 from ..rulebook import SpecRule
@@ -126,3 +127,35 @@ def money_or_zero(value: Decimal | None) -> Decimal:
 def described(values: Iterable[tuple[str, object]]) -> dict[str, str]:
     """The figures behind a failure, as strings, dropping what is absent."""
     return {name: str(value) for name, value in values if value is not None}
+
+
+def lawful_rates(standard: Decimal) -> tuple[Decimal, ...]:
+    """The rates a taxable supply may carry when the file states no treatment.
+
+    A supply is standard rated, zero rated, exempt or outside the scope of the
+    tax. The last three carry no VAT, so a line stating none of them is still
+    confined to two arithmetic outcomes: the standard rate, or nothing. That is
+    the jurisdiction's law rather than an assumption about any file - which is
+    what makes it safe to test a line the taxpayer never labelled.
+
+    What it does not settle is *why* a line sits where it does. A rate between
+    the two is as consistent with one row aggregating a standard-rated and a
+    zero-rated supply as with an error, and the rules that use this say so
+    rather than calling the difference tax.
+    """
+    return (standard, Decimal("0"))
+
+
+def consistent_rate(
+    taxable: Decimal, charged: Decimal, rates: Iterable[Decimal], allows: Callable[[Decimal], bool]
+) -> Decimal | None:
+    """The lawful rate this line's arithmetic agrees with, if any.
+
+    Compared in money rather than in rates, so the comparison uses the rule's
+    own tolerance: a line is consistent with a rate when the VAT it carries is
+    what that rate produces on its taxable amount, within what the spec allows.
+    """
+    for rate in rates:
+        if allows(charged - quantise(taxable * rate)):
+            return rate
+    return None

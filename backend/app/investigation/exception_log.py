@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..domain.documents import DocumentKind
 from ..rules import spec_rules  # noqa: F401 - registers every implementation
+from ..rules.coverage import DocumentCoverage, coverage
 from ..rules.engine import Run, available_documents, run
 from ..rules.profile import DocumentObservation, profile
 from ..rules.registry import RuleContext
@@ -49,6 +50,10 @@ class Ledger:
     documents: set[DocumentKind]
     #: What kind of file this is, established before anything judged its contents.
     observations: list[DocumentObservation] = field(default_factory=list)
+    #: What each attached document supplied, field by field. The population the
+    #: verdicts below are a statement about, which is not the same as the
+    #: population the auditor assumes they are reading.
+    coverage: list[DocumentCoverage] = field(default_factory=list)
 
     @property
     def blocking(self) -> list[SpecException]:
@@ -147,11 +152,13 @@ async def rebuild(
     _withdraw(stored, seen, result, now)
     await session.flush()
 
+    held = available_documents(ctx)
     return Ledger(
         exceptions=_ordered(stored.values()),
         result=result,
-        documents=available_documents(ctx),
+        documents=held,
         observations=profile(ctx),
+        coverage=coverage(ctx, held, {o.rule_id: o for o in result.outcomes}),
     )
 
 

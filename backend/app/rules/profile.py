@@ -23,6 +23,7 @@ auditor reads the cause rather than the symptom.
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field
 from decimal import Decimal
 from enum import StrEnum
@@ -53,6 +54,7 @@ class ObservationKind(StrEnum):
     ANONYMISED = "ANONYMISED"
     ALL_NEGATIVE = "ALL_NEGATIVE"
     MOSTLY_NEGATIVE = "MOSTLY_NEGATIVE"
+    AMBIGUOUS_REFERENCE = "AMBIGUOUS_REFERENCE"
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,6 +85,14 @@ class DocumentObservation:
 #: Rules that test an identifier, and so fire on every row of a scrubbed file.
 IDENTIFIER_RULES: tuple[str, ...] = ("DATA-010", "DATA-021", "VAT-MATH-012", "REC-INP-002")
 
+#: Rules that ask whether a document appears more than once. A register whose
+#: references already repeat gives them an ambiguous question to answer.
+UNIQUENESS_RULES: tuple[str, ...] = ("DUP-001", "DUP-002", "DUP-003", "DUP-004", "SEQ-001")
+
+#: A handful of repeated references is a taxpayer re-using a number. Below this
+#: share of distinct references the file is not identifying its rows at all.
+DISTINCT_ENOUGH = 0.95
+
 #: Rules whose reading depends on which way the amounts point.
 SIGN_RULES: tuple[str, ...] = (
     "DATA-014",
@@ -102,7 +112,15 @@ def profile(ctx: RuleContext) -> list[DocumentObservation]:
         view = ctx.register(dataset)
         if view is None or len(view.rows) < ENOUGH:
             continue
-        found.extend(o for o in (_anonymised(view, document), _sign(view, document)) if o)
+        found.extend(
+            o
+            for o in (
+                _anonymised(view, document),
+                _sign(view, document),
+                _ambiguous_reference(view, document),
+            )
+            if o
+        )
     return found
 
 
@@ -216,4 +234,64 @@ def _sign(view: RegisterView, document: DocumentKind) -> DocumentObservation | N
             "vat total": str(vat),
         },
         qualifies=SIGN_RULES,
+    )
+
+
+def _ambiguous_reference(view: RegisterView, document: DocumentKind) -> DocumentObservation | None:
+    """Whether the reference each row is identified by actually identifies one.
+
+    Every finding this engine produces carries an ``evidence_ref``, and every
+    one of those is the row's own reference - the invoice number, where the
+    register states one. The whole exception log rests on that pointer being
+    able to single out a line. When a register re-uses one number across
+    unrelated transactions, the pointer stops pointing: an auditor opening a
+    finding against invoice 41 finds five rows, different amounts, different
+    dates, and no way to tell which the finding was about.
+
+    It also quietly changes what a duplicate check means. Those rules key on
+    more than the number precisely because two suppliers may legitimately share
+    one, so they still answer correctly here - but "no duplicates" read against
+    a register whose references already collide is a narrower statement than it
+    appears, and the auditor should be told which they are reading.
+
+    Deliberately about the engine's own contract rather than about a column. It
+    asks whether the references are distinct, not whether any particular header
+    was present, so a register from a system nobody here has seen is measured
+    the same way.
+    """
+    references = [str(r.invoice_number).strip() for r in view.rows if r.invoice_number]
+    if len(references) < ENOUGH:
+        return None
+
+    distinct = set(references)
+    share = len(distinct) / len(references)
+    if share >= DISTINCT_ENOUGH:
+        return None
+
+    repeated = Counter(references)
+    worst = repeated.most_common(1)[0]
+    collisions = sum(count - 1 for count in repeated.values() if count > 1)
+    label = "sales" if document is DocumentKind.SALES_REGISTER else "purchase"
+
+    return DocumentObservation(
+        kind=ObservationKind.AMBIGUOUS_REFERENCE,
+        document=document,
+        statement=(
+            f"The {label} register's {len(references)} lines carry only {len(distinct)} distinct "
+            f"document references; '{worst[0]}' appears {worst[1]} times on lines that differ in "
+            f"amount and date."
+        ),
+        consequence=(
+            "A finding recorded against one of these references cannot be traced back to a single "
+            "line, because the reference does not identify one. Ask for a register carrying a "
+            "unique line reference before treating any per-invoice finding as settled - and read "
+            "the duplicate checks as narrower than they look, since they are keyed on more than "
+            "the number for exactly this reason."
+        ),
+        detail={
+            "distinct references": f"{len(distinct)} of {len(references)}",
+            "repeated references": str(sum(1 for c in repeated.values() if c > 1)),
+            "extra lines behind a shared reference": str(collisions),
+        },
+        qualifies=UNIQUENESS_RULES,
     )

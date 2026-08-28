@@ -21,6 +21,7 @@ from ..domain.documents import (
 from ..domain.legal_basis import reference_for
 from ..domain.money import MaterialityPolicy, quantise
 from ..models import AuditCase, CaseDocument, Taxpayer
+from ..rules.coverage import DocumentCoverage
 from ..rules.rulebook import Phase, rulebook
 from . import correspondence as corr
 from . import exception_log as exception_log_service
@@ -2342,9 +2343,10 @@ async def exception_log(
         found, result, held = ledger.exceptions, ledger.result, ledger.documents
         counts = ledger.counts()
         observed = ledger.observations
+        covered = ledger.coverage
     else:
         found = await exception_log_service.read(session, case_id, phase=wanted)
-        result, held, counts, observed = None, set(), {}, []
+        result, held, counts, observed, covered = None, set(), {}, [], []
 
     # An issue whose rule fires because of what the file is, rather than what
     # the taxpayer did, is shown with that explanation on it. More than one can
@@ -2363,6 +2365,7 @@ async def exception_log(
         observations=[
             S.DocumentObservationOut.model_validate(o.as_dict()) for o in observed
         ],
+        coverage=[_coverage_out(document) for document in covered],
         issues=[_issue_out(issue, explains) for issue in consolidate(found)],
         exceptions=[
             S.SpecExceptionOut.model_validate(row, from_attributes=True)
@@ -2426,6 +2429,34 @@ async def decide_exception(
     if found is None or found.case_id != case_id:
         return None
     return S.SpecExceptionOut.model_validate(found, from_attributes=True)
+
+
+def _coverage_out(found: DocumentCoverage) -> S.DocumentCoverageOut:
+    """What one document supplied, as the API states it.
+
+    Ordered so the gaps come first: a field the file did not carry is the part
+    an auditor can do something about, and burying it under nine that were fine
+    is how a partial file reads as a complete one.
+    """
+    ordered = [*found.missing, *found.carried]
+    return S.DocumentCoverageOut(
+        document=found.document,
+        rows=found.rows,
+        headline=found.headline(),
+        fields=[
+            S.FieldCoverageOut(
+                name=entry.name,
+                type=entry.type,
+                required=entry.required,
+                state=str(entry.state),
+                populated=entry.populated,
+                rows=entry.rows,
+                statement=entry.statement(),
+                costs=list(entry.costs),
+            )
+            for entry in ordered
+        ],
+    )
 
 
 def _issue_out(

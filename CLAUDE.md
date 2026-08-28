@@ -39,6 +39,30 @@ and only one of them means the taxpayer is compliant.
 Enforced in `app/rules/engine.py` — `passed()` and `failures()` return
 `NOT_RUN` on an empty population — and by `tests/test_spec_rules_phase1.py`.
 
+**And the other half: declining is a last resort, not a safe default.** A rule
+that could have tested something and chose not to is as misleading as one that
+passed without looking — it just fails in the direction that looks careful. So a
+check degrades to the strongest test the available columns support, and says
+which basis it used. `_rate_check` used to skip every line on a register with no
+treatment column; a supply is standard rated, zero rated, exempt or out of
+scope, and only the first carries VAT, so the arithmetic alone confines an
+unlabelled line to two lawful answers. Testing that is weaker than checking a
+stated treatment and far stronger than silence.
+
+Three things follow, and all three are enforced:
+
+- **The population is reported before the verdicts.** `app/rules/coverage.py`
+  places every field the canonical schema declares into a state by counting, so
+  a pass is read against the columns that were actually there. A rule that
+  declines names the field that stopped it (`not_run(reason, "field")`), and the
+  absence is shown with the checks it cost.
+- **What a finding claims is no wider than what was tested.** A rate matching no
+  lawful rate is reported as unaccounted for, not as tax: one row aggregating
+  two supplies produces the same arithmetic as an error.
+- **Facts about the file come from the case, not from a document that may be
+  absent.** The audit period is the case's; reading it off the VAT return meant
+  every cut-off rule silently declined whenever no return had been uploaded.
+
 ## 3. Nothing is invented
 
 - **No fabricated regulations, article numbers or citations.** An issue is

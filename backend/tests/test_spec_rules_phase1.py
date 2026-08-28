@@ -284,23 +284,41 @@ class TestOutputVat:
     def test_vat_math_001_fires_just_beyond_the_tolerance(self):
         _fires(_sales([_row(vat_charged=Decimal("151.01"))]), "VAT-MATH-001", 1)
 
-    def test_vat_math_001_does_not_pass_a_register_it_could_not_rate_check(self):
-        """The failure a real register exposed.
+    def test_vat_math_001_tests_an_unlabelled_line_against_the_lawful_rates(self):
+        """The gap a real register exposed, and the second half of closing it.
 
-        With no supply category column nothing is labelled standard rated, so
-        the 15% check examines no rows - and used to report "Output VAT is the
-        taxable consideration at the standard rate: passed".
+        With no supply category column nothing is labelled standard rated. The
+        first version of this check examined no rows and reported a pass, which
+        was the bug. The second reported NOT_RUN, which was honest but left a
+        whole register untested. Now the arithmetic decides: a supply is
+        standard rated, zero rated, exempt or out of scope, and only the first
+        carries VAT - so an unlabelled line agrees with the standard rate, or
+        with nil, or with neither.
         """
-        outcome = _outcome(_sales([_row(supply_category=None)]), "VAT-MATH-001")
-        assert outcome.status is RuleStatus.NOT_RUN
-        assert "nothing was tested" in outcome.skipped_reason
+        _clean(_sales([_row(supply_category=None)]), "VAT-MATH-001")
+        outcome = _fires(
+            _sales([_row(supply_category=None, vat_charged=Decimal("75.00"))]),
+            "VAT-MATH-001",
+            1,
+        )
+        assert outcome.failures[0].detail["basis"] == "derived"
 
-    def test_vat_math_001_reports_how_much_it_could_not_examine(self):
-        """Where some lines are labelled and some are not, it says how many."""
+    def test_vat_math_001_still_reports_a_line_it_could_not_rate_at_all(self):
+        """A line with no taxable amount states no rate to test. Never a pass."""
+        outcome = _outcome(
+            _sales([_row(supply_category=None, amount_excl_vat=None, vat_charged=None)]),
+            "VAT-MATH-001",
+        )
+        assert outcome.status is RuleStatus.NOT_RUN
+        assert "no rate could be tested" in outcome.skipped_reason
+
+    def test_vat_math_001_says_which_basis_each_line_was_tested_on(self):
+        """A pass over stated treatments and a pass over inferred ones differ."""
         rows = [_row("INV-1"), _row("INV-2", supply_category=None)]
         outcome = _clean(_sales(rows), "VAT-MATH-001")
-        assert outcome.evaluated == 1
-        assert "not_examined" in outcome.metrics
+        assert outcome.evaluated == 2
+        assert "1 line(s) tested against the treatment they state" in outcome.metrics["stated_treatment"]
+        assert "1 line(s) state no treatment" in outcome.metrics["derived_treatment"]
 
     def test_vat_math_002_checks_the_line_adds_up(self):
         _clean(_sales([_row()]), "VAT-MATH-002")

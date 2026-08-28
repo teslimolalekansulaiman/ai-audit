@@ -14,13 +14,14 @@ Running a new round never modifies an earlier one.
 
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..domain.money import MaterialityPolicy, TolerancePolicy, quantise
+from ..models import AuditCase
 from ..probes import catalogue
 from ..probes import execute as run_probe
 from ..probes.spec import Probe, SpecError
@@ -247,6 +248,25 @@ async def _previous_states(
     return latest
 
 
+async def _audit_period(
+    session: AsyncSession, case_id: uuid.UUID, vat_return: ReturnView | None
+) -> tuple[date | None, date | None]:
+    """The period the rules measure against.
+
+    The case has carried its period since it was opened; the VAT return is one
+    document that happens to restate it. Reading the period off the return meant
+    that a case with a register and no return had no period at all, and every
+    rule that asks when something happened - a tax point, a cut-off, an invoice
+    outside the quarter - declined to run on data that could have answered it.
+    The case is the authority; the return is corroboration, and is used only
+    where the case somehow has none.
+    """
+    case = await session.get(AuditCase, case_id)
+    if case is not None and case.tax_period_from and case.tax_period_to:
+        return case.tax_period_from, case.tax_period_to
+    return getattr(vat_return, "period_from", None), getattr(vat_return, "period_to", None)
+
+
 async def build_rule_context(
     session: AsyncSession,
     case_id: uuid.UUID,
@@ -265,13 +285,14 @@ async def build_rule_context(
     datasets = await _current_datasets(session, case_id)
     views = await _build_views(session, datasets)
     vat_return = views.get(DatasetKind.VAT_RETURN)
+    period_from, period_to = await _audit_period(session, case_id, vat_return)
     return RuleContext(
         datasets=views,
         tolerance=tolerance or TolerancePolicy(),
         materiality=materiality or MaterialityPolicy(),
         round_number=round_number,
-        period_from=getattr(vat_return, "period_from", None),
-        period_to=getattr(vat_return, "period_to", None),
+        period_from=period_from,
+        period_to=period_to,
     )
 
 
@@ -313,13 +334,14 @@ async def run_round(
     views = await _build_views(session, datasets)
 
     vat_return = views.get(DatasetKind.VAT_RETURN)
+    period_from, period_to = await _audit_period(session, case_id, vat_return)
     ctx = RuleContext(
         datasets=views,
         tolerance=tolerance,
         materiality=materiality,
         round_number=round_number,
-        period_from=getattr(vat_return, "period_from", None),
-        period_to=getattr(vat_return, "period_to", None),
+        period_from=period_from,
+        period_to=period_to,
     )
 
     # 2 - execute

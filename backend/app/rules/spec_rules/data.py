@@ -245,13 +245,27 @@ def data_013(ctx: RuleContext, rule: SpecRule) -> Outcome:
     Read from the rate the file states where it states one, and from the rate
     the arithmetic implies otherwise. A line whose treatment nobody stated is
     not checked here: assuming standard rating would report every unlabelled
-    line as an exception.
+    line as an exception. That population is not left untested - VAT-MATH-010
+    and VAT-MATH-001 test it against the rates the law leaves open - but the
+    question this rule asks, whether the rate agrees with the stated treatment,
+    has no answer without a stated treatment.
     """
     expected = standard_rate()
     found: list[Failure] = []
     evaluated = 0
 
-    for document, view in registers(ctx, rule):
+    attached = registers(ctx, rule)
+    if attached and all(
+        row.supply_category is None for _, view in attached for row in view.rows
+    ):
+        return not_run(
+            "No line in the attached register(s) states how its supply was treated, so no rate "
+            "can be compared against the treatment it belongs to. The rates themselves are "
+            "tested against what the law allows by the input and output VAT rules.",
+            "supply_category",
+        )
+
+    for document, view in attached:
         party = side(document)
         for row in view.rows:
             category = row.supply_category

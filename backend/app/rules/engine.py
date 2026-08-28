@@ -87,6 +87,11 @@ class Outcome:
     metrics: dict[str, str] = field(default_factory=dict)
     #: Set only when the status is NOT_RUN. Names what was missing.
     skipped_reason: str | None = None
+    #: The canonical field(s) whose absence stopped this rule, where the rule
+    #: knows. Prose says why to a reader; this says it to the coverage report,
+    #: which turns it round and shows each missing column with the checks it
+    #: cost. A rule that declines for another reason leaves it empty.
+    blocked_fields: tuple[str, ...] = ()
 
     @property
     def count(self) -> int:
@@ -155,9 +160,17 @@ def _examined_nothing(metrics: dict[str, str]) -> str:
     )
 
 
-def not_run(reason: str) -> Outcome:
-    """Could not run, and why. Never a pass."""
-    return Outcome(rule_id="", status=RuleStatus.NOT_RUN, skipped_reason=reason)
+def not_run(reason: str, *fields: str) -> Outcome:
+    """Could not run, and why. Never a pass.
+
+    Naming the canonical field that stopped it is optional and worth doing where
+    one did: it lets the coverage report state the absence once, with every
+    check it cost listed under it, instead of the auditor reading the same
+    missing column out of five separate sentences.
+    """
+    return Outcome(
+        rule_id="", status=RuleStatus.NOT_RUN, skipped_reason=reason, blocked_fields=fields
+    )
 
 
 @dataclass(frozen=True, slots=True)

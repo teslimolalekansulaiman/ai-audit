@@ -165,3 +165,87 @@ class TestWhatItIsNot:
             assert observation.statement.endswith(".")
             assert observation.consequence.endswith(".")
             assert date.today().isoformat() not in observation.statement
+
+
+class TestAmbiguousReference:
+    """Whether the reference every finding points at actually points at one row.
+
+    Found the same way as the other two: a real register carried 78 lines under
+    50 invoice numbers, one of them re-used five times across transactions with
+    different amounts and dates. Every duplicate check passed, correctly, and
+    nothing on the screen said that the pointer under every finding was
+    ambiguous.
+    """
+
+    @staticmethod
+    def _shared(distinct: int, total: int = 20):
+        """A register whose references wrap round after `distinct` of them."""
+        return [
+            row(
+                f"PI-{i % distinct:04d}",
+                counterparty_tax_id="300012345600003",
+                counterparty_name=f"Company {i}",
+                amount_excl_vat=Decimal(f"{100 + i}.00"),
+                invoice_date=date(2025, 1, 1 + (i % 28)),
+            )
+            for i in range(total)
+        ]
+
+    def test_a_register_reusing_its_references_is_reported(self):
+        found = _observe(self._shared(distinct=5))
+        assert ObservationKind.AMBIGUOUS_REFERENCE in found
+
+    def test_a_register_with_one_reference_per_line_says_nothing(self):
+        assert ObservationKind.AMBIGUOUS_REFERENCE not in _observe(_real(20))
+
+    def test_a_single_repeated_reference_is_not_a_broken_register(self):
+        """One number re-used is a taxpayer's slip. Half of them is a file that
+        does not identify its rows, and only the second is worth a banner."""
+        rows = [*_real(19), row("PI-0001", counterparty_name="Someone Else")]
+        assert ObservationKind.AMBIGUOUS_REFERENCE not in _observe(rows)
+
+    def test_it_names_the_worst_offender_and_counts_the_collisions(self):
+        observation = _observe(self._shared(distinct=4, total=20))[
+            ObservationKind.AMBIGUOUS_REFERENCE
+        ]
+        assert "4 distinct document references" in observation.statement
+        assert observation.detail["distinct references"] == "4 of 20"
+        assert observation.detail["extra lines behind a shared reference"] == "16"
+
+    def test_it_says_what_this_costs_the_auditor(self):
+        observation = _observe(self._shared(distinct=5))[ObservationKind.AMBIGUOUS_REFERENCE]
+        assert "cannot be traced back to a single line" in observation.consequence
+
+    def test_it_qualifies_the_duplicate_rules_rather_than_contradicting_them(self):
+        """Those rules key on more than the number, so they are still right.
+
+        What the observation adds is that "no duplicates" over a register whose
+        references already collide is a narrower statement than it looks.
+        """
+        observation = _observe(self._shared(distinct=5))[ObservationKind.AMBIGUOUS_REFERENCE]
+        assert "DUP-002" in observation.qualifies
+
+    def test_too_few_rows_to_say_anything(self):
+        assert ObservationKind.AMBIGUOUS_REFERENCE not in _observe(self._shared(1, total=3))
+
+    def test_a_register_stating_no_references_at_all_is_not_accused(self):
+        """Absent is the coverage report's business, not this one's."""
+        rows = [row(None, counterparty_name=f"Company {i}") for i in range(20)]
+        assert ObservationKind.AMBIGUOUS_REFERENCE not in _observe(rows)
+
+    def test_it_reads_the_same_whatever_the_references_look_like(self):
+        """Distinctness is counted, so the shape of the strings cannot change it."""
+        latin = _observe(self._shared(distinct=5))
+        arabic = _observe(
+            [
+                row(
+                    f"فاتورة-{i % 5:04d}",
+                    counterparty_name=f"شركة {i}",
+                    amount_excl_vat=Decimal(f"{100 + i}.00"),
+                )
+                for i in range(20)
+            ]
+        )
+        assert (ObservationKind.AMBIGUOUS_REFERENCE in latin) == (
+            ObservationKind.AMBIGUOUS_REFERENCE in arabic
+        )

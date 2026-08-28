@@ -365,12 +365,44 @@ export interface ConsolidatedIssue {
   memberIds: string[]
 }
 
+/** One canonical field, and how much of it the file supplied. */
+export interface FieldCoverage {
+  /** The spec's name for it — what to call it when asking for it again. */
+  name: string
+  type: string
+  required: boolean
+  /** COMPLETE, PARTIAL, EMPTY, ABSENT or NOT_IN_REGISTER. */
+  state: string
+  populated: number
+  rows: number
+  /** The same fact in a sentence, so the screen need not teach the states. */
+  statement: string
+  /** Rules that declined because this field was not there to read. */
+  costs: string[]
+}
+
+/**
+ * What one attached document gave the rules to work with.
+ *
+ * The population every verdict on this document is a statement about. A
+ * register carrying nine of its fourteen fields will pass a great many checks,
+ * and each of those passes covers a narrower file than it appears to.
+ */
+export interface DocumentCoverage {
+  document: string
+  rows: number
+  headline: string
+  fields: FieldCoverage[]
+}
+
 /** Everything the rulebook has to say about a case at one moment. */
 export interface ExceptionLogView {
   phase: number | null
   documentsHeld: string[]
   /** What kind of file this is, established before anything judged its contents. */
   observations: DocumentObservation[]
+  /** What each document supplied, field by field. A pass says nothing about an absent column. */
+  coverage: DocumentCoverage[]
   /** One entry per underlying cause. What the screen leads with. */
   issues: ConsolidatedIssue[]
   exceptions: SpecException[]

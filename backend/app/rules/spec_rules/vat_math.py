@@ -6,10 +6,17 @@ lines the register states; nothing is inferred from a total.
 
 The recurring judgement in this domain is what to do with a line whose treatment
 nobody stated. Assuming standard rating would report every unlabelled row as an
-exception; assuming it is fine would let a mis-rated supply through. So an
-unstated treatment is neither - it is a line these rules pass over, and the
-count of them is reported so an auditor can see how much of the register was
-outside the check.
+exception; assuming it is fine would let a mis-rated supply through; passing
+over it entirely means a register with no treatment column is never checked at
+all, which is the weakest of the three and was what these rules used to do.
+
+So an unstated treatment is tested against what the law leaves open rather than
+against a guess. A supply is standard rated, zero rated, exempt or outside the
+scope, and only the first carries VAT - so a line stating a taxable amount and
+the VAT on it agrees with the standard rate, or with nil, or with neither, and
+only the last is reported. The finding says the rate is unaccounted for and
+stops there: one row aggregating two supplies produces the same arithmetic as an
+error, and which it is belongs to the investigation.
 """
 
 from __future__ import annotations
@@ -22,11 +29,13 @@ from ..engine import Failure, Outcome, failures, not_run
 from ..registry import RegisterView, RuleContext
 from ..rulebook import SpecRule, implements, standard_rate
 from .support import (
+    consistent_rate,
     described,
     is_blocked_expense,
     is_exempt,
     is_standard_rated,
     is_zero_rated,
+    lawful_rates,
     money_or_zero,
 )
 
@@ -285,7 +294,8 @@ def vat_math_013(ctx: RuleContext, rule: SpecRule) -> Outcome:
     if all(row.non_recoverable_amount is None for row in view.rows):
         return not_run(
             "The purchase register does not state a non-recoverable amount, so the split "
-            "between recoverable and blocked input VAT cannot be tested."
+            "between recoverable and blocked input VAT cannot be tested.",
+            "non_recoverable_amount",
         )
 
     found = []
@@ -320,46 +330,102 @@ def vat_math_013(ctx: RuleContext, rule: SpecRule) -> Outcome:
 
 # --------------------------------------------------------------------- helpers
 def _rate_check(view: RegisterView, rule: SpecRule, direction: str) -> Outcome:
-    """Standard-rated lines carry the standard rate on their taxable amount.
+    """Every line carries a rate the law allows, on the taxable amount stated.
 
-    Only lines the file labelled standard rated. A register that states no
-    treatment at all leaves nothing to check here, and the number of lines that
-    fell outside the check is reported rather than passed over - "0 exceptions
-    from 0 rows examined" is not a clean result.
+    Two populations, tested differently, because the file gives different
+    evidence about each.
+
+    Where the file labels a line standard rated, the test is exact: the VAT is
+    the taxable amount at the standard rate, and any difference beyond tolerance
+    is that line's error.
+
+    Where the file labels nothing, an earlier version of this check tested
+    nothing at all - a register with no treatment column had every line pass out
+    of the population, and the rule reported that it had not run. That was
+    honest but weak, because a line still states a taxable amount and the VAT
+    charged on it, and those two numbers confine it: a supply is standard rated,
+    zero rated, exempt or outside the scope, and the last three carry no VAT. So
+    an unlabelled line is tested against the rates the law leaves open, and only
+    a line agreeing with none of them is reported.
+
+    What that finding claims is deliberately narrow. A rate between the two is
+    as consistent with one row aggregating a standard-rated and a zero-rated
+    supply as with an error, so the line says the rate is unaccounted for and
+    leaves what it means to the investigation. The tax is not asserted here.
     """
     expected = standard_rate()
+    lawful = lawful_rates(expected)
     found = []
     evaluated = 0
-    unlabelled = 0
+    stated = 0
+    derived = 0
+    unusable = 0
 
     for row in view.rows:
         if row.amount_excl_vat is None or row.vat_charged is None:
+            unusable += 1
             continue
-        if not is_standard_rated(row.supply_category):
-            if row.supply_category is None:
-                unlabelled += 1
+
+        labelled = is_standard_rated(row.supply_category)
+        if not labelled and row.supply_category is not None:
+            # Labelled as something else - zero rated, exempt, out of scope.
+            # Those treatments have their own rules and are not this one's.
             continue
 
         evaluated += 1
-        computed = quantise(row.amount_excl_vat * expected)
-        difference = row.vat_charged - computed
-        if rule.tolerance.allows(difference):
+        if labelled:
+            stated += 1
+            computed = quantise(row.amount_excl_vat * expected)
+            difference = row.vat_charged - computed
+            if rule.tolerance.allows(difference):
+                continue
+            found.append(
+                Failure(
+                    description=(
+                        f"{row.reference}: {direction} VAT of {row.vat_charged} against a taxable "
+                        f"amount of {row.amount_excl_vat}, where {expected * Decimal('100')}% "
+                        f"gives {computed}."
+                    ),
+                    evidence_ref=row.reference,
+                    amount_sar=abs(difference),
+                    detail=described(
+                        [
+                            ("taxable", row.amount_excl_vat),
+                            ("charged", row.vat_charged),
+                            ("expected", computed),
+                            ("difference", difference),
+                            ("basis", "stated"),
+                        ]
+                    ),
+                    row_id=row.row_id,
+                )
+            )
             continue
+
+        derived += 1
+        agrees = consistent_rate(
+            row.amount_excl_vat, row.vat_charged, lawful, rule.tolerance.allows
+        )
+        if agrees is not None:
+            continue
+        at_standard = quantise(row.amount_excl_vat * expected)
         found.append(
             Failure(
                 description=(
-                    f"{row.reference}: {direction} VAT of {row.vat_charged} against a taxable "
-                    f"amount of {row.amount_excl_vat}, where {expected * Decimal('100')}% "
-                    f"gives {computed}."
+                    f"{row.reference}: {direction} VAT of {row.vat_charged} on a taxable amount "
+                    f"of {row.amount_excl_vat} is neither the standard rate, which gives "
+                    f"{at_standard}, nor nil. The file states no treatment for this line, so "
+                    f"which of the two it should have carried is unresolved."
                 ),
                 evidence_ref=row.reference,
-                amount_sar=abs(difference),
+                amount_sar=abs(row.vat_charged - at_standard),
                 detail=described(
                     [
                         ("taxable", row.amount_excl_vat),
                         ("charged", row.vat_charged),
-                        ("expected", computed),
-                        ("difference", difference),
+                        ("at standard rate", at_standard),
+                        ("difference from standard", row.vat_charged - at_standard),
+                        ("basis", "derived"),
                     ]
                 ),
                 row_id=row.row_id,
@@ -367,8 +433,15 @@ def _rate_check(view: RegisterView, rule: SpecRule, direction: str) -> Outcome:
         )
 
     metrics = {"expected_rate": str(expected)}
-    if unlabelled:
+    if stated:
+        metrics["stated_treatment"] = f"{stated} line(s) tested against the treatment they state"
+    if derived:
+        metrics["derived_treatment"] = (
+            f"{derived} line(s) state no treatment and were tested against the rates the law "
+            f"allows, which the file cannot narrow further"
+        )
+    if unusable:
         metrics["not_examined"] = (
-            f"{unlabelled} line(s) state no supply category, so their rate was not tested"
+            f"{unusable} line(s) state no taxable amount or no VAT, so no rate could be tested"
         )
     return failures(found, evaluated, **metrics)

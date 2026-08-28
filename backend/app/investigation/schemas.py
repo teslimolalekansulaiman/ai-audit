@@ -538,6 +538,39 @@ class RuleOutcomeOut(Model):
     skipped_reason: str | None = None
 
 
+class FieldCoverageOut(Model):
+    """One canonical field, and how much of it the file supplied."""
+
+    #: The spec's name for the field, which is what an auditor asking the
+    #: taxpayer to resupply it should call it.
+    name: str
+    type: str
+    required: bool
+    #: COMPLETE, PARTIAL, EMPTY, ABSENT or NOT_IN_REGISTER.
+    state: str
+    populated: int
+    rows: int
+    #: The same fact in a sentence, so the screen need not teach the states.
+    statement: str
+    #: Rules that declined because this field was not there to read.
+    costs: list[str] = []
+
+
+class DocumentCoverageOut(Model):
+    """What one attached document gave the rules to work with.
+
+    The population every verdict on this document is a statement about. A
+    register carrying nine of its fourteen fields will pass a great many checks,
+    and each of those passes covers a narrower file than it appears to.
+    """
+
+    document: DocumentKind
+    rows: int
+    #: One line: how much of the declared schema this file actually supplied.
+    headline: str
+    fields: list[FieldCoverageOut] = []
+
+
 class ExceptionLogView(Model):
     """Everything the rulebook has to say about a case at one moment."""
 
@@ -547,6 +580,9 @@ class ExceptionLogView(Model):
     #: What kind of file this is, established before anything judged its
     #: contents. Read first: an anonymised extract explains a whole screen.
     observations: list[DocumentObservationOut] = []
+    #: What each attached document supplied, field by field. Read alongside the
+    #: verdicts: a check that passed says nothing about a column that is absent.
+    coverage: list[DocumentCoverageOut] = []
     #: One entry per underlying cause. What the screen leads with.
     issues: list[ConsolidatedIssueOut] = []
     exceptions: list[SpecExceptionOut] = []
