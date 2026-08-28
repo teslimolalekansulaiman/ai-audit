@@ -8,8 +8,6 @@ replaced.
 
 import pytest
 
-from app.demo.pack import generate_pack
-
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
@@ -36,18 +34,6 @@ async def _log(client, case_id, **params):
     response = await client.get(f"/api/cases/{case_id}/investigation/exceptions", params=params)
     assert response.status_code == 200, response.text
     return response.json()
-
-
-@pytest.fixture
-async def case_id(client, case_payload) -> str:
-    response = await client.post("/api/cases", json=case_payload)
-    assert response.status_code == 201, response.text
-    return response.json()["id"]
-
-
-@pytest.fixture(scope="session")
-def pack():
-    return generate_pack()
 
 
 class TestAnEmptyCase:

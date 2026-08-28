@@ -20,13 +20,15 @@ from ..domain.documents import (
 from ..domain.spreadsheet import MAX_UPLOAD_BYTES, SpreadsheetError, checksum, inspect_workbook
 from ..ingest.classify import check_consistency
 from ..ingest.workbook import read_sheet
-from ..investigation import agent_service, chat_service, docx_template, mappings, service
+from ..investigation import agent_service, breakdown, chat_service, docx_template, mappings, service
 from ..investigation import outcome as outcome_service
 from ..investigation import report as report_service
 from ..investigation import schemas as S
+from ..investigation.breakdown import Figure
 from ..investigation.enums import (
     ClassifiedBy,
     EventType,
+    ReconciliationKind,
     ReportStatus,
     RequestStatus,
     RoundTrigger,
@@ -726,6 +728,51 @@ async def read_reconciliation(
 ):
     await _require_case(session, case_id)
     return await service.reconciliation_view(session, case_id, round)
+
+
+@router.get(
+    "/reconciliation/{kind}/{figure}",
+    response_model=S.BreakdownOut,
+)
+async def read_reconciliation_breakdown(
+    case_id: uuid.UUID,
+    kind: ReconciliationKind,
+    figure: Figure,
+    round: int | None = RoundParam,
+    session: AsyncSession = Depends(get_session),
+):
+    """What one figure on the reconciliation screen is made of.
+
+    A difference an auditor cannot open is a difference they cannot work, and
+    the four figures of a bridge are opened in four different ways - boxes on a
+    form, a population of lines, the reconciling items, or nothing at all.
+    """
+    await _require_case(session, case_id)
+    round_ = await service.resolve_round(session, case_id, round)
+    if round_ is None:
+        raise HTTPException(
+            status_code=http_status.HTTP_404_NOT_FOUND,
+            detail="No investigation round has been run against this case.",
+        )
+    found = await breakdown.figure_breakdown(session, round_, kind, figure)
+    if found is None:
+        raise HTTPException(
+            status_code=http_status.HTTP_404_NOT_FOUND,
+            detail="This round did not build that reconciliation.",
+        )
+    return S.BreakdownOut(
+        kind=found.kind,
+        figure=found.figure.value,
+        label=found.label,
+        amount=found.amount,
+        source=found.source.value,
+        basis=found.basis,
+        lines=[S.BreakdownLineOut.model_validate(line, from_attributes=True) for line in found.lines],
+        line_count=found.line_count,
+        line_total=found.line_total,
+        boxes=[S.BreakdownBoxOut.model_validate(box, from_attributes=True) for box in found.boxes],
+        items=[S.BreakdownItemOut.model_validate(item, from_attributes=True) for item in found.items],
+    )
 
 
 @router.get("/flags", response_model=S.FlagsView)

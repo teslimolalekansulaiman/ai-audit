@@ -33,18 +33,6 @@ async def _upload(client, case_id, kind, name, data, request_item_id=None):
     return body
 
 
-@pytest.fixture
-async def case_id(client, case_payload) -> str:
-    response = await client.post("/api/cases", json=case_payload)
-    assert response.status_code == 201, response.text
-    return response.json()["id"]
-
-
-@pytest.fixture(scope="session")
-def pack():
-    return generate_pack()
-
-
 @pytest.fixture(scope="session")
 def answers():
     """Two distinct workbooks for answering a request item with.

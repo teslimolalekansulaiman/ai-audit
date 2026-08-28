@@ -1,9 +1,15 @@
+import { useEffect, useState } from 'react'
+import { investigationApi } from '../../investigation/api'
 import { humanise, sar } from '../../investigation/display'
 import type {
-  Reconciliation, ReconciliationSide, ReconciliationView,
+  Breakdown, Reconciliation, ReconciliationSide, ReconciliationView,
 } from '../../investigation/types'
+import { ChevronIcon } from '../Icons'
+import { StateNotice } from '../StateNotice'
 import { ExceptionLog } from './ExceptionLog'
 import { Figure, Notice } from './primitives'
+
+type FigureName = 'declared' | 'reconstructed' | 'explained' | 'unexplained'
 
 /**
  * Reconciliation: what the return declares, against what the documents support.
@@ -26,7 +32,11 @@ import { Figure, Notice } from './primitives'
  * The rule exceptions sit below all of it. They are how the engine found the
  * difference; the bridges are the difference.
  */
-export function ReconciliationTab({ caseId, view }: { caseId: string; view: ReconciliationView }) {
+export function ReconciliationTab({ caseId, round, view }: {
+  caseId: string
+  round: number | null
+  view: ReconciliationView
+}) {
   const sides = view.sides ?? []
 
   return (
@@ -34,7 +44,7 @@ export function ReconciliationTab({ caseId, view }: { caseId: string; view: Reco
       {sides.length === 0 ? null : (
         <div className="space-y-4">
           {sides.map((side) => (
-            <Side key={side.side} side={side} />
+            <Side key={side.side} caseId={caseId} round={round} side={side} />
           ))}
           {view.notices.length > 0 ? (
             <div className="space-y-2">
@@ -72,7 +82,11 @@ export function ReconciliationTab({ caseId, view }: { caseId: string; view: Reco
 }
 
 /** One half of the return: the consideration, and the tax charged on it. */
-function Side({ side }: { side: ReconciliationSide }) {
+function Side({ caseId, round, side }: {
+  caseId: string
+  round: number | null
+  side: ReconciliationSide
+}) {
   const gap = side.unexplainedVat === null ? null : Number(side.unexplainedVat)
   const settled = gap !== null && Math.abs(gap) < 1
   const isOverview = side.side === 'OVERVIEW'
@@ -109,7 +123,7 @@ function Side({ side }: { side: ReconciliationSide }) {
 
       <div className="divide-y divide-slate-100 border-t border-slate-200">
         {side.entries.map((entry) => (
-          <Level key={entry.kind} entry={entry} />
+          <Level key={entry.kind} caseId={caseId} round={round} entry={entry} />
         ))}
       </div>
     </section>
@@ -123,15 +137,30 @@ function Side({ side }: { side: ReconciliationSide }) {
  * declared, what the documents reconstruct, how much of the gap has a known
  * cause, and what is left. The last is the only one that is a question.
  */
-function Level({ entry }: { entry: Reconciliation }) {
+function Level({ caseId, round, entry }: {
+  caseId: string
+  round: number | null
+  entry: Reconciliation
+}) {
+  const [open, setOpen] = useState<FigureName | null>(null)
   const unexplained = Number(entry.unexplained ?? 0)
   const reconciled = Math.abs(unexplained) < 1
 
-  const steps = [
-    { label: 'Declared', value: entry.declared, source: entry.declaredSource },
-    { label: 'Reconstructed', value: entry.reconstructed, source: entry.reconstructedSource },
-    { label: 'Explained', value: entry.explained, source: explainedSource(entry) },
-    { label: 'Unexplained', value: entry.unexplained, source: 'What is left to account for' },
+  const steps: { name: FigureName; label: string; value: string | null; source: string }[] = [
+    { name: 'declared', label: 'Declared', value: entry.declared, source: entry.declaredSource },
+    {
+      name: 'reconstructed',
+      label: 'Reconstructed',
+      value: entry.reconstructed,
+      source: entry.reconstructedSource,
+    },
+    { name: 'explained', label: 'Explained', value: entry.explained, source: explainedSource(entry) },
+    {
+      name: 'unexplained',
+      label: 'Unexplained',
+      value: entry.unexplained,
+      source: 'What is left to account for',
+    },
   ]
 
   return (
@@ -144,26 +173,52 @@ function Level({ entry }: { entry: Reconciliation }) {
       </div>
 
       <div className="mt-2 grid gap-px bg-slate-100 sm:grid-cols-4">
-        {steps.map((step, index) => (
-          <div
-            key={step.label}
-            className={`px-5 py-3 ${index === 3 && !reconciled ? 'bg-rose-50/60' : 'bg-white'}`}
-          >
-            <p className="text-[11px] tracking-wide text-slate-500 uppercase">{step.label}</p>
-            <p className="mt-1">
-              <Figure
-                value={sar(step.value)}
-                className={
-                  index === 3 && !reconciled
-                    ? 'text-base font-semibold text-rose-700'
-                    : 'text-base'
-                }
-              />
-            </p>
-            <p className="mt-1 text-[11px] leading-snug text-slate-400">{step.source}</p>
-          </div>
-        ))}
+        {steps.map((step, index) => {
+          const isOpen = open === step.name
+          return (
+            <button
+              key={step.label}
+              type="button"
+              onClick={() => setOpen(isOpen ? null : step.name)}
+              aria-expanded={isOpen}
+              className={`px-5 py-3 text-left transition ${
+                index === 3 && !reconciled ? 'bg-rose-50/60 hover:bg-rose-50' : 'bg-white hover:bg-slate-50'
+              } ${isOpen ? 'ring-brand-400 ring-2 ring-inset' : ''}`}
+            >
+              <p className="flex items-center gap-1 text-[11px] tracking-wide text-slate-500 uppercase">
+                {step.label}
+                <ChevronIcon
+                  className={`h-3 w-3 text-slate-400 transition ${isOpen ? 'rotate-90' : ''}`}
+                />
+              </p>
+              <p className="mt-1">
+                <Figure
+                  value={sar(step.value)}
+                  className={
+                    index === 3 && !reconciled
+                      ? 'text-base font-semibold text-rose-700'
+                      : 'text-base'
+                  }
+                />
+              </p>
+              <p className="mt-1 text-[11px] leading-snug text-slate-400">{step.source}</p>
+            </button>
+          )
+        })}
       </div>
+
+      {open ? (
+        // Keyed so a different figure mounts a fresh panel rather than clearing
+        // the previous one's state on the way in - which would flash the old
+        // number under the new heading.
+        <BreakdownPanel
+          key={`${entry.kind}:${open}:${round ?? 'latest'}`}
+          caseId={caseId}
+          round={round}
+          kind={entry.kind}
+          figure={open}
+        />
+      ) : null}
 
       {entry.items.length > 0 ? (
         <div className="bg-slate-50/60 px-5 py-3">
@@ -209,4 +264,131 @@ function explainedSource(entry: Reconciliation): string {
   return entry.items.length === 0
     ? 'Nothing structural accounts for any of this gap'
     : `${entry.items.length} reconciling item(s) with a cause behind them`
+}
+
+/**
+ * What one figure is made of, fetched when an auditor opens it.
+ *
+ * Deliberately four different shapes, because the four figures are behind in
+ * four different ways and flattening that would be the lie worth avoiding. A
+ * declared figure has no transactions behind it at all — the taxpayer asserted
+ * a number, and the boxes are all there is to show. A reconstructed one is a
+ * population, listed largest first because that is where a difference is
+ * usually found. An explained one is the reconciling items and who stood behind
+ * each. An unexplained one is a residual: nothing is behind it, and saying so
+ * plainly is more use than a list of transactions that might be the cause.
+ */
+function BreakdownPanel({ caseId, round, kind, figure }: {
+  caseId: string
+  round: number | null
+  kind: string
+  figure: FigureName
+}) {
+  const [data, setData] = useState<Breakdown | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    investigationApi
+      .breakdown(caseId, kind, figure, round)
+      .then((value) => { if (!cancelled) setData(value) })
+      .catch((cause: unknown) => {
+        if (!cancelled) setError(cause instanceof Error ? cause.message : 'Could not open this figure.')
+      })
+    return () => { cancelled = true }
+  }, [caseId, kind, figure, round])
+
+  if (error) return <div className="px-5 py-3"><StateNotice tone="error" title="Could not open" message={error} /></div>
+  if (!data) {
+    return <p className="bg-slate-50/60 px-5 py-3 text-xs text-slate-500">Opening…</p>
+  }
+
+  return (
+    <div className="border-t border-slate-200 bg-slate-50/60 px-5 py-4">
+      <p className="max-w-4xl text-xs leading-relaxed text-slate-600">{data.basis}</p>
+
+      {data.boxes.length > 0 ? (
+        <ul className="mt-3 space-y-1.5">
+          {data.boxes.map((box) => (
+            <li key={box.boxCode} className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-slate-700">
+                <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-600 ring-1 ring-slate-200 ring-inset">
+                  Box {box.boxCode}
+                </span>{' '}
+                {box.label}
+              </span>
+              <span className="flex items-center gap-4">
+                <span className="text-[11px] text-slate-500">
+                  net <Figure value={sar(box.amount)} className="text-[11px]" />
+                </span>
+                <Figure value={sar(box.vat)} className="text-xs" />
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      {data.items.length > 0 ? (
+        <ul className="mt-3 space-y-1.5">
+          {data.items.map((item, index) => (
+            <li key={index} className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-slate-700">
+                <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-600 ring-1 ring-slate-200 ring-inset">
+                  {humanise(item.category)}
+                </span>{' '}
+                {item.label}
+              </span>
+              <span className="flex items-center gap-3">
+                <span className="text-[10px] text-slate-400">{item.source}</span>
+                <Figure value={sar(item.amount)} className="text-xs" />
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      {data.lines.length > 0 ? (
+        <div className="mt-3 overflow-x-auto">
+          <table className="w-full min-w-[46rem] text-left text-xs">
+            <thead className="text-[10px] tracking-wide text-slate-500 uppercase">
+              <tr className="border-b border-slate-200">
+                <th className="py-1.5 pr-3 font-medium">Reference</th>
+                <th className="py-1.5 pr-3 font-medium">Date</th>
+                <th className="py-1.5 pr-3 font-medium">Counterparty</th>
+                <th className="py-1.5 pr-3 font-medium">Description</th>
+                <th className="py-1.5 pr-3 text-right font-medium">Counterpart</th>
+                <th className="py-1.5 text-right font-medium">Contributes</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200/70">
+              {data.lines.map((line) => (
+                <tr key={line.rowId}>
+                  <td className="py-1.5 pr-3 font-medium text-slate-700">{line.reference}</td>
+                  <td className="py-1.5 pr-3 text-slate-500">{line.invoiceDate || '—'}</td>
+                  <td className="max-w-[12rem] truncate py-1.5 pr-3 text-slate-600">
+                    {line.counterparty || '—'}
+                  </td>
+                  <td className="max-w-[18rem] truncate py-1.5 pr-3 text-slate-500">
+                    {line.description || '—'}
+                  </td>
+                  <td className="py-1.5 pr-3 text-right text-slate-400">
+                    <Figure value={sar(line.counterpart)} className="text-xs" />
+                  </td>
+                  <td className="py-1.5 text-right">
+                    <Figure value={sar(line.amount)} className="text-xs" />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {data.lineCount > data.lines.length ? (
+            <p className="mt-2 text-[11px] text-slate-500">
+              {data.lines.length} of {data.lineCount} line(s) shown. All {data.lineCount} are in the
+              total of <Figure value={sar(data.lineTotal)} className="text-[11px]" />.
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  )
 }

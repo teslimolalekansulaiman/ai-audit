@@ -431,6 +431,47 @@ export interface Reconciliation {
   measures: string
 }
 
+/** One transaction contributing to a summed figure. */
+export interface BreakdownLine {
+  rowId: string; rowNumber: number; reference: string; invoiceDate: string
+  counterparty: string; description: string
+  amount: string | null
+  /** The line's other half — the net beside the VAT, or the VAT beside the net. */
+  counterpart: string | null
+}
+
+export interface BreakdownBox {
+  boxCode: string; label: string; amount: string | null; vat: string | null
+}
+
+export interface BreakdownItem {
+  category: string; label: string; amount: string; classifiedBy: string; source: string
+}
+
+/**
+ * What one figure on the reconciliation screen is made of.
+ *
+ * The four figures of a bridge are behind in different ways and `source` says
+ * which: a declared figure is boxes on a form with no transactions behind it at
+ * all, a reconstructed one is a population that can be listed, an explained one
+ * is the reconciling items, and an unexplained one is a residual that nothing
+ * stands behind — which is the whole reason it needs evidence.
+ */
+export interface Breakdown {
+  kind: string
+  figure: string
+  label: string
+  amount: string | null
+  /** ROWS, BOXES, ITEMS, RESIDUAL or DERIVED. */
+  source: string
+  basis: string
+  lines: BreakdownLine[]
+  lineCount: number
+  lineTotal: string | null
+  boxes: BreakdownBox[]
+  items: BreakdownItem[]
+}
+
 /**
  * One half of the return, reconciled at both levels at once.
  *

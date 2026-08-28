@@ -11,7 +11,6 @@ from decimal import Decimal
 
 import pytest
 
-from app.demo.pack import generate_pack
 from app.investigation.correspondence import (
     CaseHeader,
     FindingLine,
@@ -45,18 +44,6 @@ async def _upload(client, case_id, kind, name, data):
     )
     assert response.status_code == 201, response.text
     assert not response.json()["rejected"]
-
-
-@pytest.fixture(scope="session")
-def pack():
-    return generate_pack()
-
-
-@pytest.fixture
-async def case_id(client, case_payload) -> str:
-    response = await client.post("/api/cases", json=case_payload)
-    assert response.status_code == 201, response.text
-    return response.json()["id"]
 
 
 async def _clear_blocking_exceptions(client, case_id) -> int:

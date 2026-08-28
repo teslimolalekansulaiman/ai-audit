@@ -642,6 +642,64 @@ class ReconciliationOut(Model):
     measures: str = ""
 
 
+class BreakdownLineOut(Model):
+    """One transaction contributing to a summed figure."""
+
+    row_id: uuid.UUID
+    row_number: int
+    reference: str
+    invoice_date: str
+    counterparty: str
+    description: str
+    amount: Decimal | None
+    #: The line's other half - the net beside the VAT, or the VAT beside the
+    #: net - because a line that looks wrong is usually wrong in the pair.
+    counterpart: Decimal | None
+
+
+class BreakdownBoxOut(Model):
+    box_code: str
+    label: str
+    amount: Decimal | None
+    vat: Decimal | None
+
+
+class BreakdownItemOut(Model):
+    category: str
+    label: str
+    amount: Decimal
+    classified_by: str
+    source: str
+
+
+class BreakdownOut(Model):
+    """What one figure on the reconciliation screen is made of.
+
+    The four figures of a bridge are behind in different ways and this says
+    which: a declared figure is boxes on a form with no transactions behind it
+    at all, a reconstructed one is a population that can be listed, an explained
+    one is the reconciling items, and an unexplained one is a residual that
+    nothing stands behind - which is the whole reason it needs evidence.
+    """
+
+    kind: ReconciliationKind
+    figure: str
+    label: str
+    amount: Decimal | None
+    #: ROWS, BOXES, ITEMS, RESIDUAL or DERIVED.
+    source: str
+    #: One sentence saying how this number came to be.
+    basis: str
+    lines: list[BreakdownLineOut] = []
+    #: Every contributing line, not only the listed ones.
+    line_count: int = 0
+    #: What the lines add up to, stated separately so a capped list is never
+    #: read as the whole population.
+    line_total: Decimal | None = None
+    boxes: list[BreakdownBoxOut] = []
+    items: list[BreakdownItemOut] = []
+
+
 class ReconciliationSideOut(Model):
     """One half of the return, reconciled at both levels at once.
 

@@ -9,6 +9,7 @@ import type {
   InvestigationSummary, OutcomeView,
   InvestigatorView, MappingWorkView, ReconciliationView, RegulatoryView, ReportTemplate,
   RoundSummary, SheetMapping,
+  Breakdown,
   ConsolidatedIssue,
   RuleExceptionRow, SpecException,
   RequestItem, Submission, TimelineEntry, UploadResult, ValidationView,
@@ -284,6 +285,22 @@ export const investigationApi = {
       method: 'PATCH',
       body: JSON.stringify(decision),
     })
+  },
+
+  /**
+   * What one figure on the reconciliation screen is made of.
+   *
+   * A difference an auditor cannot open is a difference they cannot work.
+   */
+  breakdown(
+    caseId: string,
+    kind: string,
+    figure: 'declared' | 'reconstructed' | 'explained' | 'unexplained',
+    round: number | null,
+  ): Promise<Breakdown> {
+    return request(
+      `/cases/${caseId}/investigation/reconciliation/${kind}/${figure}${roundQuery(round)}`,
+    )
   },
 
   /** Records what the auditor decided about one exception. */

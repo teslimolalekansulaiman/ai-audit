@@ -108,3 +108,55 @@ def case_payload() -> dict:
             "officer": "Sara Al-Juhani",
         },
     }
+
+
+# --------------------------------------------------------- the demo pack
+# Three test modules each built their own copy of these, which is three places
+# to change when the upload contract moves and three chances to have them drift
+# apart. They live here now; a module needing a different arrangement can still
+# define its own, since a local fixture wins over one in conftest.
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+@pytest.fixture(scope="session")
+def pack():
+    """The generated audit pack: a return and two registers, with planted faults."""
+    from app.demo.pack import generate_pack
+
+    return generate_pack()
+
+
+@pytest.fixture
+async def case_id(client, case_payload) -> str:
+    response = await client.post("/api/cases", json=case_payload)
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+async def attach(client, case_id: str, kind: str, name: str, data) -> None:
+    """Uploads one workbook against a document type the caller has decided."""
+    response = await client.post(
+        f"/api/cases/{case_id}/investigation/documents",
+        data={"document_kind": kind},
+        files=[("files", (name, data, XLSX))],
+    )
+    assert response.status_code == 201, response.text
+    assert not response.json()["rejected"]
+
+
+@pytest.fixture
+async def investigated(client, case_id, pack) -> str:
+    """A case with the pack attached and one round run against it.
+
+    Deliberately not sign-off-cleared: the pack carries faults, the rulebook
+    raises Criticals against them, and a test that needs the gate open should
+    say so itself rather than inherit it silently.
+    """
+    await attach(client, case_id, "VAT_RETURN", "return.xlsx", pack.vat_return)
+    await attach(client, case_id, "SALES_REGISTER", "sales.xlsx", pack.sales_register)
+    await attach(client, case_id, "PURCHASE_REGISTER", "purchases.xlsx", pack.purchase_register)
+    response = await client.post(
+        f"/api/cases/{case_id}/investigation/rounds", json={"trigger": "INITIAL"}
+    )
+    assert response.status_code == 201, response.text
+    return case_id

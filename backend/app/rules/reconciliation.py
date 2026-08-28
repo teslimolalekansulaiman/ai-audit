@@ -36,7 +36,12 @@ class BridgeItem:
 
 @dataclass(slots=True)
 class Bridge:
-    """Declared → reconstructed → explained → unexplained."""
+    """Declared → reconstructed → explained → unexplained.
+
+    The two ``*_source`` strings say where each side came from in words, for a
+    reader. :attr:`source` says the same thing structurally, for the drill-down
+    that lets an auditor open any of these figures.
+    """
 
     kind: ReconciliationKind
     label: str
@@ -45,6 +50,11 @@ class Bridge:
     declared_source: str
     reconstructed_source: str
     items: list[BridgeItem] = field(default_factory=list)
+
+    @property
+    def source(self) -> "BridgeSource | None":
+        """What this bridge is made of, for a caller that wants to open it."""
+        return BRIDGE_SOURCES.get(self.kind)
 
     @property
     def raw_difference(self) -> Decimal | None:
@@ -60,6 +70,50 @@ class Bridge:
     def unexplained(self) -> Decimal | None:
         raw = self.raw_difference
         return None if raw is None else quantise(raw - self.explained)
+
+
+@dataclass(frozen=True, slots=True)
+class BridgeSource:
+    """Where one bridge's two sides come from, structurally.
+
+    The ``*_source`` strings on a bridge say this in words, for a reader. This
+    says it in a form the drill-down can act on, and the two are kept in one
+    place so a screen and the breakdown behind it cannot disagree about what a
+    number is made of. Derived from the kind rather than stored on the row, so
+    an old round explains itself the same way a new one does.
+    """
+
+    #: The dataset whose rows were summed. None where the figure is derived
+    #: from other bridges rather than from a population.
+    dataset: DatasetKind | None
+    #: The row field that was summed. A register line contributes its net to
+    #: one bridge and its VAT to another, and only the field separates them.
+    field: str
+    #: The return's own keys behind the declared figure.
+    boxes: tuple[str, ...]
+
+
+#: What each bridge is made of. One table, read by the builders below and by
+#: the breakdown that lets an auditor open any of these figures.
+BRIDGE_SOURCES: dict[ReconciliationKind, BridgeSource] = {
+    ReconciliationKind.SALES: BridgeSource(
+        DatasetKind.SALES_REGISTER, "amount_excl_vat", ("total_sales",)
+    ),
+    ReconciliationKind.OUTPUT_VAT: BridgeSource(
+        DatasetKind.SALES_REGISTER,
+        "vat_charged",
+        ("standard_rated_sales", "citizen_healthcare_education"),
+    ),
+    ReconciliationKind.PURCHASE: BridgeSource(
+        DatasetKind.PURCHASE_REGISTER, "amount_excl_vat", ("total_purchases",)
+    ),
+    ReconciliationKind.INPUT_VAT: BridgeSource(
+        DatasetKind.PURCHASE_REGISTER,
+        "vat_charged",
+        ("standard_rated_purchases", "imports_vat_at_customs", "imports_reverse_charge"),
+    ),
+    ReconciliationKind.NET_VAT: BridgeSource(None, "", ("net_vat_payable",)),
+}
 
 
 def sales_bridge(ctx: RuleContext) -> Bridge | None:
