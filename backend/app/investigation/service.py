@@ -1304,6 +1304,7 @@ async def evidence_view(
                 proves=record.proves,
                 expected_resolution=record.expected_resolution,
                 evidence_held=record.evidence_held,
+                scope_note=record.scope_note,
                 scope=dict(record.scope or {}),
                 issues=await _request_issues(session, record.id),
                 edits=list(record.edits or []),

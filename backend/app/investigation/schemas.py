@@ -871,6 +871,10 @@ class RecommendationOut(Model):
     #: What the case already holds that bears on this request. Non-empty on a
     #: request that was withheld for that reason.
     evidence_held: str = ""
+    #: The auditor's narrowing or widening of the ask, in their own words. It
+    #: reaches the letter, so it has to be readable back - a form that reopens
+    #: on an empty box is a form that erases it on the next unrelated edit.
+    scope_note: str = ""
     #: period, transaction refs, counterparties, accounts.
     scope: dict = {}
     #: Every issue this would resolve, which survives consolidation.

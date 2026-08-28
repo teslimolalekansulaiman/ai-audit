@@ -161,3 +161,31 @@ class TestWhatARequestSays:
         """Decision D3: a priority and a reason, not a rating."""
         proposed = await recommendations(client, investigated)
         assert all("confidence" not in r for r in proposed)
+
+    async def test_the_scope_names_the_counterparties_behind_the_sample(self, client, investigated):
+        """A request naming the supplier is one the taxpayer can act on."""
+        proposed = await recommendations(client, investigated)
+        assert any(r["scope"].get("counterparties") for r in proposed)
+
+
+class TestTheScopeTheAuditorSetIsReadableBack:
+    """A scope that reaches the letter but cannot be read back is a scope the
+    next edit erases: the form reopens on an empty box and sends it."""
+
+    async def test_the_note_comes_back_on_the_recommendation(self, client, investigated):
+        proposed = await recommendations(client, investigated)
+        await approve(client, investigated, proposed[0]["id"], scope_note="March only, above SAR 50,000.")
+        after = await recommendations(client, investigated)
+        record = next(r for r in after if r["id"] == proposed[0]["id"])
+        assert record["scope_note"] == "March only, above SAR 50,000."
+
+    async def test_an_edit_that_says_nothing_about_scope_leaves_it_standing(self, client, investigated):
+        proposed = await recommendations(client, investigated)
+        await approve(client, investigated, proposed[0]["id"], scope_note="March only.")
+        await approve(client, investigated, proposed[0]["id"], proves="Something else entirely.")
+
+        after = await recommendations(client, investigated)
+        record = next(r for r in after if r["id"] == proposed[0]["id"])
+        assert record["scope_note"] == "March only."
+        letter = await letter_for(client, investigated, [proposed[0]["id"]])
+        assert "March only." in letter["body"]

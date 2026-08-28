@@ -803,9 +803,6 @@ async def _candidates(session, round_, states, exception_ids):
                 sum((abs(e.amount or Decimal(0)) for e in population), start=Decimal(0))
             )
             sample = select_sample(population, strategy.sampling.criteria, strategy.sampling.max_items)
-            sample_value = quantise(
-                sum((abs(item.exception.amount or Decimal(0)) for item in sample), start=Decimal(0))
-            )
 
             candidates.append(
                 Candidate(
@@ -821,10 +818,30 @@ async def _candidates(session, round_, states, exception_ids):
                     population_count=len(population),
                     population_value=population_value or None,
                     references=tuple(item.exception.reference for item in sample),
+                    counterparties=await _counterparties(session, sample),
                     sampling_method=strategy.sampling.method,
                     sampling_criteria=tuple(strategy.sampling.criteria),
                 )
             )
             workings.setdefault(strategy.document_kind, []).append((state.id, sample))
-            _ = sample_value
     return candidates, workings
+
+
+async def _counterparties(session, sample) -> tuple[str, ...]:
+    """The names behind the sampled transactions, where the register carries them.
+
+    A request naming the supplier is one the taxpayer can act on; a list of
+    internal references is one they have to decode first. Empty where the
+    register carries no counterparty - a real state of a real file, and not a
+    reason to guess at one from the description.
+    """
+    names: list[str] = []
+    for item in sample:
+        row_id = item.exception.register_row_id
+        if row_id is None:
+            continue
+        row = await session.get(RegisterRow, row_id)
+        name = (row.counterparty_name or "").strip() if row is not None else ""
+        if name:
+            names.append(name)
+    return tuple(dict.fromkeys(names))
