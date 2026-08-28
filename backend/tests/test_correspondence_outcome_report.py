@@ -325,9 +325,26 @@ class TestOutcome:
         view = (await client.get(f"/api/cases/{investigated}/investigation/outcome")).json()
         assert view["status"] in ("IN_PROGRESS", "READY_FOR_FINALIZATION")
         assert view["counters"]["investigation_rounds"] == 1
-        assert len(view["reconciliation_summary"]) == 4
         assert view["investigation_performed"]
         assert view["evidence_reviewed"]
+
+    async def test_the_outcome_carries_every_bridge_the_round_built(self, client, investigated):
+        """Stated as which bridges, not how many.
+
+        This asserted a count of four, which broke the moment a fifth bridge
+        was added and would not have noticed the four becoming four different
+        ones. What matters is that the outcome carries the net position - the
+        figure an assessment is actually about - alongside the two sides it is
+        made of, rather than summarising a subset.
+        """
+        recon = (
+            await client.get(f"/api/cases/{investigated}/investigation/reconciliation")
+        ).json()
+        outcome = (await client.get(f"/api/cases/{investigated}/investigation/outcome")).json()
+
+        built = {entry["kind"] for entry in recon["reconciliations"]}
+        assert {row["kind"] for row in outcome["reconciliation_summary"]} == built
+        assert "NET_VAT" in built, "the outcome must carry the figure the assessment is about"
 
     async def test_warnings_name_what_is_outstanding(self, client, investigated):
         view = (await client.get(f"/api/cases/{investigated}/investigation/outcome")).json()
