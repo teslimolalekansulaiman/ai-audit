@@ -21,7 +21,9 @@ from ..domain.documents import (
 from ..domain.legal_basis import reference_for
 from ..domain.money import MaterialityPolicy, quantise
 from ..models import AuditCase, CaseDocument, Taxpayer
+from ..rules.rulebook import Phase, rulebook
 from . import correspondence as corr
+from . import exception_log as exception_log_service
 from . import schemas as S
 from .enums import (
     AuditorDecision,
@@ -63,6 +65,7 @@ from .models import (
     RuleResult,
     TaxpayerRequest,
 )
+from .orchestrator import build_rule_context
 
 #: The document behind each parsed dataset, for reporting what is missing.
 _DATASET_DOCUMENTS = {dataset: kind for kind, dataset in DOCUMENT_TO_DATASET.items()}
@@ -2312,3 +2315,95 @@ async def report_extras(session: AsyncSession, case_id: uuid.UUID) -> dict:
         "procedures": procedures,
         "documents": documents,
     }
+
+
+# ------------------------------------------------- the spec's rulebook and log
+async def exception_log(
+    session: AsyncSession,
+    case_id: uuid.UUID,
+    *,
+    phase: int | None = None,
+    rerun: bool = True,
+) -> S.ExceptionLogView:
+    """The rulebook's view of a case: what fired, what passed, what cannot run.
+
+    Re-runs by default, because the log is only as current as the last time the
+    rules looked at the data, and a screen showing yesterday's exceptions
+    against today's file is worse than one showing none. ``rerun=False`` reads
+    the stored log without touching it, for callers that only need the auditor's
+    dispositions.
+    """
+    wanted = Phase(str(phase)) if phase is not None else None
+
+    if rerun:
+        ctx = await build_rule_context(session, case_id)
+        ledger = await exception_log_service.rebuild(session, case_id, ctx, phase=wanted)
+        found, result, held = ledger.exceptions, ledger.result, ledger.documents
+        counts = ledger.counts()
+    else:
+        found = await exception_log_service.read(session, case_id, phase=wanted)
+        result, held, counts = None, set(), {}
+
+    book = rulebook()
+    view = S.ExceptionLogView(
+        phase=phase,
+        documents_held=sorted(held, key=lambda kind: kind.value),
+        exceptions=[S.SpecExceptionOut.model_validate(row, from_attributes=True) for row in found],
+        counts=counts,
+    )
+    if result is None:
+        return view
+
+    view.pending = [
+        S.PendingRuleOut(
+            rule_id=waiting.rule_id,
+            domain=waiting.domain,
+            severity=waiting.severity,
+            formula=getattr(book.get(waiting.rule_id), "formula", ""),
+            waiting_for=list(waiting.waiting_for),
+            needs_all=waiting.needs_all,
+        )
+        for waiting in result.pending
+    ]
+    view.outcomes = [
+        S.RuleOutcomeOut(
+            rule_id=outcome.rule_id,
+            domain=rule.domain,
+            phase=int(rule.phase.value),
+            severity=rule.severity,
+            formula=rule.formula,
+            tolerance=rule.tolerance.describe(),
+            status=outcome.status,
+            evaluated=outcome.evaluated,
+            exceptions=outcome.count,
+            metrics={key: str(value) for key, value in outcome.metrics.items()},
+            skipped_reason=outcome.skipped_reason,
+        )
+        for outcome in result.outcomes
+        if (rule := book.get(outcome.rule_id)) is not None
+    ]
+    blocking_ids = {row.id for row in exception_log_service.Ledger(found, result, held).blocking}
+    view.blocking = [row for row in view.exceptions if row.id in blocking_ids]
+    return view
+
+
+async def decide_exception(
+    session: AsyncSession,
+    case_id: uuid.UUID,
+    exception_id: uuid.UUID,
+    payload: S.ExceptionUpdate,
+    *,
+    actor: str = "",
+) -> S.SpecExceptionOut | None:
+    """Records what the auditor decided about one exception."""
+    found = await exception_log_service.set_status(
+        session,
+        exception_id,
+        status=payload.status,
+        owner=payload.owner,
+        note=payload.note,
+        actor=actor or payload.owner,
+    )
+    if found is None or found.case_id != case_id:
+        return None
+    return S.SpecExceptionOut.model_validate(found, from_attributes=True)

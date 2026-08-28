@@ -4,7 +4,7 @@ import uuid
 from datetime import date, datetime
 from decimal import Decimal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, model_validator
 
 from ..domain.documents import DocumentKind, EvidenceSufficiency, ValidationStatus
 from .enums import (
@@ -13,6 +13,7 @@ from .enums import (
     CorrespondenceStatus,
     CorrespondenceType,
     EvidenceStatus,
+    ExceptionStatus,
     ExplanationCategory,
     FlagStatus,
     LifecycleTransition,
@@ -315,6 +316,116 @@ class ValidationView(Model):
     completeness: Completeness = Completeness()
     #: Questions asked of this case's data, apart from the rule catalogue.
     probes: list[ProbeResultOut] = []
+
+
+# ------------------------------------------- the spec's rulebook and its log
+class SpecExceptionOut(Model):
+    """One row of the exception log, as the spec defines it.
+
+    The computed half and the auditor's half are both here because the screen
+    needs both, but they are written by different things: everything down to
+    ``detail`` comes from re-running the rule, everything from ``status`` down
+    is what a person decided.
+    """
+
+    id: uuid.UUID
+    rule_id: str
+    phase: int
+    domain: str
+    description: str
+    amount_sar: Decimal | None
+    severity: Severity
+    required_documents: list[str]
+    remediation: str
+    evidence_ref: str
+    detail: dict = {}
+    row_id: uuid.UUID | None = None
+
+    status: ExceptionStatus
+    owner: str = ""
+    note: str = ""
+    resolved_at: datetime | None = None
+    resolved_by: str = ""
+
+    #: False once the rule stopped raising it. Kept on screen, because an
+    #: exception that disappeared when a file was replaced is worth asking about.
+    still_present: bool = True
+    first_seen_at: datetime | None = None
+    last_seen_at: datetime | None = None
+
+
+class PendingRuleOut(Model):
+    """A rule that cannot run yet, and what would let it.
+
+    ``needs_all`` is the difference between "upload any one of these" and
+    "upload all of these", which is the difference between a useful prompt and
+    a wall.
+    """
+
+    rule_id: str
+    domain: str
+    severity: Severity
+    formula: str = ""
+    waiting_for: list[DocumentKind]
+    needs_all: bool = True
+
+
+class RuleOutcomeOut(Model):
+    """What one rule did, including deciding it could not look.
+
+    ``skipped_reason`` is the field that keeps this honest. A rule that could
+    not run reports why in words, and the screen shows that instead of a tick.
+    """
+
+    rule_id: str
+    domain: str
+    phase: int
+    severity: Severity
+    formula: str
+    tolerance: str
+    status: RuleStatus
+    evaluated: int = 0
+    exceptions: int = 0
+    metrics: dict[str, str] = {}
+    skipped_reason: str | None = None
+
+
+class ExceptionLogView(Model):
+    """Everything the rulebook has to say about a case at one moment."""
+
+    #: Which pass this is: 1 validates a document, 2 reconciles documents.
+    phase: int | None = None
+    documents_held: list[DocumentKind] = []
+    exceptions: list[SpecExceptionOut] = []
+    pending: list[PendingRuleOut] = []
+    outcomes: list[RuleOutcomeOut] = []
+    counts: dict[str, int] = {}
+    #: Open Critical exceptions. Non-empty means the return cannot be signed off.
+    blocking: list[SpecExceptionOut] = []
+
+
+class ExceptionUpdate(BaseModel):
+    """An auditor's decision about one exception.
+
+    A note is required to accept one. Accepting a Critical finding is a
+    decision to sign off a return the rulebook says is wrong; a decision of
+    that kind with no reason recorded is not one anybody can stand behind later.
+    """
+
+    status: ExceptionStatus
+    owner: str = ""
+    note: str = ""
+
+    @model_validator(mode="after")
+    def _reason_for_accepting(self):
+        """Checked on the model, not the field.
+
+        A field validator would not run at all when the caller simply omits
+        ``note`` - which is precisely the request this rejects.
+        """
+        if self.status is ExceptionStatus.ACCEPTED and not self.note.strip():
+            raise ValueError("Accepting an exception requires a reason.")
+        return self
 
 
 # --------------------------------------------------- tab 3: reconciliation

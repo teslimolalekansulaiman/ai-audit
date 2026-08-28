@@ -48,6 +48,7 @@ from .enums import (
     EventType,
     EvidenceGrade,
     EvidenceStatus,
+    ExceptionStatus,
     ExplanationCategory,
     FlagStatus,
     LifecycleTransition,
@@ -1120,3 +1121,68 @@ class LedgerAccount(Base):
     def period_movement(self) -> Decimal:
         """Debit less credit for the period, which is how a control account moves."""
         return (self.period_debit or Decimal("0.00")) - (self.period_credit or Decimal("0.00"))
+
+
+class SpecException(Base):
+    """One finding from the spec's rulebook, and the auditor's disposition of it.
+
+    Two different things live in this row and it is worth being clear which is
+    which. The finding - the rule, the evidence reference, the amount, the
+    description - is computed, and re-running the rules over the same data
+    reproduces it exactly. The disposition - the status, the owner, the note,
+    the resolution - is the auditor's, entered by hand and belonging to nobody
+    else.
+
+    So a re-run must never overwrite the second while refreshing the first.
+    The identity is (case, rule, evidence reference, ordinal), which is stable
+    across runs because rules iterate rows in order: an auditor who marked
+    INV-0412's rate exception ACCEPTED on Tuesday still sees it accepted after
+    Wednesday's re-run, and a finding that has gone away is marked as no longer
+    present rather than deleted, because "this was raised and then stopped
+    firing" is itself something an auditor needs to be able to see.
+    """
+
+    __tablename__ = "spec_exceptions"
+    __table_args__ = (
+        UniqueConstraint("case_id", "rule_id", "evidence_ref", "ordinal", name="uq_spec_exception"),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    case_id: Mapped[uuid.UUID] = mapped_column(
+        PgUUID(as_uuid=True), ForeignKey("audit_cases.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+
+    # --- the finding, recomputed on every run
+    rule_id: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    #: Which run of the rules produced this. 1 for standalone, 2 for cross-document.
+    phase: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    domain: Mapped[str] = mapped_column(String(60), nullable=False, default="")
+    evidence_ref: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    #: Distinguishes two findings the same rule raises against the same row.
+    ordinal: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    amount_sar: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
+    severity: Mapped[Severity] = mapped_column(
+        SAEnum(Severity, name="severity", create_type=False), nullable=False
+    )
+    required_documents: Mapped[list] = mapped_column(ARRAY(Text), nullable=False, default=list)
+    remediation: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: The figures behind the finding, so the working can be shown.
+    detail: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    row_id: Mapped[uuid.UUID | None] = mapped_column(PgUUID(as_uuid=True), nullable=True)
+
+    # --- the auditor's, never touched by a re-run
+    status: Mapped[ExceptionStatus] = mapped_column(
+        SAEnum(ExceptionStatus, name="exception_status"), nullable=False, default=ExceptionStatus.OPEN
+    )
+    owner: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolved_by: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+
+    # --- provenance
+    #: False once the rule stops raising it. Kept, not deleted: an exception
+    #: that disappeared after a file was replaced is a thing to ask about.
+    still_present: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    first_seen_at: Mapped[datetime] = _now()
+    last_seen_at: Mapped[datetime] = _now()

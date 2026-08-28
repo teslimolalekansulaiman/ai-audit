@@ -611,6 +611,53 @@ async def read_rule_exceptions(
     return await service.rule_exceptions(session, case_id, round, rule_code)
 
 
+@router.get("/exceptions", response_model=S.ExceptionLogView)
+async def read_exception_log(
+    case_id: uuid.UUID,
+    phase: int | None = Query(
+        None,
+        ge=1,
+        le=2,
+        description=(
+            "1 validates each document on its own; 2 reconciles documents against each other. "
+            "Omit for both."
+        ),
+    ),
+    rerun: bool = Query(True, description="Re-run the rules before answering."),
+    session: AsyncSession = Depends(get_session),
+):
+    """The rulebook's view of this case: what fired, what passed, what cannot run.
+
+    Scoped by phase so re-running validation on a new upload cannot withdraw a
+    reconciliation finding that simply was not re-tested.
+    """
+    await _require_case(session, case_id)
+    return await service.exception_log(session, case_id, phase=phase, rerun=rerun)
+
+
+@router.patch("/exceptions/{exception_id}", response_model=S.SpecExceptionOut)
+async def decide_exception(
+    case_id: uuid.UUID,
+    exception_id: uuid.UUID,
+    payload: S.ExceptionUpdate,
+    session: AsyncSession = Depends(get_session),
+):
+    """Records what the auditor decided about one exception.
+
+    The only writable half of the log. Everything else on the row is recomputed
+    from the rules on the next run, so a decision recorded here is the one thing
+    a re-run must preserve.
+    """
+    decided = await service.decide_exception(session, case_id, exception_id, payload)
+    if decided is None:
+        raise HTTPException(
+            status_code=http_status.HTTP_404_NOT_FOUND,
+            detail="No such exception on this case.",
+        )
+    await session.commit()
+    return decided
+
+
 @router.get("/reconciliation", response_model=S.ReconciliationView)
 async def read_reconciliation(
     case_id: uuid.UUID, round: int | None = RoundParam, session: AsyncSession = Depends(get_session)

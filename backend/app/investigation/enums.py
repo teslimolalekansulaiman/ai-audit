@@ -348,3 +348,19 @@ class AgentRunStatus(StrEnum):
     RUNNING = "RUNNING"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
+
+
+class ExceptionStatus(StrEnum):
+    """Where an auditor has got to with one exception.
+
+    The spec's four states. The distinction that matters is between RESOLVED
+    and ACCEPTED: the first says the underlying error was corrected, the second
+    says it was not and the auditor decided to live with it. Collapsing them
+    into "closed" would lose the only record of a deliberate decision to accept
+    a misstatement.
+    """
+
+    OPEN = "OPEN"
+    IN_PROGRESS = "IN_PROGRESS"
+    RESOLVED = "RESOLVED"
+    ACCEPTED = "ACCEPTED"
