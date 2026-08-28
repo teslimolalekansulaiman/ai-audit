@@ -2341,15 +2341,29 @@ async def exception_log(
         ledger = await exception_log_service.rebuild(session, case_id, ctx, phase=wanted)
         found, result, held = ledger.exceptions, ledger.result, ledger.documents
         counts = ledger.counts()
+        observed = ledger.observations
     else:
         found = await exception_log_service.read(session, case_id, phase=wanted)
-        result, held, counts = None, set(), {}
+        result, held, counts, observed = None, set(), {}, []
+
+    # An issue whose rule fires because of what the file is, rather than what
+    # the taxpayer did, is shown with that explanation on it. More than one can
+    # apply - a scrubbed identifier is why the rule fired at all, a negative
+    # register is why its amounts read the way they do - so they accumulate
+    # rather than the last one winning.
+    explains: dict[str, list[str]] = {}
+    for observation in observed:
+        for rule_id in observation.qualifies:
+            explains.setdefault(rule_id, []).append(observation.consequence)
 
     book = rulebook()
     view = S.ExceptionLogView(
         phase=phase,
         documents_held=sorted(held, key=lambda kind: kind.value),
-        issues=[_issue_out(issue) for issue in consolidate(found)],
+        observations=[
+            S.DocumentObservationOut.model_validate(o.as_dict()) for o in observed
+        ],
+        issues=[_issue_out(issue, explains) for issue in consolidate(found)],
         exceptions=[
             S.SpecExceptionOut.model_validate(row, from_attributes=True)
             for row in exception_log_service.for_display(found)
@@ -2414,7 +2428,9 @@ async def decide_exception(
     return S.SpecExceptionOut.model_validate(found, from_attributes=True)
 
 
-def _issue_out(issue: ConsolidatedIssue) -> S.ConsolidatedIssueOut:
+def _issue_out(
+    issue: ConsolidatedIssue, explains: dict[str, list[str]] | None = None
+) -> S.ConsolidatedIssueOut:
     """One consolidated cause, as the API states it."""
     return S.ConsolidatedIssueOut(
         key=issue.key,
@@ -2435,6 +2451,7 @@ def _issue_out(issue: ConsolidatedIssue) -> S.ConsolidatedIssueOut:
         owners=list(issue.owners),
         still_present=issue.still_present,
         unconfirmed_reason=issue.unconfirmed_reason,
+        qualified_by=list((explains or {}).get(issue.rule_id, ())),
         references=list(issue.references),
         member_ids=[m.id for m in issue.members],
     )

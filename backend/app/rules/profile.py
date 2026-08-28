@@ -1,0 +1,219 @@
+"""What kind of file this is, before anything judges what is in it.
+
+Two properties of a register change the meaning of every finding on it, and no
+rule can see either because every rule looks at one row at a time.
+
+An **anonymised extract** - supplier identifiers replaced by 1, 2, 3 and names
+by A, B, AB - makes every identifier check fire on every row. Those findings are
+correct about the file and worthless about the taxpayer: 156 of them reporting
+one fact, which is that the file was scrubbed before it was sent. An auditor
+told this once can read past it. An auditor not told it works through 156 rows
+before working it out.
+
+An **all-negative register** is either a sign convention or a file of reversals,
+and which one it is changes what every amount means. The rules carry the sign
+through without an opinion, which is how "claims -44.89 of input VAT" reached
+the screen.
+
+So these are observations, not exceptions. They do not fire, they do not block,
+and they carry no VAT impact. What they do is qualify: an issue whose cause is
+explained by one of them is shown with that explanation attached, so the
+auditor reads the cause rather than the symptom.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from decimal import Decimal
+from enum import StrEnum
+
+from ..domain.documents import DocumentKind
+from ..investigation.enums import DatasetKind
+from .registry import RegisterView, RuleContext
+
+#: Registers, and the document each one is.
+_REGISTERS: dict[DatasetKind, DocumentKind] = {
+    DatasetKind.SALES_REGISTER: DocumentKind.SALES_REGISTER,
+    DatasetKind.PURCHASE_REGISTER: DocumentKind.PURCHASE_REGISTER,
+}
+
+#: Below this share of a column the observation is not about the file, it is
+#: about a handful of rows - and a handful of rows is what the rules are for.
+PREVALENT = 0.8
+
+#: A KSA VAT registration number is fifteen digits. Anything this short is not
+#: a truncation, it is a substitution.
+PLACEHOLDER_LENGTH = 5
+
+#: Enough rows for a proportion to mean something.
+ENOUGH = 5
+
+
+class ObservationKind(StrEnum):
+    ANONYMISED = "ANONYMISED"
+    ALL_NEGATIVE = "ALL_NEGATIVE"
+    MOSTLY_NEGATIVE = "MOSTLY_NEGATIVE"
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentObservation:
+    """One fact about a document that changes how its findings read."""
+
+    kind: ObservationKind
+    document: DocumentKind
+    #: A sentence an auditor can act on without seeing the underlying test.
+    statement: str
+    #: What it means for the findings beneath it.
+    consequence: str
+    detail: dict[str, str] = field(default_factory=dict)
+    #: Rules whose findings this observation explains rather than contradicts.
+    qualifies: tuple[str, ...] = ()
+
+    def as_dict(self) -> dict:
+        return {
+            "kind": self.kind.value,
+            "document": self.document.value,
+            "statement": self.statement,
+            "consequence": self.consequence,
+            "detail": dict(self.detail),
+            "qualifies": list(self.qualifies),
+        }
+
+
+#: Rules that test an identifier, and so fire on every row of a scrubbed file.
+IDENTIFIER_RULES: tuple[str, ...] = ("DATA-010", "DATA-021", "VAT-MATH-012", "REC-INP-002")
+
+#: Rules whose reading depends on which way the amounts point.
+SIGN_RULES: tuple[str, ...] = (
+    "DATA-014",
+    "VAT-MATH-001",
+    "VAT-MATH-002",
+    "VAT-MATH-010",
+    "VAT-MATH-012",
+    "VAT-MATH-013",
+    "REC-INP-003",
+)
+
+
+def profile(ctx: RuleContext) -> list[DocumentObservation]:
+    """Everything worth saying about the documents before judging their contents."""
+    found: list[DocumentObservation] = []
+    for dataset, document in _REGISTERS.items():
+        view = ctx.register(dataset)
+        if view is None or len(view.rows) < ENOUGH:
+            continue
+        found.extend(o for o in (_anonymised(view, document), _sign(view, document)) if o)
+    return found
+
+
+def _anonymised(view: RegisterView, document: DocumentKind) -> DocumentObservation | None:
+    """Whether the counterparty identifiers were replaced before the file was sent.
+
+    Two independent signals, either of which is conclusive on its own: tax
+    identifiers that are far too short to be registration numbers, or
+    counterparty names that are one- and two-letter codes. Both are checked
+    because a file may scrub one and not the other.
+    """
+    ids = [str(r.counterparty_tax_id).strip() for r in view.rows if r.counterparty_tax_id]
+    names = [str(r.counterparty_name).strip() for r in view.rows if r.counterparty_name]
+
+    short_ids = [v for v in ids if len(v) < PLACEHOLDER_LENGTH]
+    code_names = [v for v in names if len(v) <= 3 and v.isalpha()]
+
+    id_share = len(short_ids) / len(ids) if ids else 0.0
+    name_share = len(code_names) / len(names) if names else 0.0
+    if id_share < PREVALENT and name_share < PREVALENT:
+        return None
+
+    # A dense run from 1 is a substitution; scattered short values might not be.
+    numeric = sorted({int(v) for v in short_ids if v.isdigit()})
+    sequential = bool(numeric) and numeric[0] <= 2 and numeric[-1] <= len(numeric) * 2
+
+    signals = []
+    if id_share >= PREVALENT:
+        signals.append(
+            f"{len(short_ids)} of {len(ids)} counterparty tax identifiers are under "
+            f"{PLACEHOLDER_LENGTH} characters"
+            + (f", running {numeric[0]} to {numeric[-1]}" if sequential else "")
+        )
+    if name_share >= PREVALENT:
+        signals.append(f"{len(code_names)} of {len(names)} counterparty names are one- or two-letter codes")
+
+    side = "supplier" if document is DocumentKind.PURCHASE_REGISTER else "customer"
+    return DocumentObservation(
+        kind=ObservationKind.ANONYMISED,
+        document=document,
+        statement=(
+            f"The {side} identifiers in this register appear to have been replaced before the "
+            f"file was sent: {'; '.join(signals)}."
+        ),
+        consequence=(
+            f"Every check on a {side} identifier will fire on every row, and those findings are "
+            "about the substitution rather than about the taxpayer. They cannot be assessed until "
+            "the register is supplied with its real identifiers."
+        ),
+        detail={
+            "identifiers": f"{len(short_ids)} of {len(ids)}" if ids else "none stated",
+            "names": f"{len(code_names)} of {len(names)}" if names else "none stated",
+            "sequential": "yes" if sequential else "no",
+        },
+        qualifies=IDENTIFIER_RULES,
+    )
+
+
+def _sign(view: RegisterView, document: DocumentKind) -> DocumentObservation | None:
+    """Whether the register runs negative, and how completely.
+
+    A wholly negative register is a sign convention or a file of reversals; a
+    mostly negative one is neither and is worth more attention, not less.
+    """
+    amounts = [r.total_incl_vat for r in view.rows if r.total_incl_vat is not None]
+    if len(amounts) < ENOUGH:
+        return None
+
+    negative = [a for a in amounts if a < 0]
+    share = len(negative) / len(amounts)
+    if share < PREVALENT:
+        return None
+
+    total = sum(amounts, Decimal("0.00"))
+    vat = sum((r.vat_charged for r in view.rows if r.vat_charged is not None), Decimal("0.00"))
+    everything = share == 1.0
+    label = "sales" if document is DocumentKind.SALES_REGISTER else "purchase"
+
+    if everything:
+        statement = (
+            f"Every one of the {len(amounts)} lines in this {label} register is negative, "
+            f"totalling {total} gross and {vat} of VAT."
+        )
+        consequence = (
+            "Either the export carries amounts on the credit side by convention, or the register "
+            "is entirely reversals and credit notes. The two mean opposite things and nothing in "
+            "the file says which, so every amount reported below carries that sign unexamined. "
+            "Confirm the convention before reading any figure here as a claim."
+        )
+        kind = ObservationKind.ALL_NEGATIVE
+    else:
+        statement = (
+            f"{len(negative)} of {len(amounts)} lines in this {label} register are negative "
+            f"({share:.0%}), totalling {total} gross."
+        )
+        consequence = (
+            "A mixed-sign register is not a sign convention. The negative lines are reversals, "
+            "credit notes or corrections, and which they are decides whether the VAT on them was "
+            "properly adjusted."
+        )
+        kind = ObservationKind.MOSTLY_NEGATIVE
+
+    return DocumentObservation(
+        kind=kind,
+        document=document,
+        statement=statement,
+        consequence=consequence,
+        detail={
+            "negative lines": f"{len(negative)} of {len(amounts)}",
+            "gross total": str(total),
+            "vat total": str(vat),
+        },
+        qualifies=SIGN_RULES,
+    )

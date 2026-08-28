@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import uuid
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from sqlalchemy import select
@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..domain.documents import DocumentKind
 from ..rules import spec_rules  # noqa: F401 - registers every implementation
 from ..rules.engine import Run, available_documents, run
+from ..rules.profile import DocumentObservation, profile
 from ..rules.registry import RuleContext
 from ..rules.rulebook import Phase, blocking_severities, rulebook
 from .enums import ExceptionStatus, RuleStatus, Severity
@@ -46,6 +47,8 @@ class Ledger:
     exceptions: list[SpecException]
     result: Run
     documents: set[DocumentKind]
+    #: What kind of file this is, established before anything judged its contents.
+    observations: list[DocumentObservation] = field(default_factory=list)
 
     @property
     def blocking(self) -> list[SpecException]:
@@ -148,6 +151,7 @@ async def rebuild(
         exceptions=_ordered(stored.values()),
         result=result,
         documents=available_documents(ctx),
+        observations=profile(ctx),
     )
 
 

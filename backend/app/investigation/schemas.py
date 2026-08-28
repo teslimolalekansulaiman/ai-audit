@@ -419,6 +419,25 @@ class SpecExceptionOut(Model):
     last_seen_at: datetime | None = None
 
 
+class DocumentObservationOut(Model):
+    """A fact about a document that changes how its findings read.
+
+    Not an exception. It does not fire, it does not block, and it carries no
+    VAT impact. What it does is explain: an issue whose cause is this is shown
+    with the explanation attached, so the auditor reads the cause rather than
+    working through the symptom row by row.
+    """
+
+    kind: str
+    document: DocumentKind
+    statement: str
+    #: What it means for the findings beneath it.
+    consequence: str
+    detail: dict[str, str] = {}
+    #: Rules whose findings this explains rather than contradicts.
+    qualifies: list[str] = []
+
+
 class ConsolidatedIssueOut(Model):
     """One cause, and every transaction it affected.
 
@@ -454,6 +473,10 @@ class ConsolidatedIssueOut(Model):
     still_present: bool = True
     unconfirmed_reason: str = ""
 
+    #: Document-level observations that explain why this fired at all. More
+    #: than one can apply: a scrubbed identifier is why the rule fired, and a
+    #: negative register is why its amounts read the way they do.
+    qualified_by: list[str] = []
     #: A sample of the affected records. Drill into the issue for all of them.
     references: list[str] = []
     #: The exception ids underneath, so a decision can be applied to all at once.
@@ -521,6 +544,9 @@ class ExceptionLogView(Model):
     #: Which pass this is: 1 validates a document, 2 reconciles documents.
     phase: int | None = None
     documents_held: list[DocumentKind] = []
+    #: What kind of file this is, established before anything judged its
+    #: contents. Read first: an anonymised extract explains a whole screen.
+    observations: list[DocumentObservationOut] = []
     #: One entry per underlying cause. What the screen leads with.
     issues: list[ConsolidatedIssueOut] = []
     exceptions: list[SpecExceptionOut] = []
