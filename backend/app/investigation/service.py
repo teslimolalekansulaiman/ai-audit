@@ -1284,6 +1284,11 @@ async def update_request_item(
         received_documents=[s.filename for s in submissions],
         submissions=submissions,
         outstanding=item.status in (RequestItemStatus.OUTSTANDING, RequestItemStatus.INSUFFICIENT),
+        response_state=item.response_state,
+        validation_state=item.validation_state,
+        missing_components=list(item.missing_components or []),
+        match_reason=item.match_reason,
+        requires_auditor_review=item.requires_auditor_review,
     )
 
 
@@ -1368,6 +1373,11 @@ async def evidence_view(
                     submissions=submissions,
                     outstanding=item.status
                     in (RequestItemStatus.OUTSTANDING, RequestItemStatus.INSUFFICIENT),
+                    response_state=item.response_state,
+                    validation_state=item.validation_state,
+                    missing_components=list(item.missing_components or []),
+                    match_reason=item.match_reason,
+                    requires_auditor_review=item.requires_auditor_review,
                 )
             )
             _count_item(progress, item.status, submissions)
@@ -1389,8 +1399,42 @@ async def evidence_view(
         )
 
     return S.EvidenceView(
-        round_number=round_.round_number, recommendations=recommendations, requests=requests
+        round_number=round_.round_number,
+        recommendations=recommendations,
+        requests=requests,
+        unsolicited=await _unsolicited(session, case_id),
     )
+
+
+async def _unsolicited(session: AsyncSession, case_id: uuid.UUID) -> list[S.UnsolicitedDocument]:
+    """What the taxpayer sent that answers nothing that was asked.
+
+    Shown rather than filed away. A document nobody requested is the one an
+    auditor is least likely to go looking for and the one most likely to have
+    been sent because the taxpayer thought it mattered.
+    """
+    found = await matching.match(session, case_id)
+    if not found.unsolicited:
+        return []
+
+    documents = {
+        document.id: document
+        for document in (
+            await session.execute(
+                select(CaseDocument).where(CaseDocument.id.in_([a.document_id for a in found.unsolicited]))
+            )
+        ).scalars()
+    }
+    return [
+        S.UnsolicitedDocument(
+            document_id=arrival.document_id,
+            filename=arrival.filename,
+            read_as=sorted(DOCUMENT_KIND_LABELS.get(kind, kind.value) for kind in arrival.read_kinds),
+            received_at=getattr(documents.get(arrival.document_id), "uploaded_at", None),
+            parsed=arrival.parsed,
+        )
+        for arrival in found.unsolicited
+    ]
 
 
 # ------------------------------------------------------------ tabs 6, 7, 8

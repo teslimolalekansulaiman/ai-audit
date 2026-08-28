@@ -924,6 +924,18 @@ class RequestItemOut(Model):
     #: Whether this item is still waiting on the taxpayer.
     outstanding: bool = True
 
+    # ------------------------------------------------- what came back, read
+    #: Did it arrive, and does it reach what the request named.
+    response_state: str = "NOT_RECEIVED"
+    #: Is it the kind of document that was asked for, and could it be read.
+    validation_state: str = "PENDING"
+    #: The references this item asked for that nothing received reaches. What
+    #: turns a partial response from a label into something to chase.
+    missing_components: list[str] = []
+    #: How the two states above were arrived at, in the auditor's terms.
+    match_reason: str = ""
+    requires_auditor_review: bool = False
+
 
 class RequestProgress(Model):
     """What was asked for against what has actually come back."""
@@ -952,10 +964,29 @@ class TaxpayerRequestOut(Model):
     progress: RequestProgress = RequestProgress()
 
 
+class UnsolicitedDocument(Model):
+    """A document the taxpayer sent that answers no request item.
+
+    Kept and shown rather than discarded: it may be exactly what settles an
+    issue, and it may be an answer to a question nobody asked. Either way the
+    auditor decides, and they cannot decide about a file they never see.
+    """
+
+    document_id: uuid.UUID
+    filename: str
+    #: What the sheets were read as. Empty where nothing could be identified.
+    read_as: list[str] = []
+    received_at: datetime | None = None
+    #: Whether it produced anything the rules could read.
+    parsed: bool = False
+
+
 class EvidenceView(Model):
     round_number: int
     recommendations: list[RecommendationOut]
     requests: list[TaxpayerRequestOut]
+    #: What arrived against nothing that was asked for.
+    unsolicited: list[UnsolicitedDocument] = []
 
 
 # ------------------------------------------------------------ tabs 6, 7, 8

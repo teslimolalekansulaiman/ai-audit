@@ -633,10 +633,25 @@ export interface RequestProgress {
   outstanding: number; withdrawn: number; awaitingReview: number
 }
 
+/** Did it arrive, and does it reach what the request named. */
+export type ResponseState = 'NOT_RECEIVED' | 'RECEIVED' | 'PARTIAL' | 'UNCLEAR'
+/** Is it the kind of document asked for, and could it be read. */
+export type ValidationState = 'PENDING' | 'VALID' | 'INVALID'
+
 export interface RequestItem {
   id: string; documentKind: string; kindLabel: string; description: string
   status: string; transactionRefs: string[]; receivedDocuments: string[]
   submissions: Submission[]; outstanding: boolean
+  responseState: ResponseState; validationState: ValidationState
+  /** The references asked for that nothing received reaches. */
+  missingComponents: string[]
+  matchReason: string; requiresAuditorReview: boolean
+}
+
+/** A document the taxpayer sent that answers no request item. */
+export interface UnsolicitedDocument {
+  documentId: string; filename: string; readAs: string[]
+  receivedAt: string | null; parsed: boolean
 }
 
 export interface TaxpayerRequest {
@@ -647,6 +662,7 @@ export interface TaxpayerRequest {
 
 export interface EvidenceView {
   roundNumber: number; recommendations: Recommendation[]; requests: TaxpayerRequest[]
+  unsolicited: UnsolicitedDocument[]
 }
 
 export interface RegulatoryEntry {

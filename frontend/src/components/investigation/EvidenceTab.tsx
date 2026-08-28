@@ -2,7 +2,8 @@ import { useRef, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import { PRIORITY_STYLES, count, humanise, sar } from '../../investigation/display'
 import type {
-  EvidenceView, Recommendation, RecommendationEdit, RequestItem, RequestProgress, Submission,
+  EvidenceView, Recommendation, RecommendationEdit, RequestItem, RequestProgress,
+  ResponseState, Submission, UnsolicitedDocument,
 } from '../../investigation/types'
 import { ChevronIcon, SparkIcon, UploadIcon } from '../Icons'
 import { StateNotice } from '../StateNotice'
@@ -171,6 +172,8 @@ export function EvidenceTab({
           </div>
         </section>
       ) : null}
+
+      <UnsolicitedPanel documents={view.unsolicited ?? []} />
 
       <Notice>
         Requests are managed here rather than emailed. What matters at this stage is a record of what was
@@ -460,6 +463,15 @@ function ProgressLine({ progress }: { progress: RequestProgress }) {
   )
 }
 
+/** What arrived, and how far it goes. Distinct from the item's own status:
+ *  a partial response is a real answer that does not finish the job. */
+const RESPONSE_TONE: Record<ResponseState, string> = {
+  NOT_RECEIVED: 'bg-slate-100 text-slate-500 ring-slate-200',
+  RECEIVED: 'bg-brand-50 text-brand-700 ring-brand-200',
+  PARTIAL: 'bg-amber-50 text-amber-800 ring-amber-200',
+  UNCLEAR: 'bg-rose-50 text-rose-700 ring-rose-200',
+}
+
 const ITEM_TONE: Record<string, string> = {
   RECEIVED: 'bg-brand-50 text-brand-700 ring-brand-200',
   INSUFFICIENT: 'bg-rose-50 text-rose-700 ring-rose-200',
@@ -489,7 +501,16 @@ function RequestItemRow({
         <span className={`text-sm ${withdrawn ? 'text-slate-500 line-through' : 'text-slate-800'}`}>
           {item.kindLabel}
         </span>
-        <Chip label={humanise(item.status)} tone={ITEM_TONE[item.status] ?? ITEM_TONE.OUTSTANDING} />
+        <div className="flex items-center gap-1.5">
+          {item.responseState && item.responseState !== 'NOT_RECEIVED' ? (
+            <Chip
+              label={humanise(item.responseState)}
+              tone={RESPONSE_TONE[item.responseState] ?? ITEM_TONE.OUTSTANDING}
+              title={item.matchReason}
+            />
+          ) : null}
+          <Chip label={humanise(item.status)} tone={ITEM_TONE[item.status] ?? ITEM_TONE.OUTSTANDING} />
+        </div>
       </div>
       <p className="mt-0.5 text-xs text-slate-500">{item.description}</p>
       {item.transactionRefs.length > 0 ? (
@@ -498,6 +519,8 @@ function RequestItemRow({
           {item.transactionRefs.length > 6 ? ` +${item.transactionRefs.length - 6} more` : ''}
         </p>
       ) : null}
+
+      <ResponseLine item={item} />
 
       {item.submissions.length > 0 ? (
         <ul className="mt-2 space-y-1.5">
@@ -575,6 +598,70 @@ function RequestItemRow({
         </button>
       )}
     </li>
+  )
+}
+
+/**
+ * What came back against this item, and why it does or does not settle it.
+ *
+ * The reason is shown rather than the state alone. "Partial" tells an auditor
+ * nothing they can act on; the sixteen references nothing received reaches is
+ * the next letter.
+ */
+function ResponseLine({ item }: { item: RequestItem }) {
+  const missing = item.missingComponents ?? []
+  if (!item.matchReason) return null
+
+  return (
+    <div className="mt-1.5 rounded-md bg-slate-50 px-2.5 py-1.5">
+      <p className="text-[11px] text-slate-600">{item.matchReason}</p>
+      {missing.length > 0 ? (
+        <p className="mt-1 font-mono text-[10px] text-amber-800">
+          Not covered: {missing.slice(0, 8).join(', ')}
+          {missing.length > 8 ? ` +${missing.length - 8} more` : ''}
+        </p>
+      ) : null}
+    </div>
+  )
+}
+
+/**
+ * What the taxpayer sent that answers nothing that was asked.
+ *
+ * Shown rather than filed away. A document nobody requested is the one an
+ * auditor is least likely to go looking for, and the one most likely to have
+ * been sent because the taxpayer thought it mattered.
+ */
+function UnsolicitedPanel({ documents }: { documents: UnsolicitedDocument[] }) {
+  if (documents.length === 0) return null
+
+  return (
+    <Panel
+      title="Arrived against nothing that was asked for"
+      subtitle="Kept rather than discarded. It may settle an issue, or answer a question nobody asked — that is the auditor's call, and it cannot be made about a file nobody sees."
+    >
+      <ul className="divide-y divide-slate-100">
+        {documents.map((document) => (
+          <li key={document.documentId} className="flex flex-wrap items-center justify-between gap-2 px-5 py-2.5">
+            <div className="min-w-0">
+              <p className="truncate text-sm text-slate-800">{document.filename}</p>
+              <p className="mt-0.5 text-xs text-slate-500">
+                {document.readAs.length > 0
+                  ? `Read as ${document.readAs.join(', ').toLowerCase()}`
+                  : 'Nothing in it could be identified'}
+                {document.receivedAt ? ` · ${formatDateTime(document.receivedAt)}` : ''}
+              </p>
+            </div>
+            <Chip
+              label={document.parsed ? 'Readable' : 'Not read'}
+              tone={document.parsed
+                ? 'bg-brand-50 text-brand-700 ring-brand-200'
+                : 'bg-slate-100 text-slate-500 ring-slate-200'}
+            />
+          </li>
+        ))}
+      </ul>
+    </Panel>
   )
 }
 

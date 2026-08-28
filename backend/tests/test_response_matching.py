@@ -22,14 +22,18 @@ covered were invisible on every screen.
 
 from __future__ import annotations
 
+import random
 import uuid
 from dataclasses import dataclass
 
 import pytest
 
+from app.demo.pack import SEED, _build_sales, generate_evidence
 from app.domain.documents import DocumentKind, DocumentPack
 from app.investigation.enums import RequestItemStatus, ResponseState, ValidationState
 from app.investigation.matching import Arrival, item_status, match_item
+
+from .conftest import XLSX
 
 pytestmark = pytest.mark.anyio
 
@@ -279,6 +283,74 @@ class TestUnsolicitedDocuments:
 
     def test_one_sent_against_nothing_is(self):
         assert arrival(pack=DocumentPack.UNSOLICITED).from_taxpayer is True
+
+
+class TestAnExtraDocumentReachesTheAuditor:
+    """The other half of keeping it: a file nobody can see is not kept.
+
+    Driven through the API, because the point is that an arrival attributed to
+    no request item survives the whole path - filed as unsolicited on upload,
+    matched against nothing, and still listed where the auditor works.
+    """
+
+    async def test_a_document_sent_against_no_request_is_listed(self, client, investigated, pack):
+        request = await _send_a_request(client, investigated)
+        assert request, "the demo pack raises issues that need evidence"
+
+        _, rows, _ = _build_sales(random.Random(SEED))
+        extra = generate_evidence(rows)["trial_balance"]
+        await _attach(client, investigated, "TRIAL_BALANCE", "nobody-asked.xlsx", extra)
+
+        view = (await client.get(f"/api/cases/{investigated}/investigation/evidence")).json()
+        assert [d["filename"] for d in view["unsolicited"]] == ["nobody-asked.xlsx"]
+
+    async def test_the_opening_pack_is_not_listed_as_unsolicited(self, client, investigated):
+        """Nothing was asked for when it arrived, so it answers nothing by
+        definition - and calling the case's own evidence unsolicited would
+        bury the one document that actually is."""
+        view = (await client.get(f"/api/cases/{investigated}/investigation/evidence")).json()
+        assert view["unsolicited"] == []
+
+    async def test_it_says_what_the_file_was_read_as(self, client, investigated, pack):
+        await _send_a_request(client, investigated)
+        _, rows, _ = _build_sales(random.Random(SEED))
+        extra = generate_evidence(rows)["trial_balance"]
+        await _attach(client, investigated, "TRIAL_BALANCE", "nobody-asked.xlsx", extra)
+
+        view = (await client.get(f"/api/cases/{investigated}/investigation/evidence")).json()
+        assert view["unsolicited"][0]["read_as"] == ["Trial balance"]
+
+
+async def _send_a_request(client, case_id) -> dict | None:
+    """Approves the first recommendation and sends it, so a reply is expected."""
+    view = (await client.get(f"/api/cases/{case_id}/investigation/evidence")).json()
+    proposed = [r for r in view["recommendations"] if r["status"] == "PROPOSED"]
+    if not proposed:
+        return None
+    chosen = proposed[0]["id"]
+    await client.patch(
+        f"/api/cases/{case_id}/investigation/recommendations/{chosen}", json={"status": "APPROVED"}
+    )
+    created = await client.post(
+        f"/api/cases/{case_id}/investigation/requests",
+        json={"recommendation_ids": [chosen], "notes": ""},
+    )
+    assert created.status_code == 201, created.text
+    request = created.json()
+    await client.patch(
+        f"/api/cases/{case_id}/investigation/requests/{request['id']}", json={"status": "SENT"}
+    )
+    return request
+
+
+async def _attach(client, case_id, kind: str, name: str, data: bytes) -> None:
+    """Attaches a workbook against no request item at all."""
+    response = await client.post(
+        f"/api/cases/{case_id}/investigation/documents",
+        data={"document_kind": kind},
+        files=[("files", (name, data, XLSX))],
+    )
+    assert response.status_code == 201, response.text
 
 
 @dataclass
