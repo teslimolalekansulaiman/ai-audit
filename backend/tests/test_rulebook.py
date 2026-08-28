@@ -167,6 +167,52 @@ class TestFiring:
         assert rulebook().eligible(set()) == ()
 
 
+class TestHowRequiredDocumentsAreRead:
+    """The spec uses one field for two things, and reading it one way breaks.
+
+    ``required_documents`` on a phase-2 rule is the set it compares; on a
+    phase-1 rule it is the set the rule applies to. The spec's own execution
+    model says both - "ALL of its required_documents" and "run as each single
+    document arrives" - and DATA-011 names all four documents while being a
+    per-document date check. Read as a conjunction, uploading a sales register
+    alone would leave it unexamined by every rule that also names the purchase
+    register, and the validation screen would show clean.
+    """
+
+    def test_a_phase_one_rule_naming_two_registers_runs_on_either_alone(self):
+        completeness = rulebook().get("DATA-001")
+        assert completeness.required_documents == {SALES, PURCHASES}
+        assert completeness.eligible({SALES})
+        assert completeness.eligible({PURCHASES})
+
+    def test_a_phase_one_rule_naming_four_documents_runs_on_one(self):
+        dates = rulebook().get("DATA-011")
+        assert len(dates.required_documents) == 4
+        assert dates.eligible({SALES})
+
+    def test_it_reports_which_of_its_documents_it_actually_examined(self):
+        """So a pass can be read as "clean" rather than "clean on what was there"."""
+        dates = rulebook().get("DATA-011")
+        assert dates.applies_to({SALES, BANK}) == tuple(
+            sorted({SALES, BANK}, key=lambda k: k.value)
+        )
+        assert dates.applies_to({RETURN}) == ()
+
+    def test_a_phase_two_rule_still_needs_all_of_them(self):
+        recon = rulebook().get("REC-OUT-001")
+        assert not recon.eligible({SALES})
+        assert recon.needs_all
+
+    def test_a_blocked_phase_one_rule_asks_for_a_choice_not_a_conjunction(self):
+        dates = rulebook().get("DATA-011")
+        assert not dates.needs_all
+        assert not dates.eligible({RETURN})
+        assert set(dates.blocked_by({RETURN})) == dates.required_documents
+
+    def test_an_eligible_rule_is_waiting_for_nothing(self):
+        assert rulebook().get("DATA-001").blocked_by({SALES}) == ()
+
+
 class TestCoverage:
     def test_the_spec_and_the_implementations_are_compared_both_ways(self):
         """A rule in the spec with no implementation looks exactly like a rule

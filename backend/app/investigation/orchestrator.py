@@ -25,7 +25,13 @@ from ..probes import catalogue
 from ..probes import execute as run_probe
 from ..probes.spec import Probe, SpecError
 from ..rules import RegisterView, ReturnView, RowView, RuleContext, execute
-from ..rules.registry import ExecutedRule
+from ..rules.registry import (
+    BankLineView,
+    BankView,
+    ExecutedRule,
+    LedgerAccountView,
+    LedgerView,
+)
 from .enums import (
     DatasetKind,
     EventType,
@@ -44,6 +50,7 @@ from .enums import (
 from .flags import ConsolidatedFlag, consolidate, transition_for
 from .models import (
     AuditFlag,
+    BankLine,
     CaseProbe,
     Dataset,
     EvidenceRecommendation,
@@ -52,6 +59,7 @@ from .models import (
     FlagState,
     InvestigationEvent,
     InvestigationRound,
+    LedgerAccount,
     ProbeResult,
     RecommendationSample,
     RegisterRow,
@@ -125,6 +133,12 @@ async def _build_views(session: AsyncSession, datasets: list[Dataset]) -> dict[D
                         r.total_incl_vat,
                         r.implied_vat_rate,
                         r.original_invoice_number,
+                        r.supply_category,
+                        r.vat_rate,
+                        r.payment_status,
+                        r.recoverable_flag,
+                        r.non_recoverable_amount,
+                        r.gl_account,
                     )
                     for r in rows
                 ],
@@ -133,6 +147,63 @@ async def _build_views(session: AsyncSession, datasets: list[Dataset]) -> dict[D
                 total_vat=dataset.total_vat or Decimal("0.00"),
                 total_gross=dataset.total_gross or Decimal("0.00"),
             )
+        elif dataset.kind is DatasetKind.BANK_STATEMENT:
+            lines = (
+                await session.execute(
+                    select(BankLine).where(BankLine.dataset_id == dataset.id).order_by(BankLine.row_number)
+                )
+            ).scalars()
+            views[dataset.kind] = BankView(
+                dataset_id=dataset.id,
+                lines=[
+                    BankLineView(
+                        line.id,
+                        line.row_number,
+                        line.transaction_date,
+                        line.description,
+                        line.counterparty_ref,
+                        line.deposit_amount,
+                        line.withdrawal_amount,
+                        line.running_balance,
+                    )
+                    for line in lines
+                ],
+                missing_fields=list(dataset.missing_fields or []),
+                total_deposits=dataset.total_amount or Decimal("0.00"),
+                total_withdrawals=dataset.total_gross or Decimal("0.00"),
+            )
+
+        elif dataset.kind is DatasetKind.TRIAL_BALANCE:
+            accounts = (
+                await session.execute(
+                    select(LedgerAccount)
+                    .where(LedgerAccount.dataset_id == dataset.id)
+                    .order_by(LedgerAccount.row_number)
+                )
+            ).scalars()
+            views[dataset.kind] = LedgerView(
+                dataset_id=dataset.id,
+                accounts=[
+                    LedgerAccountView(
+                        a.id,
+                        a.row_number,
+                        a.gl_account_code,
+                        a.account_name,
+                        a.account_type,
+                        a.opening_debit,
+                        a.opening_credit,
+                        a.period_debit,
+                        a.period_credit,
+                        a.closing_debit,
+                        a.closing_credit,
+                    )
+                    for a in accounts
+                ],
+                missing_fields=list(dataset.missing_fields or []),
+                total_debits=dataset.total_amount or Decimal("0.00"),
+                total_credits=dataset.total_gross or Decimal("0.00"),
+            )
+
         else:
             rows = (
                 await session.execute(

@@ -42,6 +42,20 @@ class RowView:
     #: cannot, because both conventions for writing one are in use.
     original_invoice_number: str | None = None
 
+    #: How the file says the supply was treated. Zero-rated and exempt are
+    #: different treatments attracting different rules, and without this they
+    #: are the same row.
+    supply_category: str | None = None
+    #: The rate as stated. Distinct from implied_vat_rate, which is what the
+    #: arithmetic produces - the gap between them separates a wrong rate from a
+    #: wrong base.
+    vat_rate: Decimal | None = None
+    payment_status: str | None = None
+    #: Purchases. None means the file did not say, which is not the same as no.
+    recoverable_flag: bool | None = None
+    non_recoverable_amount: Decimal | None = None
+    gl_account: str | None = None
+
     @property
     def reference(self) -> str:
         return self.invoice_number or f"row {self.row_number}"
@@ -84,6 +98,97 @@ class ReturnView:
 
 
 @dataclass(slots=True)
+class BankLineView:
+    """One bank transaction, as a rule sees it."""
+
+    row_id: object
+    row_number: int
+    transaction_date: date | None
+    description: str | None
+    counterparty_ref: str | None
+    deposit_amount: Decimal | None
+    withdrawal_amount: Decimal | None
+    running_balance: Decimal | None
+
+    @property
+    def reference(self) -> str:
+        parts = [self.transaction_date.isoformat() if self.transaction_date else "", self.description or ""]
+        return " ".join(p for p in parts if p).strip() or f"row {self.row_number}"
+
+    @property
+    def net_movement(self) -> Decimal:
+        return (self.deposit_amount or Decimal("0.00")) - (self.withdrawal_amount or Decimal("0.00"))
+
+    @property
+    def is_deposit(self) -> bool:
+        return bool(self.deposit_amount and self.deposit_amount > 0)
+
+
+@dataclass(slots=True)
+class BankView:
+    dataset_id: object
+    lines: list[BankLineView]
+    missing_fields: list[str] = field(default_factory=list)
+    total_deposits: Decimal = Decimal("0.00")
+    total_withdrawals: Decimal = Decimal("0.00")
+
+    def deposits(self) -> list[BankLineView]:
+        return [line for line in self.lines if line.is_deposit]
+
+
+@dataclass(slots=True)
+class LedgerAccountView:
+    """One trial balance account, as a rule sees it."""
+
+    row_id: object
+    row_number: int
+    gl_account_code: str | None
+    account_name: str | None
+    account_type: str | None
+    opening_debit: Decimal | None
+    opening_credit: Decimal | None
+    period_debit: Decimal | None
+    period_credit: Decimal | None
+    closing_debit: Decimal | None
+    closing_credit: Decimal | None
+
+    @property
+    def reference(self) -> str:
+        parts = [self.gl_account_code or "", self.account_name or ""]
+        return " ".join(p for p in parts if p).strip() or f"row {self.row_number}"
+
+    @property
+    def period_movement(self) -> Decimal:
+        return (self.period_debit or Decimal("0.00")) - (self.period_credit or Decimal("0.00"))
+
+    @property
+    def closing_balance(self) -> Decimal:
+        return (self.closing_debit or Decimal("0.00")) - (self.closing_credit or Decimal("0.00"))
+
+    def matches(self, *words: str) -> bool:
+        """Whether the account name or code mentions any of these words.
+
+        How a VAT control account is found: there is no standard code, so the
+        name is the only handle, and a rule that hard-coded one chart of
+        accounts would work for exactly one taxpayer.
+        """
+        haystack = f"{self.gl_account_code or ''} {self.account_name or ''}".lower()
+        return any(word.lower() in haystack for word in words)
+
+
+@dataclass(slots=True)
+class LedgerView:
+    dataset_id: object
+    accounts: list[LedgerAccountView]
+    missing_fields: list[str] = field(default_factory=list)
+    total_debits: Decimal = Decimal("0.00")
+    total_credits: Decimal = Decimal("0.00")
+
+    def find(self, *words: str) -> list[LedgerAccountView]:
+        return [account for account in self.accounts if account.matches(*words)]
+
+
+@dataclass(slots=True)
 class RuleContext:
     """Everything a rule may read. Policies are snapshotted per round."""
 
@@ -104,6 +209,14 @@ class RuleContext:
     def vat_return(self) -> ReturnView | None:
         value = self.datasets.get(DatasetKind.VAT_RETURN)
         return value if isinstance(value, ReturnView) else None
+
+    def bank(self) -> BankView | None:
+        value = self.datasets.get(DatasetKind.BANK_STATEMENT)
+        return value if isinstance(value, BankView) else None
+
+    def ledger(self) -> LedgerView | None:
+        value = self.datasets.get(DatasetKind.TRIAL_BALANCE)
+        return value if isinstance(value, LedgerView) else None
 
     @property
     def standard_rate(self) -> Decimal:

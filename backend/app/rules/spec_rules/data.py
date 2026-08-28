@@ -1,0 +1,454 @@
+"""Data completeness, format and invoice completeness - DATA-*.
+
+The first eleven rules of the spec, and the ones everything else depends on: a
+reconciliation over a register with half its dates missing is arithmetic on
+noise. These run on a single document each, the moment it is mapped.
+
+Two of them cannot be answered from a register at all, and say so rather than
+passing. A QR code and a cryptographic stamp live inside the e-invoice; a
+spreadsheet export of one carries neither, and a check that reported "0 missing"
+from their absence would be reporting that every invoice complied when what
+actually happened is that nobody looked.
+"""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+from decimal import Decimal
+
+from ...domain.documents import DocumentKind
+from ...investigation.enums import DatasetKind
+from ..engine import Failure, Outcome, failures, not_run, passed
+from ..registry import RuleContext
+from ..rulebook import SpecRule, implements, standard_rate
+from .support import (
+    described,
+    is_exempt,
+    is_standard_rated,
+    is_zero_rated,
+    registers,
+    side,
+    vatin_valid,
+)
+
+#: How far outside the period under audit a date is still plausible. A register
+#: legitimately carries a prior-period credit note or an early accrual; a date
+#: in 1899 or 2087 is a data fault, and the two need separating.
+PLAUSIBLE_YEARS = 2
+
+
+@implements("DATA-001")
+def data_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
+    """Every required field populated, on both registers."""
+    found: list[Failure] = []
+    evaluated = 0
+
+    for document, view in registers(ctx, rule):
+        label = "sales" if document is DocumentKind.SALES_REGISTER else "purchase"
+        for row in view.rows:
+            evaluated += 1
+            absent = [
+                name
+                for name, value in (
+                    ("invoice number", row.invoice_number),
+                    ("invoice date", row.invoice_date),
+                    ("net amount", row.amount_excl_vat),
+                    ("VAT amount", row.vat_charged),
+                    ("gross amount", row.total_incl_vat),
+                )
+                if value is None or (isinstance(value, str) and not value.strip())
+            ]
+            if not absent:
+                continue
+            found.append(
+                Failure(
+                    description=(
+                        f"{label.capitalize()} line {row.reference} is missing {', '.join(absent)}."
+                    ),
+                    evidence_ref=row.reference,
+                    amount_sar=row.total_incl_vat,
+                    detail=described([("missing", ", ".join(absent)), ("register", label)]),
+                    row_id=row.row_id,
+                )
+            )
+    return failures(found, evaluated, registers_checked=str(len(registers(ctx, rule))))
+
+
+@implements("DATA-002")
+def data_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
+    """Mandatory return boxes carry a value.
+
+    A null box is not a zero. A return that leaves standard-rated sales blank
+    is not declaring nil - it is failing to declare, and the two get different
+    treatment.
+    """
+    view = ctx.vat_return()
+    if view is None:
+        return not_run("No VAT return has been attached.")
+
+    mandatory = (
+        ("standard_rated_sales", "standard rated sales"),
+        ("total_sales", "total sales"),
+        ("standard_rated_purchases", "standard rated purchases"),
+        ("total_purchases", "total purchases"),
+        ("total_vat_due", "total VAT due"),
+        ("net_vat_due", "net VAT due"),
+    )
+    found = [
+        Failure(
+            description=f"The return box for {label} is not populated.",
+            evidence_ref=label,
+            detail={"box": key},
+        )
+        for key, label in mandatory
+        if view.amount(key) is None and view.vat(key) is None
+    ]
+    return failures(found, len(mandatory))
+
+
+@implements("DATA-004")
+def data_004(ctx: RuleContext, rule: SpecRule) -> Outcome:
+    """The trial balance balances: total debits equal total credits."""
+    ledger = ctx.ledger()
+    if ledger is None:
+        return not_run("No trial balance has been attached.")
+    if not ledger.accounts:
+        return not_run("The trial balance carries no accounts.")
+
+    difference = ledger.total_debits - ledger.total_credits
+    if rule.tolerance.allows(difference):
+        return passed(
+            len(ledger.accounts),
+            debits=str(ledger.total_debits),
+            credits=str(ledger.total_credits),
+        )
+
+    return failures(
+        [
+            Failure(
+                description=(
+                    f"The trial balance does not balance: debits of {ledger.total_debits} "
+                    f"against credits of {ledger.total_credits}, a difference of {difference}."
+                ),
+                evidence_ref="trial balance",
+                amount_sar=abs(difference),
+                detail=described(
+                    [
+                        ("debits", ledger.total_debits),
+                        ("credits", ledger.total_credits),
+                        ("difference", difference),
+                    ]
+                ),
+            )
+        ],
+        len(ledger.accounts),
+    )
+
+
+@implements("DATA-010")
+def data_010(ctx: RuleContext, rule: SpecRule) -> Outcome:
+    """Every stated VATIN has the KSA structure.
+
+    A line with no VATIN at all is not this rule's finding - retail sales
+    genuinely have none, and DATA-021 asks that question where it belongs. What
+    is checked here is that a number the file *did* state is a real one.
+    """
+    found: list[Failure] = []
+    evaluated = 0
+
+    for document, view in registers(ctx, rule):
+        party = side(document)
+        for row in view.rows:
+            if not row.counterparty_tax_id:
+                continue
+            evaluated += 1
+            if vatin_valid(row.counterparty_tax_id):
+                continue
+            found.append(
+                Failure(
+                    description=(
+                        f"The {party} VAT number on {row.reference} "
+                        f"('{row.counterparty_tax_id}') is not a valid KSA VAT registration number."
+                    ),
+                    evidence_ref=row.reference,
+                    amount_sar=row.vat_charged,
+                    detail=described([("stated", row.counterparty_tax_id), ("party", party)]),
+                    row_id=row.row_id,
+                )
+            )
+    return failures(found, evaluated)
+
+
+@implements("DATA-011")
+def data_011(ctx: RuleContext, rule: SpecRule) -> Outcome:
+    """Dates fall inside a plausible range.
+
+    Bounded by the period under audit rather than by absolute limits, because
+    the fault this catches is a mis-parsed or mistyped date - a 1900 serial, a
+    year typed as 2205 - and those are only visible relative to the period the
+    file claims to cover.
+    """
+    lower, upper = _plausible_window(ctx)
+    found: list[Failure] = []
+    evaluated = 0
+
+    for document, view in registers(ctx, rule):
+        label = "sales" if document is DocumentKind.SALES_REGISTER else "purchase"
+        for row in view.rows:
+            if row.invoice_date is None:
+                continue
+            evaluated += 1
+            if lower <= row.invoice_date <= upper:
+                continue
+            found.append(
+                Failure(
+                    description=(
+                        f"{label.capitalize()} line {row.reference} is dated "
+                        f"{row.invoice_date.isoformat()}, outside the plausible range "
+                        f"{lower.isoformat()} to {upper.isoformat()}."
+                    ),
+                    evidence_ref=row.reference,
+                    amount_sar=row.total_incl_vat,
+                    detail=described([("date", row.invoice_date), ("register", label)]),
+                    row_id=row.row_id,
+                )
+            )
+
+    bank = ctx.bank() if DocumentKind.BANK_STATEMENT in rule.required_documents else None
+    if bank is not None:
+        for line in bank.lines:
+            if line.transaction_date is None:
+                continue
+            evaluated += 1
+            if lower <= line.transaction_date <= upper:
+                continue
+            found.append(
+                Failure(
+                    description=(
+                        f"Bank line {line.reference} is dated {line.transaction_date.isoformat()}, "
+                        f"outside the plausible range."
+                    ),
+                    evidence_ref=line.reference,
+                    amount_sar=line.deposit_amount or line.withdrawal_amount,
+                    detail=described([("date", line.transaction_date)]),
+                    row_id=line.row_id,
+                )
+            )
+
+    return failures(found, evaluated, window=f"{lower.isoformat()} to {upper.isoformat()}")
+
+
+@implements("DATA-013")
+def data_013(ctx: RuleContext, rule: SpecRule) -> Outcome:
+    """A standard-rated line carries the standard rate; a zero-rated line carries nil.
+
+    Read from the rate the file states where it states one, and from the rate
+    the arithmetic implies otherwise. A line whose treatment nobody stated is
+    not checked here: assuming standard rating would report every unlabelled
+    line as an exception.
+    """
+    expected = standard_rate()
+    found: list[Failure] = []
+    evaluated = 0
+
+    for document, view in registers(ctx, rule):
+        party = side(document)
+        for row in view.rows:
+            category = row.supply_category
+            stated = row.vat_rate if row.vat_rate is not None else row.implied_vat_rate
+            if stated is None:
+                continue
+
+            if is_standard_rated(category):
+                evaluated += 1
+                if rule.tolerance.allows(stated - expected):
+                    continue
+                found.append(
+                    Failure(
+                        description=(
+                            f"{row.reference} is standard rated but carries a rate of "
+                            f"{_percent(stated)} rather than {_percent(expected)}."
+                        ),
+                        evidence_ref=row.reference,
+                        amount_sar=row.vat_charged,
+                        detail=described([("stated rate", stated), ("expected", expected), ("party", party)]),
+                        row_id=row.row_id,
+                    )
+                )
+            elif is_zero_rated(category) or is_exempt(category):
+                evaluated += 1
+                if stated == 0:
+                    continue
+                treatment = "zero rated" if is_zero_rated(category) else "exempt"
+                found.append(
+                    Failure(
+                        description=(
+                            f"{row.reference} is {treatment} but carries a rate of "
+                            f"{_percent(stated)} rather than nil."
+                        ),
+                        evidence_ref=row.reference,
+                        amount_sar=row.vat_charged,
+                        detail=described([("stated rate", stated), ("treatment", treatment)]),
+                        row_id=row.row_id,
+                    )
+                )
+    return failures(found, evaluated, expected_rate=str(expected))
+
+
+@implements("DATA-014")
+def data_014(ctx: RuleContext, rule: SpecRule) -> Outcome:
+    """Gross equals net plus VAT, on every line."""
+    found: list[Failure] = []
+    evaluated = 0
+
+    for document, view in registers(ctx, rule):
+        label = "sales" if document is DocumentKind.SALES_REGISTER else "purchase"
+        for row in view.rows:
+            if row.amount_excl_vat is None or row.vat_charged is None or row.total_incl_vat is None:
+                continue
+            evaluated += 1
+            difference = row.total_incl_vat - (row.amount_excl_vat + row.vat_charged)
+            if rule.tolerance.allows(difference):
+                continue
+            found.append(
+                Failure(
+                    description=(
+                        f"{label.capitalize()} line {row.reference} does not add up: "
+                        f"{row.amount_excl_vat} net plus {row.vat_charged} VAT is "
+                        f"{row.amount_excl_vat + row.vat_charged}, not {row.total_incl_vat}."
+                    ),
+                    evidence_ref=row.reference,
+                    amount_sar=abs(difference),
+                    detail=described(
+                        [
+                            ("net", row.amount_excl_vat),
+                            ("vat", row.vat_charged),
+                            ("gross", row.total_incl_vat),
+                            ("difference", difference),
+                        ]
+                    ),
+                    row_id=row.row_id,
+                )
+            )
+    return failures(found, evaluated, tolerance=rule.tolerance.describe())
+
+
+@implements("DATA-020")
+def data_020(ctx: RuleContext, rule: SpecRule) -> Outcome:
+    """A tax invoice carries the fields a tax invoice must carry.
+
+    The ones a register can evidence: a number, a date, an amount, and the
+    supply's treatment. The rest of the statutory list - the supplier's address,
+    the description of goods - is not in an export and is not claimed here.
+    """
+    view = ctx.register(DatasetKind.SALES_REGISTER)
+    if view is None:
+        return not_run("No sales register has been attached.")
+
+    found = []
+    for row in view.rows:
+        absent = [
+            name
+            for name, present in (
+                ("an invoice number", bool(row.invoice_number)),
+                ("an invoice date", row.invoice_date is not None),
+                ("a taxable amount", row.amount_excl_vat is not None),
+                ("a VAT amount", row.vat_charged is not None),
+            )
+            if not present
+        ]
+        if not absent:
+            continue
+        found.append(
+            Failure(
+                description=f"Invoice {row.reference} lacks {', '.join(absent)}.",
+                evidence_ref=row.reference,
+                amount_sar=row.total_incl_vat,
+                detail=described([("missing", ", ".join(absent))]),
+                row_id=row.row_id,
+            )
+        )
+    return failures(found, len(view.rows))
+
+
+@implements("DATA-021")
+def data_021(ctx: RuleContext, rule: SpecRule) -> Outcome:
+    """A business customer's VATIN is present.
+
+    A retail sale has no customer VATIN and needs none, so the question is
+    which lines look like business supplies. A named customer with no VAT
+    number is the shape that matters: somebody was identified well enough to
+    name, and not well enough to charge correctly.
+    """
+    view = ctx.register(DatasetKind.SALES_REGISTER)
+    if view is None:
+        return not_run("No sales register has been attached.")
+
+    found = []
+    evaluated = 0
+    for row in view.rows:
+        if not row.counterparty_name:
+            continue
+        evaluated += 1
+        if row.counterparty_tax_id:
+            continue
+        found.append(
+            Failure(
+                description=(
+                    f"Invoice {row.reference} names the customer '{row.counterparty_name}' "
+                    "but carries no customer VAT number."
+                ),
+                evidence_ref=row.reference,
+                amount_sar=row.total_incl_vat,
+                detail=described([("customer", row.counterparty_name)]),
+                row_id=row.row_id,
+            )
+        )
+    return failures(found, evaluated)
+
+
+@implements("DATA-022")
+def data_022(ctx: RuleContext, rule: SpecRule) -> Outcome:
+    """A simplified invoice carries a QR code.
+
+    Not answerable from a register. The QR code is part of the e-invoice
+    document, and an export of one carries the figures without it - so a check
+    reading "0 missing" would be reporting that every invoice complied when
+    nobody looked at the thing that would show it.
+    """
+    return not_run(
+        "A register export does not carry QR codes - they are part of the e-invoice itself. "
+        "This needs the Fatoora XML or a sample of the invoices to be checked."
+    )
+
+
+@implements("DATA-023")
+def data_023(ctx: RuleContext, rule: SpecRule) -> Outcome:
+    """Phase-2 cryptographic stamp and previous-invoice hash are present.
+
+    Same as DATA-022: the stamp and the hash chain live in the e-invoice, not
+    in a spreadsheet of its contents.
+    """
+    return not_run(
+        "A register export does not carry the cryptographic stamp or the previous-invoice "
+        "hash - both are part of the e-invoice. This needs the Fatoora XML to be checked."
+    )
+
+
+# --------------------------------------------------------------------- helpers
+def _plausible_window(ctx: RuleContext) -> tuple[date, date]:
+    """The date range a line may fall in without being a data fault."""
+    anchor_from = ctx.period_from
+    anchor_to = ctx.period_to
+    if anchor_from is None or anchor_to is None:
+        today = date.today()
+        anchor_from = anchor_from or date(today.year - 1, 1, 1)
+        anchor_to = anchor_to or today
+    span = timedelta(days=365 * PLAUSIBLE_YEARS)
+    return anchor_from - span, anchor_to + span
+
+
+def _percent(rate: Decimal | None) -> str:
+    if rate is None:
+        return "no rate"
+    return f"{(rate * Decimal('100')).quantize(Decimal('0.01')).normalize()}%"

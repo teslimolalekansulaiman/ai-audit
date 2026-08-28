@@ -42,9 +42,11 @@ _SEVERITY: dict[str, Severity] = {
 class Phase(StrEnum):
     """When a rule becomes eligible.
 
-    Phase 1 runs the moment its single document is mapped. Phase 2 waits until
-    every document it names is present - which is what makes reconciliation
-    depend on what was uploaded first rather than on a fixed order.
+    Phase 1 runs the moment any one of the documents it applies to is mapped,
+    over whichever of them are present. Phase 2 waits until every document it
+    names is there - which is what makes reconciliation depend on what was
+    uploaded first rather than on a fixed order. See :meth:`SpecRule.eligible`
+    for why the same field is read two ways.
     """
 
     STANDALONE = "1"
@@ -115,13 +117,51 @@ class SpecRule:
     severity: Severity
     remediation: str
 
+    def applies_to(self, available: Iterable[DocumentKind]) -> tuple[DocumentKind, ...]:
+        """The rule's documents that this case actually holds."""
+        held = self.required_documents & set(available)
+        return tuple(sorted(held, key=lambda k: k.value))
+
     def eligible(self, available: Iterable[DocumentKind]) -> bool:
-        """Whether every document this rule needs is present and mapped."""
-        return self.required_documents <= set(available)
+        """Whether this rule can run against what has been uploaded so far.
+
+        The two phases read ``required_documents`` differently, because the spec
+        uses it for two different things.
+
+        A phase-2 rule names the documents it compares, and needs all of them:
+        there is no half of a reconciliation between a return and a register.
+
+        A phase-1 rule names the documents it *applies to*. DATA-011 lists all
+        four documents that carry dates; DATA-001 lists both registers. Reading
+        those as a conjunction would mean an auditor who uploads a sales
+        register alone gets no completeness check and no date check on it, which
+        contradicts the spec's own "validate on upload" and would show a clean
+        validation screen for a file nothing had examined. So a phase-1 rule
+        runs over whichever of its documents are present, and each
+        implementation iterates that set rather than assuming any single one.
+        """
+        held = set(available)
+        if self.phase is Phase.STANDALONE:
+            return bool(self.required_documents & held)
+        return self.required_documents <= held
 
     def blocked_by(self, available: Iterable[DocumentKind]) -> tuple[DocumentKind, ...]:
-        """What is still missing, so the auditor knows what to ask for."""
+        """What would unblock this rule, read the same way as :meth:`eligible`.
+
+        For a phase-1 rule any one of these would do; for a phase-2 rule all of
+        them are needed. :attr:`needs_all` says which, so the auditor is not
+        told to produce four documents when one would start the check.
+        """
+        if self.eligible(available):
+            return ()
+        if self.phase is Phase.STANDALONE:
+            return tuple(sorted(self.required_documents, key=lambda k: k.value))
         return tuple(sorted(self.required_documents - set(available), key=lambda k: k.value))
+
+    @property
+    def needs_all(self) -> bool:
+        """Whether :meth:`blocked_by` lists a conjunction or a choice."""
+        return self.phase is Phase.CROSS_DOCUMENT
 
     @property
     def critical(self) -> bool:

@@ -1,0 +1,114 @@
+"""Shared reading for the spec's rule implementations.
+
+Small, deliberately: anything here is applied by many rules, so a mistake in it
+is a mistake in all of them. What lives here is the vocabulary questions - what
+counts as a zero-rated supply, what counts as a valid VATIN, which registers a
+rule spans - and nothing that decides an outcome.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+from decimal import Decimal
+
+from ...domain.documents import DocumentKind
+from ...domain.ksa import KSA_PREFIX, VAT_LENGTH, VAT_TAX_TYPE_SEGMENT, normalise_digits
+from ...investigation.enums import DatasetKind
+from ..registry import RegisterView, RuleContext
+from ..rulebook import SpecRule
+
+#: Which register each document kind is.
+REGISTER_DATASETS: dict[DocumentKind, DatasetKind] = {
+    DocumentKind.SALES_REGISTER: DatasetKind.SALES_REGISTER,
+    DocumentKind.PURCHASE_REGISTER: DatasetKind.PURCHASE_REGISTER,
+}
+
+#: Supply categories, matched on the words a file actually uses. A file that
+#: names its treatment differently leaves the category unknown, which is a
+#: reason a rule does not run rather than a reason to assume standard rating.
+_ZERO_RATED = re.compile(r"\b(zero[\s\-]?rated|zero[\s\-]?rate|export|0%|صفر)\b", re.IGNORECASE)
+_EXEMPT = re.compile(r"\b(exempt|معفى|معفاة)\b", re.IGNORECASE)
+_OUT_OF_SCOPE = re.compile(r"\b(out[\s\-]?of[\s\-]?scope|not[\s\-]?applicable|n/?a)\b", re.IGNORECASE)
+_STANDARD = re.compile(r"\b(standard|standard[\s\-]?rated|15%|أساسي)\b", re.IGNORECASE)
+
+#: Purchases blocked from recovery under the KSA regulations.
+_BLOCKED = re.compile(
+    r"\b(entertainment|catering|restaurant|hospitality|recreation|motor\s*vehicle|"
+    r"private\s*use|ضيافة|ترفيه)\b",
+    re.IGNORECASE,
+)
+
+
+def registers(ctx: RuleContext, rule: SpecRule) -> list[tuple[DocumentKind, RegisterView]]:
+    """The registers this rule spans, in a stable order.
+
+    A rule naming both registers checks both. Writing it once over whichever
+    registers it applies to is what stops a rule that silently examines only
+    half the population.
+    """
+    found = []
+    for document in (DocumentKind.SALES_REGISTER, DocumentKind.PURCHASE_REGISTER):
+        if document not in rule.required_documents:
+            continue
+        view = ctx.register(REGISTER_DATASETS[document])
+        if view is not None:
+            found.append((document, view))
+    return found
+
+
+def side(document: DocumentKind) -> str:
+    """How to name a counterparty on this register, in a sentence."""
+    return "customer" if document is DocumentKind.SALES_REGISTER else "supplier"
+
+
+def vatin_valid(value: str | None) -> bool:
+    """Whether a tax identification number has the KSA VAT structure.
+
+    Structure only. Whether the number belongs to a registered taxpayer is a
+    question for ZATCA's register, not for a spreadsheet, and a rule that
+    claimed to answer it from a file would be claiming something it cannot know.
+    """
+    if not value:
+        return False
+    digits = normalise_digits(str(value))
+    return (
+        len(digits) == VAT_LENGTH and digits.startswith(KSA_PREFIX) and digits.endswith(VAT_TAX_TYPE_SEGMENT)
+    )
+
+
+def is_zero_rated(category: str | None) -> bool:
+    return bool(category and _ZERO_RATED.search(category))
+
+
+def is_exempt(category: str | None) -> bool:
+    return bool(category and _EXEMPT.search(category))
+
+
+def is_out_of_scope(category: str | None) -> bool:
+    return bool(category and _OUT_OF_SCOPE.search(category))
+
+
+def is_standard_rated(category: str | None) -> bool:
+    """Standard rating by what the file says, not by what is left over.
+
+    Treating "anything not otherwise labelled" as standard rated would apply
+    the 15% arithmetic check to rows whose treatment nobody stated, and report
+    every one of them as an exception.
+    """
+    return bool(category and _STANDARD.search(category))
+
+
+def is_blocked_expense(description: str | None, category: str | None = None) -> bool:
+    """Whether a purchase reads as one the regulations block from recovery."""
+    haystack = f"{description or ''} {category or ''}"
+    return bool(_BLOCKED.search(haystack))
+
+
+def money_or_zero(value: Decimal | None) -> Decimal:
+    return value if value is not None else Decimal("0.00")
+
+
+def described(values: Iterable[tuple[str, object]]) -> dict[str, str]:
+    """The figures behind a failure, as strings, dropping what is absent."""
+    return {name: str(value) for name, value in values if value is not None}
