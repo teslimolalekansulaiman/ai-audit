@@ -49,6 +49,7 @@ from ..probes.spec import ProbeField, ProbeShape
 from . import prompts
 from .context import CaseContext, Observation, RefKind, cluster
 from .guards import GuardReport, check_generated
+from .parsing import parse_object
 from .regulation import RegulationSource, is_configured, null_source
 from .tools import Capability as ToolCapability
 from .tools import ToolCall, ToolContext, invoke
@@ -460,17 +461,13 @@ async def _complete(
         # on everywhere else, and what the column is sized for.
         context=CallContext(agent=agent, case_id=case_ref, prompt_version=template.version),
     )
-    text = (result.text or "").strip()
-    try:
-        payload = json.loads(text)
-    except json.JSONDecodeError as error:
+    payload = parse_object(result.text)
+    if payload is None:
         raise StandInError(
-            f"The model configured for audit reasoning did not return JSON at the {agent} stage. "
-            "The investigation needs a model that can; nothing was recorded as a finding."
-        ) from error
-
-    if not isinstance(payload, dict):
-        raise StandInError(f"The {agent} stage returned {type(payload).__name__}, not an object.")
+            f"The model configured for audit reasoning did not return a JSON object at the "
+            f"{agent} stage. The investigation needs one that can; nothing was recorded as a "
+            "finding. Smaller models often need json_output declared in LLM_CAPABILITIES."
+        )
     if payload.get("stand_in"):
         raise StandInError(
             "No model was called - the offline stand-in adapter answered. Configure a model "

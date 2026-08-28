@@ -35,6 +35,7 @@ from ..llm import CallContext, Capability, LLMService, ModelRole, requires
 from . import prompts
 from .context import CaseContext, EvidenceRef
 from .guards import check_numbers, check_references
+from .parsing import parse_object
 from .regulation import RegulationSource, null_source
 from .tools import Capability as ToolCapability
 from .tools import ToolCall, ToolContext, invoke
@@ -207,11 +208,8 @@ async def _complete(
     except Exception:
         return None
 
-    try:
-        payload = json.loads((result.text or "").strip())
-    except json.JSONDecodeError:
-        return None
-    if not isinstance(payload, dict) or payload.get("stand_in"):
+    payload = parse_object(result.text)
+    if payload is None or payload.get("stand_in"):
         return None
     return payload
 

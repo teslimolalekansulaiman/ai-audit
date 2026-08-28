@@ -24,6 +24,7 @@ from app.ai.context import (
     cluster,
 )
 from app.ai.guards import GuardKind
+from app.ai.parsing import parse_object
 from app.ai.regulation import NullRegulationSource, RegulationHit, is_configured
 from app.ai.tools import Capability, ToolError, _evaluate, described, tools_for
 from app.investigation.enums import DatasetKind
@@ -351,3 +352,65 @@ async def _seed_case(session):
     session.add(case)
     await session.flush()
     return case
+
+
+class TestReadingWhatAModelActuallyReturned:
+    """Tolerant of formatting, never of content.
+
+    Every stage asks for JSON and none of them reliably gets it: models wrap the
+    answer in a fence, announce it first, or explain themselves afterwards.
+    None of that is a failure of the answer, and refusing it would mean the
+    platform only works against models with a strict JSON mode - which rules out
+    running it locally, which is how most people will first try it.
+
+    What must not become tolerant is the content. A malformed object is a
+    refusal, because the alternative is a repaired value nobody produced
+    entering an audit file.
+    """
+
+    def test_plain_json(self):
+        assert parse_object('{"answer": "yes"}') == {"answer": "yes"}
+
+    def test_a_markdown_fence(self):
+        assert parse_object('```json\n{"answer": "yes"}\n```') == {"answer": "yes"}
+        assert parse_object('```\n{"answer": "yes"}\n```') == {"answer": "yes"}
+
+    def test_an_announcement_before_it(self):
+        assert parse_object('Here is the JSON:\n{"answer": "yes"}') == {"answer": "yes"}
+
+    def test_an_explanation_after_it(self):
+        text = '{"answer": "yes"}\n\nI based this on the sales register.'
+        assert parse_object(text) == {"answer": "yes"}
+
+    def test_a_brace_inside_a_string_does_not_close_the_object(self):
+        """The case a first-brace-to-last-brace slice gets silently wrong.
+
+        Silently is the problem: the truncated text still parses, so the caller
+        gets a smaller object rather than an error.
+        """
+        text = 'Note:\n{"answer": "the pattern is {like this}", "citations": []}\nDone.'
+        assert parse_object(text) == {"answer": "the pattern is {like this}", "citations": []}
+
+    def test_nested_objects_survive(self):
+        text = '```json\n{"hypotheses": [{"probe": {"shape": "COUNT"}}]}\n```'
+        assert parse_object(text) == {"hypotheses": [{"probe": {"shape": "COUNT"}}]}
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "",
+            "   ",
+            None,
+            "I could not answer that.",
+            '{"answer": "unterminated',
+            '{"answer": }',
+            "[1, 2, 3]",
+            '"just a string"',
+        ],
+    )
+    def test_anything_that_is_not_an_object_is_a_refusal(self, text):
+        assert parse_object(text) is None
+
+    def test_it_does_not_repair_what_it_cannot_read(self):
+        """No coercion, no filling in, no guessing at what was meant."""
+        assert parse_object('{"amount": 1,234.50}') is None

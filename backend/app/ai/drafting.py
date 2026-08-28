@@ -33,6 +33,7 @@ from ..investigation.correspondence import Block, BlockKind, Draft
 from ..llm import CallContext, Capability, LLMService, ModelRole, requires
 from . import prompts
 from .guards import GuardReport, check_assertions, check_taxpayer_facing
+from .parsing import parse_object
 
 #: Figures written into the framing. The frozen blocks are stripped out before
 #: this runs, so anything left is something the model introduced.
@@ -201,11 +202,8 @@ async def _frame(
     except Exception:
         return None
 
-    try:
-        payload = json.loads((result.text or "").strip())
-    except json.JSONDecodeError:
-        return None
-    if not isinstance(payload, dict) or payload.get("stand_in"):
+    payload = parse_object(result.text)
+    if payload is None or payload.get("stand_in"):
         return None
     return payload
 
@@ -276,11 +274,10 @@ async def draft_narrative(
     except Exception:
         return Narrative(text="", drafted=False, reason="No model answered.")
 
-    try:
-        payload = json.loads((result.text or "").strip())
-    except json.JSONDecodeError:
-        return Narrative(text="", drafted=False, reason="The model did not return JSON.")
-    if not isinstance(payload, dict) or payload.get("stand_in"):
+    payload = parse_object(result.text)
+    if payload is None:
+        return Narrative(text="", drafted=False, reason="The model did not return a JSON object.")
+    if payload.get("stand_in"):
         return Narrative(text="", drafted=False, reason="No model was called.")
 
     text = str(payload.get("text", "")).strip()
