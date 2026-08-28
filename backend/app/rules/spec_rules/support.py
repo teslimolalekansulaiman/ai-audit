@@ -27,10 +27,24 @@ REGISTER_DATASETS: dict[DocumentKind, DatasetKind] = {
 #: Supply categories, matched on the words a file actually uses. A file that
 #: names its treatment differently leaves the category unknown, which is a
 #: reason a rule does not run rather than a reason to assume standard rating.
-_ZERO_RATED = re.compile(r"\b(zero[\s\-]?rated|zero[\s\-]?rate|export|0%|صفر)\b", re.IGNORECASE)
-_EXEMPT = re.compile(r"\b(exempt|معفى|معفاة)\b", re.IGNORECASE)
-_OUT_OF_SCOPE = re.compile(r"\b(out[\s\-]?of[\s\-]?scope|not[\s\-]?applicable|n/?a)\b", re.IGNORECASE)
-_STANDARD = re.compile(r"\b(standard|standard[\s\-]?rated|15%|أساسي)\b", re.IGNORECASE)
+#:
+#: Bounded with lookarounds rather than ``\b``. A word boundary sits between a
+#: word character and a non-word one, so a trailing ``\b`` after ``%`` demands a
+#: word character *after* the percent sign - which made ``\b15%\b`` fail to match
+#: a category of "15%" while matching "15%x". A register whose supply column
+#: says just the rate is an ordinary export, and it was reading as a register
+#: that states no treatment at all, so every rate check quietly skipped it.
+_EDGE = r"(?<!\w){}(?!\w)"
+_ZERO_RATED = re.compile(
+    _EDGE.format(r"(?:zero[\s\-]?rated|zero[\s\-]?rate|export|0\s?%|صفر)"), re.IGNORECASE
+)
+_EXEMPT = re.compile(_EDGE.format(r"(?:exempt|معفى|معفاة)"), re.IGNORECASE)
+_OUT_OF_SCOPE = re.compile(
+    _EDGE.format(r"(?:out[\s\-]?of[\s\-]?scope|not[\s\-]?applicable|n/?a)"), re.IGNORECASE
+)
+_STANDARD = re.compile(
+    _EDGE.format(r"(?:standard[\s\-]?rated|standard|15\s?%|أساسي)"), re.IGNORECASE
+)
 
 #: Purchases blocked from recovery under the KSA regulations.
 _BLOCKED = re.compile(

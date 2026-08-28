@@ -178,6 +178,58 @@ class TestInvoiceCompleteness:
         assert "e-invoice" in outcome.skipped_reason
 
 
+class TestHowATreatmentIsRecognised:
+    """A supply column that says just the rate is an ordinary export.
+
+    ``\b`` sits between a word character and a non-word one, so a trailing one
+    after ``%`` demanded a word character *after* the percent sign. ``\b15%\b``
+    would not match a category of "15%" but did match "15%x" - so a register
+    written that way read as stating no treatment at all, and every rate check
+    quietly skipped it while reporting a clean pass.
+    """
+
+    @pytest.mark.parametrize(
+        ("category", "zero", "standard"),
+        [
+            ("0%", True, False),
+            ("15%", False, True),
+            ("0 %", True, False),
+            ("15 %", False, True),
+            ("Zero rated", True, False),
+            ("Standard rated", False, True),
+            ("Export", True, False),
+            ("صفر", True, False),
+            ("أساسي", False, True),
+        ],
+    )
+    def test_a_rate_written_as_a_percentage_is_a_treatment(self, category, zero, standard):
+        from app.rules.spec_rules.support import is_standard_rated, is_zero_rated
+
+        assert is_zero_rated(category) is zero, category
+        assert is_standard_rated(category) is standard, category
+
+    @pytest.mark.parametrize("category", ["150%", "0%1", "115%", "standardise"])
+    def test_a_number_that_merely_contains_the_rate_is_not_one(self, category):
+        from app.rules.spec_rules.support import is_standard_rated, is_zero_rated
+
+        assert not is_zero_rated(category), category
+        assert not is_standard_rated(category), category
+
+    def test_the_rate_check_actually_examines_such_a_register(self):
+        """The consequence: these rows were being passed over, not checked."""
+        rows = [
+            _row("INV-1", supply_category="15%", vat_charged=Decimal("50.00")),
+            _row("INV-2", supply_category="15%"),
+        ]
+        outcome = _fires(_sales(rows), "VAT-MATH-001", 1)
+        assert outcome.evaluated == 2, "both rows are in scope, not skipped as unlabelled"
+        assert "not_examined" not in outcome.metrics
+
+    def test_a_zero_rated_line_written_as_a_percentage_is_checked(self):
+        rows = [_row("INV-1", supply_category="0%", vat_charged=Decimal("150.00"))]
+        _fires(_sales(rows), "VAT-MATH-003", 1)
+
+
 class TestHowARateIsWritten:
     """The wording an auditor reads, not the repr of a Decimal."""
 
