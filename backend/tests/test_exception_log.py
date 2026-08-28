@@ -454,3 +454,90 @@ class TestSignOff:
         assert accepted["resolved_by"] == "Reem Al-Ghamdi"
         assert accepted["note"] == "Accepted on review."
         assert accepted["resolved_at"]
+
+
+class TestDecidingAWholeIssue:
+    """One judgement about a cause, written to every transaction under it.
+
+    Accepting seventy-eight rows one at a time is data entry, not review, and
+    the reason recorded would be the same seventy-eight times.
+    """
+
+    @pytest.fixture
+    async def loaded(self, client, case_id, pack):
+        await _upload(client, case_id, "SALES_REGISTER", "sales.xlsx", pack.sales_register)
+        await _confirm(client, case_id)
+        body = await _log(client, case_id, phase=1)
+        assert body["issues"], "expected the demo register to raise something"
+        return case_id, body
+
+    async def test_the_log_is_far_shorter_read_as_issues(self, client, loaded):
+        _, body = loaded
+        assert len(body["issues"]) < body["counts"]["total"], (
+            f"{body['counts']['total']} exceptions collapsed to only {len(body['issues'])}"
+        )
+
+    async def test_every_issue_carries_scale_and_a_real_example(self, client, loaded):
+        _, body = loaded
+        for issue in body["issues"]:
+            assert issue["headline"]
+            assert issue["example"], issue["rule_id"]
+            assert issue["count"] >= 1
+            assert len(issue["member_ids"]) == issue["count"]
+
+    async def test_one_decision_settles_every_row_beneath_it(self, client, loaded):
+        case_id, body = loaded
+        issue = max(body["issues"], key=lambda i: i["count"])
+        assert issue["count"] > 1, "need a grouped issue for this to mean anything"
+
+        response = await client.patch(
+            f"/api/cases/{case_id}/investigation/issues/{issue['key']}",
+            json={
+                "status": "ACCEPTED",
+                "owner": "Reem Al-Ghamdi",
+                "note": "Reviewed as one matter with the taxpayer.",
+            },
+        )
+        assert response.status_code == 200, response.text
+        decided = response.json()
+        assert decided["status"] == "ACCEPTED"
+        assert decided["open_count"] == 0
+
+        after = await _log(client, case_id, phase=1)
+        members = {m for m in issue["member_ids"]}
+        for found in after["exceptions"]:
+            if found["id"] in members:
+                assert found["status"] == "ACCEPTED"
+                assert found["note"] == "Reviewed as one matter with the taxpayer."
+
+    async def test_accepting_an_issue_needs_a_reason_too(self, client, loaded):
+        case_id, body = loaded
+        issue = body["issues"][0]
+        response = await client.patch(
+            f"/api/cases/{case_id}/investigation/issues/{issue['key']}",
+            json={"status": "ACCEPTED", "owner": "Reem Al-Ghamdi"},
+        )
+        assert response.status_code == 422, response.text
+
+    async def test_an_unknown_issue_is_not_found(self, client, loaded):
+        case_id, _ = loaded
+        response = await client.patch(
+            f"/api/cases/{case_id}/investigation/issues/NOPE-001|nothing",
+            json={"status": "RESOLVED"},
+        )
+        assert response.status_code == 404
+
+    async def test_settling_the_issue_clears_it_from_the_gate(self, client, loaded):
+        """A Critical cause accepted once should stop blocking sign-off."""
+        case_id, body = loaded
+        critical = [i for i in body["issues"] if i["severity"] == "CRITICAL"]
+        if not critical:
+            pytest.skip("no Critical issue on this register in this build")
+        for issue in critical:
+            response = await client.patch(
+                f"/api/cases/{case_id}/investigation/issues/{issue['key']}",
+                json={"status": "ACCEPTED", "owner": "Reem", "note": "Accepted on review."},
+            )
+            assert response.status_code == 200, response.text
+        after = await _log(client, case_id, phase=1)
+        assert after["blocking"] == []

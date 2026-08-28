@@ -672,6 +672,31 @@ async def read_exception_log(
     return await service.exception_log(session, case_id, phase=phase, rerun=rerun)
 
 
+@router.patch("/issues/{key:path}", response_model=S.ConsolidatedIssueOut)
+async def decide_issue(
+    case_id: uuid.UUID,
+    key: str,
+    payload: S.IssueDecision,
+    session: AsyncSession = Depends(get_session),
+):
+    """Records one decision against a whole issue, and every transaction under it.
+
+    Accepting seventy-eight rows one at a time is data entry, not review, and
+    the reason recorded would be the same seventy-eight times. The judgement is
+    about the cause; it is written to each exception the cause covers, so the
+    log stays the record and a re-run still preserves it row by row.
+    """
+    await _require_case(session, case_id)
+    decided = await service.decide_issue(session, case_id, key, payload)
+    if decided is None:
+        raise HTTPException(
+            status_code=http_status.HTTP_404_NOT_FOUND,
+            detail="No such issue on this case. It may have been resolved by a re-run.",
+        )
+    await session.commit()
+    return decided
+
+
 @router.patch("/exceptions/{exception_id}", response_model=S.SpecExceptionOut)
 async def decide_exception(
     case_id: uuid.UUID,

@@ -25,6 +25,7 @@ from ..rules.rulebook import Phase, rulebook
 from . import correspondence as corr
 from . import exception_log as exception_log_service
 from . import schemas as S
+from .consolidation import ConsolidatedIssue, consolidate
 from .enums import (
     AuditorDecision,
     CorrespondenceStatus,
@@ -2348,6 +2349,7 @@ async def exception_log(
     view = S.ExceptionLogView(
         phase=phase,
         documents_held=sorted(held, key=lambda kind: kind.value),
+        issues=[_issue_out(issue) for issue in consolidate(found)],
         exceptions=[
             S.SpecExceptionOut.model_validate(row, from_attributes=True)
             for row in exception_log_service.for_display(found)
@@ -2410,3 +2412,62 @@ async def decide_exception(
     if found is None or found.case_id != case_id:
         return None
     return S.SpecExceptionOut.model_validate(found, from_attributes=True)
+
+
+def _issue_out(issue: ConsolidatedIssue) -> S.ConsolidatedIssueOut:
+    """One consolidated cause, as the API states it."""
+    return S.ConsolidatedIssueOut(
+        key=issue.key,
+        rule_id=issue.rule_id,
+        domain=issue.domain,
+        severity=issue.severity,
+        phase=issue.phase,
+        description=issue.description,
+        headline=issue.headline(),
+        example=issue.example,
+        remediation=issue.remediation,
+        required_documents=list(issue.required_documents),
+        count=issue.count,
+        exposure=issue.exposure,
+        priced=issue.priced,
+        status=issue.status,
+        open_count=issue.open_count,
+        owners=list(issue.owners),
+        still_present=issue.still_present,
+        unconfirmed_reason=issue.unconfirmed_reason,
+        references=list(issue.references),
+        member_ids=[m.id for m in issue.members],
+    )
+
+
+async def decide_issue(
+    session: AsyncSession,
+    case_id: uuid.UUID,
+    key: str,
+    payload: S.IssueDecision,
+) -> S.ConsolidatedIssueOut | None:
+    """Applies one decision to every transaction under one cause.
+
+    The decision is the auditor's judgement about the cause, so it is recorded
+    against each row it covers rather than against the group - the exception
+    log stays the record, and re-running the rules still preserves it row by
+    row.
+    """
+    stored = await exception_log_service.read(session, case_id)
+    issues = {issue.key: issue for issue in consolidate(stored)}
+    issue = issues.get(key)
+    if issue is None:
+        return None
+
+    for member in issue.members:
+        await exception_log_service.set_status(
+            session,
+            member.id,
+            status=payload.status,
+            owner=payload.owner,
+            note=payload.note,
+            actor=payload.owner,
+        )
+    refreshed = {i.key: i for i in consolidate(await exception_log_service.read(session, case_id))}
+    settled = refreshed.get(key)
+    return _issue_out(settled) if settled else None

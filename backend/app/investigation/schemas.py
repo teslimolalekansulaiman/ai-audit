@@ -419,6 +419,66 @@ class SpecExceptionOut(Model):
     last_seen_at: datetime | None = None
 
 
+class ConsolidatedIssueOut(Model):
+    """One cause, and every transaction it affected.
+
+    What an auditor works from. The individual exceptions are still there and
+    still carry their own dispositions; this is the level above them, so that
+    78 rows saying one thing read as one thing.
+    """
+
+    key: str
+    rule_id: str
+    domain: str
+    severity: Severity
+    phase: int
+    #: The cause, with the parts that name a single row generalised away.
+    description: str
+    #: That cause plus how much of the file it touched. The line to show first.
+    headline: str
+    #: One member's own sentence, unaltered - something the auditor can open.
+    example: str = ""
+    remediation: str
+    required_documents: list[str] = []
+
+    #: How many transactions this one cause affected.
+    count: int
+    #: What they add up to, as magnitudes, where they carry an amount.
+    exposure: Decimal | None = None
+    #: How many of them carried one. An exposure over 3 of 78 is not an exposure.
+    priced: int = 0
+
+    status: ExceptionStatus
+    open_count: int = 0
+    owners: list[str] = []
+    still_present: bool = True
+    unconfirmed_reason: str = ""
+
+    #: A sample of the affected records. Drill into the issue for all of them.
+    references: list[str] = []
+    #: The exception ids underneath, so a decision can be applied to all at once.
+    member_ids: list[uuid.UUID] = []
+
+
+class IssueDecision(BaseModel):
+    """An auditor's decision about a whole issue, applied to every row under it.
+
+    Accepting 78 transactions one at a time is not review, it is data entry -
+    and the reason recorded would be the same 78 times. The decision is made
+    once, against the cause, and written to every exception it covers.
+    """
+
+    status: ExceptionStatus
+    owner: str = ""
+    note: str = ""
+
+    @model_validator(mode="after")
+    def _reason_for_accepting(self):
+        if self.status is ExceptionStatus.ACCEPTED and not self.note.strip():
+            raise ValueError("Accepting an issue requires a reason.")
+        return self
+
+
 class PendingRuleOut(Model):
     """A rule that cannot run yet, and what would let it.
 
@@ -461,6 +521,8 @@ class ExceptionLogView(Model):
     #: Which pass this is: 1 validates a document, 2 reconciles documents.
     phase: int | None = None
     documents_held: list[DocumentKind] = []
+    #: One entry per underlying cause. What the screen leads with.
+    issues: list[ConsolidatedIssueOut] = []
     exceptions: list[SpecExceptionOut] = []
     pending: list[PendingRuleOut] = []
     outcomes: list[RuleOutcomeOut] = []
