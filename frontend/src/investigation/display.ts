@@ -1,6 +1,8 @@
 /** Shared display helpers for the investigation workspace. */
 
-import type { EvidenceStatus, FlagStatus, Priority, RuleStatus, Severity, Transition } from './types'
+import type {
+  EvidenceStatus, FlagStatus, IssueOutcome, Priority, RuleStatus, Severity, Transition,
+} from './types'
 
 export const SEVERITY_STYLES: Record<Severity, string> = {
   CRITICAL: 'bg-rose-50 text-rose-700 ring-rose-200',
@@ -58,6 +60,28 @@ export const TRANSITION_STYLES: Record<Transition, string> = {
   EVIDENCE_INSUFFICIENT: 'bg-amber-50 text-amber-800 ring-amber-200',
   POTENTIAL_FINDING: 'bg-rose-50 text-rose-700 ring-rose-200',
   NOT_APPLICABLE: 'bg-slate-100 text-slate-500 ring-slate-200',
+}
+
+/**
+ * Where an issue stands. The two an auditor alone can reach are given a solid
+ * ring rather than a tint, because "the engine thinks this is a finding" and
+ * "a person decided it is" must not read as the same statement at a glance.
+ */
+export const OUTCOME_STYLES: Record<IssueOutcome, string> = {
+  PROPOSED_FINDING: 'bg-amber-50 text-amber-800 ring-amber-200',
+  CLEARED_ISSUE: 'bg-brand-50 text-brand-700 ring-brand-200',
+  OUTSTANDING_ISSUE: 'bg-slate-100 text-slate-600 ring-slate-300',
+  CONFIRMED_FINDING: 'bg-rose-600 text-white ring-rose-700',
+  NO_FINDING: 'bg-slate-600 text-white ring-slate-700',
+}
+
+/** Said in the auditor's words rather than the enum's. */
+export const OUTCOME_LABELS: Record<IssueOutcome, string> = {
+  PROPOSED_FINDING: 'Proposed finding',
+  CLEARED_ISSUE: 'Cleared',
+  OUTSTANDING_ISSUE: 'Outstanding',
+  CONFIRMED_FINDING: 'Confirmed finding',
+  NO_FINDING: 'No finding',
 }
 
 export const PRIORITY_STYLES: Record<Priority, string> = {

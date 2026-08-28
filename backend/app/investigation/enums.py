@@ -117,6 +117,51 @@ OPEN_FLAG_STATUSES: tuple[FlagStatus, ...] = (
 )
 
 
+class IssueOutcome(StrEnum):
+    """Where an issue stands, and who is allowed to put it there.
+
+    The three the engine may reach are statements about evidence: enough of it
+    to put an adverse conclusion to somebody, enough to drop the hypothesis, or
+    not enough to do either. The two below them are statements about a decision,
+    and a decision is a person's - the engine can propose a finding all day and
+    it is not a finding until an auditor says it is.
+
+    Keeping them in one vocabulary rather than two is the point. A screen that
+    shows "resolved" and "unresolved" cannot say whether the resolution was the
+    evidence answering the question or somebody deciding it had.
+    """
+
+    #: Evidence appears sufficient for an adverse conclusion. Awaiting a person.
+    PROPOSED_FINDING = "PROPOSED_FINDING"
+    #: The original hypothesis was resolved or refuted. Not a finding.
+    CLEARED_ISSUE = "CLEARED_ISSUE"
+    #: Evidence incomplete, invalid or insufficient. Neither of the above.
+    OUTSTANDING_ISSUE = "OUTSTANDING_ISSUE"
+    #: Auditor only. The final finding, eligible for the report.
+    CONFIRMED_FINDING = "CONFIRMED_FINDING"
+    #: Auditor only. They read the proposal and rejected it.
+    NO_FINDING = "NO_FINDING"
+
+
+#: The outcomes an auditor alone may reach. Named once, here, so the rule is
+#: enforceable rather than a convention somebody remembers to follow.
+AUDITOR_ONLY_OUTCOMES: frozenset[IssueOutcome] = frozenset(
+    {IssueOutcome.CONFIRMED_FINDING, IssueOutcome.NO_FINDING}
+)
+
+
+class RecommendedOutcome(StrEnum):
+    """What the engine would do with an issue, put to the auditor as advice.
+
+    Deliberately a different vocabulary from IssueOutcome. A recommendation
+    that shared its words with a decision would be read as one.
+    """
+
+    PROPOSE_FINDING = "PROPOSE_FINDING"
+    CLEAR_ISSUE = "CLEAR_ISSUE"
+    MORE_EVIDENCE_REQUIRED = "MORE_EVIDENCE_REQUIRED"
+
+
 class LifecycleTransition(StrEnum):
     """How a flag moved between one round and the next."""
 

@@ -32,6 +32,7 @@ from .enums import (
     EvidenceStatus,
     ExceptionStatus,
     FlagStatus,
+    IssueOutcome,
     OutcomeStatus,
     RequestStatus,
     Severity,
@@ -374,6 +375,25 @@ def _warnings(
     return warnings
 
 
+async def _outcomes(session: AsyncSession, case_id: uuid.UUID, round_id) -> list[S.ReassessmentOut]:
+    """Every issue under §8's five states, worst first.
+
+    Ordered so the auditor's own work sits at the top: what the engine wants a
+    decision on, then what is still open, then what is already settled either
+    way. A screen that sorts by severity buries the two proposed findings under
+    forty cleared ones.
+    """
+    order = {
+        IssueOutcome.PROPOSED_FINDING: 0,
+        IssueOutcome.CONFIRMED_FINDING: 1,
+        IssueOutcome.OUTSTANDING_ISSUE: 2,
+        IssueOutcome.CLEARED_ISSUE: 3,
+        IssueOutcome.NO_FINDING: 4,
+    }
+    rows = await service._reassessments(session, case_id, round_id)
+    return sorted(rows, key=lambda row: (order.get(row.outcome, 9), row.flag_code))
+
+
 async def build(session: AsyncSession, case_id: uuid.UUID) -> S.OutcomeView:
     """The consolidated position, live or as finalized."""
     materiality = MaterialityPolicy()
@@ -520,6 +540,7 @@ async def build(session: AsyncSession, case_id: uuid.UUID) -> S.OutcomeView:
         resolved_issues=resolved,
         unresolved_issues=unresolved,
         findings=findings,
+        outcomes=await _outcomes(session, case_id, round_.id),
         regulatory_summary=regulatory,
         evidence_reviewed=reviewed,
         warnings=warnings,

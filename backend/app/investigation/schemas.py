@@ -16,12 +16,14 @@ from .enums import (
     ExceptionStatus,
     ExplanationCategory,
     FlagStatus,
+    IssueOutcome,
     LifecycleTransition,
     OutcomeStatus,
     ParseStatus,
     Priority,
     ProbeState,
     RecommendationStatus,
+    RecommendedOutcome,
     ReconciliationKind,
     ReconciliationSide,
     ReportStatus,
@@ -802,6 +804,51 @@ class FlagRow(Model):
     supporting_rules: int
 
 
+class EvidenceSeenOut(Model):
+    """One request made about an issue, and how far the answer got."""
+
+    kind_label: str
+    response_state: str
+    status: RequestItemStatus
+    missing: list[str] = []
+    reason: str = ""
+
+
+class ReassessmentOut(Model):
+    """One issue, seen again after the evidence came back.
+
+    The round-1 figures sit beside the round-2 ones because the delta is the
+    thing an auditor is looking for and a screen showing only the current
+    number makes them go and find the old one.
+    """
+
+    flag_id: uuid.UUID
+    flag_code: str
+    title: str
+    previous_status: str = ""
+    transition: LifecycleTransition
+    first_seen: bool = False
+
+    records_before: int = 0
+    records_after: int = 0
+    amount_before: Decimal | None = None
+    amount_after: Decimal | None = None
+    amount_cleared: Decimal | None = None
+
+    what_changed: str = ""
+    evidence: list[EvidenceSeenOut] = []
+    still_missing: list[str] = []
+    #: Empty until a model is connected. Never produced in Python.
+    alternative_explanations: list[str] = []
+
+    #: What the engine would do. Advice, in its own vocabulary.
+    recommended: RecommendedOutcome
+    #: Where the issue stands. The last two require a recorded decision.
+    outcome: IssueOutcome
+    decided_by: str = ""
+    settled_by_auditor: bool = False
+
+
 class NarrativeOut(Model):
     kind: str
     content: str
@@ -838,6 +885,9 @@ class FlagsView(Model):
     round_number: int
     flags: list[FlagRow]
     counts: dict
+    #: Each issue seen against the round before it. Empty in round 1, where
+    #: there is nothing to compare against and saying so beats an empty delta.
+    reassessments: list[ReassessmentOut] = []
 
 
 # --------------------------------------------------- tab 5: evidence requests
@@ -1269,6 +1319,10 @@ class OutcomeView(Model):
     resolved_issues: list[AssessmentIssue]
     unresolved_issues: list[AssessmentIssue]
     findings: list[FindingOut]
+    #: The same issues under §8's vocabulary, which says who put each one
+    #: where. Resolved/unresolved cannot: they report that an issue is settled
+    #: without saying whether the evidence settled it or a person did.
+    outcomes: list[ReassessmentOut] = []
     regulatory_summary: list[str]
     evidence_reviewed: list[str]
     warnings: list[FinalizeWarning]

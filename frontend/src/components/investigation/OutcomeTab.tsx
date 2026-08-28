@@ -1,8 +1,10 @@
 import { useState } from 'react'
 import { investigationApi } from '../../investigation/api'
-import { SEVERITY_STYLES, count, humanise, sar } from '../../investigation/display'
+import {
+  OUTCOME_LABELS, OUTCOME_STYLES, SEVERITY_STYLES, count, humanise, sar,
+} from '../../investigation/display'
 import type {
-  AssessmentIssue, FinalizeWarning, Finding, OutcomeView,
+  AssessmentIssue, FinalizeWarning, Finding, IssueOutcome, OutcomeView, Reassessment,
 } from '../../investigation/types'
 import { StateNotice } from '../StateNotice'
 import { Chip, EmptyState, Figure, Notice, Panel } from './primitives'
@@ -202,6 +204,8 @@ export function OutcomeTab({
         <IssueTable issues={view.issues} confirmed={confirmedFlagIds} />
       </Panel>
 
+      <OutcomeBuckets outcomes={view.outcomes ?? []} />
+
       {/* The work sits below: only what still needs the auditor's decision. */}
       {view.unresolvedIssues.length ? (
         <IssueGroup
@@ -383,6 +387,65 @@ function Card({ label, value, emphasis }: { label: string; value: string; emphas
 }
 
 /** Status at a glance: what is material, and where the investigation left it. */
+/** The order an auditor works them: their decision first, settled last. */
+const BUCKETS: { outcome: IssueOutcome; blurb: string }[] = [
+  {
+    outcome: 'PROPOSED_FINDING',
+    blurb: 'The evidence looks sufficient for an adverse conclusion. Nothing here is a finding until you confirm it.',
+  },
+  {
+    outcome: 'CONFIRMED_FINDING',
+    blurb: 'Confirmed by a named person. These are the findings eligible for the report.',
+  },
+  {
+    outcome: 'OUTSTANDING_ISSUE',
+    blurb: 'Evidence incomplete, invalid or insufficient. Further evidence required is a real outcome, and it does not open a third round.',
+  },
+  { outcome: 'CLEARED_ISSUE', blurb: 'The original hypothesis was resolved or refuted. Not findings.' },
+  { outcome: 'NO_FINDING', blurb: 'Put to a person, who read it and decided otherwise.' },
+]
+
+/**
+ * Every issue under the five states of §8, which say who put each one where.
+ *
+ * Resolved-and-unresolved cannot make the distinction this exists for: both a
+ * hypothesis the evidence refuted and a proposal a person rejected read as
+ * "resolved", and only one of them involved anybody deciding anything.
+ */
+function OutcomeBuckets({ outcomes }: { outcomes: Reassessment[] }) {
+  if (outcomes.length === 0) return null
+
+  return (
+    <div className="space-y-3">
+      {BUCKETS.map(({ outcome, blurb }) => {
+        const rows = outcomes.filter((row) => row.outcome === outcome)
+        if (rows.length === 0) return null
+        return (
+          <Panel key={outcome} title={`${OUTCOME_LABELS[outcome]} (${rows.length})`} subtitle={blurb}>
+            <ul className="divide-y divide-slate-100">
+              {rows.map((row) => (
+                <li key={row.flagId} className="px-5 py-2.5">
+                  <div className="flex flex-wrap items-baseline gap-2">
+                    <span className="font-mono text-[11px] text-slate-400">{row.flagCode}</span>
+                    <span className="text-sm text-slate-800">{row.title}</span>
+                    <Chip label={OUTCOME_LABELS[row.outcome]} tone={OUTCOME_STYLES[row.outcome]} />
+                    {row.settledByAuditor && row.decidedBy ? (
+                      <span className="text-[11px] text-slate-500">by {row.decidedBy}</span>
+                    ) : null}
+                  </div>
+                  {row.whatChanged ? (
+                    <p className="mt-1 text-xs text-slate-600">{row.whatChanged}</p>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          </Panel>
+        )
+      })}
+    </div>
+  )
+}
+
 function IssueTable({
   issues, confirmed,
 }: { issues: AssessmentIssue[]; confirmed: Set<string> }) {

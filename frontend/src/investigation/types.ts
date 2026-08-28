@@ -574,8 +574,37 @@ export interface FlagDetail {
   decision: Record<string, string> | null
 }
 
+/** Where an issue stands. The last two require a recorded auditor decision. */
+export type IssueOutcome =
+  | 'PROPOSED_FINDING' | 'CLEARED_ISSUE' | 'OUTSTANDING_ISSUE'
+  | 'CONFIRMED_FINDING' | 'NO_FINDING'
+
+/** What the engine would do about it. Advice, in its own vocabulary. */
+export type RecommendedOutcome = 'PROPOSE_FINDING' | 'CLEAR_ISSUE' | 'MORE_EVIDENCE_REQUIRED'
+
+/** One request made about an issue, and how far the answer got. */
+export interface EvidenceSeen {
+  kindLabel: string; responseState: ResponseState; status: string
+  missing: string[]; reason: string
+}
+
+/** One issue, seen again after the evidence came back. */
+export interface Reassessment {
+  flagId: string; flagCode: string; title: string
+  previousStatus: string; transition: string; firstSeen: boolean
+  recordsBefore: number; recordsAfter: number
+  amountBefore: string | null; amountAfter: string | null; amountCleared: string | null
+  whatChanged: string
+  evidence: EvidenceSeen[]; stillMissing: string[]
+  /** Empty until a model is connected. Never produced in Python. */
+  alternativeExplanations: string[]
+  recommended: RecommendedOutcome; outcome: IssueOutcome
+  decidedBy: string; settledByAuditor: boolean
+}
+
 export interface FlagsView {
   roundNumber: number; flags: FlagRow[]; counts: Record<string, number>
+  reassessments: Reassessment[]
 }
 
 export interface SampleItem {
@@ -815,6 +844,8 @@ export interface OutcomeView {
   resolvedIssues: AssessmentIssue[]
   unresolvedIssues: AssessmentIssue[]
   findings: Finding[]
+  /** The same issues under the five-state vocabulary, worst first. */
+  outcomes: Reassessment[]
   regulatorySummary: string[]
   evidenceReviewed: string[]
   warnings: FinalizeWarning[]

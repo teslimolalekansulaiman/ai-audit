@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import {
-  EVIDENCE_STATUS_LABELS, FLAG_STATUS_STYLES, RULE_STATUS_STYLES,
-  SEVERITY_STYLES, TRANSITION_STYLES, count, humanise, sar,
+  EVIDENCE_STATUS_LABELS, FLAG_STATUS_STYLES, OUTCOME_LABELS, OUTCOME_STYLES,
+  RULE_STATUS_STYLES, SEVERITY_STYLES, TRANSITION_STYLES, count, humanise, sar,
 } from '../../investigation/display'
-import type { FlagDetail, FlagRow, FlagsView } from '../../investigation/types'
+import type { FlagDetail, FlagRow, FlagsView, Reassessment } from '../../investigation/types'
 import { CloseIcon } from '../Icons'
 import { useModalDismiss } from '../../hooks/useModalDismiss'
 import { StateNotice } from '../StateNotice'
@@ -36,6 +36,7 @@ export function FlagsTab({
   const visible = openOnly
     ? view.flags.filter((flag) => !['RESOLVED', 'NOT_APPLICABLE'].includes(flag.status))
     : view.flags
+  const reassessed = new Map((view.reassessments ?? []).map((r) => [r.flagId, r]))
 
   return (
     <div className="space-y-4">
@@ -70,6 +71,9 @@ export function FlagsTab({
                     <span className="text-sm font-medium text-slate-900">{flag.title}</span>
                   </div>
                   <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                    {reassessed.get(flag.flagId) ? (
+                      <OutcomeChip reassessment={reassessed.get(flag.flagId)!} />
+                    ) : null}
                     <Chip label={humanise(flag.status)} tone={FLAG_STATUS_STYLES[flag.status]} />
                     <Chip label={humanise(flag.transition)} tone={TRANSITION_STYLES[flag.transition]} />
                     <span className="text-[11px] text-slate-500">
@@ -82,6 +86,7 @@ export function FlagsTab({
                       Explained by evidence: SAR {sar(flag.explainedAmount)}
                     </p>
                   ) : null}
+                  <WhatChanged reassessment={reassessed.get(flag.flagId)} />
                 </div>
                 <div className="shrink-0 text-right">
                   <p className="text-[11px] text-slate-500">Amount affected</p>
@@ -108,6 +113,55 @@ export function FlagsTab({
           onClose={() => setSelected(null)}
           onGoToEvidence={onGoToEvidence}
         />
+      ) : null}
+    </div>
+  )
+}
+
+/**
+ * Where the issue stands, and whether a person put it there.
+ *
+ * The two an auditor alone can reach are drawn solid rather than tinted. An
+ * engine proposing a finding and a person confirming one are different claims,
+ * and a screen that renders them the same way is the screen on which somebody
+ * signs off a number nobody decided.
+ */
+function OutcomeChip({ reassessment }: { reassessment: Reassessment }) {
+  return (
+    <Chip
+      label={OUTCOME_LABELS[reassessment.outcome]}
+      tone={OUTCOME_STYLES[reassessment.outcome]}
+      title={
+        reassessment.settledByAuditor
+          ? `Decided by ${reassessment.decidedBy || 'the auditor'}`
+          : 'The engine\u2019s reading. Not a decision.'
+      }
+    />
+  )
+}
+
+/**
+ * What the round before this one said, against what this one says.
+ *
+ * Nothing here is shown in round 1: there is no previous round to differ from,
+ * and a delta against nothing reads as a delta of zero.
+ */
+function WhatChanged({ reassessment }: { reassessment: Reassessment | undefined }) {
+  if (!reassessment || reassessment.firstSeen || !reassessment.whatChanged) return null
+
+  const missing = reassessment.stillMissing ?? []
+  return (
+    <div className="mt-1.5 rounded-md bg-slate-50 px-2.5 py-1.5">
+      <p className="text-[11px] text-slate-500">
+        Since round 1
+        {reassessment.previousStatus ? ` (${humanise(reassessment.previousStatus).toLowerCase()})` : ''}
+      </p>
+      <p className="mt-0.5 text-[11px] text-slate-700">{reassessment.whatChanged}</p>
+      {missing.length > 0 ? (
+        <p className="mt-1 font-mono text-[10px] text-amber-800">
+          Still not covered: {missing.slice(0, 6).join(', ')}
+          {missing.length > 6 ? ` +${missing.length - 6} more` : ''}
+        </p>
       ) : null}
     </div>
   )

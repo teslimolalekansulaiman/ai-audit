@@ -26,7 +26,7 @@ from ..rules.rulebook import Phase, rulebook
 from ..rules.triangle import Triangle, triangle
 from . import correspondence as corr
 from . import exception_log as exception_log_service
-from . import matching
+from . import matching, reassessment
 from . import schemas as S
 from .consolidation import ConsolidatedIssue, consolidate
 from .enums import (
@@ -937,7 +937,56 @@ async def flags_view(session: AsyncSession, case_id: uuid.UUID, round_number: in
         counts[row.severity.value] = counts.get(row.severity.value, 0) + 1
         counts[row.status.value] = counts.get(row.status.value, 0) + 1
     counts["total"] = len(flags)
-    return S.FlagsView(round_number=round_.round_number, flags=flags, counts=counts)
+    return S.FlagsView(
+        round_number=round_.round_number,
+        flags=flags,
+        counts=counts,
+        reassessments=await _reassessments(session, case_id, round_.id),
+    )
+
+
+async def _reassessments(
+    session: AsyncSession, case_id: uuid.UUID, round_id: uuid.UUID
+) -> list[S.ReassessmentOut]:
+    """Every issue in this round, read against the round before it.
+
+    §7's requirement stated as data: the second round reassesses the first
+    round's issues rather than raising its own, so what an auditor gets is a
+    delta against something they have already looked at.
+    """
+    return [
+        S.ReassessmentOut(
+            flag_id=item.flag_id,
+            flag_code=item.flag_code,
+            title=item.title,
+            previous_status=item.previous_status,
+            transition=item.transition,
+            first_seen=item.first_seen,
+            records_before=item.delta.records_before,
+            records_after=item.delta.records_after,
+            amount_before=item.delta.amount_before,
+            amount_after=item.delta.amount_after,
+            amount_cleared=item.delta.amount_cleared,
+            what_changed=item.what_changed,
+            evidence=[
+                S.EvidenceSeenOut(
+                    kind_label=seen.kind_label,
+                    response_state=seen.response_state.value,
+                    status=seen.status,
+                    missing=list(seen.missing),
+                    reason=seen.reason,
+                )
+                for seen in item.evidence
+            ],
+            still_missing=list(item.still_missing),
+            alternative_explanations=list(item.alternative_explanations),
+            recommended=item.recommended,
+            outcome=item.outcome,
+            decided_by=item.decided_by,
+            settled_by_auditor=item.settled_by_auditor,
+        )
+        for item in await reassessment.for_round(session, case_id, round_id)
+    ]
 
 
 async def flag_detail(
