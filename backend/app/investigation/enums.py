@@ -409,10 +409,33 @@ class ClassifiedBy(StrEnum):
 
 
 class Applicability(StrEnum):
+    """How far a retrieved passage has been established to bear on an issue.
+
+    Retrieval establishes relevance and never that a condition is met, so the
+    ladder runs from "nobody has looked" upwards and the engine may only climb
+    the first rung of it.
+
+    NOT_ASSESSED is the one the platform spends most of its time in and had no
+    word for. With no corpus bound there is nothing to retrieve, and an issue's
+    regulatory position is not "insufficient evidence" - that would say the law
+    was consulted and did not settle it. Nobody consulted anything.
+    """
+
+    #: No corpus was searched, or none is configured. The default and honest
+    #: state, and distinct from having looked and found nothing.
+    NOT_ASSESSED = "NOT_ASSESSED"
+    #: Retrieved as relevant. Says nothing yet about whether it is satisfied.
     POTENTIALLY_APPLICABLE = "POTENTIALLY_APPLICABLE"
+    #: The evidence in the case meets what the passage requires.
     SUPPORTED = "SUPPORTED"
+    #: The evidence contradicts it. Retained beyond the specification's list
+    #: because "the condition was tested and failed" and "the passage does not
+    #: govern this at all" are different findings and collapsing them loses one.
     NOT_SUPPORTED = "NOT_SUPPORTED"
+    #: Looked at, and the case does not carry enough to decide either way.
     INSUFFICIENT_EVIDENCE = "INSUFFICIENT_EVIDENCE"
+    #: The passage does not govern this issue, this taxpayer or this period.
+    NOT_APPLICABLE = "NOT_APPLICABLE"
 
 
 class EventType(StrEnum):

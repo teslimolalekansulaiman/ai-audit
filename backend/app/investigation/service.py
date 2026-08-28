@@ -2174,6 +2174,9 @@ async def enrich_round(
                             applicability=passage["applicability"],
                             retrieval_score=Decimal(str(round(passage["score"], 4))),
                             corpus_name=reg.corpus_name() or "",
+                            corpus_version=passage.get("corpus_version", ""),
+                            language=passage.get("language", ""),
+                            paragraph=passage.get("paragraph", ""),
                         )
                     )
                     citations += 1

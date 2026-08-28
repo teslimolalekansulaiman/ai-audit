@@ -51,9 +51,17 @@ _DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}/\d{1,2}/\d{2,4}\b")
 #: A reference as EvidenceRef renders it. The key may contain dots but cannot
 #: end on one, so a reference closing a sentence is not read as including the
 #: full stop - which would reject every correctly-cited sentence.
+#:
+#: Matched without regard to case, because everything else that reads a
+#: reference already is: `EvidenceRef.parse` lower-cases the kind, and the
+#: citation filter accepts `RECON:SALES@r2` for `recon:SALES@r2`. While this
+#: pattern alone was case-sensitive, a model writing a reference in capitals
+#: was not examined at all - so an unresolvable one in the body of an answer
+#: passed the guard and reached the auditor looking exactly like a citation.
 _REF = re.compile(
     r"\b(?:rule|probe|recon|flag|finding|request|doc):"
-    r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*(?:@r\d+)?"
+    r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*(?:@r\d+)?",
+    re.IGNORECASE,
 )
 
 

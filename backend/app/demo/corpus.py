@@ -12,6 +12,17 @@ real source and version.
 
 CORPUS_NAME = "Demo corpus - illustrative only, not the law"
 
+#: Stated rather than left blank, because a citation without a version cannot
+#: be checked - the law is amended, and a passage retrieved today may not be
+#: the passage the reader finds. This corpus has no legal version, and saying
+#: so is the honest value: it is a demonstration, and it says that too.
+CORPUS_VERSION = "demo (no legal version)"
+
+#: Which text was retrieved. Both the Arabic and English texts of the real law
+#: are authoritative and can be read differently, so the language is part of
+#: the citation rather than an incidental property of the file.
+CORPUS_LANGUAGE = "en"
+
 DEMO_PASSAGES: tuple[dict[str, str], ...] = (
     {
         "document": "Illustrative VAT principles (demo)",

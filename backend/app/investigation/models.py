@@ -588,6 +588,16 @@ class RegulatoryCitation(Base):
     )
     retrieval_score: Mapped[Decimal | None] = mapped_column(Numeric(6, 4), nullable=True)
     corpus_name: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+
+    # ------------------------------------------------------------ provenance
+    # A citation nobody can resolve back to a specific passage of a specific
+    # version is a claim rather than a reference. The law is amended, the
+    # Arabic and English texts are both authoritative and can be read
+    # differently, and an article without its paragraph sends the reader to
+    # several pages. All three are needed to go and check.
+    corpus_version: Mapped[str] = mapped_column(String(80), nullable=False, server_default="")
+    language: Mapped[str] = mapped_column(String(16), nullable=False, server_default="")
+    paragraph: Mapped[str] = mapped_column(String(80), nullable=False, server_default="")
     created_at: Mapped[datetime] = _now()
 
 

@@ -1,12 +1,32 @@
 import { humanise } from '../../investigation/display'
-import type { RegulatoryView } from '../../investigation/types'
+import type { Citation, RegulatoryView } from '../../investigation/types'
 import { Chip, EmptyState, Notice, Panel } from './primitives'
 
 const APPLICABILITY_TONE: Record<string, string> = {
+  /** Nobody has looked. Distinct from having looked and found nothing. */
+  NOT_ASSESSED: 'bg-slate-100 text-slate-500 ring-slate-200',
   POTENTIALLY_APPLICABLE: 'bg-sky-50 text-sky-700 ring-sky-200',
   SUPPORTED: 'bg-brand-50 text-brand-700 ring-brand-200',
   NOT_SUPPORTED: 'bg-slate-100 text-slate-500 ring-slate-200',
   INSUFFICIENT_EVIDENCE: 'bg-amber-50 text-amber-800 ring-amber-200',
+  NOT_APPLICABLE: 'bg-slate-100 text-slate-500 ring-slate-200',
+}
+
+/**
+ * Where a citation came from, precisely enough to go and read it.
+ *
+ * The law is amended and both language texts are authoritative, so a reference
+ * without its version and language is one an auditor cannot actually check.
+ */
+function Provenance({ citation }: { citation: Citation }) {
+  const parts = [
+    citation.corpusName,
+    citation.corpusVersion,
+    citation.language ? citation.language.toUpperCase() : '',
+    citation.paragraph ? `¶ ${citation.paragraph}` : '',
+  ].filter(Boolean)
+  if (parts.length === 0) return null
+  return <p className="mt-1 text-[10px] text-slate-400">{parts.join(' · ')}</p>
 }
 
 export function RegulatoryTab({ view }: { view: RegulatoryView }) {
@@ -54,6 +74,7 @@ export function RegulatoryTab({ view }: { view: RegulatoryView }) {
                     <p className="mt-1.5 text-[10px] text-slate-500">
                       {citation.sourceDocument} · {citation.relevance}
                     </p>
+                    <Provenance citation={citation} />
                   </li>
                 ))}
               </ul>

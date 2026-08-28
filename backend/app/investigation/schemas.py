@@ -904,12 +904,23 @@ class NarrativeOut(Model):
 
 
 class CitationOut(Model):
+    """One retrieved passage, with enough provenance to go and check it.
+
+    An auditor who cannot resolve a citation back to a specific paragraph of a
+    specific version has been given a claim, not a reference.
+    """
+
     source_document: str
     article: str
     extract: str
     relevance: str
     applicability: Applicability
     corpus_name: str
+    corpus_version: str = ""
+    #: Both the Arabic and English texts are authoritative and can be read
+    #: differently, so which one was retrieved is part of the citation.
+    language: str = ""
+    paragraph: str = ""
 
 
 class FlagDetail(Model):

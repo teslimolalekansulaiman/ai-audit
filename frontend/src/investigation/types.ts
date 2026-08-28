@@ -21,7 +21,8 @@ export type RequestStatus =
   | 'DRAFT' | 'APPROVED' | 'SENT' | 'PARTIALLY_RECEIVED' | 'RECEIVED' | 'CLOSED'
 export type RecommendationStatus = 'PROPOSED' | 'APPROVED' | 'EDITED' | 'REJECTED'
 export type Applicability =
-  | 'POTENTIALLY_APPLICABLE' | 'SUPPORTED' | 'NOT_SUPPORTED' | 'INSUFFICIENT_EVIDENCE'
+  | 'NOT_ASSESSED' | 'POTENTIALLY_APPLICABLE' | 'SUPPORTED' | 'NOT_SUPPORTED'
+  | 'INSUFFICIENT_EVIDENCE' | 'NOT_APPLICABLE'
 export type AuditorDecisionKind =
   | 'CONFIRM_FINDING' | 'ACCEPT_EXPLANATION' | 'RESOLVE' | 'NOT_APPLICABLE'
   | 'REQUEST_MORE_EVIDENCE' | 'KEEP_UNDER_REVIEW' | 'CLOSE_WITHOUT_FINDING'
@@ -591,6 +592,8 @@ export interface Narrative {
 export interface Citation {
   sourceDocument: string; article: string; extract: string
   relevance: string; applicability: Applicability; corpusName: string
+  /** Enough to resolve the citation back to a specific passage of a version. */
+  corpusVersion: string; language: string; paragraph: string
 }
 
 export interface FlagDetail {
