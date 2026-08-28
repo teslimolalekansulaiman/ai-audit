@@ -171,10 +171,17 @@ def vat_math_011(ctx: RuleContext, rule: SpecRule) -> Outcome:
 
     found = []
     evaluated = 0
+    unclassified = 0
     for row in view.rows:
         blocked = is_blocked_expense(row.description, row.supply_category)
         exempt = is_exempt(row.supply_category)
         if not blocked and not exempt:
+            # Neither recognised as blocked nor stated as exempt. The matcher
+            # is a closed vocabulary and this register may simply not be
+            # written in it, so the count is reported rather than read as a
+            # clean result - an incompleteness that is visible is a limitation
+            # an auditor can act on; a silent one is a false pass.
+            unclassified += 1
             continue
         evaluated += 1
 
@@ -207,7 +214,15 @@ def vat_math_011(ctx: RuleContext, rule: SpecRule) -> Outcome:
                 row_id=row.row_id,
             )
         )
-    return failures(found, evaluated)
+
+    metrics = {}
+    if unclassified:
+        metrics["not_classified"] = (
+            f"{unclassified} of {len(view.rows)} purchase line(s) were not recognised as blocked "
+            "or stated as exempt. Recovery on them has not been tested either way - the matcher "
+            "reads a fixed vocabulary and cannot judge a description outside it."
+        )
+    return failures(found, evaluated, **metrics)
 
 
 @implements("VAT-MATH-012")
