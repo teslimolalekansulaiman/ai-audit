@@ -1,0 +1,214 @@
+"""Builders for rule tests.
+
+Constructed data rather than the demo pack: a rule's behaviour should be stated
+by the test, not inferred from whatever the generator happened to plant. Every
+builder starts from a clean, internally consistent document, so a test names
+only the thing it is about and everything else is known to be right.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+
+from app.domain.money import MaterialityPolicy, TolerancePolicy
+from app.investigation.enums import DatasetKind, RuleStatus
+from app.rules.engine import run
+from app.rules.registry import (
+    BankLineView,
+    BankView,
+    LedgerAccountView,
+    LedgerView,
+    RegisterView,
+    ReturnView,
+    RowView,
+    RuleContext,
+)
+
+PERIOD = (date(2025, 1, 1), date(2025, 3, 31))
+
+
+def row(number: str | None = "INV-0001", **kwargs) -> RowView:
+    """One clean standard-rated line: 1000 net, 150 VAT, 1150 gross."""
+    defaults = dict(
+        row_id=None,
+        row_number=2,
+        invoice_number=number,
+        invoice_date=date(2025, 1, 15),
+        counterparty_tax_id="300000000000003",
+        counterparty_name="Acme Trading",
+        description="Goods",
+        amount_excl_vat=Decimal("1000.00"),
+        vat_charged=Decimal("150.00"),
+        total_incl_vat=Decimal("1150.00"),
+        implied_vat_rate=Decimal("0.15"),
+        original_invoice_number=None,
+        supply_category="Standard rated",
+        vat_rate=Decimal("0.15"),
+        payment_status=None,
+        recoverable_flag=None,
+        non_recoverable_amount=None,
+        gl_account=None,
+    )
+    defaults.update(kwargs)
+    return RowView(**defaults)
+
+
+def credit_note(number="CN-0001", against="INV-0001", **kwargs) -> RowView:
+    """A note reducing an invoice, carried as negative amounts."""
+    defaults = dict(
+        invoice_number=number,
+        original_invoice_number=against,
+        amount_excl_vat=Decimal("-1000.00"),
+        vat_charged=Decimal("-150.00"),
+        total_incl_vat=Decimal("-1150.00"),
+    )
+    defaults.update(kwargs)
+    return row(**defaults)
+
+
+def register(rows, kind=DatasetKind.SALES_REGISTER) -> RegisterView:
+    return RegisterView(dataset_id=None, kind=kind, rows=list(rows))
+
+
+def vat_return(*, amounts=None, vats=None, period=PERIOD) -> ReturnView:
+    """A return stating whatever the test needs it to state.
+
+    Defaults to the single standard-rated invoice ``row()`` produces, so a test
+    about a mismatch changes one number rather than building the whole form.
+    """
+    return ReturnView(
+        dataset_id=None,
+        amounts={"standard_rated_sales": Decimal("1000.00"), **(amounts or {})},
+        vats={"standard_rated_sales": Decimal("150.00"), **(vats or {})},
+        period_from=period[0],
+        period_to=period[1],
+    )
+
+
+def bank_line(**kwargs) -> BankLineView:
+    defaults = dict(
+        row_id=None,
+        row_number=2,
+        transaction_date=date(2025, 1, 20),
+        description="Payment INV-0001",
+        counterparty_ref=None,
+        deposit_amount=Decimal("1150.00"),
+        withdrawal_amount=None,
+        running_balance=Decimal("1150.00"),
+    )
+    defaults.update(kwargs)
+    return BankLineView(**defaults)
+
+
+def bank(lines) -> BankView:
+    lines = list(lines)
+    return BankView(
+        dataset_id=None,
+        lines=lines,
+        total_deposits=sum((line.deposit_amount or Decimal("0.00") for line in lines), Decimal("0.00")),
+        total_withdrawals=sum(
+            (line.withdrawal_amount or Decimal("0.00") for line in lines), Decimal("0.00")
+        ),
+    )
+
+
+def account(code="4000", name="Sales revenue", *, debit=None, credit=None, **kwargs) -> LedgerAccountView:
+    """One trial balance account, its movement stated as a debit or a credit."""
+    defaults = dict(
+        row_id=None,
+        row_number=2,
+        gl_account_code=code,
+        account_name=name,
+        account_type=None,
+        opening_debit=None,
+        opening_credit=None,
+        period_debit=debit,
+        period_credit=credit,
+        closing_debit=debit,
+        closing_credit=credit,
+    )
+    defaults.update(kwargs)
+    return LedgerAccountView(**defaults)
+
+
+def ledger(accounts) -> LedgerView:
+    return LedgerView(dataset_id=None, accounts=list(accounts))
+
+
+def context(*, period=PERIOD, materiality=None, **datasets) -> RuleContext:
+    return RuleContext(
+        datasets=datasets,
+        tolerance=TolerancePolicy(),
+        materiality=materiality or MaterialityPolicy(),
+        round_number=1,
+        period_from=period[0],
+        period_to=period[1],
+    )
+
+
+def case(
+    *,
+    sales=None,
+    purchases=None,
+    returned=None,
+    statement=None,
+    books=None,
+    period=PERIOD,
+    materiality=None,
+) -> RuleContext:
+    """A case holding whichever documents the test names, and no others.
+
+    Passing nothing for a document means it was never uploaded, which is what
+    makes "this rule reports NOT_RUN" testable.
+    """
+    datasets = {}
+    if sales is not None:
+        datasets[DatasetKind.SALES_REGISTER] = register(sales)
+    if purchases is not None:
+        datasets[DatasetKind.PURCHASE_REGISTER] = register(purchases, DatasetKind.PURCHASE_REGISTER)
+    if returned is not None:
+        datasets[DatasetKind.VAT_RETURN] = returned
+    if statement is not None:
+        datasets[DatasetKind.BANK_STATEMENT] = bank(statement)
+    if books is not None:
+        datasets[DatasetKind.TRIAL_BALANCE] = ledger(books)
+    return context(period=period, materiality=materiality, **datasets)
+
+
+# ------------------------------------------------------------------ assertions
+def outcome_of(ctx: RuleContext, rule_id: str):
+    result = run(ctx, only=[rule_id])
+    assert result.outcomes, f"{rule_id} did not run - pending: {[p.rule_id for p in result.pending]}"
+    return result.outcomes[0]
+
+
+def fires(ctx: RuleContext, rule_id: str, expected: int | None = None):
+    outcome = outcome_of(ctx, rule_id)
+    assert outcome.status is RuleStatus.EXCEPTION, (
+        f"{rule_id} reported {outcome.status.value} when it should have fired"
+        f"{': ' + outcome.skipped_reason if outcome.skipped_reason else ''}"
+    )
+    if expected is not None:
+        assert outcome.count == expected, [f.description for f in outcome.failures]
+    return outcome
+
+
+def clean(ctx: RuleContext, rule_id: str):
+    outcome = outcome_of(ctx, rule_id)
+    assert outcome.status is RuleStatus.PASSED, (
+        outcome.skipped_reason or [f.description for f in outcome.failures]
+    )
+    return outcome
+
+
+def not_run_for(ctx: RuleContext, rule_id: str, *because: str):
+    """The rule could not look, and said why in words that name the gap."""
+    outcome = outcome_of(ctx, rule_id)
+    assert outcome.status is RuleStatus.NOT_RUN, (
+        f"{rule_id} reported {outcome.status.value}; a rule that cannot run must never pass"
+    )
+    assert outcome.skipped_reason, f"{rule_id} reported NOT_RUN without saying why"
+    for word in because:
+        assert word.lower() in outcome.skipped_reason.lower(), outcome.skipped_reason
+    return outcome

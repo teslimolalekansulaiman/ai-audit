@@ -31,9 +31,15 @@ from .support import described, is_exempt, is_out_of_scope, is_standard_rated, i
 ZERO = Decimal("0.00")
 
 #: How each kind of account is recognised. Names, because codes vary by chart.
-OUTPUT_VAT_WORDS = ("output vat", "vat payable", "vat output", "sales tax payable", "ضريبة المخرجات")
+#:
+#: The three sets are kept disjoint on purpose. "VAT payable" is the control
+#: account, and having it in the output set as well made every chart that
+#: carries both count the control balance as output VAT and reconcile against
+#: roughly double what was charged - a confident number about the wrong thing.
+OUTPUT_VAT_WORDS = ("output vat", "vat output", "output tax", "sales tax payable", "ضريبة المخرجات")
 INPUT_VAT_WORDS = ("input vat", "vat receivable", "vat input", "vat recoverable", "ضريبة المدخلات")
-VAT_CONTROL_WORDS = OUTPUT_VAT_WORDS + INPUT_VAT_WORDS + ("vat control", "vat clearing")
+CONTROL_WORDS = ("vat payable", "vat control", "vat liability", "vat clearing", "ضريبة مستحقة")
+VAT_CONTROL_WORDS = OUTPUT_VAT_WORDS + INPUT_VAT_WORDS + CONTROL_WORDS
 REVENUE_WORDS = ("revenue", "sales", "turnover", "income", "إيرادات", "مبيعات")
 EXPENSE_WORDS = ("expense", "purchase", "cost of", "cogs", "مصروف", "مشتريات")
 
@@ -45,9 +51,9 @@ def rec_gl_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
     if isinstance(ledger, Outcome):
         return ledger
 
-    accounts = ledger.find(*OUTPUT_VAT_WORDS)
+    accounts, fallback = _output_accounts(ledger)
     if not accounts:
-        return _no_account(ledger, "output VAT", OUTPUT_VAT_WORDS)
+        return _no_account(ledger, "output VAT", OUTPUT_VAT_WORDS + CONTROL_WORDS)
 
     movement = abs(_movement(accounts))
     charged = sum((money_or_zero(row.vat_charged) for row in sales.rows), ZERO)
@@ -58,6 +64,7 @@ def rec_gl_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
         label="Output VAT",
         accounts=accounts,
         register="the sales register",
+        extra=fallback,
         note=(
             "Settlements to ZATCA and prior-period adjustments also move this account; a difference "
             "here is a question to put to the taxpayer, not yet a misstatement."
@@ -111,10 +118,9 @@ def rec_gl_003(ctx: RuleContext, rule: SpecRule) -> Outcome:
 
     output = ledger.find(*OUTPUT_VAT_WORDS)
     inputs = ledger.find(*INPUT_VAT_WORDS)
+    classified = {id(account) for account in output + inputs}
     payable = [
-        account
-        for account in ledger.find("vat payable", "vat control", "vat liability", "ضريبة مستحقة")
-        if account not in inputs
+        account for account in ledger.find(*CONTROL_WORDS) if id(account) not in classified
     ]
     if not payable:
         return _no_account(ledger, "VAT payable / VAT control", ("vat payable", "vat control"))
@@ -336,6 +342,32 @@ def _ledger_and_register(ctx: RuleContext, kind: DatasetKind):
         label = "sales" if kind is DatasetKind.SALES_REGISTER else "purchase"
         return not_run(f"No {label} register has been attached."), None
     return ledger, register
+
+
+def _output_accounts(ledger: LedgerView) -> tuple[list[LedgerAccountView], dict[str, str]]:
+    """The accounts holding output VAT, and a note if they had to be inferred.
+
+    A chart with a dedicated output VAT account is unambiguous. A simpler one
+    posts output VAT straight to VAT payable, and reporting "no output account"
+    there would be useless when the balance is plainly sitting in front of us.
+    So the control account is used as a fallback - and the result says so,
+    because a reconciliation against an account the rule chose for itself is
+    only trustworthy if the reader knows it made that choice.
+    """
+    accounts = ledger.find(*OUTPUT_VAT_WORDS)
+    if accounts:
+        return accounts, {}
+    control = [
+        account for account in ledger.find(*CONTROL_WORDS) if not account.matches(*INPUT_VAT_WORDS)
+    ]
+    if not control:
+        return [], {}
+    return control, {
+        "account_inferred": (
+            "No dedicated output VAT account exists in this chart, so the VAT control account was "
+            "used. Confirm it holds output VAT alone."
+        )
+    }
 
 
 def _movement(accounts: list[LedgerAccountView]) -> Decimal:

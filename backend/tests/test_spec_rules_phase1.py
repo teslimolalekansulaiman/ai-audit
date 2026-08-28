@@ -11,99 +11,36 @@ from decimal import Decimal
 
 import pytest
 
-import app.rules.spec_rules.data  # noqa: F401 - registers the implementations
-import app.rules.spec_rules.integrity  # noqa: F401
-import app.rules.spec_rules.vat_math  # noqa: F401
-from app.domain.money import MaterialityPolicy, TolerancePolicy
+import app.rules.spec_rules  # noqa: F401 - registers every implementation
 from app.investigation.enums import DatasetKind, RuleStatus
 from app.rules.engine import run
-from app.rules.registry import (
-    LedgerAccountView,
-    LedgerView,
-    RegisterView,
-    ReturnView,
-    RowView,
-    RuleContext,
-)
+from app.rules.registry import LedgerView, ReturnView
+from tests.spec_fixtures import account as _account
+from tests.spec_fixtures import clean, context, fires, outcome_of, register
+from tests.spec_fixtures import row as _row
 
-PERIOD = (date(2025, 1, 1), date(2025, 3, 31))
-
-
-def _row(number="INV-0001", **kwargs) -> RowView:
-    defaults = dict(
-        row_id=None,
-        row_number=2,
-        invoice_number=number,
-        invoice_date=date(2025, 1, 15),
-        counterparty_tax_id="300000000000003",
-        counterparty_name="Acme Trading",
-        description="Goods",
-        amount_excl_vat=Decimal("1000.00"),
-        vat_charged=Decimal("150.00"),
-        total_incl_vat=Decimal("1150.00"),
-        implied_vat_rate=Decimal("0.15"),
-        original_invoice_number=None,
-        supply_category="Standard rated",
-        vat_rate=Decimal("0.15"),
-        payment_status=None,
-        recoverable_flag=None,
-        non_recoverable_amount=None,
-        gl_account=None,
-    )
-    defaults.update(kwargs)
-    return RowView(**defaults)
+_register = register
+_ctx = context
+_outcome = outcome_of
+_fires = fires
+_clean = clean
 
 
-def _register(rows, kind=DatasetKind.SALES_REGISTER) -> RegisterView:
-    return RegisterView(dataset_id=None, kind=kind, rows=list(rows))
-
-
-def _ctx(**datasets) -> RuleContext:
-    return RuleContext(
-        datasets=datasets,
-        tolerance=TolerancePolicy(),
-        materiality=MaterialityPolicy(),
-        round_number=1,
-        period_from=PERIOD[0],
-        period_to=PERIOD[1],
-    )
-
-
-def _sales(rows) -> RuleContext:
+def _sales(rows):
     return _ctx(**{DatasetKind.SALES_REGISTER: _register(rows)})
 
 
-def _purchases(rows) -> RuleContext:
+def _purchases(rows):
     return _ctx(**{DatasetKind.PURCHASE_REGISTER: _register(rows, DatasetKind.PURCHASE_REGISTER)})
 
 
-def _both(sales, purchases) -> RuleContext:
+def _both(sales, purchases):
     return _ctx(
         **{
             DatasetKind.SALES_REGISTER: _register(sales),
             DatasetKind.PURCHASE_REGISTER: _register(purchases, DatasetKind.PURCHASE_REGISTER),
         }
     )
-
-
-def _outcome(ctx: RuleContext, rule_id: str):
-    result = run(ctx, only=[rule_id])
-    assert result.outcomes, f"{rule_id} did not run - pending: {[p.rule_id for p in result.pending]}"
-    return result.outcomes[0]
-
-
-def _fires(ctx: RuleContext, rule_id: str, expected: int | None = None):
-    outcome = _outcome(ctx, rule_id)
-    assert outcome.status is RuleStatus.EXCEPTION, f"{rule_id} passed when it should have fired"
-    if expected is not None:
-        assert outcome.count == expected, [f.description for f in outcome.failures]
-    return outcome
-
-
-def _clean(ctx: RuleContext, rule_id: str):
-    outcome = _outcome(ctx, rule_id)
-    assert outcome.status is RuleStatus.PASSED, [f.description for f in outcome.failures]
-    return outcome
 
 
 class TestDataCompleteness:
@@ -411,19 +348,3 @@ class TestNothingPassesWithoutData:
         outstanding = set(coverage().unimplemented)
         phase_one = {rule.id for rule in rulebook().phase(Phase.STANDALONE)}
         assert not (phase_one & outstanding), sorted(phase_one & outstanding)
-
-
-def _account(code: str, *, debit: Decimal | None = None, credit: Decimal | None = None):
-    return LedgerAccountView(
-        row_id=None,
-        row_number=2,
-        gl_account_code=code,
-        account_name=f"Account {code}",
-        account_type=None,
-        opening_debit=None,
-        opening_credit=None,
-        period_debit=debit,
-        period_credit=credit,
-        closing_debit=debit,
-        closing_credit=credit,
-    )
