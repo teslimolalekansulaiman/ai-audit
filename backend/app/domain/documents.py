@@ -96,6 +96,11 @@ ATTACHABLE_KINDS: tuple[DocumentKind, ...] = (
 class DocumentPack(StrEnum):
     INITIAL = "INITIAL"
     ADDITIONAL = "ADDITIONAL"
+    #: Arrived from the taxpayer against no request item. Kept rather than
+    #: filed with the opening pack, because a document sent in answer to
+    #: something is evidence about the answer even when it answers nothing
+    #: that was asked - and burying it in the initial pack loses that.
+    UNSOLICITED = "UNSOLICITED"
 
 
 class ValidationStatus(StrEnum):

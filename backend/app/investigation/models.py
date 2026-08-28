@@ -908,6 +908,21 @@ class RequestItem(Base):
         SAEnum(RequestItemStatus, name="request_item_status"), nullable=False
     )
 
+    # --------------------------------------------------------- what came back
+    # Three states rather than one, because three different things settle them:
+    # what arrived is counted, what it is comes from the file, and whether it
+    # answers the question is a person's. Stored as text like the sufficiency
+    # column on the submissions table, which is the sibling they are read with.
+    response_state: Mapped[str] = mapped_column(String(32), nullable=False, server_default="NOT_RECEIVED")
+    validation_state: Mapped[str] = mapped_column(String(32), nullable=False, server_default="PENDING")
+    #: The references this item asked for that nothing received reaches. What
+    #: makes PARTIAL actionable rather than a label.
+    missing_components: Mapped[list] = mapped_column(ARRAY(Text), nullable=False, server_default="{}")
+    #: How the two states above were arrived at, in the auditor's terms.
+    match_reason: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    matched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    requires_auditor_review: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+
 
 class EvidenceSubmission(Base):
     """Links a received document to what was asked for. Received ≠ sufficient."""

@@ -26,6 +26,7 @@ from ..rules.rulebook import Phase, rulebook
 from ..rules.triangle import Triangle, triangle
 from . import correspondence as corr
 from . import exception_log as exception_log_service
+from . import matching
 from . import schemas as S
 from .consolidation import ConsolidatedIssue, consolidate
 from .enums import (
@@ -43,6 +44,7 @@ from .enums import (
     ReconciliationSide,
     RequestItemStatus,
     RequestStatus,
+    ResponseState,
     RuleCategory,
     RuleStatus,
 )
@@ -1112,25 +1114,6 @@ def _is_overdue(request: TaxpayerRequest, progress: S.RequestProgress) -> bool:
     return request.due_at < datetime.now(UTC).date()
 
 
-def _item_status(current: RequestItemStatus, submissions: list[EvidenceSubmission]) -> RequestItemStatus:
-    """What an item's status follows from, once the facts are in.
-
-    An auditor's withdrawal is their decision and is never recomputed. Otherwise
-    the item is outstanding until something arrives, received once it has, and
-    insufficient only when a reviewer has said the arrival does not answer it.
-    """
-    if current is RequestItemStatus.WITHDRAWN:
-        return current
-    if not submissions:
-        return RequestItemStatus.OUTSTANDING
-    judgements = {s.sufficiency for s in submissions}
-    if EvidenceSufficiency.SUFFICIENT.value in judgements:
-        return RequestItemStatus.RECEIVED
-    if EvidenceSufficiency.INSUFFICIENT.value in judgements:
-        return RequestItemStatus.INSUFFICIENT
-    return RequestItemStatus.RECEIVED
-
-
 def _request_status(current: RequestStatus, items: list[RequestItem]) -> RequestStatus:
     """How far through a sent request is, from its items.
 
@@ -1149,7 +1132,13 @@ def _request_status(current: RequestStatus, items: list[RequestItem]) -> Request
 
 
 async def resettle_request(session: AsyncSession, item: RequestItem) -> None:
-    """Recomputes an item and its request after the facts behind them change."""
+    """Recomputes an item and its request after the facts behind them change.
+
+    The match is recomputed first, because the item's status now follows from
+    what actually came back rather than from the fact that something did. A
+    document is read here, not trusted: it either is the kind that was asked
+    for or it is not, and the item says which.
+    """
     submissions = list(
         (
             await session.execute(
@@ -1157,8 +1146,10 @@ async def resettle_request(session: AsyncSession, item: RequestItem) -> None:
             )
         ).scalars()
     )
-    item.status = _item_status(item.status, submissions)
     request = await session.get(TaxpayerRequest, item.request_id)
+    if request is not None:
+        await settle_match(session, request.case_id, item, submissions)
+    item.status = matching.item_status(item.status, submissions, ResponseState(item.response_state))
     if request is None:
         return
     items = list(
@@ -1166,6 +1157,29 @@ async def resettle_request(session: AsyncSession, item: RequestItem) -> None:
     )
     request.status = _request_status(request.status, items)
     await session.flush()
+
+
+async def settle_match(
+    session: AsyncSession,
+    case_id: uuid.UUID,
+    item: RequestItem,
+    submissions: list[EvidenceSubmission],
+) -> None:
+    """Reads what came back against this item and records the two states it can.
+
+    The third - whether the evidence answers the question - is never written
+    here. A document can be the right kind, cover every transaction named and
+    still not explain the treatment, and no amount of counting settles that.
+    """
+    arrivals = await matching.arrivals_for(session, case_id, [s.document_id for s in submissions])
+    result = matching.match_item(item, arrivals)
+
+    item.response_state = result.response_state.value
+    item.validation_state = result.validation_state.value
+    item.missing_components = list(result.missing_components)
+    item.match_reason = result.reasoning
+    item.requires_auditor_review = result.requires_auditor_review
+    item.matched_at = datetime.now(UTC)
 
 
 async def review_submission(

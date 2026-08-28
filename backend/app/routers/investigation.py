@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from fastapi import status as http_status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import services
@@ -38,7 +38,13 @@ from ..investigation.ingestion import (
     discard_document_sheets,
     rebuild_dataset,
 )
-from ..investigation.models import EvidenceSubmission, InvestigationEvent, PackSheet, RequestItem
+from ..investigation.models import (
+    EvidenceSubmission,
+    InvestigationEvent,
+    PackSheet,
+    RequestItem,
+    TaxpayerRequest,
+)
 from ..models import CaseDocument
 from ..observability import build_traced_llm_service
 
@@ -52,6 +58,31 @@ async def _require_case(session: AsyncSession, case_id: uuid.UUID):
     if case is None:
         raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Audit case not found.")
     return case
+
+
+async def _pack_for_upload(
+    session: AsyncSession, case_id: uuid.UUID, request_item_id: uuid.UUID | None
+) -> DocumentPack:
+    """Where an arriving document belongs.
+
+    Attached against an item, it is evidence. Attached against nothing, it is
+    part of the opening pack - unless something has already been asked for, in
+    which case it is a taxpayer sending a document nobody requested. §6 wants
+    that preserved as unsolicited rather than discarded or quietly filed as
+    though it had always been there: it may be exactly what settles an issue,
+    and it may equally be a taxpayer answering a different question.
+    """
+    if request_item_id is not None:
+        return DocumentPack.ADDITIONAL
+    asked = await session.scalar(
+        select(func.count(TaxpayerRequest.id)).where(
+            TaxpayerRequest.case_id == case_id,
+            TaxpayerRequest.status.not_in(
+                (RequestStatus.DRAFT, RequestStatus.APPROVED),
+            ),
+        )
+    )
+    return DocumentPack.UNSOLICITED if asked else DocumentPack.INITIAL
 
 
 # ------------------------------------------------------------ tab 1: data
@@ -86,6 +117,8 @@ async def upload_documents(
     case = await _require_case(session, case_id)
     accepted, rejected, detected = [], [], []
     touched: set[DocumentKind] = set()
+    #: Items answered in this batch, settled once every dataset is rebuilt.
+    answered: dict[uuid.UUID, RequestItem] = {}
 
     for upload in files:
         filename = upload.filename or "unnamed"
@@ -114,8 +147,12 @@ async def upload_documents(
                 case_id=case_id,
                 document_kind=document_kind or DocumentKind.OTHER,
                 # Answering a request makes it evidence; anything else the
-                # auditor attaches themselves is part of the pack.
-                pack=DocumentPack.ADDITIONAL if request_item_id is not None else DocumentPack.INITIAL,
+                # auditor attaches themselves is part of the pack - until a
+                # request has actually gone out, after which an arrival
+                # attributed to no item is a taxpayer answering something we
+                # did not ask, and filing that with the opening pack loses the
+                # one fact that makes it worth a second look.
+                pack=await _pack_for_upload(session, case_id, request_item_id),
                 validation_status=ValidationStatus.PROCESSING,
                 filename=filename,
                 content_type=upload.content_type or "application/octet-stream",
@@ -157,9 +194,12 @@ async def upload_documents(
                 if item is not None:
                     session.add(EvidenceSubmission(request_item_id=item.id, document_id=document.id))
                     await session.flush()
-                    # One place decides what an item and its request now are,
-                    # so a document arriving moves the request as well.
-                    await service.resettle_request(session, item)
+                    # Settled below rather than here. What an item is now
+                    # depends on what the file turned out to hold, and the
+                    # dataset that answers that is not built until every
+                    # upload in this batch has been attached - matching here
+                    # would read every response as unparsable.
+                    answered[item.id] = item
                     session.add(
                         InvestigationEvent(
                             case_id=case_id,
@@ -203,6 +243,16 @@ async def upload_documents(
             await upload.close()
 
     parsed = await _rebuild(session, case_id, touched)
+
+    # Now that what arrived has been read, decide what it answers. A request
+    # item is no longer closed by the fact that something turned up: the match
+    # reads the file, and only a response that is the right kind and reaches
+    # what was asked for settles anything.
+    for item in answered.values():
+        await service.resettle_request(session, item)
+    if answered:
+        await session.flush()
+
     return {
         "accepted": accepted,
         "rejected": rejected,
@@ -494,9 +544,7 @@ async def run_investigation_round(
         # Refused rather than silently created. "We still do not know" is a real
         # audit outcome, and a third round would let it be spent instead of
         # recorded.
-        raise HTTPException(
-            status_code=http_status.HTTP_409_CONFLICT, detail=str(limit)
-        ) from limit
+        raise HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail=str(limit)) from limit
 
     llm, sink = build_traced_llm_service()
     await service.enrich_round(session, case_id, round_, llm, sink, case.case_number)
@@ -666,8 +714,7 @@ async def read_exception_log(
         ge=1,
         le=2,
         description=(
-            "1 validates each document on its own; 2 reconciles documents against each other. "
-            "Omit for both."
+            "1 validates each document on its own; 2 reconciles documents against each other. Omit for both."
         ),
     ),
     rerun: bool = Query(True, description="Re-run the rules before answering."),

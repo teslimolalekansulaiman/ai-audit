@@ -35,14 +35,24 @@ async def _upload(client, case_id, kind, name, data, request_item_id=None):
 
 @pytest.fixture(scope="session")
 def answers():
-    """Two distinct workbooks for answering a request item with.
+    """Workbooks for answering a request item with, keyed by what they are.
+
+    Keyed rather than ordered, because these used to be a list indexed by the
+    position of the request item - which sent the sales invoices against the
+    trial balance item and the trial balance against the invoices one. Every
+    test passed anyway, since arrival alone closed a request, and that is
+    exactly the defect §6 exists to remove. A list cannot express "answer this
+    item with the document it asked for"; a mapping can.
 
     The pack's own bytes cannot be reused: attaching identical contents twice
     to one case is refused by the checksum guard, which is the point of it.
     """
     _, rows, _ = _build_sales(random.Random(SEED))
     documents = generate_evidence(rows)
-    return [documents["sales_invoices"], documents["trial_balance"]]
+    return {
+        "SALES_INVOICE": documents["sales_invoices"],
+        "TRIAL_BALANCE": documents["trial_balance"],
+    }
 
 
 async def _confirm_sheets(client, case_id) -> dict:
@@ -767,9 +777,7 @@ class TestConfirmingWhatEachSheetIs:
         than confirmed as whatever ranked first.
         """
         blank = _sheet("Notes", [["Prepared by"], ["A. Person"]])
-        await client.post(
-            f"/api/cases/{case_id}/investigation/documents", files=_files("notes.xlsx", blank)
-        )
+        await client.post(f"/api/cases/{case_id}/investigation/documents", files=_files("notes.xlsx", blank))
         await client.post(
             f"/api/cases/{case_id}/investigation/documents", files=_files("sales.xlsx", pack.sales_register)
         )
@@ -909,9 +917,7 @@ class TestTheInvestigativeAgent:
         response = await client.post(f"/api/cases/{case_id}/investigation/agent", json={})
         assert response.status_code == 409
 
-    async def test_the_panel_counts_anomalies_rather_than_claiming_findings(
-        self, client, case_id, pack
-    ):
+    async def test_the_panel_counts_anomalies_rather_than_claiming_findings(self, client, case_id, pack):
         """The honest denominator: what was measured as unusual, before anyone
         has decided whether any of it means anything."""
         await _upload_pack(client, case_id, pack)
@@ -947,9 +953,7 @@ class TestTheInvestigativeAgent:
         timeline = (await client.get(f"/api/cases/{case_id}/investigation/timeline")).json()
         assert any(entry["event_type"] == "INVESTIGATION_RUN" for entry in timeline["entries"])
 
-    async def test_investigating_is_an_action_not_a_side_effect_of_a_round(
-        self, client, case_id, pack
-    ):
+    async def test_investigating_is_an_action_not_a_side_effect_of_a_round(self, client, case_id, pack):
         """Running the round leaves no agent run behind.
 
         Deliberate while the model's behaviour on real cases is unverified:
@@ -1002,9 +1006,7 @@ class TestAskingAboutTheCase:
         again = (await client.get(f"/api/cases/{case_id}/investigation/chat")).json()
         assert len(again["messages"]) == 2
 
-    async def test_with_no_model_it_says_so_rather_than_answering_anyway(
-        self, client, case_id, pack
-    ):
+    async def test_with_no_model_it_says_so_rather_than_answering_anyway(self, client, case_id, pack):
         await _upload_pack(client, case_id, pack)
         await _run_round(client, case_id)
 
@@ -1017,9 +1019,7 @@ class TestAskingAboutTheCase:
         assert "no model configured" in answer["body"].lower()
         assert answer["citations"] == []
 
-    async def test_a_calculation_is_recomputed_even_when_no_model_answers(
-        self, client, case_id, pack
-    ):
+    async def test_a_calculation_is_recomputed_even_when_no_model_answers(self, client, case_id, pack):
         """The arithmetic never depended on the model in the first place.
 
         Which is the point: the exact figure is computed by the platform, and
@@ -1088,9 +1088,7 @@ class TestTheOtherThreeDocumentTypes:
         for a large register. Refusing it pushes the auditor into a conversion
         step where a date silently becomes a serial number."""
         csv = (
-            b"Account Code,Account Name,Debit,Credit\n"
-            b"1100,Trade receivables,250000,\n"
-            b"4000,Revenue,,250000\n"
+            b"Account Code,Account Name,Debit,Credit\n1100,Trade receivables,250000,\n4000,Revenue,,250000\n"
         )
         response = await client.post(
             f"/api/cases/{case_id}/investigation/documents",
@@ -1113,8 +1111,16 @@ class TestTheOtherThreeDocumentTypes:
         book = _sheet(
             "Sales",
             [
-                ["Invoice No", "Invoice Date", "Customer Name", "Tax Code", "VAT Rate",
-                 "Net Amount", "VAT Amount", "Total"],
+                [
+                    "Invoice No",
+                    "Invoice Date",
+                    "Customer Name",
+                    "Tax Code",
+                    "VAT Rate",
+                    "Net Amount",
+                    "VAT Amount",
+                    "Total",
+                ],
                 ["INV-001", "2025-01-05", "Acme", "Standard", "15%", 1000, 150, 1150],
                 ["INV-002", "2025-01-06", "Beta", "Zero-rated", "0%", 2000, 0, 2000],
             ],
@@ -1169,7 +1175,14 @@ class TestEvidenceCompleteness:
     async def test_receiving_a_document_is_not_the_same_as_it_answering(self, client, sent_request, answers):
         case_id, request = sent_request
         item = request["items"][0]
-        await _upload(client, case_id, item["document_kind"], "answer.xlsx", answers[0], item["id"])
+        await _upload(
+            client,
+            case_id,
+            item["document_kind"],
+            "answer.xlsx",
+            answers[item["document_kind"]],
+            item["id"],
+        )
 
         current = await self._reload(client, case_id, request["id"])
         answered = next(i for i in current["items"] if i["id"] == item["id"])
@@ -1185,7 +1198,14 @@ class TestEvidenceCompleteness:
     async def test_a_reviewer_can_say_the_evidence_is_sufficient(self, client, sent_request, answers):
         case_id, request = sent_request
         item = request["items"][0]
-        await _upload(client, case_id, item["document_kind"], "answer.xlsx", answers[0], item["id"])
+        await _upload(
+            client,
+            case_id,
+            item["document_kind"],
+            "answer.xlsx",
+            answers[item["document_kind"]],
+            item["id"],
+        )
         current = await self._reload(client, case_id, request["id"])
         submission = next(i for i in current["items"] if i["id"] == item["id"])["submissions"][0]
 
@@ -1215,7 +1235,10 @@ class TestEvidenceCompleteness:
         """The point of the distinction: a document arrived and did not answer."""
         case_id, request = sent_request
         item = request["items"][0]
-        await _upload(client, case_id, item["document_kind"], "wrong.xlsx", answers[1], item["id"])
+        # Deliberately the document some other item asked for. Named here
+        # rather than taken by position, so what makes it wrong is visible.
+        wrong = next(kind for kind in answers if kind != item["document_kind"])
+        await _upload(client, case_id, item["document_kind"], "wrong.xlsx", answers[wrong], item["id"])
         current = await self._reload(client, case_id, request["id"])
         submission = next(i for i in current["items"] if i["id"] == item["id"])["submissions"][0]
 
@@ -1235,13 +1258,43 @@ class TestEvidenceCompleteness:
         # Nothing has been answered, so the request has not moved past sent.
         assert current["status"] == "SENT"
 
-    async def test_a_request_is_received_only_once_every_item_is(self, client, sent_request, answers):
-        case_id, request = sent_request
+    async def _answer_and_accept(self, client, case_id, request, answers) -> dict:
+        """Attaches the document each item asked for, and has it reviewed.
+
+        The review is what closes an item, and it has to be here. What the
+        demo pack sends back covers a different set of invoices from the ones
+        these requests name, so the match reports it as reaching none of them
+        and leaves the item open - which is correct, and is exactly what these
+        tests used to be unable to distinguish from a real answer. A person
+        reading the document and saying it answers the question is the one
+        thing that settles it.
+        """
         for index, item in enumerate(request["items"]):
             await _upload(
-                client, case_id, item["document_kind"], f"answer-{index}.xlsx", answers[index], item["id"]
+                client,
+                case_id,
+                item["document_kind"],
+                f"answer-{index}.xlsx",
+                answers[item["document_kind"]],
+                item["id"],
             )
         current = await self._reload(client, case_id, request["id"])
+        for item in current["items"]:
+            for submission in item["submissions"]:
+                accepted = await client.patch(
+                    f"/api/cases/{case_id}/investigation/submissions/{submission['id']}",
+                    json={
+                        "sufficiency": "SUFFICIENT",
+                        "reviewed_by": "Sara Al-Juhani",
+                        "review_note": "Answers the question asked.",
+                    },
+                )
+                assert accepted.status_code == 200, accepted.text
+        return await self._reload(client, case_id, request["id"])
+
+    async def test_a_request_is_received_only_once_every_item_is(self, client, sent_request, answers):
+        case_id, request = sent_request
+        current = await self._answer_and_accept(client, case_id, request, answers)
         assert current["status"] == "RECEIVED"
         assert current["progress"]["outstanding"] == 0
 
@@ -1258,7 +1311,14 @@ class TestEvidenceCompleteness:
         assert withdrawn.status_code == 200, withdrawn.text
         assert withdrawn.json()["status"] == "WITHDRAWN"
 
-        await _upload(client, case_id, keep["document_kind"], "answer.xlsx", answers[0], keep["id"])
+        await _upload(
+            client,
+            case_id,
+            keep["document_kind"],
+            "answer.xlsx",
+            answers[keep["document_kind"]],
+            keep["id"],
+        )
         current = await self._reload(client, case_id, request["id"])
         assert current["progress"]["withdrawn"] == 1
         assert current["progress"]["outstanding"] == 0
@@ -1278,17 +1338,20 @@ class TestEvidenceCompleteness:
         assert current["due_at"] == "2020-01-31"
         assert current["overdue"] is True
 
-        for index, item in enumerate(request["items"]):
-            await _upload(
-                client, case_id, item["document_kind"], f"answer-{index}.xlsx", answers[index], item["id"]
-            )
-        current = await self._reload(client, case_id, request["id"])
+        current = await self._answer_and_accept(client, case_id, request, answers)
         assert current["overdue"] is False, "nothing outstanding, so nothing late"
 
     async def test_the_review_is_recorded_on_the_timeline(self, client, sent_request, answers):
         case_id, request = sent_request
         item = request["items"][0]
-        await _upload(client, case_id, item["document_kind"], "answer.xlsx", answers[0], item["id"])
+        await _upload(
+            client,
+            case_id,
+            item["document_kind"],
+            "answer.xlsx",
+            answers[item["document_kind"]],
+            item["id"],
+        )
         current = await self._reload(client, case_id, request["id"])
         submission = next(i for i in current["items"] if i["id"] == item["id"])["submissions"][0]
         await client.patch(
@@ -1547,7 +1610,14 @@ class TestProbes:
             f"/api/cases/{case_id}/investigation/requests/{request['id']}", json={"status": "SENT"}
         )
         item = request["items"][0]
-        await _upload(client, case_id, item["document_kind"], "answer.xlsx", answers[0], item["id"])
+        await _upload(
+            client,
+            case_id,
+            item["document_kind"],
+            "answer.xlsx",
+            answers[item["document_kind"]],
+            item["id"],
+        )
         await _confirm_sheets(client, case_id)
         await _run_round(client, case_id, "ENHANCED")
 

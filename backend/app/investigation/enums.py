@@ -172,6 +172,36 @@ class RequestItemStatus(StrEnum):
     WITHDRAWN = "WITHDRAWN"
 
 
+class ResponseState(StrEnum):
+    """Whether what was asked for arrived, and how much of it.
+
+    A fact about the post rather than a judgement about the evidence, and the
+    first of three axes that were previously one. PARTIAL is the state the
+    single axis could not express at all: something came, it is genuinely
+    responsive, and it does not reach everything the request named.
+    """
+
+    NOT_RECEIVED = "NOT_RECEIVED"
+    RECEIVED = "RECEIVED"
+    PARTIAL = "PARTIAL"
+    #: Something arrived that cannot be placed against what was asked for.
+    UNCLEAR = "UNCLEAR"
+
+
+class ValidationState(StrEnum):
+    """Whether what arrived is the thing that was asked for.
+
+    Determinable from the file rather than from a person: it either parsed or
+    it did not, and it either carries the kind of data the request named or it
+    carries something else. Distinct from sufficiency, which no amount of
+    reading the file can settle.
+    """
+
+    PENDING = "PENDING"
+    VALID = "VALID"
+    INVALID = "INVALID"
+
+
 class AuditorDecision(StrEnum):
     """The only route to a finding.
 
