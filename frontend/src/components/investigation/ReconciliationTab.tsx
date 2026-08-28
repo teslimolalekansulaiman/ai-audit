@@ -1,27 +1,53 @@
 import { humanise, sar } from '../../investigation/display'
 import type { Reconciliation, ReconciliationView } from '../../investigation/types'
-import { EmptyState, Figure, Notice, Panel } from './primitives'
+import { ExceptionLog } from './ExceptionLog'
+import { Figure, Notice, Panel } from './primitives'
 
-export function ReconciliationTab({ view }: { view: ReconciliationView }) {
-  if (view.reconciliations.length === 0) {
-    return (
-      <EmptyState
-        title="Nothing to reconcile yet"
-        message="A reconciliation appears once both sides of it are available — the VAT return and the matching register."
-      />
-    )
-  }
-
+/**
+ * Reconciliation: the return against the registers, and both against the ledger
+ * and the bank.
+ *
+ * Two things share this screen and they answer different questions. The rules
+ * spec's cross-document checks say whether the documents agree, line by line
+ * and total by total, and each disagreement is an exception with an amount
+ * against it. The bridges below say how a single headline difference is made
+ * up - what is explained by a reverse charge or an import, and what is left
+ * over.
+ *
+ * What is *not* on this screen is as important as what is. A reconciliation
+ * needs both sides, so anything waiting on a document is listed as waiting
+ * rather than omitted: an auditor looking at a short list of exceptions needs
+ * to know whether that is because the documents agree or because half of them
+ * were never uploaded.
+ */
+export function ReconciliationTab({ caseId, view }: { caseId: string; view: ReconciliationView }) {
   return (
-    <div className="space-y-5">
-      {view.reconciliations.map((entry) => (
-        <Bridge key={entry.kind} entry={entry} />
-      ))}
-      <div className="space-y-2">
-        {view.notices.map((notice) => (
-          <Notice key={notice} tone="warn">{notice}</Notice>
-        ))}
-      </div>
+    <div className="space-y-6">
+      <ExceptionLog
+        caseId={caseId}
+        phase={2}
+        emptyTitle="Nothing to reconcile yet"
+        emptyMessage="A reconciliation needs both sides. Attach the VAT return and a register to start, then the bank statement and trial balance for the rest."
+      />
+
+      {view.reconciliations.length === 0 ? null : (
+        <div className="space-y-5">
+          <div className="border-t border-slate-200 pt-5">
+            <h2 className="text-sm font-semibold text-slate-900">Bridges</h2>
+            <p className="mt-0.5 text-xs text-slate-500">
+              How each headline difference is made up, from round {view.roundNumber}.
+            </p>
+          </div>
+          {view.reconciliations.map((entry) => (
+            <Bridge key={entry.kind} entry={entry} />
+          ))}
+          <div className="space-y-2">
+            {view.notices.map((notice) => (
+              <Notice key={notice} tone="warn">{notice}</Notice>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   )
 }

@@ -64,50 +64,24 @@ def seq_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """No unexplained reset or reuse of a lower number later in the period.
 
     A series that returns to a number it has already passed is either a second
-    series sharing a prefix or a document written after the fact. Both are worth
-    an auditor's attention and neither shows up as a gap.
+    series sharing a prefix or a document written after the fact.
     """
     view = ctx.register(DatasetKind.SALES_REGISTER)
     if view is None:
         return not_run("No sales register has been attached.")
 
-    found = []
-    evaluated = 0
-    by_series: dict[str, list[tuple[int, RowView]]] = defaultdict(list)
-    for row in view.rows:
-        parsed = _parse_reference(row.invoice_number)
-        if parsed is None or row.invoice_date is None:
-            continue
-        prefix, number = parsed
-        by_series[prefix].append((number, row))
-
-    for prefix, entries in by_series.items():
-        in_date_order = sorted(entries, key=lambda item: (item[1].invoice_date, item[0]))
-        evaluated += len(in_date_order)
-        highest = None
-        for number, row in in_date_order:
-            if highest is not None and number < highest:
-                found.append(
-                    Failure(
-                        description=(
-                            f"Invoice {row.reference} dated {row.invoice_date.isoformat()} carries "
-                            f"number {number}, below {highest} already used earlier in the series."
-                        ),
-                        evidence_ref=row.reference,
-                        amount_sar=row.total_incl_vat,
-                        detail=described(
-                            [
-                                ("series", prefix or "unprefixed"),
-                                ("number", number),
-                                ("highest so far", highest),
-                            ]
-                        ),
-                        row_id=row.row_id,
-                    )
-                )
-            else:
-                highest = number
-    return failures(found, evaluated)
+    return _ordering_check(
+        view,
+        by=lambda item: (item[1].invoice_date, item[0]),
+        inverted=lambda number, highest: number < highest,
+        value=lambda item: item[0],
+        subject="numbering",
+        against="the order the invoices were dated",
+        one=lambda row, number, highest: (
+            f"Invoice {row.reference} dated {row.invoice_date.isoformat()} carries number "
+            f"{number}, below {highest} already used earlier in the series."
+        ),
+    )
 
 
 @implements("SEQ-003")
@@ -122,42 +96,18 @@ def seq_003(ctx: RuleContext, rule: SpecRule) -> Outcome:
     if view is None:
         return not_run("No sales register has been attached.")
 
-    found = []
-    evaluated = 0
-    by_series: dict[str, list[tuple[int, RowView]]] = defaultdict(list)
-    for row in view.rows:
-        parsed = _parse_reference(row.invoice_number)
-        if parsed is None or row.invoice_date is None:
-            continue
-        by_series[parsed[0]].append((parsed[1], row))
-
-    for prefix, entries in by_series.items():
-        in_number_order = sorted(entries, key=lambda item: item[0])
-        evaluated += len(in_number_order)
-        latest = None
-        for _, row in in_number_order:
-            if latest is not None and row.invoice_date < latest:
-                found.append(
-                    Failure(
-                        description=(
-                            f"Invoice {row.reference} is dated {row.invoice_date.isoformat()}, "
-                            f"earlier than {latest.isoformat()} on a lower number in the same series."
-                        ),
-                        evidence_ref=row.reference,
-                        amount_sar=row.total_incl_vat,
-                        detail=described(
-                            [
-                                ("series", prefix or "unprefixed"),
-                                ("date", row.invoice_date),
-                                ("previous date", latest),
-                            ]
-                        ),
-                        row_id=row.row_id,
-                    )
-                )
-            else:
-                latest = row.invoice_date
-    return failures(found, evaluated)
+    return _ordering_check(
+        view,
+        by=lambda item: item[0],
+        inverted=lambda date_, latest: date_ < latest,
+        value=lambda item: item[1].invoice_date,
+        subject="dating",
+        against="the order the invoices were numbered",
+        one=lambda row, date_, latest: (
+            f"Invoice {row.reference} is dated {date_.isoformat()}, earlier than "
+            f"{latest.isoformat()} on a lower number in the same series."
+        ),
+    )
 
 
 @implements("DUP-001")
@@ -333,6 +283,103 @@ def _gaps(ordered: list[int]) -> list[list[int]]:
         if current - previous > 1:
             runs.append(list(range(previous + 1, current)))
     return runs
+
+
+#: Above this share of a series running out of order, the register is not in
+#: issue order at all. Reporting each row as a finding at that point would
+#: accuse a whole file of back-dating when what it actually shows is a sort.
+DISORDERED = 0.25
+#: And not before this many, however high the share. One invoice out of two is
+#: 50% and is still one invoice: a share only says something about a file once
+#: there is enough of the file for it to say it about, and an auditor can work
+#: through a list this long without it burying anything.
+MANY = 20
+#: How many offending invoices a population-level finding names.
+EXAMPLES = 5
+
+
+def _ordering_check(view: RegisterView, *, by, inverted, value, subject: str, against: str, one) -> Outcome:
+    """Whether a series runs in step, reported at the scale the fault occurs at.
+
+    A handful of out-of-order invoices in an otherwise clean series is a list of
+    invoices to look at, and each gets its own exception. A series where a
+    quarter or more of the numbers are out of order is not a set of individual
+    faults - it is one fact about the file, and emitting eighteen hundred rows
+    of it buries every other finding on the screen and tells the auditor
+    nothing they can act on.
+
+    So the same measurement produces two shapes of finding depending on what it
+    finds, and the population-level one names examples rather than listing
+    everything.
+    """
+    by_series: dict[str, list[tuple[int, RowView]]] = defaultdict(list)
+    for row in view.rows:
+        parsed = _parse_reference(row.invoice_number)
+        if parsed is None or row.invoice_date is None:
+            continue
+        by_series[parsed[0]].append((parsed[1], row))
+
+    if not by_series:
+        return not_run(
+            "No invoice number in the register parses as a series and a running number, so the "
+            "sequence cannot be tested."
+        )
+
+    found: list[Failure] = []
+    evaluated = 0
+    for prefix, entries in by_series.items():
+        ordered = sorted(entries, key=by)
+        evaluated += len(ordered)
+        breaks: list[tuple[RowView, object, object]] = []
+        highest = None
+        for item in ordered:
+            current = value(item)
+            if highest is not None and inverted(current, highest):
+                breaks.append((item[1], current, highest))
+            else:
+                highest = current
+
+        if not breaks:
+            continue
+
+        share = len(breaks) / len(ordered)
+        if len(breaks) < MANY or share < DISORDERED:
+            found.extend(
+                Failure(
+                    description=one(row, current, highest),
+                    evidence_ref=row.reference,
+                    amount_sar=row.total_incl_vat,
+                    detail=described([("series", prefix or "unprefixed"), ("out of order against", against)]),
+                    row_id=row.row_id,
+                )
+                for row, current, highest in breaks
+            )
+            continue
+
+        examples = ", ".join(row.reference for row, _, _ in breaks[:EXAMPLES])
+        found.append(
+            Failure(
+                description=(
+                    f"The '{prefix or 'unprefixed'}' series does not run in step with "
+                    f"{against}: {len(breaks)} of {len(ordered)} invoices "
+                    f"({share:.0%}) are out of order. At this scale the {subject} does not track "
+                    f"issue order at all, which is a property of the whole file rather than of any "
+                    f"one invoice - the export may simply be sorted differently. Examples: "
+                    f"{examples}."
+                ),
+                evidence_ref=f"{prefix or 'unprefixed'} series",
+                detail=described(
+                    [
+                        ("series", prefix or "unprefixed"),
+                        ("out of order", len(breaks)),
+                        ("in series", len(ordered)),
+                        ("share", f"{share:.0%}"),
+                    ]
+                ),
+            )
+        )
+
+    return failures(found, evaluated)
 
 
 def _sales_key(row: RowView) -> tuple:

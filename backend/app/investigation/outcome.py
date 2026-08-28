@@ -222,6 +222,51 @@ async def _outstanding_evidence(session: AsyncSession, case_id: uuid.UUID) -> in
     ) or 0
 
 
+async def _blockers(session: AsyncSession, case_id: uuid.UUID) -> list[S.FinalizeBlocker]:
+    """What stops this return being signed off at all.
+
+    The rules are re-run rather than read from store, because the gate has to
+    reflect the documents as they stand now. Reading a stored log would let a
+    return be signed off against exceptions computed before the last upload -
+    which is the one moment where being out of date actually costs something.
+
+    An exception the auditor accepted does not block. Accepting one is exactly
+    the decision that unblocks it, and it carries a mandatory reason recorded
+    against whoever made it, so the override is on the record where it belongs
+    rather than as an unattributed checkbox at the end.
+    """
+    from .exception_log import rebuild
+    from .orchestrator import build_rule_context
+
+    ctx = await build_rule_context(session, case_id)
+    ledger = await rebuild(session, case_id, ctx)
+    blocking = ledger.blocking
+    if not blocking:
+        return []
+
+    by_rule: dict[str, int] = {}
+    for found in blocking:
+        by_rule[found.rule_id] = by_rule.get(found.rule_id, 0) + 1
+
+    total = sum(
+        (found.amount_sar for found in blocking if found.amount_sar is not None),
+        Decimal("0.00"),
+    )
+    amount = f" carrying SAR {total:,.2f}" if total else ""
+    return [
+        S.FinalizeBlocker(
+            code="OPEN_CRITICAL_EXCEPTIONS",
+            message=(
+                f"{len(blocking)} Critical exception(s){amount} are open against this case. "
+                "A VAT return cannot be signed off while one stands. Correct each one and mark it "
+                "resolved, or accept it with a reason on the Validation and Reconciliation tabs."
+            ),
+            count=len(blocking),
+            rule_ids=sorted(by_rule),
+        )
+    ]
+
+
 def _warnings(
     issues: list[S.AssessmentIssue],
     open_flags: list[tuple[FlagState, AuditFlag]],
@@ -296,7 +341,12 @@ async def build(session: AsyncSession, case_id: uuid.UUID) -> S.OutcomeView:
 
     round_ = await service.resolve_round(session, case_id, None)
     if round_ is None:
+        # No round yet, so nothing to finalize - but the rulebook may already
+        # have Criticals against the uploaded documents, and an auditor asking
+        # "what stands between me and sign-off" should be told about those now
+        # rather than after running a round.
         return S.OutcomeView(
+            blockers=await _blockers(session, case_id),
             status=OutcomeStatus.IN_PROGRESS,
             status_label=STATUS_LABELS[OutcomeStatus.IN_PROGRESS],
             version=len(history),
@@ -392,8 +442,12 @@ async def build(session: AsyncSession, case_id: uuid.UUID) -> S.OutcomeView:
         sum(1 for r in reconciliations if not r.reconciles),
     )
 
+    blockers = await _blockers(session, case_id)
+
     if finalized is not None:
         status = OutcomeStatus.FINALIZED
+    elif blockers:
+        status = OutcomeStatus.IN_PROGRESS
     elif not warnings:
         status = OutcomeStatus.READY_FOR_FINALIZATION
     else:
@@ -423,8 +477,11 @@ async def build(session: AsyncSession, case_id: uuid.UUID) -> S.OutcomeView:
         regulatory_summary=regulatory,
         evidence_reviewed=reviewed,
         warnings=warnings,
-        # Finalizing is always the auditor's call; warnings never remove it.
-        can_finalize=finalized is None,
+        blockers=blockers,
+        # Warnings are the auditor's call and never remove the button. A
+        # blocker does: the spec blocks a return while a Critical exception is
+        # open, and the way past it is to deal with that exception.
+        can_finalize=finalized is None and not blockers,
         finalized_by=finalized.finalized_by if finalized else "",
         finalized_at=finalized.finalized_at if finalized else None,
         history=history,
@@ -440,6 +497,9 @@ async def finalize(
     acknowledged them, so the caller can put the question to them.
     """
     view = await build(session, case_id)
+    # Blockers first: acknowledging warnings must never get past one.
+    if view.blockers:
+        return None, []
     if view.warnings and not payload.acknowledge_warnings:
         return None, view.warnings
     if not view.can_finalize:

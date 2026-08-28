@@ -2348,7 +2348,10 @@ async def exception_log(
     view = S.ExceptionLogView(
         phase=phase,
         documents_held=sorted(held, key=lambda kind: kind.value),
-        exceptions=[S.SpecExceptionOut.model_validate(row, from_attributes=True) for row in found],
+        exceptions=[
+            S.SpecExceptionOut.model_validate(row, from_attributes=True)
+            for row in exception_log_service.for_display(found)
+        ],
         counts=counts,
     )
     if result is None:

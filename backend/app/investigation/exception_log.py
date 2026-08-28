@@ -62,6 +62,11 @@ class Ledger:
             if found.still_present and found.severity in severities and found.status not in SETTLED
         ]
 
+    @property
+    def unconfirmed(self) -> list[SpecException]:
+        """Standing findings the rule behind them could not re-confirm this run."""
+        return [found for found in self.exceptions if found.still_present and found.unconfirmed_reason]
+
     def counts(self) -> dict[str, int]:
         live = [found for found in self.exceptions if found.still_present]
         by_severity = Counter(found.severity.value for found in live)
@@ -69,6 +74,7 @@ class Ledger:
         return {
             "total": len(live),
             "blocking": len(self.blocking),
+            "unconfirmed": len(self.unconfirmed),
             "withdrawn": len(self.exceptions) - len(live),
             **{f"severity_{key}": value for key, value in by_severity.items()},
             **{f"status_{key}": value for key, value in by_status.items()},
@@ -152,6 +158,23 @@ async def read(
     return _ordered((await _stored(session, case_id, phase)).values())
 
 
+def for_display(rows: list[SpecException]) -> list[SpecException]:
+    """What belongs on a screen, out of everything on file.
+
+    Standing findings, always. Withdrawn ones only where an auditor touched
+    them - their work must not disappear - because a run that fixes a
+    misfiring rule can withdraw thousands of rows at once, and shipping those
+    to a browser buries the findings that matter under the ones that stopped
+    mattering. The count of the rest is reported instead, so nothing is hidden
+    without being counted.
+    """
+    return [
+        found
+        for found in rows
+        if found.still_present or found.status is not ExceptionStatus.OPEN or found.note
+    ]
+
+
 async def set_status(
     session: AsyncSession,
     exception_id: uuid.UUID,
@@ -204,24 +227,50 @@ def _withdraw(
     result: Run,
     now: datetime,
 ) -> None:
-    """Marks absent anything a rule that actually ran no longer raises.
+    """Settles what this run says about each finding it did not raise.
 
-    Only rules that ran. A rule that reported NOT_RUN this time - because a
-    document was replaced with one that fails to parse, say - has not
-    contradicted its earlier findings; it has said nothing about them, and
-    withdrawing them would turn a lost document into a clean bill of health.
+    Three outcomes, and the middle one is the reason this is not a one-liner.
+
+    A rule that ran and did not raise it has withdrawn it: marked absent, kept
+    on file, shown under "no longer raised".
+
+    A rule that could not look has said nothing about it - whether it reported
+    NOT_RUN or never became eligible because a document was removed. Both are
+    the same thing from the finding's point of view, and both are the dangerous
+    case: withdrawing on that basis would let a file replaced with an
+    unparseable one clear a Critical exception and open the sign-off gate. So
+    the finding stands and keeps blocking, carrying the reason, and the screen
+    can say the check behind it could not re-confirm it rather than leaving a
+    stale Critical looking freshly proven.
+
+    A rule outside this run's scope - a phase the caller did not ask for - is
+    never loaded here in the first place.
     """
-    ran = {
-        outcome.rule_id
-        for outcome in result.outcomes
-        if outcome.status in (RuleStatus.PASSED, RuleStatus.EXCEPTION)
-    }
+    ran, declined = set(), {}
+    for outcome in result.outcomes:
+        if outcome.status in (RuleStatus.PASSED, RuleStatus.EXCEPTION):
+            ran.add(outcome.rule_id)
+        elif outcome.status is RuleStatus.NOT_RUN:
+            declined[outcome.rule_id] = outcome.skipped_reason or "The rule could not run."
+    for waiting in result.pending:
+        wanted = ", ".join(kind.value.replace("_", " ").lower() for kind in waiting.waiting_for)
+        joined = "all of" if waiting.needs_all else "any of"
+        declined.setdefault(
+            waiting.rule_id,
+            f"{waiting.rule_id} could not run: it needs {joined} {wanted}, which this case no "
+            "longer holds. The finding below stands from when it could.",
+        )
+
     for key, found in stored.items():
-        if key in seen or found.rule_id not in ran:
+        if key in seen:
             continue
-        if found.still_present:
-            found.still_present = False
-            found.last_seen_at = now
+        if found.rule_id in ran:
+            if found.still_present:
+                found.still_present = False
+                found.last_seen_at = now
+            found.unconfirmed_reason = ""
+        elif found.rule_id in declined:
+            found.unconfirmed_reason = declined[found.rule_id]
 
 
 _ORDER = {

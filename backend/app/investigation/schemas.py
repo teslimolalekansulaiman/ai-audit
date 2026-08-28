@@ -347,9 +347,13 @@ class SpecExceptionOut(Model):
     resolved_at: datetime | None = None
     resolved_by: str = ""
 
-    #: False once the rule stopped raising it. Kept on screen, because an
-    #: exception that disappeared when a file was replaced is worth asking about.
+    #: False once the rule ran and stopped raising it. Kept on screen when an
+    #: auditor had touched it, because their work must not disappear.
     still_present: bool = True
+    #: Set when the rule could not run this time. The finding stands and keeps
+    #: blocking - a rule that could not look has withdrawn nothing - but the
+    #: screen says the check behind it could not re-confirm it, and why.
+    unconfirmed_reason: str = ""
     first_seen_at: datetime | None = None
     last_seen_at: datetime | None = None
 
@@ -853,6 +857,24 @@ class FinalizeWarning(Model):
     count: int
 
 
+class FinalizeBlocker(Model):
+    """A reason finalizing is refused, rather than merely questioned.
+
+    The spec blocks a VAT return while any Critical exception is open, and
+    blocking means blocking - there is no acknowledge-and-continue. The way
+    past one is to deal with the exception itself: correct the error and mark
+    it resolved, or accept it with a reason recorded against the auditor
+    accepting it. Either way the decision lands on the exception it is about,
+    not on a checkbox at the end.
+    """
+
+    code: str
+    message: str
+    count: int
+    #: What to open to clear it.
+    rule_ids: list[str] = []
+
+
 class OutcomeView(Model):
     status: OutcomeStatus
     status_label: str
@@ -871,6 +893,9 @@ class OutcomeView(Model):
     regulatory_summary: list[str]
     evidence_reviewed: list[str]
     warnings: list[FinalizeWarning]
+    #: Hard stops, as distinct from warnings. Non-empty means can_finalize is
+    #: false and no acknowledgement gets past it.
+    blockers: list[FinalizeBlocker] = []
     can_finalize: bool
     finalized_by: str
     finalized_at: datetime | None

@@ -238,7 +238,7 @@ function RoundTab({
     case 'validation':
       return <ValidationTab caseId={caseId} round={round} view={data as ValidationView} />
     case 'reconciliation':
-      return <ReconciliationTab view={data as ReconciliationView} />
+      return <ReconciliationTab caseId={caseId} view={data as ReconciliationView} />
     case 'flags':
       return <FlagsTab caseId={caseId} round={round} view={data as FlagsView} onGoToEvidence={onGoToEvidence} />
     case 'investigation':

@@ -17,6 +17,26 @@ export const RULE_STATUS_STYLES: Record<RuleStatus, string> = {
   NOT_RUN: 'bg-slate-100 text-slate-500 ring-slate-200',
 }
 
+export const EXCEPTION_STATUS_STYLES: Record<string, string> = {
+  OPEN: 'bg-rose-50 text-rose-700 ring-rose-200',
+  IN_PROGRESS: 'bg-amber-50 text-amber-800 ring-amber-200',
+  RESOLVED: 'bg-brand-50 text-brand-700 ring-brand-200',
+  ACCEPTED: 'bg-slate-100 text-slate-600 ring-slate-200',
+}
+
+/** The five documents the rules spec names, in the words an auditor uses. */
+export const DOCUMENT_LABELS: Record<string, string> = {
+  VAT_RETURN: 'VAT return',
+  SALES_REGISTER: 'Sales register',
+  PURCHASE_REGISTER: 'Purchase register',
+  BANK_STATEMENT: 'Bank statement',
+  TRIAL_BALANCE: 'Trial balance',
+}
+
+export function documentLabel(kind: string): string {
+  return DOCUMENT_LABELS[kind] ?? humanise(kind)
+}
+
 export const FLAG_STATUS_STYLES: Record<FlagStatus, string> = {
   OPEN: 'bg-sky-50 text-sky-700 ring-sky-200',
   EVIDENCE_REQUIRED: 'bg-amber-50 text-amber-800 ring-amber-200',

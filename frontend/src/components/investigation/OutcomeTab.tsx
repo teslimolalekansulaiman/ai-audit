@@ -272,7 +272,30 @@ export function OutcomeTab({
             the version this creates.
           </p>
 
-          {view.warnings.length && !confirming ? (
+          {/*
+            Blockers and warnings look similar and are not the same thing. A
+            warning asks; a blocker refuses, and no acknowledgement here gets
+            past it — the decision belongs on the exception itself.
+          */}
+          {view.blockers.length > 0 ? (
+            <div className="mt-3 rounded-lg border border-rose-300 bg-white px-4 py-3">
+              <p className="text-sm font-semibold text-rose-900">Sign-off is blocked</p>
+              <ul className="mt-2 space-y-1.5 text-xs text-rose-900/90">
+                {view.blockers.map((blocker) => (
+                  <li key={blocker.code}>
+                    {blocker.message}
+                    {blocker.ruleIds.length > 0 ? (
+                      <span className="mt-1 block font-mono text-[11px] text-rose-800/70">
+                        {blocker.ruleIds.join(', ')}
+                      </span>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
+          {view.warnings.length && !confirming && view.blockers.length === 0 ? (
             <Notice tone="warn">
               <span className="text-xs">
                 {view.warnings.map((w) => w.message).join(' ')} You can still finalize — you will be

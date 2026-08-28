@@ -1181,8 +1181,12 @@ class SpecException(Base):
     resolved_by: Mapped[str] = mapped_column(String(120), nullable=False, default="")
 
     # --- provenance
-    #: False once the rule stops raising it. Kept, not deleted: an exception
-    #: that disappeared after a file was replaced is a thing to ask about.
+    #: False once the rule ran and did not raise it. Kept, not deleted: an
+    #: exception that disappeared after a file was replaced is a thing to ask about.
     still_present: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    #: Set when the rule could not run at all this time. The finding stands and
+    #: keeps blocking - a rule that could not look has not withdrawn anything -
+    #: but the screen says the rule behind it could not re-confirm it, and why.
+    unconfirmed_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
     first_seen_at: Mapped[datetime] = _now()
     last_seen_at: Mapped[datetime] = _now()

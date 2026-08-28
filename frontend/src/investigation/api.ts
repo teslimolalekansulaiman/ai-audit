@@ -5,9 +5,10 @@ import type {
   AgentFinding, AgentRun, AssessmentView, AuditReport, AuditorDecisionKind, ConfirmationResult,
   ChatView, Correspondence,
   CorrespondenceView,
-  EvidenceView, Finding, FlagDetail, FlagsView, InvestigationSummary, OutcomeView,
+  EvidenceView, ExceptionLogView, ExceptionStatus, Finding, FlagDetail, FlagsView,
+  InvestigationSummary, OutcomeView,
   InvestigatorView, ReconciliationView, RegulatoryView, ReportTemplate, RoundSummary,
-  RuleExceptionRow,
+  RuleExceptionRow, SpecException,
   RequestItem, Submission, TimelineEntry, UploadResult, ValidationView,
 } from './types'
 
@@ -205,6 +206,32 @@ export const investigationApi = {
 
   ruleExceptions(caseId: string, ruleCode: string, round?: number | null): Promise<RuleExceptionRow[]> {
     return request(`/cases/${caseId}/investigation/validation/${ruleCode}/exceptions${roundQuery(round)}`)
+  },
+
+  /**
+   * The rulebook's view of a case: what fired, what passed, what cannot run.
+   *
+   * Scoped by phase so re-running validation on a new upload cannot withdraw a
+   * reconciliation finding that simply was not re-tested.
+   */
+  exceptionLog(caseId: string, phase?: 1 | 2, rerun = true): Promise<ExceptionLogView> {
+    const query = new URLSearchParams()
+    if (phase) query.set('phase', String(phase))
+    if (!rerun) query.set('rerun', 'false')
+    const suffix = query.toString() ? `?${query}` : ''
+    return request(`/cases/${caseId}/investigation/exceptions${suffix}`)
+  },
+
+  /** Records what the auditor decided about one exception. */
+  decideException(
+    caseId: string,
+    exceptionId: string,
+    decision: { status: ExceptionStatus; owner?: string; note?: string },
+  ): Promise<SpecException> {
+    return request(`/cases/${caseId}/investigation/exceptions/${exceptionId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(decision),
+    })
   },
 
   reconciliation(caseId: string, round?: number | null): Promise<ReconciliationView> {

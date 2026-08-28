@@ -198,10 +198,16 @@ class TestOutputReconciliation:
             "REC-OUT-002",
         )
 
-    def test_zero_rated_sales_declared_that_the_register_does_not_show(self):
+    def test_zero_rated_sales_declared_beyond_what_the_register_shows(self):
         fires(
             case(
-                sales=SALES,
+                sales=[
+                    row(
+                        supply_category="Zero rated export",
+                        vat_charged=Decimal("0.00"),
+                        total_incl_vat=Decimal("1000.00"),
+                    )
+                ],
                 returned=vat_return(amounts={"zero_rated_domestic_sales": Decimal("5000.00")}),
             ),
             "REC-OUT-002",
@@ -210,6 +216,30 @@ class TestOutputReconciliation:
 
     def test_a_return_stating_no_zero_rated_box_is_not_reconciled(self):
         not_run_for(case(sales=SALES, returned=vat_return()), "REC-OUT-002", "zero-rated")
+
+    def test_a_register_labelling_no_treatment_cannot_contradict_the_return(self):
+        """The failure this guards against is the largest one the rule could make.
+
+        Summing a treatment nobody labelled gives zero, and comparing a real
+        declared figure against zero reports the taxpayer's entire return as an
+        over-declaration - a seven-figure finding produced by a missing column.
+        """
+        not_run_for(
+            case(
+                sales=[row(supply_category=None)],
+                returned=vat_return(amounts={"zero_rated_domestic_sales": Decimal("5000.00")}),
+            ),
+            "REC-OUT-002",
+            "no line",
+            "supply category",
+        )
+
+    def test_the_same_guard_holds_for_standard_rated_output(self):
+        not_run_for(
+            case(sales=[row(supply_category=None)], returned=vat_return()),
+            "REC-OUT-001",
+            "supply category",
+        )
 
     def test_exempt_sales_reconcile(self):
         clean(
@@ -226,9 +256,18 @@ class TestOutputReconciliation:
             "REC-OUT-003",
         )
 
-    def test_exempt_sales_declared_that_the_register_does_not_show(self):
+    def test_exempt_sales_declared_beyond_what_the_register_shows(self):
         fires(
-            case(sales=SALES, returned=vat_return(amounts={"exempt_sales": Decimal("9000.00")})),
+            case(
+                sales=[
+                    row(
+                        supply_category="Exempt",
+                        vat_charged=Decimal("0.00"),
+                        total_incl_vat=Decimal("1000.00"),
+                    )
+                ],
+                returned=vat_return(amounts={"exempt_sales": Decimal("9000.00")}),
+            ),
             "REC-OUT-003",
             1,
         )

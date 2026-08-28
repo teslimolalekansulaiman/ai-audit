@@ -1,0 +1,476 @@
+/**
+ * The exception log the rules spec defines, and the two things beside it that
+ * stop it being read as more than it is.
+ *
+ * A list of exceptions on its own invites one wrong conclusion: that what is
+ * not listed is clean. It is not - it may be a rule that could not run because
+ * a document is missing, or one that has not been written. So three things sit
+ * on this screen together and always will:
+ *
+ *   what fired      - the exceptions, worst first
+ *   what is waiting - rules blocked on a document, and which one
+ *   what was checked - every rule that ran, including the ones that declined
+ *
+ * The blocking banner is the one piece with teeth: while an open Critical
+ * exception stands, the return cannot be signed off.
+ */
+
+import { useCallback, useEffect, useState } from 'react'
+import { investigationApi } from '../../investigation/api'
+import {
+  EXCEPTION_STATUS_STYLES, RULE_STATUS_STYLES, SEVERITY_STYLES,
+  count, documentLabel, humanise, sar,
+} from '../../investigation/display'
+import type { ExceptionLogView, ExceptionStatus, PendingRule, RuleOutcome, SpecException } from '../../investigation/types'
+import { ChevronIcon } from '../Icons'
+import { Chip, EmptyState, Figure, Notice, Panel } from './primitives'
+
+export function ExceptionLog({
+  caseId,
+  phase,
+  emptyTitle,
+  emptyMessage,
+}: {
+  caseId: string
+  phase?: 1 | 2
+  emptyTitle: string
+  emptyMessage: string
+}) {
+  const [view, setView] = useState<ExceptionLogView | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  // Bumped to ask for a fresh run; the effect below is the only thing that fetches.
+  const [runs, setRuns] = useState(0)
+  const [answered, setAnswered] = useState(-1)
+  const reload = useCallback(() => setRuns((value) => value + 1), [])
+  // Derived rather than a third piece of state, so "running" can never be left
+  // true by a request that was cancelled before it settled.
+  const busy = answered !== runs
+
+  useEffect(() => {
+    let cancelled = false
+    investigationApi
+      .exceptionLog(caseId, phase)
+      .then((value) => {
+        if (cancelled) return
+        setView(value)
+        setError(null)
+      })
+      .catch((cause: unknown) => {
+        if (!cancelled) setError(cause instanceof Error ? cause.message : 'Could not run the rules.')
+      })
+      .finally(() => {
+        if (!cancelled) setAnswered(runs)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [caseId, phase, runs])
+
+  if (error) {
+    return <Notice tone="warn">{error}</Notice>
+  }
+  if (view === null) {
+    return <EmptyState title="Running the rulebook…" message="Checking this case against the audit rules." />
+  }
+
+  const live = view.exceptions.filter((found) => found.stillPresent)
+  const withdrawn = view.exceptions.filter((found) => !found.stillPresent)
+  const nothingHeld = view.documentsHeld.length === 0
+  const hidden = (view.counts.withdrawn ?? 0) - withdrawn.length
+
+  return (
+    <div className="space-y-4">
+      <Coverage view={view} busy={busy} onRefresh={reload} />
+
+      {view.blocking.length > 0 ? <BlockingBanner blocking={view.blocking} /> : null}
+
+      {nothingHeld ? (
+        <EmptyState title={emptyTitle} message={emptyMessage} />
+      ) : live.length === 0 ? (
+        <Notice>
+          No exceptions from the {count(view.outcomes.length)} rule(s) that ran. This is not a clean bill
+          of health on its own — see what could not run below.
+        </Notice>
+      ) : (
+        <Panel
+          title="Exceptions"
+          subtitle={`${count(live.length)} open against this case, worst first`}
+        >
+          <ul className="divide-y divide-slate-100">
+            {live.map((found) => (
+              <ExceptionRow key={found.id} caseId={caseId} found={found} onDecided={reload} />
+            ))}
+          </ul>
+        </Panel>
+      )}
+
+      <PendingPanel pending={view.pending} />
+      <OutcomesPanel outcomes={view.outcomes} />
+
+      {hidden > 0 ? (
+        <Notice>
+          {count(hidden)} earlier exception(s) are no longer raised by the current data and had not been
+          worked on, so they are not listed. Nothing you have touched is ever hidden.
+        </Notice>
+      ) : null}
+
+      {withdrawn.length > 0 ? (
+        <Panel
+          title="No longer raised"
+          subtitle="Raised earlier, not by the current data, and worked on since. Kept, because a finding that disappeared when a file was replaced is worth asking about."
+        >
+          <ul className="divide-y divide-slate-100">
+            {withdrawn.map((found) => (
+              <ExceptionRow key={found.id} caseId={caseId} found={found} onDecided={reload} />
+            ))}
+          </ul>
+        </Panel>
+      ) : null}
+    </div>
+  )
+}
+
+/** What the rulebook had to work with, before anything it concluded. */
+function Coverage({ view, busy, onRefresh }: { view: ExceptionLogView; busy: boolean; onRefresh: () => void }) {
+  const ran = view.outcomes.filter((o) => o.status !== 'NOT_RUN').length
+  const declined = view.outcomes.length - ran
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-5 py-3">
+      <div className="min-w-0 space-y-1">
+        <p className="text-sm text-slate-700">
+          {count(ran)} rule(s) ran{declined > 0 ? `, ${count(declined)} could not` : ''}
+          {view.pending.length > 0 ? `, ${count(view.pending.length)} waiting on a document` : ''}.
+        </p>
+        <p className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+          {view.documentsHeld.length === 0 ? (
+            'No documents attached.'
+          ) : (
+            <>
+              <span>Reading:</span>
+              {view.documentsHeld.map((kind) => (
+                <Chip key={kind} label={documentLabel(kind)} tone="bg-slate-100 text-slate-600 ring-slate-200" />
+              ))}
+            </>
+          )}
+        </p>
+      </div>
+      <button
+        type="button"
+        onClick={onRefresh}
+        disabled={busy}
+        className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+      >
+        {busy ? 'Running…' : 'Re-run rules'}
+      </button>
+    </div>
+  )
+}
+
+function BlockingBanner({ blocking }: { blocking: SpecException[] }) {
+  const total = blocking.reduce((sum, found) => sum + Number(found.amountSar ?? 0), 0)
+  return (
+    <div className="rounded-xl border border-rose-200 bg-rose-50 px-5 py-4">
+      <p className="text-sm font-semibold text-rose-900">
+        The return cannot be signed off: {count(blocking.length)} Critical exception(s) are open.
+      </p>
+      <p className="mt-1 text-xs text-rose-800">
+        {total > 0 ? `SAR ${sar(total)} at stake. ` : ''}
+        Each must be resolved, or accepted with a reason recorded against the auditor accepting it.
+      </p>
+    </div>
+  )
+}
+
+function ExceptionRow({
+  caseId,
+  found,
+  onDecided,
+}: {
+  caseId: string
+  found: SpecException
+  onDecided: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  return (
+    <li className={found.stillPresent ? '' : 'opacity-60'}>
+      <button
+        type="button"
+        onClick={() => setOpen((value) => !value)}
+        className="flex w-full items-start gap-3 px-5 py-3 text-left transition hover:bg-slate-50"
+      >
+        <ChevronIcon className={`mt-0.5 h-4 w-4 shrink-0 text-slate-400 transition ${open ? '' : '-rotate-90'}`} />
+        <span className="min-w-0 flex-1">
+          <span className="flex flex-wrap items-center gap-2">
+            <Chip label={found.severity} tone={SEVERITY_STYLES[found.severity]} />
+            <span className="font-mono text-xs text-slate-500">{found.ruleId}</span>
+            <Chip
+              label={humanise(found.status)}
+              tone={EXCEPTION_STATUS_STYLES[found.status] ?? 'bg-slate-100 text-slate-600 ring-slate-200'}
+            />
+            {found.unconfirmedReason ? (
+              <Chip label="Not re-confirmed" tone="bg-amber-50 text-amber-800 ring-amber-200" />
+            ) : null}
+            {found.owner ? <span className="text-xs text-slate-500">· {found.owner}</span> : null}
+          </span>
+          <span className="mt-1 block text-sm text-slate-800">{found.description}</span>
+          <span className="mt-0.5 block font-mono text-xs text-slate-500">{found.evidenceRef}</span>
+          {found.unconfirmedReason ? (
+            <span className="mt-1.5 block rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] leading-snug text-amber-900">
+              Not re-confirmed by the latest data: {found.unconfirmedReason}
+            </span>
+          ) : null}
+        </span>
+        <Figure value={found.amountSar ? sar(found.amountSar) : '—'} className="mt-0.5 shrink-0" />
+      </button>
+
+      {open ? (
+        <div className="space-y-3 border-t border-slate-100 bg-slate-50/60 px-5 py-4">
+          {found.remediation ? (
+            <p className="text-xs text-slate-700">
+              <span className="font-medium text-slate-900">Remediation: </span>
+              {found.remediation}
+            </p>
+          ) : null}
+
+          {Object.keys(found.detail).length > 0 ? (
+            <dl className="grid gap-x-6 gap-y-1 text-xs sm:grid-cols-2">
+              {Object.entries(found.detail).map(([key, value]) => (
+                <div key={key} className="flex gap-2">
+                  <dt className="w-40 shrink-0 text-slate-500">{humanise(key)}</dt>
+                  <dd className="min-w-0 flex-1 font-mono text-slate-700">{value}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : null}
+
+          {found.note ? (
+            <p className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-700">
+              <span className="font-medium">Note: </span>
+              {found.note}
+              {found.resolvedBy ? <span className="text-slate-500"> — {found.resolvedBy}</span> : null}
+            </p>
+          ) : null}
+
+          <Decision caseId={caseId} found={found} onDecided={onDecided} />
+        </div>
+      ) : null}
+    </li>
+  )
+}
+
+const STATUSES: ExceptionStatus[] = ['OPEN', 'IN_PROGRESS', 'RESOLVED', 'ACCEPTED']
+
+function Decision({
+  caseId,
+  found,
+  onDecided,
+}: {
+  caseId: string
+  found: SpecException
+  onDecided: () => void
+}) {
+  const [status, setStatus] = useState<ExceptionStatus>(found.status)
+  const [owner, setOwner] = useState(found.owner)
+  const [note, setNote] = useState(found.note)
+  const [saving, setSaving] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+
+  // Accepting means signing off a return the rulebook says is wrong. A reason
+  // is required so the decision is attributable later.
+  const needsReason = status === 'ACCEPTED' && note.trim() === ''
+
+  async function save() {
+    setSaving(true)
+    setProblem(null)
+    try {
+      await investigationApi.decideException(caseId, found.id, { status, owner, note })
+      onDecided()
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : 'Could not record the decision.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        {STATUSES.map((option) => (
+          <button
+            key={option}
+            type="button"
+            onClick={() => setStatus(option)}
+            className={`rounded-full px-2.5 py-1 text-[11px] font-medium ring-1 ring-inset transition ${
+              status === option
+                ? EXCEPTION_STATUS_STYLES[option]
+                : 'bg-white text-slate-500 ring-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            {humanise(option)}
+          </button>
+        ))}
+        <input
+          value={owner}
+          onChange={(event) => setOwner(event.target.value)}
+          placeholder="Owner"
+          className="min-w-0 flex-1 rounded-lg border border-slate-300 px-2.5 py-1 text-xs"
+        />
+      </div>
+
+      <textarea
+        value={note}
+        onChange={(event) => setNote(event.target.value)}
+        rows={2}
+        placeholder={status === 'ACCEPTED' ? 'Reason for accepting (required)' : 'Note (optional)'}
+        className={`w-full rounded-lg border px-2.5 py-1.5 text-xs ${
+          needsReason ? 'border-rose-300 bg-rose-50/40' : 'border-slate-300'
+        }`}
+      />
+
+      {problem ? <p className="text-xs text-rose-700">{problem}</p> : null}
+
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-[11px] text-slate-500">
+          {needsReason
+            ? 'Accepting a finding without correcting it needs a reason on the record.'
+            : 'Resolved means the error was corrected. Accepted means it was not, and you decided to live with it.'}
+        </p>
+        <button
+          type="button"
+          onClick={() => void save()}
+          disabled={saving || needsReason}
+          className="shrink-0 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-slate-700 disabled:opacity-40"
+        >
+          {saving ? 'Saving…' : 'Record'}
+        </button>
+      </div>
+    </div>
+  )
+}
+
+/** What one more upload would buy the auditor. */
+function PendingPanel({ pending }: { pending: PendingRule[] }) {
+  const [open, setOpen] = useState(false)
+  if (pending.length === 0) return null
+
+  // Grouped by the document that would unblock them, because "upload the bank
+  // statement to start 8 more checks" is actionable and a list of rule ids is not.
+  const byDocument = new Map<string, PendingRule[]>()
+  for (const rule of pending) {
+    for (const kind of rule.waitingFor) {
+      const existing = byDocument.get(kind) ?? []
+      existing.push(rule)
+      byDocument.set(kind, existing)
+    }
+  }
+  const ordered = [...byDocument.entries()].sort((a, b) => b[1].length - a[1].length)
+
+  return (
+    <Panel
+      title="Waiting on a document"
+      subtitle={`${count(pending.length)} rule(s) cannot run yet`}
+      action={
+        <button
+          type="button"
+          onClick={() => setOpen((value) => !value)}
+          className="text-xs font-medium text-slate-600 hover:text-slate-900"
+        >
+          {open ? 'Hide rules' : 'Show rules'}
+        </button>
+      }
+    >
+      <ul className="divide-y divide-slate-100">
+        {ordered.map(([kind, rules]) => (
+          <li key={kind} className="px-5 py-3">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-sm font-medium text-slate-800">{documentLabel(kind)}</span>
+              <span className="text-xs text-slate-500">
+                would start {count(rules.length)} check(s)
+              </span>
+            </div>
+            {open ? (
+              <ul className="mt-2 space-y-1">
+                {rules.map((rule) => (
+                  <li key={rule.ruleId} className="flex items-start gap-2 text-xs">
+                    <span className="font-mono text-slate-500">{rule.ruleId}</span>
+                    <span className="min-w-0 flex-1 text-slate-600">{rule.formula}</span>
+                    {!rule.needsAll ? (
+                      <Chip label="any one document" tone="bg-sky-50 text-sky-700 ring-sky-200" />
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </Panel>
+  )
+}
+
+/**
+ * Every rule that ran, and every rule that declined to.
+ *
+ * The declining ones are the point. A rule that could not look reports why in
+ * a sentence, and showing that instead of a tick is what stops an auditor
+ * reading a missing document as a clean result.
+ */
+function OutcomesPanel({ outcomes }: { outcomes: RuleOutcome[] }) {
+  const [open, setOpen] = useState(false)
+  if (outcomes.length === 0) return null
+
+  const declined = outcomes.filter((outcome) => outcome.status === 'NOT_RUN')
+  const shown = open ? outcomes : declined
+
+  return (
+    <Panel
+      title="What was checked"
+      subtitle={
+        declined.length > 0
+          ? `${count(declined.length)} rule(s) ran but could not reach a conclusion`
+          : `${count(outcomes.length)} rule(s) examined this case`
+      }
+      action={
+        <button
+          type="button"
+          onClick={() => setOpen((value) => !value)}
+          className="text-xs font-medium text-slate-600 hover:text-slate-900"
+        >
+          {open ? 'Only the inconclusive' : `All ${count(outcomes.length)}`}
+        </button>
+      }
+    >
+      {shown.length === 0 ? (
+        <p className="px-5 py-4 text-xs text-slate-500">Every rule that ran reached a conclusion.</p>
+      ) : (
+        <ul className="divide-y divide-slate-100">
+          {shown.map((outcome) => (
+            <li key={outcome.ruleId} className="flex items-start gap-3 px-5 py-2.5">
+              <Chip label={humanise(outcome.status)} tone={RULE_STATUS_STYLES[outcome.status]} />
+              <span className="min-w-0 flex-1">
+                <span className="flex flex-wrap items-baseline gap-2">
+                  <span className="font-mono text-xs text-slate-500">{outcome.ruleId}</span>
+                  <span className="text-xs text-slate-400">{outcome.domain}</span>
+                </span>
+                <span className="mt-0.5 block text-xs text-slate-700">
+                  {outcome.skippedReason ?? outcome.formula}
+                </span>
+                {outcome.skippedReason === null && outcome.evaluated > 0 ? (
+                  <span className="mt-0.5 block text-[11px] text-slate-400">
+                    {count(outcome.evaluated)} examined · tolerance {outcome.tolerance}
+                  </span>
+                ) : null}
+                {Object.entries(outcome.metrics).map(([key, value]) => (
+                  <span key={key} className="mt-0.5 block text-[11px] text-amber-700">
+                    {value}
+                  </span>
+                ))}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Panel>
+  )
+}

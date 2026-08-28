@@ -254,3 +254,203 @@ class TestPhaseScoping:
         kept = {f["id"]: f for f in after["exceptions"]}
         for found in phase_two:
             assert kept[found["id"]]["still_present"] is True
+
+
+class TestWhatARunSaysAboutAnEarlierFinding:
+    """Three outcomes, and only one of them is a withdrawal.
+
+    The dangerous one is the middle: a rule that could not run has not
+    contradicted its earlier findings. Treating that as a withdrawal would let
+    a file replaced with an unparseable one clear a Critical exception and open
+    the sign-off gate.
+    """
+
+    async def test_a_rule_that_ran_and_found_nothing_withdraws_its_finding(self, client, case_id):
+        from datetime import date
+        from decimal import Decimal
+
+        from app.db import SessionLocal
+        from app.investigation import exception_log
+        from app.rules.rulebook import Phase
+        from tests.spec_fixtures import case as build_case
+        from tests.spec_fixtures import row
+
+        duplicated = [row("INV-1"), row("INV-1")]
+        async with SessionLocal() as session:
+            first = await exception_log.rebuild(
+                session, _uuid(case_id), build_case(sales=duplicated), phase=Phase.STANDALONE
+            )
+            raised = [f for f in first.exceptions if f.rule_id == "DUP-001"]
+            assert raised, "expected the duplicate to be raised"
+
+            second = await exception_log.rebuild(
+                session,
+                _uuid(case_id),
+                build_case(sales=[row("INV-1"), row("INV-2", invoice_date=date(2025, 2, 1))]),
+                phase=Phase.STANDALONE,
+            )
+            same = next(f for f in second.exceptions if f.id == raised[0].id)
+            assert same.still_present is False, "the rule ran and did not raise it"
+            assert same.unconfirmed_reason == ""
+            assert Decimal("0") == Decimal("0")
+
+    async def test_a_rule_that_could_not_run_keeps_its_finding_blocking(self, client, case_id):
+        from app.db import SessionLocal
+        from app.investigation import exception_log
+        from app.rules.rulebook import Phase
+        from tests.spec_fixtures import case as build_case
+        from tests.spec_fixtures import row
+
+        async with SessionLocal() as session:
+            first = await exception_log.rebuild(
+                session,
+                _uuid(case_id),
+                build_case(sales=[row("INV-1"), row("INV-1")]),
+                phase=Phase.STANDALONE,
+            )
+            raised = next(f for f in first.exceptions if f.rule_id == "DUP-001")
+            assert raised in first.blocking
+
+            # The register is gone. DUP-001 cannot look, so it withdraws nothing.
+            second = await exception_log.rebuild(
+                session, _uuid(case_id), build_case(purchases=[row("PI-1")]), phase=Phase.STANDALONE
+            )
+            same = next(f for f in second.exceptions if f.id == raised.id)
+            assert same.still_present is True, "a rule that could not look withdraws nothing"
+            assert "sales register" in same.unconfirmed_reason.lower()
+            assert same.id in {f.id for f in second.blocking}, "it must keep blocking sign-off"
+
+    async def test_an_untouched_withdrawal_is_counted_rather_than_shipped(self, client, case_id):
+        """A run that fixes a misfiring rule can withdraw thousands at once."""
+        from app.db import SessionLocal
+        from app.investigation import exception_log
+        from app.rules.rulebook import Phase
+        from tests.spec_fixtures import case as build_case
+        from tests.spec_fixtures import row
+
+        async with SessionLocal() as session:
+            await exception_log.rebuild(
+                session,
+                _uuid(case_id),
+                build_case(sales=[row("INV-1"), row("INV-1")]),
+                phase=Phase.STANDALONE,
+            )
+            after = await exception_log.rebuild(
+                session, _uuid(case_id), build_case(sales=[row("INV-1")]), phase=Phase.STANDALONE
+            )
+            withdrawn = [f for f in after.exceptions if not f.still_present]
+            assert withdrawn, "expected the duplicate finding to be withdrawn"
+            assert not [f for f in exception_log.for_display(after.exceptions) if not f.still_present]
+            assert after.counts()["withdrawn"] == len(withdrawn)
+
+    async def test_a_withdrawal_the_auditor_touched_stays_on_screen(self, client, case_id):
+        from app.db import SessionLocal
+        from app.investigation import exception_log
+        from app.investigation.enums import ExceptionStatus
+        from app.rules.rulebook import Phase
+        from tests.spec_fixtures import case as build_case
+        from tests.spec_fixtures import row
+
+        async with SessionLocal() as session:
+            first = await exception_log.rebuild(
+                session,
+                _uuid(case_id),
+                build_case(sales=[row("INV-1"), row("INV-1")]),
+                phase=Phase.STANDALONE,
+            )
+            raised = next(f for f in first.exceptions if f.rule_id == "DUP-001")
+            await exception_log.set_status(
+                session, raised.id, status=ExceptionStatus.ACCEPTED, note="Reviewed.", actor="Sara"
+            )
+            after = await exception_log.rebuild(
+                session, _uuid(case_id), build_case(sales=[row("INV-1")]), phase=Phase.STANDALONE
+            )
+            shown = {f.id for f in exception_log.for_display(after.exceptions)}
+            assert raised.id in shown, "the auditor's work must not disappear"
+
+
+def _uuid(value: str):
+    import uuid
+
+    return uuid.UUID(value)
+
+
+class TestSignOff:
+    """An open Critical exception blocks sign-off, and only dealing with it clears that.
+
+    The spec's wording is "block", not "warn". Everything else on the outcome
+    screen is advisory and can be acknowledged past; this cannot, and the way
+    through is the exception itself - corrected and resolved, or accepted with
+    a reason recorded against whoever accepted it.
+    """
+
+    @pytest.fixture
+    async def with_criticals(self, client, case_id, pack):
+        await _upload(client, case_id, "SALES_REGISTER", "sales.xlsx", pack.sales_register)
+        await _confirm(client, case_id)
+        body = await _log(client, case_id, phase=1)
+        assert body["blocking"], "expected the demo register to raise a Critical"
+        return case_id, body["blocking"]
+
+    async def test_an_open_critical_blocks_finalizing(self, client, with_criticals):
+        case_id, blocking = with_criticals
+        outcome = (await client.get(f"/api/cases/{case_id}/investigation/outcome")).json()
+        assert outcome["can_finalize"] is False
+        assert outcome["blockers"], "the gate must name what is blocking"
+        blocker = outcome["blockers"][0]
+        assert blocker["code"] == "OPEN_CRITICAL_EXCEPTIONS"
+        assert blocker["count"] == len(blocking)
+        assert blocker["rule_ids"]
+
+    async def test_acknowledging_warnings_does_not_get_past_a_blocker(self, client, with_criticals):
+        case_id, _ = with_criticals
+        response = await client.post(
+            f"/api/cases/{case_id}/investigation/outcome/finalize",
+            json={"finalized_by": "Auditor", "acknowledge_warnings": True},
+        )
+        body = response.json()
+        assert body.get("finalized") is not True, body
+        outcome = (await client.get(f"/api/cases/{case_id}/investigation/outcome")).json()
+        assert outcome["status"] != "FINALIZED"
+
+    async def test_dealing_with_every_critical_clears_the_gate(self, client, with_criticals):
+        case_id, blocking = with_criticals
+        # Finalizing also needs a round to finalize; the gate is what is under
+        # test, so the round is here to take the other reason off the table.
+        assert (
+            await client.post(
+                f"/api/cases/{case_id}/investigation/rounds", json={"trigger": "INITIAL"}
+            )
+        ).status_code == 201
+
+        blocked = (await client.get(f"/api/cases/{case_id}/investigation/outcome")).json()
+        assert blocked["can_finalize"] is False, "a Critical must block even with a round run"
+
+        for found in blocking:
+            response = await client.patch(
+                f"/api/cases/{case_id}/investigation/exceptions/{found['id']}",
+                json={
+                    "status": "ACCEPTED",
+                    "owner": "Reem Al-Ghamdi",
+                    "note": "Reviewed with the taxpayer; corrected in the next return.",
+                },
+            )
+            assert response.status_code == 200, response.text
+
+        outcome = (await client.get(f"/api/cases/{case_id}/investigation/outcome")).json()
+        assert outcome["blockers"] == []
+        assert outcome["can_finalize"] is True
+
+    async def test_the_override_is_attributable(self, client, with_criticals):
+        """An unattributed checkbox at the end is not a decision anyone can stand behind."""
+        case_id, blocking = with_criticals
+        first = blocking[0]
+        await client.patch(
+            f"/api/cases/{case_id}/investigation/exceptions/{first['id']}",
+            json={"status": "ACCEPTED", "owner": "Reem Al-Ghamdi", "note": "Accepted on review."},
+        )
+        body = await _log(client, case_id, phase=1)
+        accepted = next(f for f in body["exceptions"] if f["id"] == first["id"])
+        assert accepted["resolved_by"] == "Reem Al-Ghamdi"
+        assert accepted["note"] == "Accepted on review."
+        assert accepted["resolved_at"]

@@ -240,6 +240,60 @@ export interface ProbeResult {
   skippedReason: string | null; needs: string[]
 }
 
+/**
+ * One row of the exception log the rules spec defines.
+ *
+ * Everything down to `detail` is recomputed each time the rules run. Everything
+ * from `status` down is the auditor's, and a re-run never touches it.
+ */
+export interface SpecException {
+  id: string; ruleId: string; phase: number; domain: string
+  description: string; amountSar: string | null; severity: Severity
+  requiredDocuments: string[]; remediation: string; evidenceRef: string
+  detail: Record<string, string>; rowId: string | null
+  status: ExceptionStatus; owner: string; note: string
+  resolvedAt: string | null; resolvedBy: string
+  /** False once the rule ran and stopped raising it. */
+  stillPresent: boolean
+  /**
+   * Set when the rule could not run this time. The finding stands and keeps
+   * blocking - a rule that could not look has withdrawn nothing - but the
+   * screen must say the check behind it could not re-confirm it.
+   */
+  unconfirmedReason: string
+  firstSeenAt: string | null; lastSeenAt: string | null
+}
+
+export type ExceptionStatus = 'OPEN' | 'IN_PROGRESS' | 'RESOLVED' | 'ACCEPTED'
+
+/** A rule that cannot run yet, and what would let it. */
+export interface PendingRule {
+  ruleId: string; domain: string; severity: Severity; formula: string
+  waitingFor: string[]
+  /** False means any one of `waitingFor` would start it, not all of them. */
+  needsAll: boolean
+}
+
+/** What one rule did, including deciding it could not look. */
+export interface RuleOutcome {
+  ruleId: string; domain: string; phase: number; severity: Severity
+  formula: string; tolerance: string; status: RuleStatus
+  evaluated: number; exceptions: number
+  metrics: Record<string, string>; skippedReason: string | null
+}
+
+/** Everything the rulebook has to say about a case at one moment. */
+export interface ExceptionLogView {
+  phase: number | null
+  documentsHeld: string[]
+  exceptions: SpecException[]
+  pending: PendingRule[]
+  outcomes: RuleOutcome[]
+  counts: Record<string, number>
+  /** Open Critical exceptions. Non-empty means the return cannot be signed off. */
+  blocking: SpecException[]
+}
+
 export interface ValidationView {
   roundNumber: number; sections: ValidationSection[]; totals: Record<string, string | number>
   completeness: Completeness
@@ -443,6 +497,20 @@ export interface FinalizeWarning {
   count: number
 }
 
+/**
+ * A reason finalizing is refused rather than merely questioned.
+ *
+ * The way past one is to deal with the exception it names — correct it and mark
+ * it resolved, or accept it with a reason — not to acknowledge it here.
+ */
+export interface FinalizeBlocker {
+  code: string
+  message: string
+  count: number
+  /** What to open to clear it. */
+  ruleIds: string[]
+}
+
 export interface OutcomeVersion {
   version: number
   status: string
@@ -471,6 +539,8 @@ export interface OutcomeView {
   regulatorySummary: string[]
   evidenceReviewed: string[]
   warnings: FinalizeWarning[]
+  /** Hard stops. Non-empty means canFinalize is false. */
+  blockers: FinalizeBlocker[]
   canFinalize: boolean
   finalizedBy: string
   finalizedAt: string | null

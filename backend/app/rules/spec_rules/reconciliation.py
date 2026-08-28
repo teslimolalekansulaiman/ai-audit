@@ -193,12 +193,15 @@ def rec_out_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
     stated = _first_stated_vat(declared, "standard_rated_sales")
     if stated is None:
         return not_run("The return does not state VAT against standard-rated sales.")
+    computed, matched = _sum_vat_where(sales, is_standard_rated)
     return _rollup(
         rule,
         declared=stated,
-        computed=_sum_vat_where(sales, is_standard_rated),
+        computed=computed,
         label="Standard-rated output VAT",
         source="the sales register",
+        matched=matched,
+        of=len(sales.rows),
         extra=_unlabelled_note(sales),
     )
 
@@ -218,12 +221,15 @@ def rec_out_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
     stated = _sum_present(declared, ("zero_rated_domestic_sales", "exports"))
     if stated is None:
         return not_run("The return does not state zero-rated sales or exports.")
+    computed, matched = _sum_net_where(sales, is_zero_rated)
     return _rollup(
         rule,
         declared=stated,
-        computed=_sum_net_where(sales, is_zero_rated),
+        computed=computed,
         label="Zero-rated sales",
         source="the sales register",
+        matched=matched,
+        of=len(sales.rows),
     )
 
 
@@ -236,12 +242,15 @@ def rec_out_003(ctx: RuleContext, rule: SpecRule) -> Outcome:
     stated = declared.amount("exempt_sales")
     if stated is None:
         return not_run("The return does not state exempt sales.")
+    computed, matched = _sum_net_where(sales, is_exempt)
     return _rollup(
         rule,
         declared=stated,
-        computed=_sum_net_where(sales, is_exempt),
+        computed=computed,
         label="Exempt sales",
         source="the sales register",
+        matched=matched,
+        of=len(sales.rows),
     )
 
 
@@ -509,6 +518,8 @@ def _rollup(
     computed: Decimal,
     label: str,
     source: str,
+    matched: int | None = None,
+    of: int = 0,
     extra: dict[str, str] | None = None,
 ) -> Outcome:
     """One declared figure against one computed figure, stated as a direction.
@@ -516,10 +527,25 @@ def _rollup(
     "Under-declared" and "over-declared" are different findings: one is an
     assessment and the other is a refund. A signed variance leaves the reader
     to work out which, and readers get it backwards.
+
+    ``matched`` guards the case that makes this rule dangerous. Where the
+    computed side is the sum of lines carrying a particular treatment, and the
+    register labels none of them, the sum is zero - and comparing a real
+    declared figure against it reports the taxpayer's whole return as an
+    over-declaration. Nothing to compare against is a reason not to run, not a
+    finding of the largest possible size.
     """
     metrics = {"declared": str(declared), "computed": str(computed), **(extra or {})}
     if declared is None:
         return not_run(f"The return does not state {label.lower()}, so it cannot be reconciled.")
+    if matched == 0:
+        return not_run(
+            f"The return declares {declared} of {label.lower()}, but no line in {source} is labelled "
+            f"as that treatment"
+            + (f" - {of} line(s) were read and none states a supply category." if of else ".")
+            + " A register that does not say how a supply was treated cannot confirm or contradict "
+            "the return; the supply category column is needed."
+        )
 
     difference = declared - computed
     if rule.tolerance.allows(difference, abs(computed)):
@@ -611,18 +637,22 @@ def _sum_recoverable_input_vat(purchases: RegisterView) -> Decimal:
     return total
 
 
-def _sum_vat_where(register: RegisterView, predicate) -> Decimal:
-    return sum(
-        (money_or_zero(row.vat_charged) for row in register.rows if predicate(row.supply_category)),
-        ZERO,
-    )
+def _sum_vat_where(register: RegisterView, predicate) -> tuple[Decimal, int]:
+    """VAT on the lines matching a treatment, and how many matched.
+
+    The count is returned because zero from no matching lines and zero from
+    matching lines that carry no VAT are different answers, and only the second
+    is a figure to reconcile against. A register that states no treatments at
+    all would otherwise reconcile as "the register adds up to 0.00" and report
+    the taxpayer's entire declared output as an over-declaration.
+    """
+    matched = [row for row in register.rows if predicate(row.supply_category)]
+    return sum((money_or_zero(row.vat_charged) for row in matched), ZERO), len(matched)
 
 
-def _sum_net_where(register: RegisterView, predicate) -> Decimal:
-    return sum(
-        (money_or_zero(row.amount_excl_vat) for row in register.rows if predicate(row.supply_category)),
-        ZERO,
-    )
+def _sum_net_where(register: RegisterView, predicate) -> tuple[Decimal, int]:
+    matched = [row for row in register.rows if predicate(row.supply_category)]
+    return sum((money_or_zero(row.amount_excl_vat) for row in matched), ZERO), len(matched)
 
 
 def _unlabelled_note(register: RegisterView) -> dict[str, str]:

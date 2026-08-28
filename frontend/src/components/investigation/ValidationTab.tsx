@@ -5,7 +5,8 @@ import type {
   Completeness, ProbeResult, RuleExceptionRow, RuleResult, ValidationView,
 } from '../../investigation/types'
 import { ChevronIcon } from '../Icons'
-import { Chip, EmptyState, Figure } from './primitives'
+import { ExceptionLog } from './ExceptionLog'
+import { Chip, Figure } from './primitives'
 
 export function ValidationTab({
   caseId,
@@ -18,15 +19,6 @@ export function ValidationTab({
 }) {
   const [open, setOpen] = useState<Set<string>>(new Set())
 
-  if (view.sections.length === 0) {
-    return (
-      <EmptyState
-        title="No analysis yet"
-        message="Run the initial investigation from Data & Documents to produce validation results."
-      />
-    )
-  }
-
   function toggle(key: string) {
     setOpen((current) => {
       const next = new Set(current)
@@ -38,9 +30,29 @@ export function ValidationTab({
 
   const totals = view.totals as Record<string, number>
 
+  // The rules spec first. It runs against whatever is attached right now,
+  // rather than against the last round, so it is the current answer to "is
+  // this data fit to file a return from".
   return (
-    <div className="space-y-4">
-      <CompletenessPanel completeness={view.completeness} />
+    <div className="space-y-6">
+      <ExceptionLog
+        caseId={caseId}
+        phase={1}
+        emptyTitle="No documents to validate"
+        emptyMessage="Attach a VAT return, a register, a bank statement or a trial balance from Data & Documents. Each one starts the checks that apply to it."
+      />
+
+      {view.sections.length === 0 ? null : (
+        <div className="space-y-4">
+          <div className="border-t border-slate-200 pt-5">
+            <h2 className="text-sm font-semibold text-slate-900">Round analysis</h2>
+            <p className="mt-0.5 text-xs text-slate-500">
+              The pinned analysis behind this case&apos;s audit flags, from round {view.roundNumber}. Unlike
+              the rules above, it does not change when a file is replaced — that takes a new round.
+            </p>
+          </div>
+
+          <CompletenessPanel completeness={view.completeness} />
 
       <p className="text-sm text-slate-600">
         {count(totals.rules_passed ?? 0)} passed{' · '}
@@ -81,6 +93,8 @@ export function ValidationTab({
           </section>
         )
       })}
+        </div>
+      )}
     </div>
   )
 }

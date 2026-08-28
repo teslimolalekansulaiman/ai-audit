@@ -271,7 +271,14 @@ class TestSequence:
             _row("INV-0005", invoice_date=date(2025, 1, 10)),
             _row("INV-0002", invoice_date=date(2025, 2, 10)),
         ]
-        _fires(_sales(rows), "SEQ-002", 1)
+        outcome = _fires(_sales(rows), "SEQ-002", 1)
+        assert outcome.failures[0].evidence_ref == "INV-0002"
+
+    def test_a_register_with_no_parseable_series_is_not_a_pass(self):
+        rows = [_row("A/B/C"), _row("X-Y-Z")]
+        outcome = _outcome(_sales(rows), "SEQ-002")
+        assert outcome.status is RuleStatus.NOT_RUN
+        assert "series" in outcome.skipped_reason
 
     def test_seq_002_passes_when_numbers_climb_with_dates(self):
         rows = [
@@ -287,6 +294,29 @@ class TestSequence:
         ]
         outcome = _fires(_sales(rows), "SEQ-003", 1)
         assert "earlier than" in outcome.failures[0].description
+        assert outcome.failures[0].evidence_ref == "INV-0002", "one invoice, named"
+
+    def test_a_handful_of_inversions_are_listed_one_by_one(self):
+        """Short enough to work through, so the auditor gets the invoices."""
+        rows = [_row(f"INV-{n:04d}", invoice_date=date(2025, 3, 1)) for n in range(1, 16)]
+        rows.append(_row("INV-0016", invoice_date=date(2025, 1, 5)))
+        rows.append(_row("INV-0017", invoice_date=date(2025, 1, 6)))
+        outcome = _fires(_sales(rows), "SEQ-003", 2)
+        assert {f.evidence_ref for f in outcome.failures} == {"INV-0016", "INV-0017"}
+
+    def test_a_wholly_unordered_series_is_one_finding_not_a_thousand(self):
+        """The fault is a property of the file, and listing every row buries the screen."""
+        rows = [_row("INV-0001", invoice_date=date(2025, 12, 31))]
+        rows += [
+            _row(f"INV-{n:04d}", invoice_date=date(2025, 1, 1))
+            for n in range(2, 60)
+        ]
+        outcome = _fires(_sales(rows), "SEQ-003", 1)
+        failure = outcome.failures[0]
+        assert "does not run in step" in failure.description
+        assert "Examples:" in failure.description
+        assert failure.evidence_ref == "INV- series"
+        assert failure.detail["out of order"] == "58"
 
 
 class TestDuplicates:

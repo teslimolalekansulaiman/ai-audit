@@ -59,14 +59,42 @@ async def case_id(client, case_payload) -> str:
     return response.json()["id"]
 
 
+async def _clear_blocking_exceptions(client, case_id) -> int:
+    """Deals with every Critical exception, the way an auditor would.
+
+    A VAT return cannot be signed off while one stands, so any test about what
+    happens *after* sign-off has to get past that first. Accepting each with a
+    reason is the auditor's own route through, and it is recorded against them.
+    """
+    log = (await client.get(f"/api/cases/{case_id}/investigation/exceptions")).json()
+    for found in log["blocking"]:
+        response = await client.patch(
+            f"/api/cases/{case_id}/investigation/exceptions/{found['id']}",
+            json={
+                "status": "ACCEPTED",
+                "owner": "Sara Al-Juhani",
+                "note": "Reviewed with the taxpayer and accepted for this period.",
+            },
+        )
+        assert response.status_code == 200, response.text
+    return len(log["blocking"])
+
+
 @pytest.fixture
 async def investigated(client, case_id, pack) -> str:
-    """A case with the pack loaded and one round run."""
+    """A case with the pack loaded, one round run, and sign-off unblocked.
+
+    The pack is built with faults in it, so the rulebook raises Critical
+    exceptions against it and the sign-off gate refuses. Every test below is
+    about what the outcome and the report do once finalizing is possible, so
+    the gate is cleared here rather than in each of them.
+    """
     await _upload(client, case_id, "VAT_RETURN", "return.xlsx", pack.vat_return)
     await _upload(client, case_id, "SALES_REGISTER", "sales.xlsx", pack.sales_register)
     await _upload(client, case_id, "PURCHASE_REGISTER", "purchases.xlsx", pack.purchase_register)
     response = await client.post(f"/api/cases/{case_id}/investigation/rounds", json={"trigger": "INITIAL"})
     assert response.status_code == 201, response.text
+    await _clear_blocking_exceptions(client, case_id)
     return case_id
 
 
@@ -325,6 +353,37 @@ class TestOutcome:
         assert body["finalized"] is True
         # What was outstanding is recorded against the version, not discarded.
         assert body["unresolved"]
+
+    async def test_a_critical_exception_blocks_where_a_warning_only_asks(self, client, case_id, pack):
+        """The two look alike on screen and behave completely differently.
+
+        A warning is the auditor's judgement to make and acknowledging it
+        proceeds. A Critical exception refuses, and no acknowledgement gets
+        past it - the spec blocks a VAT return while one is open, so the way
+        through is to deal with the exception rather than to tick a box here.
+        """
+        await _upload(client, case_id, "SALES_REGISTER", "sales.xlsx", pack.sales_register)
+        response = await client.post(
+            f"/api/cases/{case_id}/investigation/rounds", json={"trigger": "INITIAL"}
+        )
+        assert response.status_code == 201, response.text
+
+        blocked = (await client.get(f"/api/cases/{case_id}/investigation/outcome")).json()
+        assert blocked["blockers"], "the demo register carries Critical exceptions"
+        assert blocked["can_finalize"] is False
+        assert blocked["blockers"][0]["rule_ids"], "the gate names what to open"
+
+        refused = await client.post(
+            f"/api/cases/{case_id}/investigation/outcome/finalize",
+            json={"acknowledge_warnings": True, "finalized_by": "Sara Al-Juhani"},
+        )
+        assert refused.status_code != 201, refused.text
+
+        cleared = await _clear_blocking_exceptions(client, case_id)
+        assert cleared > 0
+        after = (await client.get(f"/api/cases/{case_id}/investigation/outcome")).json()
+        assert after["blockers"] == []
+        assert after["can_finalize"] is True
 
     async def test_finalizing_moves_the_case_to_its_reporting_stage(self, client, investigated):
         await _finalize(client, investigated)
