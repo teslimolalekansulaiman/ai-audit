@@ -105,6 +105,31 @@ embedding model cannot move quietly) are now asserted against `app/rag`.
 `app/demo/corpus.py` — eight invented passages, labelled "not the law". Real
 instruments are loaded now.
 
+### Schema
+
+Seven tables, migration `0026_regulatory_corpus` (plus `0027` adding
+`citation_id` to the existing `regulatory_citations`). Nothing is a JSON blob
+that a filter would have to be written around: every column below is something
+retrieval filters, sorts or cites on.
+
+| Table | Rows | What it exists for |
+|---|---|---|
+| `regulatory_documents` | one per instrument | Identity, type, authority, and `authority_rank` — where it sits in the hierarchy of sources |
+| `regulatory_document_versions` | one per version **per language** | `effective_from`/`effective_to`, `status`, `supersedes_id`/`superseded_by_id`, `sha256`, the source file itself, and the ingestion `report` |
+| `regulatory_provisions` | the legal tree | Chapter → article → paragraph → subparagraph, with `parent_id`, `depth`, page range and `in_annex` |
+| `regulatory_chunks` | the retrieval units | Every metadata column a filter uses, `citation_id` (unique), `parent_chunk_id`, `previous_chunk_id`, `next_chunk_id`, and a generated weighted `tsvector` |
+| `regulatory_embeddings` | one per chunk **per model** | `(chunk_id, model)` unique. Keyed by model rather than overwritten, so two models coexist and a rollback needs no re-ingestion |
+| `regulatory_cross_references` | Article 50 → Article 48 | Only where a number is actually named |
+| `rag_evaluation_runs` | one per benchmark | The configuration and the metrics, so retrieval quality has a history |
+
+Language is part of a version's identity, not a column on the document.
+`UNIQUE (document_id, sha256)` makes loading the same file twice a conflict
+rather than a silent duplicate — two copies of one regulation double every
+result set it appears in.
+
+Extensions: **pgvector** for the vector column, **pg_trgm** for the fuzzy title
+match. Both are created by the migration.
+
 ---
 
 ## 3. Extraction: what the real documents did to a naive reader
@@ -432,8 +457,9 @@ resolution.
 **9. No approximate vector index.** `regulatory_embeddings.embedding` has no
 declared dimension, so it accepts whatever the configured model produces and two
 models can be indexed side by side and compared. The cost is that HNSW cannot be
-built. At 215 retrievable chunks the exact scan is immaterial; past roughly
-100,000 it will not be. Fixing it means fixing a dimension.
+built. At 215 chunks in the default retrieval scope — 340 with the annex, 408
+stored — the exact scan is immaterial; past roughly 100,000 it will not be.
+Fixing it means fixing a dimension.
 
 **10. Reranking is implemented and unmeasured.** It is off by default, and it
 should stay off until a benchmark run shows it moving the numbers.
@@ -633,7 +659,7 @@ evidence grade is derived from the tests that actually ran.
 | `test_rag_extraction.py` | 59 tests: normalisation, bidi reconstruction, combining marks, superscripts, Arabic ordinals, heading detection, tree construction, annex detection, contents pages, page furniture, cross-references |
 | `test_rag_corpus.py` | 40 tests against the database: ingestion, metadata, duplicate refusal, hashing, chunking, parent links, citation uniqueness, exact and conceptual retrieval, filters, version resolution, parent expansion, citation validation, the two confidences |
 | `test_rag_documents.py` | 12 tests against the two real instruments: all 53 Law articles, all 79 Regulation articles against the contents page, the 15% rate not read as 51, the annex separated, no display glyphs |
-| `test_rag_api.py` | 15 tests: ingest, preview, conflict, listing, article browsing, citation resolution, search stages, period filtering |
+| `test_rag_api.py` | 16 tests: ingest, preview, conflict, listing, article browsing, citation resolution, search stages, period filtering, an answer returning the evidence it could have used |
 | `test_llm_architecture.py` | extended: `app/rag/` is now inside the no-provider-knowledge scan |
 
 The one that matters most is

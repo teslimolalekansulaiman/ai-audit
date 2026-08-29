@@ -358,9 +358,17 @@ async def search(payload: SearchRequest, session: AsyncSession = Depends(get_ses
 
 @router.post("/rag/query")
 async def query(payload: SearchRequest, session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
-    """A grounded answer, citing only what was retrieved."""
+    """A grounded answer, citing only what was retrieved.
+
+    The retrieval that produced it comes back with it, including the exact text
+    the model was given: an answer nobody can check against its evidence is the
+    thing this whole layer is arranged to avoid.
+    """
     reply = await answering.answer(session, _llm(), payload.to_request())
-    return reply.as_dict()
+    return {
+        **reply.as_dict(),
+        "context_preview": reply.package.render() if reply.package else "",
+    }
 
 
 class AssessRequest(SearchRequest):

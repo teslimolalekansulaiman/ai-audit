@@ -160,11 +160,18 @@ class TestReadiness:
 
         Connecting one does not fix the other, and reporting them together
         would leave an operator who has configured a model wondering why
-        citations still do not appear.
+        citations still do not appear. The blocker names the corpus, because
+        that is the thing they would have to go and fix.
         """
-        body = (await client.get("/api/llm/readiness")).json()
-        assert "regulation source" in body["capabilities"]["regulatory_citation"]["blocked_by"]
-        assert "invented" in body["capabilities"]["regulatory_citation"]["degrades_to"]
+        capability = (await client.get("/api/llm/readiness")).json()["capabilities"][
+            "regulatory_citation"
+        ]
+        assert "corpus" in capability["blocked_by"]
+        assert "invented" in capability["degrades_to"]
+        # And it carries what is loaded, so "no citations" and "no corpus" are
+        # distinguishable without a second request.
+        assert capability["corpus"]["documents"] == 0
+        assert capability["corpus"]["retrievable_chunks"] == 0
 
     async def test_it_states_that_conversation_cannot_change_the_case(self, client):
         body = (await client.get("/api/llm/readiness")).json()

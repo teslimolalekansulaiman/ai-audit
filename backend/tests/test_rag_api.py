@@ -161,6 +161,19 @@ class TestSearchEndpoint:
             assert provision[field], f"{field} is missing from a citation"
         assert provision["effective_from"] == "2024-01-01"
 
+    async def test_an_answer_comes_back_with_the_evidence_it_could_have_used(self, client):
+        """An answer nobody can check against its evidence is the thing this
+        whole layer is arranged to avoid, so the query endpoint returns the
+        retrieval and the exact text the model was given."""
+        await ingest(client)
+        body = (
+            await client.post("/api/rag/query", json={"query": "ما هي متطلبات الفاتورة الضريبية؟"})
+        ).json()
+        assert body["retrieval"]["retrieved_provisions"]
+        assert body["context_preview"]
+        assert body["citations"] == []  # the offline model cites nothing
+        assert body["answered"] is False
+
     async def test_the_configuration_is_visible(self, client):
         await ingest(client)
         body = (await client.get("/api/rag/config")).json()

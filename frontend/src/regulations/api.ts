@@ -355,7 +355,15 @@ export const regulationsApi = {
       notes: wire.notes ?? [],
       model: wire.model ?? '',
       promptVersion: wire.prompt_version ?? '',
-      retrieval: wire.retrieval ? toSearch({ ...wire.retrieval, context_package: wire.context }) : null,
+      retrieval: wire.retrieval
+        ? toSearch({
+            ...wire.retrieval,
+            context_package: wire.context,
+            context_preview: wire.context_preview,
+            retrieval_confidence: wire.retrieval_confidence,
+            retrieval_confidence_basis: wire.retrieval_basis,
+          })
+        : null,
     }
   },
 
