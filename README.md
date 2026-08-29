@@ -114,6 +114,14 @@ npm run dev                 # proxies /api to http://127.0.0.1:8000
 it stays available alongside any other open cases. Each open case carries the
 investigation workspace and the case's own context:
 
+*Regulations* — a workspace of its own, beside the case list. Load a ZATCA
+instrument and see what the extraction made of its legal hierarchy *before* it
+is indexed; read the articles back one at a time; and run the retrieval console,
+which shows the normalised question, which version of the law was searched and
+why, every candidate each retrieval arm produced with its rank and score, the
+fusion arithmetic, and the exact text that would have gone to the model —
+without calling one. See [docs/REGULATORY-RAG.md](docs/REGULATORY-RAG.md).
+
 *Investigation*
 
 - **Data & Documents** — the landing tab. Attach the taxpayer's Excel workbooks
@@ -141,7 +149,8 @@ investigation workspace and the case's own context:
   drafted letter, editable, with the full version history beside it.
 - **Tax & Regulatory Analysis** — for each flag, the facts established, the
   conditions still to establish, and passages retrieved from the regulatory
-  corpus. Nothing is cited that retrieval did not return.
+  corpus, restricted to the text that was in force during the case's own audit
+  period. Nothing is cited that retrieval did not return.
 - **Investigation Outcome** — the control point between investigation and
   reporting. Status, summary cards, what was reviewed, the final reconciliation
   position, and a table of every material issue with its current status. Each
@@ -373,6 +382,15 @@ normalised to E.164.
 | `GET`   | `/api/team/roster`         | Audit staff available for assignment       |
 | `GET`   | `/api/team/auto-assign`    | A suggested audit team                     |
 | `GET`   | `/api/llm/config`          | Active LLM configuration, credentials redacted |
+| `POST`  | `/api/regulations/ingest`  | Load a regulation; returns the full ingestion report |
+| `POST`  | `/api/regulations/preview` | What ingestion would make of a file, storing nothing |
+| `GET`   | `/api/regulations`         | Loaded instruments, versions, and their reports |
+| `GET`   | `/api/regulations/{version}/articles` | The articles extracted, one at a time |
+| `POST`  | `/api/rag/search`          | Retrieval with its working shown; calls no model |
+| `POST`  | `/api/rag/query`           | A grounded answer, citing only what was retrieved |
+| `POST`  | `/api/rag/assess`          | An observation assessed against the provisions for it |
+| `GET`   | `/api/rag/chunks/{citation_id}` | Resolves a citation back to its passage |
+| `POST`  | `/api/rag/evaluate`        | The retrieval benchmark |
 | `GET`   | `/api/cases/{id}/documents` | Attached Excel workbooks                  |
 | `POST`  | `/api/cases/{id}/documents` | Attach workbooks (multipart, several at once) |
 | `GET`   | `/api/cases/{id}/documents/{doc}/download` | Download the original file |
@@ -443,6 +461,13 @@ taxpayers ──< taxpayer_activities          (GASTAT divisions, ordered)
               │         └──< evidence_recommendations ──< recommendation_samples
               └──< taxpayer_requests ──< request_items ──< evidence_submissions
 
+regulatory_documents ──< regulatory_document_versions   (per language, per version)
+              ├──< regulatory_provisions           (the legal tree: chapter → article → paragraph)
+              ├──< regulatory_chunks               (retrieval units, one article at a time)
+              │         ├──< regulatory_embeddings (one row per chunk per embedding model)
+              │         └──< regulatory_cross_references
+              └── (rag_evaluation_runs             retrieval benchmark history)
+
 correspondence                               (drafted letters, versioned)
 investigation_outcomes                       (finalized positions, versioned)
 report_templates ──< audit_reports           (populated, editable drafts)
@@ -495,9 +520,17 @@ backend/
       correspondence.py  composes taxpayer letters - pure, and never invents a fact
       outcome.py         the finalize gate and the versioned investigation outcome
       report.py          template registry and population from a finalized outcome
-    demo/           the generated audit pack and the illustrative regulatory corpus
+    demo/           the generated audit pack
+    rag/            the regulatory knowledge layer - see docs/REGULATORY-RAG.md
+      parsing/      PDF and DOCX to ordered lines; right-to-left reconstruction
+      structure/    Arabic ordinals, the legal tree, contents pages, cross-references
+      chunking.py   article-aware chunking with parent and neighbour links
+      retrieval.py  four arms, fused by rank, with every stage recorded
+      versioning.py which text of the law governed the audit period
+      answering.py  grounded generation, and the two confidences kept apart
+      evaluation/   the retrieval benchmark and the dataset it runs
     routers/        FastAPI endpoints
-    ai/             VAT audit agents, versioned prompts, RAG - model-agnostic
+    ai/             VAT audit agents, versioned prompts - model-agnostic
     llm/            LLM infrastructure; the only place a model is named
       config.py     centralized configuration and role resolution
       service.py    LLMService - the interface application code depends on
@@ -515,15 +548,19 @@ backend/
 
 docs/
   HUMAIN-INTEGRATION.md   what is still needed from HUMAIN
+  REGULATORY-RAG.md       the regulatory layer: design, results, known weaknesses
+  regulations/            the ZATCA instruments the corpus is built from
 
 frontend/
   src/
     components/     sidebar, case table, create-case form
       case/         the open case: section switcher, details, status history
       investigation/  the nine investigation tabs and their shared primitives
+      regulations/    load an instrument, inspect what was extracted, debug retrieval
     context/        reference data loaded once from the API
     hooks/          case list loading and mutation
     investigation/  investigation API client, view types, display formatting
+    regulations/    regulatory corpus API client and view types
     lib/            API client, KSA validation, date and case-ID helpers
 ```
 
@@ -618,19 +655,26 @@ redacted, so an operator can confirm what a deployment is pointed at.
 
 ### RAG portability
 
-Ingestion, chunking, embedding, storage, retrieval and generation are
-separated. `EMBEDDING_MODEL` and `RAG_GENERATION_MODEL` are configured
-independently: the generation model can be repointed freely, while a change of
-embedding model invalidates the corpus and raises
-`EmbeddingConfigurationChanged` rather than silently comparing incompatible
-vectors. The in-memory store is the PoC implementation; the production target
-is pgvector in the same database.
+Ingestion, structure extraction, chunking, embedding, indexing, retrieval and
+generation are separate modules under `app/rag/`. Embedding and generation are
+separate deployment decisions and can be served by different platforms:
+`LLM_EMBEDDING_MODEL` with an optional `EMBEDDING_TARGET`, against
+`LLM_ROLE_RAG_GENERATION_MODEL`.
 
-The regulatory corpus is ingested once at startup. For the demo that is a small
-set of illustrative passages which the UI labels as such on every citation;
-`LOAD_DEMO_REGULATORY_CORPUS=false` turns it off, and the Tax & Regulatory
-Analysis tab then reports that no corpus is loaded rather than falling back on
-what a model happens to remember.
+The asymmetry between them is deliberate and enforced. The reasoning model can
+be repointed at any time and the corpus is unaffected. The corpus is bound to
+whichever model produced its vectors, so changing that model does not corrupt
+anything silently: vectors are stored keyed by model, retrieval only ever
+compares against the model configured *now*, and a corpus with no vectors under
+it is reported as needing `POST /api/rag/embed` rather than searched with
+whatever is there. Two models can therefore be indexed side by side and
+benchmarked against each other, and a rollback costs nothing.
+
+Nothing is loaded at startup. With an empty corpus the Tax & Regulatory
+Analysis tab reports that no corpus is loaded and every finding is stated
+without a regulatory basis — which is the correct answer, not a degraded one.
+See [docs/REGULATORY-RAG.md](docs/REGULATORY-RAG.md) for the design, the
+retrieval benchmark and the known weaknesses.
 
 ### Architecture tests
 
@@ -640,8 +684,8 @@ LiteLLM use, no adapter imports, no hardcoded model names, endpoints or
 credentials, no provider branching, and no HUMAIN reference in code outside
 `app/llm/`. LiteLLM is asserted to be imported by exactly one file. The scan
 covers the agents, the VAT domain, the rule engine, the ingest layer, the
-investigation workspace and the routers - the whole application above the
-adapter boundary.
+investigation workspace, the regulatory knowledge layer and the routers - the
+whole application above the adapter boundary.
 
 ### HUMAIN deployment
 

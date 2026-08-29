@@ -594,6 +594,12 @@ export interface Citation {
   relevance: string; applicability: Applicability; corpusName: string
   /** Enough to resolve the citation back to a specific passage of a version. */
   corpusVersion: string; language: string; paragraph: string
+  /**
+   * The corpus's own identifier for the passage. Stable across re-ingestion,
+   * so a citation recorded today still resolves later; empty for citations
+   * recorded before the corpus existed.
+   */
+  citationId: string
 }
 
 export interface FlagDetail {

@@ -917,6 +917,9 @@ class CitationOut(Model):
     applicability: Applicability
     corpus_name: str
     corpus_version: str = ""
+    #: The corpus's identifier for the passage. Empty for citations recorded
+    #: before the corpus existed.
+    citation_id: str = ""
     #: Both the Arabic and English texts are authoritative and can be read
     #: differently, so which one was retrieved is part of the citation.
     language: str = ""

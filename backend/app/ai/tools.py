@@ -461,7 +461,9 @@ async def _regulation_search(ctx: ToolContext, args: dict[str, Any]) -> dict[str
     if not query:
         raise ToolError("query is required.")
 
-    hits = ctx.regulation.search(query, top_k=_bounded(args.get("top_k"), default=3, ceiling=5))
+    hits = await ctx.regulation.search(
+        query, top_k=_bounded(args.get("top_k"), default=3, ceiling=5)
+    )
     if not hits:
         return {
             "hits": [],
@@ -473,10 +475,20 @@ async def _regulation_search(ctx: ToolContext, args: dict[str, Any]) -> dict[str
     return {
         "hits": [
             {
+                # The identifier a finding must cite, and the reference a
+                # reader follows. The model copies the first and never builds
+                # one: the guard rejects any identifier that is not here.
+                "citation_id": hit.citation_id,
                 "reference": hit.reference,
                 "title": hit.title,
                 "excerpt": hit.excerpt,
                 "source": hit.source,
+                "article": hit.article,
+                "paragraph": hit.paragraph,
+                "language": hit.language,
+                "version": hit.version,
+                "in_force": f"{hit.effective_from or 'unrecorded'} to {hit.effective_to or 'the present'}",
+                "pages": [hit.page_start, hit.page_end],
             }
             for hit in hits
         ]
@@ -592,8 +604,9 @@ _TOOLS: tuple[Tool, ...] = (
     Tool(
         name="regulation_search",
         description=(
-            "Search the configured regulation source. If it returns nothing, report the issue "
-            "with no regulatory reference. Never supply an article number from memory."
+            "Search the configured regulation source. Cite a result by the citation_id it "
+            "carries, copied exactly. If it returns nothing, report the issue with no "
+            "regulatory reference. Never supply an article number from memory."
         ),
         parameters={
             "type": "object",

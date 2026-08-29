@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from app.ai import DocumentAnalysisAgent, InMemoryVectorStore, RagPipeline, VatInvestigationAgent
+from app.ai import DocumentAnalysisAgent, VatInvestigationAgent
 from app.llm import (
     InMemoryTraceSink,
     LLMService,
@@ -52,6 +52,12 @@ VAT_LAYER = [
     # the rule engine: no provider, no model name, no way out to the network.
     *sorted((APP / "probes").glob("*.py")),
     *sorted((APP / "ingest").glob("*.py")),
+    # The regulatory knowledge layer. It resolves an embedding model and a
+    # generation model through LLMService and must know nothing about either -
+    # a corpus is expensive to rebuild, so the ability to move the embedding
+    # model by configuration alone is the whole reason its binding is explicit.
+    *sorted((APP / "rag").rglob("*.py")),
+    APP / "routers" / "rag.py",
 ]
 
 APPLICATION_FILES = AI_LAYER + VAT_LAYER
@@ -298,16 +304,39 @@ class TestConfigurationDrivesSelection:
         assert traces == ["humain-a", "humain-b"]
 
     async def test_embedding_model_is_configured_independently(self):
-        """(5) Generation and embedding move separately."""
+        """(5) Generation and embedding move separately.
+
+        Exercised through the embedding gateway rather than through the corpus:
+        the property is about which model a role resolves to, and the database
+        is not part of it.
+        """
+        from app.rag import embeddings
+
         sink = InMemoryTraceSink()
-        pipeline = RagPipeline(
-            self._service(sink, llm_embedding_model="embed-x", llm_role_rag_generation_model="gen-y"),
-            InMemoryVectorStore(),
+        service = self._service(
+            sink, llm_embedding_model="embed-x", llm_role_rag_generation_model="gen-y"
         )
-        await pipeline.ingest([])
-        await pipeline.retrieve("q")
+        result = await embeddings.embed(service, ["a passage"], purpose="test")
+        assert result.binding.model == "embed-x"
         assert sink.traces[-1].model == "embed-x"
-        assert pipeline._llm.model_for(ModelRole.RAG_GENERATION).model == "gen-y"
+        assert service.model_for(ModelRole.RAG_GENERATION).model == "gen-y"
+
+    async def test_the_embedding_platform_can_differ_from_the_generation_one(self):
+        """A corpus is bound to its embedding model and expensive to rebuild, so
+        that model has to be movable without touching where reasoning runs."""
+        from app.llm.adapters import build_adapter, build_embedding_adapter
+
+        shared = LLMSettings(llm_target="echo", llm_default_model="m")
+        assert build_embedding_adapter(shared) is None
+
+        split = LLMSettings(
+            llm_target="echo",
+            llm_default_model="m",
+            embedding_target="openai_compatible",
+            embedding_base_url="https://embeddings.example/v1",
+        )
+        assert build_adapter(split).name == "echo"
+        assert build_embedding_adapter(split) is not None
 
     async def test_all_roles_on_one_model_then_split(self):
         """(12) Both configurations work against identical application code."""
@@ -428,16 +457,20 @@ class TestSubstrateBoundaries:
         # And the refusal is recorded rather than silently dropped.
         assert ctx.calls == [call]
 
-    def test_regulation_is_reached_through_a_port(self):
+    async def test_regulation_is_reached_through_a_port(self):
         """No capability holds a corpus; they hold whatever is configured.
 
-        This is what lets the RAG layer connect later without the investigator,
-        chat or the drafter changing: they depend on the protocol, and the null
-        implementation is a legitimate binding rather than a placeholder.
+        This is what let the RAG layer connect without the investigator, chat
+        or the drafter changing: they depend on the protocol, and the null
+        implementation is a legitimate binding rather than a placeholder. The
+        corpus-backed implementation satisfies the same protocol.
         """
         from app.ai.regulation import NullRegulationSource, RegulationSource, is_configured
+        from app.rag.source import CorpusRegulationSource
 
         source = NullRegulationSource()
         assert isinstance(source, RegulationSource)
-        assert source.search("zero rating", top_k=5) == []
+        assert await source.search("zero rating", top_k=5) == []
+        assert isinstance(CorpusRegulationSource, type)
+        assert hasattr(CorpusRegulationSource, "search")
         assert not is_configured(source)

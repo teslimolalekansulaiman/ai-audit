@@ -11,8 +11,10 @@ behind the same authentication as the rest of the API once that exists.
 
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..db import get_session
 from ..llm import get_llm_service
 
 router = APIRouter(prefix="/llm", tags=["llm"])
@@ -25,7 +27,7 @@ async def read_llm_config() -> dict[str, Any]:
 
 
 @router.get("/readiness")
-async def read_llm_readiness() -> dict[str, Any]:
+async def read_llm_readiness(session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
     """Which AI features will actually work, and what is missing for the rest.
 
     Every AI capability in this platform degrades to something honest when no
@@ -34,16 +36,19 @@ async def read_llm_readiness() -> dict[str, Any]:
     is the right behaviour, and it is also indistinguishable at a glance from a
     platform whose AI does nothing. This says which it is.
     """
-    from ..ai.regulation import NullRegulationSource, is_configured
+    from ..ai.regulation import is_configured
     from ..ai.tools import Capability as ToolCapability
     from ..ai.tools import described, tools_for
     from ..llm import LLMTarget
     from ..llm.config import get_llm_settings
+    from ..rag import indexing
+    from ..rag import source as rag_source
 
     settings = get_llm_settings()
     live = settings.llm_target is not LLMTarget.ECHO
     blocked = None if live else "No model is configured - LLM_TARGET is the offline stand-in."
-    regulation = NullRegulationSource()
+    regulation = await rag_source.build(session, get_llm_service())
+    corpus = await indexing.corpus_summary(session)
 
     return {
         "model_configured": live,
@@ -75,6 +80,7 @@ async def read_llm_readiness() -> dict[str, Any]:
                 if is_configured(regulation)
                 else f"{regulation.describe()} - findings are reported without a citation.",
                 "degrades_to": "An issue is stated with no regulatory basis rather than an invented one.",
+                "corpus": corpus,
             },
         },
         # What a model may ask the platform to compute, and who may ask it.

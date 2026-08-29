@@ -1,38 +1,20 @@
-"""Agents and RAG stay portable across model configuration changes."""
+"""Agents stay portable across model configuration changes.
+
+Regulatory retrieval used to live in this package as a character-window RAG
+over an in-memory store. It moved to :mod:`app.rag`, which chunks by article
+rather than by token count and indexes into Postgres, and is exercised in
+``test_rag_corpus.py``. What remained here is the property that made the old
+module worth having: an agent names a role, and which model serves it is
+configuration.
+"""
 
 import pytest
 
-from app.ai import (
-    AuditReportAgent,
-    Document,
-    DocumentAnalysisAgent,
-    EmbeddingConfigurationChanged,
-    InMemoryVectorStore,
-    RagPipeline,
-    RegulatoryRagAgent,
-    VatInvestigationAgent,
-    chunk_text,
-)
+from app.ai import AuditReportAgent, DocumentAnalysisAgent, VatInvestigationAgent
 from app.llm import InMemoryTraceSink, LLMService, LLMSettings, ModelRole, UnsupportedCapabilityError
 from app.llm.adapters.echo import EchoAdapter
 
 CAPABILITIES = "json_output,document_understanding,temperature"
-
-CORPUS = [
-    Document(
-        id="vat-reg-47",
-        text="Input tax may not be deducted on entertainment expenses incurred by the taxable person.",
-        source="VAT Implementing Regulation Art. 47",
-    ),
-    Document(
-        id="vat-reg-33",
-        text=(
-            "Export of goods outside the Council Territory is zero-rated where "
-            "evidence of export is retained."
-        ),
-        source="VAT Implementing Regulation Art. 33",
-    ),
-]
 
 
 def service(sink=None, **overrides) -> LLMService:
@@ -40,23 +22,6 @@ def service(sink=None, **overrides) -> LLMService:
     return LLMService(
         LLMSettings(**{**base, **overrides}), adapter=EchoAdapter(), trace_sink=sink or InMemoryTraceSink()
     )
-
-
-class TestChunking:
-    def test_splits_with_overlap(self):
-        chunks = chunk_text("word " * 400, size=200, overlap=50)
-        assert len(chunks) > 1
-        assert all(len(chunk) <= 200 for chunk in chunks)
-
-    def test_short_text_is_one_chunk(self):
-        assert chunk_text("a short clause") == ["a short clause"]
-
-    def test_empty_text_yields_nothing(self):
-        assert chunk_text("   ") == []
-
-    def test_rejects_overlap_at_or_above_size(self):
-        with pytest.raises(ValueError, match="overlap"):
-            chunk_text("text", size=100, overlap=100)
 
 
 class TestAgents:
@@ -117,70 +82,37 @@ class TestAgents:
         assert [t.model for t in sink.traces] == ["humain-vision", "humain-reasoning"]
 
 
-class TestRagPortability:
-    async def test_ingest_retrieve_and_generate(self):
-        llm = service()
-        pipeline = RagPipeline(llm, InMemoryVectorStore())
+class TestEmbeddingIsConfiguredSeparately:
+    """The corpus is bound to its embedding model; generation is not.
 
-        assert await pipeline.ingest(CORPUS) == 2
-        retrieved = await pipeline.retrieve("entertainment expenses deduction", limit=2)
-        assert retrieved and all(0.0 <= item.score <= 1.0001 for item in retrieved)
+    Repointing the reasoning model must not invalidate an index that took
+    minutes to build, and repointing the embedding model must not be allowed to
+    happen quietly - the stored vectors stop meaning anything under a different
+    model, and nothing raises when they are compared anyway.
+    """
 
-        answer = await pipeline.generate("Can input tax be deducted on entertainment?", limit=2)
-        assert answer.text
-        assert answer.sources
+    async def test_the_two_roles_resolve_independently(self):
+        llm = service(llm_embedding_model="humain-embed", llm_role_rag_generation_model="humain-writer")
+        assert llm.model_for(ModelRole.EMBEDDING).model == "humain-embed"
+        assert llm.model_for(ModelRole.RAG_GENERATION).model == "humain-writer"
 
-    async def test_generation_model_changes_without_touching_the_corpus(self):
-        """Requirement: changing RAG_GENERATION_MODEL must not rebuild the knowledge base."""
-        store = InMemoryVectorStore()
-        await RagPipeline(service(), store).ingest(CORPUS)
-        chunk_count = len(store)
+    async def test_embeddings_can_be_served_by_another_platform(self):
+        """Retrieval quality rests on the embedding model; reasoning does not."""
+        settings = LLMSettings(
+            llm_target="echo",
+            llm_default_model="base-model",
+            llm_capabilities=CAPABILITIES,
+            embedding_target="echo",
+        )
+        assert settings.resolved_embedding_target.value == "echo"
+        assert settings.embedding_endpoint().base_url is None
 
-        sink = InMemoryTraceSink()
-        repointed = RagPipeline(service(sink, llm_role_rag_generation_model="humain-rag-v2"), store)
-        answer = await repointed.generate("zero-rated exports?", limit=2)
-
-        assert answer.text
-        assert len(store) == chunk_count, "the corpus must survive a generation-model change"
-        generation = [t for t in sink.traces if t.role == ModelRole.RAG_GENERATION.value]
-        assert generation[0].model == "humain-rag-v2"
-
-    async def test_changing_the_embedding_model_fails_loudly(self):
-        """The dependency is explicit: stored vectors are meaningless under a new model."""
-        store = InMemoryVectorStore()
-        await RagPipeline(service(llm_embedding_model="embed-v1"), store).ingest(CORPUS)
-
-        repointed = RagPipeline(service(llm_embedding_model="embed-v2"), store)
-        with pytest.raises(EmbeddingConfigurationChanged) as error:
-            await repointed.retrieve("anything")
-
-        message = str(error.value)
-        assert "embed-v1" in message and "embed-v2" in message
-        assert "re-ingest" in message
-        assert "RAG_GENERATION_MODEL alone does not require this" in message
-
-    async def test_embedding_and_generation_roles_are_independent(self):
-        sink = InMemoryTraceSink()
-        llm = service(sink, llm_embedding_model="humain-embed", llm_role_rag_generation_model="humain-writer")
-        pipeline = RagPipeline(llm, InMemoryVectorStore())
-        await pipeline.ingest(CORPUS)
-        await pipeline.generate("exports", limit=1)
-
-        by_role = {t.role: t.model for t in sink.traces}
-        assert by_role[ModelRole.EMBEDDING.value] == "humain-embed"
-        assert by_role[ModelRole.RAG_GENERATION.value] == "humain-writer"
-
-    async def test_retrieval_sources_reach_the_audit_trail(self):
-        sink = InMemoryTraceSink()
-        pipeline = RagPipeline(service(sink), InMemoryVectorStore())
-        await pipeline.ingest(CORPUS)
-        answer = await RegulatoryRagAgent(pipeline).run(question="exports", case_id="VAT-2026-00003")
-
-        generation = [t for t in sink.traces if t.role == ModelRole.RAG_GENERATION.value][0]
-        assert generation.retrieval_sources == answer.sources
-        assert generation.case_id == "VAT-2026-00003"
-        assert all(source.startswith("VAT Implementing Regulation") for source in answer.sources)
-
-    async def test_empty_corpus_ingest_is_a_no_op(self):
-        pipeline = RagPipeline(service(), InMemoryVectorStore())
-        assert await pipeline.ingest([Document(id="d", text="  ", source="s")]) == 0
+    def test_the_offline_stand_in_declares_that_its_vectors_are_not_semantic(self):
+        offline = LLMSettings(llm_target="echo", llm_default_model="m")
+        assert offline.embeddings_are_representative is False
+        hosted = LLMSettings(
+            llm_target="openai_compatible",
+            openai_compatible_base_url="https://host.example/v1",
+            llm_default_model="m",
+        )
+        assert hosted.embeddings_are_representative is True

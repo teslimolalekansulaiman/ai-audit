@@ -151,6 +151,19 @@ class LLMSettings(BaseSettings):
     llm_fallback_model: str = ""
     llm_context_window: int | None = None
 
+    # --- embeddings ----------------------------------------------------------
+    # Embeddings are a separate deployment decision from generation. The
+    # retrieval quality of a regulatory corpus in Arabic and English rests on
+    # the embedding model, and the model that reasons well is not necessarily
+    # the model that embeds well - nor is it necessarily served by the same
+    # platform. Left blank, embeddings follow LLM_TARGET and nothing changes.
+    embedding_target: LLMTarget | None = None
+    embedding_base_url: str = ""
+    embedding_api_key: str = ""
+    embedding_api_key_env: str = ""
+    embedding_api_version: str = ""
+    embedding_headers: str = ""
+
     # --- per-role model overrides -------------------------------------------
     llm_role_audit_reasoning_model: str = ""
     llm_role_document_analysis_model: str = ""
@@ -237,6 +250,54 @@ class LLMSettings(BaseSettings):
                 str(k): str(v)
                 for k, v in _parse_json_mapping(
                     self.openai_compatible_headers, "OPENAI_COMPATIBLE_HEADERS"
+                ).items()
+            },
+        )
+
+    @property
+    def resolved_embedding_target(self) -> LLMTarget:
+        """Where embeddings are computed. Follows the generation target unless
+        one was set for embeddings specifically."""
+        return self.embedding_target or self.llm_target
+
+    @property
+    def embeddings_are_representative(self) -> bool:
+        """Whether the configured embedding model measures meaning.
+
+        The offline stand-in derives its vectors from a hash of the words, so
+        two passages are "close" when they happen to collide. That is fine for
+        exercising the pipeline and useless for retrieval, and the difference
+        has to be visible: a meaning-based arm that is really returning noise
+        fills every result set, and a corpus that should have said "nothing
+        here answers this" answers anyway.
+
+        Stated here because this is where the stand-in is ours to describe.
+        Nothing above the LLM layer knows which target is configured.
+        """
+        return self.resolved_embedding_target is not LLMTarget.ECHO
+
+    def embedding_endpoint(self) -> EndpointConfig:
+        """Connection details for the embedding platform.
+
+        Falls back to the generation endpoint when no separate one is
+        configured, so a single-platform deployment needs no extra settings.
+        """
+        if self.embedding_target is None:
+            return self.endpoint()
+        if self.embedding_target is LLMTarget.ECHO:
+            return EndpointConfig()
+        if not self.embedding_base_url:
+            raise LLMConfigurationError(
+                "EMBEDDING_BASE_URL is required when EMBEDDING_TARGET is set to a hosted platform."
+            )
+        return EndpointConfig(
+            base_url=self.embedding_base_url.rstrip("/"),
+            api_key=self._resolve_secret(self.embedding_api_key, self.embedding_api_key_env),
+            api_version=self.embedding_api_version or None,
+            headers={
+                str(k): str(v)
+                for k, v in _parse_json_mapping(
+                    self.embedding_headers, "EMBEDDING_HEADERS"
                 ).items()
             },
         )
@@ -334,10 +395,17 @@ class LLMSettings(BaseSettings):
         except LLMConfigurationError as error:
             endpoint = {"error": str(error)}
 
+        try:
+            embedding_endpoint = self.embedding_endpoint().redacted()
+        except LLMConfigurationError as error:
+            embedding_endpoint = {"error": str(error)}
+
         return {
             "target": self.llm_target.value,
             "humain_protocol": self.humain_protocol.value if self.is_humain else None,
             "endpoint": endpoint,
+            "embedding_target": self.resolved_embedding_target.value,
+            "embedding_endpoint": embedding_endpoint,
             "roles": roles,
         }
 

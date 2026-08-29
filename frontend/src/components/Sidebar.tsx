@@ -1,6 +1,6 @@
 import type { AuditCase } from '../types'
 import { CASE_TABS, INVESTIGATION_TABS, type TabKey, type View } from '../navigation'
-import { CaseFilesIcon, ChevronIcon, CloseIcon, ShieldIcon } from './Icons'
+import { CaseFilesIcon, ChevronIcon, CloseIcon, LawBookIcon, ShieldIcon } from './Icons'
 
 interface SidebarProps {
   view: View
@@ -8,6 +8,7 @@ interface SidebarProps {
   /** Cases the auditor has opened, in the order they were opened. */
   openCases: AuditCase[]
   onShowCases: () => void
+  onShowRegulations: () => void
   onSelectTab: (caseId: string, tab: TabKey) => void
   onCloseCase: (caseId: string) => void
 }
@@ -23,6 +24,7 @@ export function Sidebar({
   caseCount,
   openCases,
   onShowCases,
+  onShowRegulations,
   onSelectTab,
   onCloseCase,
 }: SidebarProps) {
@@ -64,6 +66,20 @@ export function Sidebar({
           >
             {caseCount}
           </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onShowRegulations}
+          aria-current={view.kind === 'regulations' ? 'page' : undefined}
+          className={`mt-1 flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition ${
+            view.kind === 'regulations'
+              ? 'bg-sidebar-active text-white shadow-sm'
+              : 'text-slate-300 hover:bg-sidebar-hover hover:text-white'
+          }`}
+        >
+          <LawBookIcon className="h-5 w-5 shrink-0" />
+          <span className="flex-1 text-left">Regulations</span>
         </button>
 
         {openCases.length > 0 ? (

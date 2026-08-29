@@ -38,4 +38,8 @@ export function isInvestigationTab(tab: TabKey): tab is InvestigationTabKey {
   return INVESTIGATION_TABS.some((entry) => entry.key === tab)
 }
 
-export type View = { kind: 'cases' } | { kind: 'case'; caseId: string; tab: TabKey }
+export type View =
+  | { kind: 'cases' }
+  /** The regulatory corpus: what is loaded, and whether retrieval reaches it. */
+  | { kind: 'regulations' }
+  | { kind: 'case'; caseId: string; tab: TabKey }

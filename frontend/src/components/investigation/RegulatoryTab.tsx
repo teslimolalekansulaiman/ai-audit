@@ -25,8 +25,17 @@ function Provenance({ citation }: { citation: Citation }) {
     citation.language ? citation.language.toUpperCase() : '',
     citation.paragraph ? `¶ ${citation.paragraph}` : '',
   ].filter(Boolean)
-  if (parts.length === 0) return null
-  return <p className="mt-1 text-[10px] text-slate-400">{parts.join(' · ')}</p>
+  if (parts.length === 0 && !citation.citationId) return null
+  return (
+    <p className="mt-1 text-[10px] text-slate-400">
+      {citation.citationId ? (
+        <span className="mr-2 rounded bg-slate-100 px-1 py-0.5 font-mono text-slate-500">
+          {citation.citationId}
+        </span>
+      ) : null}
+      {parts.join(' · ')}
+    </p>
+  )
 }
 
 export function RegulatoryTab({ view }: { view: RegulatoryView }) {

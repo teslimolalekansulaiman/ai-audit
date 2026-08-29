@@ -14,9 +14,29 @@ dependencies = [
     "httpx>=0.27",
     "python-multipart>=0.0.9",
     "openpyxl>=3.1",
+    # The regulatory corpus. pdfplumber gives per-character positions, which is
+    # what makes right-to-left reconstruction possible at all: a PDF records
+    # where each glyph was drawn, not what the sentence was, and for Arabic the
+    # difference decides whether the extraction is usable.
+    "pdfplumber>=0.11",
+    # The vector column type. The similarity search, the full-text match and the
+    # version filter are one query against one database.
+    "pgvector>=0.3",
 ]
 
 [project.optional-dependencies]
+# Word documents, for a regulation published as .docx. Imported lazily by
+# app/rag/parsing/docx.py, so a PDF-only deployment does not need it.
+docx = [
+    "python-docx>=1.1",
+]
+# Recognising pages with no text layer. Neither ships by default: OCR is run
+# only over pages that yielded nothing, and replacing correct text with an
+# approximation of it is worse than not having the pages.
+ocr = [
+    "pytesseract>=0.3",
+    "pdf2image>=1.17",
+]
 # LiteLLM is the default model-abstraction backend but is imported lazily and
 # referenced only by app/llm/adapters/litellm_adapter.py, so a HUMAIN-native
 # deployment can run without it.

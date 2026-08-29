@@ -8,9 +8,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import get_settings
-from .investigation import regulatory
-from .llm import LLMService
-from .routers import assessments, cases, documents, investigation, llm, reference
+from .routers import assessments, cases, documents, investigation, llm, rag, reference
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
@@ -18,15 +16,14 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    """Embeds the regulatory corpus once, rather than per request."""
-    if settings.load_demo_regulatory_corpus:
-        try:
-            chunks = await regulatory.load_demo_corpus(LLMService())
-            logger.info("Regulatory corpus loaded: %s chunk(s).", chunks)
-        except Exception:
-            # A corpus that will not embed must not take the API down with it;
-            # the regulatory tab reports the absence instead.
-            logger.exception("Regulatory corpus could not be loaded; retrieval is unavailable.")
+    """Nothing to warm.
+
+    The regulatory corpus lives in the database, ingested through
+    ``POST /api/regulations/ingest`` and persisted with its embeddings. It is
+    not rebuilt at startup: an embedding pass over a real corpus is minutes of
+    work, and doing it per process would make the API's readiness depend on a
+    model being reachable.
+    """
     yield
 
 
@@ -51,6 +48,7 @@ app.include_router(documents.router, prefix=settings.api_prefix)
 app.include_router(assessments.router, prefix=settings.api_prefix)
 app.include_router(investigation.router, prefix=settings.api_prefix)
 app.include_router(llm.router, prefix=settings.api_prefix)
+app.include_router(rag.router, prefix=settings.api_prefix)
 
 
 @app.get("/health", tags=["meta"])

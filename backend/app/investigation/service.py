@@ -1544,10 +1544,10 @@ async def regulatory_view(
     from . import regulatory as reg
 
     round_ = await resolve_round(session, case_id, round_number)
+    loaded = await reg.corpus_loaded(session)
+    name = await reg.corpus_name(session)
     if round_ is None:
-        return S.RegulatoryView(
-            round_number=0, corpus_loaded=reg.corpus_loaded(), corpus_name=reg.corpus_name(), entries=[]
-        )
+        return S.RegulatoryView(round_number=0, corpus_loaded=loaded, corpus_name=name, entries=[])
 
     entries: list[S.RegulatoryEntry] = []
     for state, flag in await _flag_rows(session, round_):
@@ -1580,8 +1580,8 @@ async def regulatory_view(
         )
     return S.RegulatoryView(
         round_number=round_.round_number,
-        corpus_loaded=reg.corpus_loaded(),
-        corpus_name=reg.corpus_name(),
+        corpus_loaded=loaded,
+        corpus_name=name,
         entries=entries,
     )
 
@@ -2128,6 +2128,10 @@ async def enrich_round(
 
     narratives = citations = 0
     agent = FlagHypothesisAgent(llm)
+    # The period comes from the case, so version resolution has the dates it
+    # needs even when no return has been uploaded.
+    period_start, period_end = await reg.period_for(session, case_id)
+    corpus_name = await reg.corpus_name(session) or ""
 
     for state, flag in await _flag_rows(session, round_):
         definition = DEFINITIONS_BY_CODE.get(flag.flag_code)
@@ -2163,17 +2167,25 @@ async def enrich_round(
 
         if definition and definition.regulatory_tags:
             try:
-                for passage in await reg.retrieve_for_tags(llm, definition.regulatory_tags):
+                for passage in await reg.retrieve_for_tags(
+                    session,
+                    llm,
+                    definition.regulatory_tags,
+                    period_start=period_start,
+                    period_end=period_end,
+                    case_reference=case_number,
+                ):
                     session.add(
                         RegulatoryCitation(
                             flag_state_id=state.id,
                             source_document=passage["source_document"],
                             article=passage["article"],
+                            citation_id=passage.get("citation_id", ""),
                             extract=passage["extract"],
                             relevance=f"Retrieved for: {', '.join(definition.regulatory_tags)}",
                             applicability=passage["applicability"],
                             retrieval_score=Decimal(str(round(passage["score"], 4))),
-                            corpus_name=reg.corpus_name() or "",
+                            corpus_name=corpus_name,
                             corpus_version=passage.get("corpus_version", ""),
                             language=passage.get("language", ""),
                             paragraph=passage.get("paragraph", ""),

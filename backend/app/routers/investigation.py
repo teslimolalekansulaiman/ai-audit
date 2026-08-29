@@ -47,6 +47,7 @@ from ..investigation.models import (
 )
 from ..models import CaseDocument
 from ..observability import build_traced_llm_service
+from ..rag import source as rag_source
 
 router = APIRouter(prefix="/cases/{case_id}/investigation", tags=["investigation"])
 
@@ -577,10 +578,25 @@ async def run_investigation(
     The pipeline never concludes the audit. It produces findings the auditor
     decides on, and a decision is the only thing that reaches a report.
     """
-    await _require_case(session, case_id)
+    case = await _require_case(session, case_id)
     llm, _ = build_traced_llm_service()
+    # The corpus, restricted to the versions that governed this case's period.
+    # Passed in rather than looked up inside the pipeline, so the investigator
+    # still depends on the port and not on there being a corpus at all.
+    regulation = await rag_source.build(
+        session,
+        llm,
+        period_start=case.tax_period_from,
+        period_end=case.tax_period_to,
+        case_id=case.case_number,
+    )
     run, error = await agent_service.investigate(
-        session, case_id, payload.round_number, llm, actor=payload.actor
+        session,
+        case_id,
+        payload.round_number,
+        llm,
+        regulation=regulation,
+        actor=payload.actor,
     )
     if run is None:
         raise HTTPException(

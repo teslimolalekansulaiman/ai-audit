@@ -28,11 +28,6 @@ class Settings(BaseSettings):
     # Echo SQL to the log. Useful while developing migrations.
     sql_echo: bool = False
 
-    # Ingests the bundled illustrative passages at startup so the regulatory tab
-    # has something to retrieve. Turn this off once a real corpus loader exists:
-    # the tab states plainly that nothing is loaded rather than inventing law.
-    load_demo_regulatory_corpus: bool = True
-
     @property
     def sync_database_url(self) -> str:
         """Alembic and the seed script run synchronously against the same database."""

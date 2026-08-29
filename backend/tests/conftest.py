@@ -38,6 +38,7 @@ from app.models import (  # noqa: E402,F401
     Taxpayer,
     TaxpayerActivity,
 )
+from app.rag import models as rag_models  # noqa: E402,F401
 
 _ADMIN_DSN = TEST_DATABASE_URL.replace("postgresql+psycopg://", "postgresql://")
 
@@ -52,9 +53,22 @@ def _ensure_database() -> None:
             conn.execute(f'CREATE DATABASE "{target}"')
 
 
+#: Postgres extensions the schema depends on. pgvector holds the embeddings;
+#: pg_trgm backs the fuzzy article-title match that finds a provision when the
+#: question uses the singular and the heading uses a broken plural.
+_EXTENSIONS = ("vector", "pg_trgm")
+
+
+def _ensure_extensions() -> None:
+    with psycopg.connect(_ADMIN_DSN, autocommit=True) as conn:
+        for extension in _EXTENSIONS:
+            conn.execute(f"CREATE EXTENSION IF NOT EXISTS {extension}")
+
+
 @pytest.fixture(scope="session")
 def database() -> None:
     _ensure_database()
+    _ensure_extensions()
     engine = create_engine(TEST_DATABASE_URL)
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)

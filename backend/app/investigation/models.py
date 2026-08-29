@@ -596,6 +596,11 @@ class RegulatoryCitation(Base):
     # differently, and an article without its paragraph sends the reader to
     # several pages. All three are needed to go and check.
     corpus_version: Mapped[str] = mapped_column(String(80), nullable=False, server_default="")
+    #: The corpus's own identifier for this passage. Deterministic, stable
+    #: across re-ingestion, and the only thing a generated finding is permitted
+    #: to cite - so a citation stored here can be resolved back to the exact
+    #: passage that was retrieved, years later.
+    citation_id: Mapped[str] = mapped_column(String(200), nullable=False, server_default="")
     language: Mapped[str] = mapped_column(String(16), nullable=False, server_default="")
     paragraph: Mapped[str] = mapped_column(String(80), nullable=False, server_default="")
     created_at: Mapped[datetime] = _now()

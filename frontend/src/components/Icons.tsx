@@ -135,3 +135,14 @@ export function InfoIcon({ className = 'h-5 w-5' }: IconProps) {
     </svg>
   )
 }
+
+/** The regulatory corpus: a bound instrument, not a generic document. */
+export function LawBookIcon({ className = base }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" className={className} aria-hidden="true">
+      <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H19v15H6.5A2.5 2.5 0 0 0 4 20.5V5.5Z" strokeLinejoin="round" />
+      <path d="M19 18v3H6.5A2.5 2.5 0 0 1 4 18.5" strokeLinejoin="round" />
+      <path d="M9 7.5h6M9 11h4" strokeLinecap="round" />
+    </svg>
+  )
+}
