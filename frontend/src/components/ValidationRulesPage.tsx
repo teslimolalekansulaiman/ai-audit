@@ -117,33 +117,41 @@ function DocumentGroup({
   const empty = group.rules.length === 0
   const stated = group.rules.filter((rule) => rule.expectedCondition).length
 
+  // A group with nothing to open is not a control. Rendering it as a disabled
+  // button put the one sentence that matters - that nothing checks this
+  // document - inside something a keyboard user tabs straight past, and claimed
+  // through aria-expanded that it expands.
+  if (empty) {
+    return (
+      <section className="rounded-xl border border-slate-200 bg-white px-5 py-3.5 pl-12">
+        <h2 className="text-sm font-semibold text-slate-900">{group.label}</h2>
+        <p className="text-xs text-slate-500">
+          The platform reads this document, and no deterministic rule examines it.
+        </p>
+      </section>
+    )
+  }
+
   return (
     <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
       <button
         type="button"
         onClick={onToggle}
-        disabled={empty}
         aria-expanded={isOpen}
-        className={`flex w-full items-center gap-3 px-5 py-3.5 text-left transition ${
-          empty ? 'cursor-default' : 'hover:bg-slate-50'
-        }`}
+        className="flex w-full items-center gap-3 px-5 py-3.5 text-left transition hover:bg-slate-50"
       >
         <ChevronIcon
-          className={`h-4 w-4 shrink-0 transition ${empty ? 'invisible' : ''} ${
-            isOpen ? 'text-slate-400' : '-rotate-90 text-slate-400'
-          }`}
+          className={`h-4 w-4 shrink-0 text-slate-400 transition ${isOpen ? '' : '-rotate-90'}`}
         />
         <span className="min-w-0 flex-1">
           <span className="block text-sm font-semibold text-slate-900">{group.label}</span>
           <span className="block text-xs text-slate-500">
-            {empty
-              ? 'The platform reads this document, and no deterministic rule examines it.'
-              : `${group.rules.length} check(s) · ${stated} state a condition to meet`}
+            {group.rules.length} check(s) · {stated} state a condition to meet
           </span>
         </span>
       </button>
 
-      {isOpen && !empty ? <RuleTable rules={group.rules} /> : null}
+      {isOpen ? <RuleTable rules={group.rules} /> : null}
     </section>
   )
 }
