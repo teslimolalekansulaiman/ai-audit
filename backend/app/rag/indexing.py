@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from sqlalchemy import Select, and_, func, or_, select, text
@@ -368,6 +369,35 @@ async def parent_of(session: AsyncSession, chunk: RegulatoryChunk) -> Regulatory
     if chunk.parent_chunk_id is None:
         return None
     return await session.get(RegulatoryChunk, chunk.parent_chunk_id)
+
+
+async def whole_articles(
+    session: AsyncSession, version_ids: Sequence[uuid.UUID], *, include_annex: bool = False
+) -> list[RegulatoryChunk]:
+    """Every article of the named versions, one chunk each, in reading order.
+
+    The sweep needs the corpus as a *list to work through* rather than as
+    something to search, which is the opposite of every other query here. An
+    article the retriever would never surface for any question the case raises
+    is exactly the one worth screening deliberately: nobody thought to ask.
+
+    Annex material is excluded by default. It is the amendment-history tables,
+    where a superseded wording sits beside the one that replaced it, and
+    screening a repealed clause as though it were in force is the version error
+    this whole layer exists to prevent.
+    """
+    if not version_ids:
+        return []
+    query = (
+        select(RegulatoryChunk)
+        .where(RegulatoryChunk.version_id.in_(list(version_ids)))
+        .where(RegulatoryChunk.chunk_type == "ARTICLE")
+        .where(RegulatoryChunk.article_number.isnot(None))
+        .order_by(RegulatoryChunk.version_id, RegulatoryChunk.position)
+    )
+    if not include_annex:
+        query = query.where(RegulatoryChunk.in_annex.is_(False))
+    return list((await session.execute(query)).scalars().unique().all())
 
 
 async def article_chunks(

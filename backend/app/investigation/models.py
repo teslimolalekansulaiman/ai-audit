@@ -21,6 +21,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Identity,
+    Index,
     Integer,
     Numeric,
     String,
@@ -1266,3 +1267,156 @@ class SpecException(Base):
     unconfirmed_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
     first_seen_at: Mapped[datetime] = _now()
     last_seen_at: Mapped[datetime] = _now()
+
+
+class RegulatorySweep(Base):
+    """One pass of the corpus over one case's file.
+
+    Pinned to a round like everything else here: the corpus has versions and the
+    file has versions, and a sweep is a statement about one pairing of them.
+    Re-running against a replaced register produces a new sweep rather than
+    editing this one, so "what did we look at in round 2" stays answerable.
+    """
+
+    __tablename__ = "regulatory_sweeps"
+
+    id: Mapped[uuid.UUID] = _pk()
+    case_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("audit_cases.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    round_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("investigation_rounds.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    round_number: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+    #: Which versions of which instruments were swept, from the resolver. A
+    #: sweep whose version resolution was uncertain says so here rather than
+    #: presenting its coverage as though the period were settled.
+    version_resolution: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    articles_in_scope: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    articles_screened: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    #: Limitations of the pass itself - a truncated read, an unresolved period.
+    notes: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    prompt_versions: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    created_at: Mapped[datetime] = _now()
+
+    coverage: Mapped[list["ArticleCoverage"]] = relationship(
+        back_populates="sweep", cascade="all, delete-orphan"
+    )
+    candidates: Mapped[list["RegulatoryCandidate"]] = relationship(
+        back_populates="sweep", cascade="all, delete-orphan"
+    )
+
+
+class ArticleCoverage(Base):
+    """What became of one article, including the articles that produced nothing.
+
+    This table is the answer to "did you look at Article 50?", and it exists
+    because the honest answer cannot come from a model's recollection. The
+    findings screen shows candidates; an article that imposed no testable
+    obligation, or one that did and could not be tested against this file, never
+    reaches that screen and is exactly what an auditor will ask about.
+
+    It is CLAUDE.md rule 2 turned on the corpus: an article never screened and
+    an article screened and found silent look identical in an empty findings
+    list, and only one of them means it was considered.
+    """
+
+    __tablename__ = "regulatory_article_coverage"
+    __table_args__ = (
+        UniqueConstraint("sweep_id", "citation_id", name="uq_article_coverage"),
+        Index("ix_article_coverage_lookup", "case_id", "article_number"),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    sweep_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("regulatory_sweeps.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    case_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("audit_cases.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+
+    #: Minted at ingestion from the document's own structure. Never composed.
+    citation_id: Mapped[str] = mapped_column(String(200), nullable=False, index=True)
+    document_code: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    article_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    article_title: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+    #: TESTABLE, NOT_TESTABLE, NO_OBLIGATION, NOT_SCREENED.
+    verdict: Mapped[str] = mapped_column(String(16), nullable=False, default="NOT_SCREENED")
+    #: What the article requires, in its own terms. Empty where it requires
+    #: nothing of a taxpayer.
+    obligation: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: Why this verdict - and for NOT_TESTABLE, the document or column missing.
+    reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: READ_LINES or MEASURE, where one was derived.
+    method: Mapped[str | None] = mapped_column(String(16), nullable=True)
+
+    lines_examined: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    #: Lines the classifier could not decide. Carried beside the count that was
+    #: examined, because a pass that could not read a third of the population
+    #: is a different claim from one that read all of it.
+    lines_unclear: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    produced_candidate: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    #: True where the article's text was cut for the screening call, so the
+    #: record never implies more was read than was.
+    text_truncated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+    sweep: Mapped[RegulatorySweep] = relationship(back_populates="coverage")
+
+
+class RegulatoryCandidate(Base):
+    """Something worth an auditor's attention that no rule could have raised.
+
+    A candidate, not a finding, and not a flag: it is what one article's own
+    criteria found when applied to the lines. Whether the taxpayer breached the
+    article turns on facts the register does not carry, which is why the
+    exceptions the article states travel with it and why the route out is an
+    auditor's decision, exactly as it is for an agent finding.
+
+    Every figure below was computed in Python from ``engaged_rows``. The model
+    that classified those rows was never shown an amount.
+    """
+
+    __tablename__ = "regulatory_candidates"
+
+    id: Mapped[uuid.UUID] = _pk()
+    sweep_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("regulatory_sweeps.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    case_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("audit_cases.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+
+    citation_id: Mapped[str] = mapped_column(String(200), nullable=False, index=True)
+    document_code: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    article_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    article_title: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+    obligation: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: What marked a line as engaging the article, in the article's own terms.
+    criteria: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    dataset: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    #: The article's own exceptions, which an auditor must weigh before this
+    #: becomes a finding. An article applied without them produces wrong answers.
+    disqualifying_facts: Mapped[list] = mapped_column(ARRAY(Text), nullable=False, default=list)
+    what_would_settle_it: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+    #: The rows themselves, each with the reason the classifier gave. An
+    #: auditor cannot open a statistic.
+    engaged_rows: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    excluded_rows: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    unclear_rows: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+
+    lines_examined: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    #: The whole register, so what was read is read against what was there.
+    population: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    amount: Mapped[Decimal] = _money(nullable=False, default=Decimal("0.00"))
+    #: VAT *recorded on* the engaged lines - not an assessment. One line may
+    #: aggregate two supplies, and whether the deduction falls away turns on
+    #: evidence the register does not hold.
+    vat_at_risk: Mapped[Decimal] = _money(nullable=False, default=Decimal("0.00"))
+
+    created_at: Mapped[datetime] = _now()
+
+    sweep: Mapped[RegulatorySweep] = relationship(back_populates="candidates")

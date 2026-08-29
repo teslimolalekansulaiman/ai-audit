@@ -268,6 +268,16 @@ class RegulatoryChunk(Base):
 
     version: Mapped[RegulatoryDocumentVersion] = relationship(lazy="joined")
 
+    @property
+    def document_code(self) -> str:
+        """The instrument this chunk belongs to.
+
+        Derived rather than stored: the code lives on the document and copying
+        it here would let the two disagree. Both relationships on the path load
+        eagerly, so reading it does not emit a query.
+        """
+        return self.version.document.code
+
 
 class RegulatoryEmbedding(Base):
     """One chunk's vector under one embedding model.

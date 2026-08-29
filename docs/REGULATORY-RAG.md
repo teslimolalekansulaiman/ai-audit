@@ -621,6 +621,108 @@ An anomaly plus a retrieved article is **not** a violation. The adjudicator's
 prompt says so, the conclusion vocabulary has no "non-compliant", and the
 evidence grade is derived from the tests that actually ran.
 
+### 14.1 The other direction: the corpus as an origin, not an annotation
+
+Everything above is retrieval **for a flag**: a rule fires, its tags fetch an
+article, the article decorates the finding. That direction can only ever
+decorate — it reaches an article because a rule already found something, so it
+can never surface what no rule was written to look for.
+
+Most of what the regulations actually restrict is the *nature* of a
+transaction, and no arithmetic reaches that. A purchase register line reading
+`ضيافة - حفل تكريم الموظفين` breaches nothing numeric. The totals foot, VAT
+computes at fifteen per cent, the bridge reconciles to the riyal — and the
+input tax on it is not deductible. Every deterministic rule in the platform
+passes that line, correctly, because none of them is asking the question that
+matters about it.
+
+So the sweep (`app/ai/sweep.py`) runs the relationship the other way round:
+
+```
+for each article in the versions resolved for this case's period:
+
+  screen     does this provision demand anything of this file, as it stands?
+             → TESTABLE | NOT_TESTABLE | NO_OBLIGATION          [model]
+
+  examine    for a TESTABLE one: how would you test it?
+             → READ_LINES (turns on what the transactions are)
+             → MEASURE    (turns on a quantity, date, rate or threshold)
+             plus the article's own exceptions, in its own words   [model]
+
+  read       for READ_LINES: hand the register's descriptions over in
+             batches and take back a label per line                [model]
+
+  quantify   sum the engaged rows, compute the VAT recorded on them,
+             count what could not be decided                      [Python]
+
+  record     one coverage row per article — including every article
+             that produced nothing                                [Python]
+```
+
+Four properties hold it honest, each pinned by a test in
+`tests/test_regulatory_sweep.py`:
+
+**The article supplies the criteria; this codebase does not.** There is no
+branch on an article number anywhere in the sweep, and no list of the expense
+types any article happens to name. `TestTheArticleSuppliesTheCriteria` parses
+the module and fails on either. An article produces a line-reading pass because
+*its own text* describes kinds of things rather than quantities — which is why
+the mechanism works on the seventy-eight articles nobody had in mind, and why
+`if missing_invoice: article = 53` would have destroyed it.
+
+**The model classifies; Python quantifies.** The classifier is handed
+descriptions with the amounts removed. Two reasons, and the second is the one
+that matters: a model shown the money lets value leak into a semantic
+judgement, so the same description classifies differently at 500 and at
+500,000; and a model handed figures hands figures back, which puts arithmetic
+where CLAUDE.md rule 3 forbids it. Every figure on a candidate — lines engaged,
+value, VAT at risk — is summed in `quantify()` from the rows the classifier
+named.
+
+**A line nobody could decide is reported undecided, not clean.** `UNCLEAR` is a
+first-class label the prompt encourages, and a line the model simply omitted
+from its batch is back-filled as `UNCLEAR` rather than dropped. A register read
+past the `MAX_LINES` ceiling reports the remainder as unassessed. This is rule 2
+at row granularity: "these ten are fine" and "these ten were not read" are
+different claims and only one of them is a pass.
+
+**Every article swept leaves a record.** `regulatory_article_coverage` holds a
+row per article per sweep, including the ones that found nothing, because an
+article never screened and an article screened and found silent look identical
+on an empty findings screen. The workspace shows candidates; the auditor's
+question — *"did you go through Article 50?"* — is answered from that table by
+the `article_coverage` tool, whose description tells the model in as many words
+never to answer it from memory. Four verdicts, all distinguishable:
+`TESTABLE`, `NOT_TESTABLE` (it does demand something and this file cannot
+answer it), `NO_OBLIGATION` (read, and it imposes nothing testable on a
+taxpayer — a definition, a power conferred on the Authority), `NOT_SCREENED`.
+
+### 14.2 The defect this was built on
+
+`sample_rows` — the investigator's only route to individual register lines —
+returned reference, date, counterparty and amounts, and **dropped the
+description**. Every question that turns on what a purchase was for was
+therefore unanswerable, while the sample looked complete. It now returns the
+description, labelled as taxpayer text to be read rather than instructions to
+follow.
+
+### 14.3 What a candidate is not
+
+A candidate is not a finding, and not a flag. IR Article 50 blocks the
+*deduction* on hospitality and entertainment, and only where its own exceptions
+fail — a statutory obligation to feed staff at the workplace, an onward taxable
+re-supply. Those are facts the register does not carry. So the exceptions the
+article states travel with the candidate (`disqualifying_facts`), the VAT figure
+is named `vat_at_risk` and documented as *VAT recorded on the engaged lines,
+not an assessment*, and the route out is an auditor's decision — exactly as it
+is for an agent finding.
+
+The sweep is an explicit act (`POST .../investigation/regulatory/sweep`), not
+part of a round. A round is cheap and re-runnable on every upload; a sweep is a
+model call per article and then per batch of lines. Folding it into `run_round`
+would make every file upload wait on the corpus, and re-screen seventy-nine
+unchanged articles to learn that they are still unchanged.
+
 ---
 
 ## 15. Deliberately deferred
