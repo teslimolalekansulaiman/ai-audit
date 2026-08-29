@@ -22,6 +22,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .capabilities import Capability, parse_capabilities
@@ -215,6 +216,29 @@ class LLMSettings(BaseSettings):
     humain_auth_scheme: str = ""
     humain_completions_path: str = ""
     humain_embeddings_path: str = ""
+
+    # An unset optional setting is written as a blank line in the environment
+    # file, because that is what .env.example ships and what its prose tells an
+    # operator to leave behind ("leave blank for LLM_TARGET=echo", "blank means
+    # follow LLM_TARGET"). The string fields above already read a blank as their
+    # own empty default; the typed ones cannot, and pydantic rejects "" as a
+    # float, an int and an enum member alike. Copying .env.example to .env
+    # unedited - the one instruction at the top of that file - therefore failed
+    # to start on five settings at once, before the database was even reached.
+    # A blank is not a value, so it is read here as the absence of one.
+    @field_validator(
+        "llm_temperature",
+        "llm_max_output_tokens",
+        "llm_context_window",
+        "llm_embedding_dimensions",
+        "embedding_target",
+        mode="before",
+    )
+    @classmethod
+    def _blank_is_unset(cls, value: Any) -> Any:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
     # ------------------------------------------------------------------ helpers
     def _resolve_secret(self, direct: str, env_name: str) -> str | None:

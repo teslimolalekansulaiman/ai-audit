@@ -1,6 +1,7 @@
 """Configuration drives model selection - nothing else does."""
 
 import pytest
+from pydantic import ValidationError
 
 from app.llm import LLMConfigurationError, LLMSettings, LLMTarget, ModelRole
 from app.llm.adapters import build_adapter
@@ -163,9 +164,7 @@ class TestReadiness:
         citations still do not appear. The blocker names the corpus, because
         that is the thing they would have to go and fix.
         """
-        capability = (await client.get("/api/llm/readiness")).json()["capabilities"][
-            "regulatory_citation"
-        ]
+        capability = (await client.get("/api/llm/readiness")).json()["capabilities"]["regulatory_citation"]
         assert "corpus" in capability["blocked_by"]
         assert "invented" in capability["degrades_to"]
         # And it carries what is loaded, so "no citations" and "no corpus" are
@@ -177,3 +176,71 @@ class TestReadiness:
         body = (await client.get("/api/llm/readiness")).json()
         assert body["read_only_in_conversation"] is True
         assert [t["name"] for t in body["tools"] if t["mutates"]] == ["run_probe"]
+
+
+class TestABlankSettingIsAnUnsetOne:
+    """`.env.example` is copied to `.env` verbatim, and says so on line 1.
+
+    Its prose treats a blank as the way to leave a setting alone - "leave blank
+    for LLM_TARGET=echo", "blank means follow LLM_TARGET" - so a blank has to
+    mean what the file says it means. The string settings always read one as
+    their own empty default; the optional typed ones could not, and the file
+    ships five of them blank, so the documented setup path raised five
+    validation errors at once before any application code ran.
+    """
+
+    BLANK_IN_THE_FILE = {
+        "llm_context_window": "LLM_CONTEXT_WINDOW",
+        "llm_temperature": "LLM_TEMPERATURE",
+        "llm_max_output_tokens": "LLM_MAX_OUTPUT_TOKENS",
+        "llm_embedding_dimensions": "LLM_EMBEDDING_DIMENSIONS",
+        "embedding_target": "EMBEDDING_TARGET",
+    }
+
+    def test_every_blank_typed_setting_reads_as_unset(self):
+        settings = LLMSettings(**dict.fromkeys(self.BLANK_IN_THE_FILE, ""))
+        for field in self.BLANK_IN_THE_FILE:
+            assert getattr(settings, field) is None, f"{field} must read a blank as unset"
+
+    def test_whitespace_is_blank_too(self):
+        """An operator who cleared a value may well have left the space behind."""
+        assert LLMSettings(llm_temperature="  ").llm_temperature is None
+
+    def test_a_blank_embedding_target_still_follows_the_platform(self):
+        """The behaviour the comment in .env.example promises for a blank."""
+        settings = LLMSettings(llm_target="anthropic", embedding_target="")
+        assert settings.resolved_embedding_target is LLMTarget.ANTHROPIC
+
+    def test_a_real_value_is_still_read(self):
+        """The blank is special; a configured value is untouched."""
+        settings = LLMSettings(
+            llm_temperature="0.2",
+            llm_max_output_tokens="4096",
+            llm_context_window="200000",
+            llm_embedding_dimensions="1024",
+            embedding_target="humain",
+        )
+        assert (settings.llm_temperature, settings.llm_max_output_tokens) == (0.2, 4096)
+        assert (settings.llm_context_window, settings.llm_embedding_dimensions) == (200000, 1024)
+        assert settings.embedding_target is LLMTarget.HUMAIN
+
+    def test_a_value_that_is_not_a_number_is_still_rejected(self):
+        """Reading a blank as unset must not turn into reading anything as unset."""
+        with pytest.raises(ValidationError):
+            LLMSettings(llm_temperature="warm")
+
+    def test_the_shipped_example_file_declares_these_blank(self):
+        """If the file stops shipping them blank this test should be revisited.
+
+        It pins the reason the validator exists rather than the validator, so
+        the two cannot drift apart silently.
+        """
+        from pathlib import Path
+
+        example = Path(__file__).resolve().parents[2] / ".env.example"
+        declared = {
+            line.split("=", 1)[0]
+            for line in example.read_text().splitlines()
+            if "=" in line and not line.startswith("#") and not line.split("=", 1)[1].strip()
+        }
+        assert set(self.BLANK_IN_THE_FILE.values()) <= declared
