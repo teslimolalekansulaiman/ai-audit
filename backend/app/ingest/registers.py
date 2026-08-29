@@ -12,6 +12,7 @@ from decimal import Decimal
 
 from ..domain.documents import DocumentKind
 from ..domain.money import implied_rate, total
+from .canonical import schema_for
 from .mapping import ColumnMatch
 from .tabular import ParsedTable, SkippedRow, parse_table
 
@@ -211,4 +212,12 @@ def _missing(table: ParsedTable) -> list[str]:
     """
     if table.mapping is None:
         return []
-    return [b.field for b in table.mapping.bindings if b.column_index is None]
+    # A field the template in use does not carry is not a gap: reporting it
+    # every time would put four permanent entries on a screen whose whole
+    # purpose is to say what is unusual about this file.
+    unexpected = {f.name for f in schema_for(table.kind) if not f.expected}
+    return [
+        b.field
+        for b in table.mapping.bindings
+        if b.column_index is None and b.field not in unexpected
+    ]
