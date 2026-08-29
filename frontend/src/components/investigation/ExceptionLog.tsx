@@ -112,15 +112,23 @@ export function ExceptionLog({
           of health on its own — see what could not run below.
         </Notice>
       ) : (
-        <Panel
-          title="Issues"
-          subtitle={
-            live.length > liveIssues.length
-              ? `${count(liveIssues.length)} causes behind ${count(live.length)} affected transactions, worst first`
-              : `${count(liveIssues.length)} open against this case, worst first`
-          }
-        >
-          <ul className="divide-y divide-slate-100">
+        /* Collapsed, because the Investigation section already carries these
+           causes with their transactions, evidence and regulation. What only
+           lives here is the disposition - accepting an exception with a reason,
+           or marking it resolved - which is what the sign-off gate counts. An
+           auditor reading the checks is not shown the same issues a third time;
+           one who has come to dispose of one opens it. */
+        <details className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+          <summary className="cursor-pointer px-5 py-3.5 text-sm text-slate-700 transition hover:bg-slate-50">
+            <span className="font-medium text-slate-900">Record a disposition</span>
+            <span className="ml-2 text-xs text-slate-500">
+              {live.length > liveIssues.length
+                ? `${count(liveIssues.length)} cause(s) behind ${count(live.length)} affected transactions`
+                : `${count(liveIssues.length)} open against this case`}
+              {' · accept with a reason, or mark resolved'}
+            </span>
+          </summary>
+          <ul className="divide-y divide-slate-100 border-t border-slate-100">
             {liveIssues.map((issue) => (
               <IssueRow
                 key={issue.key}
@@ -131,7 +139,7 @@ export function ExceptionLog({
               />
             ))}
           </ul>
-        </Panel>
+        </details>
       )}
 
       <PendingPanel pending={view.pending} />

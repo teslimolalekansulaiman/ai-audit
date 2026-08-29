@@ -1,26 +1,20 @@
 import { useCallback, useEffect, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import type {
-  EvidenceView, FlagsView, InvestigationSummary, InvestigatorView, OutcomeView,
-  ReconciliationView, RegulatoryView, TimelineEntry, ValidationView,
+  EvidenceView, InvestigationSummary, OutcomeView, TimelineEntry,
 } from '../../investigation/types'
-import { GATED_TABS, INVESTIGATION_TABS, type InvestigationTabKey } from '../../navigation'
-
-/** Tabs that do not need a pinned round to have something to say. */
-const RUNS_WITHOUT_A_ROUND: ReadonlySet<string> = new Set(['history', 'validation', 'reconciliation'])
+import {
+  DEFAULT_ANALYSIS_SECTION, INVESTIGATION_TABS,
+  type AnalysisSectionKey, type InvestigationTabKey,
+} from '../../navigation'
 import { StateNotice } from '../StateNotice'
-import { DataDocumentsTab } from './DataDocumentsTab'
-import { JourneyStrip } from './JourneyStrip'
-import { OutcomeTab } from './OutcomeTab'
-import { ReportTab } from './ReportTab'
-import { EvidenceTab } from './EvidenceTab'
+import { AnalysisTab } from './AnalysisTab'
 import { CaseChat, CaseChatButton } from './CaseChat'
-import { FlagsTab } from './FlagsTab'
-import { InvestigationTab } from './InvestigationTab'
+import { DataDocumentsTab } from './DataDocumentsTab'
+import { FindingsTab } from './FindingsTab'
 import { HistoryTab } from './HistoryTab'
-import { ReconciliationTab } from './ReconciliationTab'
-import { RegulatoryTab } from './RegulatoryTab'
-import { ValidationTab } from './ValidationTab'
+import { JourneyStrip } from './JourneyStrip'
+import { RequestTracking } from './RequestTracking'
 
 interface Props {
   caseId: string
@@ -28,17 +22,35 @@ interface Props {
   onSelectTab: (tab: InvestigationTabKey) => void
 }
 
+/**
+ * One case, in three tabs.
+ *
+ * Documents is what there is to work with, Analysis is the work, and Findings
+ * is the conclusion. Everything the system used to expose as its own tab -
+ * validation, reconciliation, flags, the investigator, evidence, regulation,
+ * the outcome - sits inside one of those three now, because the auditor is
+ * working a case rather than touring an architecture.
+ *
+ * The round belongs to the workspace rather than to a tab: an auditor looking
+ * at round 2 is looking at round 2 everywhere, and having each screen carry
+ * its own selector made that a thing to remember.
+ */
 export function InvestigationWorkspace({ caseId, tab, onSelectTab }: Props) {
   const [summary, setSummary] = useState<InvestigationSummary | null>(null)
+  const [outcome, setOutcome] = useState<OutcomeView | null>(null)
+  const [evidence, setEvidence] = useState<EvidenceView | null>(null)
+  const [timeline, setTimeline] = useState<TimelineEntry[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [reload, setReload] = useState(0)
   const [isRunning, setIsRunning] = useState(false)
   const [chatOpen, setChatOpen] = useState(false)
-  /** null while unknown; the report tab stays gated until the outcome says so. */
-  const [finalized, setFinalized] = useState<boolean | null>(null)
-  const [outcome, setOutcome] = useState<OutcomeView | null>(null)
+  const [chatQuestion, setChatQuestion] = useState('')
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [section, setSection] = useState<AnalysisSectionKey>(DEFAULT_ANALYSIS_SECTION)
   /** null means "latest"; a number pins every tab to that round. */
   const [pinnedRound, setPinnedRound] = useState<number | null>(null)
+
+  const refresh = useCallback(() => setReload((value) => value + 1), [])
 
   useEffect(() => {
     let cancelled = false
@@ -51,22 +63,22 @@ export function InvestigationWorkspace({ caseId, tab, onSelectTab }: Props) {
     return () => { cancelled = true }
   }, [caseId, reload])
 
-  const refresh = useCallback(() => setReload((value) => value + 1), [])
-
-  // The Audit Report tab opens only once an outcome has been finalized, so the
-  // workspace tracks that alongside the summary rather than inside the tab.
   useEffect(() => {
     let cancelled = false
-    investigationApi
-      .outcome(caseId)
-      .then((view) => {
-        if (cancelled) return
-        setOutcome(view)
-        setFinalized(view.status === 'FINALIZED')
-      })
-      .catch(() => { if (!cancelled) setFinalized(false) })
+    investigationApi.outcome(caseId).then((view) => { if (!cancelled) setOutcome(view) }).catch(() => {})
     return () => { cancelled = true }
   }, [caseId, reload])
+
+  // Evidence follows the pinned round rather than always being the latest.
+  // Fetching the newest set regardless meant an auditor reading round 1 saw
+  // round 2's requests beside round 1's figures, with nothing saying so.
+  useEffect(() => {
+    let cancelled = false
+    investigationApi.evidence(caseId, pinnedRound)
+      .then((view) => { if (!cancelled) setEvidence(view) })
+      .catch(() => { if (!cancelled) setEvidence(null) })
+    return () => { cancelled = true }
+  }, [caseId, pinnedRound, reload])
 
   const runRound = useCallback(
     async (trigger: 'INITIAL' | 'ENHANCED') => {
@@ -85,6 +97,20 @@ export function InvestigationWorkspace({ caseId, tab, onSelectTab }: Props) {
     [caseId, refresh],
   )
 
+  const askAi = useCallback((question: string) => {
+    setChatQuestion(question)
+    setChatOpen(true)
+  }, [])
+
+  const openHistory = useCallback(() => {
+    setHistoryOpen(true)
+    if (timeline === null) {
+      investigationApi.timeline(caseId)
+        .then((view) => setTimeline(view.entries))
+        .catch(() => setTimeline([]))
+    }
+  }, [caseId, timeline])
+
   if (error && !summary) {
     return <StateNotice tone="error" title="Investigation unavailable" message={error}
                         action={{ label: 'Retry', onClick: refresh }} />
@@ -96,42 +122,46 @@ export function InvestigationWorkspace({ caseId, tab, onSelectTab }: Props) {
   const latest = summary.latestRound
   const viewingRound = pinnedRound ?? latest
   const isPinned = pinnedRound !== null && pinnedRound !== latest
+  const hasRounds = summary.rounds.length > 0
+  // Requests only exist once one has been raised, which is what makes round 2
+  // round 2. In round 1 the whole tracking surface is absent rather than empty.
+  const hasRequests = (evidence?.requests.length ?? 0) > 0
 
   return (
     <div className="space-y-4">
       <JourneyStrip summary={summary} outcome={outcome} cycles={summary.rounds.length} />
 
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <nav className="-mb-px flex flex-wrap gap-1 border-b border-slate-200" aria-label="Investigation sections">
-          {INVESTIGATION_TABS.map((entry) => {
-            const gated = GATED_TABS.has(entry.key) && finalized === false
-            return (
-              <button
-                key={entry.key}
-                type="button"
-                onClick={() => onSelectTab(entry.key)}
-                aria-current={tab === entry.key ? 'page' : undefined}
-                title={gated ? 'Available once the investigation is finalized' : undefined}
-                className={`border-b-2 px-3 py-2 text-sm font-medium transition ${
-                  tab === entry.key
-                    ? 'border-brand-600 text-brand-700'
-                    : gated
-                      ? 'border-transparent text-slate-400 hover:border-slate-200 hover:text-slate-500'
-                      : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-700'
-                }`}
-              >
-                {entry.label}
-                {gated ? <span aria-hidden="true" className="ml-1 text-[10px]">·</span> : null}
-              </button>
-            )
-          })}
+        <nav className="-mb-px flex flex-wrap gap-1 border-b border-slate-200" aria-label="Investigation">
+          {INVESTIGATION_TABS.map((entry) => (
+            <button
+              key={entry.key}
+              type="button"
+              onClick={() => onSelectTab(entry.key)}
+              aria-current={tab === entry.key ? 'page' : undefined}
+              className={`border-b-2 px-4 py-2 text-sm font-medium transition ${
+                tab === entry.key
+                  ? 'border-brand-600 text-brand-700'
+                  : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-700'
+              }`}
+            >
+              {entry.label}
+            </button>
+          ))}
         </nav>
 
         <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={openHistory}
+            className="text-xs text-slate-500 transition hover:text-slate-800"
+          >
+            History
+          </button>
           <CaseChatButton open={chatOpen} onToggle={() => setChatOpen((current) => !current)} />
-          {summary.rounds.length > 0 ? (
+          {hasRounds ? (
             <label className="flex items-center gap-2 text-xs text-slate-600">
-              Viewing
+              Round
               <select
                 value={pinnedRound ?? ''}
                 onChange={(event) => setPinnedRound(event.target.value ? Number(event.target.value) : null)}
@@ -150,124 +180,88 @@ export function InvestigationWorkspace({ caseId, tab, onSelectTab }: Props) {
 
       {isPinned ? (
         <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900">
-          Viewing Round {pinnedRound} as it stood. This is a read-only snapshot of what the system knew at
-          that point.
+          Viewing Round {pinnedRound} as it stood — a read-only snapshot of what was known then.
         </p>
       ) : null}
 
       {error ? <StateNotice tone="error" title="Something went wrong" message={error} /> : null}
 
-      {tab === 'data' ? (
-        <DataDocumentsTab caseId={caseId} summary={summary} isRunning={isRunning}
-                          onRefresh={refresh} onRunRound={runRound} />
-      ) : (
-        <RoundTab key={`${tab}:${viewingRound ?? 'none'}:${reload}`}
-                  caseId={caseId} tab={tab} round={viewingRound ?? null}
-                  hasRounds={summary.rounds.length > 0} onRefresh={refresh}
-                  reportUnlocked={finalized === true}
-                  onGoToEvidence={() => onSelectTab('evidence')}
-                  onGoToReport={() => onSelectTab('report')}
-                  onGoToOutcome={() => onSelectTab('outcome')}
-                  onOpenRound={(value) => setPinnedRound(value)} />
-      )}
+      {/* Once anything has been asked of the taxpayer, what came back leads the
+          tab. In round 1 there is no request and the attached pack is the whole
+          story; from round 2 the auditor's first question is what arrived, and
+          putting that under the pack made them scroll past what they already
+          know to reach what changed. */}
+      {tab === 'documents' ? (
+        <div className="space-y-5">
+          {hasRequests && evidence ? (
+            <section>
+              <h2 className="text-sm font-semibold text-slate-900">
+                Requested and received · round {evidence.roundNumber}
+              </h2>
+              <p className="mt-0.5 mb-3 text-xs text-slate-500">
+                What was asked of the taxpayer, how far each answer got, and anything that arrived
+                against nothing we asked for.
+              </p>
+              <RequestTracking caseId={caseId} view={evidence} onRefresh={refresh} />
+            </section>
+          ) : null}
+          <DataDocumentsTab caseId={caseId} summary={summary} isRunning={isRunning}
+                            onRefresh={refresh} onRunRound={runRound} />
+        </div>
+      ) : null}
+
+      {tab === 'analysis' ? (
+        <AnalysisTab
+          key={`analysis:${viewingRound ?? 'none'}:${reload}`}
+          caseId={caseId}
+          round={viewingRound ?? null}
+          section={section}
+          onSelectSection={setSection}
+          hasRounds={hasRounds}
+          onRefresh={refresh}
+          onAskAi={askAi}
+        />
+      ) : null}
+
+      {tab === 'findings' ? (
+        outcome
+          ? <FindingsTab caseId={caseId} view={outcome} onRefresh={refresh} />
+          : <StateNotice tone="loading" title="Loading" message="Fetching the outcome." />
+      ) : null}
+
+      {/* History is reachable from every tab and is a destination on none of
+          them: it answers "when did that happen", which is a question asked
+          while looking at something else. */}
+      {historyOpen ? (
+        <div className="fixed inset-0 z-40 flex justify-end bg-slate-900/20"
+             onClick={() => setHistoryOpen(false)}>
+          <div className="h-full w-full max-w-xl overflow-y-auto bg-white p-6 shadow-xl"
+               onClick={(event) => event.stopPropagation()}>
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-slate-900">Investigation history</h2>
+              <button type="button" onClick={() => setHistoryOpen(false)}
+                      className="text-xs text-slate-500 hover:text-slate-800">Close</button>
+            </div>
+            {timeline === null ? (
+              <StateNotice tone="loading" title="Loading" message="Fetching the timeline." />
+            ) : (
+              <HistoryTab entries={timeline} onOpenRound={(value) => {
+                setPinnedRound(value)
+                setHistoryOpen(false)
+              }} />
+            )}
+          </div>
+        </div>
+      ) : null}
 
       <CaseChat
         caseId={caseId}
         round={viewingRound ?? null}
         open={chatOpen}
+        question={chatQuestion}
+        onQuestionChange={setChatQuestion}
         onClose={() => setChatOpen(false)}
       />
     </div>
   )
-}
-
-/** Loads whichever view the active tab needs, for the round in view. */
-function RoundTab({
-  caseId, tab, round, hasRounds, onRefresh, reportUnlocked,
-  onGoToEvidence, onGoToReport, onGoToOutcome, onOpenRound,
-}: {
-  caseId: string
-  tab: Exclude<InvestigationTabKey, 'data'>
-  round: number | null
-  hasRounds: boolean
-  onRefresh: () => void
-  reportUnlocked: boolean
-  onGoToEvidence: () => void
-  onGoToReport: () => void
-  onGoToOutcome: () => void
-  onOpenRound: (round: number) => void
-}) {
-  const [data, setData] = useState<unknown>(null)
-  const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    let cancelled = false
-    const load = {
-      validation: () => investigationApi.validation(caseId, round),
-      reconciliation: () => investigationApi.reconciliation(caseId, round),
-      flags: () => investigationApi.flags(caseId, round),
-      investigation: () => investigationApi.investigation(caseId, round),
-      evidence: () => investigationApi.evidence(caseId, round),
-      regulatory: () => investigationApi.regulatory(caseId, round),
-      outcome: () => investigationApi.outcome(caseId),
-      report: () => investigationApi.report(caseId),
-      history: () => investigationApi.timeline(caseId),
-    }[tab]
-
-    load()
-      .then((value) => { if (!cancelled) setData(value) })
-      .catch((cause: unknown) => {
-        if (!cancelled) setError(cause instanceof Error ? cause.message : 'Could not load this view.')
-      })
-    return () => { cancelled = true }
-  }, [caseId, tab, round])
-
-  if (tab === 'report') {
-    return <ReportTab caseId={caseId} finalized={reportUnlocked} onGoToOutcome={onGoToOutcome} />
-  }
-  // Validation and Reconciliation run the rulebook live against whatever
-  // documents are attached, so they have something to show before any round has
-  // been run - and what they show is the current answer rather than a pinned
-  // one. Gating them behind a round hid the exception log entirely on a case
-  // where files had been uploaded and nothing else done yet.
-  if (!hasRounds && !RUNS_WITHOUT_A_ROUND.has(tab)) {
-    return (
-      <StateNotice
-        tone="empty"
-        title="No analysis yet"
-        message="Run the initial investigation from Data & Documents to populate this tab."
-      />
-    )
-  }
-  if (error) return <StateNotice tone="error" title="Could not load" message={error} />
-  if (!data) return <StateNotice tone="loading" title="Loading" message="Fetching this view." />
-
-  switch (tab) {
-    case 'validation':
-      return <ValidationTab caseId={caseId} round={round} view={data as ValidationView} />
-    case 'reconciliation':
-      return <ReconciliationTab caseId={caseId} round={round} view={data as ReconciliationView} />
-    case 'flags':
-      return <FlagsTab caseId={caseId} round={round} view={data as FlagsView} onGoToEvidence={onGoToEvidence} />
-    case 'investigation':
-      return (
-        <InvestigationTab
-          caseId={caseId}
-          round={round}
-          view={data as InvestigatorView}
-          onRefresh={onRefresh}
-        />
-      )
-    case 'evidence':
-      return <EvidenceTab caseId={caseId} view={data as EvidenceView} onRefresh={onRefresh} />
-    case 'regulatory':
-      return <RegulatoryTab view={data as RegulatoryView} />
-    case 'outcome':
-      return (
-        <OutcomeTab caseId={caseId} view={data as OutcomeView} onRefresh={onRefresh}
-                    onGoToReport={onGoToReport} />
-      )
-    case 'history':
-      return <HistoryTab entries={(data as { entries: TimelineEntry[] }).entries} onOpenRound={onOpenRound} />
-  }
 }

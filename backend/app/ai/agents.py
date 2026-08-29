@@ -13,6 +13,7 @@ from dataclasses import dataclass
 
 from ..llm import CallContext, Capability, CapabilityRequirement, LLMService, ModelRole, requires
 from . import prompts
+from .parsing import parse_object
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,6 +127,14 @@ class FlagHypothesisAgent(Agent):
     Receives only the computed summary - never a register - and its output is
     stored apart from every measured value, so a hypothesis can never be
     mistaken for a measurement.
+
+    The prompt asks for a JSON object and this reads one back. Returning the
+    completion verbatim put whatever the model actually emitted into the audit
+    file: a compliant model's raw ``{"hypotheses": [...]}`` for the auditor to
+    decipher, and a chatty one's markdown fence and "Here is the JSON you asked
+    for" alongside it. A model that answered in some other shape returns nothing
+    here, and the round stands without a hypothesis - which is the honest
+    outcome, and the one the caller already handles.
     """
 
     spec = AgentSpec(
@@ -146,12 +155,49 @@ class FlagHypothesisAgent(Agent):
         amount_affected: str,
         supporting: str,
     ) -> str:
-        return await self._complete(
-            case_id=case_id,
-            flag_title=flag_title,
-            observation=observation,
-            why_flagged=why_flagged,
-            records_affected=records_affected,
-            amount_affected=amount_affected,
-            supporting=supporting,
+        return _hypothesis_prose(
+            parse_object(
+                await self._complete(
+                    case_id=case_id,
+                    flag_title=flag_title,
+                    observation=observation,
+                    why_flagged=why_flagged,
+                    records_affected=records_affected,
+                    amount_affected=amount_affected,
+                    supporting=supporting,
+                )
+            )
         )
+
+
+def _hypothesis_prose(parsed: dict[str, object] | None) -> str:
+    """The model's own sentences, laid out for a person to read.
+
+    Formatting only. Nothing here summarises, rewrites, joins or infers - every
+    sentence returned is one the model wrote, and an object carrying no usable
+    hypothesis produces an empty string rather than a heading with nothing
+    under it.
+    """
+    if not parsed:
+        return ""
+
+    lines: list[str] = []
+    raw = parsed.get("hypotheses")
+    for entry in raw if isinstance(raw, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        explanation = str(entry.get("explanation") or "").strip()
+        if not explanation:
+            continue
+        lines.append(f"Possible explanation: {explanation}")
+        settles = str(entry.get("evidence_that_would_settle_it") or "").strip()
+        if settles:
+            lines.append(f"What would settle it: {settles}")
+
+    if not lines:
+        return ""
+
+    question = str(parsed.get("priority_question") or "").strip()
+    if question:
+        lines.append(f"Worth asking first: {question}")
+    return "\n".join(lines)

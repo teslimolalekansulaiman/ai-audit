@@ -316,7 +316,7 @@ def net_vat(ctx: RuleContext) -> RuleOutcome:
         "VR-ADJ-001",
         "Previous-period correction within the permitted limit",
         Severity.HIGH,
-        f"Box 14 does not exceed SAR {CORRECTION_LIMIT}, above which an amended return is "
+        f"Box 14 does not exceed SAR {Decimal(CORRECTION_LIMIT):,}, above which an amended return is "
         "generally required.",
         evidence_hints=(DocumentKind.ADJUSTMENT_SCHEDULE, DocumentKind.PREVIOUS_VAT_RETURN),
         regulatory_tags=("correction", "amended return"),

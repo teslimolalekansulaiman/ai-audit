@@ -974,6 +974,8 @@ def _to_row(state: FlagState, flag: AuditFlag) -> S.FlagRow:
         first_raised_round=flag.first_raised_round,
         round_number=state.round_number,
         supporting_rules=len(state.rule_links),
+        observation=state.observation,
+        recommended_step=state.recommended_step,
     )
 
 
@@ -2143,21 +2145,30 @@ async def enrich_round(
                 amount_affected=str(state.amount_affected or "not calculable"),
                 supporting="\n".join(state.evidence_available or []),
             )
-            spec = llm.model_for(agent.spec.role)
-            session.add(
-                FlagNarrative(
-                    flag_state_id=state.id,
-                    kind="HYPOTHESIS",
-                    content=content,
-                    model_role=agent.spec.role.value,
-                    target=llm.target_name,
-                    adapter=llm.adapter_name,
-                    model=spec.model,
-                    prompt_version=agent.spec.prompt.version,
-                    trace_id=sink.last_trace_id if sink else None,
+            # An empty hypothesis is a model that did not answer in the shape
+            # the prompt asked for. A narrative row carrying nothing renders as
+            # an "Assessment" heading with silence beneath it, which reads as
+            # the model having considered the issue and found nothing to say.
+            #
+            # Guarded rather than skipped: the citations below are retrieved for
+            # the flag's regulatory tags and have nothing to do with whether a
+            # model produced a hypothesis for it.
+            if content.strip():
+                spec = llm.model_for(agent.spec.role)
+                session.add(
+                    FlagNarrative(
+                        flag_state_id=state.id,
+                        kind="HYPOTHESIS",
+                        content=content,
+                        model_role=agent.spec.role.value,
+                        target=llm.target_name,
+                        adapter=llm.adapter_name,
+                        model=spec.model,
+                        prompt_version=agent.spec.prompt.version,
+                        trace_id=sink.last_trace_id if sink else None,
+                    )
                 )
-            )
-            narratives += 1
+                narratives += 1
         except Exception:  # noqa: BLE001 - the round stands without a hypothesis
             pass
 

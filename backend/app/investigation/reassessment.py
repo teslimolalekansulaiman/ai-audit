@@ -220,7 +220,7 @@ def _what_changed(built: Reassessment) -> str:
         )
         cleared = delta.amount_cleared
         if cleared is not None and cleared != 0:
-            parts.append(f"The amount under review fell by SAR {cleared}.")
+            parts.append(f"The amount under review fell by SAR {cleared:,.2f}.")
 
     if built.evidence:
         parts.append(

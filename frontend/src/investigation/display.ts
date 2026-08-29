@@ -84,6 +84,34 @@ export const OUTCOME_LABELS: Record<IssueOutcome, string> = {
   NO_FINDING: 'No finding',
 }
 
+/** Said in the auditor's words rather than the enum's. */
+export const APPLICABILITY_LABELS: Record<string, string> = {
+  NOT_ASSESSED: 'Not assessed',
+  POTENTIALLY_APPLICABLE: 'May apply',
+  SUPPORTED: 'Supported by the evidence',
+  NOT_SUPPORTED: 'Contradicted by the evidence',
+  INSUFFICIENT_EVIDENCE: 'Not enough evidence to say',
+  NOT_APPLICABLE: 'Does not apply',
+}
+
+/**
+ * Engine states in plain language.
+ *
+ * Both of these look like jargon and neither can be dropped. "Passed within
+ * tolerance" is a real audit distinction - a register a halala out on every
+ * line and one that is exact are different files. "Ambiguous" is the platform
+ * refusing to guess which of two identically-referenced lines an invoice
+ * belongs to, where guessing would invent a discrepancy. So they are renamed
+ * rather than hidden.
+ */
+export const PLAIN_STATUS: Record<string, string> = {
+  PASS_WITH_TOLERANCE: 'Within tolerance',
+  NOT_RUN: 'Could not be checked',
+  AMBIGUOUS: 'Cannot be matched to one line',
+  ONLY_LEFT: 'Booked, not cleared',
+  ONLY_RIGHT: 'Cleared, not booked',
+}
+
 export const PRIORITY_STYLES: Record<Priority, string> = {
   CRITICAL: 'bg-rose-50 text-rose-700 ring-rose-200',
   HIGH: 'bg-amber-50 text-amber-800 ring-amber-200',
@@ -116,4 +144,27 @@ export function sar(value: string | number | null | undefined): string {
 /** Percentages and counts read better without forced decimals. */
 export function count(value: number): string {
   return value.toLocaleString('en-GB')
+}
+
+/**
+ * Thousands separators on a value already written as a number, and nothing else.
+ *
+ * Not `sar`. The measured values a check reports back are an open set - amounts,
+ * tolerances, rates, counts, dates, references - and forcing two decimals onto
+ * them turns a count of 20 into 20.00 and a rate of 0.15 into money. Grouping
+ * the digits of something that is already a number changes how it reads and
+ * never what it says, so anything that is not a plain number is returned
+ * untouched.
+ *
+ * Done on the string rather than through Number, so a value with more precision
+ * than a float carries does not lose any of it on the way to the screen.
+ */
+export function groupDigits(value: string): string {
+  const trimmed = value.trim()
+  if (!/^-?\d+(\.\d+)?$/.test(trimmed)) return value
+
+  const negative = trimmed.startsWith('-')
+  const [whole, fraction] = (negative ? trimmed.slice(1) : trimmed).split('.')
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+  return `${negative ? '-' : ''}${grouped}${fraction === undefined ? '' : `.${fraction}`}`
 }

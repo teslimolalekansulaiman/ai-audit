@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { investigationApi } from '../../investigation/api'
-import { RULE_STATUS_STYLES, count, humanise, sar } from '../../investigation/display'
+import { RULE_STATUS_STYLES, count, groupDigits, humanise, sar } from '../../investigation/display'
 import type {
   Completeness, ProbeResult, RuleExceptionRow, RuleResult, ValidationView,
 } from '../../investigation/types'
@@ -51,56 +51,50 @@ export function ValidationTab({
       />
 
       {view.sections.length === 0 ? null : (
-        <div className="space-y-4">
-          <div className="border-t border-slate-200 pt-5">
-            <h2 className="text-sm font-semibold text-slate-900">Round analysis</h2>
-            <p className="mt-0.5 text-xs text-slate-500">
-              The pinned analysis behind this case&apos;s audit flags, from round {view.roundNumber}. Unlike
-              the rules above, it does not change when a file is replaced — that takes a new round.
-            </p>
-          </div>
+        <div className="space-y-4 border-t border-slate-200 pt-5">
+          <CompletenessPanel completeness={view.completeness} roundNumber={view.roundNumber} />
 
-          <CompletenessPanel completeness={view.completeness} />
+          <p className="text-sm text-slate-600">
+            {count(totals.rules_passed ?? 0)} passed{' · '}
+            {count(totals.rules_warning ?? 0)} warnings{' · '}
+            {count(totals.rules_exception ?? 0)} require review
+          </p>
 
-      <p className="text-sm text-slate-600">
-        {count(totals.rules_passed ?? 0)} passed{' · '}
-        {count(totals.rules_warning ?? 0)} warnings{' · '}
-        {count(totals.rules_exception ?? 0)} require review
-      </p>
+          {view.sections.map((section) => {
+            const isOpen = open.has(section.key)
+            return (
+              <section key={section.key}
+                       className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+                <button
+                  type="button"
+                  onClick={() => toggle(section.key)}
+                  className="flex w-full items-center gap-3 px-5 py-3.5 text-left transition hover:bg-slate-50"
+                >
+                  <ChevronIcon
+                    className={`h-4 w-4 shrink-0 text-slate-400 transition ${isOpen ? '' : '-rotate-90'}`} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-semibold text-slate-900">{section.label}</span>
+                    <span className="block text-xs text-slate-500">
+                      {section.available
+                        ? `${count(section.recordsAnalysed)} analysed · ${section.passed} passed · ${section.warnings} warnings · ${section.exceptions} require review`
+                        : `Not analysed · ${section.notRun} check(s) awaiting data`}
+                    </span>
+                  </span>
+                  <SeverityBar section={section} />
+                </button>
 
-      <ProbePanel caseId={caseId} probes={view.probes} />
+                {isOpen ? (
+                  <div className="divide-y divide-slate-100 border-t border-slate-200">
+                    {section.results.map((result) => (
+                      <RuleRow key={result.ruleCode} caseId={caseId} round={round} result={result} />
+                    ))}
+                  </div>
+                ) : null}
+              </section>
+            )
+          })}
 
-      {view.sections.map((section) => {
-        const isOpen = open.has(section.key)
-        return (
-          <section key={section.key} className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-            <button
-              type="button"
-              onClick={() => toggle(section.key)}
-              className="flex w-full items-center gap-3 px-5 py-3.5 text-left transition hover:bg-slate-50"
-            >
-              <ChevronIcon className={`h-4 w-4 shrink-0 text-slate-400 transition ${isOpen ? '' : '-rotate-90'}`} />
-              <span className="min-w-0 flex-1">
-                <span className="block text-sm font-semibold text-slate-900">{section.label}</span>
-                <span className="block text-xs text-slate-500">
-                  {section.available
-                    ? `${count(section.recordsAnalysed)} analysed · ${section.passed} passed · ${section.warnings} warnings · ${section.exceptions} require review`
-                    : `Not analysed · ${section.notRun} check(s) awaiting data`}
-                </span>
-              </span>
-              <SeverityBar section={section} />
-            </button>
-
-            {isOpen ? (
-              <div className="divide-y divide-slate-100 border-t border-slate-200">
-                {section.results.map((result) => (
-                  <RuleRow key={result.ruleCode} caseId={caseId} round={round} result={result} />
-                ))}
-              </div>
-            ) : null}
-          </section>
-        )
-      })}
+          <ProbePanel caseId={caseId} probes={view.probes} />
         </div>
       )}
     </div>
@@ -186,7 +180,11 @@ function RuleRow({ caseId, round, result }: { caseId: string; round: number | nu
                 <tr key={`${row.reference}-${index}`}>
                   <td className="px-3 py-1.5 font-mono text-[11px] text-slate-700">{row.reference}</td>
                   {Object.keys(rows[0].computed).map((key) => (
-                    <td key={key} className="px-3 py-1.5 text-slate-600">{row.computed[key] ?? '—'}</td>
+                    <td key={key} className="px-3 py-1.5 text-slate-600 tabular-nums">
+                      {row.computed[key] === undefined || row.computed[key] === null
+                        ? '—'
+                        : groupDigits(String(row.computed[key]))}
+                    </td>
                   ))}
                 </tr>
               ))}
@@ -209,8 +207,14 @@ function RuleRow({ caseId, round, result }: { caseId: string; round: number | nu
  *
  * The counts on their own read as a score. Beside what was missing they read as
  * scope, which is the thing an audit has to be able to defend.
+ *
+ * The one-line statement this used to lead with now leads Overview instead. It
+ * is the same sentence, and an auditor reading it twice on two screens starts
+ * wondering which of the two is the current one.
  */
-function CompletenessPanel({ completeness }: { completeness: Completeness }) {
+function CompletenessPanel({
+  completeness, roundNumber,
+}: { completeness: Completeness; roundNumber: number }) {
   const [showGaps, setShowGaps] = useState(false)
   const {
     datasets, gaps, checksRan, checksTotal,
@@ -223,8 +227,10 @@ function CompletenessPanel({ completeness }: { completeness: Completeness }) {
   return (
     <section className="rounded-xl border border-slate-200 bg-white">
       <div className="border-b border-slate-100 px-5 py-4">
-        <h2 className="text-sm font-semibold text-slate-900">What this round examined</h2>
-        <p className="mt-1.5 text-sm text-slate-700">{completeness.statement}</p>
+        <h2 className="text-sm font-semibold text-slate-900">What round {roundNumber} examined</h2>
+        <p className="mt-0.5 text-xs text-slate-500">
+          Pinned to the round. Replacing a file does not change it — that takes a new round.
+        </p>
       </div>
 
       <div className="grid gap-px bg-slate-100 sm:grid-cols-3">
@@ -349,10 +355,14 @@ const ORIGIN_LABEL: Record<string, string> = {
 /**
  * Questions asked of this case's data, apart from the rule catalogue.
  *
- * Kept in their own section on purpose. A rule is something the platform stands
+ * Kept apart from the rules on purpose. A rule is something the platform stands
  * behind everywhere; a probe is a question about this case, and reading one as
  * the other would misstate what has been checked. The origin of every question
  * is on its face for the same reason.
+ *
+ * Collapsed by default. What a probe found that is worth explaining reaches the
+ * auditor as an issue; the questions themselves are the working behind that,
+ * and an auditor who wants to know what else was asked opens them.
  */
 function ProbePanel({ caseId, probes }: { caseId: string; probes: ProbeResult[] }) {
   const [open, setOpen] = useState<string | null>(null)
@@ -381,22 +391,23 @@ function ProbePanel({ caseId, probes }: { caseId: string; probes: ProbeResult[] 
   }
 
   return (
-    <section className="rounded-xl border border-slate-200 bg-white">
-      <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-slate-100 px-5 py-4">
-        <div>
-          <h2 className="text-sm font-semibold text-slate-900">Questions asked of this case</h2>
-          <p className="mt-1 text-sm text-slate-500">
-            Beyond the catalogue: each is a question with a stated measure and threshold, computed
-            over the same data the checks ran on. A measure past its threshold is something to
-            explain, never a finding.
-          </p>
-        </div>
-        <p className="text-xs text-slate-500">
-          {flagged > 0 ? `${flagged} of ${live.length} worth explaining` : `${live.length} asked, none flagged`}
-        </p>
-      </div>
+    <details className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+      <summary className="cursor-pointer px-5 py-3.5 text-sm text-slate-700 transition hover:bg-slate-50">
+        <span className="font-medium text-slate-900">Questions asked of this case</span>
+        <span className="ml-2 text-xs text-slate-500">
+          {flagged > 0
+            ? `${flagged} of ${live.length} worth explaining`
+            : `${live.length} asked, none past its threshold`}
+        </span>
+      </summary>
 
-      <ul className="divide-y divide-slate-100">
+      <p className="border-t border-slate-100 px-5 py-3 text-xs text-slate-500">
+        Beyond the catalogue: each is a question with a stated measure and threshold, computed over
+        the same data the checks ran on. A measure past its threshold is something to explain, never
+        a finding.
+      </p>
+
+      <ul className="divide-y divide-slate-100 border-t border-slate-100">
         {live.map((probe) => {
           const isOpen = open === probe.id
           return (
@@ -477,7 +488,7 @@ function ProbePanel({ caseId, probes }: { caseId: string; probes: ProbeResult[] 
                               </td>
                               {Object.entries(row.values).map(([field, value]) => (
                                 <td key={field} className="py-1 pr-3 text-slate-600 tabular-nums">
-                                  {value}
+                                  {groupDigits(String(value))}
                                 </td>
                               ))}
                             </tr>
@@ -497,6 +508,6 @@ function ProbePanel({ caseId, probes }: { caseId: string; probes: ProbeResult[] 
           )
         })}
       </ul>
-    </section>
+    </details>
   )
 }

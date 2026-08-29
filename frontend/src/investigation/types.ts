@@ -583,6 +583,8 @@ export interface FlagRow {
   severity: Severity; status: FlagStatus; transition: Transition; evidenceStatus: EvidenceStatus
   recordsAffected: number; amountAffected: string | null; vatImpact: string | null
   explainedAmount: string | null; firstRaisedRound: number; roundNumber: number; supportingRules: number
+  /** What was detected, in one sentence. Stated without opening the card. */
+  observation: string; recommendedStep: string
 }
 
 export interface Narrative {

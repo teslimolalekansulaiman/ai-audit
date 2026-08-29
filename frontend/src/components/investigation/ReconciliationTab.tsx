@@ -64,10 +64,13 @@ export function ReconciliationTab({ caseId, round, view }: {
       <div className={sides.length === 0 ? '' : 'border-t border-slate-200 pt-5'}>
         {sides.length === 0 ? null : (
           <div className="mb-4">
-            <h2 className="text-sm font-semibold text-slate-900">The checks behind these figures</h2>
+            <h2 className="text-sm font-semibold text-slate-900">
+              The cross-document checks, and their disposition
+            </h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              Every cross-document rule, including the ones still waiting on a document — a short
-              list of exceptions means the documents agree only if everything was able to run.
+              Every rule that compares two documents, including the ones still waiting on one. This is
+              where an exception is accepted or marked resolved; what it <em>means</em> for the audit is
+              in Investigation, where the same issues carry their evidence and reasoning.
             </p>
           </div>
         )}

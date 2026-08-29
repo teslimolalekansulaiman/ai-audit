@@ -1,5 +1,7 @@
 import type { AuditCase } from '../types'
-import { CASE_TABS, INVESTIGATION_TABS, type TabKey, type View } from '../navigation'
+import {
+  CASE_TABS, DEFAULT_CASE_TAB, INVESTIGATION_TABS, type TabKey, type View,
+} from '../navigation'
 import { CaseFilesIcon, ChevronIcon, CloseIcon, ShieldIcon } from './Icons'
 
 interface SidebarProps {
@@ -84,7 +86,7 @@ export function Sidebar({
                       <button
                         type="button"
                         onClick={() =>
-                          onSelectTab(auditCase.id, isActive && activeCase ? activeCase.tab : 'data')
+                          onSelectTab(auditCase.id, isActive && activeCase ? activeCase.tab : DEFAULT_CASE_TAB)
                         }
                         className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-3 py-2 text-left transition hover:bg-sidebar-hover"
                       >

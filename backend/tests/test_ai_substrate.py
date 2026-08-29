@@ -12,6 +12,7 @@ from decimal import Decimal
 import pytest
 
 from app.ai import guards
+from app.ai.agents import _hypothesis_prose
 from app.ai.context import (
     CaseContext,
     CaseFacts,
@@ -414,3 +415,62 @@ class TestReadingWhatAModelActuallyReturned:
     def test_it_does_not_repair_what_it_cannot_read(self):
         """No coercion, no filling in, no guessing at what was meant."""
         assert parse_object('{"amount": 1,234.50}') is None
+
+
+class TestTheHypothesisReachingTheAuditFile:
+    """What the auditor is shown as the model's assessment.
+
+    The flag hypothesis agent asks for a JSON object and used to store the
+    completion verbatim, so whatever the model emitted became the assessment on
+    the issue: a compliant model's raw ``{"hypotheses": [...]}`` for a person to
+    decipher, and a chatty one's markdown fence and closing pleasantry with it.
+
+    The line is the same one :func:`parse_object` draws. Formatting is read
+    leniently; content is not written at all unless the model produced it.
+    """
+
+    def test_a_compliant_answer_becomes_sentences(self):
+        prose = _hypothesis_prose(
+            parse_object(
+                '{"hypotheses": [{"explanation": "Credit notes posted outside the register.",'
+                ' "evidence_that_would_settle_it": "The credit note listing for the period."}],'
+                ' "priority_question": "Were any credit notes raised after the return was filed?"}'
+            )
+        )
+        assert prose == (
+            "Possible explanation: Credit notes posted outside the register.\n"
+            "What would settle it: The credit note listing for the period.\n"
+            "Worth asking first: Were any credit notes raised after the return was filed?"
+        )
+
+    def test_a_chatty_answer_loses_the_chatter_and_the_fence(self):
+        prose = _hypothesis_prose(
+            parse_object(
+                "Here is the JSON you asked for:\n\n"
+                '```json\n{"hypotheses": [{"explanation": "A timing difference."}]}\n```\n\n'
+                "Let me know if you need anything else."
+            )
+        )
+        assert prose == "Possible explanation: A timing difference."
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "I could not assess that.",
+            '{"hypotheses": []}',
+            '{"hypotheses": [{"explanation": "   "}]}',
+            '{"hypotheses": "not a list"}',
+            '{"priority_question": "What about the credit notes?"}',
+            "",
+        ],
+    )
+    def test_no_usable_hypothesis_writes_nothing(self, text):
+        """Not a heading with silence under it, which reads as "nothing to say"."""
+        assert _hypothesis_prose(parse_object(text)) == ""
+
+    def test_nothing_is_summarised_rewritten_or_invented(self):
+        """Every sentence returned is one the model wrote."""
+        explanation = "Output VAT was declared on a gross rather than a net basis."
+        prose = _hypothesis_prose(parse_object(f'{{"hypotheses": [{{"explanation": "{explanation}"}}]}}'))
+        assert explanation in prose
+        assert prose.replace("Possible explanation: ", "") == explanation

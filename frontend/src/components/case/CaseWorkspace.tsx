@@ -46,7 +46,13 @@ export function CaseWorkspace({ auditCase, tab, onSelectTab, onCaseChanged }: Ca
           <button
             key={section.key}
             type="button"
-            onClick={() => onSelectTab(section.key === 'investigation' ? DEFAULT_CASE_TAB : section.key)}
+            onClick={() => {
+              if (section.key !== 'investigation') return onSelectTab(section.key)
+              // Already inside the investigation: this pill is the active one,
+              // and clicking it used to send the auditor back to Documents from
+              // whichever tab they were working on.
+              if (!investigating) onSelectTab(DEFAULT_CASE_TAB)
+            }}
             aria-current={activeSection === section.key ? 'page' : undefined}
             className={`rounded-md px-3 py-1.5 text-sm font-medium transition ${
               activeSection === section.key

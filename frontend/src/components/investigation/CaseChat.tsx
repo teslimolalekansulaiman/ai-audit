@@ -15,15 +15,28 @@ export function CaseChat({
   caseId,
   round,
   open,
+  question,
+  onQuestionChange,
   onClose,
 }: {
   caseId: string
   round: number | null
   open: boolean
+  /**
+   * The composer's text, owned by the workspace.
+   *
+   * "Ask AI about this issue" writes a question here and opens the panel. It
+   * lands in the composer rather than being sent for the auditor: they may
+   * want to reword it, and a chat that asks on their behalf is a chat that put
+   * words in their mouth. The workspace holds the text because the workspace
+   * is where that click happens - a seed prop reconciled into local state
+   * would be the same value living in two places.
+   */
+  question: string
+  onQuestionChange: (question: string) => void
   onClose: () => void
 }) {
   const [view, setView] = useState<ChatView | null>(null)
-  const [question, setQuestion] = useState('')
   const [asking, setAsking] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const endRef = useRef<HTMLDivElement>(null)
@@ -47,7 +60,7 @@ export function CaseChat({
     if (!asked || asking) return
     setAsking(true)
     setError(null)
-    setQuestion('')
+    onQuestionChange('')
     try {
       setView(await investigationApi.askAboutCase(caseId, asked, round))
     } catch (cause) {
@@ -123,7 +136,7 @@ export function CaseChat({
           rows={2}
           value={question}
           disabled={asking}
-          onChange={(event) => setQuestion(event.target.value)}
+          onChange={(event) => onQuestionChange(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); ask(question) }
           }}

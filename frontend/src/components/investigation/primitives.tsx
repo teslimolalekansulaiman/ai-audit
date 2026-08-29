@@ -28,7 +28,10 @@ export function Panel({
       <header className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 bg-slate-50/70 px-5 py-3">
         <div className="min-w-0">
           <h3 className="text-sm font-semibold text-slate-900">{title}</h3>
-          {subtitle ? <p className="mt-0.5 text-xs text-slate-500">{subtitle}</p> : null}
+          {/* A div, not a p: the prop is a ReactNode and callers pass whole
+              status lines into it. A p silently produces invalid markup the
+              moment one of them contains a block. */}
+          {subtitle ? <div className="mt-0.5 text-xs text-slate-500">{subtitle}</div> : null}
         </div>
         {action}
       </header>

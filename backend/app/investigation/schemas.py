@@ -848,6 +848,12 @@ class FlagRow(Model):
     first_raised_round: int
     round_number: int
     supporting_rules: int
+    #: What was detected, in one sentence. Carried on the row rather than only
+    #: on the detail because the issue card states it without being opened -
+    #: a list of titles alone makes the auditor open every card to find out
+    #: which one is worth opening.
+    observation: str = ""
+    recommended_step: str = ""
 
 
 class EvidenceSeenOut(Model):
