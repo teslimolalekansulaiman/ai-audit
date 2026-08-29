@@ -3,6 +3,7 @@ import { AuditCasesPage } from './components/AuditCasesPage'
 import { NewCaseModal } from './components/NewCaseModal'
 import { Sidebar } from './components/Sidebar'
 import { StateNotice } from './components/StateNotice'
+import { ValidationRulesPage } from './components/ValidationRulesPage'
 import { CaseWorkspace } from './components/case/CaseWorkspace'
 import { ReferenceProvider } from './context/ReferenceProvider'
 import { useCases } from './hooks/useCases'
@@ -58,6 +59,7 @@ function Workspace() {
           .map((id) => cases.find((item) => item.id === id))
           .filter((item): item is AuditCase => item !== undefined)}
         onShowCases={() => setView({ kind: 'cases' })}
+        onShowRules={() => setView({ kind: 'rules' })}
         onSelectTab={openCase}
         onCloseCase={closeCase}
       />
@@ -72,6 +74,8 @@ function Workspace() {
             onCreateCase={() => setIsCreateOpen(true)}
             onOpenCase={openCase}
           />
+        ) : view.kind === 'rules' ? (
+          <ValidationRulesPage />
         ) : activeCase ? (
           <CaseWorkspace
             auditCase={activeCase}

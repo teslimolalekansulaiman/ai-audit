@@ -2,7 +2,7 @@ import type { AuditCase } from '../types'
 import {
   CASE_TABS, DEFAULT_CASE_TAB, INVESTIGATION_TABS, type TabKey, type View,
 } from '../navigation'
-import { CaseFilesIcon, ChevronIcon, CloseIcon, ShieldIcon } from './Icons'
+import { CaseFilesIcon, ChevronIcon, CloseIcon, RulebookIcon, ShieldIcon } from './Icons'
 
 interface SidebarProps {
   view: View
@@ -10,6 +10,7 @@ interface SidebarProps {
   /** Cases the auditor has opened, in the order they were opened. */
   openCases: AuditCase[]
   onShowCases: () => void
+  onShowRules: () => void
   onSelectTab: (caseId: string, tab: TabKey) => void
   onCloseCase: (caseId: string) => void
 }
@@ -25,6 +26,7 @@ export function Sidebar({
   caseCount,
   openCases,
   onShowCases,
+  onShowRules,
   onSelectTab,
   onCloseCase,
 }: SidebarProps) {
@@ -66,6 +68,23 @@ export function Sidebar({
           >
             {caseCount}
           </span>
+        </button>
+
+        {/* Reference, not a case. Kept beside the case list because it answers
+            a question asked before opening one - what does this platform check
+            at all - and belongs to no case in particular. */}
+        <button
+          type="button"
+          onClick={onShowRules}
+          aria-current={view.kind === 'rules' ? 'page' : undefined}
+          className={`mt-1 flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition ${
+            view.kind === 'rules'
+              ? 'bg-sidebar-active text-white shadow-sm'
+              : 'text-slate-300 hover:bg-sidebar-hover hover:text-white'
+          }`}
+        >
+          <RulebookIcon className="h-5 w-5 shrink-0" />
+          <span className="flex-1 text-left">Validation Rules</span>
         </button>
 
         {openCases.length > 0 ? (

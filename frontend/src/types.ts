@@ -189,3 +189,42 @@ export interface LlmTrace {
   fallbackUsed: boolean
   error: string | null
 }
+
+
+/* ------------------------------------------------- the validation rule catalogue */
+
+/**
+ * One deterministic check, as the platform declares it.
+ *
+ * `name` and `expectedCondition` are each empty for one of the two rule sets,
+ * and deliberately so: the rulebook identifies its rules by code and states a
+ * formula, while the platform's own checks carry a name and state what they
+ * examine in prose. Filling either gap would mean writing a rule nobody wrote.
+ */
+export interface ValidationRule {
+  code: string
+  name: string
+  whatIsChecked: string
+  expectedCondition: string
+  tolerance: string
+  severity: string
+  category: string
+  source: 'rulebook' | 'platform'
+  /** The rule's other documents. */
+  alsoRequires: string[]
+  /**
+   * Whether those others are needed before the rule runs at all.
+   *
+   * A reconciliation has no half and waits for both sides. A rule that merely
+   * applies to several documents runs over whichever are present, and calling
+   * the rest "needed" would describe a running check as blocked.
+   */
+  requiresAll: boolean
+}
+
+/** Every check that reads one document type. May legitimately be empty. */
+export interface ValidationRuleGroup {
+  documentKind: string
+  label: string
+  rules: ValidationRule[]
+}

@@ -263,3 +263,39 @@ class LLMTraceOut(BaseModel):
     total_tokens: int | None
     fallback_used: bool
     error: str | None
+
+
+# ------------------------------------------------- the validation rule catalogue
+class ValidationRuleOut(BaseModel):
+    """One deterministic check, as the platform declares it."""
+
+    code: str
+    #: Empty where the rule's code is its name, which is how the rulebook
+    #: identifies its own rules.
+    name: str
+    what_is_checked: str
+    #: Empty for a check that states no formula. Rendered as an absence rather
+    #: than filled in, because a threshold nobody wrote is an invented rule.
+    expected_condition: str
+    tolerance: str
+    severity: str
+    category: str
+    #: "rulebook" for a rule the ZATCA spec states, "platform" for a check this
+    #: platform adds on top of it.
+    source: str
+    also_requires: list[str]
+    #: True where the rule waits for those documents, false where it merely also
+    #: applies to them and runs over whichever are present.
+    requires_all: bool
+
+
+class ValidationRuleGroupOut(BaseModel):
+    """Every check that reads one document type."""
+
+    document_kind: str
+    label: str
+    rules: list[ValidationRuleOut]
+
+
+class ValidationRuleCatalogueOut(BaseModel):
+    groups: list[ValidationRuleGroupOut]

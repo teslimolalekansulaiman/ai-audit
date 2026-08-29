@@ -22,6 +22,7 @@ import type {
   StatusOption,
   Taxpayer,
   TeamRoster,
+  ValidationRuleGroup,
 } from '../types'
 
 const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/api'
@@ -267,6 +268,44 @@ export const api = {
   autoAssignTeam(): Promise<AuditTeam> {
     return request<AuditTeam>('/team/auto-assign')
   },
+
+  /** The deterministic checks the engine can run, grouped by document. */
+  async getValidationRules(): Promise<ValidationRuleGroup[]> {
+    const wire = await request<{ groups: WireRuleGroup[] }>('/validation-rules')
+    return wire.groups.map((group) => ({
+      documentKind: group.document_kind,
+      label: group.label,
+      rules: group.rules.map((rule) => ({
+        code: rule.code,
+        name: rule.name,
+        whatIsChecked: rule.what_is_checked,
+        expectedCondition: rule.expected_condition,
+        tolerance: rule.tolerance,
+        severity: rule.severity,
+        category: rule.category,
+        source: rule.source,
+        alsoRequires: rule.also_requires,
+        requiresAll: rule.requires_all,
+      })),
+    }))
+  },
+}
+
+interface WireRuleGroup {
+  document_kind: string
+  label: string
+  rules: {
+    code: string
+    name: string
+    what_is_checked: string
+    expected_condition: string
+    tolerance: string
+    severity: string
+    category: string
+    source: 'rulebook' | 'platform'
+    also_requires: string[]
+    requires_all: boolean
+  }[]
 }
 
 

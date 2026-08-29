@@ -52,4 +52,8 @@ export function isInvestigationTab(tab: TabKey): tab is InvestigationTabKey {
   return INVESTIGATION_TABS.some((entry) => entry.key === tab)
 }
 
-export type View = { kind: 'cases' } | { kind: 'case'; caseId: string; tab: TabKey }
+export type View =
+  | { kind: 'cases' }
+  /** The rule catalogue. Reference material, and open to no case in particular. */
+  | { kind: 'rules' }
+  | { kind: 'case'; caseId: string; tab: TabKey }

@@ -35,6 +35,28 @@ class TestReferenceEndpoints:
         assert [item["step"] for item in body] == [1, 2, 3, 4, 5, 6]
         assert body[2]["label"] == "Auditor Requested Documents"
 
+    async def test_validation_rule_catalogue(self, client):
+        """The reference page's data, over the wire.
+
+        Asserted as "every rule the engines declare" rather than as a count, so
+        adding a rule does not fail this and removing one from the page does.
+        """
+        from app.rules import spec_rules  # noqa: F401 - registers implementations
+        from app.rules.registry import all_rules
+        from app.rules.rulebook import rulebook
+
+        response = await client.get("/api/validation-rules")
+        assert response.status_code == 200
+        groups = response.json()["groups"]
+
+        listed = {rule["code"] for group in groups for rule in group["rules"]}
+        declared = set(rulebook().by_id()) | {rule.spec.code for rule in all_rules()}
+        assert declared - listed == set()
+
+        # A document the platform reads and checks nothing on is still a group,
+        # because that is the answer the page exists to give.
+        assert any(group["rules"] == [] for group in groups)
+
     async def test_taxpayer_sizes(self, client):
         response = await client.get("/api/taxpayer-sizes")
         assert response.status_code == 200
