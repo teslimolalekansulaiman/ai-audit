@@ -60,6 +60,26 @@ export interface PackSlot {
   invoiceCount: number | null; totalAmount: string | null; totalVat: string | null
   missingFields: string[]; skippedRows: number
   mappingConfidence: { field: string; source_header: string; confidence: number }[]
+  /** VAT return only: the totals and the computation, in form order. */
+  returnBoxes: ReturnBox[]
+}
+
+/** One box of the return as declared, carrying a value, a tax figure, or both. */
+export interface ReturnBox {
+  code: string; label: string
+  amount: string | null; vat: string | null
+}
+
+/** One phase of a running round, as the backend reports it. */
+export interface RoundStep {
+  key: string; label: string
+  /** Set only where a phase repeats over a known number of items. */
+  done: number; total: number
+}
+
+export interface RoundProgress {
+  running: boolean
+  steps: RoundStep[]
 }
 
 export interface ConfirmationResult {
@@ -426,6 +446,15 @@ export interface ExceptionLogView {
 
 export interface ValidationView {
   roundNumber: number; sections: ValidationSection[]; totals: Record<string, string | number>
+  /** The same counts restricted to what this page displays, so the headline
+      and the sections beneath it can never disagree. */
+  shown: Record<string, number>
+  /** Counted by the round, shown on another screen. */
+  elsewhere: {
+    label: string; passed: number; warnings: number; exceptions: number; notRun: number
+  }[]
+  /** The round before this one, for reading the change. */
+  previous: Record<string, number>
   completeness: Completeness
   probes: ProbeResult[]
 }
@@ -436,7 +465,7 @@ export interface ReconciliationItem {
 
 export interface Reconciliation {
   kind: string; label: string; declared: string | null; reconstructed: string | null
-  explained: string; unexplained: string | null
+  unexplained: string | null
   declaredSource: string; reconstructedSource: string; items: ReconciliationItem[]
   /** "base" for the consideration, "tax" for the VAT on it. */
   measures: string
@@ -558,16 +587,59 @@ export interface Triangle {
  * the consideration and at the tax. Which of the two carries a difference is
  * the first thing an auditor needs, and four flat panels never said it.
  */
+/** One transaction behind a difference. */
+export interface Contributor {
+  reference: string
+  invoiceDate: string | null
+  counterparty: string
+  amount: string | null
+  vat: string | null
+}
+
+/** What accounts for a difference, worked out from the rows behind it. */
+export interface Attribution {
+  /** PERIOD, MONTH, DOCUMENTS or UNATTRIBUTED. */
+  basis: string
+  reading: string
+  closesGap: boolean
+  count: number
+  contributors: Contributor[]
+}
+
+/** Which of the four questions a side is, and which way its tax points. */
+export interface SideVerdict {
+  /** NET, RECONCILED, RATE, CLASSIFICATION or POPULATION. */
+  question: string
+  taxGap: string | null
+  /** UNDERSTATED, OVERSTATED or AGREES — what the return did with the tax. */
+  direction: string
+  declaredRate: string | null
+  reconstructedRate: string | null
+}
+
 export interface ReconciliationSide {
   side: string
   label: string
   /** What the pair of figures jointly indicates. Derived in Python. */
   reading: string
+  /** The same conclusion as data, so it can be sorted, coloured and counted. */
+  verdict: SideVerdict
+  /** What accounts for this side's difference, tested against the rows. */
+  attribution: Attribution | null
   /** What this side leaves unexplained at the tax level — the only level that is money. */
   unexplainedVat: string | null
   entries: Reconciliation[]
   /** The three sources for this side. Absent on the overview. */
   triangle: Triangle | null
+}
+
+/** What can be compared at all, before anything is compared. */
+export interface ReconciliationReadiness {
+  held: string[]
+  missing: string[]
+  drawn: number
+  possible: number
+  reading: string
 }
 
 export interface ReconciliationView {
@@ -576,6 +648,9 @@ export interface ReconciliationView {
   sides: ReconciliationSide[]
   reconciliations: Reconciliation[]
   notices: string[]
+  readiness: ReconciliationReadiness
+  /** The whole case in one line: which way the return is wrong, and by how much. */
+  netReading: string
 }
 
 export interface FlagRow {

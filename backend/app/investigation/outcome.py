@@ -183,7 +183,6 @@ async def _reconciliation_summary(
                 label=item.label,
                 declared=item.declared,
                 reconstructed=item.reconstructed,
-                explained=item.explained,
                 unexplained=item.unexplained,
                 reconciles=abs(unexplained) <= Decimal("1.00"),
             )

@@ -10,7 +10,10 @@ COPY pyproject.toml ./
 COPY app ./app
 COPY alembic ./alembic
 COPY alembic.ini ./
-RUN pip install --no-cache-dir .
+# The Anthropic extra ships in the image so LLM_TARGET=anthropic is a matter of
+# setting a key, not of rebuilding. It is an optional dependency of the package,
+# imported only by app/llm/adapters/anthropic_adapter.py.
+RUN pip install --no-cache-dir ".[anthropic]"
 
 COPY docker-entrypoint.sh /usr/local/bin/
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh

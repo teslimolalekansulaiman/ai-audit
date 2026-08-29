@@ -26,6 +26,8 @@ from ..investigation import (
     chat_service,
     docx_template,
     mappings,
+    progress,
+    reset,
     service,
     sweep_service,
 )
@@ -547,18 +549,57 @@ async def run_investigation_round(
     trigger = (
         RoundTrigger(payload.trigger) if payload.trigger in RoundTrigger.__members__ else RoundTrigger.INITIAL
     )
+    # The screen polls this while the round runs. Started before the first
+    # phase so a poll that arrives immediately sees work rather than nothing.
+    progress.begin(case_id)
     try:
-        round_ = await run_round(session, case_id, trigger=trigger)
-    except RoundLimitReached as limit:
-        # Refused rather than silently created. "We still do not know" is a real
-        # audit outcome, and a third round would let it be spent instead of
-        # recorded.
-        raise HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail=str(limit)) from limit
+        progress.step(case_id, "rules", "Running the validation rules and reconciling the registers")
+        try:
+            round_ = await run_round(session, case_id, trigger=trigger)
+        except RoundLimitReached as limit:
+            # Refused rather than silently created. "We still do not know" is a
+            # real audit outcome, and a third round would let it be spent
+            # instead of recorded.
+            raise HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail=str(limit)) from limit
 
-    llm, sink = build_traced_llm_service()
-    await service.enrich_round(session, case_id, round_, llm, sink, case.case_number)
-    await services.advance_status(session, case, "ROUND_COMPLETED")
-    return S.RoundSummary.model_validate(round_, from_attributes=True)
+        llm, sink = build_traced_llm_service()
+        await service.enrich_round(session, case_id, round_, llm, sink, case.case_number)
+
+        progress.step(case_id, "finalise", "Recording the result on the case")
+        await services.advance_status(session, case, "ROUND_COMPLETED")
+        return S.RoundSummary.model_validate(round_, from_attributes=True)
+    finally:
+        # In a finally: a round that failed must stop the screen waiting for it
+        # just as surely as one that succeeded.
+        progress.finish(case_id)
+
+
+@router.delete("/rounds", response_model=dict)
+async def clear_investigation(
+    case_id: uuid.UUID, session: AsyncSession = Depends(get_session)
+) -> dict:
+    """Clears every conclusion drawn about this case, keeping the documents.
+
+    The rounds, the flags, the findings, the outcome, the report and the
+    model's own runs all go; the attached workbooks and the status history
+    stay, so the case can be analysed again without being re-assembled.
+    """
+    case = await _require_case(session, case_id)
+    summary = await reset.clear_analysis(session, case)
+    # A round in flight would otherwise leave the screen waiting on progress
+    # for work whose results have just been deleted.
+    progress.finish(case_id)
+    return summary.as_dict()
+
+
+@router.get("/rounds/progress")
+async def read_round_progress(case_id: uuid.UUID) -> dict:
+    """What the round running for this case is doing, if one is.
+
+    Deliberately does not touch the database: it is polled every second while a
+    round holds a session open, and a query here would queue behind it.
+    """
+    return progress.read(case_id)
 
 
 # ------------------------------------------------- the investigative agent

@@ -28,16 +28,31 @@ import type {
 import { ChevronIcon } from '../Icons'
 import { Chip, EmptyState, Figure, Notice, Panel } from './primitives'
 
+/**
+ * Which half of the log to render.
+ *
+ * `lead` is what an auditor came for: what blocks sign-off, what is true of the
+ * file as a whole, and the dispositions they may record. `scope` is what the
+ * round could and could not reach - defensible, and read second. `all` keeps
+ * the original single-block behaviour for callers that want it.
+ *
+ * Split rather than duplicated: one fetch, one rebuild of the rules, two
+ * placements. Rendering the component twice would run the rulebook twice.
+ */
+export type LogPart = 'all' | 'lead' | 'scope'
+
 export function ExceptionLog({
   caseId,
   phase,
   emptyTitle,
   emptyMessage,
+  part = 'all',
 }: {
   caseId: string
   phase?: 1 | 2
   emptyTitle: string
   emptyMessage: string
+  part?: LogPart
 }) {
   const [view, setView] = useState<ExceptionLogView | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -82,29 +97,32 @@ export function ExceptionLog({
   // Drill-down: the members are the exception rows themselves, so an issue can
   // open into the transactions under it without a second fetch.
   const byId = new Map(view.exceptions.map((found) => [found.id, found]))
+  const showLead = part === 'all' || part === 'lead'
+  const showScope = part === 'all' || part === 'scope'
+
   const nothingHeld = view.documentsHeld.length === 0
   const hidden = (view.counts.withdrawn ?? 0) - withdrawn.length
 
   return (
     <div className="space-y-4">
-      <Coverage view={view} busy={busy} onRefresh={reload} />
+      {showScope ? <Coverage view={view} busy={busy} onRefresh={reload} /> : null}
 
-      {view.blocking.length > 0 ? <BlockingBanner blocking={view.blocking} /> : null}
+      {showLead && view.blocking.length > 0 ? <BlockingBanner blocking={view.blocking} /> : null}
 
       {/*
         What kind of file this is, before anything judges what is in it. An
         anonymised extract explains a whole screen of identifier findings, and
         an auditor told that once reads past them.
       */}
-      <ObservationPanel observations={view.observations ?? []} />
+      {showLead ? <ObservationPanel observations={view.observations ?? []} /> : null}
 
       {/*
         What the files gave us, before what the rules made of it. A verdict is
         only ever a statement about the columns that were there to read.
       */}
-      <CoveragePanel coverage={view.coverage ?? []} />
+      {showScope ? <CoveragePanel coverage={view.coverage ?? []} /> : null}
 
-      {nothingHeld ? (
+      {!showLead ? null : nothingHeld ? (
         <EmptyState title={emptyTitle} message={emptyMessage} />
       ) : liveIssues.length === 0 ? (
         <Notice>
@@ -142,17 +160,17 @@ export function ExceptionLog({
         </details>
       )}
 
-      <PendingPanel pending={view.pending} />
-      <OutcomesPanel outcomes={view.outcomes} />
+      {showScope ? <PendingPanel pending={view.pending} /> : null}
+      {showScope ? <OutcomesPanel outcomes={view.outcomes} /> : null}
 
-      {hidden > 0 ? (
+      {showScope && hidden > 0 ? (
         <Notice>
           {count(hidden)} earlier exception(s) are no longer raised by the current data and had not been
           worked on, so they are not listed. Nothing you have touched is ever hidden.
         </Notice>
       ) : null}
 
-      {withdrawn.length > 0 ? (
+      {showScope && withdrawn.length > 0 ? (
         <Panel
           title="No longer raised"
           subtitle="Raised earlier, not by the current data, and worked on since. Kept, because a finding that disappeared when a file was replaced is worth asking about."

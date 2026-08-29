@@ -122,6 +122,48 @@ class TestReadiness:
         assert all(slot["status"] == "NOT_UPLOADED" for slot in body["pack"])
 
 
+class TestWhatTheReturnSlotReports:
+    """A return is summarised by its own boxes, not by one value and one tax."""
+
+    async def test_the_totals_and_the_computation_are_reported(self, client, case_id, pack):
+        await _upload(client, case_id, "VAT_RETURN", "return.xlsx", pack.vat_return)
+
+        body = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
+        slot = next(s for s in body["pack"] if s["document_kind"] == "VAT_RETURN")
+
+        assert [box["code"] for box in slot["return_boxes"]] == ["6", "12", "13", "14", "15", "16"]
+
+    async def test_a_sales_total_carries_both_a_value_and_its_tax(self, client, case_id, pack):
+        await _upload(client, case_id, "VAT_RETURN", "return.xlsx", pack.vat_return)
+
+        body = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
+        slot = next(s for s in body["pack"] if s["document_kind"] == "VAT_RETURN")
+        total_sales = next(box for box in slot["return_boxes"] if box["code"] == "6")
+
+        assert total_sales["amount"] is not None
+        assert total_sales["vat"] is not None
+
+    async def test_a_computation_box_carries_a_tax_figure_and_no_value(self, client, case_id, pack):
+        """Box 16 is a net position. A value against it would be invented."""
+        await _upload(client, case_id, "VAT_RETURN", "return.xlsx", pack.vat_return)
+
+        body = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
+        slot = next(s for s in body["pack"] if s["document_kind"] == "VAT_RETURN")
+        net = next(box for box in slot["return_boxes"] if box["code"] == "16")
+
+        assert net["amount"] is None
+        assert net["vat"] is not None
+
+    async def test_a_register_slot_reports_no_boxes(self, client, case_id, pack):
+        """Boxes belong to the return; a register has none to report."""
+        await _upload(client, case_id, "SALES_REGISTER", "sales.xlsx", pack.sales_register)
+
+        body = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
+        slot = next(s for s in body["pack"] if s["document_kind"] == "SALES_REGISTER")
+
+        assert slot["return_boxes"] == []
+
+
 class TestPartialData:
     async def test_a_return_alone_runs_return_rules_and_skips_register_rules(self, client, case_id, pack):
         """A missing register must be reported, never assumed clean."""

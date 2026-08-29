@@ -13,12 +13,21 @@ interface CaseWorkspaceProps {
 }
 
 /**
- * Top level of the case: the investigation, or the case's own context. The
- * investigation owns its eight sub-tabs, so this only switches between the two.
+ * Top level of the case: the case's own context, then the investigation.
+ * The investigation owns its sub-tabs, so this only switches between them.
+ *
+ * Case details lead because they are what an auditor reads first - who the
+ * taxpayer is and what period is under audit - and the investigation is the
+ * work done against that. Status history trails both, being a record of what
+ * already happened rather than somewhere work is done.
  */
 const SECTIONS = [
+  { key: 'details', label: 'Case details' },
   { key: 'investigation', label: 'Investigation' },
-  ...CASE_TABS.map((entry) => ({ key: entry.key, label: entry.label })),
+  ...CASE_TABS.filter((entry) => entry.key !== 'details').map((entry) => ({
+    key: entry.key,
+    label: entry.label,
+  })),
 ] as const
 
 export function CaseWorkspace({ auditCase, tab, onSelectTab, onCaseChanged }: CaseWorkspaceProps) {
@@ -40,7 +49,8 @@ export function CaseWorkspace({ auditCase, tab, onSelectTab, onCaseChanged }: Ca
         <StatusBadge status={auditCase.status} label={auditCase.statusLabel} />
       </header>
 
-      {/* Mirrors the sidebar's two groups, so the case reads the same from either. */}
+      {/* The sidebar still groups the investigation first; this row leads with
+          the case itself, which is the order an auditor reads them in. */}
       <nav className="mt-6 inline-flex rounded-lg bg-slate-100 p-1" aria-label="Case sections">
         {SECTIONS.map((section) => (
           <button

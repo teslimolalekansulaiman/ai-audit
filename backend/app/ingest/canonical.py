@@ -234,8 +234,15 @@ SALES_FIELDS: tuple[CanonicalField, ...] = (
         "الرقم الضريبي للعميل",
         stored_as="counterparty_tax_id",
     ),
-    _f("supply_category", FieldType.CATEGORY, *_SHARED_CATEGORY),
-    _f("vat_rate", FieldType.RATE, *_SHARED_RATE),
+    # Not a column of the register template in use: the sheets the platform is
+    # given carry the invoice, the parties and the figures, and nothing else.
+    # Declared so a rule needing it reports that it did not run, rather than
+    # passing on evidence the file never held.
+    _f(
+        "supply_category", FieldType.CATEGORY, *_SHARED_CATEGORY,
+        availability=Availability.NOT_IN_REGISTER,
+    ),
+    _f("vat_rate", FieldType.RATE, *_SHARED_RATE, availability=Availability.NOT_IN_REGISTER),
     _f("net_consideration", FieldType.MONEY, *_SHARED_NET, need=Need.REQUIRED, stored_as="amount_excl_vat"),
     _f(
         "output_vat",
@@ -263,6 +270,7 @@ SALES_FIELDS: tuple[CanonicalField, ...] = (
         "settlement status",
         "paid status",
         "حالة السداد",
+        availability=Availability.NOT_IN_REGISTER,
     ),
     # Beyond the spec's list, and load-bearing: it is the only thing that
     # identifies a credit note. The sign cannot do it, because both conventions
@@ -279,6 +287,7 @@ SALES_FIELDS: tuple[CanonicalField, ...] = (
         "related invoice",
         "adjusted invoice",
         "رقم الفاتورة الأصلية",
+        availability=Availability.NOT_IN_REGISTER,
     ),
     _f(
         "description",
@@ -338,7 +347,14 @@ PURCHASE_FIELDS: tuple[CanonicalField, ...] = (
         "الرقم الضريبي للمورد",
         stored_as="counterparty_tax_id",
     ),
-    _f("supply_category", FieldType.CATEGORY, *_SHARED_CATEGORY),
+    # Not a column of the register template in use: the sheets the platform is
+    # given carry the invoice, the parties and the figures, and nothing else.
+    # Declared so a rule needing it reports that it did not run, rather than
+    # passing on evidence the file never held.
+    _f(
+        "supply_category", FieldType.CATEGORY, *_SHARED_CATEGORY,
+        availability=Availability.NOT_IN_REGISTER,
+    ),
     _f("net_consideration", FieldType.MONEY, *_SHARED_NET, need=Need.REQUIRED, stored_as="amount_excl_vat"),
     _f(
         "input_vat",
@@ -357,6 +373,9 @@ PURCHASE_FIELDS: tuple[CanonicalField, ...] = (
         stored_as="vat_charged",
     ),
     _f("gross_amount", FieldType.MONEY, *_SHARED_GROSS, need=Need.REQUIRED, stored_as="total_incl_vat"),
+    # Not a column of the register template in use. Declared so a rule needing
+    # it reports that it did not run, rather than treating an absent value as
+    # a clean one: an unclaimed blocked-VAT column reads as nothing blocked.
     _f(
         "recoverable_flag",
         FieldType.FLAG,
@@ -367,6 +386,7 @@ PURCHASE_FIELDS: tuple[CanonicalField, ...] = (
         "claimable",
         "vat recoverable",
         "قابل للخصم",
+        availability=Availability.NOT_IN_REGISTER,
     ),
     _f(
         "non_recoverable_amount",
@@ -377,6 +397,7 @@ PURCHASE_FIELDS: tuple[CanonicalField, ...] = (
         "irrecoverable vat",
         "non deductible vat",
         "الضريبة غير القابلة للخصم",
+        availability=Availability.NOT_IN_REGISTER,
     ),
     _f(
         "gl_account",
@@ -388,8 +409,13 @@ PURCHASE_FIELDS: tuple[CanonicalField, ...] = (
         "account",
         "cost centre",
         "الحساب",
+        availability=Availability.NOT_IN_REGISTER,
     ),
-    _f("vat_rate", FieldType.RATE, *_SHARED_RATE),
+    # Not a column of the register template in use: the sheets the platform is
+    # given carry the invoice, the parties and the figures, and nothing else.
+    # Declared so a rule needing it reports that it did not run, rather than
+    # passing on evidence the file never held.
+    _f("vat_rate", FieldType.RATE, *_SHARED_RATE, availability=Availability.NOT_IN_REGISTER),
     _f(
         "original_invoice_number",
         FieldType.TEXT,
@@ -398,6 +424,7 @@ PURCHASE_FIELDS: tuple[CanonicalField, ...] = (
         "against invoice",
         "credit note against",
         "رقم الفاتورة الأصلية",
+        availability=Availability.NOT_IN_REGISTER,
     ),
     _f(
         "description",

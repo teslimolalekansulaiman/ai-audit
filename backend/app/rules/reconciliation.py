@@ -123,7 +123,7 @@ def sales_bridge(ctx: RuleContext) -> Bridge | None:
         return None
     return Bridge(
         kind=ReconciliationKind.SALES,
-        label="Sales value",
+        label="Value of taxable supplies",
         declared=vat_return.amount("total_sales"),
         reconstructed=register.total_amount,
         declared_source="VAT return, total sales",
@@ -139,7 +139,7 @@ def output_vat_bridge(ctx: RuleContext) -> Bridge | None:
     citizens = vat_return.vat("citizen_healthcare_education") or ZERO
     return Bridge(
         kind=ReconciliationKind.OUTPUT_VAT,
-        label="Output VAT",
+        label="Output tax",
         declared=None if declared is None else quantise(declared + citizens),
         reconstructed=register.total_vat,
         declared_source="VAT return, output VAT boxes",
@@ -153,7 +153,7 @@ def purchase_bridge(ctx: RuleContext) -> Bridge | None:
         return None
     return Bridge(
         kind=ReconciliationKind.PURCHASE,
-        label="Purchase value",
+        label="Value of taxable purchases",
         declared=vat_return.amount("total_purchases"),
         reconstructed=register.total_amount,
         declared_source="VAT return, total purchases",
@@ -180,7 +180,7 @@ def input_vat_bridge(ctx: RuleContext) -> Bridge | None:
 
     bridge = Bridge(
         kind=ReconciliationKind.INPUT_VAT,
-        label="Input VAT",
+        label="Deductible input tax",
         declared=declared,
         reconstructed=register.total_vat,
         declared_source="VAT return, input VAT boxes",
@@ -241,7 +241,7 @@ def net_vat_bridge(ctx: RuleContext) -> Bridge | None:
 
     return Bridge(
         kind=ReconciliationKind.NET_VAT,
-        label="Net VAT due",
+        label="Net tax due or reclaimable",
         declared=declared,
         reconstructed=quantise(sales.total_vat - purchases.total_vat),
         declared_source="VAT return, net VAT payable",

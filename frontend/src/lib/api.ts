@@ -12,6 +12,8 @@ import type {
   AuditTeam,
   CaseAssessment,
   CaseDocument,
+  CaseDraft,
+  DocumentPreview,
   CaseStatus,
   DocumentUploadResult,
   LlmTrace,
@@ -235,6 +237,40 @@ export const api = {
     return toCase(wire)
   },
 
+  /** Asks the configured model for a case to prefill the form with. */
+  async draftCase(): Promise<CaseDraft> {
+    const wire = await request<{
+      drafted: boolean
+      reason: string | null
+      name: string
+      address: string
+      activity_codes: string[]
+      size: string
+      tin: string
+      vat_number: string
+      phone: string
+      email: string
+      creation_reason: string
+      audited_before: boolean
+      previous_findings: string
+    }>('/cases/draft', { method: 'POST' })
+    return {
+      drafted: wire.drafted,
+      reason: wire.reason,
+      name: wire.name,
+      address: wire.address,
+      activityCodes: wire.activity_codes,
+      size: (wire.size || '') as CaseDraft['size'],
+      tin: wire.tin,
+      vatNumber: wire.vat_number,
+      phone: wire.phone,
+      email: wire.email,
+      creationReason: wire.creation_reason,
+      auditedBefore: wire.audited_before,
+      previousFindings: wire.previous_findings,
+    }
+  },
+
   async nextCaseNumber(): Promise<string> {
     const wire = await request<{ case_number: string }>('/cases/next-number')
     return wire.case_number
@@ -442,6 +478,46 @@ export const caseApi = {
 
   deleteDocument(caseId: string, documentId: string): Promise<void> {
     return request<void>(`/cases/${caseId}/documents/${documentId}`, { method: 'DELETE' })
+  },
+
+  /** The uploaded workbook as a grid, with how the parser read its columns. */
+  async previewDocument(caseId: string, documentId: string, sheet?: string): Promise<DocumentPreview> {
+    const query = sheet ? `?sheet=${encodeURIComponent(sheet)}` : ''
+    const wire = await request<{
+      id: string
+      filename: string
+      content_type: string
+      size_bytes: number
+      document_kind: string
+      sheet_names: string[]
+      sheet: { sheet_name: string; rows: string[][]; truncated: boolean; total_rows: number }
+      column_roles: Record<string, number>
+      column_labels: Record<string, string>
+      recognised_boxes: number
+      unmatched_rows: string[]
+      parsed_rows: number
+      unread_columns: string[]
+    }>(`/cases/${caseId}/documents/${documentId}/preview${query}`)
+    return {
+      id: wire.id,
+      filename: wire.filename,
+      contentType: wire.content_type,
+      sizeBytes: wire.size_bytes,
+      documentKind: wire.document_kind,
+      sheetNames: wire.sheet_names,
+      sheet: {
+        sheetName: wire.sheet.sheet_name,
+        rows: wire.sheet.rows,
+        truncated: wire.sheet.truncated,
+        totalRows: wire.sheet.total_rows,
+      },
+      columnRoles: wire.column_roles,
+      columnLabels: wire.column_labels,
+      recognisedBoxes: wire.recognised_boxes,
+      unmatchedRows: wire.unmatched_rows,
+      parsedRows: wire.parsed_rows,
+      unreadColumns: wire.unread_columns,
+    }
   },
 
   downloadUrl(caseId: string, documentId: string): string {

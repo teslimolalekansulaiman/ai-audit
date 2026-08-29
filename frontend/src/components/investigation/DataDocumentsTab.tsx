@@ -1,12 +1,13 @@
 import { useRef, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import { ColumnMapping } from './ColumnMapping'
+import { DocumentPreviewModal } from './DocumentPreviewModal'
 import { humanise, sar } from '../../investigation/display'
 import type {
   DocumentKindOption, InvestigationSummary, PackSheet, PackSlot, SheetDetection,
 } from '../../investigation/types'
 import { ApiError } from '../../lib/api'
-import { CloseIcon, SparkIcon, SpreadsheetIcon, TrashIcon, UploadIcon } from '../Icons'
+import { CloseIcon, EyeIcon, SparkIcon, SpreadsheetIcon, TrashIcon, UploadIcon } from '../Icons'
 import { StateNotice } from '../StateNotice'
 import { Chip, EmptyState, Figure, Notice } from './primitives'
 import { formatDateTime } from '../../lib/format'
@@ -32,9 +33,16 @@ interface Props {
   isRunning: boolean
   onRefresh: () => void
   onRunRound: (trigger: 'INITIAL' | 'ENHANCED') => void
+  onClearAnalysis: () => void
 }
 
-export function DataDocumentsTab({ caseId, summary, isRunning, onRefresh, onRunRound }: Props) {
+export function DataDocumentsTab({
+  caseId, summary, isRunning, onRefresh, onRunRound, onClearAnalysis,
+}: Props) {
+  /** Two clicks, because this discards findings an auditor may have worked on. */
+  const [confirmingClear, setConfirmingClear] = useState(false)
+  /** The document open in the viewer, if any. */
+  const [viewing, setViewing] = useState<string | null>(null)
   const [rejections, setRejections] = useState<{ filename: string; reason: string }[]>([])
   const [detections, setDetections] = useState<SheetDetection[]>([])
   const [busy, setBusy] = useState<string | null>(null)
@@ -150,19 +158,62 @@ export function DataDocumentsTab({ caseId, summary, isRunning, onRefresh, onRunR
             </p>
           ) : null}
         </div>
-        <button
-          type="button"
-          className="btn-primary shrink-0"
-          disabled={!summary.readiness.can_run || isRunning}
-          onClick={() => onRunRound(nextTrigger)}
-        >
-          <SparkIcon />
-          {isRunning
-            ? 'Running…'
-            : hasRounds
-              ? `Run Enhanced Investigation (Round ${summary.rounds.length + 1})`
-              : 'Run Initial Investigation'}
-        </button>
+        <div className="flex shrink-0 items-center gap-2">
+          {/* Only once there is something to clear, and behind a confirmation:
+              this throws away rounds, flags and findings, and the documents it
+              keeps are the only reason it is recoverable at all. */}
+          {hasRounds ? (
+            confirmingClear ? (
+              <span className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5">
+                <span className="text-xs font-medium text-rose-800">
+                  Discard {summary.rounds.length} round(s) and every finding?
+                </span>
+                <button
+                  type="button"
+                  className="rounded-md bg-rose-600 px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-rose-700 disabled:opacity-60"
+                  disabled={isRunning}
+                  onClick={() => {
+                    setConfirmingClear(false)
+                    onClearAnalysis()
+                  }}
+                >
+                  Clear it
+                </button>
+                <button
+                  type="button"
+                  className="text-xs font-medium text-slate-500 transition hover:text-slate-700"
+                  onClick={() => setConfirmingClear(false)}
+                >
+                  Keep
+                </button>
+              </span>
+            ) : (
+              <button
+                type="button"
+                className="btn-ghost text-slate-500"
+                disabled={isRunning}
+                onClick={() => setConfirmingClear(true)}
+                title="Discard the rounds and findings. The attached documents stay."
+              >
+                Clear analysis
+              </button>
+            )
+          ) : null}
+
+          <button
+            type="button"
+            className="btn-primary shrink-0"
+            disabled={!summary.readiness.can_run || isRunning}
+            onClick={() => onRunRound(nextTrigger)}
+          >
+            <SparkIcon />
+            {isRunning
+              ? 'Running…'
+              : hasRounds
+                ? `Run Enhanced Investigation (Round ${summary.rounds.length + 1})`
+                : 'Run Initial Investigation'}
+          </button>
+        </div>
       </section>
 
       {awaiting.length > 0 ? (
@@ -237,6 +288,10 @@ export function DataDocumentsTab({ caseId, summary, isRunning, onRefresh, onRunR
           <DetectionReport detections={detections} onDismiss={() => setDetections([])} />
         ) : null}
 
+        {viewing ? (
+          <DocumentPreviewModal caseId={caseId} documentId={viewing} onClose={() => setViewing(null)} />
+        ) : null}
+
         {summary.unassigned.length > 0 ? (
           <UnassignedSheets
             sheets={summary.unassigned}
@@ -244,6 +299,7 @@ export function DataDocumentsTab({ caseId, summary, isRunning, onRefresh, onRunR
             busy={busy}
             onAssign={assign}
             onDetach={detach}
+            onView={setViewing}
           />
         ) : null}
 
@@ -257,6 +313,7 @@ export function DataDocumentsTab({ caseId, summary, isRunning, onRefresh, onRunR
               onUpload={(files) => upload(slot.documentKind, files, slot.documentKind)}
               onAssign={assign}
               onDetach={detach}
+              onView={setViewing}
             />
           ))}
         </div>
@@ -518,6 +575,7 @@ function UnassignedSheets({
   busy,
   onAssign,
   onDetach,
+  onView,
 }: {
   sheets: PackSheet[]
   options: DocumentKindOption[]
@@ -527,6 +585,7 @@ function UnassignedSheets({
     payload: { documentKind?: string; included?: boolean; overrideReason?: string },
   ) => void
   onDetach: (documentId: string) => void
+  onView: (documentId: string) => void
 }) {
   return (
     <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3">
@@ -569,6 +628,14 @@ function UnassignedSheets({
                              text-slate-600 transition hover:bg-slate-50"
                 >
                   Set aside
+                </button>
+                <button
+                  type="button"
+                  aria-label={`View ${sheet.filename}`}
+                  onClick={() => onView(sheet.documentId)}
+                  className="shrink-0 rounded p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                >
+                  <EyeIcon className="h-3.5 w-3.5" />
                 </button>
                 <button
                   type="button"
@@ -647,6 +714,7 @@ function PackCard({
   onUpload,
   onAssign,
   onDetach,
+  onView,
 }: {
   slot: PackSlot
   options: DocumentKindOption[]
@@ -657,6 +725,7 @@ function PackCard({
     payload: { documentKind?: string; included?: boolean; overrideReason?: string },
   ) => void
   onDetach: (documentId: string) => void
+  onView: (documentId: string) => void
 }) {
   const inputRef = useRef<HTMLInputElement>(null)
   const [dragging, setDragging] = useState(false)
@@ -705,18 +774,39 @@ function PackCard({
                 {slot.documentKind.endsWith('REGISTER') ? 'invoices' : 'rows'}
               </div>
             ) : null}
-            {slot.totalAmount ? (
-              <div className="flex justify-between gap-2">
-                <span className="text-slate-500">Value</span>
-                <Figure value={sar(slot.totalAmount)} className="text-xs" />
-              </div>
-            ) : null}
-            {slot.totalVat ? (
-              <div className="flex justify-between gap-2">
-                <span className="text-slate-500">VAT</span>
-                <Figure value={sar(slot.totalVat)} className="text-xs" />
-              </div>
-            ) : null}
+            {/* A return is reported by its own boxes rather than by one value
+                and one tax figure: the totals and the computation beneath them
+                are what an auditor reads a return for, and what a
+                reconciliation is checked against. */}
+            {slot.returnBoxes.length > 0 ? (
+              slot.returnBoxes.map((box) => (
+                <div key={box.code} className="flex items-baseline justify-between gap-2">
+                  <span className="min-w-0 text-slate-500" dir="auto">
+                    <span className="mr-1 text-slate-400">{box.code}</span>
+                    {box.label}
+                  </span>
+                  <span className="flex shrink-0 items-baseline gap-3">
+                    {box.amount ? <Figure value={sar(box.amount)} className="text-xs" /> : null}
+                    {box.vat ? <Figure value={sar(box.vat)} className="text-xs" /> : null}
+                  </span>
+                </div>
+              ))
+            ) : (
+              <>
+                {slot.totalAmount ? (
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Value</span>
+                    <Figure value={sar(slot.totalAmount)} className="text-xs" />
+                  </div>
+                ) : null}
+                {slot.totalVat ? (
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">VAT</span>
+                    <Figure value={sar(slot.totalVat)} className="text-xs" />
+                  </div>
+                ) : null}
+              </>
+            )}
             {slot.skippedRows > 0 ? (
               <div className="text-slate-500">{slot.skippedRows} non-invoice row(s) skipped</div>
             ) : null}
@@ -762,6 +852,14 @@ function PackCard({
                     disabled={busy === sheet.id}
                     onChange={(documentKind) => onAssign(sheet.id, { documentKind })}
                   />
+                  <button
+                    type="button"
+                    aria-label={`View ${sheet.filename}`}
+                    onClick={() => onView(sheet.documentId)}
+                    className="shrink-0 rounded p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                  >
+                    <EyeIcon className="h-3.5 w-3.5" />
+                  </button>
                   <button
                     type="button"
                     aria-label={`Detach ${sheet.filename}`}

@@ -143,6 +143,13 @@ async def _upsert_taxpayer(session: AsyncSession, payload: TaxpayerIn) -> Taxpay
         taxpayer.activities.clear()
         await session.flush()
 
+    if not payload.activity_codes:
+        # The sector is optional, and a taxpayer registered without one still
+        # needs the collection initialised: left untouched it stays unloaded,
+        # and reading it while serialising the response would lazy-load from
+        # outside the session's greenlet.
+        taxpayer.activities = []
+
     for position, code in enumerate(payload.activity_codes):
         taxpayer.activities.append(TaxpayerActivity(activity_code=code, position=position))
 
@@ -177,7 +184,10 @@ async def create_case(session: AsyncSession, payload: AuditCaseCreate) -> AuditC
 
     case = AuditCase(
         case_number=case_number,
-        taxpayer_id=taxpayer.id,
+        # The object, not just its id: serialising the response reads
+        # case.taxpayer, and an id alone leaves that relationship unloaded for
+        # the session to fetch mid-response.
+        taxpayer=taxpayer,
         status=CaseStatus.CASE_OPENED,
         created_at=now,
         last_status_update_at=now,

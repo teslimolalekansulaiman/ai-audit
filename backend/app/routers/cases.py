@@ -7,9 +7,12 @@ from fastapi import status as http_status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import services
+from ..ai.agents import CaseDraftAgent
+from ..ai.case_draft import draft_case
 from ..db import get_session
 from ..domain.status import CaseStatus
-from ..schemas import AuditCaseCreate, AuditCaseOut, CaseNumberOut, CaseStatusUpdate
+from ..observability import build_traced_llm_service
+from ..schemas import AuditCaseCreate, AuditCaseOut, CaseDraftOut, CaseNumberOut, CaseStatusUpdate
 
 router = APIRouter(prefix="/cases", tags=["cases"])
 
@@ -30,6 +33,34 @@ async def list_cases(
 async def next_case_number(session: AsyncSession = Depends(get_session)) -> CaseNumberOut:
     """Next audit case ID available for the current year."""
     return CaseNumberOut(case_number=await services.allocate_case_number(session))
+
+
+# Also before /{case_id}, and a POST because it calls a model rather than
+# reading a resource: the reply is not cacheable and is different every time.
+@router.post("/draft", response_model=CaseDraftOut)
+async def draft_new_case() -> CaseDraftOut:
+    """A suggested taxpayer and case for the auditor to review before saving.
+
+    Nothing is written: the draft is returned to the form, where every value
+    stays editable and the auditor is the one who creates the case.
+    """
+    llm, _ = build_traced_llm_service()
+    draft = await draft_case(CaseDraftAgent(llm))
+    return CaseDraftOut(
+        drafted=draft.drafted,
+        reason=draft.reason,
+        name=draft.name,
+        address=draft.address,
+        activity_codes=draft.activity_codes,
+        size=draft.size,
+        tin=draft.tin,
+        vat_number=draft.vat_number,
+        phone=draft.phone,
+        email=draft.email,
+        creation_reason=draft.creation_reason,
+        audited_before=draft.audited_before,
+        previous_findings=draft.previous_findings,
+    )
 
 
 @router.get("/{case_id}", response_model=AuditCaseOut)

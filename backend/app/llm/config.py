@@ -43,6 +43,8 @@ class LLMTarget(StrEnum):
 
     #: The mandatory production target.
     HUMAIN = "humain"
+    #: Anthropic's Claude models, through Anthropic's own API.
+    ANTHROPIC = "anthropic"
     #: Any host speaking the OpenAI protocol - used for development and testing.
     OPENAI_COMPATIBLE = "openai_compatible"
     #: Offline deterministic stand-in. Default so tests and CI need no credentials.
@@ -185,6 +187,20 @@ class LLMSettings(BaseSettings):
     openai_compatible_api_version: str = ""
     openai_compatible_headers: str = ""
 
+    # --- Anthropic (Claude) --------------------------------------------------
+    anthropic_api_key: str = ""
+    #: Name of the environment variable holding the key, when indirection is preferred.
+    anthropic_api_key_env: str = ""
+    #: Only for routing through a gateway; the SDK reaches Anthropic without it.
+    #:
+    #: Deliberately not ANTHROPIC_BASE_URL: developer tooling on the same
+    #: machine sets that variable for its own purposes, and settings here read
+    #: the bare environment. Inheriting it would silently point an audit at a
+    #: host nobody chose, and the redacted config would show it as configured.
+    anthropic_gateway_url: str = ""
+    anthropic_model: str = ""
+    anthropic_headers: str = ""
+
     # --- HUMAIN --------------------------------------------------------------
     humain_protocol: HumainProtocol = HumainProtocol.OPENAI
     humain_base_url: str = ""
@@ -217,6 +233,18 @@ class LLMSettings(BaseSettings):
         """Connection details for the configured target."""
         if self.llm_target is LLMTarget.ECHO:
             return EndpointConfig()
+
+        if self.llm_target is LLMTarget.ANTHROPIC:
+            return EndpointConfig(
+                base_url=self.anthropic_gateway_url.rstrip("/") or None,
+                api_key=self._resolve_secret(self.anthropic_api_key, self.anthropic_api_key_env),
+                headers={
+                    str(k): str(v)
+                    for k, v in _parse_json_mapping(
+                        self.anthropic_headers, "ANTHROPIC_HEADERS"
+                    ).items()
+                },
+            )
 
         if self.llm_target is LLMTarget.HUMAIN:
             if not self.humain_base_url:
@@ -318,7 +346,16 @@ class LLMSettings(BaseSettings):
             ModelRole.EMBEDDING: self.llm_embedding_model,
         }[role]
 
+    #: The model this platform is pointed at when the operator names none. Only
+    #: this module may hold a model name, and only as a default an operator can
+    #: override with ANTHROPIC_MODEL or LLM_DEFAULT_MODEL.
+    #: Claude Opus 5 - the reasoning here is a tax audit, and the cheaper models
+    #: are a decision for whoever runs it rather than a default.
+    _DEFAULT_ANTHROPIC_MODEL = "claude-opus-5"
+
     def _platform_model(self) -> str:
+        if self.llm_target is LLMTarget.ANTHROPIC:
+            return self.anthropic_model or self._DEFAULT_ANTHROPIC_MODEL
         if self.llm_target is LLMTarget.HUMAIN:
             return self.humain_model
         if self.llm_target is LLMTarget.ECHO:

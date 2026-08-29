@@ -71,6 +71,9 @@ export function NewCaseModal({ onCreate, onClose }: NewCaseModalProps) {
   const [errors, setErrors] = useState<Errors>({})
   const [formError, setFormError] = useState<string | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [isDrafting, setIsDrafting] = useState(false)
+  /** Said plainly when the model declined or was not configured. */
+  const [draftNote, setDraftNote] = useState<string | null>(null)
   const firstFieldRef = useRef<HTMLInputElement>(null)
 
   useModalDismiss(onClose)
@@ -127,7 +130,6 @@ export function NewCaseModal({ onCreate, onClose }: NewCaseModalProps) {
     const phoneError = validateKsaPhone(form.phone)
     if (phoneError) next.phone = phoneError
     if (!form.address.trim()) next.address = 'Contact address is required.'
-    if (form.activityCodes.length === 0) next.activityCodes = 'Select at least one GASTAT activity.'
     const tinError = validateTin(form.tin)
     if (tinError) next.tin = tinError
     const vatError = validateVatNumber(form.vatNumber, form.tin)
@@ -228,6 +230,47 @@ export function NewCaseModal({ onCreate, onClose }: NewCaseModalProps) {
     }
   }
 
+  /**
+   * Fills the form from a model-written draft.
+   *
+   * Everything it returns stays editable, and the case ID and team are left
+   * alone: those are allocated and assigned by the server, and overwriting an
+   * ID already fetched would strand the number the auditor was given. A draft
+   * that did not happen says so rather than leaving the form silently unchanged.
+   */
+  async function autoGenerateCase() {
+    setIsDrafting(true)
+    setDraftNote(null)
+    setFormError(null)
+    try {
+      const draft = await api.draftCase()
+      if (!draft.drafted) {
+        setDraftNote(draft.reason ?? 'Nothing was drafted. Fill the form by hand.')
+        return
+      }
+      setForm((current) => ({
+        ...current,
+        name: draft.name,
+        address: draft.address,
+        activityCodes: draft.activityCodes,
+        size: draft.size,
+        tin: draft.tin,
+        vatNumber: draft.vatNumber,
+        phone: draft.phone,
+        email: draft.email,
+        creationReason: draft.creationReason,
+        auditedBefore: draft.auditedBefore ? 'yes' : 'no',
+        previousFindings: draft.previousFindings,
+      }))
+      setErrors({})
+      setDraftNote('Drafted by the model. Review every field before creating the case.')
+    } catch {
+      setFormError('Could not draft a case.')
+    } finally {
+      setIsDrafting(false)
+    }
+  }
+
   async function autoAssignTeam() {
     try {
       const team = await api.autoAssignTeam()
@@ -258,17 +301,38 @@ export function NewCaseModal({ onCreate, onClose }: NewCaseModalProps) {
               Register a taxpayer, define the audit scope and assign the team.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-700"
-          >
-            <CloseIcon />
-          </button>
+          <div className="flex items-center gap-2">
+            {/* Fills the form so an auditor can see a whole case at once. It
+                writes into fields, never into the record: the auditor still
+                reviews every value and presses Create. */}
+            <button
+              type="button"
+              onClick={autoGenerateCase}
+              disabled={isDrafting}
+              className="btn-secondary py-1.5 text-xs disabled:opacity-60"
+              title="Draft a case with the configured model"
+            >
+              <SparkIcon className="h-3.5 w-3.5" />
+              {isDrafting ? 'Drafting...' : 'Auto-generate'}
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close"
+              className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-700"
+            >
+              <CloseIcon />
+            </button>
+          </div>
         </header>
 
         <form onSubmit={handleSubmit} noValidate className="space-y-5 px-6 py-6">
+          {draftNote ? (
+            <p className="rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-800">
+              {draftNote}
+            </p>
+          ) : null}
+
           {formError ? (
             <p
               role="alert"
@@ -346,8 +410,7 @@ export function NewCaseModal({ onCreate, onClose }: NewCaseModalProps) {
                 label="Sector / economic activities (GASTAT)"
                 htmlFor="field-activityCodes"
                 error={errors.activityCodes}
-                hint="ISIC Rev. 4 divisions as classified by GASTAT. Select all that apply."
-                required
+                hint="ISIC Rev. 4 divisions as classified by GASTAT. Optional - select all that apply."
                 className="sm:col-span-2"
               >
                 <ActivityMultiSelect

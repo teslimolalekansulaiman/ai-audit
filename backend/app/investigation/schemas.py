@@ -72,6 +72,20 @@ class PackSheetOut(Model):
     override_reason: str = ""
 
 
+class ReturnBoxOut(Model):
+    """One box of the return, as declared.
+
+    Amount and VAT are separate because a box carries both on the sales and
+    purchase sections and only a tax figure in the computation - box 16 has no
+    value, and showing a blank there is what says so.
+    """
+
+    code: str
+    label: str
+    amount: Decimal | None = None
+    vat: Decimal | None = None
+
+
 class PackSlot(Model):
     """Everything attached under one kind, and what it adds up to.
 
@@ -102,6 +116,10 @@ class PackSlot(Model):
     missing_fields: list[str] = []
     skipped_rows: int = 0
     mapping_confidence: list[dict] = []
+    #: VAT return only: the boxes the return is read for, in form order. The
+    #: totals and the computation that follows them, which is what an auditor
+    #: checks a return against before anything is run over it.
+    return_boxes: list[ReturnBoxOut] = []
 
 
 class DocumentKindOption(Model):
@@ -312,10 +330,40 @@ class ProbeUpdate(BaseModel):
     status: ProbeState
 
 
+class ValidationElsewhere(Model):
+    """Results this round produced that a different screen owns.
+
+    Named rather than folded silently into the totals. A headline that counts
+    what the page cannot show is the one number an auditor cannot reconcile -
+    and reconciliation results are counted by the round while living on the
+    Reconciliation tab.
+    """
+
+    label: str
+    passed: int = 0
+    warnings: int = 0
+    exceptions: int = 0
+    not_run: int = 0
+
+    @property
+    def total(self) -> int:
+        return self.passed + self.warnings + self.exceptions + self.not_run
+
+
 class ValidationView(Model):
     round_number: int
     sections: list[ValidationSection]
+    #: The round's own summary, across every category it ran.
     totals: dict
+    #: The same counts restricted to what this page displays, so the headline
+    #: and the sections beneath it can never disagree.
+    shown: dict = {}
+    #: Counted by the round, shown on another screen.
+    elsewhere: list[ValidationElsewhere] = []
+    #: The round before this one, for reading the change. After a second round
+    #: the question is not how many findings there are but whether the evidence
+    #: settled any, and a bare count cannot answer it.
+    previous: dict = {}
     completeness: Completeness = Completeness()
     #: Questions asked of this case's data, apart from the rule catalogue.
     probes: list[ProbeResultOut] = []
@@ -640,7 +688,6 @@ class ReconciliationOut(Model):
     label: str
     declared: Decimal | None
     reconstructed: Decimal | None
-    explained: Decimal
     unexplained: Decimal | None
     declared_source: str
     reconstructed_source: str
@@ -799,6 +846,73 @@ class TriangleOut(Model):
     lines: LineComparisonOut | None = None
 
 
+class ContributorOut(Model):
+    """One transaction behind a difference."""
+
+    reference: str
+    invoice_date: date | None = None
+    counterparty: str = ""
+    amount: Decimal | None = None
+    vat: Decimal | None = None
+
+
+class AttributionOut(Model):
+    """What accounts for a difference, worked out from the rows behind it.
+
+    A gap of one invoice and a gap of four hundred small variances are the same
+    number and different audits. This says which, or says plainly that nothing
+    accounts for it - which is itself the finding, and the reason evidence gets
+    requested.
+    """
+
+    #: PERIOD, MONTH, DOCUMENTS or UNATTRIBUTED.
+    basis: str = "UNATTRIBUTED"
+    reading: str = ""
+    closes_gap: bool = False
+    count: int = 0
+    contributors: list[ContributorOut] = []
+
+
+class SideVerdict(Model):
+    """Which of the four questions a side is, and which way its tax points.
+
+    Derived from the two figures rather than written per case: whether the
+    consideration differs, whether the tax on it differs, and the sign of the
+    tax difference are all arithmetic, and arithmetic is where a finding an
+    auditor will defend should come from.
+    """
+
+    #: RECONCILED, RATE, CLASSIFICATION or POPULATION.
+    question: str = "RECONCILED"
+    #: The tax difference, signed as the return understates or overstates.
+    tax_gap: Decimal | None = None
+    #: UNDERSTATED, OVERSTATED or AGREES - what the return did with the tax.
+    direction: str = "AGREES"
+    #: The effective rate each source implies, for reading a rate question.
+    declared_rate: Decimal | None = None
+    reconstructed_rate: Decimal | None = None
+
+
+class ReconciliationReadiness(Model):
+    """What can be compared at all, before anything is compared.
+
+    Three sources can say which of them is wrong; two can only say they differ.
+    Stated first because it governs how much weight every figure below it
+    carries, and a screen that reports a difference without saying it could not
+    attribute it is overstating what it knows.
+    """
+
+    #: Sources held, by key.
+    held: list[str] = []
+    #: Sources named by the schema and not attached.
+    missing: list[str] = []
+    #: Comparisons that could be drawn, of those possible with all sources.
+    drawn: int = 0
+    possible: int = 0
+    #: One sentence: what this permits and what it does not.
+    reading: str = ""
+
+
 class ReconciliationSideOut(Model):
     """One half of the return, reconciled at both levels at once.
 
@@ -812,6 +926,12 @@ class ReconciliationSideOut(Model):
     #: What the pair of figures below jointly indicates. Derived in Python from
     #: which of them differs, never asserted where the evidence is one-sided.
     reading: str
+    #: What accounts for this side's difference, tested against the rows.
+    attribution: AttributionOut | None = None
+    #: The same conclusion as data: which of the four questions this is, which
+    #: way the tax points, and the rate each source implies. A sentence cannot
+    #: be sorted, coloured or counted, and the screen does all three.
+    verdict: SideVerdict = SideVerdict()
     #: The three sources for this side and the comparisons between them. Absent
     #: on the overview, which is a net position rather than a population.
     triangle: TriangleOut | None = None
@@ -829,6 +949,11 @@ class ReconciliationView(Model):
     reconciliations: list[ReconciliationOut]
     #: Standing caveats the auditor must see beside the numbers.
     notices: list[str]
+    #: What could be compared, and what was not attached to compare with.
+    readiness: ReconciliationReadiness = ReconciliationReadiness()
+    #: The whole case in one line: which way the return is wrong, and by how
+    #: much once both sides are taken together.
+    net_reading: str = ""
 
 
 # ------------------------------------------------------- tab 4: audit flags
@@ -1339,7 +1464,6 @@ class ReconciliationSummaryRow(Model):
     label: str
     declared: Decimal | None
     reconstructed: Decimal | None
-    explained: Decimal | None
     unexplained: Decimal | None
     reconciles: bool
 

@@ -10,6 +10,7 @@ from datetime import date, datetime
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 from .domain import ksa
+from .domain.documents import DocumentKind
 from .domain.gastat import unknown_codes
 from .domain.status import AssessmentKind, CaseStatus, PlaceOfAudit, TaxpayerSize, TaxType
 
@@ -73,7 +74,10 @@ class TaxpayerIn(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     contact_phone: str
     contact_address: str = Field(min_length=1)
-    activity_codes: list[str] = Field(min_length=1)
+    #: Optional: a registration may be raised before the sector is known, and
+    #: an audit is not blocked on a classification the auditor may not yet hold.
+    #: Codes given are still checked against the catalogue below.
+    activity_codes: list[str] = Field(default_factory=list)
     tin: str
     vat_number: str
     email: EmailStr
@@ -197,6 +201,76 @@ class AuditCaseOut(BaseModel):
 
 class CaseNumberOut(BaseModel):
     case_number: str
+
+
+class SheetPreview(BaseModel):
+    """One sheet of an uploaded workbook, as the parser sees it.
+
+    Cells are strings because this is for looking at, not for computing on:
+    the figures the platform acts on are the parsed boxes, and rendering a
+    second, separately-formatted copy of them invites the two to disagree.
+    """
+
+    sheet_name: str
+    rows: list[list[str]]
+    #: Set when the sheet was longer than the preview limit.
+    truncated: bool = False
+    total_rows: int = 0
+
+
+class DocumentPreview(BaseModel):
+    """A document opened for reading, with how the parser read it.
+
+    ``column_roles`` is the part worth showing: a return read from the wrong
+    column is the one failure that produces confident, wrong figures, and the
+    only way an auditor can catch it is to see which column was taken for what.
+    """
+
+    id: uuid.UUID
+    filename: str
+    content_type: str
+    size_bytes: int
+    document_kind: DocumentKind
+    sheet_names: list[str]
+    sheet: SheetPreview
+    #: Column index per role - label, number, amount, adjustment, vat - for a
+    #: VAT return. Empty for documents whose columns carry no fixed meaning.
+    column_roles: dict[str, int] = Field(default_factory=dict)
+    #: Boxes recognised on this sheet, for a VAT return.
+    recognised_boxes: int = 0
+    unmatched_rows: list[str] = Field(default_factory=list)
+    #: The header the sheet itself gives each located column, keyed by column
+    #: index. Shown in preference to the platform's own name for the field, so
+    #: what the viewer calls a column is what the file calls it.
+    column_labels: dict[str, str] = Field(default_factory=dict)
+    #: Registers only: invoice lines read, and the columns that were not.
+    #: A column nobody mapped is carried past the engine in silence otherwise,
+    #: and the auditor should be told which of theirs those are.
+    parsed_rows: int = 0
+    unread_columns: list[str] = Field(default_factory=list)
+
+
+class CaseDraftOut(BaseModel):
+    """A suggested case for the auditor to review, edit and then save.
+
+    ``drafted`` is false when no model produced one - offline, or unreachable -
+    and ``reason`` then says why in words the form can show unchanged. The
+    fields stay empty in that case rather than carrying a fabricated taxpayer.
+    """
+
+    drafted: bool
+    reason: str | None = None
+    name: str = ""
+    address: str = ""
+    activity_codes: list[str] = Field(default_factory=list)
+    size: str = ""
+    tin: str = ""
+    vat_number: str = ""
+    phone: str = ""
+    email: str = ""
+    creation_reason: str = ""
+    audited_before: bool = False
+    previous_findings: str = ""
 
 
 class ErrorOut(BaseModel):

@@ -108,7 +108,100 @@ INPUT_VAT_BOXES: tuple[str, ...] = (
 #: amended return is generally required. Confirm the current limit with ZATCA.
 CORRECTION_LIMIT = "5000.00"
 
+#: Wordings each box is written as on a real return, English and Arabic.
+#:
+#: A return is typed by whoever prepared it, so the same box arrives as
+#: "Standard rate sales %15" on one workbook and "Standard rated sales" on the
+#: next, and in Arabic on a return filed in Arabic. These are the forms seen
+#: rather than a guess at them; matching folds and stems on top, so a variant
+#: not listed here still has a chance of being recognised.
+#:
+#: The box number is the reliable identifier and is matched separately - it is
+#: the same digit in both languages. These carry the returns that omit it.
+_BOX_WORDINGS: dict[str, tuple[str, ...]] = {
+    "standard_rated_sales": (
+        "standard rate sales",
+        "standard rated sales",
+        "government supplies sales subject to vat standard rate",
+        "government supplies sales",
+        "المبيعات الخاضعة للنسبة الأساسية",
+        "مبيعات خاضعة للضريبة بالنسبة الأساسية",
+    ),
+    "citizen_healthcare_education": (
+        "private healthcare / education to citizens",
+        "private healthcare / private education",
+        "private healthcare private education",
+        "الرعاية الصحية الخاصة والتعليم الخاص",
+        "الرعاية الصحية الخاصة",
+    ),
+    "zero_rated_domestic_sales": (
+        "zero rated domestic sales",
+        "zero rated sales",
+        "المبيعات المحلية الخاضعة لنسبة الصفر",
+        "مبيعات خاضعة لنسبة الصفر",
+    ),
+    "exports": (
+        "exports",
+        "الصادرات",
+    ),
+    "exempt_sales": (
+        "exempt sales",
+        "المبيعات المعفاة",
+    ),
+    "total_sales": (
+        "total sales",
+        "إجمالي المبيعات",
+    ),
+    "standard_rated_purchases": (
+        "standard rated domestic purchases",
+        "standard rate domestic purchase",
+        "المشتريات المحلية الخاضعة للنسبة الأساسية",
+    ),
+    "imports_vat_at_customs": (
+        "imports subject to vat paid at customs",
+        "الواردات الخاضعة لضريبة القيمة المضافة المدفوعة في الجمارك",
+    ),
+    "imports_reverse_charge": (
+        "imports subject to vat accounted for through reverse charge",
+        "imports subject to vat accounted for through the reverse charge mechanism",
+        "الواردات الخاضعة للاحتساب العكسي",
+    ),
+    "zero_rated_purchases": (
+        "zero rated purchases",
+        "المشتريات الخاضعة لنسبة الصفر",
+    ),
+    "exempt_purchases": (
+        "exempt purchases",
+        "exempted purchases",
+        "المشتريات المعفاة",
+    ),
+    "total_purchases": (
+        "total purchases",
+        "إجمالي المشتريات",
+    ),
+    "total_vat_due": (
+        "total vat due for current period",
+        "اجمالي ضريبة القيمة المضافة المستحقة للفترة الحالية",
+    ),
+    "previous_period_corrections": (
+        "corrections from previous period",
+        "تصحيحات من الفترات السابقة",
+    ),
+    "credit_carried_forward": (
+        "vat credit carried forward",
+        "ضريبة القيمة المضافة التي تم ترحيلها من فترات سابقة",
+    ),
+    "net_vat_due": (
+        "net vat due (or reclaimed)",
+        "net vat due or reclaimed",
+        "صافي الضريبة المستحقة او المستعادة للفترة الحالية",
+    ),
+}
+
 #: Header aliases used to recognise a box row in an uploaded workbook.
 BOX_ALIASES: dict[str, tuple[str, ...]] = {
-    box.key: (box.label.lower(), box.code, f"box {box.code}") for box in VAT_BOXES
+    box.key: tuple(
+        dict.fromkeys((box.label.lower(), box.code, f"box {box.code}", *_BOX_WORDINGS.get(box.key, ())))
+    )
+    for box in VAT_BOXES
 }

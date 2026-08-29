@@ -3,14 +3,16 @@ import { investigationApi } from '../../investigation/api'
 import { humanise, sar } from '../../investigation/display'
 import type {
   Breakdown, LineComparison, MatchState, Reconciliation, ReconciliationSide,
-  ReconciliationView, Triangle,
+  ReconciliationView,
 } from '../../investigation/types'
 import { ChevronIcon } from '../Icons'
 import { StateNotice } from '../StateNotice'
 import { ExceptionLog } from './ExceptionLog'
 import { Chip, Figure, Notice } from './primitives'
+import { EffectiveRate, NetDirection, QuestionChip, SourcesGate } from './ReconciliationFigures'
+import { Attribution, QuestionGrid, ThreeWay } from './ThreeWay'
 
-type FigureName = 'declared' | 'reconstructed' | 'explained' | 'unexplained'
+type FigureName = 'declared' | 'reconstructed' | 'unexplained'
 
 /**
  * Reconciliation: what the return declares, against what the documents support.
@@ -40,48 +42,126 @@ export function ReconciliationTab({ caseId, round, view }: {
 }) {
   const sides = view.sides ?? []
 
+  const overview = sides.find((side) => side.side === 'OVERVIEW') ?? null
+  const halves = sides.filter((side) => side.side !== 'OVERVIEW')
+
   return (
     <div className="space-y-6">
       {sides.length === 0 ? null : (
         <div className="space-y-4">
-          {sides.map((side) => (
+          {/* 1 - What can be compared at all. First because it governs the
+                 weight of every figure below it: two sources can say the
+                 numbers differ, three can say which one is wrong. */}
+          <SourcesGate readiness={view.readiness} />
+
+          {/* 2 - The answer, and which way it points. The size of the
+                 difference was already on the screen; the direction was not,
+                 and it is what separates an assessment from a refund the
+                 taxpayer failed to claim. */}
+          {overview ? (
+            <NetPosition side={overview} reading={view.netReading} caseId={caseId} round={round} />
+          ) : null}
+
+          <NetDirection sides={sides} />
+
+          {/* 3 and 4 - Each half of the return, same shape, so the eye
+                 compares them without re-learning the screen. */}
+          {halves.map((side) => (
             <Side key={side.side} caseId={caseId} round={round} side={side} />
           ))}
-          {view.notices.length > 0 ? (
-            <div className="space-y-2">
+
+          {/* 5 - The caveats and the rules behind the figures, kept in full
+                 and folded away. */}
+          <details className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50/70">
+            <summary className="cursor-pointer px-5 py-3.5 text-sm transition hover:bg-slate-100/70">
+              <span className="font-medium text-slate-900">
+                The caveats, and the rules behind these figures
+              </span>
+              <span className="ml-2 text-xs text-slate-500">
+                {view.notices.length} standing notice(s) &middot; every cross-document check and its
+                disposition
+              </span>
+            </summary>
+            <div className="space-y-4 border-t border-slate-200 px-5 py-5">
               {view.notices.map((notice) => (
                 <Notice key={notice} tone="warn">{notice}</Notice>
               ))}
+              <p className="text-xs text-slate-500">
+                From round {view.roundNumber}. Unlike the checks below, a bridge is pinned to the
+                round that built it. What an exception <em>means</em> for the audit is in
+                Investigation, where the same issues carry their evidence and reasoning.
+              </p>
+              <ExceptionLog
+                caseId={caseId}
+                phase={2}
+                emptyTitle="Nothing to reconcile yet"
+                emptyMessage="A reconciliation needs both sides. Attach the VAT return and a register to start, then the bank statement and trial balance for the rest."
+              />
             </div>
-          ) : null}
-          <p className="text-xs text-slate-500">
-            From round {view.roundNumber}. Unlike the checks below, a bridge is pinned to the round
-            that built it.
-          </p>
+          </details>
         </div>
       )}
 
-      <div className={sides.length === 0 ? '' : 'border-t border-slate-200 pt-5'}>
-        {sides.length === 0 ? null : (
-          <div className="mb-4">
-            <h2 className="text-sm font-semibold text-slate-900">
-              The cross-document checks, and their disposition
-            </h2>
-            <p className="mt-0.5 text-xs text-slate-500">
-              Every rule that compares two documents, including the ones still waiting on one. This is
-              where an exception is accepted or marked resolved; what it <em>means</em> for the audit is
-              in Investigation, where the same issues carry their evidence and reasoning.
-            </p>
-          </div>
-        )}
+      {sides.length === 0 ? (
         <ExceptionLog
           caseId={caseId}
           phase={2}
           emptyTitle="Nothing to reconcile yet"
           emptyMessage="A reconciliation needs both sides. Attach the VAT return and a register to start, then the bank statement and trial balance for the rest."
         />
-      </div>
+      ) : null}
     </div>
+  )
+}
+
+/**
+ * The net position, and the sentence that says which way it points.
+ *
+ * Given its own shape rather than being the first of three identical panels:
+ * it is the only figure on the screen that is tax rather than a subtotal, and
+ * the only one an assessment is written from.
+ */
+function NetPosition({ side, reading, caseId, round }: {
+  side: ReconciliationSide
+  reading: string
+  caseId: string
+  round: number | null
+}) {
+  const gap = side.verdict.taxGap === null ? null : Number(side.verdict.taxGap)
+  const settled = gap !== null && Math.abs(gap) < 1
+
+  return (
+    <section
+      className={`overflow-hidden rounded-xl border bg-white ${
+        settled ? 'border-slate-300' : 'border-rose-300'
+      }`}
+    >
+      <header className="flex flex-wrap items-start justify-between gap-4 px-5 py-4">
+        <div className="min-w-0">
+          <p className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+            {side.label}
+          </p>
+          <p className="mt-1 max-w-3xl text-base leading-snug font-semibold text-slate-900">
+            {reading || side.reading}
+          </p>
+        </div>
+        {gap === null ? null : (
+          <span className="shrink-0 text-right">
+            <Figure
+              value={sar(String(Math.abs(gap)))}
+              className={`text-xl ${settled ? 'text-slate-700' : 'text-rose-700'}`}
+            />
+            <span className="block text-[11px] text-slate-400">net tax difference</span>
+          </span>
+        )}
+      </header>
+
+      <div className="divide-y divide-slate-100 border-t border-slate-200">
+        {side.entries.map((entry) => (
+          <Level key={entry.kind} caseId={caseId} round={round} entry={entry} />
+        ))}
+      </div>
+    </section>
   )
 }
 
@@ -112,20 +192,58 @@ function Side({ caseId, round, side }: {
           </h3>
           <p className="mt-1 max-w-3xl text-xs leading-relaxed text-slate-600">{side.reading}</p>
         </div>
-        {gap === null ? null : (
-          <span
-            className={`inline-flex shrink-0 items-center rounded-full px-3 py-1 text-xs font-medium ring-1 ring-inset ${
-              settled
-                ? 'bg-brand-50 text-brand-700 ring-brand-200'
-                : 'bg-rose-50 text-rose-700 ring-rose-200'
-            }`}
-          >
-            {settled ? 'Reconciles' : `SAR ${sar(side.unexplainedVat)} unexplained`}
-          </span>
-        )}
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <QuestionChip question={side.verdict.question} />
+          {gap === null ? null : (
+            <span
+              className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-medium ring-1 ring-inset ${
+                settled
+                  ? 'bg-brand-50 text-brand-700 ring-brand-200'
+                  : 'bg-rose-50 text-rose-700 ring-rose-200'
+              }`}
+            >
+              {settled ? 'Reconciles' : `SAR ${sar(side.unexplainedVat)} difference`}
+            </span>
+          )}
+        </div>
       </header>
 
-      {side.triangle ? <TrianglePanel triangle={side.triangle} /> : null}
+      {/* Two identical rates say the gap is whole transactions rather than
+          mispriced tax, which is a different question to ask the taxpayer. */}
+      <div className="px-5 pb-3">
+        <EffectiveRate side={side} />
+      </div>
+
+      {/* The three sources drawn as the triangle they are, on both sides. A
+          missing source is a dashed point and a dashed edge, never an absence:
+          a comparison an auditor cannot see missing is a clean result they
+          have no reason to doubt. */}
+      {side.triangle ? (
+        <div className="border-t border-slate-100 px-5 py-4">
+          <div className="flex flex-wrap items-start justify-between gap-6">
+            <ThreeWay triangle={side.triangle} side={side} />
+            <QuestionGrid question={side.verdict.question} />
+          </div>
+        </div>
+      ) : null}
+
+      {/* The register against the invoices, line by line. Drawn only where
+          both are attached, which is the same condition that lets the third
+          edge of the triangle exist at all. */}
+      {side.triangle?.lines ? (
+        <div className="px-5 pb-4">
+          <LineComparisonPanel comparison={side.triangle.lines} />
+        </div>
+      ) : null}
+
+      {/* What accounts for the difference, tested against the rows rather than
+          asserted: one invoice and four hundred variances are the same number
+          and different audits. */}
+      {side.attribution ? (
+        <div className="px-5 pb-4">
+          <Attribution side={side} />
+        </div>
+      ) : null}
 
       <div className="divide-y divide-slate-100 border-t border-slate-200">
         {side.entries.map((entry) => (
@@ -136,18 +254,6 @@ function Side({ caseId, round, side }: {
   )
 }
 
-/**
- * The three sources for one side, and the comparisons between them.
- *
- * A two-way reconciliation says the numbers differ. With two figures and one
- * difference there is nothing to break the tie, so it cannot say which is
- * wrong. Three independent sources can — when two agree and one does not, the
- * odd one out is where the error is.
- *
- * A leg that could not be drawn is shown saying which source it was waiting
- * for, never omitted: a comparison an auditor cannot see missing is a clean
- * result they have no reason to doubt.
- */
 /** How a pairing reads at a glance. Ambiguity is the one that stops the eye. */
 const PAIRING_TONE: Record<MatchState, string> = {
   AMBIGUOUS: 'bg-violet-50 text-violet-700 ring-violet-200',
@@ -262,84 +368,6 @@ function LineComparisonPanel({ comparison }: { comparison: LineComparison | null
   )
 }
 
-function TrianglePanel({ triangle }: { triangle: Triangle }) {
-  const missing = triangle.sources.filter((source) => source.absent).length
-
-  return (
-    <div className="border-t border-slate-200 bg-slate-50/70 px-5 py-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h4 className="text-xs font-semibold tracking-wide text-slate-700 uppercase">
-          Three-way comparison
-        </h4>
-        <span className="text-[11px] text-slate-500">
-          {triangle.sources.length - missing} of {triangle.sources.length} sources held
-        </span>
-      </div>
-      <p className="mt-1 max-w-3xl text-xs leading-relaxed text-slate-600">{triangle.reading}</p>
-
-      <div className="mt-3 grid gap-px overflow-hidden rounded-lg bg-slate-200 sm:grid-cols-3">
-        {triangle.sources.map((source) => {
-          const isOdd = triangle.oddOneOut === source.key
-          return (
-            <div
-              key={source.key}
-              className={`px-4 py-3 ${
-                source.absent ? 'bg-slate-100' : isOdd ? 'bg-rose-50' : 'bg-white'
-              }`}
-            >
-              <p className="flex items-center gap-1.5 text-[11px] tracking-wide text-slate-500 uppercase">
-                {source.label}
-                {isOdd ? (
-                  <span className="rounded bg-rose-100 px-1 py-0.5 text-[9px] font-semibold text-rose-700">
-                    Odd one out
-                  </span>
-                ) : null}
-              </p>
-              {source.absent ? (
-                <p className="mt-1 text-[11px] leading-snug text-slate-500">{source.absent}</p>
-              ) : (
-                <>
-                  <p className="mt-1">
-                    <Figure value={sar(source.vat)} className={isOdd ? 'text-sm font-semibold text-rose-700' : 'text-sm'} />
-                  </p>
-                  <p className="mt-0.5 text-[11px] text-slate-400">
-                    on <Figure value={sar(source.net)} className="text-[11px]" />
-                    {source.lines > 0 ? ` · ${source.lines} line(s)` : ''}
-                  </p>
-                </>
-              )}
-            </div>
-          )
-        })}
-      </div>
-
-      <LineComparisonPanel comparison={triangle.lines} />
-
-      <ul className="mt-3 space-y-1.5">
-        {triangle.legs.map((leg) => {
-          const agrees =
-            !leg.blocked && leg.vatDifference !== null && Math.abs(Number(leg.vatDifference)) < 1
-          return (
-            <li key={`${leg.left}-${leg.right}`} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs">
-              <span className="font-medium text-slate-700">{leg.label}</span>
-              {leg.blocked ? (
-                <span className="text-slate-500">— not drawn. {leg.blocked}</span>
-              ) : (
-                <>
-                  <span className={agrees ? 'text-brand-700' : 'text-rose-700'}>
-                    {agrees ? 'agree' : `differ by SAR ${sar(leg.vatDifference)}`}
-                  </span>
-                  <span className="w-full text-[11px] leading-snug text-slate-500">{leg.meaning}</span>
-                </>
-              )}
-            </li>
-          )
-        })}
-      </ul>
-    </div>
-  )
-}
-
 /**
  * One level of a side — the consideration, or the tax on it.
  *
@@ -364,7 +392,6 @@ function Level({ caseId, round, entry }: {
       value: entry.reconstructed,
       source: entry.reconstructedSource,
     },
-    { name: 'explained', label: 'Explained', value: entry.explained, source: explainedSource(entry) },
     {
       name: 'unexplained',
       label: 'Unexplained',
@@ -462,30 +489,14 @@ function Level({ caseId, round, entry }: {
 }
 
 /**
- * What "explained" means here, said rather than assumed.
- *
- * It is not a judgement that the difference is acceptable. It is the part with
- * a cause the engine can point at — import VAT declared on the return but never
- * on an invoice line, most often — and it is subtracted before anything is
- * called unexplained precisely so that a compliant importer is not reported as
- * a discrepancy.
- */
-function explainedSource(entry: Reconciliation): string {
-  return entry.items.length === 0
-    ? 'Nothing structural accounts for any of this gap'
-    : `${entry.items.length} reconciling item(s) with a cause behind them`
-}
-
-/**
  * What one figure is made of, fetched when an auditor opens it.
  *
- * Deliberately four different shapes, because the four figures are behind in
- * four different ways and flattening that would be the lie worth avoiding. A
+ * Deliberately three different shapes, because the three figures are behind in
+ * three different ways and flattening that would be the lie worth avoiding. A
  * declared figure has no transactions behind it at all — the taxpayer asserted
  * a number, and the boxes are all there is to show. A reconstructed one is a
  * population, listed largest first because that is where a difference is
- * usually found. An explained one is the reconciling items and who stood behind
- * each. An unexplained one is a residual: nothing is behind it, and saying so
+ * usually found. An unexplained one is a residual: nothing is behind it, and saying so
  * plainly is more use than a list of transactions that might be the cause.
  */
 function BreakdownPanel({ caseId, round, kind, figure }: {

@@ -48,11 +48,29 @@ class TestTheSchemaMatchesTheSpec:
     def test_fields_that_cannot_come_from_a_register_are_marked_as_such(self):
         """A QR code lives in the e-invoice, not in a spreadsheet export of one.
 
-        Declaring that is what lets the rules needing it say why they did not
-        run, instead of passing on evidence that was never in the file.
+        The same declaration carries the columns the register template simply
+        does not have. Either way it is what lets the rules needing them say
+        why they did not run, instead of passing on evidence that was never in
+        the file.
         """
         absent = {f.name for f in schema_for(SALES) if f.availability is Availability.NOT_IN_REGISTER}
-        assert absent == {"qr_code", "cryptographic_stamp"}
+        assert absent == {
+            "qr_code",
+            "cryptographic_stamp",
+            "supply_category",
+            "vat_rate",
+            "payment_status",
+            "original_invoice_number",
+        }
+
+    def test_the_purchase_register_declares_its_own_absent_columns(self):
+        """A purchase register carries columns a sales one never had.
+
+        An absent blocked-VAT column is the dangerous one: read as nothing
+        blocked, it turns unclaimable input tax into a clean deduction.
+        """
+        absent = {f.name for f in schema_for(PURCHASES) if f.availability is Availability.NOT_IN_REGISTER}
+        assert {"recoverable_flag", "non_recoverable_amount", "gl_account"} <= absent
 
 
 class TestOrdinaryLayouts:
@@ -81,11 +99,9 @@ class TestOrdinaryLayouts:
                 "Tax Point",
                 "Sold To",
                 "Buyer TRN",
-                "Tax Code",
                 "Taxable Value (SAR)",
                 "Output Tax",
                 "Invoice Total",
-                "Paid Status",
             ],
             SALES,
         )
@@ -94,7 +110,7 @@ class TestOrdinaryLayouts:
         assert bound["invoice_number"] == "3. Doc No"
         assert bound["customer_vatin"] == "Buyer TRN"
         assert bound["net_consideration"] == "Taxable Value (SAR)"
-        assert bound["supply_category"] == "Tax Code"
+        assert bound["gross_amount"] == "Invoice Total"
 
     def test_arabic_headers(self):
         mapping = map_headers(
@@ -121,16 +137,14 @@ class TestOrdinaryLayouts:
                 "Net",
                 "Input Tax",
                 "Gross",
-                "Recoverable",
-                "GL Code",
             ],
             PURCHASES,
         )
         assert mapping.complete, mapping.failure()
         bound = _bound(mapping)
         assert bound["vendor_invoice_number"] == "Bill Number"
-        assert bound["recoverable_flag"] == "Recoverable"
-        assert bound["gl_account"] == "GL Code"
+        assert bound["vendor_vatin"] == "Supplier TIN"
+        assert bound["input_vat"] == "Input Tax"
 
     def test_a_bank_statement_and_a_trial_balance(self):
         bank = map_headers(
@@ -174,7 +188,7 @@ class TestWhenItCannotTell:
         mapping = map_headers(["Invoice No", "Invoice Date", "Net Amount", "VAT Amount", "Total"], SALES)
         assert mapping.complete
         assert mapping.failure() is None
-        assert mapping.by_field()["payment_status"].resolution is Resolution.UNRESOLVED
+        assert mapping.by_field()["description"].resolution is Resolution.UNRESOLVED
 
     def test_a_weak_match_is_asked_about_rather_than_taken(self):
         assert CONFIDENT >= 0.8, "the bar for acting without asking has to stay high"
@@ -217,8 +231,8 @@ class TestConfirmationAndMemory:
         mapping = map_headers(
             ["Invoice No", "Invoice Date", "Net Amount", "VAT Amount", "Total", "Ref"], SALES
         )
-        settled = apply_confirmation(mapping, {"payment_status": None})
-        binding = settled.by_field()["payment_status"]
+        settled = apply_confirmation(mapping, {"description": None})
+        binding = settled.by_field()["description"]
         assert binding.resolution is Resolution.UNRESOLVED
         assert "does not carry" in binding.note
 

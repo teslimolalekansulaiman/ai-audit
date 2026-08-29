@@ -43,6 +43,11 @@ ocr = [
 llm = [
     "litellm>=1.55",
 ]
+# Anthropic's own SDK, referenced only by app/llm/adapters/anthropic_adapter.py.
+# Required when LLM_TARGET=anthropic and not otherwise.
+anthropic = [
+    "anthropic>=1.0",
+]
 dev = [
     "pytest>=8",
     "pytest-asyncio>=0.24",

@@ -8,7 +8,7 @@ import type {
   EvidenceView, ExceptionLogView, ExceptionStatus, Finding, FlagDetail, FlagsView,
   InvestigationSummary, OutcomeView,
   InvestigatorView, MappingWorkView, ReconciliationView, RegulatoryView, ReportTemplate,
-  RoundSummary, SheetMapping,
+  RoundProgress, RoundSummary, SheetMapping,
   Breakdown,
   ConsolidatedIssue,
   RuleExceptionRow, SpecException,
@@ -23,7 +23,10 @@ const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/api'
  * silently corrupt what the auditor reads.
  */
 const OPAQUE_KEYS = new Set([
-  'metrics', 'computed', 'detail', 'summary', 'totals', 'readiness',
+  // `shown` sits beside `totals` and is read the same way: a bag of counts
+  // keyed by the wire name. Camelising it would rename the keys the caller
+  // looks up, and the lookups would quietly return undefined.
+  'metrics', 'computed', 'detail', 'summary', 'totals', 'shown', 'previous', 'readiness',
   'materiality', 'raw', 'mapping_confidence', 'provenance', 'traceability',
   'values',
 ])
@@ -216,6 +219,19 @@ export const investigationApi = {
       method: 'PATCH',
       body: JSON.stringify({ status }),
     })
+  },
+
+  /**
+   * Discards every conclusion drawn about this case, keeping the documents.
+   * Returns what was removed, so the screen can say rather than assume.
+   */
+  clearAnalysis(caseId: string): Promise<{ rounds: number; flags: number; findings_cleared: boolean }> {
+    return request(`/cases/${caseId}/investigation/rounds`, { method: 'DELETE' })
+  },
+
+  /** What the round running for this case is doing. Polled while one is. */
+  roundProgress(caseId: string): Promise<RoundProgress> {
+    return request(`/cases/${caseId}/investigation/rounds/progress`)
   },
 
   runRound(caseId: string, trigger: 'INITIAL' | 'ENHANCED'): Promise<RoundSummary> {

@@ -116,6 +116,63 @@ export interface TeamRoster {
 
 /* ------------------------------------------------------------- create case */
 
+/**
+ * A case suggested by the model, for the auditor to review and edit.
+ *
+ * `drafted` is false when no model produced one, and `reason` then says why in
+ * words meant to be shown unchanged. The fields stay empty rather than carrying
+ * an invented taxpayer, so nothing fabricated reaches the form silently.
+ */
+/** One sheet of an uploaded workbook, as the parser read it. */
+export interface SheetPreview {
+  sheetName: string
+  rows: string[][]
+  truncated: boolean
+  totalRows: number
+}
+
+/**
+ * An uploaded document opened for reading.
+ *
+ * `columnRoles` is the part that matters on a VAT return: it says which column
+ * was taken for the label, the box number, the amount, the adjustment and the
+ * VAT. A return read from the wrong column produces confident, wrong figures,
+ * and seeing the roles is how an auditor catches that.
+ */
+export interface DocumentPreview {
+  id: string
+  filename: string
+  contentType: string
+  sizeBytes: number
+  documentKind: string
+  sheetNames: string[]
+  sheet: SheetPreview
+  columnRoles: Record<string, number>
+  /** What the sheet itself calls each located column, keyed by column index. */
+  columnLabels: Record<string, string>
+  recognisedBoxes: number
+  unmatchedRows: string[]
+  /** Registers only: lines read, and the columns nothing was read from. */
+  parsedRows: number
+  unreadColumns: string[]
+}
+
+export interface CaseDraft {
+  drafted: boolean
+  reason: string | null
+  name: string
+  address: string
+  activityCodes: string[]
+  size: TaxpayerSize | ''
+  tin: string
+  vatNumber: string
+  phone: string
+  email: string
+  creationReason: string
+  auditedBefore: boolean
+  previousFindings: string
+}
+
 export interface NewCasePayload {
   caseNumber: string | null
   taxpayer: {

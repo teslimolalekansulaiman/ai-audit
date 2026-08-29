@@ -201,3 +201,18 @@ def _hypothesis_prose(parsed: dict[str, object] | None) -> str:
     if question:
         lines.append(f"Worth asking first: {question}")
     return "\n".join(lines)
+
+
+class CaseDraftAgent(Agent):
+    """Drafts a fictitious taxpayer and case for an auditor to review and edit."""
+
+    spec = AgentSpec(
+        name="case_draft",
+        role=ModelRole.AUDIT_REASONING,
+        prompt=prompts.CASE_DRAFT,
+        requires=requires(Capability.JSON_OUTPUT),
+    )
+
+    async def run(self, *, activities: str, sizes: str, seed: str) -> str:
+        # No case_id: this runs before a case exists.
+        return await self._complete(case_id=None, activities=activities, sizes=sizes, seed=seed)

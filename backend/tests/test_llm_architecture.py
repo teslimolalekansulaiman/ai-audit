@@ -158,7 +158,13 @@ def string_literals(tree: ast.Module) -> list[str]:
 
 
 def relative(path: Path) -> str:
-    return str(path.relative_to(APP.parent))
+    """The path as the assertions below write it: forward slashes on every OS.
+
+    ``str()`` on a Path yields backslashes on Windows, which no literal here
+    matches - the confinement tests then fail on the developer's machine and
+    pass in CI, which is the wrong way round for a guard rail.
+    """
+    return path.relative_to(APP.parent).as_posix()
 
 
 # ---------------------------------------------------------------- 1, 2, 5, 10
@@ -231,6 +237,16 @@ def test_litellm_is_confined_to_one_file():
         or "import litellm" in path.read_text()
     ]
     assert importers == ["app/llm/adapters/litellm_adapter.py"], f"litellm referenced by: {importers}"
+
+
+def test_the_anthropic_sdk_is_confined_to_one_file():
+    """Claude is a target, not the architecture: one file may import its SDK."""
+    importers = [
+        relative(path)
+        for path in sorted(APP.rglob("*.py"))
+        if any(module.split(".")[0] == "anthropic" for module in imported_modules(parse(path)))
+    ]
+    assert importers == ["app/llm/adapters/anthropic_adapter.py"], f"anthropic referenced by: {importers}"
 
 
 def humain_references_in_code(tree: ast.Module) -> set[str]:

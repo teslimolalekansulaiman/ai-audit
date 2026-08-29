@@ -10,6 +10,7 @@ import {
 import { StateNotice } from '../StateNotice'
 import { AnalysisTab } from './AnalysisTab'
 import { CaseChat, CaseChatButton } from './CaseChat'
+import { RoundProgressModal } from './RoundProgressModal'
 import { DataDocumentsTab } from './DataDocumentsTab'
 import { FindingsTab } from './FindingsTab'
 import { HistoryTab } from './HistoryTab'
@@ -43,6 +44,9 @@ export function InvestigationWorkspace({ caseId, tab, onSelectTab }: Props) {
   const [error, setError] = useState<string | null>(null)
   const [reload, setReload] = useState(0)
   const [isRunning, setIsRunning] = useState(false)
+  /** The round the progress modal is reporting on, and how it ended. */
+  const [runningTrigger, setRunningTrigger] = useState<'INITIAL' | 'ENHANCED' | null>(null)
+  const [runError, setRunError] = useState<string | null>(null)
   const [chatOpen, setChatOpen] = useState(false)
   const [chatQuestion, setChatQuestion] = useState('')
   const [historyOpen, setHistoryOpen] = useState(false)
@@ -84,18 +88,39 @@ export function InvestigationWorkspace({ caseId, tab, onSelectTab }: Props) {
     async (trigger: 'INITIAL' | 'ENHANCED') => {
       setIsRunning(true)
       setError(null)
+      setRunError(null)
+      setRunningTrigger(trigger)
       try {
         await investigationApi.runRound(caseId, trigger)
         setPinnedRound(null)
+        setRunningTrigger(null)
         refresh()
       } catch (cause) {
-        setError(cause instanceof Error ? cause.message : 'The investigation round failed.')
+        const message = cause instanceof Error ? cause.message : 'The investigation round failed.'
+        // Reported in the modal the auditor is already watching, rather than
+        // behind it: they are looking at the progress, not the page.
+        setRunError(message)
+        setError(message)
       } finally {
         setIsRunning(false)
       }
     },
     [caseId, refresh],
   )
+
+  const clearAnalysis = useCallback(async () => {
+    setIsRunning(true)
+    setError(null)
+    try {
+      await investigationApi.clearAnalysis(caseId)
+      setPinnedRound(null)
+      refresh()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'The analysis could not be cleared.')
+    } finally {
+      setIsRunning(false)
+    }
+  }, [caseId, refresh])
 
   const askAi = useCallback((question: string) => {
     setChatQuestion(question)
@@ -186,6 +211,20 @@ export function InvestigationWorkspace({ caseId, tab, onSelectTab }: Props) {
 
       {error ? <StateNotice tone="error" title="Something went wrong" message={error} /> : null}
 
+      {/* Shown for the whole round, not per tab: it reports work that carries
+          on wherever the auditor navigates to. */}
+      {runningTrigger || runError ? (
+        <RoundProgressModal
+          caseId={caseId}
+          trigger={runningTrigger ?? 'INITIAL'}
+          error={runError}
+          onClose={() => {
+            setRunningTrigger(null)
+            setRunError(null)
+          }}
+        />
+      ) : null}
+
       {/* Once anything has been asked of the taxpayer, what came back leads the
           tab. In round 1 there is no request and the attached pack is the whole
           story; from round 2 the auditor's first question is what arrived, and
@@ -206,7 +245,8 @@ export function InvestigationWorkspace({ caseId, tab, onSelectTab }: Props) {
             </section>
           ) : null}
           <DataDocumentsTab caseId={caseId} summary={summary} isRunning={isRunning}
-                            onRefresh={refresh} onRunRound={runRound} />
+                            onRefresh={refresh} onRunRound={runRound}
+                            onClearAnalysis={clearAnalysis} />
         </div>
       ) : null}
 

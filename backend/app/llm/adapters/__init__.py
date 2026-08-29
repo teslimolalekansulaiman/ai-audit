@@ -7,6 +7,7 @@ adapter is in use.
 """
 
 from ..config import HumainProtocol, LLMSettings, LLMTarget
+from .anthropic_adapter import AnthropicAdapter
 from .base import LLMAdapter
 from .echo import EchoAdapter
 from .humain import HumainNativeAdapter
@@ -20,6 +21,9 @@ def build_adapter(settings: LLMSettings) -> LLMAdapter:
         return EchoAdapter()
 
     endpoint = settings.endpoint()
+
+    if settings.llm_target is LLMTarget.ANTHROPIC:
+        return AnthropicAdapter(endpoint)
 
     if settings.llm_target is LLMTarget.HUMAIN:
         # Path A: HUMAIN behind an OpenAI-compatible API, driven by LiteLLM with

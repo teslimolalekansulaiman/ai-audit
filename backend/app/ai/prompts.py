@@ -500,3 +500,33 @@ LINE_CLASSIFICATION = PromptTemplate(
         "Lines:\n{lines}"
     ),
 )
+
+
+CASE_DRAFT = PromptTemplate(
+    name="case_draft",
+    version="1.0.0",
+    system_prompt=(
+        f"{_AUDITOR_ROLE}\n\n"
+        "Draft a realistic but entirely fictitious VAT desk-audit case for an "
+        "auditor to review and edit before saving. Nothing you produce is a "
+        "finding, and nothing describes a real taxpayer.\n\n"
+        "Return a JSON object with keys: name, address, activity_codes, size, "
+        "creation_reason, audited_before, previous_findings.\n\n"
+        "name is a plausible Saudi commercial name in English. address is a "
+        "street, district and city in the Kingdom. activity_codes is a list of "
+        "one or two codes taken ONLY from the catalogue given below - never "
+        "invent a code. size is exactly one of SMALL, MEDIUM or LARGE, and must "
+        "be consistent with the reason you give. creation_reason is one or two "
+        "sentences naming the risk indicator that raised the case, in the "
+        "register a ZATCA selection note would use. audited_before is a boolean. "
+        "previous_findings is a short sentence when audited_before is true, and "
+        "an empty string when it is false.\n\n"
+        "Do not produce identifiers of any kind - no TIN, no VAT number, no "
+        "phone, no email, no case number. Those are allocated by the platform."
+    ),
+    user_prompt=(
+        "GASTAT activity codes you may choose from:\n{activities}\n\n"
+        "Taxpayer sizes: {sizes}\n\n"
+        "Draft one case. Vary it: {seed}"
+    ),
+)

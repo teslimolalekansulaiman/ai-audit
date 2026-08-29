@@ -28,3 +28,8 @@ docs/design/*-redesign.html
 
 # Lockfile from running the project with uv; the README uses pip and a venv.
 backend/uv.lock
+
+# Excel's lock files, written beside a workbook while it is open and deleted
+# when it closes. They are a local editing artefact, not part of the samples.
+~$*.xlsx
+~$*.xlsm

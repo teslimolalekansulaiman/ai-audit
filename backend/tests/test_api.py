@@ -217,7 +217,6 @@ class TestCreateCaseValidation:
             ("vat_number", "30876543210010"),
             ("contact_phone", "+14155552671"),
             ("email", "not-an-email"),
-            ("activity_codes", []),
             ("activity_codes", ["ZZ"]),
             ("size", "ENORMOUS"),
             ("name", ""),
@@ -251,6 +250,15 @@ class TestCreateCaseValidation:
         case_payload["case_number"] = "CASE-1"
         response = await client.post("/api/cases", json=case_payload)
         assert response.status_code == 422
+
+    async def test_accepts_a_taxpayer_with_no_activity_recorded(self, client, case_payload):
+        """The sector is optional: a case may be raised before it is classified."""
+        case_payload["taxpayer"]["activity_codes"] = []
+
+        response = await client.post("/api/cases", json=case_payload)
+
+        assert response.status_code == 201
+        assert response.json()["taxpayer"]["activity_codes"] == []
 
     async def test_deduplicates_activity_codes(self, client, case_payload):
         case_payload["taxpayer"]["activity_codes"] = ["46", "10", "46"]

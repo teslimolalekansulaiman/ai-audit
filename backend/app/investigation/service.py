@@ -27,8 +27,9 @@ from ..rules.transactions import Comparison
 from ..rules.triangle import Triangle, triangle
 from . import correspondence as corr
 from . import exception_log as exception_log_service
-from . import matching, reassessment
+from . import matching, progress, reassessment
 from . import schemas as S
+from .attribution import attribute
 from .consolidation import ConsolidatedIssue, consolidate
 from .enums import (
     CLEAN_STATUSES,
@@ -75,6 +76,7 @@ from .models import (
     RuleException,
     RuleResult,
     TaxpayerRequest,
+    VatReturnBox,
 )
 from .orchestrator import build_rule_context
 
@@ -101,6 +103,22 @@ async def resolve_round(
 
 
 # ------------------------------------------------------------ tab 1: data
+#: The boxes a return is summarised by, in form order.
+#:
+#: The two totals, then the computation that follows from them. These are the
+#: lines an auditor reads a return for - what was declared, and what it came to
+#: - and the ones a reconciliation is checked against. The detail boxes remain
+#: stored; this is the front of the return, not all of it.
+_RETURN_HEADLINE_BOXES: tuple[str, ...] = (
+    "total_sales",
+    "total_purchases",
+    "total_vat_due",
+    "previous_period_corrections",
+    "credit_carried_forward",
+    "net_vat_due",
+)
+
+
 async def summary(session: AsyncSession, case_id: uuid.UUID) -> S.InvestigationSummary:
     """The pack as it stands: every worksheet attached, grouped by what it is.
 
@@ -165,6 +183,28 @@ async def summary(session: AsyncSession, case_id: uuid.UUID) -> S.InvestigationS
             {"field": m.field, "source_header": m.source_header, "confidence": float(m.confidence)}
             for m in (dataset.mappings if dataset else [])
         ]
+        return_boxes: list[S.ReturnBoxOut] = []
+        if kind is DocumentKind.VAT_RETURN and dataset is not None:
+            rows = (
+                await session.execute(
+                    select(VatReturnBox).where(
+                        VatReturnBox.dataset_id == dataset.id,
+                        VatReturnBox.box_key.in_(_RETURN_HEADLINE_BOXES),
+                    )
+                )
+            ).scalars().all()
+            by_key = {row.box_key: row for row in rows}
+            # Ordered by the form, not by whatever the query returned.
+            return_boxes = [
+                S.ReturnBoxOut(
+                    code=by_key[key].box_code,
+                    label=by_key[key].label,
+                    amount=by_key[key].amount,
+                    vat=by_key[key].vat,
+                )
+                for key in _RETURN_HEADLINE_BOXES
+                if key in by_key
+            ]
         # The slot is as healthy as its unhealthiest sheet.
         statuses = [document.validation_status for _, document in held]
         status = (
@@ -201,6 +241,7 @@ async def summary(session: AsyncSession, case_id: uuid.UUID) -> S.InvestigationS
                 missing_fields=list(dataset.missing_fields or []) if dataset else [],
                 skipped_rows=len(dataset.skipped_rows or []) if dataset else 0,
                 mapping_confidence=mappings,
+                return_boxes=return_boxes,
             )
         )
         del first_sheet
@@ -371,6 +412,9 @@ async def _additional_evidence(session: AsyncSession, case_id: uuid.UUID) -> lis
 #: Reconciliation has a tab of its own, so it is the one category left out
 #: here. Everything else a round computes is shown, because a check that runs
 #: and is never displayed is worse than one that was never written.
+#: What to call a category whose results another screen owns.
+_ELSEWHERE_LABELS = {RuleCategory.RECONCILIATION: "Reconciliation"}
+
 _SECTIONS = (
     ("vat_return", "VAT Return", RuleCategory.VAT_RETURN, DatasetKind.VAT_RETURN),
     ("sales", "Sales Register", RuleCategory.SALES, DatasetKind.SALES_REGISTER),
@@ -592,10 +636,54 @@ async def validation(session: AsyncSession, case_id: uuid.UUID, round_number: in
             )
         )
 
+    # Computed from the sections rather than taken from the round, so the
+    # headline counts exactly what is on the page. The round's own summary is
+    # still carried, and what it counts beyond these sections is named below.
+    shown = {
+        "rules_passed": sum(section.passed for section in sections),
+        "rules_warning": sum(section.warnings for section in sections),
+        "rules_exception": sum(section.exceptions for section in sections),
+        "rules_not_run": sum(section.not_run for section in sections),
+    }
+
+    shown_categories = {category for _, _, category, _ in _SECTIONS}
+    elsewhere = [
+        S.ValidationElsewhere(
+            label=_ELSEWHERE_LABELS.get(category, category.value.title()),
+            passed=sum(1 for r in rows if r.status in CLEAN_STATUSES),
+            warnings=sum(1 for r in rows if r.status is RuleStatus.WARNING),
+            exceptions=sum(1 for r in rows if r.status is RuleStatus.EXCEPTION),
+            not_run=sum(1 for r in rows if r.status is RuleStatus.NOT_RUN),
+        )
+        for category, rows in (
+            (category, [r for r in results if r.category is category])
+            for category in RuleCategory
+            if category not in shown_categories
+        )
+        if rows
+    ]
+
+    # The round before this one, if there is one. Its own stored summary, not a
+    # recount: what the previous round concluded is what it concluded.
+    previous_round = (
+        await session.execute(
+            select(InvestigationRound)
+            .where(
+                InvestigationRound.case_id == case_id,
+                InvestigationRound.round_number < round_.round_number,
+            )
+            .order_by(InvestigationRound.round_number.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
     return S.ValidationView(
         round_number=round_.round_number,
         sections=sections,
         totals=round_.summary,
+        shown=shown,
+        elsewhere=elsewhere,
+        previous=previous_round.summary if previous_round else {},
         completeness=await _completeness(session, case_id, round_, results),
         probes=await _probe_results(session, round_),
     )
@@ -732,6 +820,10 @@ async def reconciliation_view(
     entries = [S.ReconciliationOut.model_validate(r, from_attributes=True) for r in records]
     for entry in entries:
         entry.measures = _MEASURES.get(entry.kind, "")
+        # Named at serve time rather than read from the row. The label was
+        # stored when the round ran, so wording alone would otherwise need a
+        # re-run to reach a case that has already been analysed.
+        entry.label = _BRIDGE_LABELS.get(entry.kind, entry.label)
 
     # The three-way sits beside the bridges rather than replacing them: a bridge
     # explains one difference in full - declared, reconstructed, explained, what
@@ -739,16 +831,82 @@ async def reconciliation_view(
     # from the current documents, since it is a comparison of what is held.
     ctx = await build_rule_context(session, case_id)
     sides = _sides(entries)
+    case = await session.get(AuditCase, case_id)
     for side in sides:
         found = triangle(ctx, side.side)
         if found is not None:
             side.triangle = _triangle_out(found)
+
+        # What accounts for the difference, tested against the rows rather than
+        # asserted. Taken from the tax bridge: the tax is the money, and the
+        # value moves with it on every hypothesis worth reporting.
+        tax_entry = next((e for e in side.entries if e.measures == "tax"), None)
+        if tax_entry is not None and case is not None:
+            record = next((r for r in records if r.kind == tax_entry.kind), None)
+            if record is not None:
+                found_attribution = await attribute(
+                    session,
+                    round_,
+                    record,
+                    period_from=case.tax_period_from,
+                    period_to=case.tax_period_to,
+                )
+                if found_attribution is not None:
+                    side.attribution = S.AttributionOut.model_validate(found_attribution.as_dict())
 
     return S.ReconciliationView(
         round_number=round_.round_number,
         sides=sides,
         reconciliations=entries,
         notices=list(_NOTICES),
+        readiness=_sources_readiness(sides),
+        net_reading=_net_reading(sides),
+    )
+
+
+def _sources_readiness(sides: list[S.ReconciliationSideOut]) -> S.ReconciliationReadiness:
+    """What could be compared at all, gathered from the triangles.
+
+    First on the screen because it governs the weight of everything under it.
+    Two sources can say the figures differ; three can say which of them is
+    wrong, and a difference reported without saying which was not possible is a
+    screen overstating what it knows.
+    """
+    held: list[str] = []
+    missing: list[str] = []
+    for side in sides:
+        if side.triangle is None:
+            continue
+        for source in side.triangle.sources:
+            bucket = missing if source.absent else held
+            if source.label not in bucket:
+                bucket.append(source.label)
+
+    # A source held on one side and absent on the other is absent: the side that
+    # lacks it is the side that cannot draw its comparisons.
+    held = [label for label in held if label not in missing]
+
+    triangles = [side.triangle for side in sides if side.triangle is not None]
+    possible = sum(len(t.legs) for t in triangles)
+    drawn = sum(1 for t in triangles for leg in t.legs if not leg.blocked)
+
+    if not triangles:
+        reading = "Nothing is attached to reconcile."
+    elif not missing:
+        reading = (
+            "Every source is attached, so a difference can be attributed to one of them "
+            "rather than only reported."
+        )
+    else:
+        names = ", ".join(missing)
+        reading = (
+            f"{names} {'is' if len(missing) == 1 else 'are'} not attached. "
+            f"{drawn} of {possible} comparisons could be drawn; a difference can be "
+            f"reported but not attributed to a source."
+        )
+
+    return S.ReconciliationReadiness(
+        held=held, missing=missing, drawn=drawn, possible=possible, reading=reading
     )
 
 
@@ -845,10 +1003,22 @@ _MEASURES: dict[ReconciliationKind, str] = {
     ReconciliationKind.NET_VAT: "tax",
 }
 
+#: Named as the return names them. "Output tax" and "input tax" are the terms
+#: the law and the form use; an auditor reading a finding should meet the same
+#: words there as on the return in front of them.
 _SIDE_LABELS: dict[ReconciliationSide, str] = {
-    ReconciliationSide.OVERVIEW: "The net position",
-    ReconciliationSide.SALES: "Sales, and the output VAT on them",
-    ReconciliationSide.PURCHASES: "Purchases, and the input VAT on them",
+    ReconciliationSide.OVERVIEW: "Net tax position",
+    ReconciliationSide.SALES: "Taxable supplies and the output tax on them",
+    ReconciliationSide.PURCHASES: "Taxable purchases and the input tax on them",
+}
+
+#: What each bridge is called, in the words the return and the law use.
+_BRIDGE_LABELS: dict[ReconciliationKind, str] = {
+    ReconciliationKind.NET_VAT: "Net tax due or reclaimable",
+    ReconciliationKind.SALES: "Value of taxable supplies",
+    ReconciliationKind.OUTPUT_VAT: "Output tax",
+    ReconciliationKind.PURCHASE: "Value of taxable purchases",
+    ReconciliationKind.INPUT_VAT: "Deductible input tax",
 }
 
 #: An amount below which a difference is rounding rather than a discrepancy.
@@ -883,11 +1053,120 @@ def _sides(entries: list[S.ReconciliationOut]) -> list[S.ReconciliationSideOut]:
                 side=side,
                 label=_SIDE_LABELS[side],
                 reading=_reading(side, found),
+                verdict=_verdict(side, found),
                 unexplained_vat=None if tax is None else tax.unexplained,
                 entries=found,
             )
         )
     return built
+
+
+def _rate(tax: Decimal | None, base: Decimal | None) -> Decimal | None:
+    """The rate one source implies. None where either figure is absent or zero."""
+    if tax is None or base is None or base == 0:
+        return None
+    return (tax / base * 100).quantize(Decimal("0.01"))
+
+
+def _verdict(side: ReconciliationSide, entries: list[S.ReconciliationOut]) -> S.SideVerdict:
+    """Which question this side is, and which way its tax points.
+
+    The four cases are the same ones :func:`_reading` puts into words. Returned
+    as data as well, because a sentence cannot be sorted, coloured or counted,
+    and the screen needs to do all three.
+    """
+    base = next((e for e in entries if e.measures == "base"), None)
+    tax = next((e for e in entries if e.measures == "tax"), None)
+    if tax is None or tax.unexplained is None:
+        return S.SideVerdict()
+
+    gap = tax.unexplained
+    tax_differs = abs(gap) >= _NOISE
+    base_differs = base is not None and base.unexplained is not None and abs(base.unexplained) >= _NOISE
+
+    if side is ReconciliationSide.OVERVIEW:
+        # The net position is a tax figure with no consideration under it. The
+        # four questions are about how a base and its tax relate, and asking
+        # them here would answer "rate" for every net difference there is.
+        return S.SideVerdict(
+            question="NET",
+            tax_gap=gap,
+            direction="AGREES" if not tax_differs else ("UNDERSTATED" if gap < 0 else "OVERSTATED"),
+        )
+
+    if not tax_differs and not base_differs:
+        question = "RECONCILED"
+    elif base_differs and not tax_differs:
+        question = "CLASSIFICATION"
+    elif tax_differs and not base_differs:
+        question = "RATE"
+    else:
+        question = "POPULATION"
+
+    # Signed from the return's point of view: a reconstructed figure larger than
+    # the declared one means the return stated less tax than the documents
+    # support, whichever side it sits on.
+    direction = "AGREES"
+    if tax_differs:
+        direction = "UNDERSTATED" if gap < 0 else "OVERSTATED"
+
+    return S.SideVerdict(
+        question=question,
+        tax_gap=gap,
+        direction=direction,
+        declared_rate=_rate(tax.declared, base.declared if base else None),
+        reconstructed_rate=_rate(tax.reconstructed, base.reconstructed if base else None),
+    )
+
+
+def _net_reading(sides: list[S.ReconciliationSideOut]) -> str:
+    """The whole case in one line, including which way it points.
+
+    The size of a difference is already on the screen. Which way it points is
+    the difference between an assessment and a refund the taxpayer failed to
+    claim, and no figure on the page says it.
+    """
+    by_side = {side.side: side for side in sides}
+    sales = by_side.get(ReconciliationSide.SALES)
+    purchases = by_side.get(ReconciliationSide.PURCHASES)
+    overview = by_side.get(ReconciliationSide.OVERVIEW)
+    if overview is None or overview.verdict.tax_gap is None:
+        return ""
+
+    net = overview.verdict.tax_gap
+    if abs(net) < _NOISE and not (sales and sales.verdict.tax_gap) and not (
+        purchases and purchases.verdict.tax_gap
+    ):
+        return "The net tax declared is what the documents support."
+
+    parts: list[str] = []
+    if sales is not None and sales.verdict.direction != "AGREES":
+        way = "understates" if sales.verdict.direction == "UNDERSTATED" else "overstates"
+        parts.append(f"{way} output tax by SAR {abs(sales.verdict.tax_gap or 0):,.2f}")
+    if purchases is not None and purchases.verdict.direction != "AGREES":
+        way = "under-claims" if purchases.verdict.direction == "UNDERSTATED" else "over-claims"
+        parts.append(f"{way} input tax by SAR {abs(purchases.verdict.tax_gap or 0):,.2f}")
+
+    if not parts:
+        return f"The net tax differs from the documents by SAR {abs(net):,.2f}."
+
+    # The part worth saying: two differences of opposite sign partly cancel, and
+    # a filing assembled from different documents looks nothing like an
+    # assessment even when the net figure is similar.
+    opposing = (
+        sales is not None
+        and purchases is not None
+        and sales.verdict.direction != "AGREES"
+        and purchases.verdict.direction != "AGREES"
+        and sales.verdict.direction == purchases.verdict.direction
+    )
+    tail = (
+        f" The two partly cancel: corrected, the net moves by SAR {abs(net):,.2f} "
+        f"in the taxpayer's {'favour' if net > 0 else 'disfavour'}."
+        if opposing
+        else f" Together they move the net position by SAR {abs(net):,.2f}."
+    )
+    return "The return " + " and ".join(parts) + "." + tail
 
 
 def _reading(side: ReconciliationSide, entries: list[S.ReconciliationOut]) -> str:
@@ -2130,12 +2409,24 @@ async def enrich_round(
 
     narratives = citations = 0
     agent = FlagHypothesisAgent(llm)
+    rows = await _flag_rows(session, round_)
+    total_flags = len(rows)
     # The period comes from the case, so version resolution has the dates it
     # needs even when no return has been uploaded.
     period_start, period_end = await reg.period_for(session, case_id)
     corpus_name = await reg.corpus_name(session) or ""
 
-    for state, flag in await _flag_rows(session, round_):
+    for index, (state, flag) in enumerate(rows, start=1):
+        # Reported per flag because this is where a round spends its time: one
+        # model call each, and an auditor watching a spinner cannot tell a long
+        # job from a stuck one.
+        progress.step(
+            case_id,
+            "enrich",
+            "Explaining each finding and citing the regulation behind it",
+            done=index,
+            total=total_flags,
+        )
         definition = DEFINITIONS_BY_CODE.get(flag.flag_code)
 
         try:

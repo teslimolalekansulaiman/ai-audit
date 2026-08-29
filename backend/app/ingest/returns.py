@@ -1,27 +1,46 @@
 """Parsing a VAT return workbook into box values.
 
-Rows are matched to the box schema by label or box number. Which cell on the
-row is the value and which is the VAT is then decided in the safest way the
-sheet allows, because a return is a form rather than a table and does not
-always carry a header to map.
+A return is a form, not a table, and no two are laid out alike. The same box
+arrives as "Standard rate sales %15" on one workbook, "Standard rated sales" on
+the next, and in Arabic on a return filed in Arabic; the figures sit in whatever
+columns the preparer used, with blank spacer columns between them.
 
-Where there is a header, the columns are read by name, exactly as a register's
-are: a column nobody asked for is never read. Where there is not, position is
-all there is - but it is checked before it is believed, because returns
-routinely carry a rate between the value and the VAT, and reading a rate as the
-VAT understates a taxpayer's output tax to a few halalas. The reconciliation
-would then report their entire output VAT as undeclared, which is a fabricated
-finding carrying a fabricated amount.
+So nothing here is read by position. Five roles are located on the sheet before
+a single figure is taken:
+
+    label       what the row is called, in either language
+    box number  the ZATCA number - 1, 1.1, 7.2 - which is the same in both
+    amount      the value declared
+    adjustment  the correction to it, where the form carries one
+    vat         the tax on it
+
+The box number is the identifier to trust: it survives translation, rewording
+and the difference between "rate" and "rated". Labels are matched underneath it,
+folded and stemmed so those differences stop mattering, and Arabic wordings are
+matched the same way as English ones.
+
+Where the sheet names its columns they are read by name. Where it does not,
+position is all there is - but it is checked before it is believed, because
+returns routinely carry a rate between the value and the VAT, and reading a rate
+as the VAT understates a taxpayer's output tax to a few halalas. The
+reconciliation would then report their entire output VAT as undeclared, which is
+a fabricated finding carrying a fabricated amount.
+
+A form that splits one box across sub-rows - 1.1, 1.2, 1.3 for the standard rate
+at 15%, at 5% and on government supplies - has those summed back into the box
+the schema holds, because that is what the box means.
 
 What could not be matched is reported rather than dropped.
 """
 
+import re
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 
 from ..domain.money import money
-from ..domain.vat_return import BOX_ALIASES, VAT_BOXES, VatBox
+from ..domain.vat_return import BOX_ALIASES, BOXES_BY_CODE, VAT_BOXES, VatBox
+from ..rag.text import fold, normalise_digits
 from .mapping import normalise_header
 from .workbook import is_blank_row, read_sheet, to_date, to_text
 
@@ -33,6 +52,9 @@ class BoxValue:
     vat: Decimal | None
     row_number: int
     raw_label: str
+    #: Further rows summed into this box, where the form split it across
+    #: sub-rows such as 1.1 and 1.2. Empty when the box was one line.
+    component_rows: list[int] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -43,6 +65,12 @@ class ParsedVatReturn:
     period_from: date | None = None
     period_to: date | None = None
     error: str | None = None
+    #: Where the five roles were found on this sheet. Reported rather than
+    #: kept private: a return read from the wrong column is the one failure
+    #: that produces confident, wrong figures, and this is what shows it.
+    label_column: int = 0
+    number_column: int | None = None
+    header_columns: dict[str, int] = field(default_factory=dict)
 
     def amount(self, key: str) -> Decimal | None:
         entry = self.boxes.get(key)
@@ -57,22 +85,110 @@ class ParsedVatReturn:
         return set(self.boxes)
 
 
+#: Suffixes that separate one writing of a box from another rather than one box
+#: from another: "rate"/"rated", "purchase"/"purchases", "supply"/"supplies".
+_SUFFIXES: tuple[tuple[str, str], ...] = (("ies", "y"), ("es", ""), ("ed", ""), ("s", ""), ("d", ""))
+
+
+def _stem(word: str) -> str:
+    """The comparison form of one word. English only; Arabic is left whole."""
+    for suffix, replacement in _SUFFIXES:
+        if len(word) > 4 and word.endswith(suffix):
+            return word[: -len(suffix)] + replacement
+    return word
+
+
+def _words(value: object) -> frozenset[str]:
+    """The words of a label, in the form two writings of it share.
+
+    ``fold`` does the work that matters for Arabic - diacritics, alef and ya
+    variants, Arabic-Indic digits and tatweel all go - so a label typed with
+    hamza and one typed without are the same word here. Stemming is applied
+    afterwards and only bites on English.
+    """
+    folded = fold(normalise_header(value))
+    return frozenset(_stem(word) for word in folded.split() if word)
+
+
+#: A number that could be a ZATCA box: 1, 1.1, 7.2, 16. Not 1565217.4.
+_BOX_NUMBER = re.compile(r"^(\d{1,2})(?:\.\d{1,2})?$")
+
+
+def _code_of(cell: object) -> str | None:
+    """The box code a cell names, if it names one.
+
+    Sub-rows collapse to their box: a form splitting the standard rate into
+    1.1 at 15% and 1.2 at 5% is still reporting box 1, and the schema holds
+    box 1. Which sub-number carries which is not fixed either - the government
+    supplies line is 1.3 on one return and 1 on another - so only the part
+    before the point is read.
+    """
+    if cell is None:
+        return None
+    # Digits only, never the full fold: folding strips punctuation, and the
+    # point in "1.1" is what says it is a sub-row rather than box 11.
+    text = normalise_digits(str(cell).strip())
+    match = _BOX_NUMBER.match(text)
+    if match is None:
+        return None
+    return match.group(1) if match.group(1) in BOXES_BY_CODE else None
+
+
+#: Aliases that are a bare box number. Matched exactly, never as words: the
+#: token "1" appears in half the labels on a return.
+def _is_numeric_alias(alias: str) -> bool:
+    return alias.isdigit() or alias.startswith("box ")
+
+
+def _match_by_words(label: str) -> VatBox | None:
+    """The box a wording names, ignoring how the wording differs.
+
+    Every word of a known wording must appear in the label, so "Standard rate
+    sales %15" reaches the box worded "standard rated sales" - the rate, the
+    percent sign and the ordering are noise, and what remains is the same three
+    words. Bare box numbers are never matched here: the token "1" appears in
+    half the labels on a return, and in the numbering column on every row of it.
+    """
+    label_words = _words(label)
+    if not label_words:
+        return None
+
+    best: VatBox | None = None
+    best_size = 0
+    for box in VAT_BOXES:
+        for alias in BOX_ALIASES[box.key]:
+            if _is_numeric_alias(alias):
+                continue
+            alias_words = _words(alias)
+            # The longest wording that fits wins, so "zero rated domestic
+            # sales" is preferred over "zero rated sales" on a label carrying
+            # both, rather than whichever was declared first.
+            if alias_words and alias_words <= label_words and len(alias_words) > best_size:
+                best, best_size = box, len(alias_words)
+    return best
+
+
 def _match_box(label: str) -> VatBox | None:
+    """The box a label names: written out in full, or as its number."""
     cleaned = normalise_header(label)
     if not cleaned:
         return None
     for box in VAT_BOXES:
-        for alias in BOX_ALIASES[box.key]:
-            alias_clean = normalise_header(alias)
-            if cleaned == alias_clean or (len(alias_clean) > 3 and alias_clean in cleaned):
-                return box
-    return None
+        if any(cleaned == normalise_header(alias) for alias in BOX_ALIASES[box.key]):
+            return box
+    return _match_by_words(label)
 
 
 #: Column roles a return's header may name, most specific first. Matched on
 #: whole words, so "taxable amount" is a value column and not a tax one.
 _HEADER_ROLES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("rate", ("rate", "percentage", "percent", "النسبة", "نسبة")),
+    # Ahead of "amount": this column is headed "Adjustment" and is a correction
+    # to the value, not the value. Read as the value it would replace it.
+    (
+        "adjustment",
+        ("adjustment", "adjustments", "correction", "corrections", "تعديل", "تصحيح"),
+    ),
     ("vat", ("vat", "tax", "الضريبة")),
     ("amount", ("amount", "value", "net", "base", "المبلغ", "القيمة")),
 )
@@ -91,6 +207,50 @@ def _role_of(cell: object) -> str | None:
         if words & set(terms):
             return role
     return None
+
+
+def _label_column(rows: list[list[object]]) -> int:
+    """The column the box names are written in.
+
+    Found by trying each column and counting how many of its cells name a box,
+    rather than assumed to be the first. A return starts at whatever column the
+    preparer began typing in, and a leading blank column is common enough that
+    assuming otherwise fails on a real return before it fails on a contrived one.
+    """
+    width = max((len(row) for row in rows), default=0)
+    best, best_score = 0, 0
+    for column in range(width):
+        score = sum(
+            1
+            for row in rows
+            if column < len(row) and _match_by_words(to_text(row[column]) or "") is not None
+        )
+        if score > best_score:
+            best, best_score = column, score
+    return best
+
+
+def _number_column(rows: list[list[object]], *, label_column: int) -> int | None:
+    """The column holding the ZATCA box numbers, when the form carries them.
+
+    A column qualifies when most of what it holds reads as a box number and it
+    covers a fair part of the form. An amount column does not qualify:
+    1565217.4 is not a box number, and a column of them scores nothing.
+    """
+    width = max((len(row) for row in rows), default=0)
+    best, best_score = None, 0
+    for column in range(width):
+        if column == label_column:
+            continue
+        values = [row[column] for row in rows if column < len(row) and row[column] is not None]
+        if not values:
+            continue
+        recognised = [code for code in (_code_of(value) for value in values) if code is not None]
+        if len(recognised) >= 6 and len(recognised) >= len(values) * 0.6:
+            score = len(set(recognised))
+            if score > best_score:
+                best, best_score = column, score
+    return best
 
 
 def _find_header(rows: list[list[object]], *, scan: int = 12) -> dict[str, int] | None:
@@ -155,6 +315,22 @@ def parse_vat_return(data: bytes, sheet_name: str | None = None) -> ParsedVatRet
     parsed = ParsedVatReturn(sheet_name=sheet)
     header = _find_header(rows)
 
+    # Where the five roles are on this particular sheet, before any figure is
+    # read. None of them is assumed: the label is not always first, the box
+    # number is not always beside it, and the VAT is not always last.
+    label_column = _label_column(rows)
+    number_column = _number_column(rows, label_column=label_column)
+    parsed.label_column = label_column
+    parsed.number_column = number_column
+    parsed.header_columns = dict(header) if header else {}
+
+    # Columns that are one of the located roles are never read as a figure by
+    # position: the box number is a number, and would otherwise be taken for
+    # the amount on every row of the form.
+    structural = {label_column} | ({number_column} if number_column is not None else set())
+    if header and "adjustment" in header:
+        structural.add(header["adjustment"])
+
     # Gathered first, because which column is the VAT is a property of the
     # sheet and cannot be settled a row at a time.
     pending: list[tuple[VatBox, int, str, dict[int, Decimal]]] = []
@@ -163,7 +339,7 @@ def parse_vat_return(data: bytes, sheet_name: str | None = None) -> ParsedVatRet
         if is_blank_row(row):
             continue
 
-        label = to_text(row[0]) if row else None
+        label = to_text(row[label_column]) if label_column < len(row) else None
 
         # Period lines sit above the boxes, and the marker is not always in the
         # first cell - "VAT Return | Period from | <date> | to | <date>".
@@ -175,16 +351,30 @@ def parse_vat_return(data: bytes, sheet_name: str | None = None) -> ParsedVatRet
                 parsed.period_to = dates[-1]
                 continue
 
-        box = _match_box(label or "")
+        # The number first: it is the same identifier in Arabic and English,
+        # and it does not care how the line was worded.
+        box = None
+        if number_column is not None and number_column < len(row):
+            code = _code_of(row[number_column])
+            if code is not None:
+                box = BOXES_BY_CODE[code]
         if box is None:
-            if label and not any(money(cell) is not None for cell in row[1:]):
+            box = _match_box(label or "")
+
+        if box is None:
+            has_figures = any(
+                money(cell) is not None for column, cell in enumerate(row) if column != label_column
+            )
+            if label and not has_figures:
                 continue  # A heading or note, not a box row.
             if label:
                 parsed.unmatched_rows.append(label)
             continue
 
         cells = {
-            column: money(cell) for column, cell in enumerate(row) if column >= 1 and money(cell) is not None
+            column: money(cell)
+            for column, cell in enumerate(row)
+            if column not in structural and money(cell) is not None
         }
         pending.append((box, index, label or box.label, cells))
 
@@ -192,11 +382,31 @@ def parse_vat_return(data: bytes, sheet_name: str | None = None) -> ParsedVatRet
 
     for box, index, label, cells in pending:
         amount, vat = _figures(box, cells, header, skip)
-        parsed.boxes[box.key] = BoxValue(box=box, amount=amount, vat=vat, row_number=index, raw_label=label)
+        existing = parsed.boxes.get(box.key)
+        if existing is None:
+            parsed.boxes[box.key] = BoxValue(
+                box=box, amount=amount, vat=vat, row_number=index, raw_label=label
+            )
+            continue
+        # A form that splits the box across sub-rows reports the box as their
+        # sum. The first row keeps the line number, so a finding still points
+        # at where the figure came from.
+        existing.amount = _add(existing.amount, amount)
+        existing.vat = _add(existing.vat, vat)
+        existing.component_rows.append(index)
 
     if not parsed.boxes:
         parsed.error = "No VAT return boxes were recognised in this workbook."
     return parsed
+
+
+def _add(left: Decimal | None, right: Decimal | None) -> Decimal | None:
+    """Sums two sub-rows, treating an absent figure as nothing to add."""
+    if left is None:
+        return right
+    if right is None:
+        return left
+    return left + right
 
 
 def _figures(

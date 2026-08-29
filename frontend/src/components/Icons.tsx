@@ -158,3 +158,13 @@ export function LawBookIcon({ className = base }: IconProps) {
     </svg>
   )
 }
+
+/** An open eye: look at the file as it was uploaded, without downloading it. */
+export function EyeIcon({ className = base }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+      <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" strokeLinejoin="round" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  )
+}

@@ -1,0 +1,4 @@
+# Shell scripts run inside Linux containers, where a CRLF line ending makes
+# the shebang read as "/bin/sh" and the entrypoint fails to exec. Checked out
+# with LF on every platform, so an image built on Windows is the same image.
+*.sh text eol=lf
