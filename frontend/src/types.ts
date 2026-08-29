@@ -94,10 +94,24 @@ export interface SizeOption {
   label: string
 }
 
+/**
+ * One member of audit staff.
+ *
+ * `caseload` is the segment an officer works — small and medium taxpayers, or
+ * large ones. Managers and supervisors oversee both and carry neither, which is
+ * why it is optional rather than a third value.
+ */
+export interface Auditor {
+  name: string
+  title: string
+  caseload: 'SMALL_MEDIUM' | 'LARGE' | ''
+  caseloadLabel: string
+}
+
 export interface TeamRoster {
-  managers: string[]
-  supervisors: string[]
-  officers: string[]
+  managers: Auditor[]
+  supervisors: Auditor[]
+  officers: Auditor[]
 }
 
 /* ------------------------------------------------------------- create case */

@@ -46,10 +46,20 @@ class StatusOut(BaseModel):
     step: int
 
 
+class AuditorOut(BaseModel):
+    """One member of audit staff, with the caseload they are allowed."""
+
+    name: str
+    title: str
+    #: "SMALL_MEDIUM", "LARGE", or empty for staff who oversee both segments.
+    caseload: str = ""
+    caseload_label: str = ""
+
+
 class TeamRosterOut(BaseModel):
-    managers: list[str]
-    supervisors: list[str]
-    officers: list[str]
+    managers: list[AuditorOut]
+    supervisors: list[AuditorOut]
+    officers: list[AuditorOut]
 
 
 class AuditTeam(BaseModel):

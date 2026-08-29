@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react'
 import { useReference } from '../context/reference'
 import { normaliseDigits } from '../lib/ksa'
-import type { AuditCase, CaseStatus } from '../types'
+import type { Auditor, AuditCase, CaseStatus } from '../types'
 import { CaseTable } from './CaseTable'
 import { PlusIcon, SearchIcon } from './Icons'
+import { SignedInAs } from './SignedInAs'
 import { StateNotice } from './StateNotice'
 
 interface AuditCasesPageProps {
@@ -13,6 +14,9 @@ interface AuditCasesPageProps {
   onReload: () => void
   onCreateCase: () => void
   onOpenCase: (caseId: string) => void
+  /** Whose caseload this is. The list holds their cases and nobody else's. */
+  officer: Auditor
+  onSelectOfficer: (officer: Auditor) => void
 }
 
 const ALL_STATUSES = 'all'
@@ -24,8 +28,10 @@ export function AuditCasesPage({
   onReload,
   onCreateCase,
   onOpenCase,
+  officer,
+  onSelectOfficer,
 }: AuditCasesPageProps) {
-  const { statuses } = useReference()
+  const { statuses, roster } = useReference()
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState<CaseStatus | typeof ALL_STATUSES>(ALL_STATUSES)
 
@@ -46,17 +52,22 @@ export function AuditCasesPage({
 
   return (
     <div className="mx-auto w-full max-w-[1400px] px-6 py-8 lg:px-8">
-      <header className="flex flex-wrap items-end justify-between gap-4">
+      <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Audit Cases</h1>
           <p className="mt-1 text-sm text-slate-500">
-            VAT desk audit cases and their current position in the audit workflow.
+            Assigned to {officer.name}
+            {officer.caseloadLabel ? ` · ${officer.caseloadLabel.toLowerCase()}` : ''}, and their
+            position in the audit workflow.
           </p>
         </div>
-        <button type="button" onClick={onCreateCase} className="btn-primary">
-          <PlusIcon />
-          Create case
-        </button>
+        <div className="flex flex-wrap items-center gap-3">
+          <button type="button" onClick={onCreateCase} className="btn-primary">
+            <PlusIcon />
+            Create case
+          </button>
+          <SignedInAs current={officer} officers={roster.officers} onSelect={onSelectOfficer} />
+        </div>
       </header>
 
       <div className="mt-6 flex flex-wrap items-center gap-3">

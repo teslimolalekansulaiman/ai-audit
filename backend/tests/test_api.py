@@ -35,6 +35,17 @@ class TestReferenceEndpoints:
         assert [item["step"] for item in body] == [1, 2, 3, 4, 5, 6]
         assert body[2]["label"] == "Auditor Requested Documents"
 
+    async def test_team_roster_carries_titles_and_caseloads(self, client):
+        response = await client.get("/api/team/roster")
+        assert response.status_code == 200
+        body = response.json()
+        assert all(person["title"] for person in body["officers"])
+        # Every officer is in one segment or the other, and says which.
+        assert all(person["caseload"] in {"SMALL_MEDIUM", "LARGE"} for person in body["officers"])
+        assert {person["caseload"] for person in body["officers"]} == {"SMALL_MEDIUM", "LARGE"}
+        # Managers and supervisors oversee both, so they hold neither.
+        assert all(person["caseload"] == "" for person in body["managers"] + body["supervisors"])
+
     async def test_validation_rule_catalogue(self, client):
         """The reference page's data, over the wire.
 
@@ -69,11 +80,69 @@ class TestReferenceEndpoints:
     async def test_team_roster_and_auto_assign(self, client):
         roster = (await client.get("/api/team/roster")).json()
         assert roster["managers"] and roster["supervisors"] and roster["officers"]
+        names = {role: {person["name"] for person in people} for role, people in roster.items()}
 
         suggestion = (await client.get("/api/team/auto-assign")).json()
-        assert suggestion["manager"] in roster["managers"]
-        assert suggestion["supervisor"] in roster["supervisors"]
-        assert suggestion["officer"] in roster["officers"]
+        assert suggestion["manager"] in names["managers"]
+        assert suggestion["supervisor"] in names["supervisors"]
+        assert suggestion["officer"] in names["officers"]
+
+    async def test_auto_assign_offers_an_officer_who_may_take_the_taxpayer(self, client):
+        """A suggestion the auditor has to correct teaches them to ignore it."""
+        roster = (await client.get("/api/team/roster")).json()
+        segment = {person["name"]: person["caseload"] for person in roster["officers"]}
+
+        for size, expected in (("LARGE", "LARGE"), ("SMALL", "SMALL_MEDIUM"), ("MEDIUM", "SMALL_MEDIUM")):
+            for _ in range(12):  # the choice is random; one pass proves nothing
+                suggestion = (await client.get(f"/api/team/auto-assign?size={size}")).json()
+                assert segment[suggestion["officer"]] == expected
+
+
+class TestCaseloadSegregation:
+    """An officer holds small/medium taxpayers or large ones, never both.
+
+    Checked when the case is created rather than flagged on a screen later,
+    because a case already opened against the wrong officer is one somebody has
+    to notice, unpick and reassign.
+    """
+
+    async def test_a_large_taxpayer_is_refused_to_a_small_medium_officer(self, client, case_payload):
+        case_payload["taxpayer"]["size"] = "LARGE"
+        case_payload["team"]["officer"] = "Mohammed Al-Balawi"
+
+        response = await client.post("/api/cases", json=case_payload)
+        assert response.status_code == 409, response.text
+        detail = response.json()["detail"]
+        assert "Mohammed Al-Balawi" in detail
+        assert "small and medium" in detail.lower()
+        assert "never both" in detail.lower()
+
+    async def test_a_medium_taxpayer_is_refused_to_a_large_officer(self, client, case_payload):
+        case_payload["taxpayer"]["size"] = "MEDIUM"
+        case_payload["team"]["officer"] = "Sara Al-Juhani"
+
+        response = await client.post("/api/cases", json=case_payload)
+        assert response.status_code == 409, response.text
+        assert "large taxpayers" in response.json()["detail"].lower()
+
+    async def test_the_matching_assignment_goes_through(self, client, case_payload):
+        case_payload["taxpayer"]["size"] = "LARGE"
+        case_payload["team"]["officer"] = "Sara Al-Juhani"
+
+        response = await client.post("/api/cases", json=case_payload)
+        assert response.status_code == 201, response.text
+        assert response.json()["team"]["officer"] == "Sara Al-Juhani"
+
+    async def test_the_list_filters_to_one_officer(self, client, case_payload):
+        case_payload["team"]["officer"] = "Turki Al-Malki"
+        assert (await client.post("/api/cases", json=case_payload)).status_code == 201
+
+        mine = (await client.get("/api/cases?officer=Turki Al-Malki")).json()
+        assert mine, "the officer's own case did not come back"
+        assert all(case["team"]["officer"] == "Turki Al-Malki" for case in mine)
+
+        others = (await client.get("/api/cases?officer=Omar Al-Sudairi")).json()
+        assert all(case["team"]["officer"] == "Omar Al-Sudairi" for case in others)
 
 
 class TestCreateCase:

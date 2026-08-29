@@ -12,7 +12,7 @@ import {
   validateVatNumber,
   vatNumberFromTin,
 } from '../lib/ksa'
-import type { AuditCase, NewCasePayload, TaxpayerSize } from '../types'
+import type { Auditor, AuditCase, NewCasePayload, TaxpayerSize, TeamRoster } from '../types'
 import { PLACE_OF_AUDIT_LABEL, TAX_TYPE } from '../types'
 import { CloseIcon, SparkIcon } from './Icons'
 import { ActivityMultiSelect } from './form/ActivityMultiSelect'
@@ -96,9 +96,23 @@ export function NewCaseModal({ onCreate, onClose }: NewCaseModalProps) {
   }, [])
 
   function update<K extends keyof FormState>(key: K, value: FormState[K]) {
-    setForm((current) => ({ ...current, [key]: value }))
+    setForm((current) => {
+      const next = { ...current, [key]: value }
+      // Changing the size can change who may be assigned, so an officer chosen
+      // under the old size is cleared rather than left to be refused on submit.
+      if (key === 'size' && next.officer && !mayAudit(roster, next.officer, value as TaxpayerSize)) {
+        next.officer = ''
+      }
+      return next
+    })
     setErrors((current) => (current[key] ? { ...current, [key]: undefined } : current))
   }
+
+  /** The officers who may take a taxpayer of the size chosen so far. */
+  const eligibleOfficers = useMemo(
+    () => (form.size ? roster.officers.filter((person) => admits(person, form.size as TaxpayerSize)) : []),
+    [roster.officers, form.size],
+  )
 
   const derivedVat = useMemo(() => vatNumberFromTin(form.tin), [form.tin])
 
@@ -565,9 +579,9 @@ export function NewCaseModal({ onCreate, onClose }: NewCaseModalProps) {
                   className={`field-input ${errors.manager ? 'field-input-error' : ''}`}
                 >
                   <option value="">Select manager</option>
-                  {roster.managers.map((name) => (
-                    <option key={name} value={name}>
-                      {name}
+                  {roster.managers.map((person) => (
+                    <option key={person.name} value={person.name}>
+                      {person.name}
                     </option>
                   ))}
                 </select>
@@ -581,25 +595,40 @@ export function NewCaseModal({ onCreate, onClose }: NewCaseModalProps) {
                   className={`field-input ${errors.supervisor ? 'field-input-error' : ''}`}
                 >
                   <option value="">Select supervisor</option>
-                  {roster.supervisors.map((name) => (
-                    <option key={name} value={name}>
-                      {name}
+                  {roster.supervisors.map((person) => (
+                    <option key={person.name} value={person.name}>
+                      {person.name}
                     </option>
                   ))}
                 </select>
               </Field>
 
-              <Field label="Audit officer" htmlFor="field-officer" error={errors.officer} required>
+              {/* Only the officers who may take this taxpayer. An officer works
+                  small and medium taxpayers or large ones, never both, and the
+                  API refuses a crossing - so offering one here would be offering
+                  a choice that cannot be saved. */}
+              <Field
+                label="Audit officer"
+                htmlFor="field-officer"
+                error={errors.officer}
+                required
+                hint={
+                  form.size
+                    ? `Officers who work ${form.size === 'LARGE' ? 'large' : 'small and medium'} taxpayers.`
+                    : 'Choose the taxpayer size first — it decides who may be assigned.'
+                }
+              >
                 <select
                   id="field-officer"
                   value={form.officer}
                   onChange={(event) => update('officer', event.target.value)}
+                  disabled={!form.size}
                   className={`field-input ${errors.officer ? 'field-input-error' : ''}`}
                 >
                   <option value="">Select officer</option>
-                  {roster.officers.map((name) => (
-                    <option key={name} value={name}>
-                      {name}
+                  {eligibleOfficers.map((person) => (
+                    <option key={person.name} value={person.name}>
+                      {person.name} — {person.title}
                     </option>
                   ))}
                 </select>
@@ -624,4 +653,22 @@ export function NewCaseModal({ onCreate, onClose }: NewCaseModalProps) {
       </div>
     </div>
   )
+}
+
+
+/**
+ * Whether an officer's segment covers this taxpayer size.
+ *
+ * The same partition the server applies. Duplicated here only to keep the
+ * selector from offering a choice the API would refuse - the server stays the
+ * authority, and a disagreement surfaces as its error on submit.
+ */
+function admits(person: Auditor, size: TaxpayerSize): boolean {
+  if (!person.caseload) return true
+  return person.caseload === 'LARGE' ? size === 'LARGE' : size !== 'LARGE'
+}
+
+function mayAudit(roster: TeamRoster, name: string, size: TaxpayerSize): boolean {
+  const person = roster.officers.find((entry) => entry.name === name)
+  return person ? admits(person, size) : true
 }

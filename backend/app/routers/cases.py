@@ -19,8 +19,9 @@ async def list_cases(
     session: AsyncSession = Depends(get_session),
     status: CaseStatus | None = Query(default=None, description="Filter by workflow status"),
     search: str | None = Query(default=None, description="Match company, case number, TIN or VAT number"),
+    officer: str | None = Query(default=None, description="Only cases assigned to this audit officer"),
 ) -> list[AuditCaseOut]:
-    cases = await services.list_cases(session, status=status, search=search)
+    cases = await services.list_cases(session, status=status, search=search, officer=officer)
     return [services.serialize_case(case) for case in cases]
 
 

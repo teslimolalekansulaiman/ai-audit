@@ -217,6 +217,9 @@ SEED_CASES: list[dict[str, Any]] = [
         "tax_period_to": "2025-12-31",
         "manager": "Maha Al-Shehri",
         "supervisor": "Yousef Al-Anazi",
-        "officer": "Lama Al-Rashidi",
+        # A small taxpayer, so an officer who works that segment. This case used
+        # to sit with a large-taxpayer officer who also held case 4, which is the
+        # crossing the roster now refuses.
+        "officer": "Omar Al-Sudairi",
     },
 ]

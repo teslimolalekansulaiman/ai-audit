@@ -6,9 +6,10 @@ import { StateNotice } from './components/StateNotice'
 import { ValidationRulesPage } from './components/ValidationRulesPage'
 import { CaseWorkspace } from './components/case/CaseWorkspace'
 import { ReferenceProvider } from './context/ReferenceProvider'
+import { useReference } from './context/reference'
 import { useCases } from './hooks/useCases'
 import { DEFAULT_CASE_TAB, type TabKey, type View } from './navigation'
-import type { AuditCase } from './types'
+import type { Auditor, AuditCase } from './types'
 
 /** Full-page fallback shown before the reference data is available. */
 function BootScreen({ children }: { children: React.ReactNode }) {
@@ -20,7 +21,16 @@ function BootScreen({ children }: { children: React.ReactNode }) {
 }
 
 function Workspace() {
-  const { cases, isLoading, error, reload, createCase, replaceCase } = useCases()
+  const { roster } = useReference()
+  /**
+   * Who the workspace is for.
+   *
+   * Stands in for an authenticated identity, which does not exist yet. It is
+   * held here rather than inside the case list because the whole workspace is
+   * one person's - their cases, and shortly their decisions.
+   */
+  const [officer, setOfficer] = useState<Auditor>(roster.officers[0])
+  const { cases, isLoading, error, reload, createCase, replaceCase } = useCases(officer.name)
   const [view, setView] = useState<View>({ kind: 'cases' })
   const [isCreateOpen, setIsCreateOpen] = useState(false)
   /** Cases the auditor has opened, in the order they were opened. */
@@ -73,6 +83,14 @@ function Workspace() {
             onReload={reload}
             onCreateCase={() => setIsCreateOpen(true)}
             onOpenCase={openCase}
+            officer={officer}
+            onSelectOfficer={(next) => {
+              // A case list belonging to somebody else must not keep the
+              // previous officer's cases open in the sidebar.
+              setOpenCaseIds([])
+              setView({ kind: 'cases' })
+              setOfficer(next)
+            }}
           />
         ) : view.kind === 'rules' ? (
           <ValidationRulesPage />

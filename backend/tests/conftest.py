@@ -105,7 +105,10 @@ def case_payload() -> dict:
         "team": {
             "manager": "Faisal Al-Harbi",
             "supervisor": "Reem Al-Ghamdi",
-            "officer": "Sara Al-Juhani",
+            # A medium taxpayer, so an officer who works that segment. The
+            # roster segregates small/medium from large and the API refuses a
+            # crossing, which this fixture used to make without noticing.
+            "officer": "Mohammed Al-Balawi",
         },
     }
 

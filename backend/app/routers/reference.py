@@ -3,13 +3,21 @@
 from fastapi import APIRouter
 
 from ..domain.gastat import ACTIVITIES, SECTIONS
-from ..domain.status import STATUS_LABELS, STATUS_ORDER, TAXPAYER_SIZE_LABELS
-from ..domain.team import AUDIT_MANAGERS, AUDIT_OFFICERS, AUDIT_SUPERVISORS, auto_assign
+from ..domain.status import STATUS_LABELS, STATUS_ORDER, TAXPAYER_SIZE_LABELS, TaxpayerSize
+from ..domain.team import (
+    AUDIT_MANAGERS,
+    AUDIT_OFFICERS,
+    AUDIT_SUPERVISORS,
+    CASELOAD_LABELS,
+    Auditor,
+    auto_assign,
+)
 from ..rules import spec_rules  # noqa: F401 - registers every implementation
 from ..rules.catalogue import catalogue
 from ..schemas import (
     ActivityCatalogueOut,
     ActivityOut,
+    AuditorOut,
     AuditTeam,
     SectionOut,
     StatusOut,
@@ -55,19 +63,39 @@ async def get_taxpayer_sizes() -> list[TaxpayerSizeOut]:
     return [TaxpayerSizeOut(value=size, label=label) for size, label in TAXPAYER_SIZE_LABELS.items()]
 
 
+def _auditor(person: Auditor) -> AuditorOut:
+    return AuditorOut(
+        name=person.name,
+        title=person.title,
+        caseload=person.caseload.value if person.caseload else "",
+        caseload_label=CASELOAD_LABELS[person.caseload] if person.caseload else "",
+    )
+
+
 @router.get("/team/roster", response_model=TeamRosterOut)
 async def get_team_roster() -> TeamRosterOut:
+    """The roster, with each officer's segment.
+
+    The caseload travels with the name so the selector can say why an officer is
+    not on offer, rather than silently omitting them and leaving the auditor to
+    wonder where a colleague went.
+    """
     return TeamRosterOut(
-        managers=list(AUDIT_MANAGERS),
-        supervisors=list(AUDIT_SUPERVISORS),
-        officers=list(AUDIT_OFFICERS),
+        managers=[_auditor(person) for person in AUDIT_MANAGERS],
+        supervisors=[_auditor(person) for person in AUDIT_SUPERVISORS],
+        officers=[_auditor(person) for person in AUDIT_OFFICERS],
     )
 
 
 @router.get("/team/auto-assign", response_model=AuditTeam)
-async def get_auto_assigned_team() -> AuditTeam:
-    """Suggests an audit team for a new case."""
-    return AuditTeam(**auto_assign())
+async def get_auto_assigned_team(size: TaxpayerSize | None = None) -> AuditTeam:
+    """Suggests an audit team for a new case.
+
+    Given the taxpayer's size, the officer suggested is always one who may take
+    that taxpayer - the segregation is applied when the suggestion is made, not
+    only when the case is saved.
+    """
+    return AuditTeam(**auto_assign(size))
 
 
 @router.get("/validation-rules", response_model=ValidationRuleCatalogueOut)

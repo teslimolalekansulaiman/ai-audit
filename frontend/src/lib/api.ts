@@ -7,6 +7,7 @@
 
 import type {
   AssessmentKind,
+  Auditor,
   AuditCase,
   AuditTeam,
   CaseAssessment,
@@ -211,8 +212,10 @@ function fromNewCase(payload: NewCasePayload) {
 /* ---------------------------------------------------------------- endpoints */
 
 export const api = {
-  async listCases(): Promise<AuditCase[]> {
-    const wire = await request<WireCase[]>('/cases')
+  /** Every case, or only those assigned to one audit officer. */
+  async listCases(officer?: string): Promise<AuditCase[]> {
+    const query = officer ? `?officer=${encodeURIComponent(officer)}` : ''
+    const wire = await request<WireCase[]>(`/cases${query}`)
     return wire.map(toCase)
   },
 
@@ -261,12 +264,20 @@ export const api = {
     return request<SizeOption[]>('/taxpayer-sizes')
   },
 
-  getTeamRoster(): Promise<TeamRoster> {
-    return request<TeamRoster>('/team/roster')
+  async getTeamRoster(): Promise<TeamRoster> {
+    const wire = await request<{
+      managers: WireAuditor[]; supervisors: WireAuditor[]; officers: WireAuditor[]
+    }>('/team/roster')
+    return {
+      managers: wire.managers.map(toAuditor),
+      supervisors: wire.supervisors.map(toAuditor),
+      officers: wire.officers.map(toAuditor),
+    }
   },
 
-  autoAssignTeam(): Promise<AuditTeam> {
-    return request<AuditTeam>('/team/auto-assign')
+  /** Suggests a team; given a size, the officer offered may take that taxpayer. */
+  autoAssignTeam(size?: string): Promise<AuditTeam> {
+    return request<AuditTeam>(`/team/auto-assign${size ? `?size=${size}` : ''}`)
   },
 
   /** The deterministic checks the engine can run, grouped by document. */
@@ -289,6 +300,22 @@ export const api = {
       })),
     }))
   },
+}
+
+interface WireAuditor {
+  name: string
+  title: string
+  caseload: '' | 'SMALL_MEDIUM' | 'LARGE'
+  caseload_label: string
+}
+
+function toAuditor(wire: WireAuditor): Auditor {
+  return {
+    name: wire.name,
+    title: wire.title,
+    caseload: wire.caseload,
+    caseloadLabel: wire.caseload_label,
+  }
 }
 
 interface WireRuleGroup {

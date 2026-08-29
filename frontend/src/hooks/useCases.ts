@@ -14,7 +14,10 @@ interface UseCases {
   replaceCase: (updated: AuditCase) => void
 }
 
-export function useCases(): UseCases {
+/**
+ * @param officer Only this officer's caseload, or every case when omitted.
+ */
+export function useCases(officer?: string): UseCases {
   const [cases, setCases] = useState<AuditCase[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -25,7 +28,7 @@ export function useCases(): UseCases {
   useEffect(() => {
     let cancelled = false
     api
-      .listCases()
+      .listCases(officer)
       .then((loaded) => {
         if (cancelled) return
         setCases(loaded)
@@ -41,7 +44,7 @@ export function useCases(): UseCases {
     return () => {
       cancelled = true
     }
-  }, [attempt])
+  }, [attempt, officer])
 
   const reload = useCallback(() => {
     setIsLoading(true)

@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .domain import team
 from .domain.case_number import next_case_number
 from .domain.ksa import normalise_digits
 from .domain.status import STATUS_LABELS, STATUS_ORDER, TAXPAYER_SIZE_LABELS, CaseStatus
@@ -65,12 +66,19 @@ async def list_cases(
     *,
     status: CaseStatus | None = None,
     search: str | None = None,
+    officer: str | None = None,
 ) -> list[AuditCase]:
     """Cases ordered by staleness, so the ones needing attention surface first."""
     query = select(AuditCase).join(Taxpayer).order_by(AuditCase.last_status_update_at.asc())
 
     if status is not None:
         query = query.where(AuditCase.status == status)
+
+    # An officer sees their own caseload. Until real identities arrive this is a
+    # name the caller states rather than one the server knows, which is a filter
+    # and must not be mistaken for access control.
+    if officer and officer.strip():
+        query = query.where(AuditCase.audit_officer == officer.strip())
 
     if search and search.strip():
         term = f"%{search.strip()}%"
@@ -151,6 +159,20 @@ async def create_case(session: AsyncSession, payload: AuditCaseCreate) -> AuditC
         raise ConflictError(f"Audit case ID {case_number} is already in use.")
 
     taxpayer = await _upsert_taxpayer(session, payload.taxpayer)
+
+    # Segregation of caseload, checked before the case exists rather than
+    # reported on a screen afterwards. An officer who works small and medium
+    # taxpayers does not take a large one, and the reverse; a case opened
+    # against the wrong officer is one somebody has to unpick later.
+    if not team.may_audit(payload.team.officer, taxpayer.size):
+        officer = team.find(payload.team.officer)
+        allowed = team.CASELOAD_LABELS[officer.caseload] if officer and officer.caseload else ""
+        raise ConflictError(
+            f"{payload.team.officer} works {allowed.lower()} and cannot be assigned "
+            f"a {TAXPAYER_SIZE_LABELS[taxpayer.size].lower()} taxpayer. "
+            f"An auditor holds one segment or the other, never both."
+        )
+
     now = datetime.now(UTC)
 
     case = AuditCase(

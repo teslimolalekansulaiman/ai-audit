@@ -75,6 +75,39 @@ def _upload(
         raise SystemExit(f"POST {url} -> {error.code}: {error.read().decode()[:400]}") from error
 
 
+def _settle_blocking_exceptions(base: str, officer: str) -> None:
+    """Accepts each open Critical with a reason, as an auditor would have to.
+
+    The gate refuses a sign-off while one stands, and accepting one is a real
+    decision: it says the auditor read the exception and chose to conclude
+    anyway. The note is required by the API for exactly that reason, so the demo
+    records a specific one rather than a blank.
+    """
+    settled = 0
+    for phase in (1, 2):
+        log = _call("GET", f"{base}/exceptions?phase={phase}")
+        assert isinstance(log, dict)
+        for row in log.get("exceptions", []):
+            if row["severity"] != "CRITICAL" or row["status"] not in {"OPEN", "IN_REVIEW"}:
+                continue
+            _call(
+                "PATCH",
+                f"{base}/exceptions/{row['id']}",
+                {
+                    "status": "ACCEPTED",
+                    "owner": officer,
+                    "note": (
+                        f"Accepted on the evidence held: {row['rule_id']} remains unexplained "
+                        f"after the taxpayer's response, and is carried into the findings rather "
+                        f"than holding up the conclusion."
+                    ),
+                },
+            )
+            settled += 1
+    if settled:
+        print(f"  accepted {settled} Critical exception(s) with a reason recorded")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--api", default="http://127.0.0.1:8000/api")
@@ -239,6 +272,13 @@ def main() -> int:
     # outcome reads as one an auditor actually worked through - some resolved
     # by the investigation itself, some accepted, some still under review.
     _decide_remaining(base, confirmable, officer)
+
+    # --- the Critical exceptions standing between this and sign-off -------
+    # A VAT return cannot be signed off while a Critical stands, so an auditor
+    # works through them before finalizing: each is resolved, or accepted with a
+    # reason recorded against them. Doing that here is what makes --full reach
+    # the report it promises rather than stopping at the gate.
+    _settle_blocking_exceptions(base, officer)
 
     # --- finalize: the warnings, then the auditor's confirmation ----------
     warned = _call("POST", f"{base}/outcome/finalize", {"finalized_by": officer})
