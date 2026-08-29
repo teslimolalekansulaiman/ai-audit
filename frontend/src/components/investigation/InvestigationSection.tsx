@@ -1,9 +1,10 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { count, sar } from '../../investigation/display'
 import type { EvidenceView, FlagsView, Recommendation } from '../../investigation/types'
 import { EmptyState, Notice } from './primitives'
 import { EvidencePlan } from './EvidencePlan'
 import { IssueCard } from './IssueCard'
+import { IssueDetailPanel } from './IssueDetailPanel'
 
 /**
  * The issues, and what evidence would settle them.
@@ -56,6 +57,12 @@ export function InvestigationSection({
     [flags.reassessments],
   )
 
+  /** The issue the panel is showing, by id rather than by row, so a refresh
+      after a decision reopens it against the new data rather than the stale
+      row the click captured. */
+  const [openId, setOpenId] = useState<string | null>(null)
+  const opened = flags.flags.find((flag) => flag.flagId === openId) ?? null
+
   if (flags.flags.length === 0) {
     return (
       <EmptyState
@@ -92,15 +99,29 @@ export function InvestigationSection({
         {flags.flags.map((flag) => (
           <IssueCard
             key={flag.flagId}
-            caseId={caseId}
-            round={round}
             flag={flag}
             reassessment={reassessed.get(flag.flagId)}
             requests={byIssue.get(flag.flagCode) ?? []}
+            isOpen={flag.flagId === openId}
+            onOpen={() => setOpenId(flag.flagId)}
             onAskAi={onAskAi}
           />
         ))}
       </ul>
+
+      {opened ? (
+        <IssueDetailPanel
+          key={opened.flagId}
+          caseId={caseId}
+          round={round}
+          flag={opened}
+          reassessment={reassessed.get(opened.flagId)}
+          requests={byIssue.get(opened.flagCode) ?? []}
+          onClose={() => setOpenId(null)}
+          onAskAi={(question) => { setOpenId(null); onAskAi(question) }}
+          onDecided={onRefresh}
+        />
+      ) : null}
 
       {/* The section ends by producing the ask. In round 1 that is the whole
           point of having done the analysis; in round 2 it is what is still
@@ -111,7 +132,7 @@ export function InvestigationSection({
 
       <Notice>
         Every issue above consolidates the checks that share a cause. Open one to see the transactions,
-        the rules underneath it, and where the figures came from.
+        the rules underneath it, where the figures came from — and to record whether it is a finding.
       </Notice>
     </div>
   )
