@@ -20,7 +20,15 @@ from ..domain.documents import (
 from ..domain.spreadsheet import MAX_UPLOAD_BYTES, SpreadsheetError, checksum, inspect_workbook
 from ..ingest.classify import check_consistency
 from ..ingest.workbook import read_sheet
-from ..investigation import agent_service, breakdown, chat_service, docx_template, mappings, service
+from ..investigation import (
+    agent_service,
+    breakdown,
+    chat_service,
+    docx_template,
+    mappings,
+    service,
+    sweep_service,
+)
 from ..investigation import outcome as outcome_service
 from ..investigation import report as report_service
 from ..investigation import schemas as S
@@ -47,6 +55,7 @@ from ..investigation.models import (
 )
 from ..models import CaseDocument
 from ..observability import build_traced_llm_service
+from ..rag import source as rag_source
 
 router = APIRouter(prefix="/cases/{case_id}/investigation", tags=["investigation"])
 
@@ -577,10 +586,25 @@ async def run_investigation(
     The pipeline never concludes the audit. It produces findings the auditor
     decides on, and a decision is the only thing that reaches a report.
     """
-    await _require_case(session, case_id)
+    case = await _require_case(session, case_id)
     llm, _ = build_traced_llm_service()
+    # The corpus, restricted to the versions that governed this case's period.
+    # Passed in rather than looked up inside the pipeline, so the investigator
+    # still depends on the port and not on there being a corpus at all.
+    regulation = await rag_source.build(
+        session,
+        llm,
+        period_start=case.tax_period_from,
+        period_end=case.tax_period_to,
+        case_id=case.case_number,
+    )
     run, error = await agent_service.investigate(
-        session, case_id, payload.round_number, llm, actor=payload.actor
+        session,
+        case_id,
+        payload.round_number,
+        llm,
+        regulation=regulation,
+        actor=payload.actor,
     )
     if run is None:
         raise HTTPException(
@@ -869,6 +893,55 @@ async def read_regulatory(
 ):
     await _require_case(session, case_id)
     return await service.regulatory_view(session, case_id, round)
+
+
+@router.post("/regulatory/sweep")
+async def run_regulatory_sweep(
+    case_id: uuid.UUID,
+    documents: str = Query("", description="Comma-separated document codes. Omit to sweep all."),
+    articles: str = Query("", description="Comma-separated article numbers, to re-run a subset."),
+    session: AsyncSession = Depends(get_session),
+):
+    """Work the corpus against this case's file, article by article.
+
+    The rules ask whether the figures hold. This asks what each provision
+    demands of the file - and where the answer turns on what the transactions
+    *are*, reads their descriptions rather than their arithmetic. It is an
+    explicit act rather than part of a round because it costs a model call per
+    article and then per batch of lines.
+    """
+    await _require_case(session, case_id)
+    llm, _ = build_traced_llm_service()
+    numbers = tuple(int(part) for part in articles.replace(" ", "").split(",") if part.isdigit())
+    codes = tuple(part.strip().upper() for part in documents.split(",") if part.strip())
+    try:
+        return await sweep_service.run(session, llm, case_id, document_codes=codes, only_articles=numbers)
+    except LookupError as error:
+        raise HTTPException(http_status.HTTP_404_NOT_FOUND, str(error)) from error
+
+
+@router.get("/regulatory/sweep")
+async def read_regulatory_sweep(case_id: uuid.UUID, session: AsyncSession = Depends(get_session)):
+    """The latest sweep: what it found, and how much of the corpus it covered."""
+    await _require_case(session, case_id)
+    return await sweep_service.view(session, case_id)
+
+
+@router.get("/regulatory/sweep/articles/{number}")
+async def read_article_coverage(
+    case_id: uuid.UUID,
+    number: int,
+    document: str = Query("", description="Narrows to one instrument where the number is ambiguous."),
+    session: AsyncSession = Depends(get_session),
+):
+    """What became of one article on this case.
+
+    The answer to "did you go through Article 50?", served from the stored
+    coverage record rather than from a model - so it can be wrong in a way an
+    auditor can point at, rather than fluent in a way they cannot check.
+    """
+    await _require_case(session, case_id)
+    return await sweep_service.article(session, case_id, number, document_code=document)
 
 
 @router.get("/assessment", response_model=S.AssessmentView)

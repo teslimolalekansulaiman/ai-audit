@@ -1,0 +1,223 @@
+/** The regulatory corpus, as the administration screen sees it. */
+
+export interface IngestionCheck {
+  name: string
+  verdict: 'PASSED' | 'WARNING' | 'FAILED' | 'NOT_RUN'
+  detail: string
+}
+
+export interface IngestionReport {
+  document: string
+  pages: number
+  articlesDetected: number
+  chunksCreated: number
+  retrievableChunks: number
+  articlesMissing: number[]
+  duplicateArticleNumbers: number[]
+  extractionWarnings: string[]
+  checks: IngestionCheck[]
+  verdict: 'OK' | 'FAILED'
+}
+
+export interface RegulationVersion {
+  id: string
+  version: string
+  language: string
+  authoritativeLanguage: boolean
+  status: string
+  publicationDate: string | null
+  effectiveFrom: string | null
+  effectiveTo: string | null
+  supersededById: string | null
+  sourceFilename: string
+  pages: number
+  ingestedAt: string
+  report: IngestionReport | null
+}
+
+export interface RegulationDocument {
+  id: string
+  code: string
+  title: string
+  shortTitle: string
+  documentType: string
+  authority: string
+  jurisdiction: string
+  authorityRank: number
+  sourceUrl: string
+  versions: RegulationVersion[]
+}
+
+export interface CorpusSummary {
+  documents: number
+  versions: number
+  articles: number
+  chunks: number
+  retrievableChunks: number
+  languages: string[]
+  embeddings: Record<string, number>
+}
+
+export interface ArticleSummary {
+  number: number | null
+  label: string
+  title: string
+  canonicalProvisionId: string
+  pages: [number, number]
+  inAnnex: boolean
+}
+
+export interface ProvisionDetail {
+  level: string
+  numberLabel: string
+  title: string
+  depth: number
+  text: string
+  pages: [number, number]
+  inAnnex: boolean
+}
+
+export interface ArticleDetail {
+  articleNumber: number
+  provisions: ProvisionDetail[]
+  chunks: {
+    citationId: string
+    chunkType: string
+    paragraph: string
+    indexed: boolean
+    pages: [number, number]
+    characters: number
+    text: string
+  }[]
+}
+
+/** One candidate as a retrieval arm produced it, before fusion. */
+export interface ArmCandidate {
+  citationId: string
+  article: string
+  articleNumber: number | null
+  paragraph: string
+  rank: number
+  score: number
+  reason: string
+  pages: [number, number]
+  excerpt: string
+}
+
+export interface RetrievedProvision {
+  citationId: string
+  canonicalProvisionId: string
+  document: string
+  documentCode: string
+  documentType: string
+  authority: string
+  authorityRank: number
+  version: string
+  language: string
+  effectiveFrom: string | null
+  effectiveTo: string | null
+  status: string
+  chapter: string
+  article: string
+  articleNumber: number | null
+  articleTitle: string
+  paragraph: string
+  pages: [number, number]
+  text: string
+  reference: string
+  retrievalScore: number
+  rerankingScore: number | null
+  matchedBy: string[]
+  perArm: Record<string, unknown>
+  inAnnex: boolean
+}
+
+export interface VersionChoice {
+  documentCode: string
+  documentTitle: string
+  version: string
+  language: string
+  status: string
+  effectiveFrom: string | null
+  effectiveTo: string | null
+  basis: string
+  uncertain: boolean
+}
+
+export interface SearchResult {
+  query: string
+  understanding: {
+    language: string
+    normalisedTerms: string
+    articleNumbers: number[]
+    paragraphNumbers: string[]
+    documentHints: string[]
+    notes: string[]
+  }
+  versionResolution: {
+    periodStart: string | null
+    periodEnd: string | null
+    confident: boolean
+    uncertainties: string[]
+    versions: VersionChoice[]
+  }
+  filters: Record<string, unknown>
+  retrievedProvisions: RetrievedProvision[]
+  candidatesByArm: Record<string, ArmCandidate[]>
+  fusion: { citationId: string; score: number; contributions: Record<string, unknown> }[]
+  notes: string[]
+  diagnostics: Record<string, unknown>
+  contextPackage: {
+    citationIds: string[]
+    characters: number
+    notes: string[]
+    blocks: { citationId: string; reference: string; expanded: boolean; characters: number }[]
+  }
+  contextPreview: string
+  retrievalConfidence: string
+  retrievalConfidenceBasis: string
+}
+
+export interface GroundedAnswer {
+  question: string
+  answer: string
+  answered: boolean
+  citations: string[]
+  rejectedCitations: string[]
+  statedVersusInferred: { point: string; basis: string }[]
+  retrievalConfidence: string
+  retrievalBasis: string
+  notes: string[]
+  model: string
+  promptVersion: string
+}
+
+export interface RagConfig {
+  retrieval: Record<string, unknown>
+  embeddingModel: string
+  embeddingTarget: string
+  embeddingAdapter: string
+  corpus: CorpusSummary
+  embeddedUnderCurrentModel: number
+  ready: boolean
+  blockedBy: string | null
+}
+
+export interface IngestMetadata {
+  code: string
+  title: string
+  shortTitle: string
+  documentType: string
+  authority: string
+  jurisdiction: string
+  sourceUrl: string
+  language: string
+  version: string
+  status: string
+  authoritativeLanguage: boolean
+  publicationDate: string
+  effectiveFrom: string
+  effectiveTo: string
+  supersedesVersion: string
+  notes: string
+}

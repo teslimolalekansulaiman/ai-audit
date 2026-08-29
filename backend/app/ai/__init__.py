@@ -11,7 +11,8 @@ during development - without this package changing.
     regulation  the port a regulation corpus connects through
     agents      VAT audit agents (document analysis, investigation, reporting)
     prompts     versioned prompt templates
-    rag         regulatory retrieval-augmented generation
+    (regulatory retrieval lives in app.rag, which owns the corpus, the
+     article-aware chunking and the staged retrieval this package's tools call)
 
 The first four are the shared substrate: each capability built on top of them -
 investigation, conversation, drafting - reads the same snapshot, calls the same
@@ -40,18 +41,6 @@ from .context import (
     Unit,
 )
 from .guards import Breach, GuardKind, GuardReport
-from .rag import (
-    Document,
-    EmbeddingBinding,
-    EmbeddingConfigurationChanged,
-    InMemoryVectorStore,
-    RagAnswer,
-    RagPipeline,
-    RegulatoryRagAgent,
-    RetrievedChunk,
-    VectorStore,
-    chunk_text,
-)
 from .regulation import NullRegulationSource, RegulationHit, RegulationSource
 from .tools import Capability as ToolCapability
 from .tools import Tool, ToolCall, ToolContext, ToolError
@@ -81,17 +70,8 @@ __all__ = [
     "ToolError",
     "Unit",
     "AuditReportAgent",
-    "Document",
     "DocumentAnalysisAgent",
     "FlagHypothesisAgent",
     "EmbeddingBinding",
-    "EmbeddingConfigurationChanged",
-    "InMemoryVectorStore",
-    "RagAnswer",
-    "RagPipeline",
-    "RegulatoryRagAgent",
-    "RetrievedChunk",
     "VatInvestigationAgent",
-    "VectorStore",
-    "chunk_text",
 ]

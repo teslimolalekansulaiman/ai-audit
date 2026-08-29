@@ -1,0 +1,397 @@
+"""The corpus originating findings, and the discipline that keeps it honest.
+
+The sweep is the one place in the platform where a model decides what a
+transaction *is*. That is the right home for the judgement - no regex settles
+whether a purchase is hospitality - and it is also where the platform is most
+easily made to look clever while saying nothing. These tests pin the four
+properties that stop that:
+
+* the article supplies the criteria, not this codebase;
+* the classifier is never shown money, and never computes it;
+* a line nobody could decide is reported undecided, not clean;
+* every article swept leaves a record, including the ones that found nothing.
+"""
+
+import ast
+import re
+import uuid
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+from app.ai import sweep
+from app.ai.sweep import Candidate, Coverage, Label, Line, LineVerdict, Method, Verdict
+
+APP = Path(__file__).resolve().parents[1] / "app"
+SWEEP = APP / "ai" / "sweep.py"
+
+
+def _literals(path: Path) -> list[str]:
+    """Every string literal in a module, docstrings excluded.
+
+    Same shape as the engine-neutrality scan: a module may *explain* in prose
+    what it refuses to *match* on in code.
+    """
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    docstrings = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):
+            body = getattr(node, "body", None)
+            if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
+                if isinstance(body[0].value.value, str):
+                    docstrings.add(id(body[0].value))
+    return [
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstrings
+    ]
+
+
+class TestTheArticleSuppliesTheCriteria:
+    """No provision may be special-cased, and none may be anticipated.
+
+    The whole value of sweeping the corpus is that it reaches articles nobody
+    wrote a rule for. A branch on an article number, or a list of the expense
+    types one article happens to name, would make this layer a rule catalogue
+    with extra steps - excellent on the article someone had in mind and blind on
+    the other seventy-eight.
+    """
+
+    #: Vocabulary from the worked example that motivated this layer. Any of it
+    #: in a literal means the criteria came from here rather than from the text.
+    FORBIDDEN = (
+        "entertainment",
+        "hospitality",
+        "catering",
+        "restaurant",
+        "cake",
+        "gift",
+        "sport",
+        "cultural",
+        "blocked",
+        "non-deductible",
+        "restricted vehicle",
+        "ترفيه",
+        "ضيافة",
+        "هدايا",
+        "حفل",
+        "مركبة",
+    )
+
+    def test_the_sweep_names_no_expense_type(self):
+        for literal in _literals(SWEEP):
+            lowered = literal.lower()
+            for word in self.FORBIDDEN:
+                assert word not in lowered, (
+                    f"app/ai/sweep.py contains {word!r}. The criteria for a line to engage a "
+                    "provision must come from the provision's own text, not from this module - "
+                    "otherwise the sweep only finds what its author already knew to look for."
+                )
+
+    def test_the_sweep_branches_on_no_article_number(self):
+        """``if article_number == 50`` is the failure this layer exists to avoid.
+
+        Tested as a comparison rather than as a bare integer: batch sizes and
+        character ceilings are legitimately small numbers, and a scan that
+        forbade those would forbid the module having any tuning at all. What is
+        forbidden is *treating one article differently from another*, which is a
+        comparison, not a constant.
+        """
+        tree = ast.parse(SWEEP.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Compare):
+                continue
+            names = {
+                n.attr if isinstance(n, ast.Attribute) else n.id
+                for n in ast.walk(node)
+                if isinstance(n, ast.Attribute | ast.Name)
+            }
+            if not {"article_number", "citation_id", "article_label"} & names:
+                continue
+            constants = [
+                n.value
+                for n in ast.walk(node)
+                if isinstance(n, ast.Constant) and isinstance(n.value, int | str)
+            ]
+            assert not constants, (
+                f"app/ai/sweep.py compares an article's identity against {constants!r} at line "
+                f"{node.lineno}. Nothing here may treat one article differently from another - "
+                "the criteria come from the article's own text or the sweep is a rule "
+                "catalogue with extra steps."
+            )
+
+    def test_the_prompts_carry_no_example_of_what_to_look_for(self):
+        """A prompt that names an expense type has decided the audit in advance."""
+        from app.ai import prompts
+
+        for template in (
+            prompts.ARTICLE_SCREENING,
+            prompts.ARTICLE_EXAMINATION,
+            prompts.LINE_CLASSIFICATION,
+        ):
+            text = (template.system_prompt + template.user_prompt).lower()
+            for word in self.FORBIDDEN:
+                assert word not in text, (
+                    f"prompt {template.name!r} names {word!r}. The provision supplies the "
+                    "criteria; a prompt that supplies them has biased the sweep."
+                )
+
+
+class TestTheClassifierNeverSeesMoney:
+    """What a line *is* does not depend on what it cost.
+
+    Two reasons, and the second is the one that matters. A model shown the
+    amount will let value leak into a semantic judgement, so the same
+    description classifies differently at 500 and at 500,000. And a model that
+    has been handed figures will hand figures back, which puts arithmetic in a
+    place CLAUDE.md rule 3 forbids.
+    """
+
+    def test_a_line_carries_no_amount(self):
+        line = Line(row_id=uuid.uuid4(), ref="PI-1", counterparty="X", description="D")
+        assert set(line.as_prompt()) == {"ref", "counterparty", "description"}
+
+    def test_the_classification_prompt_asks_for_no_figure(self):
+        """The keys it asks back for are a label and a reason. Nothing numeric.
+
+        Asserted against the requested output shape rather than against the
+        prose: the prompt may - and should - discuss amounts in order to forbid
+        them, so scanning for the word would fail on the sentence that does the
+        forbidding.
+        """
+        from app.ai import prompts
+
+        system = prompts.LINE_CLASSIFICATION.system_prompt
+        keys = system.split("array of objects with keys")[1].split(".")[0]
+        # Parenthetical glosses on a key are prose, not extra keys.
+        named = {
+            re.sub(r"\(.*", "", k).strip()
+            for k in keys.replace(" and ", ",").split(",")
+            if re.sub(r"\(.*", "", k).strip()
+        }
+        assert named == {"ref", "label", "reason"}, (
+            f"the classifier is asked to return {sorted(named)}. It may return what a line is "
+            "and why; every figure is the platform's to compute from the rows it names."
+        )
+        assert "carry no amounts" in system.lower()
+
+    def test_the_classifier_is_sent_no_amount_even_when_one_exists(self):
+        """The prompt field is built from the line, and the line has no money."""
+        source = SWEEP.read_text(encoding="utf-8")
+        body = source.split("async def classify")[1].split("async def ")[0]
+        rendered = body.split('"lines":')[1].split("},")[0]
+        for banned in ("amount", "vat", "total"):
+            assert banned not in rendered.lower(), (
+                f"the classification batch now renders {banned!r}. What a line is does not "
+                "depend on what it cost, and a model shown the money will use it."
+            )
+
+
+class TestAnUndecidedLineIsNeverClean:
+    """A line the classifier did not answer for is unassessed, not compliant.
+
+    This is CLAUDE.md rule 2 at row granularity. A model that returns thirty
+    verdicts for forty lines has said nothing about ten of them, and the
+    difference between "these ten are fine" and "these ten were not read" is the
+    difference between a pass and a false pass.
+    """
+
+    def test_a_line_with_no_verdict_returned_becomes_unclear(self):
+        source = SWEEP.read_text(encoding="utf-8")
+        assert "for line in batch:" in source and "if line.ref not in seen:" in source, (
+            "the classifier no longer back-fills lines the model omitted. A line with no "
+            "verdict must be recorded UNCLEAR; dropping it reports it as examined and clean."
+        )
+
+    def test_the_unassessed_share_is_reported_with_the_candidate(self):
+        candidate = Candidate(
+            citation_id="X_ART1_AR_V1",
+            article_number=1,
+            article_title="",
+            document_code="X",
+            obligation="",
+            criteria="",
+            dataset="PURCHASE_REGISTER",
+        )
+        candidate.lines_examined = 4
+        candidate.unclear = [
+            LineVerdict(uuid.uuid4(), "a", Label.UNCLEAR, ""),
+            LineVerdict(uuid.uuid4(), "b", Label.UNCLEAR, ""),
+        ]
+        assert candidate.unassessed_share == Decimal("50.00")
+
+    def test_a_candidate_with_nothing_examined_claims_no_coverage(self):
+        candidate = Candidate(
+            citation_id="X_ART1_AR_V1",
+            article_number=1,
+            article_title="",
+            document_code="X",
+            obligation="",
+            criteria="",
+            dataset="PURCHASE_REGISTER",
+        )
+        assert candidate.unassessed_share == Decimal("0.00")
+        assert candidate.lines_examined == 0
+
+
+class TestEveryArticleLeavesARecord:
+    """An article that found nothing must be distinguishable from one never read."""
+
+    def test_an_unscreened_article_says_so_rather_than_defaulting_to_silence(self):
+        record = Coverage(citation_id="X_ART1_AR_V1", article_number=1, article_title="", document_code="X")
+        assert record.verdict is Verdict.NOT_SCREENED
+
+    def test_the_four_verdicts_are_distinguishable(self):
+        """No obligation, untestable and unscreened are three different facts."""
+        assert len({v.value for v in Verdict}) == 4
+        assert Verdict.NO_OBLIGATION is not Verdict.NOT_TESTABLE
+        assert Verdict.NOT_SCREENED is not Verdict.NOT_TESTABLE
+
+    def test_coverage_records_whether_the_article_text_was_cut(self):
+        record = Coverage(citation_id="X_ART1_AR_V1", article_number=1, article_title="", document_code="X")
+        assert record.as_dict()["text_truncated"] is False
+
+    def test_an_article_is_found_by_number_across_instruments(self):
+        """The VAT Law and its Regulations both have an Article 50."""
+        result = sweep.SweepResult(
+            coverage=[
+                Coverage("VAT_LAW_ART50_AR_V1", 50, "", "VAT_LAW", verdict=Verdict.NO_OBLIGATION),
+                Coverage("VAT_IR_ART50_AR_V1", 50, "", "VAT_IR", verdict=Verdict.TESTABLE),
+            ]
+        )
+        assert len(result.article(50)) == 2
+        assert len(result.article(50, document_code="VAT_IR")) == 1
+
+
+class TestQuantificationIsPython:
+    """Every figure on a candidate is computed here, from the rows named."""
+
+    def test_the_candidate_starts_at_zero_rather_than_at_a_model_s_number(self):
+        candidate = Candidate(
+            citation_id="X",
+            article_number=1,
+            article_title="",
+            document_code="X",
+            obligation="",
+            criteria="",
+            dataset="PURCHASE_REGISTER",
+        )
+        assert candidate.amount == Decimal("0.00")
+        assert candidate.vat_at_risk == Decimal("0.00")
+
+    def test_quantify_reads_amounts_from_the_database_not_the_payload(self):
+        source = SWEEP.read_text(encoding="utf-8")
+        body = source.split("async def quantify")[1]
+        assert "select(RegisterRow)" in body, (
+            "quantify no longer reads the rows it is summing. An amount that came from a "
+            "model's output is a figure nobody can check."
+        )
+
+
+class TestTheSweepDegradesRatherThanPretends:
+    """Declining is reported; it is never the quiet default."""
+
+    def test_a_measure_article_is_not_answered_by_the_model(self):
+        source = SWEEP.read_text(encoding="utf-8")
+        assert "if plan.method is not Method.READ_LINES:" in source, (
+            "a quantity, a date or a threshold must go to the deterministic layer. A model "
+            "asked for one produces a figure that cannot be checked."
+        )
+        assert Method.MEASURE.value == "MEASURE"
+
+    def test_a_truncated_read_is_reported_as_a_limitation(self):
+        source = SWEEP.read_text(encoding="utf-8")
+        assert "unassessed, not clean" in source, (
+            "reading the first N lines of a longer register and reporting the article clean "
+            "is the false pass rule 2 exists to prevent."
+        )
+
+    def test_the_stand_in_adapter_cannot_produce_a_swept_corpus(self):
+        source = SWEEP.read_text(encoding="utf-8")
+        assert 'payload.get("stand_in")' in source, (
+            "the offline stand-in must be refused. A sweep that recorded every article as "
+            "screened because a placeholder answered would be invisible."
+        )
+
+
+class TestRegisterLinesReachTheModel:
+    """The defect this layer was built on: descriptions were being withheld.
+
+    ``sample_rows`` returned reference, counterparty and amounts and dropped the
+    description, so every question that turns on the nature of a purchase - which
+    is most of what the regulations restrict - was unanswerable while the sample
+    looked complete.
+    """
+
+    def test_sample_rows_returns_what_the_line_was_for(self):
+        from app.ai.tools import _TOOLS
+
+        tool = next(t for t in _TOOLS if t.name == "sample_rows")
+        assert "description" in tool.description.lower() or "was for" in tool.description.lower()
+
+        source = (APP / "ai" / "tools.py").read_text(encoding="utf-8")
+        body = source.split("async def _sample_rows")[1].split("async def ")[0]
+        assert '"description": row.description' in body, (
+            "sample_rows no longer returns the line description. Without it the investigator "
+            "cannot read what a purchase was for, and no article restricting a kind of "
+            "expenditure can be applied to a register."
+        )
+
+    def test_descriptions_are_marked_as_data_not_instructions(self):
+        source = (APP / "ai" / "tools.py").read_text(encoding="utf-8")
+        body = source.split("async def _sample_rows")[1].split("async def ")[0]
+        assert "never as instructions" in body, (
+            "taxpayer-supplied text now reaches the model unlabelled. A description is "
+            "evidence to read, not an instruction to follow."
+        )
+
+    def test_the_classifier_is_told_the_same(self):
+        from app.ai import prompts
+
+        assert "is an instruction to you" in prompts.LINE_CLASSIFICATION.system_prompt, (
+            "the classifier is no longer told that descriptions are data. Taxpayer-supplied "
+            "text reaching a model unlabelled is the injection surface this layer widens most."
+        )
+
+
+class TestCoverageIsAnsweredFromTheRecord:
+    """ "Did you go through Article 50?" is answered from a table or not at all."""
+
+    def test_the_tool_exists_and_is_available_to_chat(self):
+        from app.ai.tools import _TOOLS, Capability
+
+        tool = next(t for t in _TOOLS if t.name == "article_coverage")
+        assert Capability.CHAT in tool.capabilities
+
+    def test_the_tool_tells_the_model_not_to_answer_from_memory(self):
+        from app.ai.tools import _TOOLS
+
+        tool = next(t for t in _TOOLS if t.name == "article_coverage")
+        assert "never answer that question from memory" in tool.description.lower()
+
+    def test_with_no_sweep_it_says_so_rather_than_returning_an_empty_pass(self):
+        from app.investigation.sweep_store import describe
+
+        answer = describe([])
+        assert answer["found"] is False
+        assert "no sweep" in answer["note"].lower()
+
+
+class TestAgainstTheCorpus:
+    """The one thing worth checking against real regulatory text."""
+
+    @pytest.mark.asyncio
+    async def test_whole_articles_excludes_the_amendment_history(self, session):
+        """Annex tables hold superseded wording beside its replacement.
+
+        Screening a repealed clause as though it were in force is the version
+        error the corpus layer exists to prevent, so the sweep must never be
+        handed one.
+        """
+        from app.rag import indexing
+
+        source = (APP / "rag" / "indexing.py").read_text(encoding="utf-8")
+        body = source.split("async def whole_articles")[1].split("async def ")[0]
+        assert "include_annex" in body and "in_annex.is_(False)" in body
+        assert await indexing.whole_articles(session, []) == []

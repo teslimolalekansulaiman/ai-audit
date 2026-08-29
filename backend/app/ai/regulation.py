@@ -26,6 +26,13 @@ class RegulationHit:
     ``reference`` is whatever the source calls it - an article number, a
     circular, a clause. It is never composed here from parts, because a
     plausible-looking citation is worse than none.
+
+    ``citation_id`` is the identifier a finding must carry: unique, stable
+    across re-ingestion, and resolvable back to a page of a specific version.
+    A source that cannot mint one leaves it empty, and the guard then falls
+    back to matching on ``reference``. Everything after it is provenance -
+    which text, which version, which pages - and is empty for a source that
+    does not track it.
     """
 
     reference: str
@@ -34,13 +41,29 @@ class RegulationHit:
     source: str
     score: float = 0.0
 
+    citation_id: str = ""
+    document_code: str = ""
+    document_type: str = ""
+    article: str = ""
+    paragraph: str = ""
+    language: str = ""
+    version: str = ""
+    effective_from: str = ""
+    effective_to: str = ""
+    page_start: int = 0
+    page_end: int = 0
+
 
 @runtime_checkable
 class RegulationSource(Protocol):
     """A place regulation can be looked up."""
 
-    def search(self, query: str, *, top_k: int = 3) -> list[RegulationHit]:
-        """Passages matching the query, best first. May be empty."""
+    async def search(self, query: str, *, top_k: int = 3) -> list[RegulationHit]:
+        """Passages matching the query, best first. May be empty.
+
+        Asynchronous because a real corpus is a database and a model call away.
+        The null implementation ignores that and returns immediately.
+        """
         ...
 
     def describe(self) -> str:
@@ -51,7 +74,7 @@ class RegulationSource(Protocol):
 class NullRegulationSource:
     """The bound implementation while no corpus is configured."""
 
-    def search(self, query: str, *, top_k: int = 3) -> list[RegulationHit]:
+    async def search(self, query: str, *, top_k: int = 3) -> list[RegulationHit]:
         return []
 
     def describe(self) -> str:

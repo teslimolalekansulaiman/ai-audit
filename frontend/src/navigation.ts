@@ -56,4 +56,6 @@ export type View =
   | { kind: 'cases' }
   /** The rule catalogue. Reference material, and open to no case in particular. */
   | { kind: 'rules' }
+  /** The regulatory corpus: what is loaded, and whether retrieval reaches it. */
+  | { kind: 'regulations' }
   | { kind: 'case'; caseId: string; tab: TabKey }

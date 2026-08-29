@@ -1,82 +1,115 @@
 """Regulatory retrieval for audit flags.
 
-Passages are retrieved from an ingested corpus through the RAG pipeline. When no
-corpus is loaded, the tab says so - the assistant is never asked to recall
-regulation from memory, because a fabricated article number is worse than none.
+The workspace's link into :mod:`app.rag`. A flag carries the regulatory
+concepts it is about; this turns those into a retrieval against the ingested
+corpus, restricted to the versions that governed the case's own audit period,
+and returns passages in the shape the citation table stores.
+
+Three things it will not do, and each of them is a way a citation could stop
+being checkable:
+
+* It does not retrieve when no corpus is loaded. The tab says so, and a flag is
+  reported with no regulatory basis rather than one recalled from a model.
+* It does not compose a reference. The reference and the citation identifier
+  both come from the retrieval layer, which minted them at ingestion from the
+  document's own structure.
+* It does not decide applicability. Everything it returns is *potentially
+  applicable*: retrieval establishes that a provision matched the concepts a
+  flag is about, and nothing more. Whether its conditions are met is the
+  assessment's judgement, on different evidence.
 """
 
-from ..ai.rag import Document, InMemoryVectorStore, RagPipeline
-from ..demo.corpus import CORPUS_LANGUAGE, CORPUS_NAME, CORPUS_VERSION, DEMO_PASSAGES
+from __future__ import annotations
+
+import uuid
+from datetime import date
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from ..llm import LLMService
+from ..rag import indexing, retrieval
 from .enums import Applicability
 
-_store: InMemoryVectorStore | None = None
-_corpus_name: str | None = None
-_corpus_version: str = ""
-_corpus_language: str = ""
+
+async def corpus_status(session: AsyncSession) -> dict:
+    """What is loaded, for the tab header and the readiness endpoint."""
+    summary = await indexing.corpus_summary(session)
+    summary["loaded"] = bool(summary.get("retrievable_chunks"))
+    return summary
 
 
-def corpus_loaded() -> bool:
-    return _store is not None and len(_store) > 0
+async def corpus_loaded(session: AsyncSession) -> bool:
+    return bool((await indexing.corpus_summary(session)).get("retrievable_chunks"))
 
 
-def corpus_name() -> str | None:
-    return _corpus_name
+async def corpus_name(session: AsyncSession) -> str | None:
+    """The instruments loaded, named. ``None`` when the corpus is empty."""
+    versions = await indexing.all_versions(session)
+    if not versions:
+        return None
+    titles = {
+        f"{version.document.short_title or version.document.title} "
+        f"({version.language}, v{version.version})"
+        for version in versions
+    }
+    return "; ".join(sorted(titles))
 
 
-def corpus_version() -> str:
-    """Which version of the corpus is bound. Empty when none is."""
-    return _corpus_version
-
-
-def corpus_language() -> str:
-    """Which language of the text is bound. Empty when none is."""
-    return _corpus_language
-
-
-async def load_demo_corpus(llm: LLMService) -> int:
-    """Ingests the demo corpus. Replace with the real corpus loader."""
-    global _store, _corpus_name
-    store = InMemoryVectorStore()
-    pipeline = RagPipeline(llm, store)
-    documents = [
-        Document(
-            id=f"demo-{index}",
-            text=f"{passage['article']}. {passage['tags']}. {passage['text']}",
-            source=f"{passage['document']} — {passage['article']}",
-        )
-        for index, passage in enumerate(DEMO_PASSAGES)
-    ]
-    chunks = await pipeline.ingest(documents)
-    global _corpus_version, _corpus_language
-    _store, _corpus_name = store, CORPUS_NAME
-    _corpus_version, _corpus_language = CORPUS_VERSION, CORPUS_LANGUAGE
-    return chunks
-
-
-async def retrieve_for_tags(llm: LLMService, tags: tuple[str, ...], *, limit: int = 2) -> list[dict]:
-    """Passages relevant to a flag's regulatory tags, or nothing if no corpus."""
-    if not corpus_loaded() or not tags:
+async def retrieve_for_tags(
+    session: AsyncSession,
+    llm: LLMService,
+    tags: tuple[str, ...],
+    *,
+    period_start: date | None = None,
+    period_end: date | None = None,
+    case_reference: str | None = None,
+    limit: int = 2,
+) -> list[dict]:
+    """Passages relevant to a flag's regulatory concepts, or nothing."""
+    if not tags:
         return []
-    pipeline = RagPipeline(llm, _store)
-    retrieved = await pipeline.retrieve(" ".join(tags), limit=limit)
+    if not await corpus_loaded(session):
+        return []
+
+    result = await retrieval.search(
+        session,
+        llm,
+        retrieval.Request(
+            query=" ".join(tags),
+            tax_period_start=period_start,
+            tax_period_end=period_end,
+            case_id=case_reference,
+            top_k=limit,
+        ),
+    )
     return [
         {
-            "source_document": item.chunk.source.split(" — ")[0],
-            "article": item.chunk.source.split(" — ")[-1],
-            "extract": item.chunk.text[:400],
-            "score": item.score,
+            "source_document": item.document_title,
+            "article": item.reference,
+            "citation_id": item.citation_id,
+            "extract": item.text[:1200],
+            "score": item.retrieval_score,
             # Retrieval establishes relevance, never that a condition is met.
             "applicability": Applicability.POTENTIALLY_APPLICABLE,
-            # §12's provenance. Carried from what was actually bound, so a
-            # citation names the version and language it came from rather than
-            # leaving a reader to assume the current one.
-            "corpus_version": _corpus_version,
-            "language": _corpus_language,
-            # This corpus has no paragraph structure. Left empty rather than
-            # numbered, because a paragraph reference nobody can follow is
-            # worse than none.
-            "paragraph": "",
+            "corpus_version": item.version,
+            "language": item.language,
+            "paragraph": item.paragraph_number,
         }
-        for item in retrieved
+        for item in result.evidence
     ]
+
+
+async def period_for(session: AsyncSession, case_id: uuid.UUID) -> tuple[date | None, date | None]:
+    """The case's own audit period.
+
+    Read from the case rather than from a document, for the reason stated in
+    the working rules: a period taken off an uploaded return silently
+    disappears whenever no return has been uploaded, and every version
+    resolution then falls back to the current text.
+    """
+    from ..models import AuditCase
+
+    case = await session.get(AuditCase, case_id)
+    if case is None:
+        return None, None
+    return case.tax_period_from, case.tax_period_to

@@ -247,7 +247,15 @@ export function IssueDetailPanel({
                         />
                       </p>
                       <p className="mt-1 leading-relaxed text-slate-600">{citation.extract}</p>
+                      {/* The corpus's own identifier leads the provenance line: it
+                          is what an auditor quotes to send somebody to the passage,
+                          and it survives re-ingestion when the rest does not. */}
                       <p className="mt-1 text-[10px] text-slate-400">
+                        {citation.citationId ? (
+                          <span className="mr-2 rounded bg-slate-100 px-1 py-0.5 font-mono text-slate-500">
+                            {citation.citationId}
+                          </span>
+                        ) : null}
                         {[citation.sourceDocument, citation.corpusVersion,
                           citation.language ? citation.language.toUpperCase() : '',
                           citation.paragraph ? `¶ ${citation.paragraph}` : '']

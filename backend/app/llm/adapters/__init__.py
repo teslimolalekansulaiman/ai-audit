@@ -12,7 +12,7 @@ from .echo import EchoAdapter
 from .humain import HumainNativeAdapter
 from .litellm_adapter import LiteLLMAdapter
 
-__all__ = ["LLMAdapter", "build_adapter"]
+__all__ = ["LLMAdapter", "build_adapter", "build_embedding_adapter"]
 
 
 def build_adapter(settings: LLMSettings) -> LLMAdapter:
@@ -30,3 +30,18 @@ def build_adapter(settings: LLMSettings) -> LLMAdapter:
         return HumainNativeAdapter(endpoint)
 
     return LiteLLMAdapter(endpoint, name="openai-compatible")
+
+
+def build_embedding_adapter(settings: LLMSettings) -> LLMAdapter | None:
+    """The adapter serving embeddings, or ``None`` to use the generation one.
+
+    Embeddings and generation are separate deployment decisions: the corpus is
+    bound to whichever model produced its vectors and cannot be re-pointed
+    without re-ingestion, while the reasoning model can be changed at any time.
+    Keeping the two selections apart is what makes that difference expressible.
+    """
+    if settings.embedding_target is None:
+        return None
+    if settings.embedding_target is LLMTarget.ECHO:
+        return EchoAdapter()
+    return LiteLLMAdapter(settings.embedding_endpoint(), name="embedding-openai-compatible")

@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..ai import chat as ai_chat
 from ..ai import context as case_context
 from ..llm import LLMService
+from ..rag import source as rag_source
 from . import schemas as S
 from .models import ChatMessage
 
@@ -56,6 +57,17 @@ async def ask(
         )
     )
 
+    # "Which rule says that?" is one of the questions an auditor asks most, and
+    # the corpus is where the answer is. Bound to this case's own audit period,
+    # so a question about a 2021 case is not answered from the 2025 text.
+    regulation = await rag_source.build(
+        session,
+        llm,
+        period_start=snapshot.case.period_from,
+        period_end=snapshot.case.period_to,
+        case_id=snapshot.case.case_number,
+    )
+
     answer = await ai_chat.ask(
         session,
         case_id=case_id,
@@ -63,6 +75,7 @@ async def ask(
         context=snapshot,
         llm=llm,
         history=[ai_chat.Turn(role=m.role, body=m.body) for m in history],
+        regulation=regulation,
     )
 
     session.add(

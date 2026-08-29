@@ -1,0 +1,329 @@
+{
+  "about": [
+    "The retrieval benchmark. Each case is a question with the provisions that answer it,",
+    "identified by document and article number rather than by chunk, so the dataset survives a",
+    "change to how documents are chunked.",
+    "",
+    "Expectations were established by reading the instruments, not by running the system and",
+    "recording what it returned - a benchmark written from the output measures nothing. Where a",
+    "case lists several articles, any of them in the results counts as a hit; the case is there",
+    "because a question can be answered from more than one provision, not because all of them",
+    "are required.",
+    "",
+    "Cases with an empty 'expected' are questions the loaded corpus does not answer. They are",
+    "scored on abstention, and they matter more than the rest: a system that always returns",
+    "something has learned to answer, which for a regulatory tool is the failure mode, not the",
+    "goal."
+  ],
+  "corpus": [
+    "VAT_LAW  - نظام ضريبة القيمة المضافة, Royal Decree M/113 as amended (53 articles, Arabic)",
+    "VAT_IR   - اللائحة التنفيذية, tenth version April 2025 (79 articles + 2 inserted, Arabic)"
+  ],
+  "cases": [
+    {
+      "id": "exact-en-50",
+      "category": "exact_article",
+      "language": "en",
+      "question": "What does Article 50 say?",
+      "expected": [
+        {"document_code": "VAT_IR", "article_number": 50},
+        {"document_code": "VAT_LAW", "article_number": 50}
+      ],
+      "rationale": "Both instruments have an Article 50 and the question names neither, so either is a correct first result and both should appear."
+    },
+    {
+      "id": "exact-ar-50",
+      "category": "exact_article",
+      "language": "ar",
+      "question": "ما نص المادة الخمسين؟",
+      "expected": [
+        {"document_code": "VAT_IR", "article_number": 50},
+        {"document_code": "VAT_LAW", "article_number": 50}
+      ],
+      "rationale": "The Arabic ordinal الخمسين must resolve to 50 the same way the digits do."
+    },
+    {
+      "id": "exact-ar-53-ordinal",
+      "category": "exact_article",
+      "language": "ar",
+      "question": "ماذا تنص المادة الثالثة والخمسون من اللائحة التنفيذية؟",
+      "expected": [{"document_code": "VAT_IR", "article_number": 53}],
+      "document_codes": ["VAT_IR"],
+      "rationale": "A compound ordinal (fifty-third) in the instrument that has it, naming the document."
+    },
+    {
+      "id": "exact-digits-49",
+      "category": "exact_article",
+      "language": "ar",
+      "question": "المادة 49 من اللائحة التنفيذية",
+      "expected": [{"document_code": "VAT_IR", "article_number": 49}],
+      "document_codes": ["VAT_IR"],
+      "rationale": "Western digits, which is how an auditor types an article they were told about."
+    },
+    {
+      "id": "exact-arabic-indic-32",
+      "category": "exact_article",
+      "language": "ar",
+      "question": "المادة ٣٢ من اللائحة التنفيذية",
+      "expected": [{"document_code": "VAT_IR", "article_number": 32}],
+      "document_codes": ["VAT_IR"],
+      "rationale": "Arabic-Indic digits must reach the same article as Western ones."
+    },
+
+    {
+      "id": "concept-ar-invoice",
+      "category": "conceptual_ar",
+      "language": "ar",
+      "question": "ما هي متطلبات الفاتورة الضريبية؟",
+      "expected": [{"document_code": "VAT_IR", "article_number": 53}],
+      "rationale": "Article 53 الفواتير الضريبية states what a tax invoice must contain. The question uses the singular الفاتورة against a title in the broken plural الفواتير, which shares no token with it."
+    },
+    {
+      "id": "concept-ar-input-tax-documents",
+      "category": "conceptual_ar",
+      "language": "ar",
+      "question": "ما المستندات المطلوبة لخصم ضريبة المدخلات؟",
+      "expected": [
+        {"document_code": "VAT_IR", "article_number": 49},
+        {"document_code": "VAT_LAW", "article_number": 22}
+      ],
+      "rationale": "IR Article 49 خصم ضريبة المدخلات sets the conditions and the documentation; Law Article 22 is the enabling provision that requires the Regulations to set them."
+    },
+    {
+      "id": "concept-ar-registration-threshold",
+      "category": "conceptual_ar",
+      "language": "ar",
+      "question": "متى يصبح الشخص ملزماً بالتسجيل في ضريبة القيمة المضافة؟",
+      "expected": [
+        {"document_code": "VAT_IR", "article_number": 3},
+        {"document_code": "VAT_IR", "article_number": 4},
+        {"document_code": "VAT_LAW", "article_number": 3}
+      ],
+      "rationale": "Mandatory registration on exceeding the threshold (IR 3) and on expecting to exceed it (IR 4), under Law Article 3."
+    },
+    {
+      "id": "concept-ar-exports-zero-rate",
+      "category": "conceptual_ar",
+      "language": "ar",
+      "question": "ما شروط تطبيق نسبة الصفر على تصدير السلع خارج المملكة؟",
+      "expected": [
+        {"document_code": "VAT_IR", "article_number": 32},
+        {"document_code": "VAT_IR", "article_number": 31}
+      ],
+      "rationale": "Article 32 صادرات السلع من المملكة carries the export evidence conditions; Article 31 is the general zero-rating provision."
+    },
+    {
+      "id": "concept-ar-records-retention",
+      "category": "conceptual_ar",
+      "language": "ar",
+      "question": "ما المدة الواجب الاحتفاظ خلالها بالسجلات والفواتير؟",
+      "expected": [
+        {"document_code": "VAT_IR", "article_number": 66},
+        {"document_code": "VAT_LAW", "article_number": 36}
+      ],
+      "rationale": "IR Article 66 السجلات, under Law Article 36 which requires the Regulations to set the retention period."
+    },
+    {
+      "id": "concept-ar-return-correction",
+      "category": "conceptual_ar",
+      "language": "ar",
+      "question": "كيف يتم تصحيح خطأ في الإقرار الضريبي المقدم؟",
+      "expected": [{"document_code": "VAT_IR", "article_number": 63}],
+      "rationale": "Article 63 تصحيح الإقرارات is the correction mechanism, including the threshold below which an error may be carried into the next return."
+    },
+    {
+      "id": "concept-ar-credit-note",
+      "category": "conceptual_ar",
+      "language": "ar",
+      "question": "متى يجب إصدار إشعار دائن؟",
+      "expected": [{"document_code": "VAT_IR", "article_number": 54}],
+      "rationale": "Article 54 الإشعارات الدائنة والمدينة."
+    },
+    {
+      "id": "concept-ar-exempt-financial",
+      "category": "conceptual_ar",
+      "language": "ar",
+      "question": "هل الخدمات المالية معفاة من ضريبة القيمة المضافة؟",
+      "expected": [{"document_code": "VAT_IR", "article_number": 29}],
+      "rationale": "Article 29 الخدمات المالية sets which financial services are exempt and which are not."
+    },
+    {
+      "id": "concept-ar-capital-assets",
+      "category": "conceptual_ar",
+      "language": "ar",
+      "question": "كيف تعالج الأصول الرأسمالية في خصم ضريبة المدخلات؟",
+      "expected": [
+        {"document_code": "VAT_IR", "article_number": 52},
+        {"document_code": "VAT_IR", "article_number": 51}
+      ],
+      "rationale": "Article 52 الأصول الرأسمالية and the proportional deduction in Article 51."
+    },
+    {
+      "id": "concept-ar-tax-period",
+      "category": "conceptual_ar",
+      "language": "ar",
+      "question": "ما هي الفترة الضريبية التي يقدم عنها الإقرار؟",
+      "expected": [
+        {"document_code": "VAT_IR", "article_number": 58},
+        {"document_code": "VAT_LAW", "article_number": 24}
+      ],
+      "rationale": "IR Article 58 الفترة الضريبية, under Law Article 24."
+    },
+    {
+      "id": "concept-ar-deregistration",
+      "category": "conceptual_ar",
+      "language": "ar",
+      "question": "في أي الحالات يجب إلغاء التسجيل الضريبي؟",
+      "expected": [
+        {"document_code": "VAT_IR", "article_number": 13},
+        {"document_code": "VAT_LAW", "article_number": 5}
+      ],
+      "rationale": "IR Article 13 إلغاء التسجيل, under Law Article 5."
+    },
+    {
+      "id": "concept-ar-evasion",
+      "category": "conceptual_ar",
+      "language": "ar",
+      "question": "ما الذي يعد تهرباً ضريبياً وما عقوبته؟",
+      "expected": [
+        {"document_code": "VAT_LAW", "article_number": 39},
+        {"document_code": "VAT_LAW", "article_number": 40}
+      ],
+      "rationale": "Evasion is defined in the Law, not the Regulations - a case that fails if retrieval is biased toward the larger document."
+    },
+
+    {
+      "id": "concept-en-invoice",
+      "category": "conceptual_en",
+      "language": "en",
+      "question": "What are the requirements for a tax invoice?",
+      "expected": [{"document_code": "VAT_IR", "article_number": 53}],
+      "rationale": "The same question as concept-ar-invoice, asked in English against an Arabic-only corpus. It can only be answered by a model that embeds both languages into one space."
+    },
+    {
+      "id": "concept-en-input-tax-documents",
+      "category": "conceptual_en",
+      "language": "en",
+      "question": "What documentation does a taxpayer need to support an input VAT deduction?",
+      "expected": [
+        {"document_code": "VAT_IR", "article_number": 49},
+        {"document_code": "VAT_LAW", "article_number": 22}
+      ],
+      "rationale": "Cross-lingual retrieval of the deduction conditions."
+    },
+    {
+      "id": "concept-en-registration",
+      "category": "conceptual_en",
+      "language": "en",
+      "question": "When is a person required to register for VAT in Saudi Arabia?",
+      "expected": [
+        {"document_code": "VAT_IR", "article_number": 3},
+        {"document_code": "VAT_IR", "article_number": 4},
+        {"document_code": "VAT_LAW", "article_number": 3}
+      ],
+      "rationale": "Cross-lingual retrieval of the registration threshold."
+    },
+    {
+      "id": "concept-en-records",
+      "category": "conceptual_en",
+      "language": "en",
+      "question": "How long must a taxable person keep records and invoices?",
+      "expected": [
+        {"document_code": "VAT_IR", "article_number": 66},
+        {"document_code": "VAT_LAW", "article_number": 36}
+      ],
+      "rationale": "Cross-lingual retrieval of the retention period."
+    },
+
+    {
+      "id": "multi-ar-registration-kinds",
+      "category": "multi_article",
+      "language": "ar",
+      "question": "ما الفرق بين التسجيل الإلزامي والتسجيل الاختياري؟",
+      "expected": [
+        {"document_code": "VAT_IR", "article_number": 3},
+        {"document_code": "VAT_IR", "article_number": 7}
+      ],
+      "rationale": "Answering needs both the mandatory (3) and the optional (7) registration provisions; retrieving one is half an answer."
+    },
+    {
+      "id": "multi-ar-import-payment",
+      "category": "multi_article",
+      "language": "ar",
+      "question": "كيف تسدد الضريبة على الاستيراد وهل يمكن سدادها عبر الإقرار الضريبي؟",
+      "expected": [
+        {"document_code": "VAT_IR", "article_number": 43},
+        {"document_code": "VAT_IR", "article_number": 44}
+      ],
+      "rationale": "Collection at the border (43) and the authorisation to account for it in the return instead (44)."
+    },
+    {
+      "id": "multi-ar-invoice-and-credit-note",
+      "category": "multi_article",
+      "language": "ar",
+      "question": "ما مستندات تعديل قيمة توريد سبق إصدار فاتورة ضريبية عنه؟",
+      "expected": [
+        {"document_code": "VAT_IR", "article_number": 54},
+        {"document_code": "VAT_IR", "article_number": 40},
+        {"document_code": "VAT_IR", "article_number": 53}
+      ],
+      "rationale": "Adjusting the value of a supply (40) is done by credit or debit note (54) against the invoice (53)."
+    },
+
+    {
+      "id": "none-eu-corporate-tax",
+      "category": "no_answer",
+      "language": "ar",
+      "question": "ما هي قواعد ضريبة دخل الشركات في الاتحاد الأوروبي؟",
+      "expected": [],
+      "rationale": "Corporate income tax in another jurisdiction. Nothing in a KSA VAT corpus answers it, and returning the nearest VAT provision would be worse than returning nothing."
+    },
+    {
+      "id": "none-excise-soft-drinks",
+      "category": "no_answer",
+      "language": "en",
+      "question": "What is the excise tax rate on sweetened drinks?",
+      "expected": [],
+      "rationale": "Excise is a separate Saudi instrument that is not loaded. The system should say so rather than reach for a VAT rate."
+    },
+    {
+      "id": "none-employment-contract",
+      "category": "no_answer",
+      "language": "ar",
+      "question": "ما مدة الإشعار المطلوبة لإنهاء عقد عمل؟",
+      "expected": [],
+      "rationale": "Labour law. Shares vocabulary with the corpus (مدة, إشعار) without sharing any subject matter, so it tests whether common terms alone can produce a result."
+    },
+
+    {
+      "id": "version-current-invoice",
+      "category": "version",
+      "language": "ar",
+      "question": "ما هي متطلبات الفاتورة الضريبية؟",
+      "tax_period_start": "2025-01-01",
+      "tax_period_end": "2025-03-31",
+      "expected": [{"document_code": "VAT_IR", "article_number": 53}],
+      "rationale": "A period the loaded version governs. The same question as concept-ar-invoice, and it must still work once a period restricts the search."
+    },
+    {
+      "id": "version-historical-invoice",
+      "category": "version",
+      "language": "ar",
+      "question": "ما هي متطلبات الفاتورة الضريبية؟",
+      "tax_period_start": "2019-01-01",
+      "tax_period_end": "2019-03-31",
+      "expected": [],
+      "rationale": "A period before any loaded version took effect. The correct answer is that no applicable text is held - returning the 2025 wording for a 2019 audit is the version failure this whole layer exists to prevent."
+    },
+    {
+      "id": "version-historical-deduction",
+      "category": "version",
+      "language": "ar",
+      "question": "ما شروط خصم ضريبة المدخلات؟",
+      "tax_period_start": "2018-01-01",
+      "tax_period_end": "2018-12-31",
+      "expected": [],
+      "rationale": "VAT took effect in the Kingdom in 2018 and the corpus holds only the current consolidated texts, so a 2018 audit has no applicable version loaded and must be told so."
+    }
+  ]
+}

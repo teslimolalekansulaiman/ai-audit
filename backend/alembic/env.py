@@ -13,6 +13,7 @@ from app import models  # noqa: F401  - imported so Base.metadata is populated
 from app.config import get_settings
 from app.db import Base
 from app.investigation import models as investigation_models  # noqa: F401
+from app.rag import models as rag_models  # noqa: F401
 
 config = context.config
 config.set_main_option("sqlalchemy.url", get_settings().sync_database_url)

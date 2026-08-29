@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from functools import lru_cache
 from typing import Any
 
-from .adapters import LLMAdapter, build_adapter
+from .adapters import LLMAdapter, build_adapter, build_embedding_adapter
 from .capabilities import Capability, CapabilityRequirement
 from .config import LLMSettings, ModelSpec, get_llm_settings
 from .errors import LLMRequestError, UnsupportedCapabilityError
@@ -43,6 +43,13 @@ class LLMService:
     ) -> None:
         self._settings = get_llm_settings() if settings is None else settings
         self._adapter = build_adapter(self._settings) if adapter is None else adapter
+        # An explicitly supplied adapter serves both paths: a caller passing one
+        # in is testing against it and must not silently get a second one.
+        self._embedding_adapter = (
+            adapter
+            if adapter is not None
+            else (build_embedding_adapter(self._settings) or self._adapter)
+        )
         self._traces = LoggingTraceSink() if trace_sink is None else trace_sink
 
     # ----------------------------------------------------------- introspection
@@ -54,12 +61,30 @@ class LLMService:
     def target_name(self) -> str:
         return self._settings.llm_target.value
 
+    @property
+    def embedding_adapter_name(self) -> str:
+        return self._embedding_adapter.name
+
+    @property
+    def embedding_target_name(self) -> str:
+        return self._settings.resolved_embedding_target.value
+
+    @property
+    def embeddings_are_representative(self) -> bool:
+        """False when embeddings come from the offline stand-in. See
+        :attr:`LLMSettings.embeddings_are_representative`."""
+        return self._settings.embeddings_are_representative
+
     def model_for(self, role: ModelRole) -> ModelSpec:
         """The model currently serving ``role``. Used by RAG to bind a corpus."""
         return self._settings.resolve_model(role)
 
     def describe(self) -> dict[str, Any]:
-        return {**self._settings.describe(), "adapter": self._adapter.name}
+        return {
+            **self._settings.describe(),
+            "adapter": self._adapter.name,
+            "embedding_adapter": self._embedding_adapter.name,
+        }
 
     # ------------------------------------------------------------- validation
     @staticmethod
@@ -182,9 +207,9 @@ class LLMService:
 
         started = time.perf_counter()
         try:
-            result = await self._adapter.embed(request)
+            result = await self._embedding_adapter.embed(request)
         except Exception as error:
-            await self._record(spec, context, started, error=error)
+            await self._record(spec, context, started, error=error, embedding=True)
             raise
 
         await self._record(
@@ -193,6 +218,7 @@ class LLMService:
             started,
             result_model=result.model,
             input_tokens=result.usage.input_tokens,
+            embedding=True,
         )
         return result
 
@@ -209,6 +235,7 @@ class LLMService:
         output_tokens: int | None = None,
         fallback_used: bool = False,
         omitted: list[str] | None = None,
+        embedding: bool = False,
         error: Exception | None = None,
     ) -> None:
         total = (
@@ -219,8 +246,12 @@ class LLMService:
         await self._traces.record(
             LLMTrace(
                 role=spec.role.value,
-                target=self._settings.llm_target.value,
-                adapter=self._adapter.name,
+                target=(
+                    self._settings.resolved_embedding_target.value
+                    if embedding
+                    else self._settings.llm_target.value
+                ),
+                adapter=self._embedding_adapter.name if embedding else self._adapter.name,
                 model=result_model or spec.model,
                 model_version=model_version,
                 timestamp=datetime.now(UTC).isoformat(),
