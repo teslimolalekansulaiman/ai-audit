@@ -189,7 +189,10 @@ class TestWhatChanged:
             state(55, "20000.00"),
         )
         assert result.delta.amount_cleared == Decimal("16000.00")
-        assert "SAR 16000.00" in result.what_changed
+        # Grouped, as every other amount the product puts in front of a person
+        # is. This sentence is read beside figures that are, and one number in
+        # a different convention reads as a different kind of quantity.
+        assert "SAR 16,000.00" in result.what_changed
 
     def test_an_issue_nothing_touched_says_that_rather_than_going_quiet(self):
         result = reassess(flag(), state(12), state(12), (unanswered(),))
