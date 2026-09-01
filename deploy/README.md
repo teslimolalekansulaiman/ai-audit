@@ -244,9 +244,46 @@ gcloud run jobs deploy eaudit-seed --image "$BACKEND_IMAGE" --region "$REGION" \
   --set-cloudsql-instances "$SQL_INSTANCE" \
   --set-secrets "DATABASE_URL=eaudit-database-url:latest" \
   --set-env-vars SEED_DEMO_DATA=1 \
+  --service-account "$RUN_SA" \
   --command /usr/local/bin/docker-entrypoint.sh --args true
 gcloud run jobs execute eaudit-seed --region "$REGION" --wait
 ```
+
+## 12 · After the first deployment works: build on push
+
+Not before. A trigger cannot be fully configured until the first run exists -
+`_OLLAMA_URL` does not exist until step 7 has deployed the model service, and
+`_SQL_INSTANCE` and `_RUN_SA` come out of steps 3 and 5. More to the point, the
+first build is where things break: a wrong region, an API nobody enabled, a
+quota, an image that has never been built anywhere. Running step 8 by hand puts
+that log in your terminal and lets you fix and re-run without touching git,
+where a trigger would queue failed builds against every push.
+
+There is one failure worth knowing about before automating: the build migrates
+the database *before* it deploys. A run that dies in between leaves the schema
+ahead of the image that is serving it. By hand you see that happen; on a trigger
+you find out from the application.
+
+Once step 8 has succeeded end to end:
+
+```bash
+gcloud builds triggers create github \
+  --name=eaudit-staging \
+  --repo-name=AI-E-Audit-Platform --repo-owner=andredoubal \
+  --branch-pattern='^staging$' \
+  --build-config=cloudbuild.yaml \
+  --substitutions=_REGION="$REGION",_SQL_INSTANCE="$SQL_INSTANCE",\
+_RUN_SA="$RUN_SA",_OLLAMA_URL="$OLLAMA_URL"
+```
+
+The Cloud Build GitHub App has to be connected to the repository first, which is
+a one-time authorisation in the console under *Cloud Build → Triggers → Connect
+repository*. There is no CLI path for granting it; the rest is the command
+above.
+
+Every push to `staging` then builds, migrates and deploys. Which is the point,
+and also the reason to keep the branch deliberate: it is now a deployment, not a
+place to put work in progress.
 
 ---
 
