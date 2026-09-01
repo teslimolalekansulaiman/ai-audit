@@ -18,6 +18,13 @@ RUN pip install --no-cache-dir ".[anthropic]"
 COPY docker-entrypoint.sh /usr/local/bin/
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
+# Nothing here needs root once the dependencies are installed: the process binds
+# a port above 1024, reads its code, and writes nothing to the image. Cloud Run
+# sandboxes the container either way, so this is defence in depth rather than
+# the only thing standing between a bug and the host.
+RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin app
+USER 10001
+
 # Cloud Run and most container platforms inject the port to listen on. A
 # hardcoded 8000 means the platform routes to a port nothing is bound to, and
 # the only symptom is a container failing its health check for no stated

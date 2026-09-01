@@ -16,6 +16,10 @@ os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 os.environ.setdefault("LLM_TARGET", "echo")
 os.environ.setdefault("LLM_DEFAULT_MODEL", "offline-test-model")
 os.environ.setdefault("LLM_CAPABILITIES", "json_output,document_understanding,temperature")
+# No proxy authenticates anyone in a test run, so the suite names its own actor
+# the way a development machine does. Tests that care about the identity rule
+# itself override this - see tests/test_identity.py.
+os.environ.setdefault("DEV_ACTOR", "test@example.invalid")
 
 import psycopg  # noqa: E402
 import pytest  # noqa: E402

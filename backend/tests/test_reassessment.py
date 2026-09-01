@@ -319,6 +319,7 @@ class TestThroughTheApi:
                 "rationale": "The invoices do not support recovery.",
                 "decided_by": "Sara Al-Juhani",
             },
+            headers={"x-goog-authenticated-user-email": "s.aljuhani@zatca.test"},
         )
         assert recorded.status_code in (200, 201), recorded.text
 
@@ -326,4 +327,4 @@ class TestThroughTheApi:
         confirmed = [r for r in after["reassessments"] if r["outcome"] == "CONFIRMED_FINDING"]
         assert [r["flag_id"] for r in confirmed] == [target]
         assert confirmed[0]["settled_by_auditor"] is True
-        assert confirmed[0]["decided_by"] == "Sara Al-Juhani"
+        assert confirmed[0]["decided_by"] == "s.aljuhani@zatca.test"

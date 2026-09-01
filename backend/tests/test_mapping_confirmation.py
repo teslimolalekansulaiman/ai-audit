@@ -165,6 +165,7 @@ class TestRememberingTheLayout:
         response = await client.post(
             f"/api/cases/{case_id}/investigation/documents/mappings/{sheet['sheet_id']}",
             json={"choices": choices, "confirmed_by": "Sara Al-Juhani"},
+            headers={"x-goog-authenticated-user-email": "s.aljuhani@zatca.test"},
         )
         assert response.status_code == 200, response.text
         settled = response.json()
@@ -177,7 +178,7 @@ class TestRememberingTheLayout:
             ).scalars().all()
             if settled["complete"]:
                 assert stored, "a settled layout must be remembered"
-                assert stored[0].confirmed_by == "Sara Al-Juhani"
+                assert stored[0].confirmed_by == "s.aljuhani@zatca.test"
                 assert stored[0].headers == sheet["headers"]
             else:
                 assert not stored, "a half-settled mapping must not be remembered"

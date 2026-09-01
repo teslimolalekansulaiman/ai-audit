@@ -26,6 +26,10 @@ substitutions:
   _MIGRATE_JOB: eaudit-migrate
   _SQL_INSTANCE: ''              # PROJECT:REGION:INSTANCE
   _DB_SECRET: eaudit-database-url
+  # The identity the services run as. Left blank they would run as the default
+  # compute account, which carries project Editor - so a flaw in the container
+  # would be a flaw in the project. This one holds Cloud SQL and one secret.
+  _RUN_SA: ''                    # eaudit-run@PROJECT.iam.gserviceaccount.com
   _OLLAMA_URL: ''                # https://eaudit-ollama-xxxx.run.app/v1 - empty is valid
   # Direct VPC egress, not a Serverless VPC Access connector. A connector
   # provisions Compute Engine instances that bill 24/7 - a default one starts
@@ -86,12 +90,18 @@ steps:
       - -c
       - |
         set -euo pipefail
+        # Empty is a valid answer here: it deploys on the default account, which
+        # is what an unconfigured project has. The flag is omitted rather than
+        # passed blank, which gcloud rejects.
+        SA_FLAG=""
+        if [ -n "${_RUN_SA}" ]; then SA_FLAG="--service-account=${_RUN_SA}"; fi
         IMAGE="${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_BACKEND}:${SHORT_SHA}"
         gcloud run jobs deploy "${_MIGRATE_JOB}" \
           --image "$$IMAGE" --region "${_REGION}" \
           --set-cloudsql-instances "${_SQL_INSTANCE}" \
           --set-secrets "DATABASE_URL=${_DB_SECRET}:latest" \
           --set-env-vars RUN_MIGRATIONS=1 \
+          $$SA_FLAG \
           --command /usr/local/bin/docker-entrypoint.sh --args true \
           --max-retries 0 --task-timeout 10m --quiet
         gcloud run jobs execute "${_MIGRATE_JOB}" --region "${_REGION}" --wait
@@ -127,6 +137,11 @@ steps:
       - -c
       - |
         set -euo pipefail
+        # Empty is a valid answer here: it deploys on the default account, which
+        # is what an unconfigured project has. The flag is omitted rather than
+        # passed blank, which gcloud rejects.
+        SA_FLAG=""
+        if [ -n "${_RUN_SA}" ]; then SA_FLAG="--service-account=${_RUN_SA}"; fi
 
         # An empty model URL is a valid deployment - the platform runs without
         # one and says so - but it is not a valid openai_compatible
@@ -152,6 +167,7 @@ steps:
           --set-cloudsql-instances "${_SQL_INSTANCE}" \
           --set-secrets "DATABASE_URL=${_DB_SECRET}:latest" \
           --set-env-vars "$$MODEL_ENV" \
+          $$SA_FLAG \
           --cpu 1 --memory 2Gi --concurrency 40 \
           --min-instances 0 --max-instances "${_MAX_INSTANCES}" \
           --timeout 600 --quiet
@@ -165,6 +181,11 @@ steps:
       - -c
       - |
         set -euo pipefail
+        # Empty is a valid answer here: it deploys on the default account, which
+        # is what an unconfigured project has. The flag is omitted rather than
+        # passed blank, which gcloud rejects.
+        SA_FLAG=""
+        if [ -n "${_RUN_SA}" ]; then SA_FLAG="--service-account=${_RUN_SA}"; fi
         BACKEND_URL="$$(gcloud run services describe "${_BACKEND}" \
           --region "${_REGION}" --format 'value(status.url)')"
         echo "Proxying /api to $$BACKEND_URL"
@@ -175,6 +196,7 @@ steps:
           --network "${_NETWORK}" --subnet "${_SUBNET}" \
           --vpc-egress all-traffic \
           --set-env-vars "API_UPSTREAM=$$BACKEND_URL" \
+          $$SA_FLAG \
           --cpu 1 --memory 512Mi --concurrency 80 \
           --min-instances 0 --max-instances "${_MAX_INSTANCES}" \
           --quiet

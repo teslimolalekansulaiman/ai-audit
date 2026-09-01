@@ -19,6 +19,7 @@
 # re-ingesting. Decide it before step 8 of deploy/README.md, not after.
 
 substitutions:
+  _RUN_SA: ''                    # eaudit-run@PROJECT.iam.gserviceaccount.com
   _REGION: europe-west1
   _REPO: eaudit
   _SERVICE: eaudit-ollama
@@ -68,11 +69,16 @@ steps:
       - -c
       - |
         set -euo pipefail
+        # The model service reads no secret and no database; it runs on the same
+        # restricted account purely so nothing in the deployment runs as Editor.
+        SA_FLAG=""
+        if [ -n "${_RUN_SA}" ]; then SA_FLAG="--service-account=${_RUN_SA}"; fi
         TAG="$$(cat /workspace/tag)"
         gcloud run deploy "${_SERVICE}" \
           --image "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:$$TAG" \
           --region "${_REGION}" \
           --ingress internal --allow-unauthenticated \
+          $$SA_FLAG \
           --cpu 4 --memory 8Gi \
           --concurrency "${_CONCURRENCY}" \
           --set-env-vars "OLLAMA_NUM_PARALLEL=${_CONCURRENCY}" \

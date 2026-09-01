@@ -25,6 +25,18 @@ class Settings(BaseSettings):
         "http://127.0.0.1:5173",
     ]
 
+    # Who to record as acting when the platform sent no verified identity.
+    #
+    # Empty is the correct default and the safe one: a deployment that loses its
+    # identity header refuses sign-offs rather than attributing them all to a
+    # placeholder. Fill it in on a development machine, where there is no proxy
+    # to authenticate anyone and the alternative is not being able to work.
+    #
+    # It is read *only* when no identity header was present, so setting it in a
+    # deployed environment cannot override a real caller - it can only decide
+    # what happens to a request that arrived without one.
+    dev_actor: str = ""
+
     # Echo SQL to the log. Useful while developing migrations.
     sql_echo: bool = False
 

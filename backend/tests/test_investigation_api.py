@@ -1251,6 +1251,8 @@ class TestEvidenceCompleteness:
         current = await self._reload(client, case_id, request["id"])
         submission = next(i for i in current["items"] if i["id"] == item["id"])["submissions"][0]
 
+        # The name in the body is the caller's claim about themselves and is
+        # ignored: what is recorded is the identity the platform verified.
         reviewed = await client.patch(
             f"/api/cases/{case_id}/investigation/submissions/{submission['id']}",
             json={
@@ -1258,17 +1260,18 @@ class TestEvidenceCompleteness:
                 "reviewed_by": "Mohammed Al-Balawi",
                 "review_note": "Covers the sampled invoices in full.",
             },
+            headers={"x-goog-authenticated-user-email": "accounts.google.com:m.albalawi@zatca.test"},
         )
         assert reviewed.status_code == 200, reviewed.text
         assert reviewed.json()["sufficiency"] == "SUFFICIENT"
-        assert reviewed.json()["reviewed_by"] == "Mohammed Al-Balawi"
+        assert reviewed.json()["reviewed_by"] == "m.albalawi@zatca.test"
 
         current = await self._reload(client, case_id, request["id"])
         # The reasoning is the part that has to survive: a judgement without one
         # is not reviewable by anybody else.
         kept = next(i for i in current["items"] if i["id"] == item["id"])["submissions"][0]
         assert kept["review_note"] == "Covers the sampled invoices in full."
-        assert kept["reviewed_by"] == "Mohammed Al-Balawi"
+        assert kept["reviewed_by"] == "m.albalawi@zatca.test"
         assert current["progress"]["sufficient"] == 1
         assert current["progress"]["awaiting_review"] == 0
         assert not next(i for i in current["items"] if i["id"] == item["id"])["outstanding"]
@@ -1399,12 +1402,13 @@ class TestEvidenceCompleteness:
         await client.patch(
             f"/api/cases/{case_id}/investigation/submissions/{submission['id']}",
             json={"sufficiency": "SUFFICIENT", "reviewed_by": "Mohammed Al-Balawi"},
+            headers={"x-goog-authenticated-user-email": "accounts.google.com:m.albalawi@zatca.test"},
         )
 
         timeline = (await client.get(f"/api/cases/{case_id}/investigation/timeline")).json()
         reviewed = [e for e in timeline["entries"] if e["event_type"] == "EVIDENCE_REVIEWED"]
         assert reviewed, "the judgement left no trace"
-        assert reviewed[0]["actor"] == "Mohammed Al-Balawi"
+        assert reviewed[0]["actor"] == "m.albalawi@zatca.test"
 
 
 class TestCoverage:

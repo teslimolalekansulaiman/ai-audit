@@ -18,6 +18,7 @@ from ..domain.documents import (
     ValidationStatus,
 )
 from ..domain.spreadsheet import MAX_UPLOAD_BYTES, SpreadsheetError, checksum, inspect_workbook
+from ..identity import Actor
 from ..ingest.classify import check_consistency
 from ..ingest.workbook import read_sheet
 from ..investigation import (
@@ -106,6 +107,7 @@ async def read_summary(case_id: uuid.UUID, session: AsyncSession = Depends(get_s
 @router.post("/documents", status_code=http_status.HTTP_201_CREATED)
 async def upload_documents(
     case_id: uuid.UUID,
+    actor: Actor,
     document_kind: DocumentKind | None = Form(
         default=None, description="What these workbooks are. Omit to have each sheet classified."
     ),
@@ -217,7 +219,7 @@ async def upload_documents(
                             event_type=EventType.EVIDENCE_RECEIVED,
                             title=f"Evidence received: {filename}",
                             detail={"document_kind": document.document_kind.value},
-                            actor="Auditor",
+                            actor=actor,
                         )
                     )
 
@@ -236,7 +238,7 @@ async def upload_documents(
                             for sheet in sheets
                         ],
                     },
-                    actor="Auditor",
+                    actor=actor,
                 )
             )
             accepted.append(
@@ -299,7 +301,7 @@ async def _confirm(
     sheet.document_kind = kind
     sheet.assigned_by = ClassifiedBy.AUDITOR_CONFIRMED
     sheet.confirmed_at = datetime.now(UTC)
-    sheet.confirmed_by = by or "Auditor"
+    sheet.confirmed_by = by
     sheet.consistency = report.as_dict() if report is not None else {}
     sheet.override_reason = override_reason.strip()
 
@@ -343,6 +345,7 @@ async def assign_sheet(
     case_id: uuid.UUID,
     sheet_id: uuid.UUID,
     payload: S.SheetAssignment,
+    actor: Actor,
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     """Says what a worksheet is, or sets it aside.
@@ -355,6 +358,7 @@ async def assign_sheet(
     Refused with 409 when the sheet's own columns argue for a different kind and
     no reason for overruling that was given.
     """
+    payload.assigned_by = actor  # the caller's claim is not evidence
     await _require_case(session, case_id)
     sheet = await session.get(PackSheet, sheet_id)
     if sheet is None or sheet.case_id != case_id:
@@ -371,7 +375,7 @@ async def assign_sheet(
         # thing the confirmation gate is actually waiting for.
         if not payload.included and sheet.confirmed_at is None:
             sheet.confirmed_at = datetime.now(UTC)
-            sheet.confirmed_by = payload.assigned_by or "Auditor"
+            sheet.confirmed_by = actor
     if payload.document_kind is not None:
         await _confirm(
             session,
@@ -396,7 +400,7 @@ async def assign_sheet(
                 "consistency": (sheet.consistency or {}).get("verdict"),
                 "override_reason": sheet.override_reason or None,
             },
-            actor="Auditor",
+            actor=actor,
         )
     )
     datasets = await _rebuild(session, case_id, touched)
@@ -412,6 +416,7 @@ async def assign_sheet(
 async def confirm_sheets(
     case_id: uuid.UUID,
     payload: S.SheetConfirmation,
+    actor: Actor,
     session: AsyncSession = Depends(get_session),
 ) -> S.SheetConfirmationResult:
     """Accepts the detected kind for every worksheet still awaiting one.
@@ -422,6 +427,7 @@ async def confirm_sheets(
     the classifier could not name, and anything whose columns contradict what it
     proposed, is returned for a decision instead of being confirmed silently.
     """
+    payload.confirmed_by = actor  # the caller's claim is not evidence
     await _require_case(session, case_id)
 
     query = select(PackSheet).where(PackSheet.case_id == case_id, PackSheet.confirmed_at.is_(None))
@@ -443,7 +449,7 @@ async def confirm_sheets(
         sheet.document_kind = proposed
         sheet.assigned_by = ClassifiedBy.AUDITOR_CONFIRMED
         sheet.confirmed_at = datetime.now(UTC)
-        sheet.confirmed_by = payload.confirmed_by or "Auditor"
+        sheet.confirmed_by = actor
         sheet.consistency = report.as_dict() if report is not None else {}
         confirmed += 1
         touched.add(proposed)
@@ -459,7 +465,7 @@ async def confirm_sheets(
                     "kinds": sorted(kind.value for kind in touched),
                     "left_for_review": len(needs_attention),
                 },
-                actor=payload.confirmed_by or "Auditor",
+                actor=actor,
             )
         )
     await session.flush()
@@ -480,7 +486,10 @@ async def confirm_sheets(
 
 @router.delete("/documents/{document_id}", status_code=http_status.HTTP_200_OK)
 async def detach_document(
-    case_id: uuid.UUID, document_id: uuid.UUID, session: AsyncSession = Depends(get_session)
+    case_id: uuid.UUID,
+    document_id: uuid.UUID,
+    actor: Actor,
+    session: AsyncSession = Depends(get_session),
 ) -> dict:
     """Removes a workbook from the case and reparses whatever it fed.
 
@@ -502,7 +511,7 @@ async def detach_document(
             event_type=EventType.DOCUMENT_UPLOADED,
             title=f"{filename} detached",
             detail={"filename": filename, "kinds": sorted(k.value for k in touched)},
-            actor="Auditor",
+            actor=actor,
         )
     )
     datasets = await _rebuild(session, case_id, touched)
@@ -575,9 +584,7 @@ async def run_investigation_round(
 
 
 @router.delete("/rounds", response_model=dict)
-async def clear_investigation(
-    case_id: uuid.UUID, session: AsyncSession = Depends(get_session)
-) -> dict:
+async def clear_investigation(case_id: uuid.UUID, session: AsyncSession = Depends(get_session)) -> dict:
     """Clears every conclusion drawn about this case, keeping the documents.
 
     The rounds, the flags, the findings, the outcome, the report and the
@@ -616,6 +623,7 @@ async def read_investigation(
 async def run_investigation(
     case_id: uuid.UUID,
     payload: S.RunInvestigationBody,
+    actor: Actor,
     session: AsyncSession = Depends(get_session),
 ):
     """Investigates the anomalies a round measured.
@@ -627,6 +635,7 @@ async def run_investigation(
     The pipeline never concludes the audit. It produces findings the auditor
     decides on, and a decision is the only thing that reaches a report.
     """
+    payload.actor = actor  # the caller's claim is not evidence
     case = await _require_case(session, case_id)
     llm, _ = build_traced_llm_service()
     # The corpus, restricted to the versions that governed this case's period.
@@ -661,6 +670,7 @@ async def review_agent_finding(
     case_id: uuid.UUID,
     finding_id: uuid.UUID,
     payload: S.AgentFindingUpdate,
+    actor: Actor,
     session: AsyncSession = Depends(get_session),
 ):
     """Sets an agent finding aside, or brings it back.
@@ -669,6 +679,7 @@ async def review_agent_finding(
     rejected is part of the file, and a panel that loses its rejects cannot be
     reviewed afterwards.
     """
+    payload.dismissed_by = actor  # the caller's claim is not evidence
     await _require_case(session, case_id)
     finding = await agent_service.dismiss(session, finding_id, payload)
     if finding is None or finding.case_id != case_id:
@@ -681,7 +692,7 @@ async def review_agent_finding(
         event_type=EventType.AGENT_FINDING_REVIEWED,
         title=f"{finding.title} {'set aside' if payload.dismissed else 'restored'}",
         detail={"finding_id": str(finding.id), "dismissed": payload.dismissed},
-        actor=payload.dismissed_by or "Auditor",
+        actor=actor,
     )
     await session.commit()
     return agent_service._finding_out(finding)
@@ -752,6 +763,7 @@ async def confirm_mapping(
     case_id: uuid.UUID,
     sheet_id: uuid.UUID,
     payload: S.MappingConfirmation,
+    actor: Actor,
     session: AsyncSession = Depends(get_session),
 ):
     """Records the auditor's choice of column, and remembers the layout.
@@ -760,6 +772,7 @@ async def confirm_mapping(
     row - so the same export resolves itself next quarter, and a layout that
     has changed misses the hash and comes back to be confirmed.
     """
+    payload.confirmed_by = actor  # the caller's claim is not evidence
     await _require_case(session, case_id)
     settled = await mappings.confirm(session, case_id, sheet_id, payload)
     if settled is None:
@@ -799,6 +812,7 @@ async def decide_issue(
     case_id: uuid.UUID,
     key: str,
     payload: S.IssueDecision,
+    actor: Actor,
     session: AsyncSession = Depends(get_session),
 ):
     """Records one decision against a whole issue, and every transaction under it.
@@ -808,6 +822,7 @@ async def decide_issue(
     about the cause; it is written to each exception the cause covers, so the
     log stays the record and a re-run still preserves it row by row.
     """
+    payload.owner = actor  # the caller's claim is not evidence
     await _require_case(session, case_id)
     decided = await service.decide_issue(session, case_id, key, payload)
     if decided is None:
@@ -824,6 +839,7 @@ async def decide_exception(
     case_id: uuid.UUID,
     exception_id: uuid.UUID,
     payload: S.ExceptionUpdate,
+    actor: Actor,
     session: AsyncSession = Depends(get_session),
 ):
     """Records what the auditor decided about one exception.
@@ -832,6 +848,7 @@ async def decide_exception(
     from the rules on the next run, so a decision recorded here is the one thing
     a re-run must preserve.
     """
+    payload.owner = actor  # the caller's claim is not evidence
     decided = await service.decide_exception(session, case_id, exception_id, payload)
     if decided is None:
         raise HTTPException(
@@ -1073,6 +1090,7 @@ async def review_submission(
     case_id: uuid.UUID,
     submission_id: uuid.UUID,
     payload: S.SufficiencyReview,
+    actor: Actor,
     session: AsyncSession = Depends(get_session),
 ):
     """Records whether a received document actually answers what was asked.
@@ -1081,6 +1099,7 @@ async def review_submission(
     that judgement is made, by a named person, and it is what moves the item
     from received to answered - or leaves it outstanding.
     """
+    payload.reviewed_by = actor  # the caller's claim is not evidence
     case = await _require_case(session, case_id)
     result = await service.review_submission(session, case_id, submission_id, payload)
     if result is None:
@@ -1115,8 +1134,10 @@ async def record_flag_decision(
     case_id: uuid.UUID,
     flag_id: uuid.UUID,
     payload: S.DecisionBody,
+    actor: Actor,
     session: AsyncSession = Depends(get_session),
 ) -> dict:
+    payload.decided_by = actor  # the caller's claim is not evidence
     await _require_case(session, case_id)
     latest = await service.resolve_round(session, case_id, None)
     decision = await service.record_decision(
@@ -1194,6 +1215,7 @@ async def edit_correspondence(
     case_id: uuid.UUID,
     correspondence_id: uuid.UUID,
     payload: S.CorrespondenceUpdate,
+    actor: Actor,
     session: AsyncSession = Depends(get_session),
 ):
     """Saves the auditor's edits, or approves the letter.
@@ -1201,6 +1223,7 @@ async def edit_correspondence(
     Approving records that the auditor is satisfied with the wording. The
     platform never sends it.
     """
+    payload.approved_by = actor  # the caller's claim is not evidence
     await _require_case(session, case_id)
     record = await service.update_correspondence(session, correspondence_id, payload)
     if record is None or record.case_id != case_id:
@@ -1379,7 +1402,10 @@ async def draft_report(
 
 @router.patch("/report", response_model=S.ReportOut)
 async def edit_report(
-    case_id: uuid.UUID, payload: S.ReportUpdate, session: AsyncSession = Depends(get_session)
+    case_id: uuid.UUID,
+    payload: S.ReportUpdate,
+    actor: Actor,
+    session: AsyncSession = Depends(get_session),
 ):
     """One edited field, or an approval. The draft is the auditor's to change."""
     await _require_case(session, case_id)
@@ -1403,7 +1429,7 @@ async def edit_report(
     if payload.status is not None:
         record.status = payload.status
     if approving:
-        record.approved_by = payload.approved_by or "Auditor"
+        record.approved_by = actor
         record.approved_at = datetime.now(UTC)
     await session.flush()
 
@@ -1414,7 +1440,7 @@ async def edit_report(
             event_type=EventType.REPORT_APPROVED if approving else EventType.REPORT_UPDATED,
             title="Audit report approved" if approving else "Audit report edited",
             detail={"section": payload.section_key, "block": payload.block_key},
-            actor=record.approved_by or "Auditor",
+            actor=actor,
         )
     version = await service.outcome_version_for(session, record.outcome_id)
     return report_service.to_out(record, version)

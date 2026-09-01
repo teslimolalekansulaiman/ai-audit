@@ -9,7 +9,11 @@ COPY . .
 RUN npm run build
 
 # --- serve ----------------------------------------------------------------
-FROM nginx:1.27-alpine
+# nginx's own unprivileged image rather than the stock one made non-root by
+# hand: it already owns the cache, pid and conf.d paths as uid 101 and renders
+# the templates as that user. Chowning those paths in the stock image is the
+# same result reached less reliably.
+FROM nginxinc/nginx-unprivileged:1.27-alpine
 
 COPY --from=build /app/dist /usr/share/nginx/html
 
@@ -20,6 +24,8 @@ COPY templates /etc/nginx/templates
 
 # Overridden by the platform where it injects one; a default keeps `docker run`
 # working and keeps the template from rendering an empty listen directive.
+# 8080 because an unprivileged process cannot bind 80, and Cloud Run injects its
+# own value over this in any case.
 ENV PORT=8080 \
     API_UPSTREAM=http://backend:8000
 

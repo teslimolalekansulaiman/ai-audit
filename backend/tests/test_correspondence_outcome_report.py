@@ -221,10 +221,11 @@ class TestRequestCorrespondence:
         response = await client.patch(
             f"/api/cases/{investigated}/investigation/correspondence/{created['id']}",
             json={"status": "APPROVED", "approved_by": "Sara Al-Juhani"},
+            headers={"x-goog-authenticated-user-email": "s.aljuhani@zatca.test"},
         )
         approved = response.json()
         assert approved["status"] == "APPROVED"
-        assert approved["approved_by"] == "Sara Al-Juhani"
+        assert approved["approved_by"] == "s.aljuhani@zatca.test"
         assert approved["approved_at"] is not None
 
     async def test_redrafting_supersedes_rather_than_overwrites(self, client, investigated):

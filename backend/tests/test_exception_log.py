@@ -150,10 +150,12 @@ class TestTheAuditorsDecision:
         response = await client.patch(
             f"/api/cases/{case_id}/investigation/exceptions/{found['id']}",
             json={"status": "IN_PROGRESS", "owner": "Sara Al-Juhani"},
+            headers={"x-goog-authenticated-user-email": "s.aljuhani@zatca.test"},
         )
         assert response.status_code == 200, response.text
         assert response.json()["status"] == "IN_PROGRESS"
-        assert response.json()["owner"] == "Sara Al-Juhani"
+        # The body said "Sara Al-Juhani"; what is recorded is who signed in.
+        assert response.json()["owner"] == "s.aljuhani@zatca.test"
 
     async def test_a_decision_survives_the_rules_being_re_run(self, client, one):
         """The property the whole table exists for."""
@@ -174,6 +176,7 @@ class TestTheAuditorsDecision:
         response = await client.patch(
             f"/api/cases/{case_id}/investigation/exceptions/{found['id']}",
             json={"status": "ACCEPTED", "owner": "Sara Al-Juhani"},
+            headers={"x-goog-authenticated-user-email": "s.aljuhani@zatca.test"},
         )
         assert response.status_code == 422, response.text
 
@@ -186,9 +189,10 @@ class TestTheAuditorsDecision:
                 "owner": "Sara Al-Juhani",
                 "note": "Immaterial; taxpayer to correct in the next return.",
             },
+            headers={"x-goog-authenticated-user-email": "s.aljuhani@zatca.test"},
         )
         assert response.status_code == 200, response.text
-        assert response.json()["resolved_by"] == "Sara Al-Juhani"
+        assert response.json()["resolved_by"] == "s.aljuhani@zatca.test"
 
     async def test_a_decision_on_another_cases_exception_is_not_found(self, client, one, case_payload):
         _, found = one
@@ -215,6 +219,7 @@ class TestBlocking:
         await client.patch(
             f"/api/cases/{case_id}/investigation/exceptions/{first['id']}",
             json={"status": "ACCEPTED", "owner": "Reem Al-Ghamdi", "note": "Accepted on review."},
+            headers={"x-goog-authenticated-user-email": "r.alghamdi@zatca.test"},
         )
         after = await _log(client, case_id, phase=1)
         assert first["id"] not in {f["id"] for f in after["blocking"]}
@@ -434,10 +439,11 @@ class TestSignOff:
         await client.patch(
             f"/api/cases/{case_id}/investigation/exceptions/{first['id']}",
             json={"status": "ACCEPTED", "owner": "Reem Al-Ghamdi", "note": "Accepted on review."},
+            headers={"x-goog-authenticated-user-email": "r.alghamdi@zatca.test"},
         )
         body = await _log(client, case_id, phase=1)
         accepted = next(f for f in body["exceptions"] if f["id"] == first["id"])
-        assert accepted["resolved_by"] == "Reem Al-Ghamdi"
+        assert accepted["resolved_by"] == "r.alghamdi@zatca.test"
         assert accepted["note"] == "Accepted on review."
         assert accepted["resolved_at"]
 

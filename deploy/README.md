@@ -94,13 +94,20 @@ when you submit the build, and enable the flag on that subnet instead.
 ```bash
 gcloud sql instances create eaudit-db \
   --database-version=POSTGRES_16 --tier=db-f1-micro \
-  --region="$REGION" --storage-size=10GB --no-backup
+  --region="$REGION" --storage-size=10GB --no-backup \
+  --no-assign-ip
 
 gcloud sql databases create audit --instance=eaudit-db
 gcloud sql users create audit --instance=eaudit-db --password='<choose one>'
 
 export SQL_INSTANCE="$PROJECT:$REGION:eaudit-db"
 ```
+
+**`--no-assign-ip` because nothing dials the database over TCP.** The
+application reaches it through the Cloud SQL socket, and the migration job the
+same way. Without the flag the instance is given a public address that no part
+of this deployment uses, and its authorized-network list is then the only thing
+between the internet and a password.
 
 **The extensions look after themselves.** The regulatory corpus needs `vector`
 and `pg_trgm`, and migration `0026` issues `CREATE EXTENSION IF NOT EXISTS` for
@@ -123,7 +130,31 @@ printf '%s' "postgresql+psycopg://audit:<password>@/audit?host=/cloudsql/$SQL_IN
   | gcloud secrets create eaudit-database-url --data-file=-
 ```
 
-## 5 · Grant Cloud Build what it needs
+## 5 · Create the identity the services run as
+
+Skip this and Cloud Run uses the default compute account, which carries project
+**Editor**: a flaw in the container would be a flaw in the project. This one can
+open the database and read one secret, and that is all it can do.
+
+```bash
+gcloud iam service-accounts create eaudit-run \
+  --display-name="e-Audit runtime"
+
+RUN_SA="eaudit-run@$PROJECT.iam.gserviceaccount.com"
+
+for role in cloudsql.client secretmanager.secretAccessor; do
+  gcloud projects add-iam-policy-binding "$PROJECT" \
+    --member "serviceAccount:$RUN_SA" --role "roles/$role" --condition=None
+done
+
+export RUN_SA
+```
+
+Pass it as `_RUN_SA` in steps 7 and 8. Left blank the builds still run — they
+deploy on the default account and say nothing — so set it before anything holds
+data you care about.
+
+## 6 · Grant Cloud Build what it needs
 
 ```bash
 PROJECT_NUMBER="$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')"
@@ -136,14 +167,14 @@ for role in run.admin iam.serviceAccountUser cloudsql.client \
 done
 ```
 
-## 6 · Build the model service
+## 7 · Build the model service
 
 CPU first, embeddings only. This takes a while - it bakes a 1.2 GB model into
 the image.
 
 ```bash
 gcloud builds submit --config deploy/cloudbuild.ollama.yaml \
-  --substitutions=_REGION="$REGION"
+  --substitutions=_REGION="$REGION",_RUN_SA="$RUN_SA"
 
 export OLLAMA_URL="$(gcloud run services describe eaudit-ollama \
   --region "$REGION" --format 'value(status.url)')/v1"
@@ -160,18 +191,19 @@ Deploy it internal-only. It has no authentication of its own, and the
 application sends an `Authorization: Bearer` header carrying an API key, which
 would collide with the identity token Cloud Run IAM expects in the same header.
 
-## 7 · Build and deploy the application
+## 8 · Build and deploy the application
 
 ```bash
 gcloud builds submit --config cloudbuild.yaml \
-  --substitutions=_REGION="$REGION",_SQL_INSTANCE="$SQL_INSTANCE",_OLLAMA_URL="$OLLAMA_URL"
+  --substitutions=_REGION="$REGION",_SQL_INSTANCE="$SQL_INSTANCE",\
+_OLLAMA_URL="$OLLAMA_URL",_RUN_SA="$RUN_SA"
 ```
 
 Build, migrate, deploy. The migration runs as a gated job against the live
 database before any new revision serves traffic, so a revision never starts
 against a schema that did not apply - and a failed migration fails the build.
 
-## 8 · Ingest the regulatory corpus
+## 9 · Ingest the regulatory corpus
 
 **A separate, deliberate act**, and the one step no build should repeat: it
 embeds the whole instrument, and re-running it re-embeds a corpus that has not
@@ -186,7 +218,7 @@ curl -X POST http://localhost:8000/api/regulations/ingest \
 Check what the extraction made of it before relying on retrieval - the
 `/regulations` surface exists to show that rather than leave it assumed.
 
-## 9 · Look at it
+## 10 · Look at it
 
 Nothing is on the internet, by design.
 
@@ -203,7 +235,7 @@ gcloud run services add-iam-policy-binding eaudit-frontend \
   --region "$REGION" --member allUsers --role roles/run.invoker
 ```
 
-## 10 · Optional: demo data
+## 11 · Optional: demo data
 
 ```bash
 BACKEND_IMAGE="$REGION-docker.pkg.dev/$PROJECT/eaudit/eaudit-backend:$(git rev-parse --short HEAD)"
@@ -260,7 +292,7 @@ Embeddings are selected separately from generation, because the corpus is bound
 to its embedding model and the reasoning model is not. That split is what makes
 "keep embeddings where they are, move generation" expressible.
 
-## The application has no authentication
+## The application authorises nobody, and attributes everything
 
 There is no login, no user model and no per-user scoping: anyone who can reach
 the backend can create cases, upload registers and read findings. That is a
@@ -272,3 +304,19 @@ services `--no-allow-unauthenticated` and reach them through
 `gcloud run services proxy`. Making them public is a decision to accept an open
 API, and should be made deliberately rather than by leaving a flag at its
 default.
+
+**Attribution is separate, and it is enforced.** Every sign-off in this system
+names a person - the reviewer on a submission, the approver on a report, the
+actor on a timeline entry - and that name is a claim somebody took
+responsibility for a judgement they may have to defend to the taxpayer. It is
+taken from the identity the platform verified, arriving as
+`X-Goog-Authenticated-User-Email` from the proxy, and the request body is not
+consulted. A request that carries no verified identity is refused rather than
+recorded against a placeholder.
+
+So there is one thing not to do: **never set `DEV_ACTOR` on a deployed service.**
+It exists for development machines, where nothing authenticates anybody. It
+cannot displace a real caller - it is read only when no identity header arrived -
+but it decides what happens to a request that turns up without one, and a
+placeholder there outlives everyone's memory of setting it. Left empty, such a
+request is refused, which is the default and the correct answer.
