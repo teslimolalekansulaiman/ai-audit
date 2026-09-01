@@ -1,5 +1,10 @@
+# Rendered at container start by the nginx image's own envsubst, so one image
+# serves every environment. The frontend asks for /api and this decides where
+# that is; baking the backend's address in at build time instead would mean a
+# rebuild per environment, because Vite resolves import.meta.env when it
+# compiles, not when it runs.
 server {
-    listen 80;
+    listen ${PORT};
     server_name _;
     root /usr/share/nginx/html;
 
@@ -25,8 +30,11 @@ server {
         proxy_read_timeout 1800s;
         proxy_send_timeout 1800s;
 
-        proxy_pass http://backend:8000/api/;
-        proxy_set_header Host $host;
+        # Set to the backend's own address. Same origin from the browser's
+        # point of view, so no CORS is involved and no preflight is issued.
+        proxy_pass ${API_UPSTREAM}/api/;
+        proxy_ssl_server_name on;
+        proxy_set_header Host $proxy_host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;

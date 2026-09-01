@@ -1,0 +1,86 @@
+# The model service. Built and deployed by hand, not on a push.
+#
+#   gcloud builds submit --config deploy/cloudbuild.ollama.yaml
+#
+# or, to include generation for a GPU service:
+#
+#   gcloud builds submit --config deploy/cloudbuild.ollama.yaml \
+#     --substitutions=_MODELS="bge-m3 gemma3:4b"
+#
+# Separate from the application build for two reasons. The image is a gigabyte
+# and a half of model weights that change perhaps twice a year, so rebuilding it
+# on every application push would spend build minutes and registry storage on
+# something nobody edited. And the decision it encodes - which models are in it,
+# and therefore whether the service needs a GPU - is one to make deliberately
+# rather than inherit from a config file.
+#
+# The embedding model is a commitment, not a setting: the regulatory corpus is
+# bound to whichever model produced its vectors and cannot be re-pointed without
+# re-ingesting. Decide it before step 8 of deploy/README.md, not after.
+
+substitutions:
+  _REGION: europe-west1
+  _REPO: eaudit
+  _SERVICE: eaudit-ollama
+  _MODELS: bge-m3
+  # Concurrency and OLLAMA_NUM_PARALLEL must match. Higher here and requests
+  # queue inside Ollama where Cloud Run cannot see them, so it will not scale;
+  # lower and the instance idles while Cloud Run believes it is busy.
+  _CONCURRENCY: '4'
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+  machineType: E2_HIGHCPU_8
+  diskSizeGb: '100'
+
+# No `images:` block: the tag is derived from the model list inside the step,
+# which a static list cannot express, so the step pushes it itself.
+
+steps:
+  - id: build
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        TAG="$$(echo "${_MODELS}" | tr ' :' '--')"
+        echo "$$TAG" > /workspace/tag
+        docker build \
+          --build-arg MODELS="${_MODELS}" \
+          -t "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:$$TAG" \
+          deploy/ollama
+        docker push "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:$$TAG"
+
+  # Internal ingress, and no token required from inside the network. Ollama has
+  # no authentication of its own, and the application sends
+  # `Authorization: Bearer <api key>` - the same header Cloud Run IAM wants an
+  # identity token in, so requiring one would mean the two fighting over one
+  # header. Restricting *where* traffic may come from is the control here.
+  #
+  # min-instances stays 0. On a GPU service, raising it is roughly $480 a month
+  # whether or not anybody uses it, and it is the single change that can empty a
+  # small budget. Raise it before a live demonstration; lower it after.
+  - id: deploy
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        TAG="$$(cat /workspace/tag)"
+        gcloud run deploy "${_SERVICE}" \
+          --image "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:$$TAG" \
+          --region "${_REGION}" \
+          --ingress internal --allow-unauthenticated \
+          --cpu 4 --memory 8Gi \
+          --concurrency "${_CONCURRENCY}" \
+          --set-env-vars "OLLAMA_NUM_PARALLEL=${_CONCURRENCY}" \
+          --min-instances 0 --max-instances 2 \
+          --timeout 300 --quiet
+        echo
+        echo "Point the backend at it:"
+        gcloud run services describe "${_SERVICE}" --region "${_REGION}" \
+          --format 'value(status.url)' | sed 's#$$#/v1#'
+
+timeout: 3600s
