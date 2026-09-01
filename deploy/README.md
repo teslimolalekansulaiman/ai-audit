@@ -76,6 +76,19 @@ gcloud artifacts repositories create eaudit \
   --repository-format=docker --location="$REGION"
 ```
 
+Then turn on Private Google Access for the subnet the services will use. The
+deployment routes all outbound traffic through the VPC (see *How the three
+services reach each other*), and without this the VPC cannot reach Google's own
+APIs once that is on:
+
+```bash
+gcloud compute networks subnets update default \
+  --region="$REGION" --enable-private-ip-google-access
+```
+
+If you use a network other than `default`, name it in `_NETWORK` and `_SUBNET`
+when you submit the build, and enable the flag on that subnet instead.
+
 ## 3 · Create the database
 
 ```bash
@@ -217,6 +230,17 @@ decides where traffic may come from; the IAM flag decides whether a caller must
 present a token. Only the project's network reaches the backend and the model
 service, and callers inside it need no token - which matters because the caller
 is nginx, and nginx cannot mint a Google identity token.
+
+**All traffic, not private ranges only.** Internal ingress admits a caller on the
+strength of the request having crossed the VPC, not on who sent it. Both calls
+here are made to `*.run.app` names, which resolve to public Google addresses and
+are therefore not private ranges: under `--vpc-egress private-ranges-only` they
+would leave by the public path, arrive from outside the network, and be refused.
+The frontend failure is the visible one - nginx never reaches the backend and the
+app serves a blank shell - and it looks like a broken build rather than a routing
+setting. `all-traffic` is why Private Google Access is enabled in step 2; with
+direct egress it adds no charge, and nothing in the application calls the public
+internet once the model runs in-project, so no Cloud NAT is needed.
 
 ## The provider is configuration, not code
 

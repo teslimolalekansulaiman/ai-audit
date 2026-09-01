@@ -110,6 +110,16 @@ steps:
   # This application has no authentication of its own, so a public frontend is
   # an open API; publishing one is a deliberate add-iam-policy-binding rather
   # than a flag left at its default here.
+  #
+  # `--vpc-egress all-traffic` is what makes the sentence above true, and
+  # `private-ranges-only` would quietly falsify it. A service counts as internal
+  # to an internal-ingress target only when its request actually traverses the
+  # VPC, and both call targets here are `*.run.app` names on public Google
+  # addresses - not private ranges. Under `private-ranges-only` those calls take
+  # the public path, arrive from outside, and are refused: nginx cannot reach the
+  # backend at all, and the app serves a blank shell. Routing everything through
+  # the VPC costs nothing extra with direct egress, and needs Private Google
+  # Access on the subnet so Google APIs stay reachable once it is on.
   - id: deploy-backend
     name: gcr.io/google.com/cloudsdktool/cloud-sdk
     entrypoint: bash
@@ -138,7 +148,7 @@ steps:
           --region "${_REGION}" \
           --ingress internal --allow-unauthenticated \
           --network "${_NETWORK}" --subnet "${_SUBNET}" \
-          --vpc-egress private-ranges-only \
+          --vpc-egress all-traffic \
           --set-cloudsql-instances "${_SQL_INSTANCE}" \
           --set-secrets "DATABASE_URL=${_DB_SECRET}:latest" \
           --set-env-vars "$$MODEL_ENV" \
@@ -163,7 +173,7 @@ steps:
           --region "${_REGION}" \
           --no-allow-unauthenticated \
           --network "${_NETWORK}" --subnet "${_SUBNET}" \
-          --vpc-egress private-ranges-only \
+          --vpc-egress all-traffic \
           --set-env-vars "API_UPSTREAM=$$BACKEND_URL" \
           --cpu 1 --memory 512Mi --concurrency 80 \
           --min-instances 0 --max-instances "${_MAX_INSTANCES}" \
