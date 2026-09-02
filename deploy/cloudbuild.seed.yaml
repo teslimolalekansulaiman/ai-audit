@@ -1,0 +1,63 @@
+# Load the demonstration taxpayers, as a build rather than by hand.
+#
+# The seed is a Cloud Run job, and creating or running a job needs
+# run.jobs.create / run.jobs.run - which an operator who can deploy *services*
+# does not necessarily hold. The build identity does, so the job is deployed
+# and executed here instead. Same reasoning as the ensure-repo step in
+# cloudbuild.yaml: the build can do what the operator cannot.
+#
+# Ten illustrative taxpayers, and every case empty. Useful for a demonstration,
+# wrong for anything holding real data - which is why it is a separate config
+# that has to be asked for, rather than a step in the main build.
+#
+# The image is not built here. It is the one the application deploy already
+# pushed, named by the same commit, so the seed runs exactly the code that is
+# serving.
+
+substitutions:
+  _REGION: me-central2
+  _REPO: eaudit
+  _BACKEND: eaudit-backend
+  _SEED_JOB: eaudit-seed
+  _SQL_INSTANCE: ''              # PROJECT:REGION:INSTANCE
+  _DB_SECRET: eaudit-database-url
+  _RUN_SA: ''                    # eaudit-run@PROJECT.iam.gserviceaccount.com
+  # The job reaches Cloud SQL over the VPC, exactly as the migration job does.
+  # Without these a private-IP database is unreachable and the job times out
+  # against a socket that never answers.
+  _NETWORK: default
+  _SUBNET: default
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+
+steps:
+  - id: seed
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        # Omitted rather than passed blank: gcloud rejects an empty value.
+        SA_FLAG=""
+        if [ -n "${_RUN_SA}" ]; then SA_FLAG="--service-account=${_RUN_SA}"; fi
+
+        IMAGE="${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_BACKEND}:${SHORT_SHA}"
+        echo "Seeding from $$IMAGE"
+
+        gcloud run jobs deploy "${_SEED_JOB}" \
+          --image "$$IMAGE" --region "${_REGION}" \
+          --set-cloudsql-instances "${_SQL_INSTANCE}" \
+          --set-secrets "DATABASE_URL=${_DB_SECRET}:latest" \
+          --set-env-vars SEED_DEMO_DATA=1 \
+          --network "${_NETWORK}" --subnet "${_SUBNET}" \
+          --vpc-egress all-traffic \
+          $$SA_FLAG \
+          --command /usr/local/bin/docker-entrypoint.sh --args true \
+          --max-retries 0 --task-timeout 10m --quiet
+
+        # The seed is a no-op once cases exist, so re-running this is safe.
+        gcloud run jobs execute "${_SEED_JOB}" --region "${_REGION}" --wait
+
+timeout: 900s
