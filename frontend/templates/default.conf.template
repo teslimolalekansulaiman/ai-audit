@@ -36,17 +36,23 @@ server {
         proxy_ssl_server_name on;
         proxy_set_header Host $proxy_host;
 
-        # Dropped, not forwarded. A caller who authenticated to *this* service
-        # carries a token minted for this service's address; handing it to the
-        # backend presents the wrong audience, and Cloud Run answers 401. The
-        # symptom is narrow and confusing - the app loads, because nginx serves
-        # it directly, and every /api call fails - and it appears only for
-        # callers that authenticate by header, so a browser session works while
-        # `gcloud run services proxy` does not.
+        # Forwarded deliberately, and it only works alongside a custom audience
+        # on the backend.
         #
-        # The backend deploys --allow-unauthenticated behind internal ingress:
-        # it is reached only from inside the VPC and wants no credential at all.
-        proxy_set_header Authorization "";
+        # `--allow-unauthenticated` grants allUsers the invoker role, which an
+        # organisation enforcing domain-restricted sharing refuses - while the
+        # deploy still succeeds. The backend then requires a credential, and
+        # nginx cannot mint one: it has no identity of its own to present.
+        #
+        # So the caller's own token is passed through. That token is minted for
+        # *this* service's address, which the backend would normally reject as
+        # the wrong audience, so the backend registers this service's URL as a
+        # custom audience and accepts it. The caller is then authorised by the
+        # backend's own invoker binding.
+        #
+        # Where allUsers is permitted, none of this is needed: grant it on the
+        # backend, drop the header instead, and let the hop be anonymous.
+        proxy_set_header Authorization $http_authorization;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
