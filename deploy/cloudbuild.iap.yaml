@@ -107,7 +107,15 @@ steps:
             echo "    Not necessarily a problem: grant it on the project instead,"
             echo "    which covers every IAP resource in it:"
             echo ""
-            echo "      gcloud projects add-iam-policy-binding \$PROJECT \\"
+            # A literal dollar is written $$ in a build config. Backslash
+            # escaping is the shell's, and the build parser never gets that
+            # far: it reads the name that follows as a substitution and
+            # rejects the whole file - "key in the template is not a valid
+            # built-in substitution" - before a step ever runs. This applies
+            # inside comments too, since the parser sees the script as one
+            # string and not as code. So \$$ below is both escapes at once:
+            # the parser leaves a backslash-dollar, the shell prints a dollar.
+            echo "      gcloud projects add-iam-policy-binding \$$PROJECT \\"
             echo "        --member=\"$$member\" \\"
             echo "        --role=roles/iap.httpsResourceAccessor --condition=None"
           fi
