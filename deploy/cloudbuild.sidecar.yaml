@@ -182,6 +182,15 @@ steps:
                     # this crosses no network and needs no credential.
                     - name: OPENAI_COMPATIBLE_BASE_URL
                       value: http://localhost:11434/v1
+                    # A placeholder, and it has to be here. Ollama checks no
+                    # credential, but the OpenAI-compatible client refuses to
+                    # make the call without one - "Missing credentials. Please
+                    # pass an api_key" - which reads as a configuration mistake
+                    # rather than a client requirement. Nothing authenticates
+                    # against this value; the sidecar is reached on localhost
+                    # and is not addressable from anywhere else.
+                    - name: OPENAI_COMPATIBLE_API_KEY
+                      value: ollama-local
                     - name: LLM_EMBEDDING_MODEL
                       value: ${_MODELS}
                     # 60s is comfortable against a GPU and tight against a cold
