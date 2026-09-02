@@ -28,10 +28,16 @@ COPY backend/pyproject.toml ./
 COPY backend/app ./app
 COPY backend/alembic ./alembic
 COPY backend/alembic.ini ./
-# The Anthropic extra ships in the image so LLM_TARGET=anthropic is a matter of
-# setting a key, not of rebuilding. It is an optional dependency of the package,
-# imported only by app/llm/adapters/anthropic_adapter.py.
-RUN pip install --no-cache-dir ".[anthropic]"
+# Both adapter extras ship in the image, so choosing a target is a matter of
+# setting environment variables rather than rebuilding.
+#
+# `llm` is LiteLLM, which serves LLM_TARGET=openai_compatible - the target an
+# in-project Ollama is reached through. Without it the deployment looks correct
+# and fails at the first call: readiness reports model_configured because the
+# configuration is present, and the adapter then cannot import. Every embedding
+# raises "litellm is not installed", which reads as a model problem rather than
+# a missing dependency.
+RUN pip install --no-cache-dir ".[anthropic,llm]"
 
 # Served by the application at /, which app/main.py mounts when it is present.
 COPY --from=frontend /frontend/dist ./static
