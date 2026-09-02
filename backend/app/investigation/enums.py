@@ -302,7 +302,26 @@ class CorrespondenceStatus(StrEnum):
     DRAFT = "DRAFT"
     IN_REVIEW = "IN_REVIEW"
     APPROVED = "APPROVED"
+    #: Already gone to the taxpayer, and recorded here afterwards. The platform
+    #: still sends nothing: this says an auditor sent it and is telling the case
+    #: file so, which is a different fact from a draft somebody approved.
+    SENT = "SENT"
     SUPERSEDED = "SUPERSEDED"
+
+
+class CorrespondenceOrigin(StrEnum):
+    """Who wrote the letter on the record.
+
+    A composed draft is the platform's wording, built from approved request
+    items and open to the auditor's edits. A recorded one is the email the
+    auditor actually sent, pasted in afterwards with whatever went out with it.
+    The two are kept apart because they answer different questions - what we
+    propose to say, and what the taxpayer was actually told - and because a
+    record of something already sent must never be superseded by a new draft.
+    """
+
+    COMPOSED = "COMPOSED"
+    RECORDED = "RECORDED"
 
 
 class OutcomeStatus(StrEnum):
@@ -488,6 +507,8 @@ class EventType(StrEnum):
     DECISION_RECORDED = "DECISION_RECORDED"
     RECOMMENDATION_EDITED = "RECOMMENDATION_EDITED"
     CORRESPONDENCE_DRAFTED = "CORRESPONDENCE_DRAFTED"
+    #: An auditor recorded correspondence they had already sent.
+    CORRESPONDENCE_RECORDED = "CORRESPONDENCE_RECORDED"
     CORRESPONDENCE_UPDATED = "CORRESPONDENCE_UPDATED"
     CORRESPONDENCE_APPROVED = "CORRESPONDENCE_APPROVED"
     FINDING_EDITED = "FINDING_EDITED"

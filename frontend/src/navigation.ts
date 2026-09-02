@@ -20,6 +20,20 @@ export const INVESTIGATION_TABS = [
 ] as const
 
 /**
+ * Documents holds two sections, in the order the work happens.
+ *
+ * An audit starts by asking: an email goes to the taxpayer saying what is
+ * required and enclosing the schedule they are to fill in. What comes back is
+ * the pack. Those are two different things - one is what we said, the other is
+ * what we were given - and keeping the record of the ask beside the answers is
+ * what lets an auditor read a file against what was actually requested.
+ */
+export const DOCUMENT_SECTIONS = [
+  { key: 'correspondence', label: 'Correspondence to taxpayer' },
+  { key: 'received', label: 'Received documents' },
+] as const
+
+/**
  * Analysis holds four sections at a second level.
  *
  * They are sections rather than tabs because they are one activity seen at
@@ -41,11 +55,21 @@ export const CASE_TABS = [
 ] as const
 
 export type InvestigationTabKey = (typeof INVESTIGATION_TABS)[number]['key']
+export type DocumentSectionKey = (typeof DOCUMENT_SECTIONS)[number]['key']
 export type AnalysisSectionKey = (typeof ANALYSIS_SECTIONS)[number]['key']
 export type CaseTabKey = (typeof CASE_TABS)[number]['key']
 export type TabKey = InvestigationTabKey | CaseTabKey
 
 export const DEFAULT_CASE_TAB: TabKey = 'documents'
+/**
+ * Documents opens on what came back.
+ *
+ * The correspondence is written once and read occasionally; the pack is worked
+ * every time the tab is opened, and the button that runs the investigation is
+ * on it. Landing on the section that is used most is worth more than landing
+ * on the one that happens to come first in the workflow.
+ */
+export const DEFAULT_DOCUMENT_SECTION: DocumentSectionKey = 'received'
 export const DEFAULT_ANALYSIS_SECTION: AnalysisSectionKey = 'overview'
 
 export function isInvestigationTab(tab: TabKey): tab is InvestigationTabKey {

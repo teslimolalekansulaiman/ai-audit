@@ -43,6 +43,7 @@ from .enums import (
     Applicability,
     AuditorDecision,
     ClassifiedBy,
+    CorrespondenceOrigin,
     CorrespondenceStatus,
     CorrespondenceType,
     DatasetKind,
@@ -667,11 +668,19 @@ class Finding(Base):
 
 # ------------------------------------------------------- taxpayer correspondence
 class Correspondence(Base):
-    """A drafted letter to the taxpayer, always editable and never auto-sent.
+    """One letter to the taxpayer: drafted here, or sent elsewhere and recorded.
 
     Kept apart from the structured TaxpayerRequest it was drafted from, so the
     ask and its wording can each change without disturbing the other, and so a
     findings communication - which has no request behind it - fits the same shape.
+
+    A recorded letter is the same row with :attr:`origin` set to ``RECORDED``:
+    the email an auditor actually sent, pasted in afterwards with the workbooks
+    that went out attached to it. It shares this table rather than getting its
+    own because the question the case file has to answer is "what has the
+    taxpayer been told", and an answer split across two tables is one an auditor
+    has to assemble. What separates the two is enforced rather than implied: a
+    new draft never supersedes a record of something already sent.
     """
 
     __tablename__ = "correspondence"
@@ -694,6 +703,20 @@ class Correspondence(Base):
         nullable=False,
         default=CorrespondenceStatus.DRAFT,
     )
+    #: Whether the platform composed this or the auditor recorded what they sent.
+    origin: Mapped[CorrespondenceOrigin] = mapped_column(
+        SAEnum(CorrespondenceOrigin, name="correspondence_origin"),
+        nullable=False,
+        default=CorrespondenceOrigin.COMPOSED,
+        index=True,
+    )
+    #: Who it went to, as the auditor addressed them. Free text: a taxpayer
+    #: contact is an email address on one case and a person's name on the next,
+    #: and demanding one shape would lose the other.
+    recipient: Mapped[str] = mapped_column(String(255), nullable=False, server_default="")
+    #: When it actually went out. Set on a recorded letter, and the thing that
+    #: distinguishes correspondence from a draft of it.
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     round_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
     subject: Mapped[str] = mapped_column(Text, nullable=False)
@@ -708,6 +731,37 @@ class Correspondence(Base):
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = _now()
     updated_at: Mapped[datetime] = _now()
+
+    attachments: Mapped[list["CorrespondenceAttachment"]] = relationship(
+        cascade="all, delete-orphan", lazy="selectin", order_by="CorrespondenceAttachment.created_at"
+    )
+
+
+class CorrespondenceAttachment(Base):
+    """One workbook that went out with a letter.
+
+    A link rather than a column on the document, because the same blank template
+    is sent again with the follow-up and the case file should say so once per
+    letter rather than hold two copies of an identical file.
+    """
+
+    __tablename__ = "correspondence_attachments"
+    __table_args__ = (
+        UniqueConstraint("correspondence_id", "document_id", name="uq_correspondence_attachment"),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    correspondence_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("correspondence.id", ondelete="CASCADE"), index=True
+    )
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("case_documents.id", ondelete="CASCADE"), index=True
+    )
+    #: What the auditor said this attachment is for, in their words. The
+    #: platform does not read the file, so this is the only description of it
+    #: that means anything.
+    note: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    created_at: Mapped[datetime] = _now()
 
 
 # --------------------------------------------------- finalized investigation

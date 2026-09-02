@@ -435,6 +435,66 @@ export const investigationApi = {
     })
   },
 
+  /**
+   * Records an email the auditor has already sent, with whatever went out with
+   * it. Multipart rather than JSON because the attachments are the point: the
+   * blank schedule the taxpayer is being asked to fill in belongs with the
+   * email that asked for it.
+   */
+  async recordSentCorrespondence(
+    caseId: string,
+    payload: {
+      subject: string
+      body: string
+      recipient?: string
+      sentAt?: string | null
+      kind?: string
+    },
+    files: File[],
+  ): Promise<{ correspondence: Correspondence; rejected: { filename: string; reason: string }[] }> {
+    const form = new FormData()
+    form.append('subject', payload.subject)
+    form.append('body', payload.body)
+    if (payload.recipient) form.append('recipient', payload.recipient)
+    if (payload.sentAt) form.append('sent_at', payload.sentAt)
+    if (payload.kind) form.append('kind', payload.kind)
+    for (const file of files) form.append('files', file)
+    return request(`/cases/${caseId}/investigation/correspondence/sent`, {
+      method: 'POST',
+      body: form,
+    })
+  },
+
+  addCorrespondenceAttachments(
+    caseId: string,
+    correspondenceId: string,
+    files: File[],
+  ): Promise<{ correspondence: Correspondence; rejected: { filename: string; reason: string }[] }> {
+    const form = new FormData()
+    for (const file of files) form.append('files', file)
+    return request(`/cases/${caseId}/investigation/correspondence/${correspondenceId}/attachments`, {
+      method: 'POST',
+      body: form,
+    })
+  },
+
+  removeCorrespondenceAttachment(
+    caseId: string,
+    correspondenceId: string,
+    documentId: string,
+  ): Promise<Correspondence> {
+    return request(
+      `/cases/${caseId}/investigation/correspondence/${correspondenceId}/attachments/${documentId}`,
+      { method: 'DELETE' },
+    )
+  },
+
+  deleteCorrespondence(caseId: string, correspondenceId: string): Promise<void> {
+    return request(`/cases/${caseId}/investigation/correspondence/${correspondenceId}`, {
+      method: 'DELETE',
+    })
+  },
+
   updateCorrespondence(
     caseId: string,
     correspondenceId: string,

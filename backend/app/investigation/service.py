@@ -21,6 +21,7 @@ from ..domain.documents import (
 )
 from ..domain.legal_basis import reference_for
 from ..domain.money import MaterialityPolicy, quantise
+from ..domain.spreadsheet import SpreadsheetError, checksum, inspect_workbook
 from ..models import AuditCase, CaseDocument, Taxpayer
 from ..rules.coverage import DocumentCoverage
 from ..rules.rulebook import Phase, rulebook
@@ -36,6 +37,7 @@ from .enums import (
     CLEAN_STATUSES,
     RECONCILIATION_SIDES,
     AuditorDecision,
+    CorrespondenceOrigin,
     CorrespondenceStatus,
     CorrespondenceType,
     DatasetKind,
@@ -56,6 +58,7 @@ from .models import (
     AuditFlag,
     CaseProbe,
     Correspondence,
+    CorrespondenceAttachment,
     Dataset,
     EvidenceRecommendation,
     EvidenceSubmission,
@@ -2530,6 +2533,76 @@ async def _case_header(session: AsyncSession, case_id: uuid.UUID) -> corr.CaseHe
     )
 
 
+def _letter_date(letter: Correspondence) -> str:
+    """When a letter went out, or when it was approved to go.
+
+    A recorded letter states the day it was sent; an approved draft states the
+    day it was cleared to send. Reporting the second as though it were the first
+    would date the audit trail by the wrong event, so each says which it is.
+    """
+    if letter.sent_at is not None:
+        return f"sent {letter.sent_at.date().isoformat()}"
+    if letter.approved_at is not None:
+        return f"approved {letter.approved_at.date().isoformat()}"
+    return "draft"
+
+
+async def _attachment_links(
+    session: AsyncSession, correspondence_id: uuid.UUID
+) -> list[CorrespondenceAttachment]:
+    """The attachment rows for one letter, in the order they were added.
+
+    Queried rather than read off the relationship. A letter this request just
+    created has nothing loaded on it, and touching a relationship lazily inside
+    async code raises instead of loading - which took down the drafting path
+    the moment the attachment list was added to every letter's output.
+    """
+    return list(
+        (
+            await session.execute(
+                select(CorrespondenceAttachment)
+                .where(CorrespondenceAttachment.correspondence_id == correspondence_id)
+                .order_by(CorrespondenceAttachment.created_at)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+async def _attachments_out(
+    session: AsyncSession, record: Correspondence
+) -> list[S.CorrespondenceAttachmentOut]:
+    """What went out with a letter, without loading the files themselves."""
+    links = await _attachment_links(session, record.id)
+    if not links:
+        return []
+    rows = (
+        await session.execute(
+            select(
+                CaseDocument.id,
+                CaseDocument.filename,
+                CaseDocument.size_bytes,
+                CaseDocument.sheet_names,
+                CaseDocument.uploaded_at,
+            ).where(CaseDocument.id.in_([link.document_id for link in links]))
+        )
+    ).all()
+    found = {row.id: row for row in rows}
+    return [
+        S.CorrespondenceAttachmentOut(
+            document_id=row.id,
+            filename=row.filename,
+            size_bytes=row.size_bytes,
+            sheet_names=list(row.sheet_names or []),
+            note=link.note,
+            uploaded_at=row.uploaded_at,
+        )
+        for link in links
+        if (row := found.get(link.document_id)) is not None
+    ]
+
+
 async def _correspondence_out(session: AsyncSession, record: Correspondence) -> S.CorrespondenceOut:
     request_number, related = "", []
     if record.request_id is not None:
@@ -2554,6 +2627,10 @@ async def _correspondence_out(session: AsyncSession, record: Correspondence) -> 
         kind=record.kind,
         kind_label=CORRESPONDENCE_LABELS[record.kind],
         status=record.status,
+        origin=record.origin,
+        recipient=record.recipient,
+        sent_at=record.sent_at,
+        attachments=await _attachments_out(session, record),
         version=record.version,
         round_number=record.round_number,
         subject=record.subject,
@@ -2583,6 +2660,226 @@ async def correspondence_view(session: AsyncSession, case_id: uuid.UUID) -> S.Co
         )
     ).scalars()
     return S.CorrespondenceView(items=[await _correspondence_out(session, r) for r in records])
+
+
+# ------------------------------------------------ correspondence already sent
+#: One file the auditor sent to the taxpayer: what they called it, what the
+#: browser said it was, and its bytes. A tuple rather than an upload object so
+#: nothing in this layer knows about HTTP.
+OutboundFile = tuple[str, str, bytes]
+
+
+async def _store_outbound(
+    session: AsyncSession, case_id: uuid.UUID, filename: str, content_type: str, data: bytes
+) -> CaseDocument:
+    """Files one workbook as having gone *to* the taxpayer.
+
+    Deliberately not the inbound path. Nothing is classified and no dataset is
+    built: the file is usually a blank template, and a blank sales-register
+    template reads as a sales register carrying no invoices - a population of
+    nothing, behind which every check would report a clean file.
+
+    Sending the same template again is not a new document. The checksum guard
+    that stops evidence being attached twice would otherwise refuse the
+    follow-up email that legitimately encloses the same blank schedule, so an
+    identical outbound file is reused and linked to both letters. An identical
+    file that arrived as *evidence* is a different matter and is refused: the
+    two directions must not be confused in the record.
+    """
+    info = inspect_workbook(filename, data)  # raises SpreadsheetError on anything else
+    digest = checksum(data)
+
+    existing = await session.scalar(
+        select(CaseDocument).where(CaseDocument.case_id == case_id, CaseDocument.sha256 == digest)
+    )
+    if existing is not None:
+        if existing.pack is not DocumentPack.OUTBOUND:
+            raise SpreadsheetError(
+                f"'{existing.filename}' is already on this case as a document received from the "
+                "taxpayer. The same file cannot also be recorded as one sent to them."
+            )
+        return existing
+
+    document = CaseDocument(
+        case_id=case_id,
+        document_kind=DocumentKind.OTHER,
+        pack=DocumentPack.OUTBOUND,
+        # Nothing will validate it, so nothing may claim it was validated.
+        validation_status=ValidationStatus.UPLOADED,
+        filename=filename,
+        content_type=content_type or "application/octet-stream",
+        size_bytes=len(data),
+        sha256=digest,
+        sheet_names=list(info.sheet_names),
+        total_rows=info.total_rows,
+        data=data,
+    )
+    session.add(document)
+    await session.flush()
+    return document
+
+
+async def _link_outbound(
+    session: AsyncSession,
+    record: Correspondence,
+    files: Sequence[OutboundFile],
+) -> list[dict]:
+    """Attaches each file to a letter, reporting the ones that could not be."""
+    rejected: list[dict] = []
+    linked = {link.document_id for link in await _attachment_links(session, record.id)}
+    for filename, content_type, data in files:
+        try:
+            document = await _store_outbound(session, record.case_id, filename, content_type, data)
+        except SpreadsheetError as error:
+            rejected.append({"filename": filename, "reason": str(error)})
+            continue
+        if document.id in linked:
+            continue
+        session.add(CorrespondenceAttachment(correspondence_id=record.id, document_id=document.id))
+        linked.add(document.id)
+    await session.flush()
+    return rejected
+
+
+async def record_sent_correspondence(
+    session: AsyncSession,
+    case_id: uuid.UUID,
+    *,
+    kind: CorrespondenceType,
+    subject: str,
+    body: str,
+    recipient: str,
+    sent_at: datetime | None,
+    files: Sequence[OutboundFile] = (),
+    actor: str = "Auditor",
+) -> tuple[Correspondence, list[dict]]:
+    """Records an email the auditor has already sent, and what went with it.
+
+    The platform sends nothing and this does not pretend otherwise: it is the
+    auditor's account of what the taxpayer was told, filed where the answers to
+    it will be. Kept verbatim - no drafting, no reformatting and no check for
+    internal vocabulary, because that guard exists to stop *the platform*
+    putting flag codes into a letter, and this letter has already gone.
+    """
+    round_ = await resolve_round(session, case_id, None)
+    record = Correspondence(
+        case_id=case_id,
+        kind=kind,
+        status=CorrespondenceStatus.SENT,
+        origin=CorrespondenceOrigin.RECORDED,
+        round_number=round_.round_number if round_ else None,
+        subject=subject.strip(),
+        body=body,
+        generated_body="",
+        recipient=recipient.strip(),
+        sent_at=sent_at or datetime.now(UTC),
+        # The audit trail for a recorded letter is who filed it and when. There
+        # is no composition to account for: nothing here was generated.
+        provenance={"recorded_by": actor},
+        auditor_edited=False,
+    )
+    session.add(record)
+    await session.flush()
+
+    rejected = await _link_outbound(session, record, files)
+    await record_event(
+        session,
+        case_id=case_id,
+        round_number=record.round_number,
+        event_type=EventType.CORRESPONDENCE_RECORDED,
+        title=f"{CORRESPONDENCE_LABELS[kind]} recorded as sent",
+        detail={
+            "subject": record.subject,
+            "recipient": record.recipient,
+            "attachments": len(await _attachment_links(session, record.id)),
+        },
+        actor=actor,
+    )
+    return record, rejected
+
+
+async def add_correspondence_attachments(
+    session: AsyncSession,
+    case_id: uuid.UUID,
+    correspondence_id: uuid.UUID,
+    files: Sequence[OutboundFile],
+) -> tuple[Correspondence | None, list[dict]]:
+    """Adds files to a letter already on the record."""
+    record = await session.get(Correspondence, correspondence_id)
+    if record is None or record.case_id != case_id:
+        return None, []
+    return record, await _link_outbound(session, record, files)
+
+
+async def remove_correspondence_attachment(
+    session: AsyncSession, case_id: uuid.UUID, correspondence_id: uuid.UUID, document_id: uuid.UUID
+) -> Correspondence | None:
+    """Detaches one file, and discards it if no other letter enclosed it."""
+    record = await session.get(Correspondence, correspondence_id)
+    if record is None or record.case_id != case_id:
+        return None
+
+    await session.execute(
+        delete(CorrespondenceAttachment).where(
+            CorrespondenceAttachment.correspondence_id == correspondence_id,
+            CorrespondenceAttachment.document_id == document_id,
+        )
+    )
+    await session.flush()
+    await _discard_unlinked_outbound(session, case_id, document_id)
+    return record
+
+
+async def delete_recorded_correspondence(
+    session: AsyncSession, case_id: uuid.UUID, correspondence_id: uuid.UUID
+) -> bool:
+    """Removes a letter the auditor recorded, with anything only it enclosed.
+
+    Only a recorded one. A composed draft is part of the case's own history -
+    it was produced from approved items and superseded by later versions - and
+    deleting that would remove a step the audit took rather than a note somebody
+    filed in the wrong place.
+    """
+    record = await session.get(Correspondence, correspondence_id)
+    if record is None or record.case_id != case_id:
+        return False
+    if record.origin is not CorrespondenceOrigin.RECORDED:
+        return False
+
+    documents = [link.document_id for link in await _attachment_links(session, record.id)]
+    await session.delete(record)
+    await session.flush()
+    for document_id in documents:
+        await _discard_unlinked_outbound(session, case_id, document_id)
+    return True
+
+
+async def _discard_unlinked_outbound(
+    session: AsyncSession, case_id: uuid.UUID, document_id: uuid.UUID
+) -> None:
+    """Deletes an outbound file no letter encloses any more.
+
+    Scoped to outbound documents on purpose: everything else on the case is
+    evidence, and evidence is never removed as a side effect of editing a
+    letter.
+    """
+    still_linked = await session.scalar(
+        select(func.count())
+        .select_from(CorrespondenceAttachment)
+        .where(CorrespondenceAttachment.document_id == document_id)
+    )
+    if still_linked:
+        return
+    document = await session.scalar(
+        select(CaseDocument).where(
+            CaseDocument.id == document_id,
+            CaseDocument.case_id == case_id,
+            CaseDocument.pack == DocumentPack.OUTBOUND,
+        )
+    )
+    if document is not None:
+        await session.delete(document)
+        await session.flush()
 
 
 async def draft_request_letter(
@@ -2803,6 +3100,10 @@ async def _store_draft(
                 select(Correspondence).where(
                     Correspondence.case_id == case_id,
                     Correspondence.status != CorrespondenceStatus.SUPERSEDED,
+                    # A record of what was actually sent is not a draft and is
+                    # never replaced by one. Superseding it would rewrite what
+                    # the taxpayer was told because we later worded it better.
+                    Correspondence.origin == CorrespondenceOrigin.COMPOSED,
                     supersede_filter,
                 )
             )
@@ -2873,6 +3174,12 @@ async def update_correspondence(
         edited = True
     if payload.due_at is not None:
         record.due_at = payload.due_at
+    # The record of what was sent, corrected. Not an edit to a draft's wording,
+    # so it does not mark the letter auditor-edited.
+    if payload.recipient is not None:
+        record.recipient = payload.recipient.strip()
+    if payload.sent_at is not None:
+        record.sent_at = payload.sent_at
     if edited:
         record.auditor_edited = True
     record.updated_at = datetime.now(UTC)
@@ -2958,7 +3265,9 @@ async def report_extras(session: AsyncSession, case_id: uuid.UUID) -> dict:
                 select(Correspondence)
                 .where(
                     Correspondence.case_id == case_id,
-                    Correspondence.status == CorrespondenceStatus.APPROVED,
+                    Correspondence.status.in_(
+                        (CorrespondenceStatus.APPROVED, CorrespondenceStatus.SENT)
+                    ),
                 )
                 .order_by(Correspondence.created_at)
             )
@@ -2967,8 +3276,7 @@ async def report_extras(session: AsyncSession, case_id: uuid.UUID) -> dict:
         .all()
     )
     correspondence = [
-        f"{CORRESPONDENCE_LABELS[letter.kind]} - {letter.subject} "
-        f"({letter.approved_at.date().isoformat() if letter.approved_at else 'draft'})"
+        f"{CORRESPONDENCE_LABELS[letter.kind]} - {letter.subject} ({_letter_date(letter)})"
         for letter in letters
     ]
 

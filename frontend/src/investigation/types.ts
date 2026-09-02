@@ -847,13 +847,36 @@ export type CorrespondenceKind =
   | 'FOLLOW_UP_REQUEST'
   | 'FINDINGS_COMMUNICATION'
 
-export type CorrespondenceState = 'DRAFT' | 'IN_REVIEW' | 'APPROVED' | 'SUPERSEDED'
+export type CorrespondenceState =
+  | 'DRAFT' | 'IN_REVIEW' | 'APPROVED'
+  /** Already sent, and recorded here afterwards. The platform sends nothing. */
+  | 'SENT'
+  | 'SUPERSEDED'
+
+/** Composed by the platform, or recorded by the auditor after they sent it. */
+export type CorrespondenceOrigin = 'COMPOSED' | 'RECORDED'
+
+/** One workbook that went out with a letter. */
+export interface CorrespondenceAttachment {
+  documentId: string
+  filename: string
+  sizeBytes: number
+  /** The tabs it holds. An outbound file is stored, never parsed. */
+  sheetNames: string[]
+  note: string
+  uploadedAt: string
+}
 
 export interface Correspondence {
   id: string
   kind: CorrespondenceKind
   kindLabel: string
   status: CorrespondenceState
+  origin: CorrespondenceOrigin
+  /** Who it went to, and when. Both empty on a draft nobody has sent. */
+  recipient: string
+  sentAt: string | null
+  attachments: CorrespondenceAttachment[]
   version: number
   roundNumber: number | null
   subject: string

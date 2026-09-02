@@ -112,6 +112,14 @@ class DocumentPack(StrEnum):
     #: something is evidence about the answer even when it answers nothing
     #: that was asked - and burying it in the initial pack loses that.
     UNSOLICITED = "UNSOLICITED"
+    #: Went the other way: a blank template or covering schedule the auditor
+    #: sent *to* the taxpayer with a request. It is part of the case record -
+    #: what was asked for, in the form it was asked in - and it is emphatically
+    #: not evidence. An empty template read as a register would classify as one,
+    #: contribute nothing to it, and put a population of zero rows behind checks
+    #: that would then report a clean file. So these are stored and never
+    #: parsed, never classified, and never counted as anything the taxpayer sent.
+    OUTBOUND = "OUTBOUND"
 
 
 class ValidationStatus(StrEnum):

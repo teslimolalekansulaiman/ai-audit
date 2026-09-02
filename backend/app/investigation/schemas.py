@@ -10,6 +10,7 @@ from ..domain.documents import DocumentKind, EvidenceSufficiency, ValidationStat
 from .enums import (
     Applicability,
     AuditorDecision,
+    CorrespondenceOrigin,
     CorrespondenceStatus,
     CorrespondenceType,
     EvidenceStatus,
@@ -1407,11 +1408,31 @@ class FindingUpdate(BaseModel):
 
 
 # --------------------------------------------------------- correspondence
+class CorrespondenceAttachmentOut(Model):
+    """One workbook that went out with a letter."""
+
+    document_id: uuid.UUID
+    filename: str
+    size_bytes: int
+    #: The tabs it holds, read when it was stored. The platform does not parse
+    #: an outbound file any further: a blank template has nothing to parse, and
+    #: reading one as a register would put an empty population behind the checks.
+    sheet_names: list[str] = []
+    note: str = ""
+    uploaded_at: datetime
+
+
 class CorrespondenceOut(Model):
     id: uuid.UUID
     kind: CorrespondenceType
     kind_label: str
     status: CorrespondenceStatus
+    #: Composed by the platform, or recorded by the auditor after sending it.
+    origin: CorrespondenceOrigin = CorrespondenceOrigin.COMPOSED
+    #: Who it was addressed to, and when it went out. Both empty on a draft.
+    recipient: str = ""
+    sent_at: datetime | None = None
+    attachments: list[CorrespondenceAttachmentOut] = []
     version: int
     round_number: int | None
     subject: str
@@ -1459,6 +1480,10 @@ class CorrespondenceUpdate(BaseModel):
     due_at: date | None = None
     status: CorrespondenceStatus | None = None
     approved_by: str | None = None
+    #: Recorded correspondence only: who it went to and when. Correcting either
+    #: is an edit to the record of what was sent, not to a draft of it.
+    recipient: str | None = None
+    sent_at: datetime | None = None
 
 
 # ---------------------------------------------------- investigation outcome

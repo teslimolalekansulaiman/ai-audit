@@ -4,8 +4,8 @@ import type {
   EvidenceView, InvestigationSummary, OutcomeView, TimelineEntry,
 } from '../../investigation/types'
 import {
-  DEFAULT_ANALYSIS_SECTION, INVESTIGATION_TABS,
-  type AnalysisSectionKey, type InvestigationTabKey,
+  DEFAULT_ANALYSIS_SECTION, DEFAULT_DOCUMENT_SECTION, DOCUMENT_SECTIONS, INVESTIGATION_TABS,
+  type AnalysisSectionKey, type DocumentSectionKey, type InvestigationTabKey,
 } from '../../navigation'
 import { StateNotice } from '../StateNotice'
 import { AnalysisTab } from './AnalysisTab'
@@ -16,6 +16,7 @@ import { FindingsTab } from './FindingsTab'
 import { HistoryTab } from './HistoryTab'
 import { JourneyStrip } from './JourneyStrip'
 import { RequestTracking } from './RequestTracking'
+import { TaxpayerCorrespondenceTab } from './TaxpayerCorrespondenceTab'
 
 interface Props {
   caseId: string
@@ -31,6 +32,11 @@ interface Props {
  * validation, reconciliation, flags, the investigator, evidence, regulation,
  * the outcome - sits inside one of those three now, because the auditor is
  * working a case rather than touring an architecture.
+ *
+ * Documents holds two sections, the way Analysis holds four: what was asked of
+ * the taxpayer, and what came back. The ask used to live nowhere - a case could
+ * say what the platform proposed to write and what arrived, and nothing about
+ * the email that actually went out or the blank schedule enclosed with it.
  *
  * The round belongs to the workspace rather than to a tab: an auditor looking
  * at round 2 is looking at round 2 everywhere, and having each screen carry
@@ -51,6 +57,9 @@ export function InvestigationWorkspace({ caseId, tab, onSelectTab }: Props) {
   const [chatQuestion, setChatQuestion] = useState('')
   const [historyOpen, setHistoryOpen] = useState(false)
   const [section, setSection] = useState<AnalysisSectionKey>(DEFAULT_ANALYSIS_SECTION)
+  /** Documents holds two: what we asked for, and what came back. */
+  const [documentSection, setDocumentSection] =
+    useState<DocumentSectionKey>(DEFAULT_DOCUMENT_SECTION)
   /** null means "latest"; a number pins every tab to that round. */
   const [pinnedRound, setPinnedRound] = useState<number | null>(null)
 
@@ -232,21 +241,48 @@ export function InvestigationWorkspace({ caseId, tab, onSelectTab }: Props) {
           know to reach what changed. */}
       {tab === 'documents' ? (
         <div className="space-y-5">
-          {hasRequests && evidence ? (
-            <section>
-              <h2 className="text-sm font-semibold text-slate-900">
-                Requested and received · round {evidence.roundNumber}
-              </h2>
-              <p className="mt-0.5 mb-3 text-xs text-slate-500">
-                What was asked of the taxpayer, how far each answer got, and anything that arrived
-                against nothing we asked for.
-              </p>
-              <RequestTracking caseId={caseId} view={evidence} onRefresh={refresh} />
-            </section>
-          ) : null}
-          <DataDocumentsTab caseId={caseId} summary={summary} isRunning={isRunning}
-                            onRefresh={refresh} onRunRound={runRound}
-                            onClearAnalysis={clearAnalysis} />
+          {/* Chips, matching the second level inside Analysis: the tab bar above
+              is already underlined and a third control shaped like it reads as
+              the same one moved. */}
+          <nav className="flex flex-wrap items-center gap-1.5" aria-label="Document sections">
+            {DOCUMENT_SECTIONS.map((entry) => (
+              <button
+                key={entry.key}
+                type="button"
+                onClick={() => setDocumentSection(entry.key)}
+                aria-current={documentSection === entry.key ? 'page' : undefined}
+                className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                  documentSection === entry.key
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:text-slate-900 hover:ring-slate-300'
+                }`}
+              >
+                {entry.label}
+              </button>
+            ))}
+          </nav>
+
+          {documentSection === 'correspondence' ? (
+            <TaxpayerCorrespondenceTab caseId={caseId} />
+          ) : (
+            <>
+              {hasRequests && evidence ? (
+                <section>
+                  <h2 className="text-sm font-semibold text-slate-900">
+                    Requested and received · round {evidence.roundNumber}
+                  </h2>
+                  <p className="mt-0.5 mb-3 text-xs text-slate-500">
+                    What was asked of the taxpayer, how far each answer got, and anything that arrived
+                    against nothing we asked for.
+                  </p>
+                  <RequestTracking caseId={caseId} view={evidence} onRefresh={refresh} />
+                </section>
+              ) : null}
+              <DataDocumentsTab caseId={caseId} summary={summary} isRunning={isRunning}
+                                onRefresh={refresh} onRunRound={runRound}
+                                onClearAnalysis={clearAnalysis} />
+            </>
+          )}
         </div>
       ) : null}
 
