@@ -267,7 +267,7 @@ def _identity_fields(kind: DocumentKind) -> tuple[str, ...]:
             return ("transaction_date", "description")
         case DocumentKind.TRIAL_BALANCE:
             return ("gl_account_code", "account_name")
-        case DocumentKind.CUSTOMS_IMPORT:
+        case DocumentKind.CUSTOMS_IMPORT | DocumentKind.CUSTOMS_EXPORT:
             # Either number identifies the declaration. A register that carries
             # only the provisional one is still a register of declarations, and
             # requiring the final number would discard every line of it as a

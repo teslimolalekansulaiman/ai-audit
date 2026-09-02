@@ -31,6 +31,11 @@ class DocumentKind(StrEnum):
     GENERAL_LEDGER = "GENERAL_LEDGER"
     POS_REPORT = "POS_REPORT"
     CUSTOMS_IMPORT = "CUSTOMS_IMPORT"
+    #: The other direction of the same customs system: goods that left. What a
+    #: zero-rated sale is evidenced by, and a different document from the
+    #: export documentation below - that is a certificate for one supply, this
+    #: is the register of every declaration in the period.
+    CUSTOMS_EXPORT = "CUSTOMS_EXPORT"
     EXPORT_DOCUMENTATION = "EXPORT_DOCUMENTATION"
     CONTRACT = "CONTRACT"
     PAYMENT_EVIDENCE = "PAYMENT_EVIDENCE"
@@ -53,6 +58,7 @@ DOCUMENT_KIND_LABELS: dict[DocumentKind, str] = {
     DocumentKind.GENERAL_LEDGER: "General ledger",
     DocumentKind.POS_REPORT: "POS report",
     DocumentKind.CUSTOMS_IMPORT: "Import Declarations",
+    DocumentKind.CUSTOMS_EXPORT: "Export Declarations",
     DocumentKind.EXPORT_DOCUMENTATION: "Export documentation",
     DocumentKind.CONTRACT: "Contracts",
     DocumentKind.PAYMENT_EVIDENCE: "Payment evidence",
@@ -72,20 +78,26 @@ CORE_PACK: tuple[DocumentKind, ...] = (
 
 #: Kinds that always have a place on the pack, whether or not one is attached.
 #:
-#: The three core documents, and the import declarations. Imports are not part
-#: of the core VAT arithmetic - a return reconciles against the two registers
-#: with or without them - so they are not in :data:`CORE_PACK` and the readiness
-#: message does not count them against it. But an import register is read as
-#: data, checked by its own rules, and asked for often enough that a slot which
-#: only appears once something has been dropped on it is a slot an auditor does
-#: not know exists. Anything else appears once a sheet is assigned to it.
-PINNED_SLOTS: tuple[DocumentKind, ...] = (*CORE_PACK, DocumentKind.CUSTOMS_IMPORT)
+#: The three core documents, and both directions of the customs register.
+#: Neither direction is part of the core VAT arithmetic - a return reconciles
+#: against the two registers with or without them - so they are not in
+#: :data:`CORE_PACK` and the readiness message does not count them against it.
+#: But both are read as data, checked by their own rules, and asked for often
+#: enough that a slot which only appears once something has been dropped on it
+#: is a slot an auditor does not know exists. Anything else appears once a sheet
+#: is assigned to it.
+PINNED_SLOTS: tuple[DocumentKind, ...] = (
+    *CORE_PACK,
+    DocumentKind.CUSTOMS_IMPORT,
+    DocumentKind.CUSTOMS_EXPORT,
+)
 
 #: Kinds an auditor can attach to the pack, in display order. Everything the
 #: taxonomy knows, so nothing an auditor holds is turned away.
 ATTACHABLE_KINDS: tuple[DocumentKind, ...] = (
     *CORE_PACK,
     DocumentKind.CUSTOMS_IMPORT,
+    DocumentKind.CUSTOMS_EXPORT,
     DocumentKind.TRIAL_BALANCE,
     DocumentKind.GENERAL_LEDGER,
     DocumentKind.BANK_STATEMENT,

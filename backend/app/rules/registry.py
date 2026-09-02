@@ -195,26 +195,32 @@ class LedgerView:
 
 
 @dataclass(slots=True)
-class ImportLineView:
-    """One customs declaration, as a rule sees it."""
+class CustomsLineView:
+    """One customs declaration, as a rule sees it. Either direction."""
 
     row_id: object
     row_number: int
     declaration_number: str | None
     provisional_number: str | None
     declaration_date: date | None
-    importer_name: str | None
-    importer_vatin: str | None
+    #: The declaration's own date in the calendar it was filed under, as text.
+    hijri_date: str | None
+    trader_name: str | None
+    trader_vatin: str | None
     origin_country: str | None
     destination_country: str | None
     description: str | None
     hs_code: str | None
+    invoice_quantity: Decimal | None
+    invoice_currency: str | None
     gross_weight: Decimal | None
     net_weight: Decimal | None
     customs_value: Decimal | None
+    #: Imports only. An export is charged neither, and its schema declares
+    #: neither, so on an export register both are always None and nothing reads
+    #: them. On an import, None means the file did not say - which is not the
+    #: same as nothing having been paid.
     customs_duty: Decimal | None
-    #: VAT paid at the border where the file states it. None is a real answer:
-    #: the file did not say, which is not the same as nothing having been paid.
     import_vat: Decimal | None
 
     @property
@@ -223,12 +229,19 @@ class ImportLineView:
 
 
 @dataclass(slots=True)
-class ImportView:
+class CustomsView:
     dataset_id: object
-    lines: list[ImportLineView]
+    #: Which way the goods went. The lines are identical either way, so nothing
+    #: but this says whether a total belongs beside the return's import box or
+    #: its export box.
+    kind: DatasetKind = DatasetKind.CUSTOMS_IMPORT
+    lines: list[CustomsLineView] = field(default_factory=list)
     missing_fields: list[str] = field(default_factory=list)
     #: Columns the file carried that no canonical field was bound to.
     unmapped_columns: list[str] = field(default_factory=list)
+    #: Every invoice currency the file names. More than one is not an error -
+    #: the value column is stated in riyals - but it is worth an auditor's eye.
+    currencies: list[str] = field(default_factory=list)
     total_value: Decimal = Decimal("0.00")
     total_vat: Decimal = Decimal("0.00")
     total_duty: Decimal = Decimal("0.00")
@@ -264,9 +277,16 @@ class RuleContext:
         value = self.datasets.get(DatasetKind.TRIAL_BALANCE)
         return value if isinstance(value, LedgerView) else None
 
-    def imports(self) -> ImportView | None:
-        value = self.datasets.get(DatasetKind.CUSTOMS_IMPORT)
-        return value if isinstance(value, ImportView) else None
+    def customs(self, kind: DatasetKind) -> CustomsView | None:
+        """The customs register for one direction, if this case holds it."""
+        value = self.datasets.get(kind)
+        return value if isinstance(value, CustomsView) else None
+
+    def imports(self) -> CustomsView | None:
+        return self.customs(DatasetKind.CUSTOMS_IMPORT)
+
+    def exports(self) -> CustomsView | None:
+        return self.customs(DatasetKind.CUSTOMS_EXPORT)
 
     @property
     def standard_rate(self) -> Decimal:

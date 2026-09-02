@@ -40,8 +40,11 @@ _TITLE_WORDS: dict[DocumentKind, tuple[str, ...]] = {
     DocumentKind.GENERAL_LEDGER: ("general ledger", "gl detail", "journal", "nominal ledger"),
     DocumentKind.BANK_STATEMENT: ("bank statement", "bank", "account statement"),
     DocumentKind.POS_REPORT: ("pos", "point of sale", "till", "z report"),
+    # The two customs directions share every column - the trader column is
+    # literally headed "importer/exporter" - so the title is the only thing that
+    # separates them. Where it says nothing, the sheet comes back for the
+    # auditor with both readings rather than being guessed at.
     DocumentKind.CUSTOMS_IMPORT: (
-        "customs",
         "import declaration",
         "imports",
         "import",
@@ -49,11 +52,44 @@ _TITLE_WORDS: dict[DocumentKind, tuple[str, ...]] = {
         "sadad",
         "استيراد",
         "الواردات",
-        "بيان جمركي",
+        "وارد",
+    ),
+    DocumentKind.CUSTOMS_EXPORT: (
+        "export declaration",
+        "exports",
+        "export",
+        "تصدير",
+        "الصادرات",
+        "صادر",
     ),
     DocumentKind.SALES_INVOICE: ("sales invoice", "invoice sample", "invoice listing"),
     DocumentKind.PURCHASE_INVOICE: ("purchase invoice", "supplier invoice"),
 }
+
+#: What any customs declaration carries, whichever way the goods went. Shared
+#: rather than written twice: the two directions come off the same system, and
+#: two lists would drift until one direction quietly stopped being recognised.
+_CUSTOMS_CONCEPTS: tuple[tuple[str, ...], ...] = (
+    (
+        "declaration number",
+        "bayan number",
+        "customs declaration",
+        "sad number",
+        "bill of entry",
+        "رقم البيان",
+    ),
+    ("importer", "consignee", "exporter", "اسم المستورد", "المستورد", "المصدر"),
+    (
+        "customs value",
+        "cif value",
+        "fob value",
+        "dutiable value",
+        "القيمة بالريال",
+        "القيمة الجمركية",
+    ),
+    ("import date", "export date", "clearance date", "declaration date", "تاريخ البيان"),
+    ("gross weight", "net weight", "الوزن الصافي", "الوزن القائم"),
+)
 
 #: Header concepts per kind. A sheet scores by how many distinct concepts it
 #: carries, so one lucky word never carries a classification on its own.
@@ -87,26 +123,13 @@ _HEADER_CONCEPTS: dict[DocumentKind, tuple[tuple[str, ...], ...]] = {
     # Arabic headers throughout. An English-only concept list read those sheets
     # as unrecognisable and handed every one of them back to the auditor.
     DocumentKind.CUSTOMS_IMPORT: (
-        (
-            "declaration number",
-            "bayan number",
-            "customs declaration",
-            "sad number",
-            "bill of entry",
-            "رقم البيان",
-        ),
-        ("importer", "consignee", "exporter", "اسم المستورد", "المستورد"),
-        (
-            "customs value",
-            "cif value",
-            "dutiable value",
-            "القيمة بالريال",
-            "القيمة الجمركية",
-        ),
-        ("import date", "clearance date", "declaration date", "تاريخ البيان"),
+        *_CUSTOMS_CONCEPTS,
+        # The one concept only an import carries. Nothing is charged on the way
+        # out, so a sheet with a duty or VAT column is an import register and
+        # this is what breaks the tie when the title says nothing.
         ("vat paid", "import vat", "customs duty", "الرسوم الجمركية"),
-        ("gross weight", "net weight", "الوزن الصافي", "الوزن القائم"),
     ),
+    DocumentKind.CUSTOMS_EXPORT: _CUSTOMS_CONCEPTS,
     DocumentKind.SALES_INVOICE: (
         ("invoice number", "invoice no"),
         ("tax treatment", "treatment", "vat treatment"),

@@ -407,14 +407,15 @@ class TestAFieldTheRowsDoNotCarry:
         """
         from app.ingest.canonical import schema_for
         from app.rules.coverage import _SOURCES
-        from app.rules.registry import BankLineView, ImportLineView, LedgerAccountView, RowView
+        from app.rules.registry import BankLineView, CustomsLineView, LedgerAccountView, RowView
 
         views = {
             DocumentKind.SALES_REGISTER: RowView,
             DocumentKind.PURCHASE_REGISTER: RowView,
             DocumentKind.BANK_STATEMENT: BankLineView,
             DocumentKind.TRIAL_BALANCE: LedgerAccountView,
-            DocumentKind.CUSTOMS_IMPORT: ImportLineView,
+            DocumentKind.CUSTOMS_IMPORT: CustomsLineView,
+            DocumentKind.CUSTOMS_EXPORT: CustomsLineView,
         }
         assert set(views) == set(_SOURCES), "a document type gained a source without a view here"
         unreadable = {
@@ -434,4 +435,5 @@ class TestAFieldTheRowsDoNotCarry:
             DocumentKind.BANK_STATEMENT: ["closing_balance", "direction", "opening_balance"],
             DocumentKind.TRIAL_BALANCE: [],
             DocumentKind.CUSTOMS_IMPORT: [],
+            DocumentKind.CUSTOMS_EXPORT: [],
         }, unreadable

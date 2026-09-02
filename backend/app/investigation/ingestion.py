@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..domain.documents import DocumentKind, ValidationStatus
 from ..domain.money import money, total
-from ..ingest import classify_workbook, parse_import_register, parse_register, parse_vat_return
+from ..ingest import classify_workbook, parse_customs_register, parse_register, parse_vat_return
 from ..ingest.statements import parse_bank_statement, parse_trial_balance
 from ..ingest.workbook import read_sheet
 from ..models import CaseDocument
@@ -32,9 +32,9 @@ from .enums import ClassifiedBy, DatasetKind, ParseStatus
 from .models import (
     BankLine,
     ColumnMapping,
+    CustomsDeclarationLine,
     Dataset,
     EvidenceRow,
-    ImportDeclarationLine,
     LedgerAccount,
     PackSheet,
     RegisterRow,
@@ -54,6 +54,7 @@ DOCUMENT_TO_DATASET: dict[DocumentKind, DatasetKind] = {
     DocumentKind.BANK_STATEMENT: DatasetKind.BANK_STATEMENT,
     DocumentKind.POS_REPORT: DatasetKind.POS_REPORT,
     DocumentKind.CUSTOMS_IMPORT: DatasetKind.CUSTOMS_IMPORT,
+    DocumentKind.CUSTOMS_EXPORT: DatasetKind.CUSTOMS_EXPORT,
 }
 
 #: Row numbers are offset by this per source sheet, so a line in the fourth
@@ -341,8 +342,8 @@ async def rebuild_dataset(session: AsyncSession, case_id: uuid.UUID, kind: Docum
         _ingest_bank_statement(session, dataset, sources)
     elif dataset_kind is DatasetKind.TRIAL_BALANCE:
         _ingest_trial_balance(session, dataset, sources)
-    elif dataset_kind is DatasetKind.CUSTOMS_IMPORT:
-        _ingest_import_register(session, dataset, sources)
+    elif dataset_kind in (DatasetKind.CUSTOMS_IMPORT, DatasetKind.CUSTOMS_EXPORT):
+        _ingest_customs_register(session, dataset, sources, kind)
     else:
         _ingest_evidence(session, dataset, sources, dataset_kind)
 
@@ -722,23 +723,24 @@ def _ingest_trial_balance(
     _finish(dataset, errors, missing, parsed_any=bool(accounts))
 
 
-def _ingest_import_register(
+def _ingest_customs_register(
     session: AsyncSession,
     dataset: Dataset,
     sources: Sequence[tuple[PackSheet, CaseDocument]],
+    kind: DocumentKind,
 ) -> None:
-    """Every import sheet, read into one population of customs declarations.
+    """Every customs sheet of one direction, read into one population.
 
     Several files are one population, the same way several months of a register
-    are: a year of imports routinely arrives as twelve exports of a declaration
+    are: a year of declarations routinely arrives as twelve exports of a customs
     system, and reconciling them one file at a time against an annual return
     would answer a question nobody asked.
 
-    The totals kept are the customs value and the VAT stated at the border. Both
-    are read from the file; neither is derived from the other. A register with no
-    VAT column reports no VAT and says the column was absent, because computing
-    the standard rate over the values would invent the very figure the auditor
-    came here to check.
+    The totals kept are the value customs assessed and, on the way in, the duty
+    and VAT stated at the border. All are read from the file; none is derived
+    from another. A register with no VAT column reports no VAT and says the
+    column was absent, because computing the standard rate over the values would
+    invent the very figure the auditor came here to check.
     """
     names: list[str] = []
     errors: list[str] = []
@@ -752,7 +754,7 @@ def _ingest_import_register(
     periods: list[tuple] = []
 
     for index, (sheet, document) in enumerate(sources):
-        parsed = parse_import_register(document.data, sheet.sheet_name)
+        parsed = parse_customs_register(document.data, kind, sheet.sheet_name)
         label = f"{document.filename} / {sheet.sheet_name}"
         offset = index * _ROW_BLOCK
         names.append(sheet.sheet_name)
@@ -772,18 +774,21 @@ def _ingest_import_register(
             raw["_source_file"] = document.filename
             raw["_source_sheet"] = sheet.sheet_name
             session.add(
-                ImportDeclarationLine(
+                CustomsDeclarationLine(
                     dataset_id=dataset.id,
                     row_number=offset + line.row_number,
                     declaration_number=line.declaration_number,
                     provisional_number=line.provisional_number,
                     declaration_date=line.declaration_date,
-                    importer_name=line.importer_name,
-                    importer_vatin=line.importer_vatin,
+                    hijri_date=line.hijri_date,
+                    trader_name=line.trader_name,
+                    trader_vatin=line.trader_vatin,
                     origin_country=line.origin_country,
                     destination_country=line.destination_country,
                     description=line.description,
                     hs_code=line.hs_code,
+                    invoice_quantity=line.invoice_quantity,
+                    invoice_currency=line.invoice_currency,
                     gross_weight=line.gross_weight,
                     net_weight=line.net_weight,
                     customs_value=line.customs_value,

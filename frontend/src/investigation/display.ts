@@ -38,6 +38,7 @@ export const DOCUMENT_LABELS: Record<string, string> = {
   BANK_STATEMENT: 'Bank statement',
   TRIAL_BALANCE: 'Trial balance',
   CUSTOMS_IMPORT: 'Import declarations',
+  CUSTOMS_EXPORT: 'Export declarations',
 }
 
 export function documentLabel(kind: string): string {

@@ -7,17 +7,17 @@ tested or cited in an audit file.
 
 from . import (  # noqa: F401
     analytical,
+    customs,
     evidence,
-    imports,
     patterns,
     reconciliation,
     registers,
     vat_return,
 )
 from .registry import (
+    CustomsView,
     ExceptionRecord,
     ExecutedRule,
-    ImportView,
     RegisterView,
     ReturnView,
     RowView,
@@ -31,9 +31,9 @@ from .registry import (
 )
 
 __all__ = [
+    "CustomsView",
     "ExceptionRecord",
     "ExecutedRule",
-    "ImportView",
     "RegisterView",
     "ReturnView",
     "RowView",

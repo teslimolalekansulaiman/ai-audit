@@ -592,22 +592,25 @@ TRIAL_BALANCE_FIELDS: tuple[CanonicalField, ...] = (
     _f("closing_credit", FieldType.MONEY, "closing credit", "closing cr", "c/f credit", "balance credit"),
 )
 
-# ------------------------------------------------------------- import register
-#: A register of customs declarations - the goods brought into the country in
-#: the period, and what customs valued them at.
+# ----------------------------------------------------------- customs registers
+#: A customs declaration, as either direction of it is exported.
 #:
-#: Declared as a full schema rather than as the columns one export happened to
-#: carry. Customs registers are drawn from a declaration system, and different
-#: systems publish different subsets of the same declaration: one lists the
+#: Imports and exports come off the same declaration system and share almost
+#: every column: the same numbering, the same trader, the same weights, the same
+#: value in riyals. The direction is carried by which register the row is in, so
+#: the shared fields are declared once - a rule about a declaration recorded
+#: twice is then written once instead of twice, and it is impossible to write
+#: one that silently checks only half the population.
+#:
+#: Declared as the whole declaration rather than as the columns one export
+#: happened to carry. Different systems publish different subsets: one lists the
 #: valuation and the weights, the next adds the duty and the VAT paid at the
-#: border, a third carries the tax identifier of the importer. Every one of
-#: those is a field of the declaration, so every one of them is declared here
-#: and reported as absent where the file omits it. A schema cut down to the
-#: columns of the first file seen would report nothing missing about the
-#: second, which is the failure this schema exists to prevent: the import VAT
-#: a taxpayer recovers on their return is the field most often absent, and its
-#: absence has to be visible rather than assumed away.
-IMPORT_FIELDS: tuple[CanonicalField, ...] = (
+#: border, a third carries the trader's tax identifier. Every one of those is a
+#: field of the declaration, so every one is declared and reported absent where a
+#: file omits it. A schema cut down to the first file seen would report nothing
+#: missing about the second - and on the import side the field most often
+#: missing is the VAT the taxpayer recovers on their return.
+_CUSTOMS_FIELDS: tuple[CanonicalField, ...] = (
     _f(
         "declaration_number",
         FieldType.TEXT,
@@ -643,38 +646,61 @@ IMPORT_FIELDS: tuple[CanonicalField, ...] = (
         FieldType.DATE,
         "declaration date",
         "import date",
+        "export date",
         "clearance date",
         "customs date",
         "release date",
         "date",
         "تاريخ البيان",
         "تاريخ الاستيراد",
+        "تاريخ التصدير",
     ),
+    # The same date in the calendar the declaration was filed under. Kept as
+    # text and never converted: a Hijri date is not a Gregorian one, and turning
+    # 1447/07/07 into a date would either be a conversion nobody asked for or a
+    # year six centuries out. The auditor gets what the file said.
     _f(
-        "importer_name",
+        "hijri_date",
+        FieldType.TEXT,
+        "hijri date",
+        "declaration date hijri",
+        "date hijri",
+        "تاريخ البيان هجري",
+        "التاريخ الهجري",
+        "تاريخ هجري",
+        "هجري",
+    ),
+    # "Importer/exporter" is one column on a real declaration, and the file
+    # heads it exactly that way. Stored under a name that does not pick a side.
+    _f(
+        "trader_name",
         FieldType.TEXT,
         "importer name",
         "importer",
+        "exporter name",
+        "exporter",
         "importer exporter",
         "importer exporter name",
         "consignee",
         "consignee name",
-        "exporter name",
-        "exporter",
+        "consignor",
         "trader name",
         "اسم المستورد",
         "اسم المستورد المصدر",
         "اسم المصدر",
     ),
     _f(
-        "importer_vatin",
+        "trader_vatin",
         FieldType.TAX_ID,
         "importer vatin",
         "importer vat number",
         "importer tax number",
         "importer trn",
+        "exporter vat number",
+        "exporter tax number",
         "consignee vat number",
         "الرقم الضريبي للمستورد",
+        "الرقم الضريبي للمصدر",
     ),
     _f(
         "origin_country",
@@ -723,6 +749,30 @@ IMPORT_FIELDS: tuple[CanonicalField, ...] = (
         "البند الجمركي",
     ),
     _f(
+        "invoice_quantity",
+        FieldType.QUANTITY,
+        "invoice quantity",
+        "quantity",
+        "qty",
+        "units",
+        "packages",
+        "كمية الفاتورة",
+        "الكمية",
+        "عدد الطرود",
+    ),
+    # What the invoice behind the declaration was written in. Recorded, not
+    # acted on: the value column beside it is already stated in riyals, and
+    # deciding that a currency name means something else would be inventing a
+    # conversion the file does not carry.
+    _f(
+        "invoice_currency",
+        FieldType.TEXT,
+        "invoice currency",
+        "currency",
+        "عملة الفاتورة",
+        "العملة",
+    ),
+    _f(
         "gross_weight",
         FieldType.QUANTITY,
         "gross weight",
@@ -740,6 +790,8 @@ IMPORT_FIELDS: tuple[CanonicalField, ...] = (
         "invoice value",
         "cif value",
         "cif",
+        "fob value",
+        "fob",
         "dutiable value",
         "declared value",
         "assessed value",
@@ -749,6 +801,15 @@ IMPORT_FIELDS: tuple[CanonicalField, ...] = (
         "القيمة الجمركية",
         need=Need.REQUIRED,
     ),
+)
+
+# ------------------------------------------------------------- import register
+#: The shared declaration, plus the two figures only an import carries. Duty and
+#: VAT are charged at the border on the way in; nothing is charged on the way
+#: out, and declaring these on an export register would report two fields absent
+#: from every export file ever produced.
+IMPORT_FIELDS: tuple[CanonicalField, ...] = (
+    *_CUSTOMS_FIELDS,
     _f(
         "customs_duty",
         FieldType.MONEY,
@@ -776,6 +837,16 @@ IMPORT_FIELDS: tuple[CanonicalField, ...] = (
         "الضريبة عند الاستيراد",
     ),
 )
+
+# ------------------------------------------------------------- export register
+#: The shared declaration and nothing more.
+#:
+#: An export carries no duty and no VAT - that is what zero rating means - so
+#: the schema does not declare fields whose absence would be reported on every
+#: file. What an export register is *for* is the other half of a zero-rated
+#: sale: the return declares exports in one box, and this is the customs
+#: evidence that goods actually left.
+EXPORT_FIELDS: tuple[CanonicalField, ...] = _CUSTOMS_FIELDS
 
 # -------------------------------------------------------------------- VAT return
 #: A return is read as labelled boxes down a column rather than as a table, so
@@ -815,6 +886,7 @@ SCHEMAS: dict[DocumentKind, tuple[CanonicalField, ...]] = {
     DocumentKind.BANK_STATEMENT: BANK_FIELDS,
     DocumentKind.TRIAL_BALANCE: TRIAL_BALANCE_FIELDS,
     DocumentKind.CUSTOMS_IMPORT: IMPORT_FIELDS,
+    DocumentKind.CUSTOMS_EXPORT: EXPORT_FIELDS,
     DocumentKind.VAT_RETURN: VAT_RETURN_FIELDS,
 }
 
@@ -826,6 +898,7 @@ TABULAR_KINDS: tuple[DocumentKind, ...] = (
     DocumentKind.BANK_STATEMENT,
     DocumentKind.TRIAL_BALANCE,
     DocumentKind.CUSTOMS_IMPORT,
+    DocumentKind.CUSTOMS_EXPORT,
 )
 
 

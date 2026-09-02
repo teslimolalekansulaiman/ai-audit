@@ -1,4 +1,4 @@
-"""Parsing a register of customs import declarations.
+"""Parsing a register of customs declarations, in either direction.
 
 The reading itself is the shared mapper-driven parser, exactly as it is for a
 register, a bank statement or a trial balance. What lives here is what a customs
@@ -6,12 +6,21 @@ declaration means once read: that a declaration is identified by its number
 rather than by an invoice, that its value is what customs assessed rather than
 what a supplier charged, and that a weight is a quantity and not money.
 
-Two things are deliberately not done here.
+One parser for both directions. An import declaration and an export declaration
+come off the same system and differ in what is charged rather than in how they
+are read - so the direction is a parameter, and there is no second copy of this
+to drift from the first.
+
+Three things are deliberately not done here.
 
 **No VAT is inferred.** A customs export that carries no VAT column has not
 stated that no VAT was paid at the border, and computing 15% of the value to
 fill the gap would manufacture a figure the auditor would then reconcile against
 their return. The field is reported absent and the checks that need it say so.
+
+**No date is converted.** A declaration filed under the Hijri calendar carries
+its Hijri date, and that is kept as the file wrote it. Converting between
+calendars here would put a date on the record that no document states.
 
 **No sign or currency convention is assumed.** The value is read as written. A
 register of returned goods is a register of returned goods, not a file to be
@@ -28,24 +37,33 @@ from ..domain.documents import DocumentKind
 from ..domain.money import total
 from .tabular import ParsedTable, SkippedRow, parse_table
 
+#: The two directions this reads. Named once so a caller cannot ask for a kind
+#: that has no customs schema behind it.
+CUSTOMS_KINDS: tuple[DocumentKind, ...] = (DocumentKind.CUSTOMS_IMPORT, DocumentKind.CUSTOMS_EXPORT)
+
 
 @dataclass(slots=True)
-class ImportDeclaration:
-    """One line of an import register, as the engine holds it."""
+class CustomsDeclaration:
+    """One line of a customs register, as the engine holds it."""
 
     row_number: int
     declaration_number: str | None = None
     provisional_number: str | None = None
     declaration_date: date | None = None
-    importer_name: str | None = None
-    importer_vatin: str | None = None
+    #: As the file wrote it, in the calendar the file wrote it in.
+    hijri_date: str | None = None
+    trader_name: str | None = None
+    trader_vatin: str | None = None
     origin_country: str | None = None
     destination_country: str | None = None
     description: str | None = None
     hs_code: str | None = None
+    invoice_quantity: Decimal | None = None
+    invoice_currency: str | None = None
     gross_weight: Decimal | None = None
     net_weight: Decimal | None = None
     customs_value: Decimal | None = None
+    #: Imports only. An export is charged neither, and its schema declares neither.
     customs_duty: Decimal | None = None
     import_vat: Decimal | None = None
     raw: dict[str, str] = field(default_factory=dict)
@@ -57,11 +75,11 @@ class ImportDeclaration:
 
 
 @dataclass(slots=True)
-class ParsedImportRegister:
+class ParsedCustomsRegister:
     kind: DocumentKind
     sheet_name: str
     header_row: int | None
-    declarations: list[ImportDeclaration] = field(default_factory=list)
+    declarations: list[CustomsDeclaration] = field(default_factory=list)
     skipped: list[SkippedRow] = field(default_factory=list)
     #: Canonical fields no column could be bound to. What the file did not give.
     missing_fields: list[str] = field(default_factory=list)
@@ -92,24 +110,60 @@ class ParsedImportRegister:
         return total(line.customs_duty for line in self.declarations)
 
     @property
+    def currencies(self) -> list[str]:
+        """Every invoice currency the file states, as it states them.
+
+        Reported rather than acted on. The value column is stated in riyals -
+        it is what the column is headed - so the totals hold whatever the
+        invoices were written in; but a register naming three currencies is
+        worth an auditor's eye before its total is put beside a return box.
+        """
+        seen: list[str] = []
+        for line in self.declarations:
+            stated = (line.invoice_currency or "").strip()
+            if stated and stated not in seen:
+                seen.append(stated)
+        return seen
+
+    @property
     def period(self) -> tuple[date | None, date | None]:
         dates = sorted(line.declaration_date for line in self.declarations if line.declaration_date)
         return (dates[0], dates[-1]) if dates else (None, None)
 
 
+def parse_customs_register(
+    data: bytes,
+    kind: DocumentKind,
+    sheet_name: str | None = None,
+    *,
+    profile: dict[str, int] | None = None,
+) -> ParsedCustomsRegister:
+    """Parses one sheet of customs declarations. Never raises for bad content."""
+    if kind not in CUSTOMS_KINDS:
+        raise ValueError(f"{kind.value} is not a customs register")
+    table = parse_table(data, kind, sheet_name, profile=profile)
+    return from_table(table, kind)
+
+
 def parse_import_register(
     data: bytes, sheet_name: str | None = None, *, profile: dict[str, int] | None = None
-) -> ParsedImportRegister:
-    """Parses one sheet of import declarations. Never raises for bad content."""
-    table = parse_table(data, DocumentKind.CUSTOMS_IMPORT, sheet_name, profile=profile)
-    return from_table(table)
+) -> ParsedCustomsRegister:
+    """Goods brought in."""
+    return parse_customs_register(data, DocumentKind.CUSTOMS_IMPORT, sheet_name, profile=profile)
 
 
-def from_table(table: ParsedTable) -> ParsedImportRegister:
-    """An import register built from an already-parsed table."""
+def parse_export_register(
+    data: bytes, sheet_name: str | None = None, *, profile: dict[str, int] | None = None
+) -> ParsedCustomsRegister:
+    """Goods that left."""
+    return parse_customs_register(data, DocumentKind.CUSTOMS_EXPORT, sheet_name, profile=profile)
+
+
+def from_table(table: ParsedTable, kind: DocumentKind) -> ParsedCustomsRegister:
+    """A customs register built from an already-parsed table."""
     if not table.ok:
-        return ParsedImportRegister(
-            kind=DocumentKind.CUSTOMS_IMPORT,
+        return ParsedCustomsRegister(
+            kind=kind,
             sheet_name=table.sheet_name,
             header_row=table.mapping.header_row if table.mapping else None,
             skipped=list(table.skipped),
@@ -118,17 +172,20 @@ def from_table(table: ParsedTable) -> ParsedImportRegister:
         )
 
     declarations = [
-        ImportDeclaration(
+        CustomsDeclaration(
             row_number=record.row_number,
             declaration_number=record.get("declaration_number"),
             provisional_number=record.get("provisional_number"),
             declaration_date=record.get("declaration_date"),
-            importer_name=record.get("importer_name"),
-            importer_vatin=record.get("importer_vatin"),
+            hijri_date=record.get("hijri_date"),
+            trader_name=record.get("trader_name"),
+            trader_vatin=record.get("trader_vatin"),
             origin_country=record.get("origin_country"),
             destination_country=record.get("destination_country"),
             description=record.get("description"),
             hs_code=record.get("hs_code"),
+            invoice_quantity=record.get("invoice_quantity"),
+            invoice_currency=record.get("invoice_currency"),
             gross_weight=record.get("gross_weight"),
             net_weight=record.get("net_weight"),
             customs_value=record.get("customs_value"),
@@ -139,8 +196,8 @@ def from_table(table: ParsedTable) -> ParsedImportRegister:
         for record in table.rows
     ]
 
-    return ParsedImportRegister(
-        kind=DocumentKind.CUSTOMS_IMPORT,
+    return ParsedCustomsRegister(
+        kind=kind,
         sheet_name=table.sheet_name,
         header_row=table.mapping.header_row,
         declarations=declarations,

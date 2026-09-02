@@ -427,6 +427,7 @@ _SECTIONS = (
     ("sales", "Sales Register", RuleCategory.SALES, DatasetKind.SALES_REGISTER),
     ("purchase", "Purchase Register", RuleCategory.PURCHASE, DatasetKind.PURCHASE_REGISTER),
     ("imports", "Import Declarations", RuleCategory.IMPORTS, DatasetKind.CUSTOMS_IMPORT),
+    ("exports", "Export Declarations", RuleCategory.EXPORTS, DatasetKind.CUSTOMS_EXPORT),
     ("analytical", "Analytical Review", RuleCategory.ANALYTICAL, None),
     ("pattern", "Pattern Review", RuleCategory.PATTERN, None),
     ("evidence", "Additional Evidence", RuleCategory.EVIDENCE, None),

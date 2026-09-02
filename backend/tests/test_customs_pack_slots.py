@@ -1,12 +1,14 @@
-"""The import register, end to end over HTTP.
+"""The customs registers, end to end over HTTP.
 
 The same route the VAT return takes: a slot on the pack that is there before
 anything is attached, a workbook dropped on it, a parsed dataset behind it, and
-a section of the validation screen reporting what the checks made of it.
+a section of the validation screen reporting what the checks made of it - once
+for the goods that came in and once for the goods that went out.
 
 What is tested here is the part that only shows up whole: that a file which
 differs from the declared structure says so on the pack card and again in the
-validation, rather than being read as though it matched.
+validation, rather than being read as though it matched, and that the two
+directions stay separate populations all the way through.
 """
 
 from io import BytesIO
@@ -73,9 +75,10 @@ def imports_workbook() -> bytes:
 
 
 class TestTheSlotIsThereBeforeAnythingIsAttached:
-    async def test_an_empty_case_offers_somewhere_to_put_the_imports(self, client, case_id):
+    @pytest.mark.parametrize("kind", ["CUSTOMS_IMPORT", "CUSTOMS_EXPORT"])
+    async def test_an_empty_case_offers_somewhere_to_put_them(self, client, case_id, kind):
         body = await _summary(client, case_id)
-        slot = _slot(body)
+        slot = _slot(body, kind)
         assert slot["status"] == "NOT_UPLOADED"
         assert slot["pinned"], "a slot nobody can see is a slot nobody uses"
 
@@ -121,12 +124,15 @@ class TestWhatTheSlotReportsOnceFilled:
                     "Declaration No",
                     "Provisional No",
                     "Import Date",
+                    "Hijri Date",
                     "Importer",
                     "Importer VAT Number",
                     "Country of Origin",
                     "Country of Destination",
                     "Goods Description",
                     "HS Code",
+                    "Invoice Quantity",
+                    "Invoice Currency",
                     "Gross Weight",
                     "Net Weight",
                     "Customs Value",
@@ -135,8 +141,8 @@ class TestWhatTheSlotReportsOnceFilled:
                 ],
                 [
                     [
-                        "BAY-1", 300, "2025-02-03", "Widgets Co", "300000000000003", "DE", "SA",
-                        "Machine", "8477.10", 1300, 1280, 100000, 0, 15000,
+                        "BAY-1", 300, "2025-02-03", "1446/08/04", "Widgets Co", "300000000000003",
+                        "DE", "SA", "Machine", "8477.10", 25, "SAR", 1300, 1280, 100000, 0, 15000,
                     ]
                 ],
             ),
@@ -188,3 +194,75 @@ class TestTheValidationScreen:
         vat = next(r for r in section["results"] if r["rule_code"] == "IMP-VAT-001")
         assert vat["status"] == "NOT_RUN"
         assert vat["skipped_reason"]
+
+
+#: An export register as the customs system publishes it. The same declaration
+#: as an import, both of its dates, and nothing charged on it.
+EXPORT_HEADERS = [
+    "اسم المستورد/المصدر",
+    "الرقم المبدئي",
+    "رقم البيان",
+    "تاريخ البيان - هجري",
+    "تاريخ البيان",
+    "وصف الصنف في الفاتورة",
+    "كمية الفاتورة",
+    "عملة الفاتورة",
+    "الوزن القائم",
+    "الوزن الصافي",
+    "القيمة بالريال",
+]
+EXPORT_ROWS = [
+    ["AAA", 1, 100, "1447/07/07", "27/12/25", "حبيبات بولي ايثلين", 25, "ريال سعودي", 25886, 25486, 62817],
+    ["AAA", 2, 101, "1447/04/22", "14/10/25", "حبيبات بولي ايثلين", 20, "ريال سعودي", 25500, 25000, 80000],
+    ["AAA", 3, 102, "1447/07/07", "27/12/25", "حبيبات بولي بروبلين", 26, "ريال سعودي", 26125, 26125, 111684],
+]
+
+
+@pytest.fixture
+def exports_workbook() -> bytes:
+    return _workbook("EXPORT ZATCA", EXPORT_HEADERS, EXPORT_ROWS)
+
+
+class TestTheExportSlot:
+    async def test_the_declarations_are_parsed_and_totalled(self, client, case_id, exports_workbook):
+        await _attach(client, case_id, exports_workbook, "CUSTOMS_EXPORT")
+        slot = _slot(await _summary(client, case_id), "CUSTOMS_EXPORT")
+        assert slot["status"] == "VALIDATED"
+        assert slot["invoice_count"] == 3
+        assert slot["total_amount"] == "254501.00"
+        assert slot["period_from"] == "2025-10-14"
+        assert slot["period_to"] == "2025-12-27"
+
+    async def test_what_this_export_does_not_carry_is_reported(self, client, case_id, exports_workbook):
+        await _attach(client, case_id, exports_workbook, "CUSTOMS_EXPORT")
+        slot = _slot(await _summary(client, case_id), "CUSTOMS_EXPORT")
+        assert "hs_code" in slot["missing_fields"]
+        # Nothing is charged on the way out, so neither is declared and neither
+        # is reported absent from every export file ever produced.
+        assert "import_vat" not in slot["missing_fields"]
+        assert "customs_duty" not in slot["missing_fields"]
+
+    async def test_the_export_checks_report_under_their_own_heading(
+        self, client, case_id, exports_workbook
+    ):
+        await _attach(client, case_id, exports_workbook, "CUSTOMS_EXPORT")
+        created = await client.post(
+            f"/api/cases/{case_id}/investigation/rounds", json={"trigger": "INITIAL"}
+        )
+        assert created.status_code == 201, created.text
+
+        body = (await client.get(f"/api/cases/{case_id}/investigation/validation")).json()
+        section = next(s for s in body["sections"] if s["key"] == "exports")
+        assert section["records_analysed"] == 3
+        codes = {result["rule_code"] for result in section["results"]}
+        assert {"EXP-STR-001", "EXP-DUP-001", "EXP-WGT-001"} <= codes
+        assert not any(code.startswith("IMP-") for code in codes)
+
+    async def test_both_directions_can_sit_on_one_case_without_mixing(
+        self, client, case_id, imports_workbook, exports_workbook
+    ):
+        await _attach(client, case_id, imports_workbook)
+        await _attach(client, case_id, exports_workbook, "CUSTOMS_EXPORT")
+        body = await _summary(client, case_id)
+        assert _slot(body, "CUSTOMS_IMPORT")["total_amount"] == "234042.00"
+        assert _slot(body, "CUSTOMS_EXPORT")["total_amount"] == "254501.00"

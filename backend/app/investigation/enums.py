@@ -70,6 +70,11 @@ class RuleCategory(StrEnum):
     #: reading its results under "Purchase Register" would put verdicts about
     #: one population under the heading of another.
     IMPORTS = "IMPORTS"
+    #: Goods that left the country. The same document read the other way, and
+    #: kept apart for the same reason: what an export register answers is
+    #: whether a zero-rated sale actually left, which is not a question about
+    #: the sales register it was invoiced on.
+    EXPORTS = "EXPORTS"
 
 
 class DatasetKind(StrEnum):
@@ -83,6 +88,7 @@ class DatasetKind(StrEnum):
     BANK_STATEMENT = "BANK_STATEMENT"
     POS_REPORT = "POS_REPORT"
     CUSTOMS_IMPORT = "CUSTOMS_IMPORT"
+    CUSTOMS_EXPORT = "CUSTOMS_EXPORT"
     SALES_INVOICE = "SALES_INVOICE"
     PURCHASE_INVOICE = "PURCHASE_INVOICE"
 

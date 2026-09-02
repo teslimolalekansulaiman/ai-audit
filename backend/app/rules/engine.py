@@ -48,6 +48,7 @@ _DATASET_FOR: dict[DocumentKind, DatasetKind] = {
     DocumentKind.BANK_STATEMENT: DatasetKind.BANK_STATEMENT,
     DocumentKind.TRIAL_BALANCE: DatasetKind.TRIAL_BALANCE,
     DocumentKind.CUSTOMS_IMPORT: DatasetKind.CUSTOMS_IMPORT,
+    DocumentKind.CUSTOMS_EXPORT: DatasetKind.CUSTOMS_EXPORT,
 }
 
 

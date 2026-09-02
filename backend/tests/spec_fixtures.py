@@ -17,8 +17,8 @@ from app.rules.engine import run
 from app.rules.registry import (
     BankLineView,
     BankView,
-    ImportLineView,
-    ImportView,
+    CustomsLineView,
+    CustomsView,
     LedgerAccountView,
     LedgerView,
     RegisterView,
@@ -155,20 +155,28 @@ def ledger(accounts) -> LedgerView:
     return LedgerView(dataset_id=None, accounts=list(accounts))
 
 
-def declaration(number="BAY-0001", **kwargs) -> ImportLineView:
-    """One clean declaration: 10,000 assessed, 1,500 paid at the border."""
+def declaration(number="BAY-0001", **kwargs) -> CustomsLineView:
+    """One clean declaration: 10,000 assessed, 1,500 paid at the border.
+
+    An export carries neither duty nor VAT, so a test about the way out passes
+    ``customs_duty=None, import_vat=None`` - the same line, minus what is only
+    charged on the way in.
+    """
     defaults = dict(
         row_id=None,
         row_number=2,
         declaration_number=number,
         provisional_number=None,
         declaration_date=date(2025, 1, 20),
-        importer_name="Acme Trading",
-        importer_vatin="300000000000003",
+        hijri_date="1446/07/20",
+        trader_name="Acme Trading",
+        trader_vatin="300000000000003",
         origin_country="DE",
         destination_country="SA",
         description="Goods",
         hs_code="8477.10",
+        invoice_quantity=Decimal("25"),
+        invoice_currency="SAR",
         gross_weight=Decimal("1300"),
         net_weight=Decimal("1280"),
         customs_value=Decimal("10000.00"),
@@ -176,20 +184,32 @@ def declaration(number="BAY-0001", **kwargs) -> ImportLineView:
         import_vat=Decimal("1500.00"),
     )
     defaults.update(kwargs)
-    return ImportLineView(**defaults)
+    return CustomsLineView(**defaults)
 
 
-def import_register(lines, *, missing=(), unmapped=()) -> ImportView:
+def customs_register(
+    lines, kind=DatasetKind.CUSTOMS_IMPORT, *, missing=(), unmapped=()
+) -> CustomsView:
     lines = list(lines)
-    return ImportView(
+    return CustomsView(
         dataset_id=None,
+        kind=kind,
         lines=lines,
         missing_fields=list(missing),
         unmapped_columns=list(unmapped),
+        currencies=[c for c in dict.fromkeys(line.invoice_currency for line in lines) if c],
         total_value=_total(line.customs_value for line in lines),
         total_vat=_total(line.import_vat for line in lines),
         total_duty=_total(line.customs_duty for line in lines),
     )
+
+
+def import_register(lines, **kwargs) -> CustomsView:
+    return customs_register(lines, DatasetKind.CUSTOMS_IMPORT, **kwargs)
+
+
+def export_register(lines, **kwargs) -> CustomsView:
+    return customs_register(lines, DatasetKind.CUSTOMS_EXPORT, **kwargs)
 
 
 def context(*, period=PERIOD, materiality=None, **datasets) -> RuleContext:
@@ -211,6 +231,7 @@ def case(
     statement=None,
     books=None,
     declarations=None,
+    exports=None,
     period=PERIOD,
     materiality=None,
 ) -> RuleContext:
@@ -232,7 +253,11 @@ def case(
         datasets[DatasetKind.TRIAL_BALANCE] = ledger(books)
     if declarations is not None:
         datasets[DatasetKind.CUSTOMS_IMPORT] = (
-            declarations if isinstance(declarations, ImportView) else import_register(declarations)
+            declarations if isinstance(declarations, CustomsView) else import_register(declarations)
+        )
+    if exports is not None:
+        datasets[DatasetKind.CUSTOMS_EXPORT] = (
+            exports if isinstance(exports, CustomsView) else export_register(exports)
         )
     return context(period=period, materiality=materiality, **datasets)
 

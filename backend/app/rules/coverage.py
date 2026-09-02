@@ -59,7 +59,7 @@ from ..domain.documents import DocumentKind
 from ..ingest.canonical import CanonicalField, schema_for
 from ..investigation.enums import DatasetKind
 from .engine import Outcome
-from .registry import BankView, ImportView, LedgerView, RegisterView, RuleContext
+from .registry import BankView, CustomsView, LedgerView, RegisterView, RuleContext
 
 #: Which dataset holds each document, and what to read its rows from. Driven by
 #: the view classes rather than by any one file's shape.
@@ -69,6 +69,7 @@ _SOURCES: dict[DocumentKind, tuple[DatasetKind, str]] = {
     DocumentKind.BANK_STATEMENT: (DatasetKind.BANK_STATEMENT, "lines"),
     DocumentKind.TRIAL_BALANCE: (DatasetKind.TRIAL_BALANCE, "accounts"),
     DocumentKind.CUSTOMS_IMPORT: (DatasetKind.CUSTOMS_IMPORT, "lines"),
+    DocumentKind.CUSTOMS_EXPORT: (DatasetKind.CUSTOMS_EXPORT, "lines"),
 }
 
 
@@ -214,7 +215,7 @@ def _for_document(
 
     dataset, attribute = source
     view = ctx.datasets.get(dataset)
-    if not isinstance(view, RegisterView | BankView | LedgerView | ImportView):
+    if not isinstance(view, RegisterView | BankView | LedgerView | CustomsView):
         return None
 
     rows: Sequence[object] = getattr(view, attribute, ())

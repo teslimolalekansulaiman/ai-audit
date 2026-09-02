@@ -1260,16 +1260,17 @@ class LedgerAccount(Base):
         return (self.period_debit or Decimal("0.00")) - (self.period_credit or Decimal("0.00"))
 
 
-class ImportDeclarationLine(Base):
-    """One customs declaration line of an import register.
+class CustomsDeclarationLine(Base):
+    """One line of a customs register, in either direction.
 
-    Held as data rather than as an untyped row for the same reason a bank
-    statement is: the questions asked of it are arithmetic - what was valued,
-    what duty and VAT were paid at the border, whether a declaration was
-    recorded twice - and none of them can be asked of text.
+    Imports and exports share this table the way the two invoice registers share
+    theirs: a declaration has the same shape whichever way the goods went, and
+    the dataset's kind says which way it was. Held as data rather than as an
+    untyped row for the same reason a bank statement is - the questions asked of
+    it are arithmetic, and none of them can be asked of text.
     """
 
-    __tablename__ = "import_declarations"
+    __tablename__ = "customs_declarations"
 
     id: Mapped[uuid.UUID] = _pk()
     dataset_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("datasets.id", ondelete="CASCADE"), index=True)
@@ -1280,20 +1281,32 @@ class ImportDeclarationLine(Base):
     declaration_number: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
     provisional_number: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
     declaration_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
-    importer_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    importer_vatin: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    #: The same date in the calendar it was filed under, as written. Text, and
+    #: never converted: 1447/07/07 read as a Gregorian year is six centuries out.
+    hijri_date: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    #: "Importer/exporter" is one column on a real declaration. Stored under a
+    #: name that does not pick a side.
+    trader_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    trader_vatin: Mapped[str | None] = mapped_column(String(32), nullable=True)
     origin_country: Mapped[str | None] = mapped_column(String(120), nullable=True)
     destination_country: Mapped[str | None] = mapped_column(String(120), nullable=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     hs_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    #: What the invoice behind the declaration was written in, and how much of
+    #: the goods it covered. Recorded as stated: the value below is already in
+    #: riyals, so nothing here converts anything.
+    invoice_quantity: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)
+    invoice_currency: Mapped[str | None] = mapped_column(String(64), nullable=True)
     #: Weights, held at the precision the file stated them. Not money: rounding
     #: a weight to the minor unit of a currency states something the file did not.
     gross_weight: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)
     net_weight: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)
     customs_value: Mapped[Decimal | None] = _money(nullable=True)
     customs_duty: Mapped[Decimal | None] = _money(nullable=True)
-    #: VAT paid at the border, where the file states it. None means the file did
-    #: not say, which is not the same as nothing having been paid.
+    #: Imports only: duty and the VAT paid at the border, where the file states
+    #: them. None means the file did not say, which is not the same as nothing
+    #: having been paid. Nothing is charged on an export, so an export register
+    #: leaves both empty and no check reads them.
     import_vat: Mapped[Decimal | None] = _money(nullable=True)
     raw: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
 

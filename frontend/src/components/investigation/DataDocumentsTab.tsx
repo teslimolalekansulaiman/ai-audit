@@ -135,8 +135,9 @@ export function DataDocumentsTab({
   const hasRounds = summary.rounds.length > 0
   const nextTrigger = hasRounds ? 'ENHANCED' : 'INITIAL'
   // Kinds with nothing attached stay out of the way unless the pack pins them:
-  // the three the arithmetic needs, and the import declarations. A slot that
-  // only appears once a file has been dropped on it is one nobody knows exists.
+  // the three the arithmetic needs, and both directions of the customs
+  // register. A slot that only appears once a file has been dropped on it is
+  // one nobody knows exists.
   const slots = summary.pack.filter((slot) => slot.pinned || slot.core || slot.sheets.length > 0)
   // Everything the engine has read but nobody has yet accepted. These feed no
   // dataset, so the pack totals beside them are genuinely empty rather than low.
@@ -379,10 +380,26 @@ export function DataDocumentsTab({
   )
 }
 
+/**
+ * Whether this slot's total VAT is a figure the file actually stated.
+ *
+ * A total of zero and a file with no VAT column produce the same number and
+ * mean opposite things, and "VAT 0.00" on a card is the false-clean statement
+ * the whole engine is built to avoid. An export register never carries VAT -
+ * that is what zero rating means - and an import register that omits the
+ * column says so in missingFields, so neither shows a VAT line it cannot
+ * support. Everything else shows what it summed.
+ */
+function statesVat(slot: PackSlot): boolean {
+  if (slot.documentKind === 'CUSTOMS_EXPORT') return false
+  if (slot.documentKind === 'CUSTOMS_IMPORT') return !slot.missingFields.includes('import_vat')
+  return Boolean(slot.totalVat)
+}
+
 /** What one row of this kind is, so a count reads as what it counts. */
 function rowNoun(documentKind: string): string {
   if (documentKind.endsWith('REGISTER')) return 'invoices'
-  if (documentKind === 'CUSTOMS_IMPORT') return 'declarations'
+  if (documentKind === 'CUSTOMS_IMPORT' || documentKind === 'CUSTOMS_EXPORT') return 'declarations'
   return 'rows'
 }
 
@@ -807,10 +824,10 @@ function PackCard({
                     <Figure value={sar(slot.totalAmount)} className="text-xs" />
                   </div>
                 ) : null}
-                {slot.totalVat ? (
+                {statesVat(slot) ? (
                   <div className="flex justify-between gap-2">
                     <span className="text-slate-500">VAT</span>
-                    <Figure value={sar(slot.totalVat)} className="text-xs" />
+                    <Figure value={sar(slot.totalVat ?? '0')} className="text-xs" />
                   </div>
                 ) : null}
               </>

@@ -30,9 +30,9 @@ from ..rules import RegisterView, ReturnView, RowView, RuleContext, execute
 from ..rules.registry import (
     BankLineView,
     BankView,
+    CustomsLineView,
+    CustomsView,
     ExecutedRule,
-    ImportLineView,
-    ImportView,
     LedgerAccountView,
     LedgerView,
 )
@@ -58,12 +58,12 @@ from .models import (
     AuditFlag,
     BankLine,
     CaseProbe,
+    CustomsDeclarationLine,
     Dataset,
     EvidenceRecommendation,
     EvidenceRow,
     FlagRuleLink,
     FlagState,
-    ImportDeclarationLine,
     InvestigationEvent,
     InvestigationRound,
     LedgerAccount,
@@ -91,6 +91,25 @@ class RoundLimitReached(Exception):
 
 #: Dataset kinds that are registers, and so become a RegisterView.
 _REGISTER_KINDS = (DatasetKind.SALES_REGISTER, DatasetKind.PURCHASE_REGISTER)
+
+#: Dataset kinds that are customs declarations. Both directions read the same
+#: way; which box their total belongs beside is the view's own kind.
+_CUSTOMS_KINDS = (DatasetKind.CUSTOMS_IMPORT, DatasetKind.CUSTOMS_EXPORT)
+
+
+def _stated_currencies(lines) -> list[str]:
+    """Every invoice currency a customs register names, in the order it names them.
+
+    Carried to the rules rather than counted there: what the file says it was
+    invoiced in is a fact about the file, and the check that reports it should
+    not have to walk the population to find out.
+    """
+    seen: list[str] = []
+    for line in lines:
+        stated = (line.invoice_currency or "").strip()
+        if stated and stated not in seen:
+            seen.append(stated)
+    return seen
 
 
 @dataclass(slots=True)
@@ -225,29 +244,35 @@ async def _build_views(session: AsyncSession, datasets: list[Dataset]) -> dict[D
                 total_credits=dataset.total_gross or Decimal("0.00"),
             )
 
-        elif dataset.kind is DatasetKind.CUSTOMS_IMPORT:
-            declarations = (
-                await session.execute(
-                    select(ImportDeclarationLine)
-                    .where(ImportDeclarationLine.dataset_id == dataset.id)
-                    .order_by(ImportDeclarationLine.row_number)
-                )
-            ).scalars()
-            views[dataset.kind] = ImportView(
+        elif dataset.kind in _CUSTOMS_KINDS:
+            declarations = list(
+                (
+                    await session.execute(
+                        select(CustomsDeclarationLine)
+                        .where(CustomsDeclarationLine.dataset_id == dataset.id)
+                        .order_by(CustomsDeclarationLine.row_number)
+                    )
+                ).scalars()
+            )
+            views[dataset.kind] = CustomsView(
                 dataset_id=dataset.id,
+                kind=dataset.kind,
                 lines=[
-                    ImportLineView(
+                    CustomsLineView(
                         line.id,
                         line.row_number,
                         line.declaration_number,
                         line.provisional_number,
                         line.declaration_date,
-                        line.importer_name,
-                        line.importer_vatin,
+                        line.hijri_date,
+                        line.trader_name,
+                        line.trader_vatin,
                         line.origin_country,
                         line.destination_country,
                         line.description,
                         line.hs_code,
+                        line.invoice_quantity,
+                        line.invoice_currency,
                         line.gross_weight,
                         line.net_weight,
                         line.customs_value,
@@ -258,6 +283,7 @@ async def _build_views(session: AsyncSession, datasets: list[Dataset]) -> dict[D
                 ],
                 missing_fields=list(dataset.missing_fields or []),
                 unmapped_columns=list(dataset.unmapped_columns or []),
+                currencies=_stated_currencies(declarations),
                 total_value=dataset.total_amount or Decimal("0.00"),
                 total_vat=dataset.total_vat or Decimal("0.00"),
                 total_duty=dataset.total_gross or Decimal("0.00"),
