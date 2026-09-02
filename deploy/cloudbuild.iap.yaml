@@ -64,9 +64,18 @@ steps:
         gcloud beta run services update "${_SERVICE}" \
           --region "${_REGION}" --iap --quiet
 
-  # Fails the build if a grant is refused. A silent warning here produces a
-  # service that authenticates everyone and admits nobody, which reads to the
-  # operator as "IAP is broken" rather than "the allow-list is empty".
+  # A per-service allow-list, which is the narrower of the two ways in.
+  #
+  # The other is a project-level `roles/iap.httpsResourceAccessor` binding,
+  # which covers every IAP resource in the project - and which an operator can
+  # usually set themselves, because it is an ordinary project role rather than
+  # a policy on the IAP resource. Setting it on the service needs
+  # iap.webServices.setIamPolicy, which project Editor does not include, so the
+  # build identity is often refused here even where the operator is not.
+  #
+  # So a refusal is reported and not fatal: the project-level binding may
+  # already admit everyone this was meant to admit. Check who can actually sign
+  # in rather than reading this step's outcome as the answer.
   - id: grant-access
     name: gcr.io/google.com/cloudsdktool/cloud-sdk
     entrypoint: bash
@@ -87,16 +96,28 @@ steps:
         # domain. Not a comma: gcloud reads that as a substitution separator.
         echo "${_MEMBER}" | tr ';' '\n' | while read -r member; do
           [ -z "$$member" ] && continue
-          echo "--- granting $$member ---"
-          gcloud beta iap web add-iam-policy-binding \
-            --resource-type=cloud-run --service="${_SERVICE}" \
-            --region="${_REGION}" --member="$$member" \
-            --role=roles/iap.httpsResourceAccessor --quiet
+          echo "--- granting $$member on the service ---"
+          if gcloud beta iap web add-iam-policy-binding \
+               --resource-type=cloud-run --service="${_SERVICE}" \
+               --region="${_REGION}" --member="$$member" \
+               --role=roles/iap.httpsResourceAccessor --quiet; then
+            echo "    granted."
+          else
+            echo "    REFUSED - the build identity lacks iap.webServices.setIamPolicy."
+            echo "    Not necessarily a problem: grant it on the project instead,"
+            echo "    which covers every IAP resource in it:"
+            echo ""
+            echo "      gcloud projects add-iam-policy-binding \$PROJECT \\"
+            echo "        --member=\"$$member\" \\"
+            echo "        --role=roles/iap.httpsResourceAccessor --condition=None"
+          fi
         done
 
-        echo "--- who may sign in now ---"
-        gcloud beta iap web get-iam-policy \
-          --resource-type=cloud-run --service="${_SERVICE}" --region="${_REGION}"
+        echo "--- project-level IAP access ---"
+        gcloud projects get-iam-policy "${PROJECT_ID}" \
+          --flatten="bindings[].members" \
+          --filter="bindings.role:roles/iap.httpsResourceAccessor" \
+          --format="table(bindings.members)" || true
 
         echo "--- the URL to share ---"
         gcloud run services describe "${_SERVICE}" --region "${_REGION}" \
