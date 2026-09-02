@@ -35,6 +35,18 @@ server {
         proxy_pass ${API_UPSTREAM}/api/;
         proxy_ssl_server_name on;
         proxy_set_header Host $proxy_host;
+
+        # Dropped, not forwarded. A caller who authenticated to *this* service
+        # carries a token minted for this service's address; handing it to the
+        # backend presents the wrong audience, and Cloud Run answers 401. The
+        # symptom is narrow and confusing - the app loads, because nginx serves
+        # it directly, and every /api call fails - and it appears only for
+        # callers that authenticate by header, so a browser session works while
+        # `gcloud run services proxy` does not.
+        #
+        # The backend deploys --allow-unauthenticated behind internal ingress:
+        # it is reached only from inside the VPC and wants no credential at all.
+        proxy_set_header Authorization "";
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
