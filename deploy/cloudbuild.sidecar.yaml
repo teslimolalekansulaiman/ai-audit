@@ -193,9 +193,12 @@ steps:
                     # than grinding against a model that serves embeddings only.
                     - name: DEV_ACTOR
                       value: "${_DEV_ACTOR}"
+                  # Per-container CPU must be a fraction up to 1, or one of
+                  # 1, 2, 4, 6, 8 - not any integer. 2 and 2 gives an instance
+                  # of 4, which is what the model service used on its own.
                   resources:
                     limits:
-                      cpu: "1"
+                      cpu: "2"
                       memory: 2Gi
                 # No ports. Reached on localhost by the container above.
                 - name: ollama
@@ -213,7 +216,7 @@ steps:
                       value: "${_CONCURRENCY}"
                   resources:
                     limits:
-                      cpu: "3"
+                      cpu: "2"
                       memory: 6Gi
         YAML
 
