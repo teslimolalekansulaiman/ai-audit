@@ -51,6 +51,27 @@ images:
   - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_FRONTEND}:${SHORT_SHA}
 
 steps:
+  # --- registry ---------------------------------------------------------
+  # Created here rather than by hand because the build identity holds project
+  # Editor while the operator does not - so the repository the push needs can
+  # be made by the build itself. Idempotent: describe first, create if absent.
+  - id: ensure-repo
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    entrypoint: bash
+    waitFor: ['-']
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        if gcloud artifacts repositories describe "${_REPO}" \
+             --location="${_REGION}" >/dev/null 2>&1; then
+          echo "Repository ${_REPO} already exists in ${_REGION}."
+        else
+          echo "Creating repository ${_REPO} in ${_REGION}..."
+          gcloud artifacts repositories create "${_REPO}" \
+            --repository-format=docker --location="${_REGION}" --quiet
+        fi
+
   # --- build ------------------------------------------------------------
   # Tagged with the commit rather than :latest, so a rollback names a build
   # instead of hoping the previous image is still where it was.
@@ -101,6 +122,8 @@ steps:
           --set-cloudsql-instances "${_SQL_INSTANCE}" \
           --set-secrets "DATABASE_URL=${_DB_SECRET}:latest" \
           --set-env-vars RUN_MIGRATIONS=1 \
+          --network "${_NETWORK}" --subnet "${_SUBNET}" \
+          --vpc-egress all-traffic \
           $$SA_FLAG \
           --command /usr/local/bin/docker-entrypoint.sh --args true \
           --max-retries 0 --task-timeout 10m --quiet
