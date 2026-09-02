@@ -30,13 +30,14 @@ export const EXCEPTION_STATUS_STYLES: Record<string, string> = {
   ACCEPTED: 'bg-slate-100 text-slate-600 ring-slate-200',
 }
 
-/** The five documents the rules spec names, in the words an auditor uses. */
+/** The documents the rules read, in the words an auditor uses. */
 export const DOCUMENT_LABELS: Record<string, string> = {
   VAT_RETURN: 'VAT return',
   SALES_REGISTER: 'Sales register',
   PURCHASE_REGISTER: 'Purchase register',
   BANK_STATEMENT: 'Bank statement',
   TRIAL_BALANCE: 'Trial balance',
+  CUSTOMS_IMPORT: 'Import declarations',
 }
 
 export function documentLabel(kind: string): string {

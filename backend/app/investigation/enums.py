@@ -63,6 +63,13 @@ class RuleCategory(StrEnum):
     #: Whether the population behaves the way genuine trading behaves, as
     #: distinct from whether each line is arithmetically correct.
     PATTERN = "PATTERN"
+    #: Goods brought into the country: what customs assessed them at, and the
+    #: tax paid at the border. Its own category rather than more purchase work,
+    #: because the document is a declaration and not an invoice - it has no
+    #: supplier invoice number, its value is assessed rather than charged, and
+    #: reading its results under "Purchase Register" would put verdicts about
+    #: one population under the heading of another.
+    IMPORTS = "IMPORTS"
 
 
 class DatasetKind(StrEnum):

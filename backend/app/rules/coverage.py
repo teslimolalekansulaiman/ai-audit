@@ -33,6 +33,13 @@ document type is placed in one of six states:
     not in an export of one. Reported so the rules needing it are seen to be
     unanswerable from this evidence rather than merely unanswered.
 
+The report also runs the other way. A field in one of those six states says
+what the schema expected and the file did not supply; a column the file
+supplied that no field could be bound to says the export carries something no
+check reads. Both mean the file is not the shape the engine assumes, they mean
+different things, and the second used to be invisible - so the unread columns
+are named alongside the states rather than left out of the account.
+
 Nothing here is specific to a document, a taxpayer or a sector: the field list
 comes from the canonical schema and the states come from counting. A register
 this code has never seen is described by the same six words.
@@ -52,7 +59,7 @@ from ..domain.documents import DocumentKind
 from ..ingest.canonical import CanonicalField, schema_for
 from ..investigation.enums import DatasetKind
 from .engine import Outcome
-from .registry import BankView, LedgerView, RegisterView, RuleContext
+from .registry import BankView, ImportView, LedgerView, RegisterView, RuleContext
 
 #: Which dataset holds each document, and what to read its rows from. Driven by
 #: the view classes rather than by any one file's shape.
@@ -61,6 +68,7 @@ _SOURCES: dict[DocumentKind, tuple[DatasetKind, str]] = {
     DocumentKind.PURCHASE_REGISTER: (DatasetKind.PURCHASE_REGISTER, "rows"),
     DocumentKind.BANK_STATEMENT: (DatasetKind.BANK_STATEMENT, "lines"),
     DocumentKind.TRIAL_BALANCE: (DatasetKind.TRIAL_BALANCE, "accounts"),
+    DocumentKind.CUSTOMS_IMPORT: (DatasetKind.CUSTOMS_IMPORT, "lines"),
 }
 
 
@@ -130,6 +138,12 @@ class DocumentCoverage:
     document: DocumentKind
     rows: int
     fields: tuple[FieldCoverage, ...]
+    #: Headers the file carried that no canonical field was bound to. The other
+    #: direction of the same question: the fields above say what the schema
+    #: expected and the file did not supply, this says what the file supplied
+    #: and the schema does not read. Either one means this export is not the
+    #: shape the engine assumes, and only the two together say how.
+    extra_columns: tuple[str, ...] = ()
 
     @property
     def carried(self) -> tuple[FieldCoverage, ...]:
@@ -149,13 +163,22 @@ class DocumentCoverage:
         """What this document gave the rules, in one line."""
         carried, total = len(self.carried), len(self.fields)
         if self.rows == 0:
-            return f"{total} field(s) declared for this document type, and no rows to read them from."
-        if carried == total:
-            return f"All {total} field(s) this document type declares are present across {self.rows} row(s)."
-        return (
-            f"{carried} of {total} field(s) this document type declares are present "
-            f"across {self.rows} row(s); {total - carried} gave the rules nothing to read."
-        )
+            sentence = f"{total} field(s) declared for this document type, and no rows to read them from."
+        elif carried == total:
+            sentence = (
+                f"All {total} field(s) this document type declares are present across {self.rows} row(s)."
+            )
+        else:
+            sentence = (
+                f"{carried} of {total} field(s) this document type declares are present "
+                f"across {self.rows} row(s); {total - carried} gave the rules nothing to read."
+            )
+        if self.extra_columns:
+            listed = ", ".join(self.extra_columns)
+            sentence += (
+                f" {len(self.extra_columns)} column(s) in the file were not read by any check: {listed}."
+            )
+        return sentence
 
 
 def coverage(
@@ -191,7 +214,7 @@ def _for_document(
 
     dataset, attribute = source
     view = ctx.datasets.get(dataset)
-    if not isinstance(view, RegisterView | BankView | LedgerView):
+    if not isinstance(view, RegisterView | BankView | LedgerView | ImportView):
         return None
 
     rows: Sequence[object] = getattr(view, attribute, ())
@@ -200,6 +223,7 @@ def _for_document(
         document=document,
         rows=len(rows),
         fields=tuple(_for_field(document, f, rows, absent, blocked) for f in schema),
+        extra_columns=tuple(view.unmapped_columns or ()),
     )
 
 

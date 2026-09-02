@@ -5,10 +5,19 @@ pure functions - none of this logic lives in the UI, where it could not be
 tested or cited in an audit file.
 """
 
-from . import analytical, evidence, patterns, reconciliation, registers, vat_return  # noqa: F401
+from . import (  # noqa: F401
+    analytical,
+    evidence,
+    imports,
+    patterns,
+    reconciliation,
+    registers,
+    vat_return,
+)
 from .registry import (
     ExceptionRecord,
     ExecutedRule,
+    ImportView,
     RegisterView,
     ReturnView,
     RowView,
@@ -24,6 +33,7 @@ from .registry import (
 __all__ = [
     "ExceptionRecord",
     "ExecutedRule",
+    "ImportView",
     "RegisterView",
     "ReturnView",
     "RowView",

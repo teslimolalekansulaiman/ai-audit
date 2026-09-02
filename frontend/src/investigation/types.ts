@@ -54,11 +54,15 @@ export interface SheetConsistency {
 export interface PackSlot {
   documentKind: string; label: string; status: ValidationStatus
   core: boolean; analysed: boolean; sheets: PackSheet[]
+  /** Kept on the pack whether or not anything is attached to it. */
+  pinned: boolean
   documentId: string | null; filename: string | null; uploadedAt: string | null
   periodFrom: string | null; periodTo: string | null
   parseStatus: string | null; parseError: string | null
   invoiceCount: number | null; totalAmount: string | null; totalVat: string | null
   missingFields: string[]; skippedRows: number
+  /** Headers the file carried that no canonical field was bound to. */
+  unmappedColumns: string[]
   mappingConfidence: { field: string; source_header: string; confidence: number }[]
   /** VAT return only: the totals and the computation, in form order. */
   returnBoxes: ReturnBox[]
@@ -424,6 +428,8 @@ export interface DocumentCoverage {
   rows: number
   headline: string
   fields: FieldCoverage[]
+  /** Columns the file carried that no check reads. */
+  extraColumns: string[]
 }
 
 /** Everything the rulebook has to say about a case at one moment. */

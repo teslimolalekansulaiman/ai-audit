@@ -599,6 +599,16 @@ function CoveragePanel({ coverage }: { coverage: DocumentCoverage[] }) {
 
               {isOpen ? (
                 <div className="border-t border-slate-100 bg-slate-50/60 px-5 py-3">
+                  {/* The other direction: columns the file carried that no
+                      canonical field was bound to. As likely a gap in our
+                      vocabulary as a column nobody needs, so they are named
+                      rather than judged. */}
+                  {document.extraColumns?.length > 0 ? (
+                    <p className="mb-2.5 text-xs text-amber-800">
+                      {document.extraColumns.length} column(s) in this file are read by no check:{' '}
+                      <span dir="auto">{document.extraColumns.join(', ')}</span>.
+                    </p>
+                  ) : null}
                   <ul className="space-y-2">
                     {document.fields.map((entry) => (
                       <li key={entry.name} className="flex items-start gap-2.5">

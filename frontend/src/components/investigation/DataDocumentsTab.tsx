@@ -134,8 +134,10 @@ export function DataDocumentsTab({
 
   const hasRounds = summary.rounds.length > 0
   const nextTrigger = hasRounds ? 'ENHANCED' : 'INITIAL'
-  // Kinds with nothing attached stay out of the way unless they are core.
-  const slots = summary.pack.filter((slot) => slot.core || slot.sheets.length > 0)
+  // Kinds with nothing attached stay out of the way unless the pack pins them:
+  // the three the arithmetic needs, and the import declarations. A slot that
+  // only appears once a file has been dropped on it is one nobody knows exists.
+  const slots = summary.pack.filter((slot) => slot.pinned || slot.core || slot.sheets.length > 0)
   // Everything the engine has read but nobody has yet accepted. These feed no
   // dataset, so the pack totals beside them are genuinely empty rather than low.
   const awaiting = [
@@ -375,6 +377,13 @@ export function DataDocumentsTab({
       </section>
     </div>
   )
+}
+
+/** What one row of this kind is, so a count reads as what it counts. */
+function rowNoun(documentKind: string): string {
+  if (documentKind.endsWith('REGISTER')) return 'invoices'
+  if (documentKind === 'CUSTOMS_IMPORT') return 'declarations'
+  return 'rows'
 }
 
 function countSheets(summary: InvestigationSummary): number {
@@ -770,8 +779,7 @@ function PackCard({
             ) : null}
             {slot.invoiceCount !== null ? (
               <div className="text-slate-500">
-                {slot.invoiceCount.toLocaleString('en-GB')}{' '}
-                {slot.documentKind.endsWith('REGISTER') ? 'invoices' : 'rows'}
+                {slot.invoiceCount.toLocaleString('en-GB')} {rowNoun(slot.documentKind)}
               </div>
             ) : null}
             {/* A return is reported by its own boxes rather than by one value
@@ -810,8 +818,16 @@ function PackCard({
             {slot.skippedRows > 0 ? (
               <div className="text-slate-500">{slot.skippedRows} non-invoice row(s) skipped</div>
             ) : null}
+            {/* Both directions of the same question, and both are about the
+                file rather than the taxpayer: what the schema expected and this
+                export did not carry, and what it carried that nothing reads. */}
             {slot.missingFields.length > 0 ? (
-              <div className="text-amber-700">Unmapped: {slot.missingFields.join(', ')}</div>
+              <div className="text-amber-700">Not in this file: {slot.missingFields.join(', ')}</div>
+            ) : null}
+            {slot.unmappedColumns.length > 0 ? (
+              <div className="text-amber-700">
+                Columns no check reads: {slot.unmappedColumns.join(', ')}
+              </div>
             ) : null}
             {slot.parseError ? <div className="text-rose-600">{slot.parseError}</div> : null}
             {!slot.analysed ? (

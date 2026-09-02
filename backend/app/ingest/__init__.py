@@ -1,6 +1,7 @@
 """Turning uploaded workbooks into typed, exact, auditable data."""
 
 from .classify import CONFIDENT, SheetClassification, classify_sheet, classify_workbook
+from .imports import ImportDeclaration, ParsedImportRegister, parse_import_register
 from .mapping import REGISTER_FIELDS, REQUIRED_FIELDS, ColumnMatch, match_columns
 from .registers import ParsedRegister, RegisterRow, parse_register
 from .returns import BoxValue, ParsedVatReturn, parse_vat_return
@@ -12,13 +13,16 @@ __all__ = [
     "REQUIRED_FIELDS",
     "BoxValue",
     "ColumnMatch",
+    "ImportDeclaration",
     "SheetClassification",
+    "ParsedImportRegister",
     "ParsedRegister",
     "ParsedVatReturn",
     "RegisterRow",
     "classify_sheet",
     "classify_workbook",
     "match_columns",
+    "parse_import_register",
     "parse_register",
     "parse_vat_return",
     "read_sheet",

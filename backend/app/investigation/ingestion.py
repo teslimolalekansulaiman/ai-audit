@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..domain.documents import DocumentKind, ValidationStatus
 from ..domain.money import money, total
-from ..ingest import classify_workbook, parse_register, parse_vat_return
+from ..ingest import classify_workbook, parse_import_register, parse_register, parse_vat_return
 from ..ingest.statements import parse_bank_statement, parse_trial_balance
 from ..ingest.workbook import read_sheet
 from ..models import CaseDocument
@@ -34,6 +34,7 @@ from .models import (
     ColumnMapping,
     Dataset,
     EvidenceRow,
+    ImportDeclarationLine,
     LedgerAccount,
     PackSheet,
     RegisterRow,
@@ -340,6 +341,8 @@ async def rebuild_dataset(session: AsyncSession, case_id: uuid.UUID, kind: Docum
         _ingest_bank_statement(session, dataset, sources)
     elif dataset_kind is DatasetKind.TRIAL_BALANCE:
         _ingest_trial_balance(session, dataset, sources)
+    elif dataset_kind is DatasetKind.CUSTOMS_IMPORT:
+        _ingest_import_register(session, dataset, sources)
     else:
         _ingest_evidence(session, dataset, sources, dataset_kind)
 
@@ -467,6 +470,7 @@ async def _ingest_registers(
     names: list[str] = []
     errors: list[str] = []
     missing: set[str] = set()
+    unmapped: list[str] = []
     skipped: list[dict] = []
     header_row: int | None = None
     mapped = False
@@ -489,6 +493,9 @@ async def _ingest_registers(
         if header_row is None:
             header_row = parsed.header_row
         missing.update(parsed.missing_fields)
+        for header in parsed.unmapped_columns:
+            if header not in unmapped:
+                unmapped.append(header)
         skipped.extend({"row": s.row_number, "reason": s.reason, "source": label} for s in parsed.skipped)
 
         # The mapping describes the shape, and every sheet of a kind shares it,
@@ -548,6 +555,7 @@ async def _ingest_registers(
     dataset.sheet_name = ", ".join(names)
     dataset.header_row = header_row
     dataset.missing_fields = sorted(missing)
+    dataset.unmapped_columns = unmapped
     dataset.skipped_rows = skipped
     dataset.row_count = invoices
     dataset.total_amount = total(amounts)
@@ -583,6 +591,7 @@ def _ingest_bank_statement(
     files of a register are.
     """
     names, errors, skipped = [], [], []
+    unmapped: list[str] = []
     lines = 0
     deposits: list[Decimal] = []
     withdrawals: list[Decimal] = []
@@ -600,6 +609,9 @@ def _ingest_bank_statement(
         if dataset.header_row is None:
             dataset.header_row = parsed.header_row
         missing.update(parsed.missing_fields)
+        for header in parsed.unmapped_columns:
+            if header not in unmapped:
+                unmapped.append(header)
         skipped.extend({"row": s.row_number, "reason": s.reason, "source": label} for s in parsed.skipped)
 
         for line in parsed.lines:
@@ -628,6 +640,7 @@ def _ingest_bank_statement(
 
     dataset.sheet_name = ", ".join(names)
     dataset.missing_fields = sorted(missing)
+    dataset.unmapped_columns = unmapped
     dataset.skipped_rows = skipped
     dataset.row_count = lines
     # Deposits are the side the reconciliations read, so that is the figure the
@@ -652,6 +665,7 @@ def _ingest_trial_balance(
     rows of text.
     """
     names, errors, skipped = [], [], []
+    unmapped: list[str] = []
     accounts = 0
     debits: list[Decimal] = []
     credits: list[Decimal] = []
@@ -668,6 +682,9 @@ def _ingest_trial_balance(
         if dataset.header_row is None:
             dataset.header_row = parsed.header_row
         missing.update(parsed.missing_fields)
+        for header in parsed.unmapped_columns:
+            if header not in unmapped:
+                unmapped.append(header)
         skipped.extend({"row": s.row_number, "reason": s.reason, "source": label} for s in parsed.skipped)
 
         for account in parsed.accounts:
@@ -697,11 +714,105 @@ def _ingest_trial_balance(
 
     dataset.sheet_name = ", ".join(names)
     dataset.missing_fields = sorted(missing)
+    dataset.unmapped_columns = unmapped
     dataset.skipped_rows = skipped
     dataset.row_count = accounts
     dataset.total_amount = total(debits)
     dataset.total_gross = total(credits)
     _finish(dataset, errors, missing, parsed_any=bool(accounts))
+
+
+def _ingest_import_register(
+    session: AsyncSession,
+    dataset: Dataset,
+    sources: Sequence[tuple[PackSheet, CaseDocument]],
+) -> None:
+    """Every import sheet, read into one population of customs declarations.
+
+    Several files are one population, the same way several months of a register
+    are: a year of imports routinely arrives as twelve exports of a declaration
+    system, and reconciling them one file at a time against an annual return
+    would answer a question nobody asked.
+
+    The totals kept are the customs value and the VAT stated at the border. Both
+    are read from the file; neither is derived from the other. A register with no
+    VAT column reports no VAT and says the column was absent, because computing
+    the standard rate over the values would invent the very figure the auditor
+    came here to check.
+    """
+    names: list[str] = []
+    errors: list[str] = []
+    skipped: list[dict] = []
+    missing: set[str] = set()
+    unmapped: list[str] = []
+    declarations = 0
+    values: list[Decimal] = []
+    vats: list[Decimal] = []
+    duties: list[Decimal] = []
+    periods: list[tuple] = []
+
+    for index, (sheet, document) in enumerate(sources):
+        parsed = parse_import_register(document.data, sheet.sheet_name)
+        label = f"{document.filename} / {sheet.sheet_name}"
+        offset = index * _ROW_BLOCK
+        names.append(sheet.sheet_name)
+        if parsed.error:
+            errors.append(f"{label}: {parsed.error}")
+            continue
+        if dataset.header_row is None:
+            dataset.header_row = parsed.header_row
+        missing.update(parsed.missing_fields)
+        for header in parsed.unmapped_columns:
+            if header not in unmapped:
+                unmapped.append(header)
+        skipped.extend({"row": s.row_number, "reason": s.reason, "source": label} for s in parsed.skipped)
+
+        for line in parsed.declarations:
+            raw = dict(line.raw)
+            raw["_source_file"] = document.filename
+            raw["_source_sheet"] = sheet.sheet_name
+            session.add(
+                ImportDeclarationLine(
+                    dataset_id=dataset.id,
+                    row_number=offset + line.row_number,
+                    declaration_number=line.declaration_number,
+                    provisional_number=line.provisional_number,
+                    declaration_date=line.declaration_date,
+                    importer_name=line.importer_name,
+                    importer_vatin=line.importer_vatin,
+                    origin_country=line.origin_country,
+                    destination_country=line.destination_country,
+                    description=line.description,
+                    hs_code=line.hs_code,
+                    gross_weight=line.gross_weight,
+                    net_weight=line.net_weight,
+                    customs_value=line.customs_value,
+                    customs_duty=line.customs_duty,
+                    import_vat=line.import_vat,
+                    raw=raw,
+                )
+            )
+        _note_rows(dataset, index, parsed.declaration_count)
+        declarations += parsed.declaration_count
+        values.append(parsed.total_value)
+        vats.append(parsed.total_vat)
+        duties.append(parsed.total_duty)
+        if any(parsed.period):
+            periods.append(parsed.period)
+
+    dataset.sheet_name = ", ".join(names)
+    dataset.missing_fields = sorted(missing)
+    dataset.unmapped_columns = unmapped
+    dataset.skipped_rows = skipped
+    dataset.row_count = declarations
+    dataset.total_amount = total(values)
+    dataset.total_vat = total(vats)
+    dataset.total_gross = total(duties)
+    starts = [start for start, _ in periods if start]
+    ends = [end for _, end in periods if end]
+    dataset.period_from = min(starts) if starts else None
+    dataset.period_to = max(ends) if ends else None
+    _finish(dataset, errors, missing, parsed_any=bool(declarations))
 
 
 def _finish(dataset: Dataset, errors: list[str], missing: set[str], *, parsed_any: bool) -> None:

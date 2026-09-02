@@ -75,6 +75,11 @@ class ParsedTable:
     def ok(self) -> bool:
         return self.error is None and self.mapping is not None
 
+    @property
+    def unmapped_columns(self) -> list[str]:
+        """Headers this sheet carries that the schema has no field for."""
+        return list(self.mapping.unmapped_headers) if self.mapping else []
+
     def dates(self, column: str) -> tuple[date | None, date | None]:
         found = sorted(v for row in self.rows if isinstance(v := row.get(column), date))
         return (found[0], found[-1]) if found else (None, None)
@@ -172,8 +177,33 @@ def _coerce(cell: object, canonical: CanonicalField) -> Any:
             return to_rate(cell)
         case FieldType.FLAG:
             return to_flag(cell)
+        case FieldType.QUANTITY:
+            return to_quantity(cell)
         case _:
             return to_text(cell)
+
+
+def to_quantity(cell: object) -> Decimal | None:
+    """A number that is not money: a weight, a count, a volume.
+
+    Read exactly as written rather than quantised to two places. A money parser
+    would turn 1,300.5 kilograms into 1300.50, which is a different statement
+    about the file than the file made, and would silently round a unit that
+    happens to be counted in grams.
+    """
+    if cell is None:
+        return None
+    if isinstance(cell, bool):
+        return None
+    if isinstance(cell, int | float | Decimal):
+        return Decimal(str(cell))
+    text = str(cell).strip().replace(",", "").replace(" ", "")
+    if not text:
+        return None
+    try:
+        return Decimal(text)
+    except (InvalidOperation, ArithmeticError, ValueError):
+        return None
 
 
 def to_rate(cell: object) -> Decimal | None:
@@ -237,6 +267,12 @@ def _identity_fields(kind: DocumentKind) -> tuple[str, ...]:
             return ("transaction_date", "description")
         case DocumentKind.TRIAL_BALANCE:
             return ("gl_account_code", "account_name")
+        case DocumentKind.CUSTOMS_IMPORT:
+            # Either number identifies the declaration. A register that carries
+            # only the provisional one is still a register of declarations, and
+            # requiring the final number would discard every line of it as a
+            # non-record.
+            return ("declaration_number", "provisional_number")
         case _:
             return ()
 

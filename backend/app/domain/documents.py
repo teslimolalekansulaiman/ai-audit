@@ -52,7 +52,7 @@ DOCUMENT_KIND_LABELS: dict[DocumentKind, str] = {
     DocumentKind.TRIAL_BALANCE: "Trial balance",
     DocumentKind.GENERAL_LEDGER: "General ledger",
     DocumentKind.POS_REPORT: "POS report",
-    DocumentKind.CUSTOMS_IMPORT: "Customs / import records",
+    DocumentKind.CUSTOMS_IMPORT: "Import Declarations",
     DocumentKind.EXPORT_DOCUMENTATION: "Export documentation",
     DocumentKind.CONTRACT: "Contracts",
     DocumentKind.PAYMENT_EVIDENCE: "Payment evidence",
@@ -70,15 +70,26 @@ CORE_PACK: tuple[DocumentKind, ...] = (
     DocumentKind.PURCHASE_REGISTER,
 )
 
+#: Kinds that always have a place on the pack, whether or not one is attached.
+#:
+#: The three core documents, and the import declarations. Imports are not part
+#: of the core VAT arithmetic - a return reconciles against the two registers
+#: with or without them - so they are not in :data:`CORE_PACK` and the readiness
+#: message does not count them against it. But an import register is read as
+#: data, checked by its own rules, and asked for often enough that a slot which
+#: only appears once something has been dropped on it is a slot an auditor does
+#: not know exists. Anything else appears once a sheet is assigned to it.
+PINNED_SLOTS: tuple[DocumentKind, ...] = (*CORE_PACK, DocumentKind.CUSTOMS_IMPORT)
+
 #: Kinds an auditor can attach to the pack, in display order. Everything the
 #: taxonomy knows, so nothing an auditor holds is turned away.
 ATTACHABLE_KINDS: tuple[DocumentKind, ...] = (
     *CORE_PACK,
+    DocumentKind.CUSTOMS_IMPORT,
     DocumentKind.TRIAL_BALANCE,
     DocumentKind.GENERAL_LEDGER,
     DocumentKind.BANK_STATEMENT,
     DocumentKind.POS_REPORT,
-    DocumentKind.CUSTOMS_IMPORT,
     DocumentKind.SALES_INVOICE,
     DocumentKind.PURCHASE_INVOICE,
     DocumentKind.CREDIT_NOTE,

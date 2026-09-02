@@ -31,6 +31,8 @@ from ..rules.registry import (
     BankLineView,
     BankView,
     ExecutedRule,
+    ImportLineView,
+    ImportView,
     LedgerAccountView,
     LedgerView,
 )
@@ -61,6 +63,7 @@ from .models import (
     EvidenceRow,
     FlagRuleLink,
     FlagState,
+    ImportDeclarationLine,
     InvestigationEvent,
     InvestigationRound,
     LedgerAccount,
@@ -158,6 +161,7 @@ async def _build_views(session: AsyncSession, datasets: list[Dataset]) -> dict[D
                     for r in rows
                 ],
                 missing_fields=list(dataset.missing_fields or []),
+                unmapped_columns=list(dataset.unmapped_columns or []),
                 total_amount=dataset.total_amount or Decimal("0.00"),
                 total_vat=dataset.total_vat or Decimal("0.00"),
                 total_gross=dataset.total_gross or Decimal("0.00"),
@@ -184,6 +188,7 @@ async def _build_views(session: AsyncSession, datasets: list[Dataset]) -> dict[D
                     for line in lines
                 ],
                 missing_fields=list(dataset.missing_fields or []),
+                unmapped_columns=list(dataset.unmapped_columns or []),
                 total_deposits=dataset.total_amount or Decimal("0.00"),
                 total_withdrawals=dataset.total_gross or Decimal("0.00"),
             )
@@ -215,8 +220,47 @@ async def _build_views(session: AsyncSession, datasets: list[Dataset]) -> dict[D
                     for a in accounts
                 ],
                 missing_fields=list(dataset.missing_fields or []),
+                unmapped_columns=list(dataset.unmapped_columns or []),
                 total_debits=dataset.total_amount or Decimal("0.00"),
                 total_credits=dataset.total_gross or Decimal("0.00"),
+            )
+
+        elif dataset.kind is DatasetKind.CUSTOMS_IMPORT:
+            declarations = (
+                await session.execute(
+                    select(ImportDeclarationLine)
+                    .where(ImportDeclarationLine.dataset_id == dataset.id)
+                    .order_by(ImportDeclarationLine.row_number)
+                )
+            ).scalars()
+            views[dataset.kind] = ImportView(
+                dataset_id=dataset.id,
+                lines=[
+                    ImportLineView(
+                        line.id,
+                        line.row_number,
+                        line.declaration_number,
+                        line.provisional_number,
+                        line.declaration_date,
+                        line.importer_name,
+                        line.importer_vatin,
+                        line.origin_country,
+                        line.destination_country,
+                        line.description,
+                        line.hs_code,
+                        line.gross_weight,
+                        line.net_weight,
+                        line.customs_value,
+                        line.customs_duty,
+                        line.import_vat,
+                    )
+                    for line in declarations
+                ],
+                missing_fields=list(dataset.missing_fields or []),
+                unmapped_columns=list(dataset.unmapped_columns or []),
+                total_value=dataset.total_amount or Decimal("0.00"),
+                total_vat=dataset.total_vat or Decimal("0.00"),
+                total_duty=dataset.total_gross or Decimal("0.00"),
             )
 
         else:

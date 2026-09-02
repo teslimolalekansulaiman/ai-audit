@@ -99,6 +99,11 @@ class PackSlot(Model):
     status: ValidationStatus
     #: One of the three the VAT arithmetic needs, so shown even when empty.
     core: bool = False
+    #: Kept on the pack whether or not anything is attached to it. Every core
+    #: kind, and the ones an auditor should be able to see they may supply -
+    #: a slot that only appears once a file has been dropped on it is a slot
+    #: nobody knows exists.
+    pinned: bool = False
     analysed: bool = True
     sheets: list[PackSheetOut] = []
     document_id: uuid.UUID | None = None
@@ -114,6 +119,10 @@ class PackSlot(Model):
     total_amount: Decimal | None = None
     total_vat: Decimal | None = None
     missing_fields: list[str] = []
+    #: Headers the file carried that no canonical field was bound to. The other
+    #: direction of missing_fields, and the one a reader needs to tell "this
+    #: file is short a column" from "this file is a different shape entirely".
+    unmapped_columns: list[str] = []
     skipped_rows: int = 0
     mapping_confidence: list[dict] = []
     #: VAT return only: the boxes the return is read for, in form order. The
@@ -626,6 +635,10 @@ class DocumentCoverageOut(Model):
     #: One line: how much of the declared schema this file actually supplied.
     headline: str
     fields: list[FieldCoverageOut] = []
+    #: Columns the file carried that no canonical field was bound to. Nothing
+    #: above examines these, and an auditor comparing an export against the
+    #: structure the engine expects needs to see them named.
+    extra_columns: list[str] = []
 
 
 class ExceptionLogView(Model):

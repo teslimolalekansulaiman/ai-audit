@@ -61,6 +61,11 @@ class FieldType(StrEnum):
     FLAG = "FLAG"
     #: A closed vocabulary, e.g. standard / zero-rated / exempt.
     CATEGORY = "CATEGORY"
+    #: A number that is not money and not a rate - a weight, a count, a volume.
+    #: Separate from MONEY because money is quantised to the currency's minor
+    #: unit, and a weight rounded to two places is a weight the file did not
+    #: state.
+    QUANTITY = "QUANTITY"
 
 
 class Need(StrEnum):
@@ -587,6 +592,191 @@ TRIAL_BALANCE_FIELDS: tuple[CanonicalField, ...] = (
     _f("closing_credit", FieldType.MONEY, "closing credit", "closing cr", "c/f credit", "balance credit"),
 )
 
+# ------------------------------------------------------------- import register
+#: A register of customs declarations - the goods brought into the country in
+#: the period, and what customs valued them at.
+#:
+#: Declared as a full schema rather than as the columns one export happened to
+#: carry. Customs registers are drawn from a declaration system, and different
+#: systems publish different subsets of the same declaration: one lists the
+#: valuation and the weights, the next adds the duty and the VAT paid at the
+#: border, a third carries the tax identifier of the importer. Every one of
+#: those is a field of the declaration, so every one of them is declared here
+#: and reported as absent where the file omits it. A schema cut down to the
+#: columns of the first file seen would report nothing missing about the
+#: second, which is the failure this schema exists to prevent: the import VAT
+#: a taxpayer recovers on their return is the field most often absent, and its
+#: absence has to be visible rather than assumed away.
+IMPORT_FIELDS: tuple[CanonicalField, ...] = (
+    _f(
+        "declaration_number",
+        FieldType.TEXT,
+        "declaration number",
+        "declaration no",
+        "customs declaration number",
+        "customs declaration",
+        "bayan number",
+        "bayan no",
+        "bill of entry",
+        "sad number",
+        "entry number",
+        "رقم البيان",
+        "رقم البيان الجمركي",
+        need=Need.REQUIRED,
+    ),
+    # A declaration is numbered twice by some systems: provisionally when it is
+    # lodged and finally when it clears. Both identify the same movement, and a
+    # register that carries only the provisional number is still a register.
+    _f(
+        "provisional_number",
+        FieldType.TEXT,
+        "provisional number",
+        "provisional no",
+        "initial number",
+        "initial no",
+        "preliminary number",
+        "lodgement number",
+        "الرقم المبدئي",
+    ),
+    _f(
+        "declaration_date",
+        FieldType.DATE,
+        "declaration date",
+        "import date",
+        "clearance date",
+        "customs date",
+        "release date",
+        "date",
+        "تاريخ البيان",
+        "تاريخ الاستيراد",
+    ),
+    _f(
+        "importer_name",
+        FieldType.TEXT,
+        "importer name",
+        "importer",
+        "importer exporter",
+        "importer exporter name",
+        "consignee",
+        "consignee name",
+        "exporter name",
+        "exporter",
+        "trader name",
+        "اسم المستورد",
+        "اسم المستورد المصدر",
+        "اسم المصدر",
+    ),
+    _f(
+        "importer_vatin",
+        FieldType.TAX_ID,
+        "importer vatin",
+        "importer vat number",
+        "importer tax number",
+        "importer trn",
+        "consignee vat number",
+        "الرقم الضريبي للمستورد",
+    ),
+    _f(
+        "origin_country",
+        FieldType.TEXT,
+        "country of origin",
+        "origin country",
+        "origin",
+        "source country",
+        "بلد المنشأ",
+        "دولة المنشأ",
+    ),
+    _f(
+        "destination_country",
+        FieldType.TEXT,
+        "country of destination",
+        "destination country",
+        "destination",
+        "دولة المقصد",
+        "بلد المقصد",
+    ),
+    _f(
+        "item_description",
+        FieldType.TEXT,
+        "item description",
+        "goods description",
+        "description of goods",
+        "description",
+        "commodity",
+        "item",
+        "وصف الصنف",
+        "وصف الصنف في الفاتورة",
+        "البيان",
+        "الوصف",
+        stored_as="description",
+    ),
+    _f(
+        "hs_code",
+        FieldType.TEXT,
+        "hs code",
+        "harmonised code",
+        "harmonized code",
+        "tariff code",
+        "tariff heading",
+        "commodity code",
+        "رمز النظام المنسق",
+        "البند الجمركي",
+    ),
+    _f(
+        "gross_weight",
+        FieldType.QUANTITY,
+        "gross weight",
+        "total weight",
+        "الوزن القائم",
+        "الوزن الإجمالي",
+    ),
+    _f("net_weight", FieldType.QUANTITY, "net weight", "الوزن الصافي"),
+    _f(
+        "customs_value",
+        FieldType.MONEY,
+        "customs value",
+        "value",
+        "value in sar",
+        "invoice value",
+        "cif value",
+        "cif",
+        "dutiable value",
+        "declared value",
+        "assessed value",
+        "statistical value",
+        "القيمة",
+        "القيمة بالريال",
+        "القيمة الجمركية",
+        need=Need.REQUIRED,
+    ),
+    _f(
+        "customs_duty",
+        FieldType.MONEY,
+        "customs duty",
+        "duty",
+        "duty amount",
+        "tariff amount",
+        "الرسوم الجمركية",
+        "الرسوم",
+    ),
+    # The field a return's recoverable input VAT on imports is checked against.
+    # Absent from plenty of customs exports, which is exactly why it is declared:
+    # a register with no VAT column has not shown that no VAT was paid.
+    _f(
+        "import_vat",
+        FieldType.MONEY,
+        "import vat",
+        "vat paid",
+        "vat at import",
+        "vat amount",
+        "vat",
+        "tax amount",
+        "الضريبة",
+        "ضريبة القيمة المضافة",
+        "الضريبة عند الاستيراد",
+    ),
+)
+
 # -------------------------------------------------------------------- VAT return
 #: A return is read as labelled boxes down a column rather than as a table, so
 #: its "mapping" is box-label matching. Declared here for completeness of the
@@ -624,6 +814,7 @@ SCHEMAS: dict[DocumentKind, tuple[CanonicalField, ...]] = {
     DocumentKind.PURCHASE_REGISTER: PURCHASE_FIELDS,
     DocumentKind.BANK_STATEMENT: BANK_FIELDS,
     DocumentKind.TRIAL_BALANCE: TRIAL_BALANCE_FIELDS,
+    DocumentKind.CUSTOMS_IMPORT: IMPORT_FIELDS,
     DocumentKind.VAT_RETURN: VAT_RETURN_FIELDS,
 }
 
@@ -634,6 +825,7 @@ TABULAR_KINDS: tuple[DocumentKind, ...] = (
     DocumentKind.PURCHASE_REGISTER,
     DocumentKind.BANK_STATEMENT,
     DocumentKind.TRIAL_BALANCE,
+    DocumentKind.CUSTOMS_IMPORT,
 )
 
 

@@ -13,6 +13,7 @@ from ..domain.documents import (
     ATTACHABLE_KINDS,
     CORE_PACK,
     DOCUMENT_KIND_LABELS,
+    PINNED_SLOTS,
     DocumentKind,
     DocumentPack,
     EvidenceSufficiency,
@@ -154,7 +155,7 @@ async def summary(session: AsyncSession, case_id: uuid.UUID) -> S.InvestigationS
             continue
         grouped.setdefault(sheet.document_kind, []).append((sheet, document))
 
-    ordered = [*CORE_PACK, *(k for k in ATTACHABLE_KINDS if k not in CORE_PACK and k in grouped)]
+    ordered = [*PINNED_SLOTS, *(k for k in ATTACHABLE_KINDS if k not in PINNED_SLOTS and k in grouped)]
     slots: list[S.PackSlot] = []
     available: list[str] = []
 
@@ -168,6 +169,7 @@ async def summary(session: AsyncSession, case_id: uuid.UUID) -> S.InvestigationS
                     label=DOCUMENT_KIND_LABELS[kind],
                     status=ValidationStatus.NOT_UPLOADED,
                     core=kind in CORE_PACK,
+                    pinned=kind in PINNED_SLOTS,
                     analysed=analysed,
                 )
             )
@@ -222,6 +224,7 @@ async def summary(session: AsyncSession, case_id: uuid.UUID) -> S.InvestigationS
                 label=DOCUMENT_KIND_LABELS[kind],
                 status=status,
                 core=kind in CORE_PACK,
+                pinned=kind in PINNED_SLOTS,
                 analysed=analysed,
                 sheets=[
                     _sheet_out(sheet, document, parsed_rows.get((str(document.id), sheet.sheet_name)))
@@ -239,6 +242,7 @@ async def summary(session: AsyncSession, case_id: uuid.UUID) -> S.InvestigationS
                 total_amount=dataset.total_amount if dataset else None,
                 total_vat=dataset.total_vat if dataset else None,
                 missing_fields=list(dataset.missing_fields or []) if dataset else [],
+                unmapped_columns=list(dataset.unmapped_columns or []) if dataset else [],
                 skipped_rows=len(dataset.skipped_rows or []) if dataset else 0,
                 mapping_confidence=mappings,
                 return_boxes=return_boxes,
@@ -419,6 +423,7 @@ _SECTIONS = (
     ("vat_return", "VAT Return", RuleCategory.VAT_RETURN, DatasetKind.VAT_RETURN),
     ("sales", "Sales Register", RuleCategory.SALES, DatasetKind.SALES_REGISTER),
     ("purchase", "Purchase Register", RuleCategory.PURCHASE, DatasetKind.PURCHASE_REGISTER),
+    ("imports", "Import Declarations", RuleCategory.IMPORTS, DatasetKind.CUSTOMS_IMPORT),
     ("analytical", "Analytical Review", RuleCategory.ANALYTICAL, None),
     ("pattern", "Pattern Review", RuleCategory.PATTERN, None),
     ("evidence", "Additional Evidence", RuleCategory.EVIDENCE, None),
@@ -3159,6 +3164,7 @@ def _coverage_out(found: DocumentCoverage) -> S.DocumentCoverageOut:
             )
             for entry in ordered
         ],
+        extra_columns=list(found.extra_columns),
     )
 
 

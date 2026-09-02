@@ -77,6 +77,8 @@ class RegisterView:
     kind: DatasetKind
     rows: list[RowView]
     missing_fields: list[str] = field(default_factory=list)
+    #: Columns the file carried that no canonical field was bound to.
+    unmapped_columns: list[str] = field(default_factory=list)
     total_amount: Decimal = Decimal("0.00")
     total_vat: Decimal = Decimal("0.00")
     total_gross: Decimal = Decimal("0.00")
@@ -129,6 +131,8 @@ class BankView:
     dataset_id: object
     lines: list[BankLineView]
     missing_fields: list[str] = field(default_factory=list)
+    #: Columns the file carried that no canonical field was bound to.
+    unmapped_columns: list[str] = field(default_factory=list)
     total_deposits: Decimal = Decimal("0.00")
     total_withdrawals: Decimal = Decimal("0.00")
 
@@ -181,11 +185,53 @@ class LedgerView:
     dataset_id: object
     accounts: list[LedgerAccountView]
     missing_fields: list[str] = field(default_factory=list)
+    #: Columns the file carried that no canonical field was bound to.
+    unmapped_columns: list[str] = field(default_factory=list)
     total_debits: Decimal = Decimal("0.00")
     total_credits: Decimal = Decimal("0.00")
 
     def find(self, *words: str) -> list[LedgerAccountView]:
         return [account for account in self.accounts if account.matches(*words)]
+
+
+@dataclass(slots=True)
+class ImportLineView:
+    """One customs declaration, as a rule sees it."""
+
+    row_id: object
+    row_number: int
+    declaration_number: str | None
+    provisional_number: str | None
+    declaration_date: date | None
+    importer_name: str | None
+    importer_vatin: str | None
+    origin_country: str | None
+    destination_country: str | None
+    description: str | None
+    hs_code: str | None
+    gross_weight: Decimal | None
+    net_weight: Decimal | None
+    customs_value: Decimal | None
+    customs_duty: Decimal | None
+    #: VAT paid at the border where the file states it. None is a real answer:
+    #: the file did not say, which is not the same as nothing having been paid.
+    import_vat: Decimal | None
+
+    @property
+    def reference(self) -> str:
+        return self.declaration_number or self.provisional_number or f"row {self.row_number}"
+
+
+@dataclass(slots=True)
+class ImportView:
+    dataset_id: object
+    lines: list[ImportLineView]
+    missing_fields: list[str] = field(default_factory=list)
+    #: Columns the file carried that no canonical field was bound to.
+    unmapped_columns: list[str] = field(default_factory=list)
+    total_value: Decimal = Decimal("0.00")
+    total_vat: Decimal = Decimal("0.00")
+    total_duty: Decimal = Decimal("0.00")
 
 
 @dataclass(slots=True)
@@ -217,6 +263,10 @@ class RuleContext:
     def ledger(self) -> LedgerView | None:
         value = self.datasets.get(DatasetKind.TRIAL_BALANCE)
         return value if isinstance(value, LedgerView) else None
+
+    def imports(self) -> ImportView | None:
+        value = self.datasets.get(DatasetKind.CUSTOMS_IMPORT)
+        return value if isinstance(value, ImportView) else None
 
     @property
     def standard_rate(self) -> Decimal:

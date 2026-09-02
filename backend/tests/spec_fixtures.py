@@ -17,6 +17,8 @@ from app.rules.engine import run
 from app.rules.registry import (
     BankLineView,
     BankView,
+    ImportLineView,
+    ImportView,
     LedgerAccountView,
     LedgerView,
     RegisterView,
@@ -126,9 +128,7 @@ def bank(lines) -> BankView:
         dataset_id=None,
         lines=lines,
         total_deposits=sum((line.deposit_amount or Decimal("0.00") for line in lines), Decimal("0.00")),
-        total_withdrawals=sum(
-            (line.withdrawal_amount or Decimal("0.00") for line in lines), Decimal("0.00")
-        ),
+        total_withdrawals=sum((line.withdrawal_amount or Decimal("0.00") for line in lines), Decimal("0.00")),
     )
 
 
@@ -155,6 +155,43 @@ def ledger(accounts) -> LedgerView:
     return LedgerView(dataset_id=None, accounts=list(accounts))
 
 
+def declaration(number="BAY-0001", **kwargs) -> ImportLineView:
+    """One clean declaration: 10,000 assessed, 1,500 paid at the border."""
+    defaults = dict(
+        row_id=None,
+        row_number=2,
+        declaration_number=number,
+        provisional_number=None,
+        declaration_date=date(2025, 1, 20),
+        importer_name="Acme Trading",
+        importer_vatin="300000000000003",
+        origin_country="DE",
+        destination_country="SA",
+        description="Goods",
+        hs_code="8477.10",
+        gross_weight=Decimal("1300"),
+        net_weight=Decimal("1280"),
+        customs_value=Decimal("10000.00"),
+        customs_duty=Decimal("0.00"),
+        import_vat=Decimal("1500.00"),
+    )
+    defaults.update(kwargs)
+    return ImportLineView(**defaults)
+
+
+def import_register(lines, *, missing=(), unmapped=()) -> ImportView:
+    lines = list(lines)
+    return ImportView(
+        dataset_id=None,
+        lines=lines,
+        missing_fields=list(missing),
+        unmapped_columns=list(unmapped),
+        total_value=_total(line.customs_value for line in lines),
+        total_vat=_total(line.import_vat for line in lines),
+        total_duty=_total(line.customs_duty for line in lines),
+    )
+
+
 def context(*, period=PERIOD, materiality=None, **datasets) -> RuleContext:
     return RuleContext(
         datasets=datasets,
@@ -173,6 +210,7 @@ def case(
     returned=None,
     statement=None,
     books=None,
+    declarations=None,
     period=PERIOD,
     materiality=None,
 ) -> RuleContext:
@@ -192,6 +230,10 @@ def case(
         datasets[DatasetKind.BANK_STATEMENT] = bank(statement)
     if books is not None:
         datasets[DatasetKind.TRIAL_BALANCE] = ledger(books)
+    if declarations is not None:
+        datasets[DatasetKind.CUSTOMS_IMPORT] = (
+            declarations if isinstance(declarations, ImportView) else import_register(declarations)
+        )
     return context(period=period, materiality=materiality, **datasets)
 
 
@@ -221,9 +263,9 @@ def tolerated(ctx: RuleContext, rule_id: str):
     different files, and a test that accepts either has stopped checking which.
     """
     outcome = outcome_of(ctx, rule_id)
-    assert outcome.status is RuleStatus.PASS_WITH_TOLERANCE, (
-        outcome.skipped_reason or [f.description for f in outcome.failures]
-    )
+    assert outcome.status is RuleStatus.PASS_WITH_TOLERANCE, outcome.skipped_reason or [
+        f.description for f in outcome.failures
+    ]
     assert "within_tolerance" in outcome.metrics
     return outcome
 
@@ -231,9 +273,9 @@ def tolerated(ctx: RuleContext, rule_id: str):
 def clean(ctx: RuleContext, rule_id: str):
     """Ran and found nothing - whether exactly, or within what the spec allows."""
     outcome = outcome_of(ctx, rule_id)
-    assert outcome.status in CLEAN_STATUSES, (
-        outcome.skipped_reason or [f.description for f in outcome.failures]
-    )
+    assert outcome.status in CLEAN_STATUSES, outcome.skipped_reason or [
+        f.description for f in outcome.failures
+    ]
     return outcome
 
 

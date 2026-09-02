@@ -180,6 +180,12 @@ class Dataset(Base):
     row_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     skipped_rows: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
     missing_fields: Mapped[list] = mapped_column(ARRAY(Text), nullable=False, default=list)
+    #: Headers the file carried that no canonical field was bound to. The other
+    #: direction of the same question ``missing_fields`` answers: one says what
+    #: the schema expected and the file did not supply, this says what the file
+    #: supplied and the schema does not read. An auditor asking whether this
+    #: export is the shape the engine assumes needs both.
+    unmapped_columns: Mapped[list] = mapped_column(ARRAY(Text), nullable=False, default=list)
     parse_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     period_from: Mapped[date | None] = mapped_column(Date, nullable=True)
     period_to: Mapped[date | None] = mapped_column(Date, nullable=True)
@@ -1198,6 +1204,44 @@ class LedgerAccount(Base):
     def period_movement(self) -> Decimal:
         """Debit less credit for the period, which is how a control account moves."""
         return (self.period_debit or Decimal("0.00")) - (self.period_credit or Decimal("0.00"))
+
+
+class ImportDeclarationLine(Base):
+    """One customs declaration line of an import register.
+
+    Held as data rather than as an untyped row for the same reason a bank
+    statement is: the questions asked of it are arithmetic - what was valued,
+    what duty and VAT were paid at the border, whether a declaration was
+    recorded twice - and none of them can be asked of text.
+    """
+
+    __tablename__ = "import_declarations"
+
+    id: Mapped[uuid.UUID] = _pk()
+    dataset_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("datasets.id", ondelete="CASCADE"), index=True)
+    row_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    #: The declaration's number, and the provisional one some systems issue
+    #: when it is lodged. Either identifies the movement; both are kept because
+    #: a register carrying only one of them is still a register.
+    declaration_number: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
+    provisional_number: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
+    declaration_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
+    importer_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    importer_vatin: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    origin_country: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    destination_country: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    hs_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    #: Weights, held at the precision the file stated them. Not money: rounding
+    #: a weight to the minor unit of a currency states something the file did not.
+    gross_weight: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)
+    net_weight: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)
+    customs_value: Mapped[Decimal | None] = _money(nullable=True)
+    customs_duty: Mapped[Decimal | None] = _money(nullable=True)
+    #: VAT paid at the border, where the file states it. None means the file did
+    #: not say, which is not the same as nothing having been paid.
+    import_vat: Mapped[Decimal | None] = _money(nullable=True)
+    raw: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
 
 
 class SpecException(Base):

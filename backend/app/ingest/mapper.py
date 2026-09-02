@@ -145,6 +145,25 @@ class Mapping:
         """Every required field bound, and nothing left for a person to settle."""
         return not self.unresolved_required and not self.ambiguous
 
+    @property
+    def unmapped_headers(self) -> tuple[str, ...]:
+        """Columns of this sheet that no canonical field was bound to.
+
+        The other half of the mapping report, and the half nothing used to say.
+        An absent field is a column the schema expected and the file did not
+        supply; an unmapped header is a column the file supplied and the schema
+        has no field for - a duty the engine does not read, a reference number
+        the taxpayer's system adds, or a column the vocabulary simply failed to
+        recognise. All three are the same fact to an auditor asking whether this
+        file is the shape the engine thinks it is, and the last of them is a gap
+        in the engine rather than in the file. Reporting the headers verbatim is
+        what makes that arguable: nothing here decides which of the three it is.
+        """
+        bound = {b.column_index for b in self.bindings if b.column_index is not None}
+        return tuple(
+            header for index, header in enumerate(self.headers) if index not in bound and str(header).strip()
+        )
+
     def failure(self) -> str | None:
         """The Critical field-mapping failure, if there is one.
 
@@ -175,6 +194,7 @@ class Mapping:
             "fingerprint": self.fingerprint,
             "bindings": [binding.as_dict() for binding in self.bindings],
             "complete": self.complete,
+            "unmapped_headers": list(self.unmapped_headers),
         }
 
     @classmethod

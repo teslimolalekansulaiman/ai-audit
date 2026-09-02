@@ -40,7 +40,17 @@ _TITLE_WORDS: dict[DocumentKind, tuple[str, ...]] = {
     DocumentKind.GENERAL_LEDGER: ("general ledger", "gl detail", "journal", "nominal ledger"),
     DocumentKind.BANK_STATEMENT: ("bank statement", "bank", "account statement"),
     DocumentKind.POS_REPORT: ("pos", "point of sale", "till", "z report"),
-    DocumentKind.CUSTOMS_IMPORT: ("customs", "import declaration", "bayan", "sadad"),
+    DocumentKind.CUSTOMS_IMPORT: (
+        "customs",
+        "import declaration",
+        "imports",
+        "import",
+        "bayan",
+        "sadad",
+        "استيراد",
+        "الواردات",
+        "بيان جمركي",
+    ),
     DocumentKind.SALES_INVOICE: ("sales invoice", "invoice sample", "invoice listing"),
     DocumentKind.PURCHASE_INVOICE: ("purchase invoice", "supplier invoice"),
 }
@@ -72,11 +82,30 @@ _HEADER_CONCEPTS: dict[DocumentKind, tuple[tuple[str, ...], ...]] = {
         ("gross sales", "net sales", "sales amount", "takings"),
         ("vat", "tax amount"),
     ),
+    # Bilingual, because a customs register is produced by a declaration system
+    # rather than by an accounting package, and the ones filed in Arabic carry
+    # Arabic headers throughout. An English-only concept list read those sheets
+    # as unrecognisable and handed every one of them back to the auditor.
     DocumentKind.CUSTOMS_IMPORT: (
-        ("declaration number", "bayan number", "customs declaration", "sad number"),
-        ("import date", "clearance date", "declaration date"),
-        ("customs value", "cif value", "dutiable value"),
-        ("vat paid", "vat amount", "import vat"),
+        (
+            "declaration number",
+            "bayan number",
+            "customs declaration",
+            "sad number",
+            "bill of entry",
+            "رقم البيان",
+        ),
+        ("importer", "consignee", "exporter", "اسم المستورد", "المستورد"),
+        (
+            "customs value",
+            "cif value",
+            "dutiable value",
+            "القيمة بالريال",
+            "القيمة الجمركية",
+        ),
+        ("import date", "clearance date", "declaration date", "تاريخ البيان"),
+        ("vat paid", "import vat", "customs duty", "الرسوم الجمركية"),
+        ("gross weight", "net weight", "الوزن الصافي", "الوزن القائم"),
     ),
     DocumentKind.SALES_INVOICE: (
         ("invoice number", "invoice no"),
