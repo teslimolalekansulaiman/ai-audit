@@ -303,6 +303,15 @@ always-on L4. `LLM_TIMEOUT_SECONDS` is set to 480 for that reason, under Cloud
 Run's own 600s request timeout. If the wait is unacceptable, the model belongs
 on a GPU service (`deploy/cloudbuild.ollama.yaml`) and nothing else changes.
 
+**A deploy no longer turns IAP off.** `gcloud run services replace` is
+declarative — it applies the spec in the file and removes anything the spec does
+not mention — and IAP is a service annotation. So every code deploy used to
+disable the team's sign-in, and the only symptom was a `403` on a service that
+reported itself healthy. `_IAP` defaults to `preserve`: the deploy reads the
+annotation off the running service and carries it through, which is right in
+both directions, since a code push should neither add a sign-in nobody asked for
+nor remove one an administrator put there. `_IAP=true` or `_IAP=false` force it.
+
 `_CAPABILITIES` is what the operator declares the generation model can do, and
 it is a declaration rather than an interrogation: an agent that needs something
 undeclared fails **by name** instead of grinding against a model that cannot

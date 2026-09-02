@@ -82,6 +82,18 @@ substitutions:
   # speed and splits the context window between them. A second questioner waits
   # behind the first, which is slow and correct.
   _OLLAMA_PARALLEL: '1'
+  # Whether IAP - the Google sign-in in front of the service - is on.
+  #
+  # `gcloud run services replace` is declarative: it applies this spec and
+  # removes whatever the spec does not mention. IAP is a service annotation, so
+  # a deploy that did not mention it turned the team's sign-in off, and the only
+  # symptom was a 403 on a service reporting itself perfectly healthy.
+  #
+  # 'preserve' reads the annotation off the running service and carries it
+  # through, which is the right default in both directions: a code deploy should
+  # not enable a sign-in nobody asked for, and it should not remove one an
+  # administrator put there. 'true' and 'false' force it.
+  _IAP: preserve
   # Tokens the model is given to work in. Ollama truncates silently above this,
   # so it is set high enough for a case context and its history rather than left
   # at the 4096 default - and not higher, because every token costs KV cache
@@ -238,6 +250,20 @@ steps:
 
         OLLAMA_TAG="$$(cat /workspace/ollama-tag)"
 
+        # Read rather than assumed. A service that does not exist yet, or one
+        # that has never had IAP, both answer no - which is correct, and is why
+        # a failed describe is not an error here.
+        IAP="${_IAP}"
+        if [ "$$IAP" = "preserve" ]; then
+          IAP=false
+          if gcloud run services describe "${_SERVICE}" --region "${_REGION}" \
+               --format='yaml(metadata.annotations)' 2>/dev/null \
+               | grep -q "iap-enabled: 'true'"; then
+            IAP=true
+          fi
+          echo "IAP: carrying forward the service's current setting ($$IAP)."
+        fi
+
         cat > /workspace/service.yaml <<YAML
         apiVersion: serving.knative.dev/v1
         kind: Service
@@ -245,6 +271,7 @@ steps:
           name: ${_SERVICE}
           annotations:
             run.googleapis.com/ingress: all
+            run.googleapis.com/iap-enabled: "$$IAP"
         spec:
           template:
             metadata:
@@ -342,6 +369,13 @@ steps:
         # unconfigured project has, and is expressed by omitting the field.
         if [ -z "${_RUN_SA}" ]; then
           sed -i '/serviceAccountName:/d' /workspace/service.yaml
+        fi
+
+        # Off is the absence of the annotation, not the annotation saying false.
+        # Removing it is what `--no-iap` does, and it is the state every service
+        # that has never had IAP is already in.
+        if [ "$$IAP" != "true" ]; then
+          sed -i '/iap-enabled:/d' /workspace/service.yaml
         fi
 
         cat /workspace/service.yaml
