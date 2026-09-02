@@ -1,0 +1,195 @@
+# The application and the model, in one service, as two containers.
+#
+# Ollama was meant to be its own Cloud Run service, reached over internal
+# ingress with no token required. That depends on `--allow-unauthenticated`,
+# which grants allUsers the invoker role - refused wherever an organisation
+# enforces domain-restricted sharing, and refused silently, leaving a service
+# that requires a credential. The application cannot supply one: it authenticates
+# to an OpenAI-compatible host with an API key, not a Google identity token, and
+# the two collide in the same header.
+#
+# A sidecar removes the question. Containers in one Cloud Run instance share a
+# network namespace, so the application reaches the model on localhost - no
+# ingress, no IAM, no token. The same reasoning that put the frontend in the
+# application image.
+#
+# What this buys, and what it does not: bge-m3 serves embeddings, which is what
+# the regulatory corpus is ingested and retrieved with, so findings can carry
+# article citations. Generation is not included. The article sweep declares
+# JSON_OUTPUT and screens every article in the corpus, which on CPU is slow
+# enough to be unusable - so the investigator narrative and case chat continue
+# to report themselves unavailable, which is the honest answer rather than a
+# request that times out after several minutes.
+#
+#   gcloud builds submit --config deploy/cloudbuild.sidecar.yaml \
+#     --substitutions=SHORT_SHA="$(git rev-parse --short HEAD)",_REGION=...,\
+#   _SQL_INSTANCE=...,_RUN_SA=...,_NETWORK=...,_SUBNET=...,_INVOKER=domain:example.com
+
+substitutions:
+  _REGION: me-central2
+  _REPO: eaudit
+  _SERVICE: eaudit-app
+  _OLLAMA_IMAGE: eaudit-ollama
+  _MIGRATE_JOB: eaudit-migrate
+  _SQL_INSTANCE: ''
+  _DB_SECRET: eaudit-database-url
+  _RUN_SA: ''
+  _NETWORK: default
+  _SUBNET: default
+  _MAX_INSTANCES: '3'
+  _INVOKER: ''
+  _DEV_ACTOR: ''
+  # Embeddings only. Adding "gemma3:4b" here builds the generation model in too,
+  # which is worth doing only for a GPU service.
+  _MODELS: bge-m3
+  # One setting, two places: Cloud Run's concurrency and Ollama's parallelism
+  # must agree. Higher in Ollama and requests queue where Cloud Run cannot see
+  # them, so it will not scale; lower and the instance idles while Cloud Run
+  # believes it is busy.
+  _CONCURRENCY: '4'
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+  machineType: E2_HIGHCPU_8
+
+images:
+  - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:${SHORT_SHA}
+  - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_OLLAMA_IMAGE}:${_MODELS}
+
+steps:
+  - id: ensure-repo
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    entrypoint: bash
+    waitFor: ['-']
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        gcloud artifacts repositories describe "${_REPO}" --location="${_REGION}" \
+          >/dev/null 2>&1 && echo "Repository ${_REPO} exists." && exit 0
+        gcloud artifacts repositories create "${_REPO}" \
+          --repository-format=docker --location="${_REGION}" --quiet
+
+  - id: build-app
+    name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - -f
+      - backend/Dockerfile
+      - -t
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:${SHORT_SHA}
+      - .
+
+  # Tagged by the models it holds, not by the commit: the weights are what make
+  # this image, and they change perhaps twice a year. A rebuild that pulls the
+  # same models produces the same tag and costs nothing to push.
+  - id: build-ollama
+    name: gcr.io/cloud-builders/docker
+    waitFor: ['ensure-repo']
+    args:
+      - build
+      - --build-arg
+      - MODELS=${_MODELS}
+      - -t
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_OLLAMA_IMAGE}:${_MODELS}
+      - deploy/ollama
+
+  - id: push-app
+    name: gcr.io/cloud-builders/docker
+    args: [push, '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:${SHORT_SHA}']
+
+  - id: push-ollama
+    name: gcr.io/cloud-builders/docker
+    args: [push, '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_OLLAMA_IMAGE}:${_MODELS}']
+
+  - id: migrate
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        SA_FLAG=""
+        if [ -n "${_RUN_SA}" ]; then SA_FLAG="--service-account=${_RUN_SA}"; fi
+        IMAGE="${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:${SHORT_SHA}"
+        gcloud run jobs deploy "${_MIGRATE_JOB}" \
+          --image "$$IMAGE" --region "${_REGION}" \
+          --set-cloudsql-instances "${_SQL_INSTANCE}" \
+          --set-secrets "DATABASE_URL=${_DB_SECRET}:latest" \
+          --set-env-vars RUN_MIGRATIONS=1 \
+          --network "${_NETWORK}" --subnet "${_SUBNET}" \
+          --vpc-egress all-traffic \
+          $$SA_FLAG \
+          --command /usr/local/bin/docker-entrypoint.sh --args true \
+          --max-retries 0 --task-timeout 10m --quiet
+        gcloud run jobs execute "${_MIGRATE_JOB}" --region "${_REGION}" --wait
+
+  # Service-wide flags come before the first --container; everything after a
+  # --container belongs to that container.
+  - id: deploy
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        SA_FLAG=""
+        if [ -n "${_RUN_SA}" ]; then SA_FLAG="--service-account=${_RUN_SA}"; fi
+
+        # localhost, because the containers share a network namespace. No
+        # ingress rule and no credential are involved in reaching it.
+        APP_ENV="LLM_TARGET=openai_compatible"
+        APP_ENV="$$APP_ENV,OPENAI_COMPATIBLE_BASE_URL=http://localhost:11434/v1"
+        APP_ENV="$$APP_ENV,LLM_EMBEDDING_MODEL=${_MODELS}"
+        # The default of 60s is comfortable against a GPU and tight against a
+        # cold CPU instance that has just loaded 1.2 GB of weights. A timeout
+        # here is caught and the caller told, but it costs the classification.
+        APP_ENV="$$APP_ENV,LLM_TIMEOUT_SECONDS=180"
+        # LLM_CAPABILITIES is deliberately unset. Undeclared means an agent
+        # needing structured output finds the capability absent and fails by
+        # name, rather than grinding for minutes against a model that serves
+        # embeddings only.
+        if [ -n "${_DEV_ACTOR}" ]; then
+          echo "WARNING: recording every sign-off as ${_DEV_ACTOR}."
+          APP_ENV="$$APP_ENV,DEV_ACTOR=${_DEV_ACTOR}"
+        fi
+
+        gcloud run deploy "${_SERVICE}" --region "${_REGION}" \
+          --no-allow-unauthenticated \
+          --network "${_NETWORK}" --subnet "${_SUBNET}" \
+          --vpc-egress all-traffic \
+          --set-cloudsql-instances "${_SQL_INSTANCE}" \
+          $$SA_FLAG \
+          --min-instances 0 --max-instances "${_MAX_INSTANCES}" \
+          --concurrency "${_CONCURRENCY}" \
+          --timeout 600 \
+          --container app \
+            --image "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:${SHORT_SHA}" \
+            --port 8080 \
+            --cpu 1 --memory 2Gi \
+            --set-secrets "DATABASE_URL=${_DB_SECRET}:latest" \
+            --set-env-vars "$$APP_ENV" \
+          --container ollama \
+            --image "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_OLLAMA_IMAGE}:${_MODELS}" \
+            --cpu 3 --memory 6Gi \
+            --set-env-vars "OLLAMA_HOST=0.0.0.0:11434,OLLAMA_KEEP_ALIVE=-1,OLLAMA_NUM_PARALLEL=${_CONCURRENCY}" \
+          --quiet
+
+  - id: grant-invoker
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -uo pipefail
+        if [ -n "${_INVOKER}" ]; then
+          gcloud run services add-iam-policy-binding "${_SERVICE}" \
+            --region "${_REGION}" --member="${_INVOKER}" \
+            --role=roles/run.invoker --quiet \
+            && echo "Granted run.invoker to ${_INVOKER}." \
+            || echo "WARNING: could not grant run.invoker to ${_INVOKER}."
+        fi
+        gcloud run services describe "${_SERVICE}" --region "${_REGION}" \
+          --format='value(status.url)'
+
+timeout: 3600s
