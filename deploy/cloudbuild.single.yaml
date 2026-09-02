@@ -33,6 +33,16 @@ substitutions:
   # Who may call the service. A domain where allUsers is refused; allUsers
   # where it is permitted. Blank leaves the policy alone.
   _INVOKER: ''                   # e.g. domain:example.com
+  # The name recorded against sign-offs where the platform sets no identity
+  # header. Cloud Run's IAM authenticates the caller but tells the application
+  # nothing about them; only IAP forwards an email. Without this the app
+  # refuses every action that records who performed it - deliberately, since a
+  # name that was never verified is not a person.
+  #
+  # So this is a demonstration setting, not a deployment one: it attributes
+  # every sign-off to one name, which is honest only while the data is
+  # synthetic. Put IAP in front before anything real, and leave it blank.
+  _DEV_ACTOR: ''                 # e.g. demo@example.com
 
 options:
   logging: CLOUD_LOGGING_ONLY
@@ -113,6 +123,13 @@ steps:
         else
           echo "No model URL given; deploying with the offline stand-in."
           MODEL_ENV="LLM_TARGET=echo"
+        fi
+
+        # Only where one was asked for. Blank leaves the application refusing
+        # unattributable sign-offs, which is the behaviour it wants.
+        if [ -n "${_DEV_ACTOR}" ]; then
+          echo "WARNING: recording every sign-off as ${_DEV_ACTOR}."
+          MODEL_ENV="$$MODEL_ENV,DEV_ACTOR=${_DEV_ACTOR}"
         fi
 
         gcloud run deploy "${_SERVICE}" \
