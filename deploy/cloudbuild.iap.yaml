@@ -24,6 +24,12 @@ substitutions:
   _SERVICE: eaudit-app
   # Who may pass through IAP. A domain, a group, or a single user - not
   # allUsers, which would defeat the point of putting IAP there.
+  #
+  # Separated by ';' rather than ',' where there is more than one: gcloud's
+  # --substitutions reads a comma as the separator between substitutions, so a
+  # comma inside a value is a syntax error rather than a list.
+  #
+  #   _MEMBER="user:someone@example.com;domain:example.com"
   _MEMBER: ''
 
 options:
@@ -59,8 +65,9 @@ steps:
           exit 0
         fi
 
-        # Comma-separated, so an operator can be named alongside their domain.
-        echo "${_MEMBER}" | tr ',' '\n' | while read -r member; do
+        # Semicolon-separated, so an operator can be named alongside their
+        # domain. Not a comma: gcloud reads that as a substitution separator.
+        echo "${_MEMBER}" | tr ';' '\n' | while read -r member; do
           [ -z "$$member" ] && continue
           echo "--- granting $$member ---"
           gcloud beta iap web add-iam-policy-binding \
