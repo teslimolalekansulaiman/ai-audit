@@ -244,6 +244,7 @@ async def summary(session: AsyncSession, case_id: uuid.UUID) -> S.InvestigationS
                 invoice_count=dataset.row_count if dataset and kind is not DocumentKind.VAT_RETURN else None,
                 total_amount=dataset.total_amount if dataset else None,
                 total_vat=dataset.total_vat if dataset else None,
+                total_gross=dataset.total_gross if dataset else None,
                 missing_fields=list(dataset.missing_fields or []) if dataset else [],
                 unmapped_columns=list(dataset.unmapped_columns or []) if dataset else [],
                 skipped_rows=len(dataset.skipped_rows or []) if dataset else 0,

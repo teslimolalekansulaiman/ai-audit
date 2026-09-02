@@ -1,4 +1,4 @@
-"""The customs registers, end to end over HTTP.
+"""The registers behind the pack, end to end over HTTP.
 
 The same route the VAT return takes: a slot on the pack that is there before
 anything is attached, a workbook dropped on it, a parsed dataset behind it, and
@@ -266,3 +266,71 @@ class TestTheExportSlot:
         body = await _summary(client, case_id)
         assert _slot(body, "CUSTOMS_IMPORT")["total_amount"] == "234042.00"
         assert _slot(body, "CUSTOMS_EXPORT")["total_amount"] == "254501.00"
+
+
+#: A trial balance as the accounting system exports it: the group row, the
+#: debit/credit row beneath it, a spacer and a currency column with no heading,
+#: and a footer counting the records and totalling every column.
+TRIAL_BALANCE_ROWS = [
+    [None, None, None, None, "01.10.2025 31.12.2025", None, None, None, None, None],
+    ["الرقم", "الاسم", None, None, "الرصيد الافتتاحي", None, "الحركة", None, "الرصيد النهائي", None],
+    [None, None, None, None, "مدين", "دائن", "مدين", "دائن", "مدين", "دائن"],
+    ["1111010001", "ص ل و", None, "SAR", 0, 0, 450652, 450652, 0, 0],
+    ["1112010001", "بنك 1 ريال", None, "SAR", 65586.29, 0, 441660.10, 507246.39, 100, 0],
+    ["1120200001", "ينم", None, "SAR", 21381.05, 0, 33617.50, 54998.55, 50, 0],
+    ["السجلات", 120, "حساب العملة", "SAR", 86967.34, 0, 925929.60, 1012896.94, 150, 0],
+]
+
+
+def _sheet(name: str, rows: list[list]) -> bytes:
+    """A workbook of rows exactly as given, headers and all."""
+    book = Workbook()
+    book.remove(book.active)
+    sheet = book.create_sheet(name)
+    for row in rows:
+        sheet.append(row)
+    buffer = BytesIO()
+    book.save(buffer)
+    return buffer.getvalue()
+
+
+@pytest.fixture
+def trial_balance_workbook() -> bytes:
+    return _sheet("ميزان المراجعة", TRIAL_BALANCE_ROWS)
+
+
+class TestTheTrialBalanceSlot:
+    async def test_the_slot_is_there_before_anything_is_attached(self, client, case_id):
+        slot = _slot(await _summary(client, case_id), "TRIAL_BALANCE")
+        assert slot["status"] == "NOT_UPLOADED"
+        assert slot["pinned"]
+
+    async def test_the_accounts_are_read_and_the_footer_is_not_one_of_them(
+        self, client, case_id, trial_balance_workbook
+    ):
+        await _attach(client, case_id, trial_balance_workbook, "TRIAL_BALANCE")
+        slot = _slot(await _summary(client, case_id), "TRIAL_BALANCE")
+        assert slot["status"] == "VALIDATED"
+        assert slot["invoice_count"] == 3, "the line counting the records was read as an account"
+        assert slot["skipped_rows"] == 1
+
+    async def test_the_grouped_columns_reach_the_rules_in_the_right_period(
+        self, client, case_id, trial_balance_workbook
+    ):
+        """Opening, movement and closing are three different questions, and the
+        checks that ask them read three different pairs of columns."""
+        await _attach(client, case_id, trial_balance_workbook, "TRIAL_BALANCE")
+        created = await client.post(
+            f"/api/cases/{case_id}/investigation/rounds", json={"trigger": "INITIAL"}
+        )
+        assert created.status_code == 201, created.text
+
+        body = (await client.get(f"/api/cases/{case_id}/investigation/exceptions?phase=1")).json()
+        coverage = next(
+            entry for entry in body["coverage"] if entry["document"] == "TRIAL_BALANCE"
+        )
+        states = {field["name"]: field["state"] for field in coverage["fields"]}
+        assert states["opening_debit"] == "COMPLETE"
+        assert states["period_debit"] == "COMPLETE"
+        assert states["closing_debit"] == "COMPLETE"
+        assert coverage["extra_columns"] == []

@@ -318,7 +318,7 @@ class TestAnExtraDocumentReachesTheAuditor:
         await _attach(client, investigated, "TRIAL_BALANCE", "nobody-asked.xlsx", extra)
 
         view = (await client.get(f"/api/cases/{investigated}/investigation/evidence")).json()
-        assert view["unsolicited"][0]["read_as"] == ["Trial balance"]
+        assert view["unsolicited"][0]["read_as"] == ["Trial Balance"]
 
 
 async def _send_a_request(client, case_id) -> dict | None:

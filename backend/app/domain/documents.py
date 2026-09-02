@@ -54,7 +54,7 @@ DOCUMENT_KIND_LABELS: dict[DocumentKind, str] = {
     DocumentKind.CREDIT_NOTE: "Credit notes",
     DocumentKind.DEBIT_NOTE: "Debit notes",
     DocumentKind.BANK_STATEMENT: "Bank statement",
-    DocumentKind.TRIAL_BALANCE: "Trial balance",
+    DocumentKind.TRIAL_BALANCE: "Trial Balance",
     DocumentKind.GENERAL_LEDGER: "General ledger",
     DocumentKind.POS_REPORT: "POS report",
     DocumentKind.CUSTOMS_IMPORT: "Import Declarations",
@@ -78,18 +78,19 @@ CORE_PACK: tuple[DocumentKind, ...] = (
 
 #: Kinds that always have a place on the pack, whether or not one is attached.
 #:
-#: The three core documents, and both directions of the customs register.
-#: Neither direction is part of the core VAT arithmetic - a return reconciles
-#: against the two registers with or without them - so they are not in
-#: :data:`CORE_PACK` and the readiness message does not count them against it.
-#: But both are read as data, checked by their own rules, and asked for often
-#: enough that a slot which only appears once something has been dropped on it
-#: is a slot an auditor does not know exists. Anything else appears once a sheet
-#: is assigned to it.
+#: The three core documents, both directions of the customs register, and the
+#: trial balance. None of the latter three is part of the core VAT arithmetic -
+#: a return reconciles against the two registers with or without them - so they
+#: are not in :data:`CORE_PACK` and the readiness message does not count them
+#: against it. But all are read as data, checked by their own rules, and asked
+#: for often enough that a slot which only appears once something has been
+#: dropped on it is a slot an auditor does not know exists. Anything else
+#: appears once a sheet is assigned to it.
 PINNED_SLOTS: tuple[DocumentKind, ...] = (
     *CORE_PACK,
     DocumentKind.CUSTOMS_IMPORT,
     DocumentKind.CUSTOMS_EXPORT,
+    DocumentKind.TRIAL_BALANCE,
 )
 
 #: Kinds an auditor can attach to the pack, in display order. Everything the

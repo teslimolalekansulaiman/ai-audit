@@ -119,6 +119,11 @@ class PackSlot(Model):
     invoice_count: int | None = None
     total_amount: Decimal | None = None
     total_vat: Decimal | None = None
+    #: The second figure a population has, where it has one: a trial balance's
+    #: credits against its debits, a statement's payments against its receipts.
+    #: What it means is the document's, which is why the screen labels it by
+    #: kind rather than calling every second figure the same thing.
+    total_gross: Decimal | None = None
     missing_fields: list[str] = []
     #: Headers the file carried that no canonical field was bound to. The other
     #: direction of missing_fields, and the one a reader needs to tell "this

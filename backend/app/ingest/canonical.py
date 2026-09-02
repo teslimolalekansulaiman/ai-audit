@@ -540,6 +540,15 @@ BANK_FIELDS: tuple[CanonicalField, ...] = (
 )
 
 # ----------------------------------------------------------------- trial balance
+#: What a trial balance is asked to yield.
+#:
+#: The figure columns come in three pairs - what the account opened at, what
+#: moved in the period, what it closed at - and an export that groups them
+#: labels the group once and heads all six columns "debit" or "credit". The
+#: aliases therefore carry both the grouped wording and the bare one; the
+#: composition that puts a group label onto the columns it spans lives in the
+#: mapper, because a grouped header is a property of spreadsheets rather than of
+#: trial balances.
 TRIAL_BALANCE_FIELDS: tuple[CanonicalField, ...] = (
     _f(
         "gl_account_code",
@@ -548,9 +557,13 @@ TRIAL_BALANCE_FIELDS: tuple[CanonicalField, ...] = (
         "gl account",
         "account code",
         "account no",
+        "account number",
         "gl code",
         "nominal code",
+        "code",
         "رمز الحساب",
+        "رقم الحساب",
+        "الرقم",
         need=Need.REQUIRED,
     ),
     _f(
@@ -560,14 +573,37 @@ TRIAL_BALANCE_FIELDS: tuple[CanonicalField, ...] = (
         "account description",
         "description",
         "account",
+        "name",
         "اسم الحساب",
+        "الاسم",
+        "البيان",
         need=Need.REQUIRED,
     ),
     _f(
         "account_type", FieldType.CATEGORY, "account type", "type", "classification", "category", "نوع الحساب"
     ),
-    _f("opening_debit", FieldType.MONEY, "opening debit", "opening dr", "b/f debit"),
-    _f("opening_credit", FieldType.MONEY, "opening credit", "opening cr", "b/f credit"),
+    _f(
+        "opening_debit",
+        FieldType.MONEY,
+        "opening debit",
+        "opening balance debit",
+        "opening dr",
+        "b/f debit",
+        "الرصيد الافتتاحي مدين",
+        "رصيد افتتاحي مدين",
+        "الرصيد الإفتتاحي مدين",
+    ),
+    _f(
+        "opening_credit",
+        FieldType.MONEY,
+        "opening credit",
+        "opening balance credit",
+        "opening cr",
+        "b/f credit",
+        "الرصيد الافتتاحي دائن",
+        "رصيد افتتاحي دائن",
+        "الرصيد الإفتتاحي دائن",
+    ),
     _f(
         "period_debit",
         FieldType.MONEY,
@@ -576,6 +612,8 @@ TRIAL_BALANCE_FIELDS: tuple[CanonicalField, ...] = (
         "dr",
         "debit movement",
         "movement debit",
+        "الحركة مدين",
+        "حركة مدين",
         "مدين",
     ),
     _f(
@@ -586,10 +624,34 @@ TRIAL_BALANCE_FIELDS: tuple[CanonicalField, ...] = (
         "cr",
         "credit movement",
         "movement credit",
+        "الحركة دائن",
+        "حركة دائن",
         "دائن",
     ),
-    _f("closing_debit", FieldType.MONEY, "closing debit", "closing dr", "c/f debit", "balance debit"),
-    _f("closing_credit", FieldType.MONEY, "closing credit", "closing cr", "c/f credit", "balance credit"),
+    _f(
+        "closing_debit",
+        FieldType.MONEY,
+        "closing debit",
+        "closing balance debit",
+        "closing dr",
+        "c/f debit",
+        "balance debit",
+        "الرصيد النهائي مدين",
+        "الرصيد الختامي مدين",
+        "رصيد نهائي مدين",
+    ),
+    _f(
+        "closing_credit",
+        FieldType.MONEY,
+        "closing credit",
+        "closing balance credit",
+        "closing cr",
+        "c/f credit",
+        "balance credit",
+        "الرصيد النهائي دائن",
+        "الرصيد الختامي دائن",
+        "رصيد نهائي دائن",
+    ),
 )
 
 # ----------------------------------------------------------- customs registers

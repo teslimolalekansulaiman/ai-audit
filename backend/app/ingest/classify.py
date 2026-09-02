@@ -36,7 +36,7 @@ _TITLE_WORDS: dict[DocumentKind, tuple[str, ...]] = {
         "expenses",
         "input tax",
     ),
-    DocumentKind.TRIAL_BALANCE: ("trial balance", "tb"),
+    DocumentKind.TRIAL_BALANCE: ("trial balance", "tb", "ميزان المراجعة", "ميزان مراجعة"),
     DocumentKind.GENERAL_LEDGER: ("general ledger", "gl detail", "journal", "nominal ledger"),
     DocumentKind.BANK_STATEMENT: ("bank statement", "bank", "account statement"),
     DocumentKind.POS_REPORT: ("pos", "point of sale", "till", "z report"),
@@ -94,11 +94,16 @@ _CUSTOMS_CONCEPTS: tuple[tuple[str, ...], ...] = (
 #: Header concepts per kind. A sheet scores by how many distinct concepts it
 #: carries, so one lucky word never carries a classification on its own.
 _HEADER_CONCEPTS: dict[DocumentKind, tuple[tuple[str, ...], ...]] = {
+    # Bilingual, and grouped: an accounting export heads its figure columns
+    # "debit / credit" three times over and says which pair is which in a row of
+    # its own. Both spellings of each concept are here so the sheet is
+    # recognised whichever row the classifier lands on.
     DocumentKind.TRIAL_BALANCE: (
-        ("account code", "account no", "gl code"),
-        ("account name", "account description"),
-        ("debit", "debit balance"),
-        ("credit", "credit balance"),
+        ("account code", "account no", "gl code", "رقم الحساب", "رمز الحساب", "الرقم"),
+        ("account name", "account description", "اسم الحساب", "الاسم"),
+        ("debit", "debit balance", "مدين"),
+        ("credit", "credit balance", "دائن"),
+        ("opening balance", "closing balance", "الرصيد الافتتاحي", "الرصيد النهائي", "الحركة"),
     ),
     DocumentKind.GENERAL_LEDGER: (
         ("journal", "journal no", "voucher", "entry no"),

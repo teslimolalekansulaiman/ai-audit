@@ -381,25 +381,53 @@ export function DataDocumentsTab({
 }
 
 /**
- * Whether this slot's total VAT is a figure the file actually stated.
+ * The figures this slot has, under the names its document gives them.
  *
- * A total of zero and a file with no VAT column produce the same number and
- * mean opposite things, and "VAT 0.00" on a card is the false-clean statement
- * the whole engine is built to avoid. An export register never carries VAT -
- * that is what zero rating means - and an import register that omits the
- * column says so in missingFields, so neither shows a VAT line it cannot
- * support. Everything else shows what it summed.
+ * Every population has a total and most have a second one, and what the second
+ * one *is* differs: a trial balance's credits, a statement's payments, a
+ * register's tax. Calling them all "Value" and "VAT" put a credit total under
+ * the heading VAT on one card and a debit total under Value on another.
+ *
+ * A figure the file never stated is not shown at all. Zero and absent produce
+ * the same number and mean opposite things, and "VAT 0.00" on a register with
+ * no VAT column is the false-clean statement the whole engine exists to avoid:
+ * an export carries no VAT by definition, and an import register that omits the
+ * column says so in missingFields.
  */
-function statesVat(slot: PackSlot): boolean {
-  if (slot.documentKind === 'CUSTOMS_EXPORT') return false
-  if (slot.documentKind === 'CUSTOMS_IMPORT') return !slot.missingFields.includes('import_vat')
-  return Boolean(slot.totalVat)
+function figuresFor(slot: PackSlot): { label: string; value: string }[] {
+  const pair = (first: string, second: string) =>
+    [
+      slot.totalAmount ? { label: first, value: slot.totalAmount } : null,
+      slot.totalGross ? { label: second, value: slot.totalGross } : null,
+    ].filter((entry): entry is { label: string; value: string } => entry !== null)
+
+  switch (slot.documentKind) {
+    case 'TRIAL_BALANCE':
+      return pair('Debits', 'Credits')
+    case 'BANK_STATEMENT':
+      return pair('Money in', 'Money out')
+    case 'CUSTOMS_EXPORT':
+      return slot.totalAmount ? [{ label: 'Value', value: slot.totalAmount }] : []
+    case 'CUSTOMS_IMPORT':
+      return [
+        ...(slot.totalAmount ? [{ label: 'Value', value: slot.totalAmount }] : []),
+        ...(slot.missingFields.includes('import_vat')
+          ? []
+          : [{ label: 'VAT', value: slot.totalVat ?? '0' }]),
+      ]
+    default:
+      return [
+        ...(slot.totalAmount ? [{ label: 'Value', value: slot.totalAmount }] : []),
+        ...(slot.totalVat ? [{ label: 'VAT', value: slot.totalVat }] : []),
+      ]
+  }
 }
 
 /** What one row of this kind is, so a count reads as what it counts. */
 function rowNoun(documentKind: string): string {
   if (documentKind.endsWith('REGISTER')) return 'invoices'
   if (documentKind === 'CUSTOMS_IMPORT' || documentKind === 'CUSTOMS_EXPORT') return 'declarations'
+  if (documentKind === 'TRIAL_BALANCE') return 'accounts'
   return 'rows'
 }
 
@@ -818,22 +846,18 @@ function PackCard({
               ))
             ) : (
               <>
-                {slot.totalAmount ? (
-                  <div className="flex justify-between gap-2">
-                    <span className="text-slate-500">Value</span>
-                    <Figure value={sar(slot.totalAmount)} className="text-xs" />
+                {figuresFor(slot).map((figure) => (
+                  <div key={figure.label} className="flex justify-between gap-2">
+                    <span className="text-slate-500">{figure.label}</span>
+                    <Figure value={sar(figure.value)} className="text-xs" />
                   </div>
-                ) : null}
-                {statesVat(slot) ? (
-                  <div className="flex justify-between gap-2">
-                    <span className="text-slate-500">VAT</span>
-                    <Figure value={sar(slot.totalVat ?? '0')} className="text-xs" />
-                  </div>
-                ) : null}
+                ))}
               </>
             )}
             {slot.skippedRows > 0 ? (
-              <div className="text-slate-500">{slot.skippedRows} non-invoice row(s) skipped</div>
+              <div className="text-slate-500">
+                {slot.skippedRows} line(s) read as a total or a note, not as {rowNoun(slot.documentKind)}
+              </div>
             ) : null}
             {/* Both directions of the same question, and both are about the
                 file rather than the taxpayer: what the schema expected and this

@@ -60,6 +60,8 @@ export interface PackSlot {
   periodFrom: string | null; periodTo: string | null
   parseStatus: string | null; parseError: string | null
   invoiceCount: number | null; totalAmount: string | null; totalVat: string | null
+  /** The population's second figure, where it has one: credits, payments. */
+  totalGross: string | null
   missingFields: string[]; skippedRows: number
   /** Headers the file carried that no canonical field was bound to. */
   unmappedColumns: string[]
