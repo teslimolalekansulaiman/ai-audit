@@ -13,13 +13,20 @@
 # ingress, no IAM, no token. The same reasoning that put the frontend in the
 # application image.
 #
-# What this buys, and what it does not: bge-m3 serves embeddings, which is what
-# the regulatory corpus is ingested and retrieved with, so findings can carry
-# article citations. Generation is not included. The article sweep declares
-# JSON_OUTPUT and screens every article in the corpus, which on CPU is slow
-# enough to be unusable - so the investigator narrative and case chat continue
-# to report themselves unavailable, which is the honest answer rather than a
-# request that times out after several minutes.
+# Two models, two jobs:
+#
+#   bge-m3      embeddings. The regulatory corpus is bound to whichever model
+#               produced its vectors and cannot be re-pointed without
+#               re-ingesting, so this one is a commitment, not a setting.
+#   gemma3:4b   generation - the case chat, the investigator's hypotheses, the
+#               drafting agents and the article sweep.
+#
+# Generation on CPU is honest but slow: seconds per answer at best, minutes for
+# the article sweep, which declares JSON_OUTPUT and screens every article in the
+# corpus. That is a deliberate trade - a small model on the CPU already paid for
+# against roughly $480 a month for an always-on GPU - and it is worth knowing
+# before anyone demonstrates the sweep to an audience. A GPU service remains the
+# arrangement that performs; see deploy/cloudbuild.ollama.yaml.
 #
 #   gcloud builds submit --config deploy/cloudbuild.sidecar.yaml \
 #     --substitutions=SHORT_SHA="$(git rev-parse --short HEAD)",_REGION=...,\
@@ -39,22 +46,60 @@ substitutions:
   _MAX_INSTANCES: '3'
   _INVOKER: ''
   _DEV_ACTOR: ''
-  # Embeddings only. Adding "gemma3:4b" here builds the generation model in too,
-  # which is worth doing only for a GPU service.
-  _MODELS: bge-m3
-  # One setting, two places: Cloud Run's concurrency and Ollama's parallelism
-  # must agree. Higher in Ollama and requests queue where Cloud Run cannot see
-  # them, so it will not scale; lower and the instance idles while Cloud Run
-  # believes it is busy.
-  _CONCURRENCY: '4'
+  # What goes into the image. A space-separated list, because `ollama pull` takes
+  # one model at a time and the Dockerfile loops over it.
+  _MODELS: bge-m3 gemma3:4b
+  # Which of them serves which role. Separate settings, not a slice of the list
+  # above: the application asks for an embedding model and a generation model by
+  # name, and pointing either at the whole list produces a model id no host has.
+  _EMBEDDING_MODEL: bge-m3
+  _GENERATION_MODEL: gemma3:4b
+  # What the operator declares the generation model can do. Capabilities are
+  # configuration here, not introspection - an agent that needs something
+  # undeclared fails by name instead of grinding against a model that cannot
+  # serve it.
+  #
+  #   json_output             every generative agent in the platform asks for
+  #                           one, and Ollama's OpenAI-compatible endpoint
+  #                           honours response_format.
+  #   document_understanding  the document-analysis agent is handed text that
+  #                           has already been extracted from the file, so this
+  #                           claims comprehension of a long document, not the
+  #                           ability to read a PDF.
+  #   temperature             nothing sets one today; declared so LLM_TEMPERATURE
+  #                           is available without a redeploy of this config.
+  #
+  # Not declared: vision, tool_calling, reasoning_controls, streaming. Nothing
+  # asks for them and the model would answer badly if something did.
+  _CAPABILITIES: json_output,document_understanding,temperature
+  # How many HTTP requests one instance takes at once. This is a web server
+  # concurrency: the app container serves the frontend, the uploads and the REST
+  # API, and starving those to protect the model would be the wrong trade.
+  _CONCURRENCY: '8'
+  # How many generations Ollama runs at once, which is a different question and
+  # deliberately not the same number. On CPU the answer is one: a second
+  # concurrent generation does not run twice as fast, it runs both at half
+  # speed and splits the context window between them. A second questioner waits
+  # behind the first, which is slow and correct.
+  _OLLAMA_PARALLEL: '1'
+  # Tokens the model is given to work in. Ollama truncates silently above this,
+  # so it is set high enough for a case context and its history rather than left
+  # at the 4096 default - and not higher, because every token costs KV cache
+  # memory and CPU time.
+  _CONTEXT_LENGTH: '16384'
 
 options:
   logging: CLOUD_LOGGING_ONLY
   machineType: E2_HIGHCPU_8
+  # Two sets of model weights, their layers and the build cache. The default is
+  # not enough once generation is in the image.
+  diskSizeGb: '100'
 
+# The Ollama image is absent here on purpose: its tag is derived from the model
+# list inside the step, which a static list cannot express, so that step pushes
+# it itself.
 images:
   - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:${SHORT_SHA}
-  - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_OLLAMA_IMAGE}:${_MODELS}
 
 steps:
   - id: ensure-repo
@@ -83,24 +128,28 @@ steps:
   # Tagged by the models it holds, not by the commit: the weights are what make
   # this image, and they change perhaps twice a year. A rebuild that pulls the
   # same models produces the same tag and costs nothing to push.
+  #
+  # The tag is the model list with its spaces and colons turned into dashes,
+  # because neither is legal in a tag - "bge-m3 gemma3:4b" becomes
+  # "bge-m3-gemma3-4b". Written in the step rather than in `images:` for the
+  # same reason, and pushed here.
   - id: build-ollama
     name: gcr.io/cloud-builders/docker
+    entrypoint: bash
     waitFor: ['ensure-repo']
     args:
-      - build
-      - --build-arg
-      - MODELS=${_MODELS}
-      - -t
-      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_OLLAMA_IMAGE}:${_MODELS}
-      - deploy/ollama
+      - -c
+      - |
+        set -euo pipefail
+        TAG="$$(echo "${_MODELS}" | tr ' :' '--')"
+        echo "$$TAG" > /workspace/ollama-tag
+        IMAGE="${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_OLLAMA_IMAGE}:$$TAG"
+        docker build --build-arg MODELS="${_MODELS}" -t "$$IMAGE" deploy/ollama
+        docker push "$$IMAGE"
 
   - id: push-app
     name: gcr.io/cloud-builders/docker
     args: [push, '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:${SHORT_SHA}']
-
-  - id: push-ollama
-    name: gcr.io/cloud-builders/docker
-    args: [push, '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_OLLAMA_IMAGE}:${_MODELS}']
 
   - id: migrate
     name: gcr.io/google.com/cloudsdktool/cloud-sdk
@@ -143,6 +192,8 @@ steps:
         if [ -n "${_DEV_ACTOR}" ]; then
           echo "WARNING: recording every sign-off as ${_DEV_ACTOR}."
         fi
+
+        OLLAMA_TAG="$$(cat /workspace/ollama-tag)"
 
         cat > /workspace/service.yaml <<YAML
         apiVersion: serving.knative.dev/v1
@@ -191,42 +242,57 @@ steps:
                     # and is not addressable from anywhere else.
                     - name: OPENAI_COMPATIBLE_API_KEY
                       value: ollama-local
+                    # Generation. Every role that is not embeddings resolves to
+                    # this unless an operator overrides that role by name.
+                    - name: LLM_DEFAULT_MODEL
+                      value: "${_GENERATION_MODEL}"
+                    # Embeddings, and not the same model. Set to the model that
+                    # produced the corpus vectors; changing it strands them.
                     - name: LLM_EMBEDDING_MODEL
-                      value: ${_MODELS}
-                    # 60s is comfortable against a GPU and tight against a cold
-                    # instance that has just loaded 1.2 GB of weights.
+                      value: "${_EMBEDDING_MODEL}"
+                    - name: LLM_CAPABILITIES
+                      value: "${_CAPABILITIES}"
+                    - name: LLM_CONTEXT_WINDOW
+                      value: "${_CONTEXT_LENGTH}"
+                    # Generation on CPU is minutes, not seconds, and the timeout
+                    # has to allow for it - an answer abandoned at 180s looks to
+                    # the auditor like a model that cannot answer. Kept under
+                    # timeoutSeconds above, so the platform's own limit is what
+                    # ends a genuinely stuck call.
                     - name: LLM_TIMEOUT_SECONDS
-                      value: "180"
-                    # LLM_CAPABILITIES is deliberately absent: undeclared means
-                    # an agent needing structured output fails by name rather
-                    # than grinding against a model that serves embeddings only.
+                      value: "480"
                     - name: DEV_ACTOR
                       value: "${_DEV_ACTOR}"
                   # Per-container CPU must be a fraction up to 1, or one of
-                  # 1, 2, 4, 6, 8 - not any integer. 2 and 2 gives an instance
-                  # of 4, which is what the model service used on its own.
+                  # 1, 2, 4, 6, 8 - not any integer, and the instance total is
+                  # bound by the same list.
                   resources:
                     limits:
                       cpu: "2"
                       memory: 2Gi
                 # No ports. Reached on localhost by the container above.
                 - name: ollama
-                  image: ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_OLLAMA_IMAGE}:${_MODELS}
+                  image: ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_OLLAMA_IMAGE}:$$OLLAMA_TAG
                   env:
                     # Rebound off 8080, which belongs to the application.
                     - name: OLLAMA_HOST
                       value: 0.0.0.0:11434
                     # Holds the model in memory for the instance's life. The
                     # instance still scales to zero; this only stops a reload
-                    # between requests.
+                    # between requests. With two models resident that is about
+                    # 4.5 GB held, which the memory limit below allows for.
                     - name: OLLAMA_KEEP_ALIVE
                       value: "-1"
                     - name: OLLAMA_NUM_PARALLEL
-                      value: "${_CONCURRENCY}"
+                      value: "${_OLLAMA_PARALLEL}"
+                    - name: OLLAMA_CONTEXT_LENGTH
+                      value: "${_CONTEXT_LENGTH}"
+                  # Generation is what needs the cores; embeddings never did.
+                  # 4 + 2 = 6, which is one of the permitted instance sizes.
                   resources:
                     limits:
-                      cpu: "2"
-                      memory: 6Gi
+                      cpu: "4"
+                      memory: 10Gi
         YAML
 
         # An empty serviceAccountName is invalid; the default account is what an

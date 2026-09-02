@@ -15,14 +15,18 @@
 #               cannot be re-pointed without re-ingesting, so this one is a
 #               commitment rather than a setting. Small, and workable on CPU.
 #
-#   gemma3:4b   generation, for the RAG answer layer and the article sweep. The
-#               sweep declares Capability.JSON_OUTPUT and screens every article
-#               in the corpus, so this is the demanding half - and on CPU it is
-#               slow enough to be unusable. It belongs on a GPU service.
+#   gemma3:4b   generation, for the case chat, the investigator's hypotheses,
+#               the drafting agents and the article sweep. The demanding half:
+#               the sweep declares Capability.JSON_OUTPUT and screens every
+#               article in the corpus. On CPU it works and it is slow - seconds
+#               per answer, minutes for a sweep - which is the trade the sidecar
+#               deployment takes deliberately against roughly $480 a month for
+#               an always-on GPU. A GPU service is what makes it quick.
 #
-# Build the embedding-only image with the default. Build the GPU image with:
-#   --build-arg MODELS="bge-m3 gemma3:4b"
-ARG MODELS="bge-m3"
+# Both, which is what deploy/cloudbuild.sidecar.yaml builds. Embeddings alone -
+# a smaller image, and no generation anywhere in the platform - with:
+#   --build-arg MODELS="bge-m3"
+ARG MODELS="bge-m3 gemma3:4b"
 
 FROM ollama/ollama:latest
 ARG MODELS

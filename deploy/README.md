@@ -4,13 +4,13 @@ One service and a managed database. Written for a small budget, so every default
 here is the one that costs nothing while idle.
 
 ```
-you --(gcloud run services proxy, IAM)--> eaudit-app  [private]
-                                              |
-                                    Direct VPC egress
-                                              |
-                          +-------------------+-------------------+
-                          v                                       v
-                  Cloud SQL (private IP)                  ollama [optional]
+you --(IAP sign-in, or gcloud run services proxy)--> eaudit-app  [private]
+                                                     |         |
+                                                     |    ollama sidecar
+                                                     |    (localhost:11434)
+                                             Direct VPC egress
+                                                     |
+                                          Cloud SQL (private IP)
 ```
 
 **One service, not two.** The application serves its own frontend: the SPA is
@@ -22,7 +22,9 @@ removed rather than kept beside this one: it is correct wherever `allUsers` may
 be granted, and a trap where it may not, since it deploys successfully and fails
 only on `/api`. It is in git history if a permissive environment ever wants it.
 
-`deploy/cloudbuild.single.yaml` is the deployment.
+`deploy/cloudbuild.sidecar.yaml` is the deployment: the application and the
+model in one instance. `deploy/cloudbuild.single.yaml` is the same thing
+without a model, for a deployment that only wants the deterministic engine.
 
 ## What costs money
 
@@ -31,7 +33,7 @@ only on `/api`. It is in git history if a permissive environment ever wants it.
 | Cloud SQL, smallest tier | **~$8–12/month, always on** — the only thing that cannot scale to zero |
 | Artifact Registry | under $1/month for these images |
 | The application | ~$0 at demo traffic; scales to zero |
-| Ollama on CPU | ~$0 idle; a few cents per active hour |
+| Ollama as a CPU sidecar | ~$0 idle; a few cents per active hour |
 | Ollama on an L4 GPU | **~$0.67 per active hour** |
 
 **The one flag that can empty a budget is `--min-instances`.** Above zero on a
@@ -248,14 +250,14 @@ message about log storage rather than about permissions.
 ## 7 · Build and deploy
 
 ```bash
-gcloud builds submit --config deploy/cloudbuild.single.yaml \
+gcloud builds submit --config deploy/cloudbuild.sidecar.yaml \
   --substitutions=SHORT_SHA="$(git rev-parse --short HEAD)",_REGION="$REGION",\
 _SQL_INSTANCE="$SQL_INSTANCE",_RUN_SA="$RUN_SA",\
 _NETWORK=eaudit-net,_SUBNET=eaudit-subnet,\
-_INVOKER=domain:example.com,_DEV_ACTOR=you@example.com
+_INVOKER=domain:example.com
 ```
 
-Build the image, run the migration as a **gated job**, deploy, then set the
+Build both images, run the migration as a **gated job**, deploy, then set the
 service's IAM policy. A failed migration fails the build, so no revision ever
 serves against a schema that did not apply.
 
@@ -267,14 +269,49 @@ ending in a bare `:` and fails the push.
 uncommitted edits deploy under a tag that does not describe them — and a
 rollback to that tag will not reproduce them.
 
-`_OLLAMA_URL` empty is valid: the platform runs on the offline stand-in and says
-so. Every deterministic rule, reconciliation and report works without a model.
+`deploy/cloudbuild.single.yaml` is the same deployment without a model: one
+container, `LLM_TARGET=echo`, and the platform says so on every screen that
+would have used one. Every deterministic rule, reconciliation and report works
+without a model, so it is a real option and not a broken build.
+
+### The model, and what it costs to run on a CPU
+
+`cloudbuild.sidecar.yaml` puts Ollama in the **same instance** as the
+application, as a second container with no port. Containers in one Cloud Run
+instance share a network namespace, so the application reaches the model on
+`localhost` — no ingress, no IAM, no token, and none of the
+`--allow-unauthenticated` trouble described below.
+
+Two models are baked into that image, and they are two different decisions:
+
+| | | |
+|---|---|---|
+| `bge-m3` | embeddings | The regulatory corpus is bound to it. Changing it strands every vector already ingested — see *The provider is configuration, not code*. |
+| `gemma3:4b` | generation | The case chat, the investigator's hypotheses, the drafting agents, the article sweep. |
+
+Generation runs on the CPU. It works, and it is slow: seconds per chat answer,
+minutes for an article sweep that screens every article in the corpus. That is
+the trade — a few cents an active hour against roughly **$480 a month** for an
+always-on L4. `LLM_TIMEOUT_SECONDS` is set to 480 for that reason, under Cloud
+Run's own 600s request timeout. If the wait is unacceptable, the model belongs
+on a GPU service (`deploy/cloudbuild.ollama.yaml`) and nothing else changes.
+
+`_CAPABILITIES` is what the operator declares the generation model can do, and
+it is a declaration rather than an interrogation: an agent that needs something
+undeclared fails **by name** instead of grinding against a model that cannot
+serve it. Remove `json_output` and every generative feature reports itself
+unavailable, which is how this deployment ran before generation was added.
+
+The instance is 6 CPU and 12 GiB while it is serving — 2/2Gi for the
+application, 4/10Gi for the model, which holds about 4.5 GB of weights resident
+for the instance's life. It still scales to zero.
 
 ### Redeploying
 
-The same command. Steps 1–6 are one-time. The model service is not rebuilt —
-it is a 1.2 GB download that changes twice a year, and rebuilding it on every
-push would spend build minutes on an image nobody changed.
+The same command. Steps 1–6 are one-time. The model image is **not** rebuilt
+unless the model list changes — it is tagged by the models it holds
+(`bge-m3-gemma3-4b`), not by the commit, so a rebuild that pulls the same
+weights costs nothing to push.
 
 Rollback names a build, because images are tagged with the commit:
 
