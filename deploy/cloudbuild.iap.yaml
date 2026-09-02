@@ -1,0 +1,70 @@
+# Put IAP in front of the service, so a browser can sign in.
+#
+# Cloud Run has no login of its own: a private service answers 403 to a browser
+# with no sign-in page, so the only way in is `gcloud run services proxy`, one
+# viewer at a time. IAP supplies the missing half - a Google sign-in on the
+# service's own URL - and it now attaches to Cloud Run directly, with no load
+# balancer, no certificate and no domain of your own.
+#
+# Run as a build because updating a service re-resolves its image, which needs
+# artifactregistry.repositories.downloadArtifacts - a permission the operator
+# may not hold and the build identity does.
+#
+# It also repairs the identity gap. app/identity.py reads the caller's email
+# from a header the platform sets and refuses to record an action when there is
+# none; only IAP sets that header. With this on, sign-offs carry each person's
+# own name and DEV_ACTOR becomes an unused fallback - so drop it from the next
+# deployment.
+#
+#   gcloud builds submit --config deploy/cloudbuild.iap.yaml \
+#     --substitutions=_REGION=...,_SERVICE=eaudit-app,_MEMBER=domain:example.com
+
+substitutions:
+  _REGION: me-central2
+  _SERVICE: eaudit-app
+  # Who may pass through IAP. A domain, a group, or a single user - not
+  # allUsers, which would defeat the point of putting IAP there.
+  _MEMBER: ''
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+
+steps:
+  - id: enable-iap
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        gcloud services enable iap.googleapis.com --quiet
+        echo "--- enabling IAP on ${_SERVICE} ---"
+        gcloud beta run services update "${_SERVICE}" \
+          --region "${_REGION}" --iap --quiet
+
+  - id: grant-access
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -uo pipefail
+        if [ -z "${_MEMBER}" ]; then
+          echo "No _MEMBER given; IAP is on but nobody is allowed through yet."
+          exit 0
+        fi
+        if gcloud beta iap web add-iam-policy-binding \
+             --resource-type=cloud-run --service="${_SERVICE}" \
+             --region="${_REGION}" --member="${_MEMBER}" \
+             --role=roles/iap.httpsResourceAccessor --quiet; then
+          echo "RESULT: ${_MEMBER} may now sign in."
+        else
+          echo "RESULT: could not grant IAP access to ${_MEMBER}."
+          echo "        Creating the OAuth consent screen an IAP brand needs is"
+          echo "        often restricted to organisation administrators."
+        fi
+        echo "--- the URL to share ---"
+        gcloud run services describe "${_SERVICE}" --region "${_REGION}" \
+          --format='value(status.url)'
+
+timeout: 900s
