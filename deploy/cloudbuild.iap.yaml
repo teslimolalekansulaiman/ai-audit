@@ -44,27 +44,35 @@ steps:
         gcloud beta run services update "${_SERVICE}" \
           --region "${_REGION}" --iap --quiet
 
+  # Fails the build if a grant is refused. A silent warning here produces a
+  # service that authenticates everyone and admits nobody, which reads to the
+  # operator as "IAP is broken" rather than "the allow-list is empty".
   - id: grant-access
     name: gcr.io/google.com/cloudsdktool/cloud-sdk
     entrypoint: bash
     args:
       - -c
       - |
-        set -uo pipefail
+        set -euo pipefail
         if [ -z "${_MEMBER}" ]; then
           echo "No _MEMBER given; IAP is on but nobody is allowed through yet."
           exit 0
         fi
-        if gcloud beta iap web add-iam-policy-binding \
-             --resource-type=cloud-run --service="${_SERVICE}" \
-             --region="${_REGION}" --member="${_MEMBER}" \
-             --role=roles/iap.httpsResourceAccessor --quiet; then
-          echo "RESULT: ${_MEMBER} may now sign in."
-        else
-          echo "RESULT: could not grant IAP access to ${_MEMBER}."
-          echo "        Creating the OAuth consent screen an IAP brand needs is"
-          echo "        often restricted to organisation administrators."
-        fi
+
+        # Comma-separated, so an operator can be named alongside their domain.
+        echo "${_MEMBER}" | tr ',' '\n' | while read -r member; do
+          [ -z "$$member" ] && continue
+          echo "--- granting $$member ---"
+          gcloud beta iap web add-iam-policy-binding \
+            --resource-type=cloud-run --service="${_SERVICE}" \
+            --region="${_REGION}" --member="$$member" \
+            --role=roles/iap.httpsResourceAccessor --quiet
+        done
+
+        echo "--- who may sign in now ---"
+        gcloud beta iap web get-iam-policy \
+          --resource-type=cloud-run --service="${_SERVICE}" --region="${_REGION}"
+
         echo "--- the URL to share ---"
         gcloud run services describe "${_SERVICE}" --region "${_REGION}" \
           --format='value(status.url)'
