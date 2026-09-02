@@ -102,10 +102,53 @@ images:
   - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:${SHORT_SHA}
 
 steps:
-  - id: ensure-repo
+  # An empty substitution overrides the default in this file rather than falling
+  # back to it, so `_REGION="$REGION"` with $REGION unset is not "use the
+  # default" - it is `--location=""`, five steps later, as a gcloud parse error
+  # about an attribute nobody mentioned. Cloud Shell drops exported variables
+  # whenever it reconnects, which makes this the ordinary way to run this build
+  # rather than an unlikely one.
+  #
+  # So the values that cannot be guessed are checked before anything is built,
+  # and the build says which one is missing.
+  - id: preflight
     name: gcr.io/google.com/cloudsdktool/cloud-sdk
     entrypoint: bash
     waitFor: ['-']
+    args:
+      - -c
+      - |
+        set -uo pipefail
+        missing=""
+        [ -z "${_REGION}" ] && missing="$$missing _REGION"
+        [ -z "${_SQL_INSTANCE}" ] && missing="$$missing _SQL_INSTANCE"
+        [ -z "${SHORT_SHA}" ] && missing="$$missing SHORT_SHA"
+        if [ -n "$$missing" ]; then
+          echo "Nothing was built. These substitutions arrived empty:$$missing"
+          echo
+          echo "An empty value is not the same as an omitted one: it replaces"
+          echo "this file's default. Usually a shell variable that was exported"
+          echo "in an earlier Cloud Shell session and is gone now. Re-export:"
+          echo
+          echo '  export REGION=me-central2'
+          echo '  export SQL_INSTANCE=$$(gcloud sql instances describe eaudit-db \'
+          echo '    --format="value(connectionName)")'
+          echo '  export RUN_SA=$$(gcloud run services describe eaudit-app \'
+          echo '    --region "$$REGION" --format="value(spec.template.spec.serviceAccountName)")'
+          exit 1
+        fi
+        echo "region=${_REGION} sql=${_SQL_INSTANCE} sha=${SHORT_SHA}"
+        # Not fatal, and worth saying: without it the service runs as the
+        # project's default compute account, which is far more privileged than
+        # the account this deployment was designed around.
+        if [ -z "${_RUN_SA}" ]; then
+          echo "WARNING: no _RUN_SA - deploying on the default compute account."
+        fi
+
+  - id: ensure-repo
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    entrypoint: bash
+    waitFor: ['preflight']
     args:
       - -c
       - |

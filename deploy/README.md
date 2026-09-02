@@ -265,6 +265,13 @@ serves against a schema that did not apply.
 a manual `gcloud builds submit` leaves it empty, which produces an image tag
 ending in a bare `:` and fails the push.
 
+**Re-export `$REGION`, `$SQL_INSTANCE` and `$RUN_SA` in each new shell.** Cloud
+Shell drops them when it reconnects, and `_REGION="$REGION"` with `$REGION`
+unset does not fall back to this file's default — an empty substitution
+*replaces* the default. The build's first step checks for this and stops with
+the values it was given, rather than failing several steps later inside a
+`gcloud` call about an attribute nobody mentioned.
+
 **Commit before you build.** The image is tagged with the last commit, so
 uncommitted edits deploy under a tag that does not describe them — and a
 rollback to that tag will not reproduce them.
