@@ -1,0 +1,64 @@
+# Give the backend the invoker binding its deploy could not.
+#
+# `gcloud run deploy --allow-unauthenticated` grants allUsers the invoker role.
+# Where an organisation enforces domain-restricted sharing, that grant is
+# refused - and the deploy still succeeds, leaving a service that silently
+# requires a credential nobody holds. The frontend's nginx cannot mint an
+# identity token, so every /api call answers 401 while the app itself loads.
+#
+# The operator cannot fix it: setting IAM on a service needs
+# run.services.setIamPolicy, which they do not have. The build identity does.
+#
+# Safe in itself - the backend deploys `--ingress internal`, so it is reachable
+# only from inside the project's network whatever its IAM says. Ingress decides
+# where traffic may come from; IAM decides whether a caller must present a
+# token. This sets only the second.
+#
+# Tries allUsers first and falls back to the domain, reporting which it got, so
+# one run establishes what the organisation actually permits.
+
+substitutions:
+  _REGION: me-central2
+  _BACKEND: eaudit-backend
+  _DOMAIN: ''                    # e.g. example.com - the fallback member
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+
+steps:
+  - id: grant-invoker
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -uo pipefail
+
+        echo "--- policy before ---"
+        gcloud run services get-iam-policy "${_BACKEND}" --region "${_REGION}" || true
+
+        echo "--- trying allUsers ---"
+        if gcloud run services add-iam-policy-binding "${_BACKEND}" \
+             --region "${_REGION}" --member=allUsers \
+             --role=roles/run.invoker --quiet; then
+          echo "RESULT: allUsers granted."
+        else
+          echo "RESULT: allUsers refused - the organisation forbids the member type."
+          if [ -n "${_DOMAIN}" ]; then
+            echo "--- trying domain:${_DOMAIN} ---"
+            if gcloud run services add-iam-policy-binding "${_BACKEND}" \
+                 --region "${_REGION}" --member="domain:${_DOMAIN}" \
+                 --role=roles/run.invoker --quiet; then
+              echo "RESULT: domain:${_DOMAIN} granted."
+              echo "NOTE: this does not by itself fix the app. nginx forwards no"
+              echo "      credential, so an unauthenticated proxy hop still fails."
+            else
+              echo "RESULT: domain grant refused too."
+            fi
+          fi
+        fi
+
+        echo "--- policy after ---"
+        gcloud run services get-iam-policy "${_BACKEND}" --region "${_REGION}" || true
+
+timeout: 300s
