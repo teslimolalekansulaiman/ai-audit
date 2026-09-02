@@ -1,40 +1,40 @@
 # Deploying to Cloud Run
 
-Three services, a managed database and a corpus. Written for a small budget, so
-every default here is the one that costs nothing while idle.
+One service and a managed database. Written for a small budget, so every default
+here is the one that costs nothing while idle.
 
 ```
-you --(authenticated tunnel)--> frontend  [private, nginx]
-                                    |
-              Direct VPC egress, /api proxied to
-                                    v
-                                 backend   [ingress internal]
-                                    |
-                         +----------+----------+
-                         v                     v
-                   Cloud SQL socket      ollama [ingress internal]
-                   (pgvector, pg_trgm)
+you --(gcloud run services proxy, IAM)--> eaudit-app  [private]
+                                              |
+                                    Direct VPC egress
+                                              |
+                          +-------------------+-------------------+
+                          v                                       v
+                  Cloud SQL (private IP)                  ollama [optional]
 ```
 
-The frontend proxies `/api` to the backend, so the browser only ever talks to
-one origin and no CORS is involved. That is why `API_UPSTREAM` is set at
-container start rather than compiled in: Vite resolves `import.meta.env` when it
-builds, so a baked-in address would need a rebuild per environment.
+**One service, not two.** The application serves its own frontend: the SPA is
+built into the image and mounted at `/` by `app/main.py`, and the API keeps
+`/api`. An earlier arrangement had nginx in a second Cloud Run service proxying
+`/api` to a backend, and it fails wherever an organisation forbids `allUsers` —
+see *When `--allow-unauthenticated` silently does nothing* below. `cloudbuild.yaml`
+still deploys that two-service layout; `deploy/cloudbuild.single.yaml` deploys
+this one, and it is the one to use unless you know `allUsers` is permitted.
 
 ## What costs money
 
 | | |
 |---|---|
-| Cloud SQL, smallest tier | **~$8-12/month, always on** - the only thing that cannot scale to zero |
+| Cloud SQL, smallest tier | **~$8–12/month, always on** — the only thing that cannot scale to zero |
 | Artifact Registry | under $1/month for these images |
-| Backend and frontend | ~$0 at demo traffic; both scale to zero |
+| The application | ~$0 at demo traffic; scales to zero |
 | Ollama on CPU | ~$0 idle; a few cents per active hour |
 | Ollama on an L4 GPU | **~$0.67 per active hour** |
 
-**The one flag that can empty a budget is `--min-instances`.** Set it above zero
-on the GPU service and you are paying roughly $480 a month whether or not anyone
-is using it. Raise it immediately before a live demonstration; lower it
-immediately afterwards.
+**The one flag that can empty a budget is `--min-instances`.** Above zero on a
+GPU service that is roughly $480 a month whether or not anybody uses it. Set it
+before a live demonstration if a cold start is unacceptable, and set it back to
+0 immediately afterwards.
 
 Set budget alerts before deploying anything.
 
@@ -42,318 +42,403 @@ Set budget alerts before deploying anything.
 
 ## 0 · Budget alerts, before anything else
 
-Billing → Budgets & alerts → thresholds at $50 and $150. Cloud Run's per-second
-billing is safe; a forgotten `--min-instances` is not.
+Billing → Budgets & alerts. Scope the budget to **this project**, not the
+billing account, or the alerts fire on unrelated spend and you learn to ignore
+them. Thresholds at $50 and $150 on a $200 budget, and add a **forecasted**
+alert at 90%: that is the one that gives days of warning when a `--min-instances`
+has been left on, rather than telling you after the fact.
+
+A budget does not cap spending. It emails you. The real cost controls are the
+flags: `--min-instances 0`, direct VPC egress rather than a connector, and
+stopping Cloud SQL between sessions.
 
 ## 1 · Authenticate and choose a region
 
 ```bash
-gcloud auth login
+gcloud auth login            # not needed in Cloud Shell
 export PROJECT=<project-id> REGION=<see below>
 gcloud config set project "$PROJECT"
 ```
 
-Confirm Cloud Run **and** Cloud SQL are both in the region - they do not cover
+Confirm Cloud Run **and** Cloud SQL are both in the region — they do not cover
 an identical list:
 
 ```bash
-gcloud run regions list
+gcloud run regions list | grep -i "$REGION"
 gcloud sql tiers list --filter="region:$REGION" --format="value(tier)" | head
 ```
 
-`me-central2` (Dammam) has been reported as not offering Cloud Run. For a
-sandbox holding synthetic data the region is only latency and price; for real
-taxpayer data, where the data sits is a compliance question rather than a
-technical one.
+`me-central2` (Dammam) was once reported as not offering Cloud Run. It does —
+verified in 2026. Check anyway: a wrong region does not fail, it quietly creates
+resources somewhere else that still bill. For a sandbox holding synthetic data
+the region is only latency and price; for real taxpayer data, where the data
+sits is a compliance question rather than a technical one.
 
-## 2 · Enable APIs and create the image repository
+Check too whether your organisation restricts regions:
+
+```bash
+gcloud resource-manager org-policies describe \
+  constraints/gcp.resourceLocations --project="$PROJECT" --effective
+```
+
+## 2 · Establish what you are allowed to do
+
+Worth two minutes, because a corporate sandbox commonly withholds several of
+these and each one fails at a different, confusing point:
+
+```bash
+curl -s -X POST -H "Authorization: Bearer $(gcloud auth print-access-token)" \
+  -H "Content-Type: application/json" \
+  "https://cloudresourcemanager.googleapis.com/v1/projects/$PROJECT:testIamPermissions" \
+  -d '{"permissions":[
+    "artifactregistry.repositories.create","cloudsql.instances.create",
+    "iam.serviceAccounts.create","resourcemanager.projects.setIamPolicy",
+    "run.services.create","run.jobs.create","run.jobs.run",
+    "secretmanager.secrets.create","compute.networks.create"
+  ]}'
+```
+
+It returns only the permissions you hold. Missing ones are usually survivable:
+**the Cloud Build identity often holds project Editor where the operator holds
+almost nothing**, so work the operator cannot do is done from a build instead.
+That is why the build creates the image repository, runs the migration and the
+seed, and sets the service's IAM policy. If a step here is refused, the answer
+is generally "do it from a build" rather than "ask an administrator".
+
+## 3 · APIs, network, and the image repository
 
 ```bash
 gcloud services enable run.googleapis.com sqladmin.googleapis.com \
-  artifactregistry.googleapis.com cloudbuild.googleapis.com secretmanager.googleapis.com
-
-gcloud artifacts repositories create eaudit \
-  --repository-format=docker --location="$REGION"
+  artifactregistry.googleapis.com cloudbuild.googleapis.com \
+  secretmanager.googleapis.com compute.googleapis.com \
+  servicenetworking.googleapis.com
 ```
 
-Then turn on Private Google Access for the subnet the services will use. The
-deployment routes all outbound traffic through the VPC (see *How the three
-services reach each other*), and without this the VPC cannot reach Google's own
-APIs once that is on:
+The image repository is created by the build (`ensure-repo`), so nothing to do
+here if you lack Artifact Registry rights.
+
+**A network, if `default` does not exist.** Many organisations disable default
+network creation, and Cloud Run needs a subnet to attach to:
 
 ```bash
-gcloud compute networks subnets update default \
-  --region="$REGION" --enable-private-ip-google-access
+gcloud compute networks list        # empty? then create one
+
+gcloud compute networks create eaudit-net --subnet-mode=custom
+gcloud compute networks subnets create eaudit-subnet \
+  --network=eaudit-net --region="$REGION" --range=10.20.0.0/24 \
+  --enable-private-ip-google-access
 ```
 
-If you use a network other than `default`, name it in `_NETWORK` and `_SUBNET`
-when you submit the build, and enable the flag on that subnet instead.
+`--enable-private-ip-google-access` is required, not optional: the service
+routes all egress through the VPC, and without this the VPC cannot reach
+Google's own APIs. The symptom is a service that starts and then fails
+everything, which reads as a broken build rather than a routing setting.
 
-## 3 · Create the database
+Pass the names as `_NETWORK` and `_SUBNET` at build time if they are not
+`default`.
+
+## 4 · The database
+
+Private IP, because many organisations enforce `constraints/sql.restrictPublicIp`
+— and because nothing here dials the database over TCP anyway. Private IP needs
+a peering range first:
 
 ```bash
+gcloud compute addresses create eaudit-psa-range \
+  --global --purpose=VPC_PEERING --addresses=10.60.0.0 --prefix-length=16 \
+  --network=eaudit-net
+
+gcloud services vpc-peerings connect \
+  --service=servicenetworking.googleapis.com \
+  --ranges=eaudit-psa-range --network=eaudit-net
+
 gcloud sql instances create eaudit-db \
-  --database-version=POSTGRES_16 --tier=db-f1-micro \
+  --database-version=POSTGRES_16 --tier=db-f1-micro --edition=ENTERPRISE \
   --region="$REGION" --storage-size=10GB --no-backup \
-  --no-assign-ip
+  --network=eaudit-net --no-assign-ip
 
 gcloud sql databases create audit --instance=eaudit-db
-gcloud sql users create audit --instance=eaudit-db --password='<choose one>'
-
 export SQL_INSTANCE="$PROJECT:$REGION:eaudit-db"
 ```
 
-**`--no-assign-ip` because nothing dials the database over TCP.** The
-application reaches it through the Cloud SQL socket, and the migration job the
-same way. Without the flag the instance is given a public address that no part
-of this deployment uses, and its authorized-network list is then the only thing
-between the internet and a password.
+**`--edition=ENTERPRISE` is load-bearing.** Without it the instance defaults to
+Enterprise Plus, which rejects shared-core tiers and directs you to
+`db-perf-optimized-N-*` — roughly $290/month, which would consume a $200 budget
+in three weeks. Do not follow that suggestion.
+
+**`--no-assign-ip` requires `--network`.** On its own it leaves the instance
+with no connectivity at all and the create is refused.
 
 **The extensions look after themselves.** The regulatory corpus needs `vector`
-and `pg_trgm`, and migration `0026` issues `CREATE EXTENSION IF NOT EXISTS` for
-both. Both are on Cloud SQL's allowed list, so the migration step creates them
-and there is nothing to do here.
-
-Worth knowing for local work, though: Homebrew builds pgvector for PostgreSQL 17
-and 18 only, so a local `postgresql@16` cannot run this repository's full test
-suite. Point `TEST_DATABASE_URL` at a pgvector-capable server.
+and `pg_trgm`; migration `0026` issues `CREATE EXTENSION IF NOT EXISTS` for
+both, and both are on Cloud SQL's allowed list.
 
 Stop the instance between sessions to drop the idle cost to storage alone:
 `gcloud sql instances patch eaudit-db --activation-policy=NEVER`.
 
-## 4 · Put the connection string in Secret Manager
+## 5 · The connection string, as a secret
 
-It contains the password, so it lives here and nowhere else.
+It contains the password, so it lives here and nowhere else — not in an image,
+not in a deploy command, not in this file, and not in your shell history:
 
 ```bash
-printf '%s' "postgresql+psycopg://audit:<password>@/audit?host=/cloudsql/$SQL_INSTANCE" \
+read -rs -p "Choose a DB password: " DB_PASS; echo
+echo "length: ${#DB_PASS}"        # must be > 0
+
+gcloud sql users create audit --instance=eaudit-db --password="$DB_PASS"
+
+printf '%s' "postgresql+psycopg://audit:$DB_PASS@/audit?host=/cloudsql/$SQL_INSTANCE" \
   | gcloud secrets create eaudit-database-url --data-file=-
+unset DB_PASS
 ```
 
-## 5 · Create the identity the services run as
+Do all three in one shell session. If it reconnects between them, the variable
+is gone and you write a secret with an empty password into it — which surfaces
+much later as an authentication failure in the migration.
 
-Skip this and Cloud Run uses the default compute account, which carries project
-**Editor**: a flaw in the container would be a flaw in the project. This one can
-open the database and read one secret, and that is all it can do.
+The connection string names the **Cloud SQL socket**, not the private IP. That
+is correct: the application and the migration job both reach the database
+through the connector, which authenticates by IAM.
+
+If the secret already exists, add a version rather than creating it —
+`gcloud secrets versions add` — so `:latest` matches the user you just set.
+
+## 6 · Identities
 
 ```bash
-gcloud iam service-accounts create eaudit-run \
-  --display-name="e-Audit runtime"
-
-RUN_SA="eaudit-run@$PROJECT.iam.gserviceaccount.com"
-
+# What the service runs as. Skip this and Cloud Run uses the default compute
+# account, which carries project Editor: a flaw in the container would be a
+# flaw in the project. This one opens the database and reads one secret.
+gcloud iam service-accounts create eaudit-run --display-name="e-Audit runtime"
+export RUN_SA="eaudit-run@$PROJECT.iam.gserviceaccount.com"
 for role in cloudsql.client secretmanager.secretAccessor; do
   gcloud projects add-iam-policy-binding "$PROJECT" \
-    --member "serviceAccount:$RUN_SA" --role "roles/$role" --condition=None
+    --member "serviceAccount:$RUN_SA" --role "roles/$role" --condition=None --format=none
 done
-
-export RUN_SA
 ```
 
-Pass it as `_RUN_SA` in steps 7 and 8. Left blank the builds still run — they
-deploy on the default account and say nothing — so set it before anything holds
-data you care about.
-
-## 6 · Grant Cloud Build what it needs
+**Then work out what the build actually runs as, before granting it anything:**
 
 ```bash
-PROJECT_NUMBER="$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')"
-SA="$PROJECT_NUMBER@cloudbuild.gserviceaccount.com"
+gcloud iam service-accounts list --format="value(email)"
+```
 
+Google no longer creates `PROJECT_NUMBER@cloudbuild.gserviceaccount.com` for
+newer projects. Where it is absent, builds run as
+`PROJECT_NUMBER-compute@developer.gserviceaccount.com` — and granting roles to
+the legacy address instead lands them on a principal that does not exist, which
+surfaces as a permission error with no obvious cause.
+
+```bash
+BUILD_SA="<whichever of the two exists>"
 for role in run.admin iam.serviceAccountUser cloudsql.client \
-            secretmanager.secretAccessor compute.networkUser; do
+            secretmanager.secretAccessor compute.networkUser logging.logWriter; do
   gcloud projects add-iam-policy-binding "$PROJECT" \
-    --member "serviceAccount:$SA" --role "roles/$role" --condition=None
+    --member "serviceAccount:$BUILD_SA" --role "roles/$role" --condition=None --format=none
 done
 ```
 
-## 7 · Build the model service
+`logging.logWriter` matters: with `logging: CLOUD_LOGGING_ONLY` set in the build
+configs, a build whose identity cannot write logs fails immediately with a
+message about log storage rather than about permissions.
 
-CPU first, embeddings only. This takes a while - it bakes a 1.2 GB model into
-the image.
-
-```bash
-gcloud builds submit --config deploy/cloudbuild.ollama.yaml \
-  --substitutions=_REGION="$REGION",_RUN_SA="$RUN_SA"
-
-export OLLAMA_URL="$(gcloud run services describe eaudit-ollama \
-  --region "$REGION" --format 'value(status.url)')/v1"
-```
-
-**Why embeddings first.** The corpus is bound to whichever model produced its
-vectors and cannot be re-pointed without re-ingesting, so the embedding model is
-a commitment rather than a setting - decide it once, before ingesting. Generation
-is the demanding half: the article sweep declares `Capability.JSON_OUTPUT` and
-screens every article in the corpus, which on CPU is slow enough to be unusable.
-Add it later, on a GPU service, for as long as a demonstration lasts.
-
-Deploy it internal-only. It has no authentication of its own, and the
-application sends an `Authorization: Bearer` header carrying an API key, which
-would collide with the identity token Cloud Run IAM expects in the same header.
-
-## 8 · Build and deploy the application
+## 7 · Build and deploy
 
 ```bash
-gcloud builds submit --config cloudbuild.yaml \
-  --substitutions=_REGION="$REGION",_SQL_INSTANCE="$SQL_INSTANCE",\
-_OLLAMA_URL="$OLLAMA_URL",_RUN_SA="$RUN_SA"
+gcloud builds submit --config deploy/cloudbuild.single.yaml \
+  --substitutions=SHORT_SHA="$(git rev-parse --short HEAD)",_REGION="$REGION",\
+_SQL_INSTANCE="$SQL_INSTANCE",_RUN_SA="$RUN_SA",\
+_NETWORK=eaudit-net,_SUBNET=eaudit-subnet,\
+_INVOKER=domain:example.com,_DEV_ACTOR=you@example.com
 ```
 
-Build, migrate, deploy. The migration runs as a gated job against the live
-database before any new revision serves traffic, so a revision never starts
-against a schema that did not apply - and a failed migration fails the build.
+Build the image, run the migration as a **gated job**, deploy, then set the
+service's IAM policy. A failed migration fails the build, so no revision ever
+serves against a schema that did not apply.
 
-## 9 · Ingest the regulatory corpus
+**Pass `SHORT_SHA` explicitly.** It is populated only for trigger-fired builds;
+a manual `gcloud builds submit` leaves it empty, which produces an image tag
+ending in a bare `:` and fails the push.
 
-**A separate, deliberate act**, and the one step no build should repeat: it
-embeds the whole instrument, and re-running it re-embeds a corpus that has not
-changed.
+**Commit before you build.** The image is tagged with the last commit, so
+uncommitted edits deploy under a tag that does not describe them — and a
+rollback to that tag will not reproduce them.
+
+`_OLLAMA_URL` empty is valid: the platform runs on the offline stand-in and says
+so. Every deterministic rule, reconciliation and report works without a model.
+
+### Redeploying
+
+The same command. Steps 1–6 are one-time. The model service is not rebuilt —
+it is a 1.2 GB download that changes twice a year, and rebuilding it on every
+push would spend build minutes on an image nobody changed.
+
+Rollback names a build, because images are tagged with the commit:
 
 ```bash
-gcloud run services proxy eaudit-backend --region "$REGION" --port 8000 &
-curl -X POST http://localhost:8000/api/regulations/ingest \
-  -F "file=@docs/<the instrument>.pdf"
+gcloud run deploy eaudit-app --region "$REGION" \
+  --image "$REGION-docker.pkg.dev/$PROJECT/eaudit/eaudit-app:<older-sha>"
 ```
 
-Check what the extraction made of it before relying on retrieval - the
-`/regulations` surface exists to show that rather than leave it assumed.
+## 8 · Look at it
 
-## 10 · Look at it
-
-Nothing is on the internet, by design.
+Nothing is on the internet, by design:
 
 ```bash
-gcloud run services proxy eaudit-frontend --region "$REGION" --port 8080
-# open http://localhost:8080
+gcloud run services proxy eaudit-app --region "$REGION" --port 8080
+# then http://localhost:8080, or Cloud Shell's Web Preview on port 8080
 ```
 
-Making it public is a separate, deliberate act, and it publishes an
-unauthenticated API - see the last section:
+The proxy is a **foreground process**. It dies when you Ctrl+C it, run something
+else in that tab, or let Cloud Shell reconnect — and everything then fails in
+ways that look like authentication problems. Run it detached if you would rather
+not think about it:
 
 ```bash
-gcloud run services add-iam-policy-binding eaudit-frontend \
-  --region "$REGION" --member allUsers --role roles/run.invoker
+nohup gcloud run services proxy eaudit-app --region "$REGION" --port 8080 \
+  > ~/proxy.log 2>&1 &
 ```
 
-## 11 · Optional: demo data
+## 9 · Demo data
 
 ```bash
-BACKEND_IMAGE="$REGION-docker.pkg.dev/$PROJECT/eaudit/eaudit-backend:$(git rev-parse --short HEAD)"
+# Ten illustrative taxpayers, as a build - creating and running a Cloud Run job
+# needs permissions an operator may not hold, and the build identity does.
+gcloud builds submit --config deploy/cloudbuild.seed.yaml \
+  --substitutions=SHORT_SHA="$(git rev-parse --short HEAD)",_REGION="$REGION",\
+_SQL_INSTANCE="$SQL_INSTANCE",_RUN_SA="$RUN_SA",_NETWORK=eaudit-net,_SUBNET=eaudit-subnet
 
-gcloud run jobs deploy eaudit-seed --image "$BACKEND_IMAGE" --region "$REGION" \
-  --set-cloudsql-instances "$SQL_INSTANCE" \
-  --set-secrets "DATABASE_URL=eaudit-database-url:latest" \
-  --set-env-vars SEED_DEMO_DATA=1 \
-  --service-account "$RUN_SA" \
-  --command /usr/local/bin/docker-entrypoint.sh --args true
-gcloud run jobs execute eaudit-seed --region "$REGION" --wait
+# A complete two-round investigation in one case. Drives the API, not the
+# database, so it runs against the proxy rather than as a job.
+pip3 install --user openpyxl
+python3 -m app.demo.seed_investigation --api http://127.0.0.1:8080/api
 ```
 
-## 12 · After the first deployment works: build on push
-
-Not before. A trigger cannot be fully configured until the first run exists -
-`_OLLAMA_URL` does not exist until step 7 has deployed the model service, and
-`_SQL_INSTANCE` and `_RUN_SA` come out of steps 3 and 5. More to the point, the
-first build is where things break: a wrong region, an API nobody enabled, a
-quota, an image that has never been built anywhere. Running step 8 by hand puts
-that log in your terminal and lets you fix and re-run without touching git,
-where a trigger would queue failed builds against every push.
-
-There is one failure worth knowing about before automating: the build migrates
-the database *before* it deploys. A run that dies in between leaves the schema
-ahead of the image that is serving it. By hand you see that happen; on a trigger
-you find out from the application.
-
-Once step 8 has succeeded end to end:
-
-```bash
-gcloud builds triggers create github \
-  --name=eaudit-staging \
-  --repo-name=AI-E-Audit-Platform --repo-owner=andredoubal \
-  --branch-pattern='^staging$' \
-  --build-config=cloudbuild.yaml \
-  --substitutions=_REGION="$REGION",_SQL_INSTANCE="$SQL_INSTANCE",\
-_RUN_SA="$RUN_SA",_OLLAMA_URL="$OLLAMA_URL"
-```
-
-The Cloud Build GitHub App has to be connected to the repository first, which is
-a one-time authorisation in the console under *Cloud Build → Triggers → Connect
-repository*. There is no CLI path for granting it; the rest is the command
-above.
-
-Every push to `staging` then builds, migrates and deploys. Which is the point,
-and also the reason to keep the branch deliberate: it is now a deployment, not a
-place to put work in progress.
+The second is the one worth running: it uploads registers with planted defects,
+runs two rounds, raises and answers an evidence request, and leaves a case with
+findings to look at. Without it every case opens on "Attach any Excel workbooks
+to begin".
 
 ---
 
-## How the three services reach each other
+## When `--allow-unauthenticated` silently does nothing
 
-**Direct VPC egress, never a connector.** A Serverless VPC Access connector
-provisions Compute Engine instances that bill around the clock - a default one
-starts near $14 a month and cannot scale to zero, which would defeat every other
-cost decision here. Direct egress charges for traffic only.
+The failure that cost the most time, and the reason this deploys as one service.
 
-**`--ingress internal --allow-unauthenticated` is not a contradiction.** Ingress
-decides where traffic may come from; the IAM flag decides whether a caller must
-present a token. Only the project's network reaches the backend and the model
-service, and callers inside it need no token - which matters because the caller
-is nginx, and nginx cannot mint a Google identity token.
+`--allow-unauthenticated` works by granting `allUsers` the invoker role. Where an
+organisation enforces domain-restricted sharing
+(`constraints/iam.allowedPolicyMemberDomains`), that grant is **refused — and the
+deploy still reports success**. The service is left silently requiring a
+credential.
 
-**All traffic, not private ranges only.** Internal ingress admits a caller on the
-strength of the request having crossed the VPC, not on who sent it. Both calls
-here are made to `*.run.app` names, which resolve to public Google addresses and
-are therefore not private ranges: under `--vpc-egress private-ranges-only` they
-would leave by the public path, arrive from outside the network, and be refused.
-The frontend failure is the visible one - nginx never reaches the backend and the
-app serves a blank shell - and it looks like a broken build rather than a routing
-setting. `all-traffic` is why Private Google Access is enabled in step 2; with
-direct egress it adds no charge, and nothing in the application calls the public
-internet once the model runs in-project, so no Cloud NAT is needed.
+With two services that is fatal: nginx must call the backend and has no identity
+to present. The app loads normally, because nginx serves it directly, and every
+`/api` call answers 401. A deploy that succeeded, an app that looks fine, one
+path broken.
 
-## The provider is configuration, not code
+Check for it directly — an empty policy is the symptom:
 
-Nothing above `app/llm/` knows which model answers. Ollama today, and a HUMAIN
-endpoint later, are the same change:
-
-```
-LLM_TARGET=openai_compatible   any host speaking the OpenAI protocol
-LLM_TARGET=humain              HUMAIN's own contract, four mapping functions
-LLM_TARGET=anthropic           the worked example of a native adapter
+```bash
+gcloud run services get-iam-policy eaudit-app --region "$REGION"
 ```
 
-The Anthropic SDK is an optional dependency and is not installed unless that
-target is selected, so leaving the adapter in place costs nothing.
+One service removes the problem: there is no second service to authenticate to.
+`_INVOKER` then grants a domain (or `allUsers` where permitted) the invoker role
+from inside the build, which also works where the operator lacks
+`run.services.setIamPolicy`.
 
-Embeddings are selected separately from generation, because the corpus is bound
-to its embedding model and the reasoning model is not. That split is what makes
-"keep embeddings where they are, move generation" expressible.
+## Who can see it
+
+**Cloud Run has no browser sign-in.** A private service returns 403 to a browser
+with no login page — for you as much as for anyone else. Granting a domain
+`roles/run.invoker` means "may call with a token", not "may open in Chrome".
+
+| | How someone views it | Cost |
+|---|---|---|
+| `allUsers` permitted | Open the URL | zero |
+| Otherwise | `gcloud run services proxy` + Web Preview, per person | zero |
+| A real URL with a sign-in page | IAP behind an HTTPS load balancer | ~$18/month, ~1 hour |
+
+For the middle row, each viewer needs **two** roles — `run.invoker` to call it
+and `run.viewer` for `proxy` to look it up:
+
+```bash
+for role in run.invoker run.viewer; do
+  gcloud projects add-iam-policy-binding "$PROJECT" \
+    --member="domain:example.com" --role="roles/$role" --condition=None --format=none
+done
+```
+
+Nothing needs starting: Cloud Run scales to zero and cold-starts on demand, and
+each viewer's proxy is their own. Only Cloud SQL must be running.
 
 ## The application authorises nobody, and attributes everything
 
 There is no login, no user model and no per-user scoping: anyone who can reach
-the backend can create cases, upload registers and read findings. That is a
-property of the application, not of this deployment, and it is worth stating
-plainly before a URL exists.
+the service can create cases, upload registers and read findings.
 
-For a sandbox holding nothing real, the cheapest honest answer is to deploy both
-services `--no-allow-unauthenticated` and reach them through
-`gcloud run services proxy`. Making them public is a decision to accept an open
-API, and should be made deliberately rather than by leaving a flag at its
-default.
+Sign-offs are a separate matter. `app/identity.py` takes the actor's name from an
+identity header and **refuses the action** when there is none, rather than
+recording it against a placeholder — the same principle as `NOT_RUN` in the rules
+engine. Only IAP sets that header; Cloud Run's IAM authenticates the caller but
+tells the application nothing about them.
 
-**Attribution is separate, and it is enforced.** Every sign-off in this system
-names a person - the reviewer on a submission, the approver on a report, the
-actor on a timeline entry - and that name is a claim somebody took
-responsibility for a judgement they may have to defend to the taxpayer. It is
-taken from the identity the platform verified, arriving as
-`X-Goog-Authenticated-User-Email` from the proxy, and the request body is not
-consulted. A request that carries no verified identity is refused rather than
-recorded against a placeholder.
+So without IAP, every write is refused until `_DEV_ACTOR` is set — and setting it
+stamps **every** sign-off with one name. That is honest while the data is
+synthetic and dishonest the moment it is not. Put IAP in front before anything
+real, and leave `_DEV_ACTOR` blank.
 
-So there is one thing not to do: **never set `DEV_ACTOR` on a deployed service.**
-It exists for development machines, where nothing authenticates anybody. It
-cannot displace a real caller - it is read only when no identity header arrived -
-but it decides what happens to a request that turns up without one, and a
-placeholder there outlives everyone's memory of setting it. Left empty, such a
-request is refused, which is the default and the correct answer.
+The corpora are also unsigned: `app/corpus/expenditure.yaml` and `treatment.yaml`
+carry an empty `reviewed_by`, and every finding resting on them says so. Findings
+from this deployment are demonstrations, not assessments, until a tax specialist
+signs them.
+
+## Direct VPC egress, never a connector
+
+A Serverless VPC Access connector provisions Compute Engine instances that bill
+around the clock — a default one starts near $14/month and cannot scale to zero,
+which defeats every other cost decision here. Direct egress charges for traffic
+only.
+
+`--vpc-egress all-traffic`, not `private-ranges-only`: a Cloud Run service's
+address is public even when its ingress is internal, so `private-ranges-only`
+sends those calls out of the VPC where they are refused. This is why Private
+Google Access must be on for the subnet.
+
+## The provider is configuration, not code
+
+Nothing above `app/llm/` knows which model answers:
+
+```
+LLM_TARGET=openai_compatible   any host speaking the OpenAI protocol
+LLM_TARGET=anthropic           Claude, through Anthropic's own API
+LLM_TARGET=humain              the platform adapter
+LLM_TARGET=echo                the offline stand-in (default)
+```
+
+If you point generation at a hosted API rather than an in-project model, note
+that `--vpc-egress all-traffic` routes outbound calls through the VPC, which then
+needs Cloud NAT to reach the public internet — and Cloud NAT bills continuously.
+An in-project model needs none.
+
+Before changing the embedding model: a corpus is bound to whichever model
+produced its vectors and cannot be re-pointed without re-ingesting. Vectors from
+two models are not comparable and mixing them raises nothing — retrieval simply
+returns different passages, with scores that look exactly as convincing.
+
+## When you are finished
+
+```bash
+./deploy/teardown.sh              # lists what exists
+./deploy/teardown.sh --delete     # deletes it, after you type the project id
+```
+
+It deletes in dependency order, reports anything already gone as gone rather
+than as an error, and names the SQL instance as holding all case data — the one
+deletion that destroys something rather than something rebuildable.
+
+It leaves the enabled APIs alone, which cost nothing, and the project-level IAM
+bindings, which may be in use by something else.
+
+To stop the bill without losing the data, stop the database rather than deleting
+it: `gcloud sql instances patch eaudit-db --activation-policy=NEVER`.
