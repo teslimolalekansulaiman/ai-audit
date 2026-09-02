@@ -20,6 +20,12 @@ import { TaxpayerCorrespondenceTab } from './TaxpayerCorrespondenceTab'
 
 interface Props {
   caseId: string
+  /**
+   * The period under audit. Passed down so a finding the auditor writes opens
+   * on the case's own dates rather than blank - retyping them is how a typo
+   * reaches an assessment.
+   */
+  auditPeriod: { from: string; to: string }
   tab: InvestigationTabKey
   onSelectTab: (tab: InvestigationTabKey) => void
 }
@@ -42,7 +48,7 @@ interface Props {
  * at round 2 is looking at round 2 everywhere, and having each screen carry
  * its own selector made that a thing to remember.
  */
-export function InvestigationWorkspace({ caseId, tab, onSelectTab }: Props) {
+export function InvestigationWorkspace({ caseId, auditPeriod, tab, onSelectTab }: Props) {
   const [summary, setSummary] = useState<InvestigationSummary | null>(null)
   const [outcome, setOutcome] = useState<OutcomeView | null>(null)
   const [evidence, setEvidence] = useState<EvidenceView | null>(null)
@@ -301,7 +307,7 @@ export function InvestigationWorkspace({ caseId, tab, onSelectTab }: Props) {
 
       {tab === 'findings' ? (
         outcome
-          ? <FindingsTab caseId={caseId} view={outcome} onRefresh={refresh} />
+          ? <FindingsTab caseId={caseId} auditPeriod={auditPeriod} view={outcome} onRefresh={refresh} />
           : <StateNotice tone="loading" title="Loading" message="Fetching the outcome." />
       ) : null}
 

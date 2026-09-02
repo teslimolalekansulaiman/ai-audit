@@ -40,6 +40,7 @@ from ..investigation.enums import (
     ClassifiedBy,
     CorrespondenceType,
     EventType,
+    FindingOrigin,
     ReconciliationKind,
     ReportStatus,
     RequestStatus,
@@ -52,6 +53,7 @@ from ..investigation.ingestion import (
 )
 from ..investigation.models import (
     EvidenceSubmission,
+    Finding,
     InvestigationEvent,
     PackSheet,
     RequestItem,
@@ -1469,6 +1471,40 @@ async def reopen_investigation(
     return {"reopened": True, "retained_version": record.version}
 
 
+@router.get("/findings", response_model=list[S.FindingOut])
+async def read_findings(case_id: uuid.UUID, session: AsyncSession = Depends(get_session)):
+    """Every finding on the case, whichever route it took onto the file."""
+    await _require_case(session, case_id)
+    return await outcome_service.findings_for(session, case_id)
+
+
+@router.post("/findings", response_model=S.FindingOut, status_code=http_status.HTTP_201_CREATED)
+async def add_finding(
+    case_id: uuid.UUID,
+    payload: S.FindingCreate,
+    actor: Actor,
+    session: AsyncSession = Depends(get_session),
+):
+    """Records a finding the auditor found themselves.
+
+    Nothing here is derived from a rule, so nothing here claims to be: the
+    finding is stored as auditor-added and carries the name of whoever wrote
+    it. A title and a description are the only things required - a VAT impact
+    they have not worked out yet is left unset, because zero is a measurement
+    and "not established" is not.
+    """
+    await _require_case(session, case_id)
+    if not payload.title.strip() or not payload.statement.strip():
+        raise HTTPException(
+            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="A finding needs a title and a description.",
+        )
+    payload.created_by = actor  # the caller's claim about who they are is not evidence
+    record = await service.create_finding(session, case_id, payload)
+    findings = await outcome_service.findings_for(session, case_id)
+    return next(f for f in findings if f.id == record.id)
+
+
 @router.patch("/findings/{finding_id}", response_model=S.FindingOut)
 async def edit_finding(
     case_id: uuid.UUID,
@@ -1483,6 +1519,82 @@ async def edit_finding(
         raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Finding not found.")
     findings = await outcome_service.findings_for(session, case_id)
     return next(f for f in findings if f.id == finding_id)
+
+
+async def _auditor_finding(session: AsyncSession, case_id: uuid.UUID, finding_id: uuid.UUID) -> Finding:
+    """One finding the auditor wrote, or a 404/409 saying why not.
+
+    A system-confirmed finding is refused rather than silently accepted: it is
+    the record of a decision on a flag, and attaching files to it or deleting
+    it would edit that record from the side.
+    """
+    record = await session.get(Finding, finding_id)
+    if record is None or record.case_id != case_id:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Finding not found.")
+    if record.origin is not FindingOrigin.AUDITOR_ADDED:
+        raise HTTPException(
+            status_code=http_status.HTTP_409_CONFLICT,
+            detail=(
+                "This finding was confirmed from an audit flag. It is edited through its wording "
+                "and figures, and reversed by deciding the flag again."
+            ),
+        )
+    return record
+
+
+@router.post("/findings/{finding_id}/attachments")
+async def attach_to_finding(
+    case_id: uuid.UUID,
+    finding_id: uuid.UUID,
+    files: list[UploadFile] = File(..., description="The auditor's own supporting files"),
+    session: AsyncSession = Depends(get_session),
+):
+    """Files the auditor's own papers against a finding they wrote.
+
+    Stored as working papers: never classified, never parsed, and never counted
+    among the documents the taxpayer sent. A screenshot of a ledger extract is
+    not the ledger, and a platform that filed it as one would put a population
+    of nothing behind the checks that read it.
+    """
+    await _require_case(session, case_id)
+    record = await _auditor_finding(session, case_id, finding_id)
+    uploads, oversized = await _read_uploads(files)
+    rejected = await service.attach_finding_files(session, record, uploads)
+    findings = await outcome_service.findings_for(session, case_id)
+    return {
+        "finding": next(f for f in findings if f.id == finding_id),
+        "rejected": oversized + rejected,
+    }
+
+
+@router.delete("/findings/{finding_id}/attachments/{document_id}")
+async def detach_from_finding(
+    case_id: uuid.UUID,
+    finding_id: uuid.UUID,
+    document_id: uuid.UUID,
+    session: AsyncSession = Depends(get_session),
+):
+    """Removes one file from a finding. Only a working paper is deleted with it."""
+    await _require_case(session, case_id)
+    record = await _auditor_finding(session, case_id, finding_id)
+    if not await service.remove_finding_attachment(session, record, document_id):
+        raise HTTPException(
+            status_code=http_status.HTTP_404_NOT_FOUND, detail="That file is not on this finding."
+        )
+    findings = await outcome_service.findings_for(session, case_id)
+    return {"finding": next(f for f in findings if f.id == finding_id)}
+
+
+@router.delete("/findings/{finding_id}", status_code=http_status.HTTP_204_NO_CONTENT)
+async def remove_finding(
+    case_id: uuid.UUID,
+    finding_id: uuid.UUID,
+    session: AsyncSession = Depends(get_session),
+):
+    """Removes a finding the auditor wrote. A confirmed one is refused."""
+    await _require_case(session, case_id)
+    record = await _auditor_finding(session, case_id, finding_id)
+    await service.delete_finding(session, record)
 
 
 # ------------------------------------------------- tab 8: the audit report

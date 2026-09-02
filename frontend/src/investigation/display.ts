@@ -86,6 +86,57 @@ export const OUTCOME_LABELS: Record<IssueOutcome, string> = {
   NO_FINDING: 'No finding',
 }
 
+/**
+ * How settled a finding is, in the auditor's words.
+ *
+ * Only a confirmed one reaches the report. The other two are the auditor's
+ * open notes, and the screen says so rather than showing three findings where
+ * one has been concluded.
+ */
+export const FINDING_STATUS_LABELS: Record<string, string> = {
+  POTENTIAL_ISSUE: 'Potential issue',
+  CONFIRMED: 'Confirmed',
+  REQUIRES_FURTHER_INVESTIGATION: 'Requires further investigation',
+}
+
+export const FINDING_STATUS_STYLES: Record<string, string> = {
+  POTENTIAL_ISSUE: 'bg-amber-50 text-amber-800 ring-amber-200',
+  CONFIRMED: 'bg-rose-600 text-white ring-rose-700',
+  REQUIRES_FURTHER_INVESTIGATION: 'bg-slate-100 text-slate-600 ring-slate-300',
+}
+
+/**
+ * The categories a finding can be filed under.
+ *
+ * The same vocabulary the rules use, so a finding the auditor wrote sorts and
+ * reports beside the ones the engine raised rather than under a heading of its
+ * own. Kept here rather than fetched: it is the API's enum, and a picker that
+ * failed to load would leave the auditor unable to file anything.
+ */
+export const RULE_CATEGORIES = [
+  'VAT_RETURN',
+  'SALES',
+  'PURCHASE',
+  'RECONCILIATION',
+  'ANALYTICAL',
+  'EVIDENCE',
+  'PATTERN',
+  'IMPORTS',
+  'EXPORTS',
+] as const
+
+export const CATEGORY_LABELS: Record<string, string> = {
+  VAT_RETURN: 'VAT return',
+  SALES: 'Sales',
+  PURCHASE: 'Purchases',
+  RECONCILIATION: 'Reconciliation',
+  ANALYTICAL: 'Analytical review',
+  EVIDENCE: 'Evidence',
+  PATTERN: 'Transaction patterns',
+  IMPORTS: 'Imports',
+  EXPORTS: 'Exports',
+}
+
 /** Said in the auditor's words rather than the enum's. */
 export const APPLICABILITY_LABELS: Record<string, string> = {
   NOT_ASSESSED: 'Not assessed',

@@ -52,6 +52,8 @@ from .enums import (
     EvidenceStatus,
     ExceptionStatus,
     ExplanationCategory,
+    FindingOrigin,
+    FindingStatus,
     FlagStatus,
     LifecycleTransition,
     OutcomeStatus,
@@ -636,34 +638,116 @@ class FlagDecision(Base):
 
 
 class Finding(Base):
-    """Created only by a CONFIRM_FINDING decision. Never by the engine.
+    """Written by an auditor. Never by the engine.
 
-    Every reportable attribute is the auditor's to write. The system seeds them
-    from the flag it was confirmed on; from that point the recorded values are
-    authoritative and the engine never writes over them.
+    Two routes reach this table and neither of them is automatic. One is a
+    CONFIRM_FINDING decision on a flag the engine raised: the system seeds the
+    wording and figures from that flag so the auditor has somewhere to start,
+    and from that point the recorded values are authoritative and the engine
+    never writes over them. The other is the auditor writing one themselves,
+    against no flag at all - the audit found something the rulebook does not
+    look for, and a platform with nowhere to put that either loses it or
+    pushes the auditor to force it into the nearest rule that half fits.
+
+    So :attr:`flag_id` and :attr:`decision_id` are nullable, and :attr:`origin`
+    says which route was taken. What that distinction protects is the report: a
+    system-confirmed finding has a rule, a population and a measured figure
+    behind it, an auditor-added one has the auditor's judgement, and a reader
+    is entitled to know which they are looking at.
     """
 
     __tablename__ = "findings"
 
     id: Mapped[uuid.UUID] = _pk()
     case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("audit_cases.id", ondelete="CASCADE"), index=True)
-    flag_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("audit_flags.id", ondelete="CASCADE"), unique=True)
-    decision_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("flag_decisions.id", ondelete="CASCADE"))
+    #: The flag this was confirmed on. Null on an auditor-added finding, which
+    #: is why the uniqueness here is over the flags that exist: Postgres does
+    #: not consider two nulls equal, so any number of findings may have none.
+    flag_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("audit_flags.id", ondelete="CASCADE"), unique=True, nullable=True
+    )
+    decision_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("flag_decisions.id", ondelete="CASCADE"), nullable=True
+    )
+    origin: Mapped[FindingOrigin] = mapped_column(
+        SAEnum(FindingOrigin, name="finding_origin"),
+        nullable=False,
+        default=FindingOrigin.SYSTEM_CONFIRMED,
+        server_default=FindingOrigin.SYSTEM_CONFIRMED.value,
+        index=True,
+    )
+    #: How settled it is. Only CONFIRMED reaches the report.
+    status: Mapped[FindingStatus] = mapped_column(
+        SAEnum(FindingStatus, name="finding_status"),
+        nullable=False,
+        default=FindingStatus.CONFIRMED,
+        server_default=FindingStatus.CONFIRMED.value,
+    )
     round_number: Mapped[int] = mapped_column(Integer, nullable=False)
     #: The short title the report and the taxpayer letter both use.
     title: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
     statement: Mapped[str] = mapped_column(Text, nullable=False)
     #: Why the auditor reached it. Internal; never sent to the taxpayer.
     rationale: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    #: What kind of issue it is, in the same vocabulary the rules use, so an
+    #: auditor-added finding sorts and reports beside the ones the engine
+    #: raised rather than under a heading of its own.
+    category: Mapped[RuleCategory | None] = mapped_column(
+        SAEnum(RuleCategory, name="rule_category"), nullable=True
+    )
+    #: The period the finding is about, which is not always the case period -
+    #: an audit covering a year can find something in one month of it, and an
+    #: assessment has to say which.
+    period_from: Mapped[date | None] = mapped_column(Date, nullable=True)
+    period_to: Mapped[date | None] = mapped_column(Date, nullable=True)
+    #: The document, invoice or transaction it was seen on, as the auditor
+    #: refers to it. Free text because the reference an auditor has is an
+    #: invoice number on one case and a GL line on the next.
+    related_reference: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    #: Set when that reference is a document already on the case.
+    related_document_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("case_documents.id", ondelete="SET NULL"), nullable=True
+    )
     amount: Mapped[Decimal | None] = _money(nullable=True)
     vat_impact: Mapped[Decimal | None] = _money(nullable=True)
     regulatory_reference: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    #: Where that reference was picked from the loaded corpus rather than
+    #: typed. Both are legitimate - a corpus that has not been ingested yet is
+    #: not a reason to refuse the auditor a citation they know - but only a
+    #: picked one can be resolved back to a passage, so they are not conflated.
+    regulation_version_id: Mapped[uuid.UUID | None] = mapped_column(PgUUID(as_uuid=True), nullable=True)
+    regulation_article: Mapped[str] = mapped_column(String(80), nullable=False, server_default="")
     supporting_evidence: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
     auditor_comment: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
     #: True once the auditor has changed any field the system seeded.
     auditor_edited: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    #: Who wrote it. Recorded on an auditor-added finding, where there is no
+    #: decision row carrying the name.
+    created_by: Mapped[str] = mapped_column(String(120), nullable=False, server_default="")
     created_at: Mapped[datetime] = _now()
     updated_at: Mapped[datetime] = _now()
+
+
+class FindingAttachment(Base):
+    """One file the auditor attached to a finding they wrote.
+
+    A link rather than a column, because the file is as often something already
+    on the case - the register the exception was seen in - as it is a new
+    screenshot, and the case file should point at one copy either way.
+    """
+
+    __tablename__ = "finding_attachments"
+    __table_args__ = (UniqueConstraint("finding_id", "document_id", name="uq_finding_attachment"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    finding_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("findings.id", ondelete="CASCADE"), index=True)
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("case_documents.id", ondelete="CASCADE"), index=True
+    )
+    #: What the auditor says the file shows. The platform does not read a
+    #: working paper, so this is the only description of it that means anything.
+    note: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    created_at: Mapped[datetime] = _now()
 
 
 # ------------------------------------------------------- taxpayer correspondence

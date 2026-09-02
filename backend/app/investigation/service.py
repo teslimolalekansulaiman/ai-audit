@@ -42,6 +42,8 @@ from .enums import (
     CorrespondenceType,
     DatasetKind,
     EventType,
+    FindingOrigin,
+    FindingStatus,
     FlagStatus,
     RecommendationOrigin,
     RecommendationStatus,
@@ -63,6 +65,7 @@ from .models import (
     EvidenceRecommendation,
     EvidenceSubmission,
     Finding,
+    FindingAttachment,
     FlagDecision,
     FlagNarrative,
     FlagState,
@@ -191,13 +194,17 @@ async def summary(session: AsyncSession, case_id: uuid.UUID) -> S.InvestigationS
         return_boxes: list[S.ReturnBoxOut] = []
         if kind is DocumentKind.VAT_RETURN and dataset is not None:
             rows = (
-                await session.execute(
-                    select(VatReturnBox).where(
-                        VatReturnBox.dataset_id == dataset.id,
-                        VatReturnBox.box_key.in_(_RETURN_HEADLINE_BOXES),
+                (
+                    await session.execute(
+                        select(VatReturnBox).where(
+                            VatReturnBox.dataset_id == dataset.id,
+                            VatReturnBox.box_key.in_(_RETURN_HEADLINE_BOXES),
+                        )
                     )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             by_key = {row.box_key: row for row in rows}
             # Ordered by the form, not by whatever the query returned.
             return_boxes = [
@@ -1144,8 +1151,10 @@ def _net_reading(sides: list[S.ReconciliationSideOut]) -> str:
         return ""
 
     net = overview.verdict.tax_gap
-    if abs(net) < _NOISE and not (sales and sales.verdict.tax_gap) and not (
-        purchases and purchases.verdict.tax_gap
+    if (
+        abs(net) < _NOISE
+        and not (sales and sales.verdict.tax_gap)
+        and not (purchases and purchases.verdict.tax_gap)
     ):
         return "The net tax declared is what the documents support."
 
@@ -1949,7 +1958,15 @@ async def assessment_view(
             )
         )
 
-    findings = (await session.execute(select(Finding).where(Finding.case_id == case_id))).scalars().all()
+    # The assessment is what is being proposed against the taxpayer, so only
+    # findings the auditor has settled belong in it. One they wrote down as a
+    # potential issue is a note to themselves, and adding its figure here would
+    # assess a question.
+    findings = [
+        f
+        for f in (await session.execute(select(Finding).where(Finding.case_id == case_id))).scalars().all()
+        if f.status is FindingStatus.CONFIRMED
+    ]
     confirmed = quantise(sum((f.vat_impact or Decimal(0) for f in findings), start=Decimal(0)))
     return S.AssessmentView(
         round_number=round_.round_number,
@@ -1957,7 +1974,8 @@ async def assessment_view(
         issues=issues,
         findings=[
             {
-                "flag_id": str(f.flag_id),
+                "flag_id": str(f.flag_id) if f.flag_id else "",
+                "origin": f.origin.value,
                 "statement": f.statement,
                 "vat_impact": str(f.vat_impact or ""),
                 "round_number": f.round_number,
@@ -3211,6 +3229,341 @@ async def update_correspondence(
 
 
 # ------------------------------------------------------------ findings
+async def finding_attachment_links(session: AsyncSession, finding_id: uuid.UUID) -> list[FindingAttachment]:
+    """The attachment rows for one finding, in the order they were added.
+
+    Queried rather than read off the relationship, for the reason the letter
+    attachments are: a record this request just created has nothing loaded on
+    it, and touching a relationship lazily inside async code raises.
+    """
+    return list(
+        (
+            await session.execute(
+                select(FindingAttachment)
+                .where(FindingAttachment.finding_id == finding_id)
+                .order_by(FindingAttachment.created_at)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+async def finding_attachments_for(
+    session: AsyncSession, finding_ids: Sequence[uuid.UUID]
+) -> dict[uuid.UUID, list[S.FindingAttachmentOut]]:
+    """The files behind several findings at once, without loading the files.
+
+    Batched rather than asked per finding: the findings list is rebuilt on every
+    refresh of the outcome, and a query pair per row turns a screen of twenty
+    findings into forty round trips for information the auditor barely reads.
+    """
+    if not finding_ids:
+        return {}
+    links = list(
+        (
+            await session.execute(
+                select(FindingAttachment)
+                .where(FindingAttachment.finding_id.in_(list(finding_ids)))
+                .order_by(FindingAttachment.created_at)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not links:
+        return {}
+    rows = (
+        await session.execute(
+            select(
+                CaseDocument.id,
+                CaseDocument.filename,
+                CaseDocument.size_bytes,
+                CaseDocument.pack,
+                CaseDocument.uploaded_at,
+            ).where(CaseDocument.id.in_([link.document_id for link in links]))
+        )
+    ).all()
+    found = {row.id: row for row in rows}
+
+    out: dict[uuid.UUID, list[S.FindingAttachmentOut]] = {}
+    for link in links:
+        row = found.get(link.document_id)
+        if row is None:
+            continue
+        out.setdefault(link.finding_id, []).append(
+            S.FindingAttachmentOut(
+                document_id=row.id,
+                filename=row.filename,
+                size_bytes=row.size_bytes,
+                note=link.note,
+                working_paper=row.pack is DocumentPack.WORKING_PAPER,
+                uploaded_at=row.uploaded_at,
+            )
+        )
+    return out
+
+
+async def store_working_paper(
+    session: AsyncSession, case_id: uuid.UUID, filename: str, content_type: str, data: bytes
+) -> CaseDocument:
+    """Files one of the auditor's own papers against the case.
+
+    Not the inbound path, and for the same reason outbound files are not: this
+    file did not come from the taxpayer. Nothing is classified and no dataset is
+    built, so a screenshot of a ledger extract can never be counted as the
+    ledger, and the population behind every check is unchanged by attaching it.
+
+    Any file type is accepted. A working paper is as often a photograph or a PDF
+    as a workbook, and refusing everything but a spreadsheet would push the
+    auditor to keep their evidence somewhere the case file cannot see.
+
+    Attaching the same paper to a second finding is not a second document; a
+    file already on the case as something the *taxpayer* sent is refused, so
+    that what was received and what we made are never confused in the record.
+    """
+    digest = checksum(data)
+    existing = await session.scalar(
+        select(CaseDocument).where(CaseDocument.case_id == case_id, CaseDocument.sha256 == digest)
+    )
+    if existing is not None:
+        if existing.pack is not DocumentPack.WORKING_PAPER:
+            raise SpreadsheetError(
+                f"'{existing.filename}' is already on this case as a document that was received or "
+                "sent. Attach it to the finding from the case file rather than uploading it again."
+            )
+        return existing
+
+    document = CaseDocument(
+        case_id=case_id,
+        document_kind=DocumentKind.OTHER,
+        pack=DocumentPack.WORKING_PAPER,
+        # Nothing will validate it, so nothing may claim it was validated.
+        validation_status=ValidationStatus.UPLOADED,
+        filename=filename,
+        content_type=content_type or "application/octet-stream",
+        size_bytes=len(data),
+        sha256=digest,
+        sheet_names=[],
+        total_rows=0,
+        data=data,
+    )
+    session.add(document)
+    await session.flush()
+    return document
+
+
+async def _link_finding_documents(
+    session: AsyncSession,
+    record: Finding,
+    document_ids: Sequence[uuid.UUID],
+    *,
+    replace: bool,
+) -> None:
+    """Points a finding at documents already on the case.
+
+    A document id naming something on another case is dropped rather than
+    linked: a finding must not cite a file this taxpayer never had.
+    """
+    links = await finding_attachment_links(session, record.id)
+    wanted = list(dict.fromkeys(document_ids))
+    if wanted:
+        on_case = set(
+            (
+                await session.execute(
+                    select(CaseDocument.id).where(
+                        CaseDocument.case_id == record.case_id, CaseDocument.id.in_(wanted)
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        wanted = [document_id for document_id in wanted if document_id in on_case]
+
+    if replace and links:
+        # Working papers the auditor uploaded are attached by upload rather than
+        # by id, so a replacement list that does not mention them must not
+        # silently detach them.
+        keep = set(
+            (
+                await session.execute(
+                    select(CaseDocument.id).where(
+                        CaseDocument.id.in_([link.document_id for link in links]),
+                        CaseDocument.pack == DocumentPack.WORKING_PAPER,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        keeping, dropping = [], []
+        for link in links:
+            (keeping if link.document_id in wanted or link.document_id in keep else dropping).append(link)
+        for link in dropping:
+            await session.delete(link)
+        links = keeping
+
+    held = {link.document_id for link in links}
+    for document_id in wanted:
+        if document_id not in held:
+            session.add(FindingAttachment(finding_id=record.id, document_id=document_id))
+            held.add(document_id)
+    await session.flush()
+
+
+async def create_finding(session: AsyncSession, case_id: uuid.UUID, payload: S.FindingCreate) -> Finding:
+    """Records a finding the auditor found themselves, against no flag.
+
+    It carries no flag, no decision and no round the engine ran, because none
+    of those exist - the audit saw something the rulebook does not look for.
+    What it does carry is who wrote it and that they wrote it, so nothing
+    downstream can present it as a measured result of a check.
+    """
+    round_ = await resolve_round(session, case_id, None)
+    record = Finding(
+        case_id=case_id,
+        flag_id=None,
+        decision_id=None,
+        origin=FindingOrigin.AUDITOR_ADDED,
+        status=payload.status,
+        # The round the case was on when it was written. Zero before any round
+        # has run, which is a legitimate moment to notice something.
+        round_number=round_.round_number if round_ else 0,
+        title=payload.title.strip(),
+        statement=payload.statement.strip(),
+        rationale=payload.rationale.strip(),
+        category=payload.category,
+        period_from=payload.period_from,
+        period_to=payload.period_to,
+        related_reference=payload.related_reference.strip(),
+        related_document_id=payload.related_document_id,
+        amount=payload.amount,
+        vat_impact=payload.vat_impact,
+        regulatory_reference=payload.regulatory_reference.strip(),
+        regulation_version_id=payload.regulation_version_id,
+        regulation_article=payload.regulation_article.strip(),
+        supporting_evidence=[line for line in payload.supporting_evidence if line.strip()],
+        auditor_comment=payload.auditor_comment.strip(),
+        # Nothing was seeded, so there is nothing the auditor has overridden.
+        auditor_edited=False,
+        created_by=payload.created_by or "Auditor",
+    )
+    session.add(record)
+    await session.flush()
+
+    if payload.attachment_document_ids:
+        await _link_finding_documents(session, record, payload.attachment_document_ids, replace=False)
+
+    await record_event(
+        session,
+        case_id=case_id,
+        round_number=record.round_number,
+        event_type=EventType.FINDING_EDITED,
+        title=f"Finding added by the auditor: {record.title}",
+        detail={
+            "finding_id": str(record.id),
+            "origin": record.origin.value,
+            "status": record.status.value,
+        },
+        actor=record.created_by,
+    )
+    return record
+
+
+async def attach_finding_files(
+    session: AsyncSession,
+    record: Finding,
+    files: Sequence[OutboundFile],
+) -> list[dict]:
+    """Stores the auditor's own files and hangs them off a finding.
+
+    Reports the ones that could not be stored rather than failing the batch:
+    one rejected screenshot must not lose the four that were fine.
+    """
+    rejected: list[dict] = []
+    held = {link.document_id for link in await finding_attachment_links(session, record.id)}
+    for filename, content_type, data in files:
+        try:
+            document = await store_working_paper(session, record.case_id, filename, content_type, data)
+        except SpreadsheetError as error:
+            rejected.append({"filename": filename, "reason": str(error)})
+            continue
+        if document.id in held:
+            continue
+        session.add(FindingAttachment(finding_id=record.id, document_id=document.id))
+        held.add(document.id)
+    await session.flush()
+    return rejected
+
+
+async def remove_finding_attachment(session: AsyncSession, record: Finding, document_id: uuid.UUID) -> bool:
+    """Detaches one file, and discards it if it was ours and nothing else holds it."""
+    link = await session.scalar(
+        select(FindingAttachment).where(
+            FindingAttachment.finding_id == record.id, FindingAttachment.document_id == document_id
+        )
+    )
+    if link is None:
+        return False
+    await session.delete(link)
+    await session.flush()
+    await _discard_unheld_working_paper(session, record.case_id, document_id)
+    return True
+
+
+async def _discard_unheld_working_paper(
+    session: AsyncSession, case_id: uuid.UUID, document_id: uuid.UUID
+) -> None:
+    """Deletes a working paper no finding points at any more.
+
+    Scoped to working papers on purpose: everything else on the case was either
+    received or sent, and neither is removed as a side effect of editing a
+    finding.
+    """
+    still_held = await session.scalar(
+        select(func.count())
+        .select_from(FindingAttachment)
+        .where(FindingAttachment.document_id == document_id)
+    )
+    if still_held:
+        return
+    document = await session.scalar(
+        select(CaseDocument).where(
+            CaseDocument.id == document_id,
+            CaseDocument.case_id == case_id,
+            CaseDocument.pack == DocumentPack.WORKING_PAPER,
+        )
+    )
+    if document is not None:
+        await session.delete(document)
+        await session.flush()
+
+
+async def delete_finding(session: AsyncSession, record: Finding) -> None:
+    """Removes a finding the auditor wrote, and the papers only it held.
+
+    Only an auditor-added one. A system-confirmed finding is the record of a
+    decision somebody made on a flag, and removing it would leave the decision
+    standing with nothing to show for it - that one is reversed by deciding the
+    flag again, not by deleting the trail.
+    """
+    documents = [link.document_id for link in await finding_attachment_links(session, record.id)]
+    case_id, title, round_number = record.case_id, record.title, record.round_number
+    await session.delete(record)
+    await session.flush()
+    for document_id in documents:
+        await _discard_unheld_working_paper(session, case_id, document_id)
+    await record_event(
+        session,
+        case_id=case_id,
+        round_number=round_number,
+        event_type=EventType.FINDING_EDITED,
+        title=f"Auditor-added finding removed: {title}",
+        detail={"deleted": True},
+    )
+
+
 async def update_finding(
     session: AsyncSession, finding_id: uuid.UUID, payload: S.FindingUpdate
 ) -> Finding | None:
@@ -3219,24 +3572,61 @@ async def update_finding(
     if record is None:
         return None
 
-    for field in ("title", "statement", "rationale", "regulatory_reference", "auditor_comment"):
+    # An omitted field means "leave it"; a field sent as null means "erase it".
+    # The distinction is the request's own, not the value's: both arrive here as
+    # None, and treating them alike is what made clearing one end of a period
+    # silently do nothing while clearing both worked.
+    sent = payload.model_fields_set
+
+    for field in (
+        "title",
+        "statement",
+        "rationale",
+        "regulatory_reference",
+        "regulation_article",
+        "related_reference",
+        "auditor_comment",
+    ):
         value = getattr(payload, field)
         if value is not None:
             setattr(record, field, value)
+    if payload.status is not None:
+        record.status = payload.status
     if payload.supporting_evidence is not None:
         record.supporting_evidence = list(payload.supporting_evidence)
         # A JSON column assigned a list SQLAlchemy considers equal to the one it
         # holds would not be written; saying so explicitly removes the doubt.
         flag_modified(record, "supporting_evidence")
-    if payload.amount is not None:
-        record.amount = payload.amount
-    if payload.vat_impact is not None:
-        record.vat_impact = payload.vat_impact
-    # Clearing is explicit: an omitted field means "leave it", not "erase it".
+    # Not status: the column is not nullable, and there is no such thing as a
+    # finding with no state. Sending it as null leaves it where it was.
+    for field in (
+        "category",
+        "amount",
+        "vat_impact",
+        "period_from",
+        "period_to",
+        "related_document_id",
+        "regulation_version_id",
+    ):
+        if field in sent:
+            setattr(record, field, getattr(payload, field))
+
+    # The flags stay, because they let a caller clear a figure without also
+    # having to say what every other field should be.
     if payload.clear_amount:
         record.amount = None
     if payload.clear_vat_impact:
         record.vat_impact = None
+    if payload.clear_period:
+        record.period_from = record.period_to = None
+    if payload.clear_category:
+        record.category = None
+    if payload.clear_regulation:
+        record.regulatory_reference = ""
+        record.regulation_version_id = None
+        record.regulation_article = ""
+    if payload.attachment_document_ids is not None:
+        await _link_finding_documents(session, record, payload.attachment_document_ids, replace=True)
 
     record.auditor_edited = True
     record.updated_at = datetime.now(UTC)
@@ -3267,9 +3657,7 @@ async def report_extras(session: AsyncSession, case_id: uuid.UUID) -> dict:
                 select(Correspondence)
                 .where(
                     Correspondence.case_id == case_id,
-                    Correspondence.status.in_(
-                        (CorrespondenceStatus.APPROVED, CorrespondenceStatus.SENT)
-                    ),
+                    Correspondence.status.in_((CorrespondenceStatus.APPROVED, CorrespondenceStatus.SENT)),
                 )
                 .order_by(Correspondence.created_at)
             )

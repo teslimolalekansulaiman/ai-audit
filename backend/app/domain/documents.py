@@ -133,6 +133,12 @@ class DocumentPack(StrEnum):
     #: that would then report a clean file. So these are stored and never
     #: parsed, never classified, and never counted as anything the taxpayer sent.
     OUTBOUND = "OUTBOUND"
+    #: The auditor's own paper: a screenshot, a note, a workpaper extract
+    #: attached to a finding they wrote themselves. Neither sent nor received,
+    #: so it is neither correspondence nor evidence, and it is kept out of the
+    #: pack for the same reason OUTBOUND is - a file the taxpayer never
+    #: produced must not be counted among the files they did.
+    WORKING_PAPER = "WORKING_PAPER"
 
 
 class ValidationStatus(StrEnum):

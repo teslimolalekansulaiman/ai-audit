@@ -163,6 +163,47 @@ AUDITOR_ONLY_OUTCOMES: frozenset[IssueOutcome] = frozenset(
 )
 
 
+class FindingOrigin(StrEnum):
+    """Which route a finding took to get onto the file.
+
+    Both are the auditor's - nothing here is written by the engine - but they
+    are not the same claim. One says a check fired, the auditor read it and
+    confirmed it; the other says the auditor saw something the checks do not
+    look for and wrote it down themselves. A reader of the report is entitled
+    to know which, because only the first has a rule, a population and a
+    measured figure standing behind it, and presenting the second as though it
+    did would overstate the evidence.
+    """
+
+    #: Confirmed from a flag the engine raised. Carries a flag and a decision.
+    SYSTEM_CONFIRMED = "SYSTEM_CONFIRMED"
+    #: Written by the auditor against no flag. Carries neither.
+    AUDITOR_ADDED = "AUDITOR_ADDED"
+
+
+class FindingStatus(StrEnum):
+    """How settled a finding is.
+
+    A system-confirmed finding is confirmed by construction: it exists because
+    somebody confirmed it. An auditor-added one need not be - an auditor
+    noticing something mid-audit is often recording a question rather than a
+    conclusion, and forcing it to be a conclusion would either lose the note or
+    inflate the assessment. So the status is carried, and only CONFIRMED
+    reaches the report and the proposed assessment.
+    """
+
+    POTENTIAL_ISSUE = "POTENTIAL_ISSUE"
+    CONFIRMED = "CONFIRMED"
+    REQUIRES_FURTHER_INVESTIGATION = "REQUIRES_FURTHER_INVESTIGATION"
+
+
+FINDING_STATUS_LABELS = {
+    FindingStatus.POTENTIAL_ISSUE: "Potential issue",
+    FindingStatus.CONFIRMED: "Confirmed",
+    FindingStatus.REQUIRES_FURTHER_INVESTIGATION: "Requires further investigation",
+}
+
+
 class RecommendedOutcome(StrEnum):
     """What the engine would do with an issue, put to the auditor as advice.
 

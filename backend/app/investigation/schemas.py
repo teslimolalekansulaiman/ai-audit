@@ -16,6 +16,8 @@ from .enums import (
     EvidenceStatus,
     ExceptionStatus,
     ExplanationCategory,
+    FindingOrigin,
+    FindingStatus,
     FlagStatus,
     IssueOutcome,
     LifecycleTransition,
@@ -1377,39 +1379,118 @@ class DecisionBody(BaseModel):
 
 
 # --------------------------------------------------------------- findings
+class FindingAttachmentOut(Model):
+    """One file behind a finding: a working paper, or a document already on file."""
+
+    document_id: uuid.UUID
+    filename: str
+    size_bytes: int
+    note: str = ""
+    #: True where the file is the auditor's own working paper rather than
+    #: something the taxpayer produced. The distinction is the point: a
+    #: screenshot of a spreadsheet is not evidence from the taxpayer, and a
+    #: report that presented it as such would overstate what was received.
+    working_paper: bool = False
+    uploaded_at: datetime
+
+
 class FindingOut(Model):
-    """A confirmed finding as the auditor has left it."""
+    """A finding as the auditor has left it, whichever route it took here."""
 
     id: uuid.UUID
-    flag_id: uuid.UUID
-    flag_code: str
+    #: Both null on an auditor-added finding: there is no flag behind it.
+    flag_id: uuid.UUID | None = None
+    flag_code: str = ""
+    origin: FindingOrigin = FindingOrigin.SYSTEM_CONFIRMED
+    status: FindingStatus = FindingStatus.CONFIRMED
+    status_label: str = ""
     round_number: int
     title: str
     statement: str
     rationale: str
+    category: RuleCategory | None = None
+    period_from: date | None = None
+    period_to: date | None = None
+    related_reference: str = ""
+    related_document_id: uuid.UUID | None = None
     amount: Decimal | None
     vat_impact: Decimal | None
     regulatory_reference: str
+    regulation_version_id: uuid.UUID | None = None
+    regulation_article: str = ""
     supporting_evidence: list[str]
+    attachments: list[FindingAttachmentOut] = []
     auditor_comment: str
     auditor_edited: bool
+    created_by: str = ""
     updated_at: datetime
 
 
+class FindingCreate(BaseModel):
+    """A finding the auditor writes themselves, against no flag.
+
+    Only the title and the description are required. Everything else the audit
+    may not know yet - a VAT impact that has not been quantified is left unset
+    rather than entered as zero, because zero is a measurement and "we have not
+    worked it out" is not.
+    """
+
+    title: str
+    statement: str
+    status: FindingStatus = FindingStatus.POTENTIAL_ISSUE
+    category: RuleCategory | None = None
+    rationale: str = ""
+    amount: Decimal | None = None
+    vat_impact: Decimal | None = None
+    period_from: date | None = None
+    period_to: date | None = None
+    related_reference: str = ""
+    related_document_id: uuid.UUID | None = None
+    regulatory_reference: str = ""
+    regulation_version_id: uuid.UUID | None = None
+    regulation_article: str = ""
+    supporting_evidence: list[str] = []
+    #: Documents already on the case that stand behind this finding.
+    attachment_document_ids: list[uuid.UUID] = []
+    auditor_comment: str = ""
+    created_by: str = "Auditor"
+
+
 class FindingUpdate(BaseModel):
-    """Every reportable attribute is the auditor's to set."""
+    """Every reportable attribute is the auditor's to set.
+
+    An omitted field is left alone; an optional field sent as ``null`` is
+    erased. The two arrive as the same Python value and mean opposite things,
+    so the distinction is drawn from what the request actually contained -
+    reading a null ``period_from`` as "not supplied" is what made clearing one
+    end of a period silently do nothing.
+    """
 
     title: str | None = None
     statement: str | None = None
+    status: FindingStatus | None = None
+    category: RuleCategory | None = None
     rationale: str | None = None
     amount: Decimal | None = None
     vat_impact: Decimal | None = None
+    period_from: date | None = None
+    period_to: date | None = None
+    related_reference: str | None = None
+    related_document_id: uuid.UUID | None = None
     regulatory_reference: str | None = None
+    regulation_version_id: uuid.UUID | None = None
+    regulation_article: str | None = None
     supporting_evidence: list[str] | None = None
+    attachment_document_ids: list[uuid.UUID] | None = None
     auditor_comment: str | None = None
-    #: Clears the amount or VAT impact rather than leaving a stale figure.
+    #: The same clearing, for a caller that would rather say so than send the
+    #: whole state of the finding back. ``clear_regulation`` has no null of its
+    #: own to send: it empties three fields at once.
     clear_amount: bool = False
     clear_vat_impact: bool = False
+    clear_period: bool = False
+    clear_category: bool = False
+    clear_regulation: bool = False
 
 
 # --------------------------------------------------------- correspondence

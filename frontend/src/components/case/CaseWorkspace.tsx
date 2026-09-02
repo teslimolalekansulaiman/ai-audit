@@ -77,7 +77,12 @@ export function CaseWorkspace({ auditCase, tab, onSelectTab, onCaseChanged }: Ca
 
       <div className="mt-6">
         {investigating ? (
-          <InvestigationWorkspace caseId={auditCase.id} tab={tab} onSelectTab={onSelectTab} />
+          <InvestigationWorkspace
+            caseId={auditCase.id}
+            auditPeriod={{ from: auditCase.taxPeriodFrom, to: auditCase.taxPeriodTo }}
+            tab={tab}
+            onSelectTab={onSelectTab}
+          />
         ) : tab === 'details' ? (
           <DetailsTab auditCase={auditCase} />
         ) : (

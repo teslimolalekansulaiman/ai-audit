@@ -1,10 +1,14 @@
 import { useState } from 'react'
 import { investigationApi } from '../../investigation/api'
-import { OUTCOME_LABELS, OUTCOME_STYLES, count, sar } from '../../investigation/display'
+import {
+  CATEGORY_LABELS, FINDING_STATUS_STYLES, OUTCOME_LABELS, OUTCOME_STYLES, count, sar,
+} from '../../investigation/display'
 import type {
-  FinalizeWarning, IssueOutcome, OutcomeView, Reassessment,
+  FinalizeWarning, Finding, IssueOutcome, OutcomeView, Reassessment,
 } from '../../investigation/types'
+import { PlusIcon } from '../Icons'
 import { StateNotice } from '../StateNotice'
+import { AddFindingModal } from './AddFindingModal'
 import { Chip, EmptyState, Figure, Notice, Panel } from './primitives'
 import { ReportTab } from './ReportTab'
 
@@ -21,10 +25,12 @@ import { ReportTab } from './ReportTab'
  */
 export function FindingsTab({
   caseId,
+  auditPeriod,
   view,
   onRefresh,
 }: {
   caseId: string
+  auditPeriod: { from: string; to: string }
   view: OutcomeView
   onRefresh: () => void
 }) {
@@ -33,6 +39,8 @@ export function FindingsTab({
   const [showReport, setShowReport] = useState(view.status === 'FINALIZED')
   const [confirming, setConfirming] = useState<FinalizeWarning[] | null>(null)
   const [note, setNote] = useState('')
+  /** Open on nothing to write a new finding, on a finding to edit it. */
+  const [composing, setComposing] = useState<{ editing?: Finding } | null>(null)
 
   const finalized = view.status === 'FINALIZED'
 
@@ -85,13 +93,49 @@ export function FindingsTab({
     }
   }
 
+  async function removeFinding(findingId: string) {
+    setBusy(findingId); setError(null)
+    try {
+      await investigationApi.deleteFinding(caseId, findingId)
+      onRefresh()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'The finding was not removed.')
+    } finally {
+      setBusy(null)
+    }
+  }
+
   const outcomes = view.outcomes ?? []
+  const added = view.findings.filter((finding) => finding.origin === 'AUDITOR_ADDED')
+
+  /** The button is on the screen whether or not a round has ever been run. */
+  const addButton = (
+    <button type="button" className="btn-secondary py-1 text-xs" disabled={finalized}
+            onClick={() => setComposing({})}>
+      <PlusIcon /> Add finding
+    </button>
+  )
+
+  const composer = composing ? (
+    <AddFindingModal
+      caseId={caseId}
+      period={auditPeriod}
+      editing={composing.editing}
+      onSaved={onRefresh}
+      onClose={() => setComposing(null)}
+    />
+  ) : null
+
   if (outcomes.length === 0 && view.findings.length === 0) {
     return (
-      <EmptyState
-        title="Nothing to conclude yet"
-        message="Run the investigation and work the issues in Analysis. What needs a decision will appear here."
-      />
+      <>
+        <EmptyState
+          title="Nothing to conclude yet"
+          message="Run the investigation and work the issues in Analysis. What needs a decision will appear here — and anything the audit found that no check raised, you can add yourself."
+          action={addButton}
+        />
+        {composer}
+      </>
     )
   }
 
@@ -106,10 +150,24 @@ export function FindingsTab({
     <div className="space-y-5">
       {error ? <StateNotice tone="error" title="Could not record" message={error} /> : null}
 
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-xs text-slate-500">
+          The engine raises what it has rules for. Anything else the audit found is yours to record.
+        </p>
+        {addButton}
+      </div>
+
       <section className="grid gap-px overflow-hidden rounded-xl border border-slate-200 bg-slate-200 sm:grid-cols-2">
         <div className="bg-white px-5 py-4">
           <p className="text-[11px] tracking-wide text-slate-500 uppercase">Confirmed findings</p>
-          <p className="mt-1"><Figure value={count(confirmed.length)} className="text-lg font-semibold" /></p>
+          {/* Counted from the findings themselves rather than from the flag
+              table beside them. Counting the confirmed flags read "0 findings,
+              SAR 1,800 confirmed" the moment an auditor wrote one of their
+              own, because the flag table has no row for a finding no check
+              raised — and the figure below already included it. */}
+          <p className="mt-1">
+            <Figure value={count(view.counters.findings)} className="text-lg font-semibold" />
+          </p>
           <p className="mt-0.5 text-[11px] text-slate-400">Only these reach the report.</p>
         </div>
         <div className="bg-white px-5 py-4">
@@ -147,6 +205,14 @@ export function FindingsTab({
         outcome="CLEARED_ISSUE"
         rows={cleared}
         blurb="Resolved or refuted, or put to a person who decided otherwise. Not findings."
+      />
+
+      <AuditorAdded
+        findings={added}
+        busy={busy}
+        readOnly={finalized}
+        onEdit={(finding) => setComposing({ editing: finding })}
+        onRemove={(findingId) => void removeFinding(findingId)}
       />
 
       {/* Sign-off, then the report. Kept in this order because the report is
@@ -242,7 +308,100 @@ export function FindingsTab({
         Only findings a person confirmed reach the report. An outstanding issue is a question nobody has
         answered, and never becomes an adjustment on its own.
       </Notice>
+
+      {composer}
     </div>
+  )
+}
+
+/**
+ * The findings the auditor wrote, kept visibly apart from the engine's.
+ *
+ * Apart, rather than mixed in, and the label is the reason. A confirmed finding
+ * has a rule, a population and a measured figure standing behind it; one of
+ * these has the auditor's judgement. Both are legitimate and only one is a
+ * measurement, and a screen that rendered them identically would let a reader
+ * take the second for the first.
+ */
+function AuditorAdded({
+  findings, busy, readOnly, onEdit, onRemove,
+}: {
+  findings: Finding[]
+  busy: string | null
+  readOnly: boolean
+  onEdit: (finding: Finding) => void
+  onRemove: (findingId: string) => void
+}) {
+  if (findings.length === 0) return null
+
+  return (
+    <Panel
+      title={`Auditor added (${findings.length})`}
+      subtitle="Found during the audit, not by a check. Only the ones marked Confirmed reach the report."
+    >
+      <ul className="divide-y divide-slate-100">
+        {findings.map((finding) => (
+          <li key={finding.id} className="px-5 py-3">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-medium text-slate-900">{finding.title}</span>
+                  <Chip label="Auditor added" tone="bg-sky-50 text-sky-800 ring-sky-200" />
+                  <Chip
+                    label={finding.statusLabel}
+                    tone={FINDING_STATUS_STYLES[finding.status] ?? 'bg-slate-100 text-slate-600 ring-slate-300'}
+                  />
+                  {finding.category ? (
+                    <span className="text-[11px] text-slate-500">
+                      {CATEGORY_LABELS[finding.category] ?? finding.category}
+                    </span>
+                  ) : null}
+                </div>
+                <p className="mt-1 text-xs text-slate-600">{finding.statement}</p>
+                <p className="mt-1 text-[11px] text-slate-400">
+                  {finding.createdBy ? `Recorded by ${finding.createdBy}` : 'Recorded by the auditor'}
+                  {finding.periodFrom && finding.periodTo
+                    ? ` · ${finding.periodFrom} to ${finding.periodTo}`
+                    : ''}
+                  {finding.relatedReference ? ` · ${finding.relatedReference}` : ''}
+                </p>
+                {finding.regulatoryReference ? (
+                  <p className="mt-1 text-[11px] text-slate-500">{finding.regulatoryReference}</p>
+                ) : null}
+                {finding.supportingEvidence.length > 0 || finding.attachments.length > 0 ? (
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Evidence:{' '}
+                    {[
+                      ...finding.supportingEvidence,
+                      ...finding.attachments.map((attachment) => attachment.filename),
+                    ].join(', ')}
+                  </p>
+                ) : null}
+              </div>
+              <div className="shrink-0 text-right">
+                <p className="text-[11px] text-slate-500">VAT affected</p>
+                <Figure value={sar(finding.vatImpact)} className="text-xs" />
+              </div>
+            </div>
+
+            {readOnly ? null : (
+              <div className="mt-2.5 flex flex-wrap gap-2">
+                <button type="button" className="btn-secondary py-1 text-xs"
+                        disabled={busy === finding.id}
+                        onClick={() => onEdit(finding)}>
+                  Edit
+                </button>
+                <button type="button" className="btn-secondary py-1 text-xs"
+                        disabled={busy === finding.id}
+                        onClick={() => onRemove(finding.id)}>
+                  Remove
+                </button>
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </Panel>
   )
 }
 

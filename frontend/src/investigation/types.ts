@@ -906,21 +906,79 @@ export interface CorrespondenceView {
 /* ------------------------------------------------------ investigation outcome */
 export type OutcomeState = 'IN_PROGRESS' | 'READY_FOR_FINALIZATION' | 'FINALIZED' | 'SUPERSEDED'
 
+/**
+ * Which route a finding took onto the file.
+ *
+ * Both are the auditor's — nothing here is written by the engine — but they are
+ * not the same claim. One was confirmed from a check that measured a
+ * population; the other the auditor wrote themselves, about something the
+ * rulebook does not look for. The screen says which, because only the first has
+ * a rule and a figure standing behind it.
+ */
+export type FindingOrigin = 'SYSTEM_CONFIRMED' | 'AUDITOR_ADDED'
+
+/** How settled a finding is. Only CONFIRMED reaches the report. */
+export type FindingStatus = 'POTENTIAL_ISSUE' | 'CONFIRMED' | 'REQUIRES_FURTHER_INVESTIGATION'
+
+export interface FindingAttachment {
+  documentId: string
+  filename: string
+  sizeBytes: number
+  note: string
+  /** The auditor's own paper rather than something the taxpayer produced. */
+  workingPaper: boolean
+  uploadedAt: string
+}
+
 export interface Finding {
   id: string
-  flagId: string
+  /** Both empty on an auditor-added finding: there is no flag behind it. */
+  flagId: string | null
   flagCode: string
+  origin: FindingOrigin
+  status: FindingStatus
+  statusLabel: string
   roundNumber: number
   title: string
   statement: string
   rationale: string
+  category: string | null
+  periodFrom: string | null
+  periodTo: string | null
+  relatedReference: string
+  relatedDocumentId: string | null
   amount: string | null
   vatImpact: string | null
   regulatoryReference: string
+  regulationVersionId: string | null
+  regulationArticle: string
   supportingEvidence: string[]
+  attachments: FindingAttachment[]
   auditorComment: string
   auditorEdited: boolean
+  createdBy: string
   updatedAt: string
+}
+
+/** What the auditor fills in on the Add finding form. */
+export interface FindingDraft {
+  title: string
+  statement: string
+  status: FindingStatus
+  category: string | null
+  rationale: string
+  amount: string | null
+  vatImpact: string | null
+  periodFrom: string | null
+  periodTo: string | null
+  relatedReference: string
+  relatedDocumentId: string | null
+  regulatoryReference: string
+  regulationVersionId: string | null
+  regulationArticle: string
+  supportingEvidence: string[]
+  attachmentDocumentIds: string[]
+  auditorComment: string
 }
 
 export interface OutcomeCounters {

@@ -5,7 +5,7 @@ import type {
   AgentFinding, AgentRun, AssessmentView, AuditReport, AuditorDecisionKind, ConfirmationResult,
   ChatView, Correspondence,
   CorrespondenceView,
-  EvidenceView, ExceptionLogView, ExceptionStatus, Finding, FlagDetail, FlagsView,
+  EvidenceView, ExceptionLogView, ExceptionStatus, Finding, FindingDraft, FlagDetail, FlagsView,
   InvestigationSummary, OutcomeView,
   InvestigatorView, MappingWorkView, ReconciliationView, RegulatoryView, ReportTemplate,
   RoundProgress, RoundSummary, SheetMapping,
@@ -534,6 +534,36 @@ export const investigationApi = {
     })
   },
 
+  findings(caseId: string): Promise<Finding[]> {
+    return request(`/cases/${caseId}/investigation/findings`)
+  },
+
+  /** Records a finding the auditor found themselves, against no flag. */
+  addFinding(caseId: string, draft: FindingDraft): Promise<Finding> {
+    return request(`/cases/${caseId}/investigation/findings`, {
+      method: 'POST',
+      body: JSON.stringify({
+        title: draft.title,
+        statement: draft.statement,
+        status: draft.status,
+        category: draft.category,
+        rationale: draft.rationale,
+        amount: draft.amount,
+        vat_impact: draft.vatImpact,
+        period_from: draft.periodFrom,
+        period_to: draft.periodTo,
+        related_reference: draft.relatedReference,
+        related_document_id: draft.relatedDocumentId,
+        regulatory_reference: draft.regulatoryReference,
+        regulation_version_id: draft.regulationVersionId,
+        regulation_article: draft.regulationArticle,
+        supporting_evidence: draft.supportingEvidence,
+        attachment_document_ids: draft.attachmentDocumentIds,
+        auditor_comment: draft.auditorComment,
+      }),
+    })
+  },
+
   updateFinding(
     caseId: string,
     findingId: string,
@@ -543,6 +573,45 @@ export const investigationApi = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     })
+  },
+
+  /**
+   * Uploads the auditor's own supporting files onto a finding they wrote.
+   *
+   * A rejected file never discards the rest, so the answer carries both what
+   * went on and what did not, with the reason.
+   */
+  async attachToFinding(
+    caseId: string,
+    findingId: string,
+    files: File[],
+  ): Promise<{ finding: Finding; rejected: { filename: string; reason: string }[] }> {
+    const form = new FormData()
+    for (const file of files) form.append('files', file)
+    const result = await request<{
+      finding: Finding
+      rejected?: { filename: string; reason: string }[]
+    }>(`/cases/${caseId}/investigation/findings/${findingId}/attachments`, {
+      method: 'POST',
+      body: form,
+    })
+    return { finding: result.finding, rejected: result.rejected ?? [] }
+  },
+
+  async detachFromFinding(
+    caseId: string,
+    findingId: string,
+    documentId: string,
+  ): Promise<Finding> {
+    const result = await request<{ finding: Finding }>(
+      `/cases/${caseId}/investigation/findings/${findingId}/attachments/${documentId}`,
+      { method: 'DELETE' },
+    )
+    return result.finding
+  },
+
+  async deleteFinding(caseId: string, findingId: string): Promise<void> {
+    await request(`/cases/${caseId}/investigation/findings/${findingId}`, { method: 'DELETE' })
   },
 
   /* --------------------------------------------------------- audit report */
