@@ -17,9 +17,12 @@ you --(gcloud run services proxy, IAM)--> eaudit-app  [private]
 built into the image and mounted at `/` by `app/main.py`, and the API keeps
 `/api`. An earlier arrangement had nginx in a second Cloud Run service proxying
 `/api` to a backend, and it fails wherever an organisation forbids `allUsers` —
-see *When `--allow-unauthenticated` silently does nothing* below. `cloudbuild.yaml`
-still deploys that two-service layout; `deploy/cloudbuild.single.yaml` deploys
-this one, and it is the one to use unless you know `allUsers` is permitted.
+see *When `--allow-unauthenticated` silently does nothing* below. That layout was
+removed rather than kept beside this one: it is correct wherever `allUsers` may
+be granted, and a trap where it may not, since it deploys successfully and fails
+only on `/api`. It is in git history if a permissive environment ever wants it.
+
+`deploy/cloudbuild.single.yaml` is the deployment.
 
 ## What costs money
 
