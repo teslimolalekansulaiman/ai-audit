@@ -31,6 +31,13 @@ substitutions:
   #
   #   _MEMBER="user:someone@example.com;domain:example.com"
   _MEMBER: ''
+  # 'false' turns IAP back off. Setting IAP up is two separate rights: enabling
+  # it needs run.services.update, and filling its allow-list needs iap.admin -
+  # which project Editor does NOT include. Where only the first is held, IAP
+  # goes on and nobody can be let through, which locks out the service
+  # completely: the URL, the browser and `gcloud run services proxy` alike, all
+  # redirected to a sign-in that can never succeed. So this is the way back.
+  _ENABLE: 'true'
 
 options:
   logging: CLOUD_LOGGING_ONLY
@@ -46,6 +53,13 @@ steps:
         # iap.googleapis.com is enabled by the operator beforehand, not here:
         # the build identity commonly cannot use the Service Usage API, and
         # enabling an API is something the operator can do anyway.
+        if [ "${_ENABLE}" = "false" ]; then
+          echo "--- turning IAP OFF on ${_SERVICE} ---"
+          gcloud beta run services update "${_SERVICE}" \
+            --region "${_REGION}" --no-iap --quiet
+          echo "IAP is off. Cloud Run IAM decides access again."
+          exit 0
+        fi
         echo "--- enabling IAP on ${_SERVICE} ---"
         gcloud beta run services update "${_SERVICE}" \
           --region "${_REGION}" --iap --quiet
@@ -60,6 +74,10 @@ steps:
       - -c
       - |
         set -euo pipefail
+        if [ "${_ENABLE}" = "false" ]; then
+          echo "IAP is off; there is no allow-list to set."
+          exit 0
+        fi
         if [ -z "${_MEMBER}" ]; then
           echo "No _MEMBER given; IAP is on but nobody is allowed through yet."
           exit 0
