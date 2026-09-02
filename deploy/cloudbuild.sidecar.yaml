@@ -163,6 +163,7 @@ steps:
           --min-instances 0 --max-instances "${_MAX_INSTANCES}" \
           --concurrency "${_CONCURRENCY}" \
           --timeout 600 \
+          --quiet \
           --container app \
             --image "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:${SHORT_SHA}" \
             --port 8080 \
@@ -172,8 +173,7 @@ steps:
           --container ollama \
             --image "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_OLLAMA_IMAGE}:${_MODELS}" \
             --cpu 3 --memory 6Gi \
-            --set-env-vars "OLLAMA_HOST=0.0.0.0:11434,OLLAMA_KEEP_ALIVE=-1,OLLAMA_NUM_PARALLEL=${_CONCURRENCY}" \
-          --quiet
+            --set-env-vars "OLLAMA_HOST=0.0.0.0:11434,OLLAMA_KEEP_ALIVE=-1,OLLAMA_NUM_PARALLEL=${_CONCURRENCY}"
 
   - id: grant-invoker
     name: gcr.io/google.com/cloudsdktool/cloud-sdk
