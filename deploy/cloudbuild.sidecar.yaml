@@ -124,8 +124,14 @@ steps:
           --max-retries 0 --task-timeout 10m --quiet
         gcloud run jobs execute "${_MIGRATE_JOB}" --region "${_REGION}" --wait
 
-  # Service-wide flags come before the first --container; everything after a
-  # --container belongs to that container.
+  # Written as a service spec rather than assembled from flags.
+  #
+  # `gcloud run deploy --container` infers a port for any container whose image
+  # declares EXPOSE, and Cloud Run refuses a revision where more than one does:
+  # "Revision template should contain exactly one container with an exposed
+  # port". The Ollama image declares EXPOSE 8080 because it was written to be a
+  # service of its own. Stating the spec says which container has the port
+  # instead of inferring it, so the sidecar simply has none.
   - id: deploy
     name: gcr.io/google.com/cloudsdktool/cloud-sdk
     entrypoint: bash
@@ -133,47 +139,93 @@ steps:
       - -c
       - |
         set -euo pipefail
-        SA_FLAG=""
-        if [ -n "${_RUN_SA}" ]; then SA_FLAG="--service-account=${_RUN_SA}"; fi
 
-        # localhost, because the containers share a network namespace. No
-        # ingress rule and no credential are involved in reaching it.
-        APP_ENV="LLM_TARGET=openai_compatible"
-        APP_ENV="$$APP_ENV,OPENAI_COMPATIBLE_BASE_URL=http://localhost:11434/v1"
-        APP_ENV="$$APP_ENV,LLM_EMBEDDING_MODEL=${_MODELS}"
-        # The default of 60s is comfortable against a GPU and tight against a
-        # cold CPU instance that has just loaded 1.2 GB of weights. A timeout
-        # here is caught and the caller told, but it costs the classification.
-        APP_ENV="$$APP_ENV,LLM_TIMEOUT_SECONDS=180"
-        # LLM_CAPABILITIES is deliberately unset. Undeclared means an agent
-        # needing structured output finds the capability absent and fails by
-        # name, rather than grinding for minutes against a model that serves
-        # embeddings only.
         if [ -n "${_DEV_ACTOR}" ]; then
           echo "WARNING: recording every sign-off as ${_DEV_ACTOR}."
-          APP_ENV="$$APP_ENV,DEV_ACTOR=${_DEV_ACTOR}"
         fi
 
-        gcloud run deploy "${_SERVICE}" --region "${_REGION}" \
-          --no-allow-unauthenticated \
-          --network "${_NETWORK}" --subnet "${_SUBNET}" \
-          --vpc-egress all-traffic \
-          --set-cloudsql-instances "${_SQL_INSTANCE}" \
-          $$SA_FLAG \
-          --min-instances 0 --max-instances "${_MAX_INSTANCES}" \
-          --concurrency "${_CONCURRENCY}" \
-          --timeout 600 \
-          --quiet \
-          --container app \
-            --image "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:${SHORT_SHA}" \
-            --port 8080 \
-            --cpu 1 --memory 2Gi \
-            --set-secrets "DATABASE_URL=${_DB_SECRET}:latest" \
-            --set-env-vars "$$APP_ENV" \
-          --container ollama \
-            --image "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_OLLAMA_IMAGE}:${_MODELS}" \
-            --cpu 3 --memory 6Gi \
-            --set-env-vars "OLLAMA_HOST=0.0.0.0:11434,OLLAMA_KEEP_ALIVE=-1,OLLAMA_NUM_PARALLEL=${_CONCURRENCY}"
+        cat > /workspace/service.yaml <<YAML
+        apiVersion: serving.knative.dev/v1
+        kind: Service
+        metadata:
+          name: ${_SERVICE}
+          annotations:
+            run.googleapis.com/ingress: all
+        spec:
+          template:
+            metadata:
+              annotations:
+                autoscaling.knative.dev/minScale: "0"
+                autoscaling.knative.dev/maxScale: "${_MAX_INSTANCES}"
+                run.googleapis.com/cloudsql-instances: ${_SQL_INSTANCE}
+                run.googleapis.com/network-interfaces: '[{"network":"${_NETWORK}","subnetwork":"${_SUBNET}"}]'
+                run.googleapis.com/vpc-access-egress: all-traffic
+            spec:
+              serviceAccountName: ${_RUN_SA}
+              containerConcurrency: ${_CONCURRENCY}
+              timeoutSeconds: 600
+              containers:
+                # The only container with a port. Cloud Run routes ingress here.
+                - name: app
+                  image: ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:${SHORT_SHA}
+                  ports:
+                    - containerPort: 8080
+                  env:
+                    - name: DATABASE_URL
+                      valueFrom:
+                        secretKeyRef:
+                          name: ${_DB_SECRET}
+                          key: latest
+                    - name: LLM_TARGET
+                      value: openai_compatible
+                    # localhost: the containers share a network namespace, so
+                    # this crosses no network and needs no credential.
+                    - name: OPENAI_COMPATIBLE_BASE_URL
+                      value: http://localhost:11434/v1
+                    - name: LLM_EMBEDDING_MODEL
+                      value: ${_MODELS}
+                    # 60s is comfortable against a GPU and tight against a cold
+                    # instance that has just loaded 1.2 GB of weights.
+                    - name: LLM_TIMEOUT_SECONDS
+                      value: "180"
+                    # LLM_CAPABILITIES is deliberately absent: undeclared means
+                    # an agent needing structured output fails by name rather
+                    # than grinding against a model that serves embeddings only.
+                    - name: DEV_ACTOR
+                      value: "${_DEV_ACTOR}"
+                  resources:
+                    limits:
+                      cpu: "1"
+                      memory: 2Gi
+                # No ports. Reached on localhost by the container above.
+                - name: ollama
+                  image: ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_OLLAMA_IMAGE}:${_MODELS}
+                  env:
+                    # Rebound off 8080, which belongs to the application.
+                    - name: OLLAMA_HOST
+                      value: 0.0.0.0:11434
+                    # Holds the model in memory for the instance's life. The
+                    # instance still scales to zero; this only stops a reload
+                    # between requests.
+                    - name: OLLAMA_KEEP_ALIVE
+                      value: "-1"
+                    - name: OLLAMA_NUM_PARALLEL
+                      value: "${_CONCURRENCY}"
+                  resources:
+                    limits:
+                      cpu: "3"
+                      memory: 6Gi
+        YAML
+
+        # An empty serviceAccountName is invalid; the default account is what an
+        # unconfigured project has, and is expressed by omitting the field.
+        if [ -z "${_RUN_SA}" ]; then
+          sed -i '/serviceAccountName:/d' /workspace/service.yaml
+        fi
+
+        cat /workspace/service.yaml
+        gcloud run services replace /workspace/service.yaml \
+          --region "${_REGION}" --quiet
 
   - id: grant-invoker
     name: gcr.io/google.com/cloudsdktool/cloud-sdk
