@@ -37,7 +37,9 @@ steps:
       - -c
       - |
         set -euo pipefail
-        gcloud services enable iap.googleapis.com --quiet
+        # iap.googleapis.com is enabled by the operator beforehand, not here:
+        # the build identity commonly cannot use the Service Usage API, and
+        # enabling an API is something the operator can do anyway.
         echo "--- enabling IAP on ${_SERVICE} ---"
         gcloud beta run services update "${_SERVICE}" \
           --region "${_REGION}" --iap --quiet
