@@ -3,9 +3,11 @@
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from .config import get_settings
 from .routers import assessments, cases, documents, investigation, llm, rag, reference
@@ -54,3 +56,23 @@ app.include_router(rag.router, prefix=settings.api_prefix)
 @app.get("/health", tags=["meta"])
 async def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+# The built frontend, where one is present in the image.
+#
+# Mounted last, so every route above wins: the API keeps /api, the docs keep
+# theirs, and this answers whatever is left - which is the single-page app and
+# its assets.
+#
+# Serving both halves from one process is not a tidiness preference. Two Cloud
+# Run services means the first must authenticate to the second, and nginx has
+# no identity to present: where an organisation forbids allUsers, the backend
+# cannot be made to accept an anonymous hop, and the proxy answers 401 on every
+# /api call while the app itself loads. One service has no hop to authenticate.
+#
+# Absent in local development, where Vite serves the frontend and proxies /api
+# here, so the mount is conditional rather than assumed.
+_STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+if _STATIC_DIR.is_dir():
+    app.mount("/", StaticFiles(directory=_STATIC_DIR, html=True), name="frontend")
+    logger.info("Serving the built frontend from %s", _STATIC_DIR)

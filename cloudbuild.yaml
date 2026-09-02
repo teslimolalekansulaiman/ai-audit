@@ -80,8 +80,11 @@ steps:
     args:
       - build
       - -t
+      - -f
+      - backend/Dockerfile
+      - -t
       - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_BACKEND}:${SHORT_SHA}
-      - backend
+      - .
 
   - id: build-frontend
     name: gcr.io/cloud-builders/docker
