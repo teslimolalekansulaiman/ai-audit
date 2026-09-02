@@ -224,4 +224,32 @@ steps:
           --min-instances 0 --max-instances "${_MAX_INSTANCES}" \
           --quiet
 
+  # --- audience ---------------------------------------------------------
+  # Only needed where the organisation forbids allUsers.
+  #
+  # `--allow-unauthenticated` grants allUsers the invoker role, and an
+  # organisation enforcing domain-restricted sharing refuses that grant while
+  # letting the deploy succeed. The backend then requires a credential that
+  # nginx has no way to mint, and every /api call answers 401 - with the app
+  # itself loading normally, because nginx serves that directly.
+  #
+  # The proxy therefore forwards the caller's own token, which is minted for
+  # the frontend's address. Registering that address as a custom audience on
+  # the backend is what makes the backend accept it; the caller is then
+  # authorised by the backend's own invoker binding.
+  #
+  # A no-op where allUsers was granted, so it is safe to leave in place.
+  - id: align-audience
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        FRONTEND_URL="$$(gcloud run services describe "${_FRONTEND}" \
+          --region "${_REGION}" --format 'value(status.url)')"
+        echo "Backend will accept tokens minted for $$FRONTEND_URL"
+        gcloud run services update "${_BACKEND}" --region "${_REGION}" \
+          --add-custom-audiences="$$FRONTEND_URL" --quiet
+
 timeout: 1800s
