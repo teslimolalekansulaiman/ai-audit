@@ -94,16 +94,24 @@ for role in cloudbuild.builds.editor serviceusage.serviceUsageConsumer \
     --condition=None --format=none --quiet
 done
 
-# The source tarball goes here. Scoped to that one bucket rather than granted
-# over the project's storage, which would include anything else kept in it.
+# The source tarball goes here. storage.admin and not objectAdmin, which was
+# the first attempt and is not enough: `gcloud builds submit` reads the bucket
+# itself before uploading, and objectAdmin carries no storage.buckets.get. The
+# refusal then names the bucket without saying which permission on it was
+# wanted, so it looks identical to having no access at all.
+#
+# Scoped to this one bucket, which is what keeps admin on it reasonable: it
+# holds build sources and nothing else, and the alternative - the same role
+# across the project - would cover everything else kept in Cloud Storage.
 BUCKET="gs://${PROJECT}_cloudbuild"
 if ! gcloud storage buckets add-iam-policy-binding "${BUCKET}" \
-     --member="serviceAccount:${DEPLOYER}" --role=roles/storage.objectAdmin \
+     --member="serviceAccount:${DEPLOYER}" --role=roles/storage.admin \
      --format=none --quiet 2>/dev/null; then
-  echo "NOTE: could not scope storage access to ${BUCKET}."
-  echo "      Granting it across the project instead, which is wider:"
+  echo "NOTE: could not grant storage access on ${BUCKET} - it may not exist"
+  echo "      yet, in which case one manual build creates it. Granting object"
+  echo "      access across the project instead, which is wider:"
   gcloud projects add-iam-policy-binding "${PROJECT}" \
-    --member="serviceAccount:${DEPLOYER}" --role=roles/storage.objectAdmin \
+    --member="serviceAccount:${DEPLOYER}" --role=roles/storage.admin \
     --condition=None --format=none --quiet
 fi
 
