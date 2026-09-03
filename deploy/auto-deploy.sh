@@ -45,15 +45,20 @@ done
 TRIGGER="eaudit-${ENVIRONMENT}-on-push"
 
 if [ "${ACTION}" = "status" ]; then
-  gcloud builds triggers describe "${TRIGGER}" --region=global \
+  gcloud builds triggers describe "${TRIGGER}" --region="${TRIGGER_REGION_HINT:-global}" \
     --format='yaml(name, github.push.branch, disabled, substitutions)' 2>/dev/null \
     || echo "No trigger named ${TRIGGER}. Nothing deploys ${ENVIRONMENT} automatically."
   exit 0
 fi
 
 if [ "${ACTION}" = "off" ]; then
-  gcloud builds triggers delete "${TRIGGER}" --region=global --quiet 2>/dev/null \
-    && echo "Removed ${TRIGGER}. Pushes to ${BRANCH} no longer deploy anything." \
+  removed=false
+  for r in global "${REGION}" us-central1 europe-west1; do
+    gcloud builds triggers delete "${TRIGGER}" --region="$r" --quiet 2>/dev/null \
+      && { echo "Removed ${TRIGGER} (${r})."; removed=true; }
+  done
+  [ "${removed}" = "true" ] \
+    && echo "Pushes to ${BRANCH} no longer deploy anything." \
     || echo "No trigger named ${TRIGGER} to remove."
   exit 0
 fi
@@ -84,6 +89,38 @@ fi
 SQL_INSTANCE="$(gcloud sql instances describe "${SQL_INSTANCE_NAME}" \
   --format='value(connectionName)')"
 
+# Cloud Build links a GitHub repository in one of two ways, and they are not
+# interchangeable:
+#
+#   1st generation  the Cloud Build GitHub App. Triggers name the repository as
+#                   --repo-owner/--repo-name and live in the 'global' region.
+#   2nd generation  a host connection and a repository resource under it.
+#                   Triggers name it as --repository=<full resource path> and
+#                   must live in the same region as the connection.
+#
+# The console creates the second kind now, so a script that only speaks the
+# first fails with "Request contains an invalid argument" both before the
+# repository is connected and after - which reads as the connection not having
+# worked. So look for a 2nd-generation link first, and fall back.
+CONNECTION_REGION="${CONNECTION_REGION:-${REGION}}"
+REPOSITORY=""
+for candidate_region in "${CONNECTION_REGION}" us-central1 europe-west1; do
+  [ -n "${REPOSITORY}" ] && break
+  for connection in $(gcloud builds connections list --region="${candidate_region}" \
+      --format='value(name)' 2>/dev/null); do
+    match="$(gcloud builds repositories list \
+      --region="${candidate_region}" --connection="${connection##*/}" \
+      --format='value(name, remoteUri)' 2>/dev/null \
+      | grep -i "[:/]${REPO_OWNER}/${REPO_NAME}\(\.git\)\?$" | head -1 | cut -f1)"
+    if [ -n "${match}" ]; then
+      REPOSITORY="${match}"
+      TRIGGER_REGION="${candidate_region}"
+      break
+    fi
+  done
+done
+TRIGGER_REGION="${TRIGGER_REGION:-global}"
+
 if ! gcloud secrets describe "${DB_SECRET}" >/dev/null 2>&1; then
   echo "The secret '${DB_SECRET}' does not exist yet." >&2
   echo "Run deploy/new-environment.sh ${ENVIRONMENT} first, and deploy once by hand." >&2
@@ -92,9 +129,20 @@ fi
 
 # A trigger's own substitutions are frozen at creation, so replacing it is how
 # it is updated. Nothing is lost: the history belongs to the builds, not to it.
-gcloud builds triggers delete "${TRIGGER}" --region=global --quiet 2>/dev/null || true
+for r in global "${REGION}" us-central1 europe-west1; do
+  gcloud builds triggers delete "${TRIGGER}" --region="$r" --quiet 2>/dev/null || true
+done
 
-echo "Creating ${TRIGGER}: push to ${BRANCH} -> deploy ${ENVIRONMENT}"
+if [ -n "${REPOSITORY}" ]; then
+  echo "Creating ${TRIGGER} in ${TRIGGER_REGION} against the connected repository:"
+  echo "  ${REPOSITORY}"
+  REPO_FLAGS=(--repository="${REPOSITORY}")
+else
+  echo "Creating ${TRIGGER} in ${TRIGGER_REGION} against ${REPO_OWNER}/${REPO_NAME}"
+  echo "  (no 2nd-generation connection found; trying the GitHub App)"
+  REPO_FLAGS=(--repo-owner="${REPO_OWNER}" --repo-name="${REPO_NAME}")
+fi
+echo "  push to ${BRANCH} -> deploy ${ENVIRONMENT}"
 echo
 
 # SHORT_SHA is not passed here. A trigger-fired build takes it from the commit
@@ -102,9 +150,8 @@ echo
 # pin every automatic deploy to whatever was checked out the day this ran.
 if ! gcloud builds triggers create github \
      --name="${TRIGGER}" \
-     --region=global \
-     --repo-owner="${REPO_OWNER}" \
-     --repo-name="${REPO_NAME}" \
+     --region="${TRIGGER_REGION}" \
+     "${REPO_FLAGS[@]}" \
      --branch-pattern="^${BRANCH}\$" \
      --build-config=deploy/cloudbuild.sidecar.yaml \
      --description="Deploy ${ENVIRONMENT} on every push to ${BRANCH}" \
@@ -112,18 +159,31 @@ if ! gcloud builds triggers create github \
 _MIGRATE_JOB="${MIGRATE_JOB}",_SQL_INSTANCE="${SQL_INSTANCE}",_DB_SECRET="${DB_SECRET}",\
 _RUN_SA="${RUN_SA}",_NETWORK="${NETWORK}",_SUBNET="${SUBNET}",\
 _MAX_INSTANCES="${MAX_INSTANCES}",_IAP=preserve; then
-  cat >&2 <<'HELP'
+  {
+    echo
+    echo "The trigger was not created."
+    if [ -z "${REPOSITORY}" ]; then
+      cat <<'HELP'
+No connected repository was found, so this fell back to the Cloud Build GitHub
+App and that is not linked either. "Request contains an invalid argument" is
+what both look like.
 
-The trigger was not created. The usual reason is that this repository has not
-been connected to Cloud Build yet - a one-time step that installs the Cloud
-Build GitHub App on the repository, and which needs someone who can authorise
-that on the GitHub side:
+Connect it once, in the console - it needs someone who can authorise the
+install on GitHub's side:
 
-  https://console.cloud.google.com/cloud-build/triggers  ->  Connect Repository
+  https://console.cloud.google.com/cloud-build/repositories
 
-Choose the repository, then run this script again. If instead the error named
-a permission, the operator needs roles/cloudbuild.builds.editor.
+Use "2nd gen", connect the GitHub host, then link this repository. Then run
+this script again: it finds the connection itself.
 HELP
+      echo "Searched for a connection in: ${CONNECTION_REGION}, us-central1, europe-west1."
+      echo "If you connected it somewhere else:  CONNECTION_REGION=<region> deploy/auto-deploy.sh ${ENVIRONMENT}"
+    else
+      echo "The repository is connected, so this is not the link."
+      echo "If the error named a permission, the operator needs"
+      echo "roles/cloudbuild.builds.editor."
+    fi
+  } >&2
   exit 1
 fi
 
