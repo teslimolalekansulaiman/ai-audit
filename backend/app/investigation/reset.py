@@ -6,9 +6,11 @@ requests made of the taxpayer and the model's own runs and answers.
 
 What it keeps is everything the taxpayer supplied and everything a person did
 about it - the attached workbooks, which sheet each was taken to be, the parsed
-rows, and the case's status history. Deleting those would mean re-uploading the
-pack to re-run an analysis, and would erase a record of who changed what, which
-is not a thing an audit platform should offer to do casually.
+rows, the correspondence the auditor actually sent, the findings the auditor
+wrote themselves, and the case's status history. Deleting those would mean
+re-uploading the pack to re-run an analysis, and would erase a record of who
+changed what, which is not a thing an audit platform should offer to do
+casually.
 
 The two are separable because the parsed pack is derived from the files and the
 analysis is derived from the pack: throwing away the second leaves the first
@@ -23,12 +25,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..domain.status import CaseStatus
 from ..models import AuditCase, CaseStatusEvent
+from .enums import CorrespondenceOrigin, FindingOrigin
 from .models import (
     AgentFinding,
     AuditFlag,
     CaseProbe,
     ChatMessage,
     Correspondence,
+    Finding,
     InvestigationEvent,
     InvestigationOutcome,
     InvestigationRound,
@@ -42,6 +46,9 @@ from .models import (
 #: so naming the parents is both shorter and harder to get wrong than listing
 #: forty tables and discovering later that one was missed.
 _CLEARED = (
+    # Named ahead of the flags that would cascade to it, because not all of it
+    # cascades: a finding the auditor wrote has no flag to hang off.
+    Finding,
     InvestigationRound,
     AuditFlag,
     InvestigationOutcome,
@@ -53,6 +60,24 @@ _CLEARED = (
     SpecException,
     AgentFinding,
 )
+
+#: Rows that survive a reset even though their table is cleared.
+#:
+#: One entry so far, and it is the distinction this whole module is about. A
+#: composed draft is a conclusion: the platform wrote it from the items an
+#: analysis produced, and re-running the analysis produces it again. An email
+#: the auditor sent is not - it went to the taxpayer, they have it, and no
+#: amount of re-analysis un-sends it. Clearing the case's own workings must not
+#: erase what a person did outside the platform.
+_KEPT: dict[type, object] = {
+    Correspondence: Correspondence.origin == CorrespondenceOrigin.COMPOSED,
+    # The same distinction, in the findings table. A finding confirmed from a
+    # flag is a conclusion about an analysis that is being thrown away, and it
+    # goes with it. One the auditor wrote themselves came from the audit and
+    # not from the engine, and re-running the engine will never produce it
+    # again - clearing the platform's workings must not erase their work.
+    Finding: Finding.origin == FindingOrigin.SYSTEM_CONFIRMED,
+}
 
 #: Where a cleared case sits. The pack is still attached, so the case is back at
 #: the point where the documents are in and nothing has been concluded from them.
@@ -95,7 +120,11 @@ async def clear_analysis(session: AsyncSession, case: AuditCase) -> ResetSummary
     ).scalar_one()
 
     for model in _CLEARED:
-        await session.execute(delete(model).where(model.case_id == case.id))
+        statement = delete(model).where(model.case_id == case.id)
+        kept = _KEPT.get(model)
+        if kept is not None:
+            statement = statement.where(kept)
+        await session.execute(statement)
 
     # Recorded rather than done quietly. Clearing an analysis is a real act in
     # the life of a case, and the status trail is where the case says what

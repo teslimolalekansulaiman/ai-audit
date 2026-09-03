@@ -77,6 +77,8 @@ class RegisterView:
     kind: DatasetKind
     rows: list[RowView]
     missing_fields: list[str] = field(default_factory=list)
+    #: Columns the file carried that no canonical field was bound to.
+    unmapped_columns: list[str] = field(default_factory=list)
     total_amount: Decimal = Decimal("0.00")
     total_vat: Decimal = Decimal("0.00")
     total_gross: Decimal = Decimal("0.00")
@@ -129,6 +131,8 @@ class BankView:
     dataset_id: object
     lines: list[BankLineView]
     missing_fields: list[str] = field(default_factory=list)
+    #: Columns the file carried that no canonical field was bound to.
+    unmapped_columns: list[str] = field(default_factory=list)
     total_deposits: Decimal = Decimal("0.00")
     total_withdrawals: Decimal = Decimal("0.00")
 
@@ -181,11 +185,66 @@ class LedgerView:
     dataset_id: object
     accounts: list[LedgerAccountView]
     missing_fields: list[str] = field(default_factory=list)
+    #: Columns the file carried that no canonical field was bound to.
+    unmapped_columns: list[str] = field(default_factory=list)
     total_debits: Decimal = Decimal("0.00")
     total_credits: Decimal = Decimal("0.00")
 
     def find(self, *words: str) -> list[LedgerAccountView]:
         return [account for account in self.accounts if account.matches(*words)]
+
+
+@dataclass(slots=True)
+class CustomsLineView:
+    """One customs declaration, as a rule sees it. Either direction."""
+
+    row_id: object
+    row_number: int
+    declaration_number: str | None
+    provisional_number: str | None
+    declaration_date: date | None
+    #: The declaration's own date in the calendar it was filed under, as text.
+    hijri_date: str | None
+    trader_name: str | None
+    trader_vatin: str | None
+    origin_country: str | None
+    destination_country: str | None
+    description: str | None
+    hs_code: str | None
+    invoice_quantity: Decimal | None
+    invoice_currency: str | None
+    gross_weight: Decimal | None
+    net_weight: Decimal | None
+    customs_value: Decimal | None
+    #: Imports only. An export is charged neither, and its schema declares
+    #: neither, so on an export register both are always None and nothing reads
+    #: them. On an import, None means the file did not say - which is not the
+    #: same as nothing having been paid.
+    customs_duty: Decimal | None
+    import_vat: Decimal | None
+
+    @property
+    def reference(self) -> str:
+        return self.declaration_number or self.provisional_number or f"row {self.row_number}"
+
+
+@dataclass(slots=True)
+class CustomsView:
+    dataset_id: object
+    #: Which way the goods went. The lines are identical either way, so nothing
+    #: but this says whether a total belongs beside the return's import box or
+    #: its export box.
+    kind: DatasetKind = DatasetKind.CUSTOMS_IMPORT
+    lines: list[CustomsLineView] = field(default_factory=list)
+    missing_fields: list[str] = field(default_factory=list)
+    #: Columns the file carried that no canonical field was bound to.
+    unmapped_columns: list[str] = field(default_factory=list)
+    #: Every invoice currency the file names. More than one is not an error -
+    #: the value column is stated in riyals - but it is worth an auditor's eye.
+    currencies: list[str] = field(default_factory=list)
+    total_value: Decimal = Decimal("0.00")
+    total_vat: Decimal = Decimal("0.00")
+    total_duty: Decimal = Decimal("0.00")
 
 
 @dataclass(slots=True)
@@ -217,6 +276,17 @@ class RuleContext:
     def ledger(self) -> LedgerView | None:
         value = self.datasets.get(DatasetKind.TRIAL_BALANCE)
         return value if isinstance(value, LedgerView) else None
+
+    def customs(self, kind: DatasetKind) -> CustomsView | None:
+        """The customs register for one direction, if this case holds it."""
+        value = self.datasets.get(kind)
+        return value if isinstance(value, CustomsView) else None
+
+    def imports(self) -> CustomsView | None:
+        return self.customs(DatasetKind.CUSTOMS_IMPORT)
+
+    def exports(self) -> CustomsView | None:
+        return self.customs(DatasetKind.CUSTOMS_EXPORT)
 
     @property
     def standard_rate(self) -> Decimal:

@@ -54,11 +54,17 @@ export interface SheetConsistency {
 export interface PackSlot {
   documentKind: string; label: string; status: ValidationStatus
   core: boolean; analysed: boolean; sheets: PackSheet[]
+  /** Kept on the pack whether or not anything is attached to it. */
+  pinned: boolean
   documentId: string | null; filename: string | null; uploadedAt: string | null
   periodFrom: string | null; periodTo: string | null
   parseStatus: string | null; parseError: string | null
   invoiceCount: number | null; totalAmount: string | null; totalVat: string | null
+  /** The population's second figure, where it has one: credits, payments. */
+  totalGross: string | null
   missingFields: string[]; skippedRows: number
+  /** Headers the file carried that no canonical field was bound to. */
+  unmappedColumns: string[]
   mappingConfidence: { field: string; source_header: string; confidence: number }[]
   /** VAT return only: the totals and the computation, in form order. */
   returnBoxes: ReturnBox[]
@@ -424,6 +430,8 @@ export interface DocumentCoverage {
   rows: number
   headline: string
   fields: FieldCoverage[]
+  /** Columns the file carried that no check reads. */
+  extraColumns: string[]
 }
 
 /** Everything the rulebook has to say about a case at one moment. */
@@ -841,13 +849,36 @@ export type CorrespondenceKind =
   | 'FOLLOW_UP_REQUEST'
   | 'FINDINGS_COMMUNICATION'
 
-export type CorrespondenceState = 'DRAFT' | 'IN_REVIEW' | 'APPROVED' | 'SUPERSEDED'
+export type CorrespondenceState =
+  | 'DRAFT' | 'IN_REVIEW' | 'APPROVED'
+  /** Already sent, and recorded here afterwards. The platform sends nothing. */
+  | 'SENT'
+  | 'SUPERSEDED'
+
+/** Composed by the platform, or recorded by the auditor after they sent it. */
+export type CorrespondenceOrigin = 'COMPOSED' | 'RECORDED'
+
+/** One workbook that went out with a letter. */
+export interface CorrespondenceAttachment {
+  documentId: string
+  filename: string
+  sizeBytes: number
+  /** The tabs it holds. An outbound file is stored, never parsed. */
+  sheetNames: string[]
+  note: string
+  uploadedAt: string
+}
 
 export interface Correspondence {
   id: string
   kind: CorrespondenceKind
   kindLabel: string
   status: CorrespondenceState
+  origin: CorrespondenceOrigin
+  /** Who it went to, and when. Both empty on a draft nobody has sent. */
+  recipient: string
+  sentAt: string | null
+  attachments: CorrespondenceAttachment[]
   version: number
   roundNumber: number | null
   subject: string
@@ -875,21 +906,78 @@ export interface CorrespondenceView {
 /* ------------------------------------------------------ investigation outcome */
 export type OutcomeState = 'IN_PROGRESS' | 'READY_FOR_FINALIZATION' | 'FINALIZED' | 'SUPERSEDED'
 
+/**
+ * Which route a finding took onto the file.
+ *
+ * Both are the auditor's — nothing here is written by the engine — but they are
+ * not the same claim. One was confirmed from a check that measured a
+ * population; the other the auditor wrote themselves, about something the
+ * rulebook does not look for. The screen says which, because only the first has
+ * a rule and a figure standing behind it.
+ */
+export type FindingOrigin = 'SYSTEM_CONFIRMED' | 'AUDITOR_ADDED'
+
+/** How settled a finding is. Only CONFIRMED reaches the report. */
+export type FindingStatus = 'POTENTIAL_ISSUE' | 'CONFIRMED' | 'REQUIRES_FURTHER_INVESTIGATION'
+
+/** A document already on the case that a finding cites. Never an upload. */
+export interface FindingAttachment {
+  documentId: string
+  filename: string
+  sizeBytes: number
+  note: string
+  uploadedAt: string
+}
+
 export interface Finding {
   id: string
-  flagId: string
+  /** Both empty on an auditor-added finding: there is no flag behind it. */
+  flagId: string | null
   flagCode: string
+  origin: FindingOrigin
+  status: FindingStatus
+  statusLabel: string
   roundNumber: number
   title: string
   statement: string
   rationale: string
+  category: string | null
+  periodFrom: string | null
+  periodTo: string | null
+  relatedReference: string
+  relatedDocumentId: string | null
   amount: string | null
   vatImpact: string | null
   regulatoryReference: string
+  regulationVersionId: string | null
+  regulationArticle: string
   supportingEvidence: string[]
+  attachments: FindingAttachment[]
   auditorComment: string
   auditorEdited: boolean
+  createdBy: string
   updatedAt: string
+}
+
+/** What the auditor fills in on the Add finding form. */
+export interface FindingDraft {
+  title: string
+  statement: string
+  status: FindingStatus
+  category: string | null
+  rationale: string
+  amount: string | null
+  vatImpact: string | null
+  periodFrom: string | null
+  periodTo: string | null
+  relatedReference: string
+  relatedDocumentId: string | null
+  regulatoryReference: string
+  regulationVersionId: string | null
+  regulationArticle: string
+  supportingEvidence: string[]
+  attachmentDocumentIds: string[]
+  auditorComment: string
 }
 
 export interface OutcomeCounters {

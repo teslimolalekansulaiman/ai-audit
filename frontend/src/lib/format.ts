@@ -21,3 +21,19 @@ export function formatDateTime(iso: string): string {
     minute: '2-digit',
   })
 }
+
+/** `12 Mar 2026` - for a day somebody stated, where the time is not theirs.
+ *
+ * A date the auditor typed carries no time of day. Rendering it through
+ * `formatDateTime` appends the midnight the parser supplied, which reads as a
+ * precision the person never gave.
+ */
+export function formatDay(iso: string): string {
+  const parsed = Date.parse(iso)
+  if (Number.isNaN(parsed)) return iso
+  return new Date(parsed).toLocaleDateString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  })
+}

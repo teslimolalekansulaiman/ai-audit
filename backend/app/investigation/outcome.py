@@ -27,10 +27,12 @@ from ..rules.rulebook import blocking_severities
 from . import schemas as S
 from . import service
 from .enums import (
+    FINDING_STATUS_LABELS,
     AuditorDecision,
     EventType,
     EvidenceStatus,
     ExceptionStatus,
+    FindingStatus,
     FlagStatus,
     IssueOutcome,
     OutcomeStatus,
@@ -107,34 +109,70 @@ async def _history(session: AsyncSession, case_id: uuid.UUID) -> list[dict]:
 
 
 async def findings_for(session: AsyncSession, case_id: uuid.UUID) -> list[S.FindingOut]:
-    """Confirmed findings, with the flag code each traces back to."""
+    """Every finding on the case, with the flag code each traces back to.
+
+    Outer-joined, because an auditor-added finding has no flag. An inner join
+    here would drop exactly the findings the checks did not raise - the ones
+    the auditor had to write themselves - and drop them silently, which is the
+    worst way for a findings screen to be wrong.
+    """
     rows = (
         await session.execute(
             select(Finding, AuditFlag.flag_code)
-            .join(AuditFlag, AuditFlag.id == Finding.flag_id)
+            .outerjoin(AuditFlag, AuditFlag.id == Finding.flag_id)
             .where(Finding.case_id == case_id)
             .order_by(Finding.created_at)
         )
     ).all()
+    attachments = await service.finding_attachments_for(session, [f.id for f, _ in rows])
     return [
         S.FindingOut(
             id=f.id,
             flag_id=f.flag_id,
-            flag_code=code,
+            flag_code=code or "",
+            origin=f.origin,
+            status=f.status,
+            status_label=FINDING_STATUS_LABELS[f.status],
             round_number=f.round_number,
-            title=f.title or code,
+            title=f.title or code or "",
             statement=f.statement,
             rationale=f.rationale,
+            category=f.category,
+            period_from=f.period_from,
+            period_to=f.period_to,
+            related_reference=f.related_reference,
+            related_document_id=f.related_document_id,
             amount=f.amount,
             vat_impact=f.vat_impact,
             regulatory_reference=f.regulatory_reference,
+            regulation_version_id=f.regulation_version_id,
+            regulation_article=f.regulation_article,
             supporting_evidence=list(f.supporting_evidence or []),
+            attachments=attachments.get(f.id, []),
             auditor_comment=f.auditor_comment,
             auditor_edited=f.auditor_edited,
+            created_by=f.created_by,
             updated_at=f.updated_at,
         )
         for f, code in rows
     ]
+
+
+def _confirmed_impact(findings: list[S.FindingOut]) -> Decimal | None:
+    """What has actually been concluded against the taxpayer, and nothing else.
+
+    Only a CONFIRMED finding counts. A finding the auditor recorded as a
+    potential issue carries a figure because they had one to hand, not because
+    they concluded it, and summing the whole table would put that figure into a
+    proposed assessment nobody made. None where nothing was quantified, which is
+    a different answer from zero.
+    """
+    reportable = [
+        f.vat_impact for f in findings if f.status is FindingStatus.CONFIRMED and f.vat_impact is not None
+    ]
+    if not reportable:
+        return None
+    return quantise(sum((abs(value) for value in reportable), start=Decimal(0)))
 
 
 async def _investigation_performed(
@@ -318,6 +356,7 @@ def _warnings(
     open_flags: list[tuple[FlagState, AuditFlag]],
     outstanding: int,
     unresolved_reconciliations: int,
+    unconcluded_findings: int = 0,
 ) -> list[S.FinalizeWarning]:
     """Reasons to pause. Every one is advisory."""
     warnings: list[S.FinalizeWarning] = []
@@ -371,6 +410,21 @@ def _warnings(
                 count=unresolved_reconciliations,
             )
         )
+
+    # A finding the auditor wrote and left as a question does not reach the
+    # report, and finalizing without being told so would drop their own work
+    # out of the conclusion without a word.
+    if unconcluded_findings:
+        warnings.append(
+            S.FinalizeWarning(
+                code="FINDINGS_NOT_CONCLUDED",
+                message=(
+                    f"{unconcluded_findings} finding(s) are recorded as a potential issue or as "
+                    "requiring further investigation, and will not appear in the report."
+                ),
+                count=unconcluded_findings,
+            )
+        )
     return warnings
 
 
@@ -410,6 +464,13 @@ async def build(session: AsyncSession, case_id: uuid.UUID) -> S.OutcomeView:
         # have Criticals against the uploaded documents, and an auditor asking
         # "what stands between me and sign-off" should be told about those now
         # rather than after running a round.
+        #
+        # And the findings are loaded here too. Nothing the *engine* produced
+        # can exist before a round, but an auditor can write one the moment
+        # they open the file, and returning an empty list would have this view
+        # report zero findings on a case that has some - the exact shape of
+        # false pass the rest of the engine is arranged to prevent.
+        early = await findings_for(session, case_id)
         return S.OutcomeView(
             blockers=await _blockers(session, case_id),
             status=OutcomeStatus.IN_PROGRESS,
@@ -420,10 +481,10 @@ async def build(session: AsyncSession, case_id: uuid.UUID) -> S.OutcomeView:
             counters=S.OutcomeCounters(
                 open_flags=0,
                 resolved_flags=0,
-                findings=0,
+                findings=sum(1 for f in early if f.status is FindingStatus.CONFIRMED),
                 outstanding_evidence=0,
                 potential_vat_impact=None,
-                confirmed_vat_impact=None,
+                confirmed_vat_impact=_confirmed_impact(early),
                 investigation_rounds=0,
             ),
             investigation_performed=["No investigation round has been run yet."],
@@ -431,7 +492,7 @@ async def build(session: AsyncSession, case_id: uuid.UUID) -> S.OutcomeView:
             issues=[],
             resolved_issues=[],
             unresolved_issues=[],
-            findings=[],
+            findings=early,
             regulatory_summary=[],
             evidence_reviewed=[],
             warnings=[
@@ -455,7 +516,10 @@ async def build(session: AsyncSession, case_id: uuid.UUID) -> S.OutcomeView:
     # `issues` stays the full table of material issues - the report and the
     # summary both need it whole - and resolved/unresolved are views onto it.
     findings = await findings_for(session, case_id)
-    confirmed_ids = {f.flag_id for f in findings}
+    # Only the flag-backed ones settle an issue. An auditor-added finding
+    # settles nothing on the flag table, because there is no flag it answers.
+    confirmed_ids = {f.flag_id for f in findings if f.flag_id is not None}
+    reportable = [f for f in findings if f.status is FindingStatus.CONFIRMED]
     settled = {d.value for d in _RESOLVING}
     resolved, unresolved = [], []
     for issue in assessment.issues:
@@ -485,11 +549,7 @@ async def build(session: AsyncSession, case_id: uuid.UUID) -> S.OutcomeView:
     # Potential impact is the sum of what can be quantified, and nothing else.
     quantifiable = [s.vat_impact for s, _ in open_flags if s.vat_impact is not None]
     potential = quantise(sum((abs(v) for v in quantifiable), start=Decimal(0))) if quantifiable else None
-    confirmed = (
-        quantise(sum((abs(f.vat_impact) for f in findings if f.vat_impact is not None), start=Decimal(0)))
-        if any(f.vat_impact is not None for f in findings)
-        else None
-    )
+    confirmed = _confirmed_impact(findings)
 
     regulatory = sorted(
         {
@@ -505,6 +565,7 @@ async def build(session: AsyncSession, case_id: uuid.UUID) -> S.OutcomeView:
         open_flags,
         outstanding,
         sum(1 for r in reconciliations if not r.reconciles),
+        len(findings) - len(reportable),
     )
 
     blockers = await _blockers(session, case_id)
@@ -527,7 +588,7 @@ async def build(session: AsyncSession, case_id: uuid.UUID) -> S.OutcomeView:
         counters=S.OutcomeCounters(
             open_flags=len(open_flags),
             resolved_flags=len(resolved_flags),
-            findings=len(findings),
+            findings=len(reportable),
             outstanding_evidence=outstanding,
             potential_vat_impact=potential,
             confirmed_vat_impact=confirmed,
@@ -587,8 +648,20 @@ async def finalize(
             "issues": [i.model_dump(mode="json") for i in view.issues],
             "resolved_issues": [i.model_dump(mode="json") for i in view.resolved_issues],
             "unresolved_issues": [i.model_dump(mode="json") for i in view.unresolved_issues],
-            "findings": [f.model_dump(mode="json") for f in view.findings],
-            "finding_count": len(view.findings),
+            # Confirmed findings only. A finding still recorded as a potential
+            # issue or as requiring further investigation is the auditor's open
+            # note; putting it in the report would state as concluded something
+            # they explicitly did not conclude. It stays on the file and on the
+            # findings screen, and it is not in the snapshot the report reads.
+            "findings": [
+                f.model_dump(mode="json") for f in view.findings if f.status is FindingStatus.CONFIRMED
+            ],
+            "finding_count": view.counters.findings,
+            "unconcluded_findings": [
+                {"title": f.title, "status": f.status.value, "status_label": f.status_label}
+                for f in view.findings
+                if f.status is not FindingStatus.CONFIRMED
+            ],
             "reconciliation_summary": [r.model_dump(mode="json") for r in view.reconciliation_summary],
             "investigation_performed": view.investigation_performed,
             "evidence_reviewed": view.evidence_reviewed,

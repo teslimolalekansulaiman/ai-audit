@@ -28,23 +28,61 @@ const SOURCE_LABEL: Record<string, string> = {
  */
 export function ReportTab({
   caseId, finalized, onGoToOutcome,
-}: { caseId: string; finalized: boolean; onGoToOutcome: () => void }) {
+}: {
+  caseId: string
+  /**
+   * Whether the outcome is signed off, or null while that is still being
+   * fetched. Null is not false: telling an auditor their investigation is not
+   * finalized because the answer has not arrived yet is a statement about the
+   * case made from the absence of one, and on a slow case it is simply wrong.
+   */
+  finalized: boolean | null
+  onGoToOutcome: () => void
+}) {
   const [report, setReport] = useState<AuditReport | null>(null)
   const [templates, setTemplates] = useState<ReportTemplate[]>([])
   const [loaded, setLoaded] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [reload] = useState(0)
+  /**
+   * The first draft writes itself.
+   *
+   * A finalized outcome is everything a first version needs, so making the
+   * auditor press a button to produce it adds a step that can only go one way.
+   * Only the first: every version after it is a redraft the auditor asked for,
+   * because a redraft discards edits they have made in these boxes.
+   */
+  const [drafting, setDrafting] = useState(false)
 
   useEffect(() => {
     if (!finalized) return
     let cancelled = false
     Promise.all([investigationApi.report(caseId), investigationApi.reportTemplates(caseId)])
-      .then(([current, available]) => {
+      .then(async ([current, available]) => {
         if (cancelled) return
-        setReport(current)
         setTemplates(available)
         setError(null)
+        if (current) {
+          setReport(current)
+          return
+        }
+        // Nothing drafted yet, and the outcome is signed off - which is
+        // everything a first version needs. Drafting it here rather than
+        // behind a button removes a step that could only ever go one way.
+        setDrafting(true)
+        try {
+          const first = await investigationApi.draftReport(caseId)
+          if (!cancelled) setReport(first)
+        } catch (cause) {
+          // Not fatal: the manual button is still there, so say what happened
+          // and let the auditor try it rather than showing an empty screen.
+          if (!cancelled) {
+            setError(cause instanceof Error ? cause.message : 'Could not draft the report.')
+          }
+        } finally {
+          if (!cancelled) setDrafting(false)
+        }
       })
       .catch((cause: unknown) => {
         if (!cancelled) setError(cause instanceof Error ? cause.message : 'Could not load the report.')
@@ -53,21 +91,35 @@ export function ReportTab({
     return () => { cancelled = true }
   }, [caseId, finalized, reload])
 
+  if (finalized === null) {
+    return (
+      <StateNotice tone="loading" title="Loading" message="Checking whether the outcome is finalized." />
+    )
+  }
+
   if (!finalized) {
     return (
       <EmptyState
         title="The audit report opens once the investigation is finalized"
-        message="A report drafted from live analysis would carry flags the auditor has not decided on, and issues later resolved. Finalize the investigation outcome first."
+        message="A report drafted from live analysis would carry flags the auditor has not decided on, and issues later resolved. Work the findings and finalize the investigation first."
         action={
           <button type="button" onClick={onGoToOutcome} className="btn-primary">
-            Go to Investigation Outcome
+            Go to Findings
           </button>
         }
       />
     )
   }
 
-  if (!loaded) return <StateNotice tone="loading" title="Loading" message="Fetching the report." />
+  if (!loaded || drafting) {
+    return (
+      <StateNotice
+        tone="loading"
+        title={drafting ? 'Drafting' : 'Loading'}
+        message={drafting ? 'Building the report from the finalized outcome.' : 'Fetching the report.'}
+      />
+    )
+  }
 
   async function draft(templateKey?: string) {
     setBusy(true)

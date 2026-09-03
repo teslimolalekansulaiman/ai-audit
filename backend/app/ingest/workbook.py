@@ -21,6 +21,11 @@ DELIMITED = (".csv", ".tsv", ".txt")
 _SNIFF = 64 * 1024
 
 #: Date formats seen in registers exported from accounting systems.
+#:
+#: Two-digit years are last of their shape and day-first only. A register that
+#: writes 27/12/25 means the 27th, and the day-first reading is the one already
+#: preferred for four-digit years above; adding the month-first variant would
+#: make 03/04/25 ambiguous in a way nothing downstream could detect.
 _DATE_FORMATS = (
     "%Y-%m-%d",
     "%d/%m/%Y",
@@ -30,7 +35,20 @@ _DATE_FORMATS = (
     "%Y/%m/%d",
     "%d %b %Y",
     "%d %B %Y",
+    "%d/%m/%y",
+    "%d-%m-%y",
+    "%d.%m.%y",
 )
+
+#: Below this a parsed year is not a Gregorian date the file meant.
+#:
+#: Customs declarations are filed under the Hijri calendar and exported beside
+#: their Gregorian date, so 1447/07/07 turns up in a date-shaped column. Read as
+#: a Gregorian year that is 1447 AD - six centuries before the period under
+#: audit - and every cut-off check would compare against it without a word. The
+#: text is still there in the raw cell and in the Hijri field the schema
+#: declares; what this stops is a Hijri date silently becoming a Gregorian one.
+_EARLIEST_YEAR = 1900
 
 
 def is_delimited(data: bytes) -> bool:
@@ -123,9 +141,10 @@ def to_date(value: object) -> date | None:
         return None
     for fmt in _DATE_FORMATS:
         try:
-            return datetime.strptime(text, fmt).date()
+            parsed = datetime.strptime(text, fmt).date()
         except ValueError:
             continue
+        return parsed if parsed.year >= _EARLIEST_YEAR else None
     return None
 
 

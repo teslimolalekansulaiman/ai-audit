@@ -401,20 +401,22 @@ class TestAFieldTheRowsDoNotCarry:
         assert state_of(self._statement(), "transaction_date") is FieldState.COMPLETE
 
     def test_every_view_is_checked_against_its_schema(self):
-        """The failure this class was written for, stated once for all four types.
+        """The failure this class was written for, stated once for every type.
 
         A canonical field whose name does not match the attribute a rule reads
         would be silently reported as an empty column on every file forever.
         """
         from app.ingest.canonical import schema_for
         from app.rules.coverage import _SOURCES
-        from app.rules.registry import BankLineView, LedgerAccountView, RowView
+        from app.rules.registry import BankLineView, CustomsLineView, LedgerAccountView, RowView
 
         views = {
             DocumentKind.SALES_REGISTER: RowView,
             DocumentKind.PURCHASE_REGISTER: RowView,
             DocumentKind.BANK_STATEMENT: BankLineView,
             DocumentKind.TRIAL_BALANCE: LedgerAccountView,
+            DocumentKind.CUSTOMS_IMPORT: CustomsLineView,
+            DocumentKind.CUSTOMS_EXPORT: CustomsLineView,
         }
         assert set(views) == set(_SOURCES), "a document type gained a source without a view here"
         unreadable = {
@@ -433,4 +435,6 @@ class TestAFieldTheRowsDoNotCarry:
             DocumentKind.PURCHASE_REGISTER: [],
             DocumentKind.BANK_STATEMENT: ["closing_balance", "direction", "opening_balance"],
             DocumentKind.TRIAL_BALANCE: [],
+            DocumentKind.CUSTOMS_IMPORT: [],
+            DocumentKind.CUSTOMS_EXPORT: [],
         }, unreadable

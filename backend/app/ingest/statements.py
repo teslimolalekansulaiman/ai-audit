@@ -55,6 +55,8 @@ class ParsedStatement:
     lines: list[BankLine] = field(default_factory=list)
     skipped: list[SkippedRow] = field(default_factory=list)
     missing_fields: list[str] = field(default_factory=list)
+    #: Headers the file carried that no canonical field was bound to.
+    unmapped_columns: list[str] = field(default_factory=list)
     opening_balance: Decimal | None = None
     closing_balance: Decimal | None = None
     error: str | None = None
@@ -117,6 +119,8 @@ class ParsedTrialBalance:
     accounts: list[LedgerAccount] = field(default_factory=list)
     skipped: list[SkippedRow] = field(default_factory=list)
     missing_fields: list[str] = field(default_factory=list)
+    #: Headers the file carried that no canonical field was bound to.
+    unmapped_columns: list[str] = field(default_factory=list)
     error: str | None = None
 
     @property
@@ -156,6 +160,7 @@ def parse_bank_statement(
             sheet_name=table.sheet_name,
             header_row=table.mapping.header_row if table.mapping else None,
             skipped=list(table.skipped),
+            unmapped_columns=table.unmapped_columns,
             error=table.error,
         )
 
@@ -185,6 +190,7 @@ def parse_bank_statement(
         lines=lines,
         skipped=list(table.skipped),
         missing_fields=_unbound(table),
+        unmapped_columns=table.unmapped_columns,
         opening_balance=opening,
         closing_balance=closing,
     )
@@ -200,6 +206,7 @@ def parse_trial_balance(
             sheet_name=table.sheet_name,
             header_row=table.mapping.header_row if table.mapping else None,
             skipped=list(table.skipped),
+            unmapped_columns=table.unmapped_columns,
             error=table.error,
         )
 
@@ -226,6 +233,7 @@ def parse_trial_balance(
         accounts=accounts,
         skipped=list(table.skipped),
         missing_fields=_unbound(table),
+        unmapped_columns=table.unmapped_columns,
     )
 
 

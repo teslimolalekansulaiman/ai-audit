@@ -25,9 +25,9 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from ..domain.documents import DocumentKind
-from ..domain.money import money
+from ..domain.money import money, quantise
 from .canonical import CanonicalField, FieldType, mappable_fields
-from .mapper import Mapping, find_header_row, map_headers
+from .mapper import Mapping, find_header_row, header_at, map_headers
 from .workbook import is_blank_row, read_sheet, to_date, to_text
 
 #: Words that mark a summary line rather than a record, in either language.
@@ -75,6 +75,11 @@ class ParsedTable:
     def ok(self) -> bool:
         return self.error is None and self.mapping is not None
 
+    @property
+    def unmapped_columns(self) -> list[str]:
+        """Headers this sheet carries that the schema has no field for."""
+        return list(self.mapping.unmapped_headers) if self.mapping else []
+
     def dates(self, column: str) -> tuple[date | None, date | None]:
         found = sorted(v for row in self.rows if isinstance(v := row.get(column), date))
         return (found[0], found[-1]) if found else (None, None)
@@ -114,7 +119,13 @@ def parse_rows(
             ),
         )
 
-    mapping = map_headers(rows[header_index], kind, header_row=header_index, profile=profile)
+    # The header row, with the group row above it folded in where the file
+    # groups its columns. Read a row at a time, six figure columns headed
+    # "debit / credit / debit / credit / debit / credit" say nothing about which
+    # is the opening balance and which the movement.
+    mapping = map_headers(
+        header_at(rows, header_index, kind), kind, header_row=header_index, profile=profile
+    )
     failure = mapping.failure()
     if failure is not None:
         return ParsedTable(kind=kind, sheet_name=sheet_name, mapping=mapping, error=failure)
@@ -158,7 +169,55 @@ def parse_rows(
 
         parsed.append(TableRow(row_number=offset, values=values, raw=raw))
 
+    totals = _totals_row(parsed, schema)
+    if totals is not None:
+        parsed.pop()
+        skipped.append(
+            SkippedRow(totals.row_number, "Every figure on this line is the sum of the lines above it.")
+        )
+
     return ParsedTable(kind=kind, sheet_name=sheet_name, mapping=mapping, rows=parsed, skipped=skipped)
+
+
+#: A file needs more lines than this before a last line summing them is read as
+#: a total. Two rows where the second is the first are two rows, not a total.
+_MIN_ROWS_FOR_A_TOTAL = 3
+
+#: And the sum has to be over more than one column. A single column agreeing
+#: could be a coincidence between two accounts; three columns agreeing to the
+#: halala is a summary of the population above it.
+_MIN_COLUMNS_FOR_A_TOTAL = 2
+
+
+def _totals_row(rows: list[TableRow], schema: dict[str, CanonicalField]) -> TableRow | None:
+    """The last line, when every figure on it is the sum of the lines above.
+
+    The structural half of the subtotal guard. :data:`SUBTOTAL_MARKERS` catches
+    a line that says what it is - "Total", "الإجمالي" - and misses one that says
+    something else: a trial balance footer reading "120 records" carries the
+    column totals and no word this engine knows, and read as an account it
+    doubles the whole population. What it cannot hide is the arithmetic, so that
+    is what is tested. Nothing here reads a word.
+    """
+    if len(rows) < _MIN_ROWS_FOR_A_TOTAL:
+        return None
+    last, above = rows[-1], rows[:-1]
+    columns = {f.column for f in schema.values() if f.type is FieldType.MONEY}
+
+    agreed = 0
+    for column in columns:
+        stated = last.get(column)
+        if not isinstance(stated, Decimal):
+            continue
+        total = sum((v for row in above if isinstance(v := row.get(column), Decimal)), Decimal(0))
+        # A column of zeros sums to zero and the last line reads zero too. That
+        # agrees with everything and evidences nothing.
+        if total == 0:
+            continue
+        if quantise(stated) != quantise(total):
+            return None
+        agreed += 1
+    return last if agreed >= _MIN_COLUMNS_FOR_A_TOTAL else None
 
 
 # --------------------------------------------------------------------- coercion
@@ -172,8 +231,33 @@ def _coerce(cell: object, canonical: CanonicalField) -> Any:
             return to_rate(cell)
         case FieldType.FLAG:
             return to_flag(cell)
+        case FieldType.QUANTITY:
+            return to_quantity(cell)
         case _:
             return to_text(cell)
+
+
+def to_quantity(cell: object) -> Decimal | None:
+    """A number that is not money: a weight, a count, a volume.
+
+    Read exactly as written rather than quantised to two places. A money parser
+    would turn 1,300.5 kilograms into 1300.50, which is a different statement
+    about the file than the file made, and would silently round a unit that
+    happens to be counted in grams.
+    """
+    if cell is None:
+        return None
+    if isinstance(cell, bool):
+        return None
+    if isinstance(cell, int | float | Decimal):
+        return Decimal(str(cell))
+    text = str(cell).strip().replace(",", "").replace(" ", "")
+    if not text:
+        return None
+    try:
+        return Decimal(text)
+    except (InvalidOperation, ArithmeticError, ValueError):
+        return None
 
 
 def to_rate(cell: object) -> Decimal | None:
@@ -237,6 +321,12 @@ def _identity_fields(kind: DocumentKind) -> tuple[str, ...]:
             return ("transaction_date", "description")
         case DocumentKind.TRIAL_BALANCE:
             return ("gl_account_code", "account_name")
+        case DocumentKind.CUSTOMS_IMPORT | DocumentKind.CUSTOMS_EXPORT:
+            # Either number identifies the declaration. A register that carries
+            # only the provisional one is still a register of declarations, and
+            # requiring the final number would discard every line of it as a
+            # non-record.
+            return ("declaration_number", "provisional_number")
         case _:
             return ()
 

@@ -63,6 +63,18 @@ class RuleCategory(StrEnum):
     #: Whether the population behaves the way genuine trading behaves, as
     #: distinct from whether each line is arithmetically correct.
     PATTERN = "PATTERN"
+    #: Goods brought into the country: what customs assessed them at, and the
+    #: tax paid at the border. Its own category rather than more purchase work,
+    #: because the document is a declaration and not an invoice - it has no
+    #: supplier invoice number, its value is assessed rather than charged, and
+    #: reading its results under "Purchase Register" would put verdicts about
+    #: one population under the heading of another.
+    IMPORTS = "IMPORTS"
+    #: Goods that left the country. The same document read the other way, and
+    #: kept apart for the same reason: what an export register answers is
+    #: whether a zero-rated sale actually left, which is not a question about
+    #: the sales register it was invoiced on.
+    EXPORTS = "EXPORTS"
 
 
 class DatasetKind(StrEnum):
@@ -76,6 +88,7 @@ class DatasetKind(StrEnum):
     BANK_STATEMENT = "BANK_STATEMENT"
     POS_REPORT = "POS_REPORT"
     CUSTOMS_IMPORT = "CUSTOMS_IMPORT"
+    CUSTOMS_EXPORT = "CUSTOMS_EXPORT"
     SALES_INVOICE = "SALES_INVOICE"
     PURCHASE_INVOICE = "PURCHASE_INVOICE"
 
@@ -148,6 +161,47 @@ class IssueOutcome(StrEnum):
 AUDITOR_ONLY_OUTCOMES: frozenset[IssueOutcome] = frozenset(
     {IssueOutcome.CONFIRMED_FINDING, IssueOutcome.NO_FINDING}
 )
+
+
+class FindingOrigin(StrEnum):
+    """Which route a finding took to get onto the file.
+
+    Both are the auditor's - nothing here is written by the engine - but they
+    are not the same claim. One says a check fired, the auditor read it and
+    confirmed it; the other says the auditor saw something the checks do not
+    look for and wrote it down themselves. A reader of the report is entitled
+    to know which, because only the first has a rule, a population and a
+    measured figure standing behind it, and presenting the second as though it
+    did would overstate the evidence.
+    """
+
+    #: Confirmed from a flag the engine raised. Carries a flag and a decision.
+    SYSTEM_CONFIRMED = "SYSTEM_CONFIRMED"
+    #: Written by the auditor against no flag. Carries neither.
+    AUDITOR_ADDED = "AUDITOR_ADDED"
+
+
+class FindingStatus(StrEnum):
+    """How settled a finding is.
+
+    A system-confirmed finding is confirmed by construction: it exists because
+    somebody confirmed it. An auditor-added one need not be - an auditor
+    noticing something mid-audit is often recording a question rather than a
+    conclusion, and forcing it to be a conclusion would either lose the note or
+    inflate the assessment. So the status is carried, and only CONFIRMED
+    reaches the report and the proposed assessment.
+    """
+
+    POTENTIAL_ISSUE = "POTENTIAL_ISSUE"
+    CONFIRMED = "CONFIRMED"
+    REQUIRES_FURTHER_INVESTIGATION = "REQUIRES_FURTHER_INVESTIGATION"
+
+
+FINDING_STATUS_LABELS = {
+    FindingStatus.POTENTIAL_ISSUE: "Potential issue",
+    FindingStatus.CONFIRMED: "Confirmed",
+    FindingStatus.REQUIRES_FURTHER_INVESTIGATION: "Requires further investigation",
+}
 
 
 class RecommendedOutcome(StrEnum):
@@ -295,7 +349,26 @@ class CorrespondenceStatus(StrEnum):
     DRAFT = "DRAFT"
     IN_REVIEW = "IN_REVIEW"
     APPROVED = "APPROVED"
+    #: Already gone to the taxpayer, and recorded here afterwards. The platform
+    #: still sends nothing: this says an auditor sent it and is telling the case
+    #: file so, which is a different fact from a draft somebody approved.
+    SENT = "SENT"
     SUPERSEDED = "SUPERSEDED"
+
+
+class CorrespondenceOrigin(StrEnum):
+    """Who wrote the letter on the record.
+
+    A composed draft is the platform's wording, built from approved request
+    items and open to the auditor's edits. A recorded one is the email the
+    auditor actually sent, pasted in afterwards with whatever went out with it.
+    The two are kept apart because they answer different questions - what we
+    propose to say, and what the taxpayer was actually told - and because a
+    record of something already sent must never be superseded by a new draft.
+    """
+
+    COMPOSED = "COMPOSED"
+    RECORDED = "RECORDED"
 
 
 class OutcomeStatus(StrEnum):
@@ -481,6 +554,8 @@ class EventType(StrEnum):
     DECISION_RECORDED = "DECISION_RECORDED"
     RECOMMENDATION_EDITED = "RECOMMENDATION_EDITED"
     CORRESPONDENCE_DRAFTED = "CORRESPONDENCE_DRAFTED"
+    #: An auditor recorded correspondence they had already sent.
+    CORRESPONDENCE_RECORDED = "CORRESPONDENCE_RECORDED"
     CORRESPONDENCE_UPDATED = "CORRESPONDENCE_UPDATED"
     CORRESPONDENCE_APPROVED = "CORRESPONDENCE_APPROVED"
     FINDING_EDITED = "FINDING_EDITED"

@@ -10,11 +10,14 @@ from ..domain.documents import DocumentKind, EvidenceSufficiency, ValidationStat
 from .enums import (
     Applicability,
     AuditorDecision,
+    CorrespondenceOrigin,
     CorrespondenceStatus,
     CorrespondenceType,
     EvidenceStatus,
     ExceptionStatus,
     ExplanationCategory,
+    FindingOrigin,
+    FindingStatus,
     FlagStatus,
     IssueOutcome,
     LifecycleTransition,
@@ -99,6 +102,11 @@ class PackSlot(Model):
     status: ValidationStatus
     #: One of the three the VAT arithmetic needs, so shown even when empty.
     core: bool = False
+    #: Kept on the pack whether or not anything is attached to it. Every core
+    #: kind, and the ones an auditor should be able to see they may supply -
+    #: a slot that only appears once a file has been dropped on it is a slot
+    #: nobody knows exists.
+    pinned: bool = False
     analysed: bool = True
     sheets: list[PackSheetOut] = []
     document_id: uuid.UUID | None = None
@@ -113,7 +121,16 @@ class PackSlot(Model):
     invoice_count: int | None = None
     total_amount: Decimal | None = None
     total_vat: Decimal | None = None
+    #: The second figure a population has, where it has one: a trial balance's
+    #: credits against its debits, a statement's payments against its receipts.
+    #: What it means is the document's, which is why the screen labels it by
+    #: kind rather than calling every second figure the same thing.
+    total_gross: Decimal | None = None
     missing_fields: list[str] = []
+    #: Headers the file carried that no canonical field was bound to. The other
+    #: direction of missing_fields, and the one a reader needs to tell "this
+    #: file is short a column" from "this file is a different shape entirely".
+    unmapped_columns: list[str] = []
     skipped_rows: int = 0
     mapping_confidence: list[dict] = []
     #: VAT return only: the boxes the return is read for, in form order. The
@@ -626,6 +643,10 @@ class DocumentCoverageOut(Model):
     #: One line: how much of the declared schema this file actually supplied.
     headline: str
     fields: list[FieldCoverageOut] = []
+    #: Columns the file carried that no canonical field was bound to. Nothing
+    #: above examines these, and an auditor comparing an export against the
+    #: structure the engine expects needs to see them named.
+    extra_columns: list[str] = []
 
 
 class ExceptionLogView(Model):
@@ -1358,47 +1379,147 @@ class DecisionBody(BaseModel):
 
 
 # --------------------------------------------------------------- findings
+class FindingAttachmentOut(Model):
+    """One document on the case that a finding cites.
+
+    Always a document that is already here - nothing is uploaded against a
+    finding. What stands behind a finding is what the taxpayer produced, and
+    letting the auditor add files at this point would put something they made
+    themselves into the same list as something they were given.
+    """
+
+    document_id: uuid.UUID
+    filename: str
+    size_bytes: int
+    note: str = ""
+    uploaded_at: datetime
+
+
 class FindingOut(Model):
-    """A confirmed finding as the auditor has left it."""
+    """A finding as the auditor has left it, whichever route it took here."""
 
     id: uuid.UUID
-    flag_id: uuid.UUID
-    flag_code: str
+    #: Both null on an auditor-added finding: there is no flag behind it.
+    flag_id: uuid.UUID | None = None
+    flag_code: str = ""
+    origin: FindingOrigin = FindingOrigin.SYSTEM_CONFIRMED
+    status: FindingStatus = FindingStatus.CONFIRMED
+    status_label: str = ""
     round_number: int
     title: str
     statement: str
     rationale: str
+    category: RuleCategory | None = None
+    period_from: date | None = None
+    period_to: date | None = None
+    related_reference: str = ""
+    related_document_id: uuid.UUID | None = None
     amount: Decimal | None
     vat_impact: Decimal | None
     regulatory_reference: str
+    regulation_version_id: uuid.UUID | None = None
+    regulation_article: str = ""
     supporting_evidence: list[str]
+    attachments: list[FindingAttachmentOut] = []
     auditor_comment: str
     auditor_edited: bool
+    created_by: str = ""
     updated_at: datetime
 
 
+class FindingCreate(BaseModel):
+    """A finding the auditor writes themselves, against no flag.
+
+    Only the title and the description are required. Everything else the audit
+    may not know yet - a VAT impact that has not been quantified is left unset
+    rather than entered as zero, because zero is a measurement and "we have not
+    worked it out" is not.
+    """
+
+    title: str
+    statement: str
+    status: FindingStatus = FindingStatus.POTENTIAL_ISSUE
+    category: RuleCategory | None = None
+    rationale: str = ""
+    amount: Decimal | None = None
+    vat_impact: Decimal | None = None
+    period_from: date | None = None
+    period_to: date | None = None
+    related_reference: str = ""
+    related_document_id: uuid.UUID | None = None
+    regulatory_reference: str = ""
+    regulation_version_id: uuid.UUID | None = None
+    regulation_article: str = ""
+    supporting_evidence: list[str] = []
+    #: Documents already on the case that stand behind this finding.
+    attachment_document_ids: list[uuid.UUID] = []
+    auditor_comment: str = ""
+    created_by: str = "Auditor"
+
+
 class FindingUpdate(BaseModel):
-    """Every reportable attribute is the auditor's to set."""
+    """Every reportable attribute is the auditor's to set.
+
+    An omitted field is left alone; an optional field sent as ``null`` is
+    erased. The two arrive as the same Python value and mean opposite things,
+    so the distinction is drawn from what the request actually contained -
+    reading a null ``period_from`` as "not supplied" is what made clearing one
+    end of a period silently do nothing.
+    """
 
     title: str | None = None
     statement: str | None = None
+    status: FindingStatus | None = None
+    category: RuleCategory | None = None
     rationale: str | None = None
     amount: Decimal | None = None
     vat_impact: Decimal | None = None
+    period_from: date | None = None
+    period_to: date | None = None
+    related_reference: str | None = None
+    related_document_id: uuid.UUID | None = None
     regulatory_reference: str | None = None
+    regulation_version_id: uuid.UUID | None = None
+    regulation_article: str | None = None
     supporting_evidence: list[str] | None = None
+    attachment_document_ids: list[uuid.UUID] | None = None
     auditor_comment: str | None = None
-    #: Clears the amount or VAT impact rather than leaving a stale figure.
+    #: The same clearing, for a caller that would rather say so than send the
+    #: whole state of the finding back. ``clear_regulation`` has no null of its
+    #: own to send: it empties three fields at once.
     clear_amount: bool = False
     clear_vat_impact: bool = False
+    clear_period: bool = False
+    clear_category: bool = False
+    clear_regulation: bool = False
 
 
 # --------------------------------------------------------- correspondence
+class CorrespondenceAttachmentOut(Model):
+    """One workbook that went out with a letter."""
+
+    document_id: uuid.UUID
+    filename: str
+    size_bytes: int
+    #: The tabs it holds, read when it was stored. The platform does not parse
+    #: an outbound file any further: a blank template has nothing to parse, and
+    #: reading one as a register would put an empty population behind the checks.
+    sheet_names: list[str] = []
+    note: str = ""
+    uploaded_at: datetime
+
+
 class CorrespondenceOut(Model):
     id: uuid.UUID
     kind: CorrespondenceType
     kind_label: str
     status: CorrespondenceStatus
+    #: Composed by the platform, or recorded by the auditor after sending it.
+    origin: CorrespondenceOrigin = CorrespondenceOrigin.COMPOSED
+    #: Who it was addressed to, and when it went out. Both empty on a draft.
+    recipient: str = ""
+    sent_at: datetime | None = None
+    attachments: list[CorrespondenceAttachmentOut] = []
     version: int
     round_number: int | None
     subject: str
@@ -1446,6 +1567,10 @@ class CorrespondenceUpdate(BaseModel):
     due_at: date | None = None
     status: CorrespondenceStatus | None = None
     approved_by: str | None = None
+    #: Recorded correspondence only: who it went to and when. Correcting either
+    #: is an edit to the record of what was sent, not to a draft of it.
+    recipient: str | None = None
+    sent_at: datetime | None = None
 
 
 # ---------------------------------------------------- investigation outcome

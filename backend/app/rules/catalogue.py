@@ -48,6 +48,7 @@ READ_AS_DATA: tuple[DatasetKind, ...] = (
     DatasetKind.GENERAL_LEDGER,
     DatasetKind.POS_REPORT,
     DatasetKind.CUSTOMS_IMPORT,
+    DatasetKind.CUSTOMS_EXPORT,
 )
 
 #: How the spec's domains and the registry's categories read to an auditor. Both
@@ -60,6 +61,8 @@ _CATEGORY_LABELS: dict[str, str] = {
     "ANALYTICAL": "Analytical",
     "EVIDENCE": "Evidence",
     "PATTERN": "Pattern",
+    "IMPORTS": "Imports",
+    "EXPORTS": "Exports",
 }
 
 _SEVERITY_LABELS: dict[str, str] = {

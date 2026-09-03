@@ -34,12 +34,21 @@ from .registry import RuleContext
 from .rulebook import Phase, SpecRule, implementation, rulebook
 
 #: How a document kind maps to the dataset a rule reads.
+#:
+#: Wider than the spec's five documents on purpose. The spec's rulebook names
+#: five, and eligibility for those rules is decided by what they require, so a
+#: sixth entry here cannot make one of them run. What it does do is put the
+#: document into what the case is reported to hold - which is what the coverage
+#: report is drawn from, and a population nothing reports on is a population
+#: whose gaps nobody sees.
 _DATASET_FOR: dict[DocumentKind, DatasetKind] = {
     DocumentKind.VAT_RETURN: DatasetKind.VAT_RETURN,
     DocumentKind.SALES_REGISTER: DatasetKind.SALES_REGISTER,
     DocumentKind.PURCHASE_REGISTER: DatasetKind.PURCHASE_REGISTER,
     DocumentKind.BANK_STATEMENT: DatasetKind.BANK_STATEMENT,
     DocumentKind.TRIAL_BALANCE: DatasetKind.TRIAL_BALANCE,
+    DocumentKind.CUSTOMS_IMPORT: DatasetKind.CUSTOMS_IMPORT,
+    DocumentKind.CUSTOMS_EXPORT: DatasetKind.CUSTOMS_EXPORT,
 }
 
 
@@ -295,7 +304,7 @@ class Run:
 
 
 def available_documents(ctx: RuleContext) -> set[DocumentKind]:
-    """Which of the spec's five documents this case actually holds, parsed.
+    """Which of the documents the engine reads this case actually holds, parsed.
 
     A dataset that failed to parse is not available: a rule reading it would be
     reading an empty population and reporting a clean result, which is the

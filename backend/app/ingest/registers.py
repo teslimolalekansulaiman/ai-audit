@@ -97,6 +97,11 @@ class ParsedRegister:
         return len(self.rows)
 
     @property
+    def unmapped_columns(self) -> list[str]:
+        """Headers the sheet carried that no canonical field was bound to."""
+        return list(getattr(self.mapping, "unmapped_headers", ()) or ())
+
+    @property
     def total_amount(self) -> Decimal:
         """What the population comes to, with adjustments reducing it."""
         return total(row.contributes_amount for row in self.rows)

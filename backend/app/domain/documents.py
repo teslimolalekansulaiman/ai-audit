@@ -31,6 +31,11 @@ class DocumentKind(StrEnum):
     GENERAL_LEDGER = "GENERAL_LEDGER"
     POS_REPORT = "POS_REPORT"
     CUSTOMS_IMPORT = "CUSTOMS_IMPORT"
+    #: The other direction of the same customs system: goods that left. What a
+    #: zero-rated sale is evidenced by, and a different document from the
+    #: export documentation below - that is a certificate for one supply, this
+    #: is the register of every declaration in the period.
+    CUSTOMS_EXPORT = "CUSTOMS_EXPORT"
     EXPORT_DOCUMENTATION = "EXPORT_DOCUMENTATION"
     CONTRACT = "CONTRACT"
     PAYMENT_EVIDENCE = "PAYMENT_EVIDENCE"
@@ -49,10 +54,11 @@ DOCUMENT_KIND_LABELS: dict[DocumentKind, str] = {
     DocumentKind.CREDIT_NOTE: "Credit notes",
     DocumentKind.DEBIT_NOTE: "Debit notes",
     DocumentKind.BANK_STATEMENT: "Bank statement",
-    DocumentKind.TRIAL_BALANCE: "Trial balance",
+    DocumentKind.TRIAL_BALANCE: "Trial Balance",
     DocumentKind.GENERAL_LEDGER: "General ledger",
     DocumentKind.POS_REPORT: "POS report",
-    DocumentKind.CUSTOMS_IMPORT: "Customs / import records",
+    DocumentKind.CUSTOMS_IMPORT: "Import Declarations",
+    DocumentKind.CUSTOMS_EXPORT: "Export Declarations",
     DocumentKind.EXPORT_DOCUMENTATION: "Export documentation",
     DocumentKind.CONTRACT: "Contracts",
     DocumentKind.PAYMENT_EVIDENCE: "Payment evidence",
@@ -70,15 +76,33 @@ CORE_PACK: tuple[DocumentKind, ...] = (
     DocumentKind.PURCHASE_REGISTER,
 )
 
+#: Kinds that always have a place on the pack, whether or not one is attached.
+#:
+#: The three core documents, both directions of the customs register, and the
+#: trial balance. None of the latter three is part of the core VAT arithmetic -
+#: a return reconciles against the two registers with or without them - so they
+#: are not in :data:`CORE_PACK` and the readiness message does not count them
+#: against it. But all are read as data, checked by their own rules, and asked
+#: for often enough that a slot which only appears once something has been
+#: dropped on it is a slot an auditor does not know exists. Anything else
+#: appears once a sheet is assigned to it.
+PINNED_SLOTS: tuple[DocumentKind, ...] = (
+    *CORE_PACK,
+    DocumentKind.CUSTOMS_IMPORT,
+    DocumentKind.CUSTOMS_EXPORT,
+    DocumentKind.TRIAL_BALANCE,
+)
+
 #: Kinds an auditor can attach to the pack, in display order. Everything the
 #: taxonomy knows, so nothing an auditor holds is turned away.
 ATTACHABLE_KINDS: tuple[DocumentKind, ...] = (
     *CORE_PACK,
+    DocumentKind.CUSTOMS_IMPORT,
+    DocumentKind.CUSTOMS_EXPORT,
     DocumentKind.TRIAL_BALANCE,
     DocumentKind.GENERAL_LEDGER,
     DocumentKind.BANK_STATEMENT,
     DocumentKind.POS_REPORT,
-    DocumentKind.CUSTOMS_IMPORT,
     DocumentKind.SALES_INVOICE,
     DocumentKind.PURCHASE_INVOICE,
     DocumentKind.CREDIT_NOTE,
@@ -101,6 +125,14 @@ class DocumentPack(StrEnum):
     #: something is evidence about the answer even when it answers nothing
     #: that was asked - and burying it in the initial pack loses that.
     UNSOLICITED = "UNSOLICITED"
+    #: Went the other way: a blank template or covering schedule the auditor
+    #: sent *to* the taxpayer with a request. It is part of the case record -
+    #: what was asked for, in the form it was asked in - and it is emphatically
+    #: not evidence. An empty template read as a register would classify as one,
+    #: contribute nothing to it, and put a population of zero rows behind checks
+    #: that would then report a clean file. So these are stored and never
+    #: parsed, never classified, and never counted as anything the taxpayer sent.
+    OUTBOUND = "OUTBOUND"
 
 
 class ValidationStatus(StrEnum):

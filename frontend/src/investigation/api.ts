@@ -5,7 +5,7 @@ import type {
   AgentFinding, AgentRun, AssessmentView, AuditReport, AuditorDecisionKind, ConfirmationResult,
   ChatView, Correspondence,
   CorrespondenceView,
-  EvidenceView, ExceptionLogView, ExceptionStatus, Finding, FlagDetail, FlagsView,
+  EvidenceView, ExceptionLogView, ExceptionStatus, Finding, FindingDraft, FlagDetail, FlagsView,
   InvestigationSummary, OutcomeView,
   InvestigatorView, MappingWorkView, ReconciliationView, RegulatoryView, ReportTemplate,
   RoundProgress, RoundSummary, SheetMapping,
@@ -435,6 +435,66 @@ export const investigationApi = {
     })
   },
 
+  /**
+   * Records an email the auditor has already sent, with whatever went out with
+   * it. Multipart rather than JSON because the attachments are the point: the
+   * blank schedule the taxpayer is being asked to fill in belongs with the
+   * email that asked for it.
+   */
+  async recordSentCorrespondence(
+    caseId: string,
+    payload: {
+      subject: string
+      body: string
+      recipient?: string
+      sentAt?: string | null
+      kind?: string
+    },
+    files: File[],
+  ): Promise<{ correspondence: Correspondence; rejected: { filename: string; reason: string }[] }> {
+    const form = new FormData()
+    form.append('subject', payload.subject)
+    form.append('body', payload.body)
+    if (payload.recipient) form.append('recipient', payload.recipient)
+    if (payload.sentAt) form.append('sent_at', payload.sentAt)
+    if (payload.kind) form.append('kind', payload.kind)
+    for (const file of files) form.append('files', file)
+    return request(`/cases/${caseId}/investigation/correspondence/sent`, {
+      method: 'POST',
+      body: form,
+    })
+  },
+
+  addCorrespondenceAttachments(
+    caseId: string,
+    correspondenceId: string,
+    files: File[],
+  ): Promise<{ correspondence: Correspondence; rejected: { filename: string; reason: string }[] }> {
+    const form = new FormData()
+    for (const file of files) form.append('files', file)
+    return request(`/cases/${caseId}/investigation/correspondence/${correspondenceId}/attachments`, {
+      method: 'POST',
+      body: form,
+    })
+  },
+
+  removeCorrespondenceAttachment(
+    caseId: string,
+    correspondenceId: string,
+    documentId: string,
+  ): Promise<Correspondence> {
+    return request(
+      `/cases/${caseId}/investigation/correspondence/${correspondenceId}/attachments/${documentId}`,
+      { method: 'DELETE' },
+    )
+  },
+
+  deleteCorrespondence(caseId: string, correspondenceId: string): Promise<void> {
+    return request(`/cases/${caseId}/investigation/correspondence/${correspondenceId}`, {
+      method: 'DELETE',
+    })
+  },
+
   updateCorrespondence(
     caseId: string,
     correspondenceId: string,
@@ -474,6 +534,36 @@ export const investigationApi = {
     })
   },
 
+  findings(caseId: string): Promise<Finding[]> {
+    return request(`/cases/${caseId}/investigation/findings`)
+  },
+
+  /** Records a finding the auditor found themselves, against no flag. */
+  addFinding(caseId: string, draft: FindingDraft): Promise<Finding> {
+    return request(`/cases/${caseId}/investigation/findings`, {
+      method: 'POST',
+      body: JSON.stringify({
+        title: draft.title,
+        statement: draft.statement,
+        status: draft.status,
+        category: draft.category,
+        rationale: draft.rationale,
+        amount: draft.amount,
+        vat_impact: draft.vatImpact,
+        period_from: draft.periodFrom,
+        period_to: draft.periodTo,
+        related_reference: draft.relatedReference,
+        related_document_id: draft.relatedDocumentId,
+        regulatory_reference: draft.regulatoryReference,
+        regulation_version_id: draft.regulationVersionId,
+        regulation_article: draft.regulationArticle,
+        supporting_evidence: draft.supportingEvidence,
+        attachment_document_ids: draft.attachmentDocumentIds,
+        auditor_comment: draft.auditorComment,
+      }),
+    })
+  },
+
   updateFinding(
     caseId: string,
     findingId: string,
@@ -483,6 +573,10 @@ export const investigationApi = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     })
+  },
+
+  async deleteFinding(caseId: string, findingId: string): Promise<void> {
+    await request(`/cases/${caseId}/investigation/findings/${findingId}`, { method: 'DELETE' })
   },
 
   /* --------------------------------------------------------- audit report */

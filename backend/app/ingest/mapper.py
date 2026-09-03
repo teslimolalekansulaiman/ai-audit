@@ -145,6 +145,25 @@ class Mapping:
         """Every required field bound, and nothing left for a person to settle."""
         return not self.unresolved_required and not self.ambiguous
 
+    @property
+    def unmapped_headers(self) -> tuple[str, ...]:
+        """Columns of this sheet that no canonical field was bound to.
+
+        The other half of the mapping report, and the half nothing used to say.
+        An absent field is a column the schema expected and the file did not
+        supply; an unmapped header is a column the file supplied and the schema
+        has no field for - a duty the engine does not read, a reference number
+        the taxpayer's system adds, or a column the vocabulary simply failed to
+        recognise. All three are the same fact to an auditor asking whether this
+        file is the shape the engine thinks it is, and the last of them is a gap
+        in the engine rather than in the file. Reporting the headers verbatim is
+        what makes that arguable: nothing here decides which of the three it is.
+        """
+        bound = {b.column_index for b in self.bindings if b.column_index is not None}
+        return tuple(
+            header for index, header in enumerate(self.headers) if index not in bound and str(header).strip()
+        )
+
     def failure(self) -> str | None:
         """The Critical field-mapping failure, if there is one.
 
@@ -175,6 +194,7 @@ class Mapping:
             "fingerprint": self.fingerprint,
             "bindings": [binding.as_dict() for binding in self.bindings],
             "complete": self.complete,
+            "unmapped_headers": list(self.unmapped_headers),
         }
 
     @classmethod
@@ -396,12 +416,81 @@ def map_headers(
     )
 
 
+def compose(group: list[object], header: list[object]) -> list[object]:
+    """One header row from a group row and the sub-header beneath it.
+
+    Accounting exports group their figure columns and label the group once:
+    "Opening balance" over "Debit | Credit", "Movement" over another pair,
+    "Closing balance" over a third. Read a row at a time, all six of those
+    columns are headed either "Debit" or "Credit" - three columns with each
+    label, and nothing to say which is which. The mapper then binds the period
+    movement to the opening balance and every figure downstream is a different
+    number than the auditor believes they are reading.
+
+    So the group label is carried down onto the columns it spans. A merged cell
+    reaches us as a value in its first column and nothing in the rest, which is
+    what the forward fill reconstructs. It is only carried onto a column that
+    has a sub-header of its own: an unlabelled column between groups - the
+    currency column an accounting system slips in - belongs to no group, and
+    lending it the label to its left would invent a heading the file never had.
+    """
+    composed: list[object] = []
+    carried = ""
+    for index in range(max(len(group), len(header))):
+        above = str(group[index]).strip() if index < len(group) and group[index] is not None else ""
+        below = str(header[index]).strip() if index < len(header) and header[index] is not None else ""
+        if above:
+            carried = above
+        if not below:
+            # Vertically merged - the label spans both rows and means itself.
+            composed.append(above)
+            continue
+        composed.append(f"{carried} {below}".strip() if carried else below)
+    return composed
+
+
+def _is_label_row(row: list[object]) -> bool:
+    """Whether a row could be a heading at all: text, and no figures."""
+    cells = [str(cell).strip() for cell in row if cell is not None and str(cell).strip()]
+    return bool(cells) and not any(_looks_numeric(cell) for cell in cells)
+
+
+def _bound_count(headers: list[object], kind: DocumentKind) -> int:
+    """How many canonical fields this header row actually binds."""
+    mapping = map_headers(headers, kind)
+    return sum(
+        1
+        for binding in mapping.bindings
+        if binding.resolution in (Resolution.MATCHED, Resolution.PROFILE)
+    )
+
+
+def header_at(rows: list[list[object]], index: int, kind: DocumentKind) -> list[object]:
+    """The header at one row, with the group row above it folded in where that helps.
+
+    Composed only when composing binds strictly more of the schema. A sheet with
+    an ordinary single-row header composes to something worse - every column
+    prefixed with whatever sat above it - and is left alone.
+    """
+    row = list(rows[index]) if index < len(rows) else []
+    if index == 0 or not _is_label_row(rows[index - 1]):
+        return row
+    composed = compose(list(rows[index - 1]), row)
+    return composed if _bound_count(composed, kind) > _bound_count(row, kind) else row
+
+
 def find_header_row(rows: list[list[object]], kind: DocumentKind, *, scan: int = HEADER_SCAN) -> int | None:
-    """The row that binds the most required fields.
+    """The row that binds the most of the schema, required fields first.
 
     Scored rather than taken as the first non-empty row: a register's title
     line, its period line and a merged banner all look like headers to a naive
     reader, and picking one of those makes every row after it an off-by-N.
+
+    Required fields dominate, and everything else bound breaks the tie. Both
+    matter: a grouped header's top row binds the two identifying columns and
+    none of the figures, while the sub-row beneath it binds all of them - so
+    counting only the required fields would stop one row short and read every
+    figure column as unbound.
     """
     required = set(required_fields(kind))
     if not required:
@@ -411,13 +500,6 @@ def find_header_row(rows: list[list[object]], kind: DocumentKind, *, scan: int =
     for index, row in enumerate(rows[:scan]):
         if not any(cell is not None and str(cell).strip() for cell in row):
             continue
-        mapping = map_headers(row, kind, header_row=index)
-        bound = mapping.by_field()
-        hits = sum(
-            1
-            for name in required
-            if (b := bound.get(name)) and b.resolution in (Resolution.MATCHED, Resolution.PROFILE)
-        )
         # A row that is mostly numbers is data, however many headers it seems to
         # match - which is how a first data row wins on a sheet with no header.
         cells = [str(cell).strip() for cell in row if cell is not None and str(cell).strip()]
@@ -425,7 +507,21 @@ def find_header_row(rows: list[list[object]], kind: DocumentKind, *, scan: int =
         if cells and numeric / len(cells) > 0.5:
             continue
 
-        value = hits + 0.01 * len(cells)
+        headers = header_at(rows, index, kind)
+        mapping = map_headers(headers, kind, header_row=index)
+        bound = mapping.by_field()
+        hits = sum(
+            1
+            for name in required
+            if (b := bound.get(name)) and b.resolution in (Resolution.MATCHED, Resolution.PROFILE)
+        )
+        others = sum(
+            1
+            for b in mapping.bindings
+            if b.field not in required and b.resolution in (Resolution.MATCHED, Resolution.PROFILE)
+        )
+
+        value = hits + 0.01 * others
         if value > best_score:
             best_index, best_score = index, value
 

@@ -38,7 +38,9 @@ from ..investigation import schemas as S
 from ..investigation.breakdown import Figure
 from ..investigation.enums import (
     ClassifiedBy,
+    CorrespondenceType,
     EventType,
+    FindingOrigin,
     ReconciliationKind,
     ReportStatus,
     RequestStatus,
@@ -51,6 +53,7 @@ from ..investigation.ingestion import (
 )
 from ..investigation.models import (
     EvidenceSubmission,
+    Finding,
     InvestigationEvent,
     PackSheet,
     RequestItem,
@@ -1210,6 +1213,140 @@ async def draft_findings_correspondence(
     return await service._correspondence_out(session, record)
 
 
+async def _read_uploads(files: list[UploadFile]) -> tuple[list[service.OutboundFile], list[dict]]:
+    """Reads each upload into memory, rejecting anything over the size limit.
+
+    A rejected file never discards the rest: the auditor keeps what went
+    through and is told exactly which file did not, and why.
+    """
+    read: list[service.OutboundFile] = []
+    rejected: list[dict] = []
+    for upload in files:
+        filename = upload.filename or "unnamed"
+        try:
+            data = await upload.read()
+            if len(data) > MAX_UPLOAD_BYTES:
+                rejected.append(
+                    {
+                        "filename": filename,
+                        "reason": f"'{filename}' exceeds the {MAX_UPLOAD_BYTES // (1024 * 1024)} MB limit.",
+                    }
+                )
+                continue
+            read.append((filename, upload.content_type or "", data))
+        finally:
+            await upload.close()
+    return read, rejected
+
+
+@router.post("/correspondence/sent", status_code=http_status.HTTP_201_CREATED)
+async def record_sent_correspondence(
+    case_id: uuid.UUID,
+    actor: Actor,
+    subject: str = Form(..., description="The subject line as it was sent"),
+    body: str = Form(..., description="The email itself, pasted verbatim"),
+    recipient: str = Form(default=""),
+    sent_at: datetime | None = Form(default=None),
+    kind: CorrespondenceType = Form(default=CorrespondenceType.INFORMATION_REQUEST),
+    files: list[UploadFile] = File(default_factory=list),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """Records correspondence the auditor has already sent to the taxpayer.
+
+    The email and whatever went out with it - the blank schedule the taxpayer
+    is being asked to fill in, the covering workbook that says which periods -
+    filed on the case as one record, so what was asked for can be read beside
+    what came back.
+
+    Attachments here went *to* the taxpayer. They are stored and never parsed:
+    an empty template reads as the register it templates, and a register with no
+    rows would pass every check that examined it.
+    """
+    await _require_case(session, case_id)
+    if not subject.strip() or not body.strip():
+        raise HTTPException(
+            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="An email needs a subject and a body before it can be recorded.",
+        )
+
+    uploads, oversized = await _read_uploads(files)
+    record, rejected = await service.record_sent_correspondence(
+        session,
+        case_id,
+        kind=kind,
+        subject=subject,
+        body=body,
+        recipient=recipient,
+        sent_at=sent_at,
+        files=uploads,
+        actor=actor,
+    )
+    return {
+        "correspondence": await service._correspondence_out(session, record),
+        "rejected": oversized + rejected,
+    }
+
+
+@router.post("/correspondence/{correspondence_id}/attachments", status_code=http_status.HTTP_201_CREATED)
+async def attach_to_correspondence(
+    case_id: uuid.UUID,
+    correspondence_id: uuid.UUID,
+    files: list[UploadFile] = File(...),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """Adds a file to correspondence already on the record."""
+    await _require_case(session, case_id)
+    uploads, oversized = await _read_uploads(files)
+    record, rejected = await service.add_correspondence_attachments(
+        session, case_id, correspondence_id, uploads
+    )
+    if record is None:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Correspondence not found.")
+    return {
+        "correspondence": await service._correspondence_out(session, record),
+        "rejected": oversized + rejected,
+    }
+
+
+@router.delete(
+    "/correspondence/{correspondence_id}/attachments/{document_id}",
+    response_model=S.CorrespondenceOut,
+)
+async def detach_from_correspondence(
+    case_id: uuid.UUID,
+    correspondence_id: uuid.UUID,
+    document_id: uuid.UUID,
+    session: AsyncSession = Depends(get_session),
+):
+    """Removes one attachment, and the file with it where nothing else sent it."""
+    await _require_case(session, case_id)
+    record = await service.remove_correspondence_attachment(
+        session, case_id, correspondence_id, document_id
+    )
+    if record is None:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Correspondence not found.")
+    return await service._correspondence_out(session, record)
+
+
+@router.delete("/correspondence/{correspondence_id}", status_code=http_status.HTTP_204_NO_CONTENT)
+async def delete_correspondence(
+    case_id: uuid.UUID, correspondence_id: uuid.UUID, session: AsyncSession = Depends(get_session)
+) -> Response:
+    """Removes a letter the auditor recorded, with anything only it enclosed.
+
+    A drafted letter is not deletable here. It was composed from approved items
+    and superseded by its own later versions, and that sequence is a step the
+    audit took rather than a note filed in the wrong place.
+    """
+    await _require_case(session, case_id)
+    if not await service.delete_recorded_correspondence(session, case_id, correspondence_id):
+        raise HTTPException(
+            status_code=http_status.HTTP_404_NOT_FOUND,
+            detail="No recorded correspondence with that id is on this case.",
+        )
+    return Response(status_code=http_status.HTTP_204_NO_CONTENT)
+
+
 @router.patch("/correspondence/{correspondence_id}", response_model=S.CorrespondenceOut)
 async def edit_correspondence(
     case_id: uuid.UUID,
@@ -1334,6 +1471,40 @@ async def reopen_investigation(
     return {"reopened": True, "retained_version": record.version}
 
 
+@router.get("/findings", response_model=list[S.FindingOut])
+async def read_findings(case_id: uuid.UUID, session: AsyncSession = Depends(get_session)):
+    """Every finding on the case, whichever route it took onto the file."""
+    await _require_case(session, case_id)
+    return await outcome_service.findings_for(session, case_id)
+
+
+@router.post("/findings", response_model=S.FindingOut, status_code=http_status.HTTP_201_CREATED)
+async def add_finding(
+    case_id: uuid.UUID,
+    payload: S.FindingCreate,
+    actor: Actor,
+    session: AsyncSession = Depends(get_session),
+):
+    """Records a finding the auditor found themselves.
+
+    Nothing here is derived from a rule, so nothing here claims to be: the
+    finding is stored as auditor-added and carries the name of whoever wrote
+    it. A title and a description are the only things required - a VAT impact
+    they have not worked out yet is left unset, because zero is a measurement
+    and "not established" is not.
+    """
+    await _require_case(session, case_id)
+    if not payload.title.strip() or not payload.statement.strip():
+        raise HTTPException(
+            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="A finding needs a title and a description.",
+        )
+    payload.created_by = actor  # the caller's claim about who they are is not evidence
+    record = await service.create_finding(session, case_id, payload)
+    findings = await outcome_service.findings_for(session, case_id)
+    return next(f for f in findings if f.id == record.id)
+
+
 @router.patch("/findings/{finding_id}", response_model=S.FindingOut)
 async def edit_finding(
     case_id: uuid.UUID,
@@ -1348,6 +1519,39 @@ async def edit_finding(
         raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Finding not found.")
     findings = await outcome_service.findings_for(session, case_id)
     return next(f for f in findings if f.id == finding_id)
+
+
+async def _auditor_finding(session: AsyncSession, case_id: uuid.UUID, finding_id: uuid.UUID) -> Finding:
+    """One finding the auditor wrote, or a 404/409 saying why not.
+
+    A system-confirmed finding is refused rather than silently accepted: it is
+    the record of a decision on a flag, and attaching files to it or deleting
+    it would edit that record from the side.
+    """
+    record = await session.get(Finding, finding_id)
+    if record is None or record.case_id != case_id:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Finding not found.")
+    if record.origin is not FindingOrigin.AUDITOR_ADDED:
+        raise HTTPException(
+            status_code=http_status.HTTP_409_CONFLICT,
+            detail=(
+                "This finding was confirmed from an audit flag. It is edited through its wording "
+                "and figures, and reversed by deciding the flag again."
+            ),
+        )
+    return record
+
+
+@router.delete("/findings/{finding_id}", status_code=http_status.HTTP_204_NO_CONTENT)
+async def remove_finding(
+    case_id: uuid.UUID,
+    finding_id: uuid.UUID,
+    session: AsyncSession = Depends(get_session),
+):
+    """Removes a finding the auditor wrote. A confirmed one is refused."""
+    await _require_case(session, case_id)
+    record = await _auditor_finding(session, case_id, finding_id)
+    await service.delete_finding(session, record)
 
 
 # ------------------------------------------------- tab 8: the audit report

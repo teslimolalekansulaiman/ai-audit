@@ -255,21 +255,51 @@ def _findings_text(findings: list[dict]) -> str:
     blocks = []
     for index, finding in enumerate(findings, start=1):
         lines = [f"Finding {index} - {finding.get('title') or finding.get('flag_code', '')}"]
+        # Where it came from is part of the finding. One confirmed from a check
+        # has a rule, a population and a measured figure behind it; one the
+        # auditor raised themselves has their judgement, and letting the two
+        # read identically would overstate the second.
+        if finding.get("origin") == "AUDITOR_ADDED":
+            lines.append("Raised by the auditor during the audit, not by an automated check.")
         if finding.get("statement"):
             lines.append(finding["statement"])
+        period = _finding_period(finding)
+        if period:
+            lines.append(f"Period concerned: {period}")
         amount, impact = _money(finding.get("amount")), _money(finding.get("vat_impact"))
         if amount:
             lines.append(f"Amount concerned: {amount}")
         if impact:
             lines.append(f"VAT impact: {impact}")
+        if finding.get("related_reference"):
+            lines.append(f"Related document or transaction: {finding['related_reference']}")
         if finding.get("regulatory_reference"):
             lines.append(f"Relevant requirement: {finding['regulatory_reference']}")
-        if finding.get("supporting_evidence"):
-            lines.append("Supporting evidence: " + ", ".join(finding["supporting_evidence"]))
+        evidence = list(finding.get("supporting_evidence") or [])
+        evidence += [
+            attachment["filename"]
+            for attachment in (finding.get("attachments") or [])
+            if attachment.get("filename")
+        ]
+        if evidence:
+            lines.append("Supporting evidence: " + ", ".join(dict.fromkeys(evidence)))
         if finding.get("auditor_comment"):
             lines.append(f"Auditor comment: {finding['auditor_comment']}")
         blocks.append("\n".join(lines))
     return "\n\n".join(blocks)
+
+
+def _finding_period(finding: dict) -> str:
+    """The months a finding is about, where the auditor narrowed them.
+
+    Silent where they did not: an audit covering a year and a finding covering
+    all of it are the same statement, and repeating the case period against
+    every finding says nothing while looking like it does.
+    """
+    start, end = finding.get("period_from"), finding.get("period_to")
+    if start and end:
+        return f"{start} to {end}"
+    return start or end or ""
 
 
 def _assessment_text(findings: list[dict]) -> str:
@@ -304,7 +334,10 @@ def _assessment_text(findings: list[dict]) -> str:
 
 def _indicator_outcomes(snapshot: dict) -> list[str]:
     """Each risk indicator and where the investigation left it."""
-    confirmed = {f.get("flag_id") for f in snapshot.get("findings", [])}
+    # Only the flag-backed findings say anything about an indicator. An
+    # auditor-added one answers no flag, and letting its empty flag_id into the
+    # set would match any issue whose own flag_id was missing.
+    confirmed = {f.get("flag_id") for f in snapshot.get("findings", []) if f.get("flag_id")}
     resolved = {i.get("flag_id") for i in snapshot.get("resolved_issues", [])}
     out = []
     for issue in snapshot.get("issues", []):

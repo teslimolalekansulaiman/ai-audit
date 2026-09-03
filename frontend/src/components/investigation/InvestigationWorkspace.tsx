@@ -4,8 +4,10 @@ import type {
   EvidenceView, InvestigationSummary, OutcomeView, TimelineEntry,
 } from '../../investigation/types'
 import {
-  DEFAULT_ANALYSIS_SECTION, INVESTIGATION_TABS,
-  type AnalysisSectionKey, type InvestigationTabKey,
+  DEFAULT_ANALYSIS_SECTION, DEFAULT_DOCUMENT_SECTION, DEFAULT_FINDINGS_SECTION,
+  DOCUMENT_SECTIONS, FINDINGS_SECTIONS, INVESTIGATION_TABS,
+  type AnalysisSectionKey, type DocumentSectionKey, type FindingsSectionKey,
+  type InvestigationTabKey,
 } from '../../navigation'
 import { StateNotice } from '../StateNotice'
 import { AnalysisTab } from './AnalysisTab'
@@ -15,10 +17,18 @@ import { DataDocumentsTab } from './DataDocumentsTab'
 import { FindingsTab } from './FindingsTab'
 import { HistoryTab } from './HistoryTab'
 import { JourneyStrip } from './JourneyStrip'
+import { ReportTab } from './ReportTab'
 import { RequestTracking } from './RequestTracking'
+import { TaxpayerCorrespondenceTab } from './TaxpayerCorrespondenceTab'
 
 interface Props {
   caseId: string
+  /**
+   * The period under audit. Passed down so a finding the auditor writes opens
+   * on the case's own dates rather than blank - retyping them is how a typo
+   * reaches an assessment.
+   */
+  auditPeriod: { from: string; to: string }
   tab: InvestigationTabKey
   onSelectTab: (tab: InvestigationTabKey) => void
 }
@@ -32,11 +42,16 @@ interface Props {
  * the outcome - sits inside one of those three now, because the auditor is
  * working a case rather than touring an architecture.
  *
+ * Documents holds two sections, the way Analysis holds four: what was asked of
+ * the taxpayer, and what came back. The ask used to live nowhere - a case could
+ * say what the platform proposed to write and what arrived, and nothing about
+ * the email that actually went out or the blank schedule enclosed with it.
+ *
  * The round belongs to the workspace rather than to a tab: an auditor looking
  * at round 2 is looking at round 2 everywhere, and having each screen carry
  * its own selector made that a thing to remember.
  */
-export function InvestigationWorkspace({ caseId, tab, onSelectTab }: Props) {
+export function InvestigationWorkspace({ caseId, auditPeriod, tab, onSelectTab }: Props) {
   const [summary, setSummary] = useState<InvestigationSummary | null>(null)
   const [outcome, setOutcome] = useState<OutcomeView | null>(null)
   const [evidence, setEvidence] = useState<EvidenceView | null>(null)
@@ -51,6 +66,11 @@ export function InvestigationWorkspace({ caseId, tab, onSelectTab }: Props) {
   const [chatQuestion, setChatQuestion] = useState('')
   const [historyOpen, setHistoryOpen] = useState(false)
   const [section, setSection] = useState<AnalysisSectionKey>(DEFAULT_ANALYSIS_SECTION)
+  /** Documents holds two: what we asked for, and what came back. */
+  const [documentSection, setDocumentSection] =
+    useState<DocumentSectionKey>(DEFAULT_DOCUMENT_SECTION)
+  const [findingsSection, setFindingsSection] =
+    useState<FindingsSectionKey>(DEFAULT_FINDINGS_SECTION)
   /** null means "latest"; a number pins every tab to that round. */
   const [pinnedRound, setPinnedRound] = useState<number | null>(null)
 
@@ -232,21 +252,34 @@ export function InvestigationWorkspace({ caseId, tab, onSelectTab }: Props) {
           know to reach what changed. */}
       {tab === 'documents' ? (
         <div className="space-y-5">
-          {hasRequests && evidence ? (
-            <section>
-              <h2 className="text-sm font-semibold text-slate-900">
-                Requested and received · round {evidence.roundNumber}
-              </h2>
-              <p className="mt-0.5 mb-3 text-xs text-slate-500">
-                What was asked of the taxpayer, how far each answer got, and anything that arrived
-                against nothing we asked for.
-              </p>
-              <RequestTracking caseId={caseId} view={evidence} onRefresh={refresh} />
-            </section>
-          ) : null}
-          <DataDocumentsTab caseId={caseId} summary={summary} isRunning={isRunning}
-                            onRefresh={refresh} onRunRound={runRound}
-                            onClearAnalysis={clearAnalysis} />
+          <SectionChips
+            label="Document sections"
+            sections={DOCUMENT_SECTIONS}
+            active={documentSection}
+            onSelect={setDocumentSection}
+          />
+
+          {documentSection === 'correspondence' ? (
+            <TaxpayerCorrespondenceTab caseId={caseId} />
+          ) : (
+            <>
+              {hasRequests && evidence ? (
+                <section>
+                  <h2 className="text-sm font-semibold text-slate-900">
+                    Requested and received · round {evidence.roundNumber}
+                  </h2>
+                  <p className="mt-0.5 mb-3 text-xs text-slate-500">
+                    What was asked of the taxpayer, how far each answer got, and anything that arrived
+                    against nothing we asked for.
+                  </p>
+                  <RequestTracking caseId={caseId} view={evidence} onRefresh={refresh} />
+                </section>
+              ) : null}
+              <DataDocumentsTab caseId={caseId} summary={summary} isRunning={isRunning}
+                                onRefresh={refresh} onRunRound={runRound}
+                                onClearAnalysis={clearAnalysis} />
+            </>
+          )}
         </div>
       ) : null}
 
@@ -264,9 +297,32 @@ export function InvestigationWorkspace({ caseId, tab, onSelectTab }: Props) {
       ) : null}
 
       {tab === 'findings' ? (
-        outcome
-          ? <FindingsTab caseId={caseId} view={outcome} onRefresh={refresh} />
-          : <StateNotice tone="loading" title="Loading" message="Fetching the outcome." />
+        <div className="space-y-5">
+          <SectionChips
+            label="Findings sections"
+            sections={FINDINGS_SECTIONS}
+            active={findingsSection}
+            onSelect={setFindingsSection}
+          />
+
+          {findingsSection === 'report' ? (
+            <ReportTab
+              caseId={caseId}
+              finalized={outcome ? outcome.status === 'FINALIZED' : null}
+              onGoToOutcome={() => setFindingsSection('findings')}
+            />
+          ) : outcome ? (
+            <FindingsTab
+              caseId={caseId}
+              auditPeriod={auditPeriod}
+              view={outcome}
+              onRefresh={refresh}
+              onGoToReport={() => setFindingsSection('report')}
+            />
+          ) : (
+            <StateNotice tone="loading" title="Loading" message="Fetching the outcome." />
+          )}
+        </div>
       ) : null}
 
       {/* History is reachable from every tab and is a destination on none of
@@ -303,5 +359,42 @@ export function InvestigationWorkspace({ caseId, tab, onSelectTab }: Props) {
         onClose={() => setChatOpen(false)}
       />
     </div>
+  )
+}
+
+/**
+ * The second level inside a tab, as chips.
+ *
+ * Chips rather than another underlined row: the tab bar above is already
+ * underlined, and a third control shaped like it reads as the same one moved
+ * rather than as a level below it. Shared by Documents and by Findings so the
+ * two second levels are visibly the same kind of thing.
+ */
+function SectionChips<K extends string>({
+  label, sections, active, onSelect,
+}: {
+  label: string
+  sections: readonly { key: K; label: string }[]
+  active: K
+  onSelect: (key: K) => void
+}) {
+  return (
+    <nav className="flex flex-wrap items-center gap-1.5" aria-label={label}>
+      {sections.map((entry) => (
+        <button
+          key={entry.key}
+          type="button"
+          onClick={() => onSelect(entry.key)}
+          aria-current={active === entry.key ? 'page' : undefined}
+          className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+            active === entry.key
+              ? 'bg-slate-900 text-white'
+              : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:text-slate-900 hover:ring-slate-300'
+          }`}
+        >
+          {entry.label}
+        </button>
+      ))}
+    </nav>
   )
 }

@@ -43,6 +43,7 @@ from .enums import (
     Applicability,
     AuditorDecision,
     ClassifiedBy,
+    CorrespondenceOrigin,
     CorrespondenceStatus,
     CorrespondenceType,
     DatasetKind,
@@ -51,6 +52,8 @@ from .enums import (
     EvidenceStatus,
     ExceptionStatus,
     ExplanationCategory,
+    FindingOrigin,
+    FindingStatus,
     FlagStatus,
     LifecycleTransition,
     OutcomeStatus,
@@ -180,6 +183,12 @@ class Dataset(Base):
     row_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     skipped_rows: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
     missing_fields: Mapped[list] = mapped_column(ARRAY(Text), nullable=False, default=list)
+    #: Headers the file carried that no canonical field was bound to. The other
+    #: direction of the same question ``missing_fields`` answers: one says what
+    #: the schema expected and the file did not supply, this says what the file
+    #: supplied and the schema does not read. An auditor asking whether this
+    #: export is the shape the engine assumes needs both.
+    unmapped_columns: Mapped[list] = mapped_column(ARRAY(Text), nullable=False, default=list)
     parse_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     period_from: Mapped[date | None] = mapped_column(Date, nullable=True)
     period_to: Mapped[date | None] = mapped_column(Date, nullable=True)
@@ -629,43 +638,133 @@ class FlagDecision(Base):
 
 
 class Finding(Base):
-    """Created only by a CONFIRM_FINDING decision. Never by the engine.
+    """Written by an auditor. Never by the engine.
 
-    Every reportable attribute is the auditor's to write. The system seeds them
-    from the flag it was confirmed on; from that point the recorded values are
-    authoritative and the engine never writes over them.
+    Two routes reach this table and neither of them is automatic. One is a
+    CONFIRM_FINDING decision on a flag the engine raised: the system seeds the
+    wording and figures from that flag so the auditor has somewhere to start,
+    and from that point the recorded values are authoritative and the engine
+    never writes over them. The other is the auditor writing one themselves,
+    against no flag at all - the audit found something the rulebook does not
+    look for, and a platform with nowhere to put that either loses it or
+    pushes the auditor to force it into the nearest rule that half fits.
+
+    So :attr:`flag_id` and :attr:`decision_id` are nullable, and :attr:`origin`
+    says which route was taken. What that distinction protects is the report: a
+    system-confirmed finding has a rule, a population and a measured figure
+    behind it, an auditor-added one has the auditor's judgement, and a reader
+    is entitled to know which they are looking at.
     """
 
     __tablename__ = "findings"
 
     id: Mapped[uuid.UUID] = _pk()
     case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("audit_cases.id", ondelete="CASCADE"), index=True)
-    flag_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("audit_flags.id", ondelete="CASCADE"), unique=True)
-    decision_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("flag_decisions.id", ondelete="CASCADE"))
+    #: The flag this was confirmed on. Null on an auditor-added finding, which
+    #: is why the uniqueness here is over the flags that exist: Postgres does
+    #: not consider two nulls equal, so any number of findings may have none.
+    flag_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("audit_flags.id", ondelete="CASCADE"), unique=True, nullable=True
+    )
+    decision_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("flag_decisions.id", ondelete="CASCADE"), nullable=True
+    )
+    origin: Mapped[FindingOrigin] = mapped_column(
+        SAEnum(FindingOrigin, name="finding_origin"),
+        nullable=False,
+        default=FindingOrigin.SYSTEM_CONFIRMED,
+        server_default=FindingOrigin.SYSTEM_CONFIRMED.value,
+        index=True,
+    )
+    #: How settled it is. Only CONFIRMED reaches the report.
+    status: Mapped[FindingStatus] = mapped_column(
+        SAEnum(FindingStatus, name="finding_status"),
+        nullable=False,
+        default=FindingStatus.CONFIRMED,
+        server_default=FindingStatus.CONFIRMED.value,
+    )
     round_number: Mapped[int] = mapped_column(Integer, nullable=False)
     #: The short title the report and the taxpayer letter both use.
     title: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
     statement: Mapped[str] = mapped_column(Text, nullable=False)
     #: Why the auditor reached it. Internal; never sent to the taxpayer.
     rationale: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    #: What kind of issue it is, in the same vocabulary the rules use, so an
+    #: auditor-added finding sorts and reports beside the ones the engine
+    #: raised rather than under a heading of its own.
+    category: Mapped[RuleCategory | None] = mapped_column(
+        SAEnum(RuleCategory, name="rule_category"), nullable=True
+    )
+    #: The period the finding is about, which is not always the case period -
+    #: an audit covering a year can find something in one month of it, and an
+    #: assessment has to say which.
+    period_from: Mapped[date | None] = mapped_column(Date, nullable=True)
+    period_to: Mapped[date | None] = mapped_column(Date, nullable=True)
+    #: The document, invoice or transaction it was seen on, as the auditor
+    #: refers to it. Free text because the reference an auditor has is an
+    #: invoice number on one case and a GL line on the next.
+    related_reference: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    #: Set when that reference is a document already on the case.
+    related_document_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("case_documents.id", ondelete="SET NULL"), nullable=True
+    )
     amount: Mapped[Decimal | None] = _money(nullable=True)
     vat_impact: Mapped[Decimal | None] = _money(nullable=True)
     regulatory_reference: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    #: Where that reference was picked from the loaded corpus rather than
+    #: typed. Both are legitimate - a corpus that has not been ingested yet is
+    #: not a reason to refuse the auditor a citation they know - but only a
+    #: picked one can be resolved back to a passage, so they are not conflated.
+    regulation_version_id: Mapped[uuid.UUID | None] = mapped_column(PgUUID(as_uuid=True), nullable=True)
+    regulation_article: Mapped[str] = mapped_column(String(80), nullable=False, server_default="")
     supporting_evidence: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
     auditor_comment: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
     #: True once the auditor has changed any field the system seeded.
     auditor_edited: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    #: Who wrote it. Recorded on an auditor-added finding, where there is no
+    #: decision row carrying the name.
+    created_by: Mapped[str] = mapped_column(String(120), nullable=False, server_default="")
     created_at: Mapped[datetime] = _now()
     updated_at: Mapped[datetime] = _now()
 
 
+class FindingAttachment(Base):
+    """One file the auditor attached to a finding they wrote.
+
+    A link rather than a column, because the file is as often something already
+    on the case - the register the exception was seen in - as it is a new
+    screenshot, and the case file should point at one copy either way.
+    """
+
+    __tablename__ = "finding_attachments"
+    __table_args__ = (UniqueConstraint("finding_id", "document_id", name="uq_finding_attachment"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    finding_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("findings.id", ondelete="CASCADE"), index=True)
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("case_documents.id", ondelete="CASCADE"), index=True
+    )
+    #: What the auditor says the file shows. The platform does not read a
+    #: working paper, so this is the only description of it that means anything.
+    note: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    created_at: Mapped[datetime] = _now()
+
+
 # ------------------------------------------------------- taxpayer correspondence
 class Correspondence(Base):
-    """A drafted letter to the taxpayer, always editable and never auto-sent.
+    """One letter to the taxpayer: drafted here, or sent elsewhere and recorded.
 
     Kept apart from the structured TaxpayerRequest it was drafted from, so the
     ask and its wording can each change without disturbing the other, and so a
     findings communication - which has no request behind it - fits the same shape.
+
+    A recorded letter is the same row with :attr:`origin` set to ``RECORDED``:
+    the email an auditor actually sent, pasted in afterwards with the workbooks
+    that went out attached to it. It shares this table rather than getting its
+    own because the question the case file has to answer is "what has the
+    taxpayer been told", and an answer split across two tables is one an auditor
+    has to assemble. What separates the two is enforced rather than implied: a
+    new draft never supersedes a record of something already sent.
     """
 
     __tablename__ = "correspondence"
@@ -688,6 +787,20 @@ class Correspondence(Base):
         nullable=False,
         default=CorrespondenceStatus.DRAFT,
     )
+    #: Whether the platform composed this or the auditor recorded what they sent.
+    origin: Mapped[CorrespondenceOrigin] = mapped_column(
+        SAEnum(CorrespondenceOrigin, name="correspondence_origin"),
+        nullable=False,
+        default=CorrespondenceOrigin.COMPOSED,
+        index=True,
+    )
+    #: Who it went to, as the auditor addressed them. Free text: a taxpayer
+    #: contact is an email address on one case and a person's name on the next,
+    #: and demanding one shape would lose the other.
+    recipient: Mapped[str] = mapped_column(String(255), nullable=False, server_default="")
+    #: When it actually went out. Set on a recorded letter, and the thing that
+    #: distinguishes correspondence from a draft of it.
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     round_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
     subject: Mapped[str] = mapped_column(Text, nullable=False)
@@ -702,6 +815,37 @@ class Correspondence(Base):
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = _now()
     updated_at: Mapped[datetime] = _now()
+
+    attachments: Mapped[list["CorrespondenceAttachment"]] = relationship(
+        cascade="all, delete-orphan", lazy="selectin", order_by="CorrespondenceAttachment.created_at"
+    )
+
+
+class CorrespondenceAttachment(Base):
+    """One workbook that went out with a letter.
+
+    A link rather than a column on the document, because the same blank template
+    is sent again with the follow-up and the case file should say so once per
+    letter rather than hold two copies of an identical file.
+    """
+
+    __tablename__ = "correspondence_attachments"
+    __table_args__ = (
+        UniqueConstraint("correspondence_id", "document_id", name="uq_correspondence_attachment"),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    correspondence_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("correspondence.id", ondelete="CASCADE"), index=True
+    )
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("case_documents.id", ondelete="CASCADE"), index=True
+    )
+    #: What the auditor said this attachment is for, in their words. The
+    #: platform does not read the file, so this is the only description of it
+    #: that means anything.
+    note: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    created_at: Mapped[datetime] = _now()
 
 
 # --------------------------------------------------- finalized investigation
@@ -1198,6 +1342,57 @@ class LedgerAccount(Base):
     def period_movement(self) -> Decimal:
         """Debit less credit for the period, which is how a control account moves."""
         return (self.period_debit or Decimal("0.00")) - (self.period_credit or Decimal("0.00"))
+
+
+class CustomsDeclarationLine(Base):
+    """One line of a customs register, in either direction.
+
+    Imports and exports share this table the way the two invoice registers share
+    theirs: a declaration has the same shape whichever way the goods went, and
+    the dataset's kind says which way it was. Held as data rather than as an
+    untyped row for the same reason a bank statement is - the questions asked of
+    it are arithmetic, and none of them can be asked of text.
+    """
+
+    __tablename__ = "customs_declarations"
+
+    id: Mapped[uuid.UUID] = _pk()
+    dataset_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("datasets.id", ondelete="CASCADE"), index=True)
+    row_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    #: The declaration's number, and the provisional one some systems issue
+    #: when it is lodged. Either identifies the movement; both are kept because
+    #: a register carrying only one of them is still a register.
+    declaration_number: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
+    provisional_number: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
+    declaration_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
+    #: The same date in the calendar it was filed under, as written. Text, and
+    #: never converted: 1447/07/07 read as a Gregorian year is six centuries out.
+    hijri_date: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    #: "Importer/exporter" is one column on a real declaration. Stored under a
+    #: name that does not pick a side.
+    trader_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    trader_vatin: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    origin_country: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    destination_country: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    hs_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    #: What the invoice behind the declaration was written in, and how much of
+    #: the goods it covered. Recorded as stated: the value below is already in
+    #: riyals, so nothing here converts anything.
+    invoice_quantity: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)
+    invoice_currency: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    #: Weights, held at the precision the file stated them. Not money: rounding
+    #: a weight to the minor unit of a currency states something the file did not.
+    gross_weight: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)
+    net_weight: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)
+    customs_value: Mapped[Decimal | None] = _money(nullable=True)
+    customs_duty: Mapped[Decimal | None] = _money(nullable=True)
+    #: Imports only: duty and the VAT paid at the border, where the file states
+    #: them. None means the file did not say, which is not the same as nothing
+    #: having been paid. Nothing is charged on an export, so an export register
+    #: leaves both empty and no check reads them.
+    import_vat: Mapped[Decimal | None] = _money(nullable=True)
+    raw: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
 
 
 class SpecException(Base):

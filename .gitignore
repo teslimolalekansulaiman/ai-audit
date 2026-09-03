@@ -1,5 +1,7 @@
 # Node
 node_modules/
+# Vite's dependency cache, which lands wherever it was started from.
+.vite/
 dist/
 *.local
 npm-debug.log*
