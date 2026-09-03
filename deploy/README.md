@@ -249,17 +249,74 @@ message about log storage rather than about permissions.
 
 ## 7 · Build and deploy
 
+There are two deployments:
+
+| | branch | service | database | who it is for |
+|---|---|---|---|---|
+| **stable** | `main` | `eaudit-app` | `audit` | the link your team has |
+| **dev** | `staging` | `eaudit-dev` | `audit_dev` | a branch, to be looked at |
+
+Same image, same region, same Cloud SQL instance, same model sidecar. A
+different service, a different database and a different secret — so a dev
+migration, a dev seed or a dev upload cannot reach the data people are looking
+at. Both scale to zero, so the second one adds nothing to the idle bill:
+Cloud SQL is billed per *instance*, and there is still one instance.
+
+Deploy with the script, not the raw build:
+
 ```bash
-gcloud builds submit --config deploy/cloudbuild.sidecar.yaml \
-  --substitutions=SHORT_SHA="$(git rev-parse --short HEAD)",_REGION="$REGION",\
-_SQL_INSTANCE="$SQL_INSTANCE",_RUN_SA="$RUN_SA",\
-_NETWORK=eaudit-net,_SUBNET=eaudit-subnet,\
-_INVOKER=domain:example.com
+deploy/deploy.sh dev        # from staging
+deploy/deploy.sh stable     # from main, and it asks first
 ```
 
-Build both images, run the migration as a **gated job**, deploy, then set the
-service's IAM policy. A failed migration fails the build, so no revision ever
-serves against a schema that did not apply.
+It resolves the project, the SQL connection name, the runtime service account
+and your current branch itself, refuses to deploy stable from anything but
+`main`, prints what it is about to do, and asks before touching the deployment
+people are using. Nothing comes from an exported shell variable — see the
+warning below for why that matters more than it sounds.
+
+A new environment needs its database once, before its first deploy:
+
+```bash
+deploy/new-environment.sh dev
+```
+
+That creates the database and its user on the existing instance, generates the
+password, writes the connection string straight into Secret Manager, and never
+prints it — so there is no password to keep in a shell that might reconnect.
+
+Demonstration data, per environment and separately, because it writes:
+
+```bash
+deploy/seed.sh dev
+```
+
+The build itself builds both images, runs the migration as a **gated job**,
+deploys, then sets the service's IAM policy. A failed migration fails the
+build, so no revision ever serves against a schema that did not apply.
+
+### Deploying on every push
+
+```bash
+deploy/auto-deploy.sh dev            # push to staging -> deploy dev
+deploy/auto-deploy.sh dev --status
+deploy/auto-deploy.sh dev --off
+```
+
+A Cloud Build trigger running the same config the manual script runs, so the
+two cannot drift. It needs the repository connected to Cloud Build once —
+**Cloud Build → Triggers → Connect Repository** in the console, which installs
+the Cloud Build GitHub App and needs someone who can authorise that on GitHub.
+
+The trigger's substitutions are frozen when it is created, so re-run the script
+after changing anything in `deploy/environments.sh`.
+
+`stable` refuses unless you pass `--i-mean-it`. A trigger cannot stop and ask,
+and every push to `main` would reach your team with nothing in between; that is
+reasonable once `main` is protected and only reached through review, and worth
+saying out loud rather than inheriting.
+
+Adding a third environment is adding a block to `deploy/environments.sh`.
 
 **Pass `SHORT_SHA` explicitly.** It is populated only for trigger-fired builds;
 a manual `gcloud builds submit` leaves it empty, which produces an image tag
@@ -278,7 +335,9 @@ rollback to that tag will not reproduce them.
 
 `deploy/cloudbuild.single.yaml` is the same deployment without a model: one
 container, `LLM_TARGET=echo`, and the platform says so on every screen that
-would have used one. Every deterministic rule, reconciliation and report works
+would have used one. It takes the same substitutions, so
+`deploy/deploy.sh` can be pointed at it by editing one line if an environment
+should run without a model. Every deterministic rule, reconciliation and report works
 without a model, so it is a real option and not a broken build.
 
 ### The model, and what it costs to run on a CPU
