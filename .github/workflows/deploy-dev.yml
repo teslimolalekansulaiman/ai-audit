@@ -47,8 +47,8 @@ jobs:
       - id: auth
         uses: google-github-actions/auth@v2
         with:
-          workload_identity_provider: WORKLOAD_IDENTITY_PROVIDER
-          service_account: DEPLOYER_SERVICE_ACCOUNT
+          workload_identity_provider: projects/531453292736/locations/global/workloadIdentityPools/github/providers/github-oidc
+          service_account: eaudit-deployer@emea-gcp-ema-tt-605a5-sbx-1.iam.gserviceaccount.com
 
       - uses: google-github-actions/setup-gcloud@v2
 
