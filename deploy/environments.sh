@@ -70,8 +70,27 @@ if [ -z "${PROJECT}" ] || [ "${PROJECT}" = "(unset)" ]; then
 fi
 
 RUN_SA="eaudit-run@${PROJECT}.iam.gserviceaccount.com"
-if ! gcloud iam service-accounts describe "${RUN_SA}" >/dev/null 2>&1; then
-  echo "WARNING: ${RUN_SA} does not exist; the service will run as the" >&2
-  echo "         default compute account, which carries project Editor." >&2
-  RUN_SA=""
+
+# Absent and unreadable are not the same answer, and treating them alike is a
+# security downgrade rather than a warning. A caller who cannot read service
+# accounts - the GitHub Actions deployer, for one - saw "does not exist", and
+# the deployment fell back to the default compute account, which carries
+# project Editor. Quietly widening what the service runs as, because a lookup
+# was refused.
+#
+# So a refusal keeps the configured account and says it could not check, and
+# only a genuine absence falls back.
+if ! _sa_error="$(gcloud iam service-accounts describe "${RUN_SA}" 2>&1 >/dev/null)"; then
+  case "${_sa_error}" in
+    *PERMISSION_DENIED*|*FORBIDDEN*|*forbidden*|*does\ not\ have*|*Permission*denied*)
+      echo "NOTE: cannot read ${RUN_SA} from here, so it was not verified." >&2
+      echo "      Using it as configured, which is the safe assumption." >&2
+      ;;
+    *)
+      echo "WARNING: ${RUN_SA} does not exist; the service will run as the" >&2
+      echo "         default compute account, which carries project Editor." >&2
+      RUN_SA=""
+      ;;
+  esac
 fi
+unset _sa_error

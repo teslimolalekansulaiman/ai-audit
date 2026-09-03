@@ -77,7 +77,18 @@ fi
 # Start a build, and read what deploy.sh looks up before submitting one.
 # Not Editor: a workflow file is easier to change than a permission is to
 # notice, so what it can reach is worth keeping small.
-for role in cloudbuild.builds.editor cloudsql.viewer run.viewer secretmanager.viewer; do
+#
+# serviceusage.serviceUsageConsumer is the one that is not obvious. Without it
+# `gcloud builds submit` fails with a message about the staging bucket -
+# "forbidden from accessing the bucket ... or if the user has the
+# serviceusage.services.use permission" - which reads as a storage problem and
+# is not one. Calling an API against a project needs permission to use that
+# project's quota, and this is that permission.
+#
+# iam.serviceAccountViewer only so environments.sh can confirm the runtime
+# account exists. It cannot change one, and cannot act as one.
+for role in cloudbuild.builds.editor serviceusage.serviceUsageConsumer \
+            iam.serviceAccountViewer cloudsql.viewer run.viewer secretmanager.viewer; do
   gcloud projects add-iam-policy-binding "${PROJECT}" \
     --member="serviceAccount:${DEPLOYER}" --role="roles/${role}" \
     --condition=None --format=none --quiet
