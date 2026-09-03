@@ -1546,6 +1546,71 @@ class CorrespondenceView(Model):
     items: list[CorrespondenceOut]
 
 
+# ------------------------------------------------------------- completeness
+class AskedOut(Model):
+    """One thing the taxpayer was asked to send, and what answered it."""
+
+    source: str
+    source_label: str
+    document_kind: str | None
+    document_label: str
+    what: str
+    #: For an emailed ask, the words it was read from - verbatim, in the
+    #: language they were written in, and verified against the email.
+    quote: str
+    origin: str
+    answered_by: list[str]
+    arrived: bool
+    #: Where this ask stands, in the four words the solution design settles on:
+    #: RECEIVED, MISSING, INCOMPLETE, NEEDS_REVIEW. The last two are the pair
+    #: that earns its place - one is a defect the taxpayer must fix, the other
+    #: is the check saying it cannot decide, and a chase written from the
+    #: second should not have been sent.
+    state: str
+    state_label: str
+
+
+class GapOut(Model):
+    """One difference between what was asked for and what came back.
+
+    No severity and no score. What a gap means is the auditor's to decide, and
+    a number here would be the platform deciding it for them.
+    """
+
+    code: str
+    headline: str
+    detail: str
+    document_kind: str | None
+    evidence: list[str]
+
+
+class CompletenessBasisOut(Model):
+    """What the comparison could read. Shown beside the result, never behind it."""
+
+    letters_recorded: int
+    letters_read: int
+    letters_reason: str
+    quotes_discarded: int
+    templates_sent: int
+    templates_read: int
+    templates_unreadable: list[str]
+    request_items: int
+    documents_received: int
+
+
+class CompletenessView(Model):
+    """What was asked for on this case, against what the taxpayer sent."""
+
+    asked: list[AskedOut]
+    gaps: list[GapOut]
+    received: list[str]
+    basis: CompletenessBasisOut
+    #: Set when there was nothing to compare, with the reason. A screen with no
+    #: gaps and no reason means the comparison ran and found none; one with a
+    #: reason means it did not run.
+    not_run: str
+
+
 class DraftRequestBody(BaseModel):
     """Draft a letter for one already-created taxpayer request."""
 

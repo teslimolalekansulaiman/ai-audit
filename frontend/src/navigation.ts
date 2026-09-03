@@ -20,17 +20,23 @@ export const INVESTIGATION_TABS = [
 ] as const
 
 /**
- * Documents holds two sections, in the order the work happens.
+ * Documents holds three sections, in the order the work happens.
  *
  * An audit starts by asking: an email goes to the taxpayer saying what is
  * required and enclosing the schedule they are to fill in. What comes back is
  * the pack. Those are two different things - one is what we said, the other is
  * what we were given - and keeping the record of the ask beside the answers is
  * what lets an auditor read a file against what was actually requested.
+ *
+ * The third is that reading, done: the ask and the answers set against each
+ * other. Three things asked and one returned, or a schedule that came back
+ * with two columns gone, are both visible only by holding the two sections
+ * either side of it together, and every auditor was doing that from memory.
  */
 export const DOCUMENT_SECTIONS = [
   { key: 'correspondence', label: 'Correspondence to taxpayer' },
   { key: 'received', label: 'Received documents' },
+  { key: 'completeness', label: 'Completeness' },
 ] as const
 
 /**

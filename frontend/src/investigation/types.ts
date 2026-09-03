@@ -1059,6 +1059,64 @@ export interface OutcomeView {
   history: OutcomeVersion[]
 }
 
+/* -------------------------------------------------------------- completeness */
+
+/** Where the knowledge that something was asked for came from. */
+export type AskSource = 'REQUEST_ITEM' | 'EMAIL' | 'TEMPLATE'
+
+/** Where one ask stands. The last two are the pair that earns its place: one
+ *  is a defect the taxpayer must fix, the other is the check saying it cannot
+ *  decide, and a chase written from the second should not have been sent. */
+export type AskState = 'RECEIVED' | 'MISSING' | 'INCOMPLETE' | 'NEEDS_REVIEW'
+
+export interface AskedItem {
+  source: AskSource
+  sourceLabel: string
+  documentKind: string | null
+  documentLabel: string
+  what: string
+  /** For an emailed ask, the words it was read from - verbatim, and verified
+   *  against the email before it reached here. */
+  quote: string
+  origin: string
+  answeredBy: string[]
+  arrived: boolean
+  state: AskState
+  stateLabel: string
+}
+
+/** One difference between what was asked for and what came back. */
+export interface CompletenessGap {
+  code: string
+  headline: string
+  detail: string
+  documentKind: string | null
+  evidence: string[]
+}
+
+/** What the comparison could read. Shown beside the result, never behind it. */
+export interface CompletenessBasis {
+  lettersRecorded: number
+  lettersRead: number
+  lettersReason: string
+  quotesDiscarded: number
+  templatesSent: number
+  templatesRead: number
+  templatesUnreadable: string[]
+  requestItems: number
+  documentsReceived: number
+}
+
+export interface CompletenessView {
+  asked: AskedItem[]
+  gaps: CompletenessGap[]
+  received: string[]
+  basis: CompletenessBasis
+  /** Set when there was nothing to compare. No gaps and no reason means the
+   *  comparison ran and found none; a reason means it did not run. */
+  notRun: string
+}
+
 /* ------------------------------------------------------------- audit report */
 export type ReportState = 'DRAFT' | 'IN_REVIEW' | 'APPROVED' | 'SUPERSEDED'
 export type BlockSource = 'POPULATED' | 'NEEDS_AUDITOR_INPUT' | 'AUDITOR_EDITED' | 'DRAFTED'

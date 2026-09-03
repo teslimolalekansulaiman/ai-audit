@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import services
+from ..ai import AskedForAgent
 from ..db import get_session
 from ..domain.documents import (
     DOCUMENT_KIND_LABELS,
@@ -25,6 +26,7 @@ from ..investigation import (
     agent_service,
     breakdown,
     chat_service,
+    completeness,
     docx_template,
     mappings,
     progress,
@@ -66,6 +68,16 @@ from ..rag import source as rag_source
 router = APIRouter(prefix="/cases/{case_id}/investigation", tags=["investigation"])
 
 RoundParam = Query(default=None, description="Round to view; defaults to the latest")
+
+
+#: How the screen names each route an ask reached the record by. An auditor
+#: weighing a gap needs to know whether the ask was one they built item by item
+#: or one a model read out of their prose.
+_ASK_SOURCE_LABELS = {
+    completeness.AskSource.REQUEST_ITEM: "On the evidence request",
+    completeness.AskSource.EMAIL: "Read from the email you sent",
+    completeness.AskSource.TEMPLATE: "A schedule you sent to be filled in",
+}
 
 
 async def _require_case(session: AsyncSession, case_id: uuid.UUID):
@@ -1162,6 +1174,70 @@ async def read_correspondence(case_id: uuid.UUID, session: AsyncSession = Depend
     """The correspondence history: every draft and approved letter on the case."""
     await _require_case(session, case_id)
     return await service.correspondence_view(session, case_id)
+
+
+@router.get("/completeness", response_model=S.CompletenessView)
+async def read_completeness(case_id: uuid.UUID, session: AsyncSession = Depends(get_session)):
+    """What was asked of the taxpayer, against what they sent back.
+
+    The emails are read by the configured model and the comparison is done here,
+    so a case with no model still gets the structured request and the workbooks
+    compared, and is told which half it is missing rather than shown a clean
+    screen it has not earned.
+    """
+    case = await _require_case(session, case_id)
+    llm, _sink = build_traced_llm_service()
+    result = await completeness.assess(
+        session, case_id, agent=AskedForAgent(llm), case_number=case.case_number
+    )
+    return _completeness_out(result)
+
+
+def _completeness_out(result: completeness.Completeness) -> S.CompletenessView:
+    """The comparison as the screen reads it."""
+    return S.CompletenessView(
+        asked=[
+            S.AskedOut(
+                source=item.source.value,
+                source_label=_ASK_SOURCE_LABELS[item.source],
+                document_kind=item.document_kind.value if item.document_kind else None,
+                document_label=(
+                    DOCUMENT_KIND_LABELS.get(item.document_kind, "") if item.document_kind else ""
+                ),
+                what=item.what,
+                quote=item.quote,
+                origin=item.origin,
+                answered_by=list(item.answered_by),
+                arrived=item.arrived,
+                state=item.state.value,
+                state_label=completeness.ASK_STATE_LABELS[item.state],
+            )
+            for item in result.asked
+        ],
+        gaps=[
+            S.GapOut(
+                code=gap.code.value,
+                headline=gap.headline,
+                detail=gap.detail,
+                document_kind=gap.document_kind.value if gap.document_kind else None,
+                evidence=list(gap.evidence),
+            )
+            for gap in result.gaps
+        ],
+        received=list(result.received),
+        basis=S.CompletenessBasisOut(
+            letters_recorded=result.basis.letters_recorded,
+            letters_read=result.basis.letters_read,
+            letters_reason=result.basis.letters_reason,
+            quotes_discarded=result.basis.quotes_discarded,
+            templates_sent=result.basis.templates_sent,
+            templates_read=result.basis.templates_read,
+            templates_unreadable=list(result.basis.templates_unreadable),
+            request_items=result.basis.request_items,
+            documents_received=result.basis.documents_received,
+        ),
+        not_run=result.not_run,
+    )
 
 
 @router.post(

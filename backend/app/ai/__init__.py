@@ -23,6 +23,7 @@ without their machinery being duplicated.
 from .agents import (
     Agent,
     AgentSpec,
+    AskedForAgent,
     AuditReportAgent,
     CaseDraftAgent,
     DocumentAnalysisAgent,
@@ -49,6 +50,7 @@ from .tools import Tool, ToolCall, ToolContext, ToolError
 __all__ = [
     "Agent",
     "AgentSpec",
+    "AskedForAgent",
     "Breach",
     "CaseContext",
     "CaseFacts",

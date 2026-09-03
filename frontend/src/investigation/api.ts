@@ -3,7 +3,7 @@
 import { ApiError } from '../lib/api'
 import type {
   AgentFinding, AgentRun, AssessmentView, AuditReport, AuditorDecisionKind, ConfirmationResult,
-  ChatView, Correspondence,
+  ChatView, CompletenessView, Correspondence,
   CorrespondenceView,
   EvidenceView, ExceptionLogView, ExceptionStatus, Finding, FindingDraft, FlagDetail, FlagsView,
   InvestigationSummary, OutcomeView,
@@ -408,6 +408,11 @@ export const investigationApi = {
     return request(`/cases/${caseId}/investigation/recommendations/${recommendationId}`, {
       method: 'DELETE',
     })
+  },
+
+  /* ------------------------------------------------------------ completeness */
+  completeness(caseId: string): Promise<CompletenessView> {
+    return request(`/cases/${caseId}/investigation/completeness`)
   },
 
   /* ------------------------------------------------ taxpayer correspondence */

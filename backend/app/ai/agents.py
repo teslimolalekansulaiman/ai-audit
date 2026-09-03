@@ -203,6 +203,27 @@ def _hypothesis_prose(parsed: dict[str, object] | None) -> str:
     return "\n".join(lines)
 
 
+class AskedForAgent(Agent):
+    """Reads an email the auditor sent and lists what it asks the taxpayer for.
+
+    The one semantic question in the completeness check. What was asked for sits
+    in prose, in whichever language the auditor wrote, and a keyword list over
+    it would work for the emails we happened to see and silently under-report
+    every other one. What the model returns is quoted back from the email and
+    checked against it before anything is counted.
+    """
+
+    spec = AgentSpec(
+        name="asked_for",
+        role=ModelRole.DOCUMENT_ANALYSIS,
+        prompt=prompts.ASKED_FOR,
+        requires=requires(Capability.JSON_OUTPUT),
+    )
+
+    async def run(self, *, case_id: str, kinds: str, subject: str, body: str) -> str:
+        return await self._complete(case_id=case_id, kinds=kinds, subject=subject, body=body)
+
+
 class CaseDraftAgent(Agent):
     """Drafts a fictitious taxpayer and case for an auditor to review and edit."""
 

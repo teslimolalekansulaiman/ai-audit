@@ -12,6 +12,7 @@ import {
 import { StateNotice } from '../StateNotice'
 import { AnalysisTab } from './AnalysisTab'
 import { CaseChat, CaseChatButton } from './CaseChat'
+import { CompletenessTab } from './CompletenessTab'
 import { RoundProgressModal } from './RoundProgressModal'
 import { DataDocumentsTab } from './DataDocumentsTab'
 import { FindingsTab } from './FindingsTab'
@@ -261,6 +262,8 @@ export function InvestigationWorkspace({ caseId, auditPeriod, tab, onSelectTab }
 
           {documentSection === 'correspondence' ? (
             <TaxpayerCorrespondenceTab caseId={caseId} />
+          ) : documentSection === 'completeness' ? (
+            <CompletenessTab caseId={caseId} key={`completeness:${reload}`} />
           ) : (
             <>
               {hasRequests && evidence ? (
