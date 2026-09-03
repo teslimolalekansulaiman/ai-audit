@@ -1542,49 +1542,6 @@ async def _auditor_finding(session: AsyncSession, case_id: uuid.UUID, finding_id
     return record
 
 
-@router.post("/findings/{finding_id}/attachments")
-async def attach_to_finding(
-    case_id: uuid.UUID,
-    finding_id: uuid.UUID,
-    files: list[UploadFile] = File(..., description="The auditor's own supporting files"),
-    session: AsyncSession = Depends(get_session),
-):
-    """Files the auditor's own papers against a finding they wrote.
-
-    Stored as working papers: never classified, never parsed, and never counted
-    among the documents the taxpayer sent. A screenshot of a ledger extract is
-    not the ledger, and a platform that filed it as one would put a population
-    of nothing behind the checks that read it.
-    """
-    await _require_case(session, case_id)
-    record = await _auditor_finding(session, case_id, finding_id)
-    uploads, oversized = await _read_uploads(files)
-    rejected = await service.attach_finding_files(session, record, uploads)
-    findings = await outcome_service.findings_for(session, case_id)
-    return {
-        "finding": next(f for f in findings if f.id == finding_id),
-        "rejected": oversized + rejected,
-    }
-
-
-@router.delete("/findings/{finding_id}/attachments/{document_id}")
-async def detach_from_finding(
-    case_id: uuid.UUID,
-    finding_id: uuid.UUID,
-    document_id: uuid.UUID,
-    session: AsyncSession = Depends(get_session),
-):
-    """Removes one file from a finding. Only a working paper is deleted with it."""
-    await _require_case(session, case_id)
-    record = await _auditor_finding(session, case_id, finding_id)
-    if not await service.remove_finding_attachment(session, record, document_id):
-        raise HTTPException(
-            status_code=http_status.HTTP_404_NOT_FOUND, detail="That file is not on this finding."
-        )
-    findings = await outcome_service.findings_for(session, case_id)
-    return {"finding": next(f for f in findings if f.id == finding_id)}
-
-
 @router.delete("/findings/{finding_id}", status_code=http_status.HTTP_204_NO_CONTENT)
 async def remove_finding(
     case_id: uuid.UUID,

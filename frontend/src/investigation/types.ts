@@ -920,13 +920,12 @@ export type FindingOrigin = 'SYSTEM_CONFIRMED' | 'AUDITOR_ADDED'
 /** How settled a finding is. Only CONFIRMED reaches the report. */
 export type FindingStatus = 'POTENTIAL_ISSUE' | 'CONFIRMED' | 'REQUIRES_FURTHER_INVESTIGATION'
 
+/** A document already on the case that a finding cites. Never an upload. */
 export interface FindingAttachment {
   documentId: string
   filename: string
   sizeBytes: number
   note: string
-  /** The auditor's own paper rather than something the taxpayer produced. */
-  workingPaper: boolean
   uploadedAt: string
 }
 

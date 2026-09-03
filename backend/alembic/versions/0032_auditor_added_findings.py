@@ -98,13 +98,6 @@ def upgrade() -> None:
     op.create_index("ix_finding_attachments_finding_id", "finding_attachments", ["finding_id"])
     op.create_index("ix_finding_attachments_document_id", "finding_attachments", ["document_id"])
 
-    # The auditor's own paper - a screenshot, a workpaper extract - is neither
-    # sent nor received, so it is neither correspondence nor evidence, and it
-    # stays out of the pack for the reason OUTBOUND does: a file the taxpayer
-    # never produced must not be counted among the files they did.
-    with op.get_context().autocommit_block():
-        op.execute("ALTER TYPE document_pack ADD VALUE IF NOT EXISTS 'WORKING_PAPER'")
-
 
 def downgrade() -> None:
     op.drop_index("ix_finding_attachments_document_id", table_name="finding_attachments")

@@ -3279,7 +3279,6 @@ async def finding_attachments_for(
                 CaseDocument.id,
                 CaseDocument.filename,
                 CaseDocument.size_bytes,
-                CaseDocument.pack,
                 CaseDocument.uploaded_at,
             ).where(CaseDocument.id.in_([link.document_id for link in links]))
         )
@@ -3297,60 +3296,10 @@ async def finding_attachments_for(
                 filename=row.filename,
                 size_bytes=row.size_bytes,
                 note=link.note,
-                working_paper=row.pack is DocumentPack.WORKING_PAPER,
                 uploaded_at=row.uploaded_at,
             )
         )
     return out
-
-
-async def store_working_paper(
-    session: AsyncSession, case_id: uuid.UUID, filename: str, content_type: str, data: bytes
-) -> CaseDocument:
-    """Files one of the auditor's own papers against the case.
-
-    Not the inbound path, and for the same reason outbound files are not: this
-    file did not come from the taxpayer. Nothing is classified and no dataset is
-    built, so a screenshot of a ledger extract can never be counted as the
-    ledger, and the population behind every check is unchanged by attaching it.
-
-    Any file type is accepted. A working paper is as often a photograph or a PDF
-    as a workbook, and refusing everything but a spreadsheet would push the
-    auditor to keep their evidence somewhere the case file cannot see.
-
-    Attaching the same paper to a second finding is not a second document; a
-    file already on the case as something the *taxpayer* sent is refused, so
-    that what was received and what we made are never confused in the record.
-    """
-    digest = checksum(data)
-    existing = await session.scalar(
-        select(CaseDocument).where(CaseDocument.case_id == case_id, CaseDocument.sha256 == digest)
-    )
-    if existing is not None:
-        if existing.pack is not DocumentPack.WORKING_PAPER:
-            raise SpreadsheetError(
-                f"'{existing.filename}' is already on this case as a document that was received or "
-                "sent. Attach it to the finding from the case file rather than uploading it again."
-            )
-        return existing
-
-    document = CaseDocument(
-        case_id=case_id,
-        document_kind=DocumentKind.OTHER,
-        pack=DocumentPack.WORKING_PAPER,
-        # Nothing will validate it, so nothing may claim it was validated.
-        validation_status=ValidationStatus.UPLOADED,
-        filename=filename,
-        content_type=content_type or "application/octet-stream",
-        size_bytes=len(data),
-        sha256=digest,
-        sheet_names=[],
-        total_rows=0,
-        data=data,
-    )
-    session.add(document)
-    await session.flush()
-    return document
 
 
 async def _link_finding_documents(
@@ -3362,8 +3311,10 @@ async def _link_finding_documents(
 ) -> None:
     """Points a finding at documents already on the case.
 
-    A document id naming something on another case is dropped rather than
-    linked: a finding must not cite a file this taxpayer never had.
+    Only ever a link. Nothing is uploaded here and nothing is copied - the
+    evidence behind a finding is a document the taxpayer sent, sitting where it
+    already sits, and a document id naming something on another case is dropped
+    rather than linked: a finding must not cite a file this taxpayer never had.
     """
     links = await finding_attachment_links(session, record.id)
     wanted = list(dict.fromkeys(document_ids))
@@ -3381,27 +3332,11 @@ async def _link_finding_documents(
         )
         wanted = [document_id for document_id in wanted if document_id in on_case]
 
-    if replace and links:
-        # Working papers the auditor uploaded are attached by upload rather than
-        # by id, so a replacement list that does not mention them must not
-        # silently detach them.
-        keep = set(
-            (
-                await session.execute(
-                    select(CaseDocument.id).where(
-                        CaseDocument.id.in_([link.document_id for link in links]),
-                        CaseDocument.pack == DocumentPack.WORKING_PAPER,
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
-        keeping, dropping = [], []
+    if replace:
+        keeping = [link for link in links if link.document_id in wanted]
         for link in links:
-            (keeping if link.document_id in wanted or link.document_id in keep else dropping).append(link)
-        for link in dropping:
-            await session.delete(link)
+            if link not in keeping:
+                await session.delete(link)
         links = keeping
 
     held = {link.document_id for link in links}
@@ -3471,89 +3406,21 @@ async def create_finding(session: AsyncSession, case_id: uuid.UUID, payload: S.F
     return record
 
 
-async def attach_finding_files(
-    session: AsyncSession,
-    record: Finding,
-    files: Sequence[OutboundFile],
-) -> list[dict]:
-    """Stores the auditor's own files and hangs them off a finding.
-
-    Reports the ones that could not be stored rather than failing the batch:
-    one rejected screenshot must not lose the four that were fine.
-    """
-    rejected: list[dict] = []
-    held = {link.document_id for link in await finding_attachment_links(session, record.id)}
-    for filename, content_type, data in files:
-        try:
-            document = await store_working_paper(session, record.case_id, filename, content_type, data)
-        except SpreadsheetError as error:
-            rejected.append({"filename": filename, "reason": str(error)})
-            continue
-        if document.id in held:
-            continue
-        session.add(FindingAttachment(finding_id=record.id, document_id=document.id))
-        held.add(document.id)
-    await session.flush()
-    return rejected
-
-
-async def remove_finding_attachment(session: AsyncSession, record: Finding, document_id: uuid.UUID) -> bool:
-    """Detaches one file, and discards it if it was ours and nothing else holds it."""
-    link = await session.scalar(
-        select(FindingAttachment).where(
-            FindingAttachment.finding_id == record.id, FindingAttachment.document_id == document_id
-        )
-    )
-    if link is None:
-        return False
-    await session.delete(link)
-    await session.flush()
-    await _discard_unheld_working_paper(session, record.case_id, document_id)
-    return True
-
-
-async def _discard_unheld_working_paper(
-    session: AsyncSession, case_id: uuid.UUID, document_id: uuid.UUID
-) -> None:
-    """Deletes a working paper no finding points at any more.
-
-    Scoped to working papers on purpose: everything else on the case was either
-    received or sent, and neither is removed as a side effect of editing a
-    finding.
-    """
-    still_held = await session.scalar(
-        select(func.count())
-        .select_from(FindingAttachment)
-        .where(FindingAttachment.document_id == document_id)
-    )
-    if still_held:
-        return
-    document = await session.scalar(
-        select(CaseDocument).where(
-            CaseDocument.id == document_id,
-            CaseDocument.case_id == case_id,
-            CaseDocument.pack == DocumentPack.WORKING_PAPER,
-        )
-    )
-    if document is not None:
-        await session.delete(document)
-        await session.flush()
-
-
 async def delete_finding(session: AsyncSession, record: Finding) -> None:
-    """Removes a finding the auditor wrote, and the papers only it held.
+    """Removes a finding the auditor wrote, and only the finding.
 
     Only an auditor-added one. A system-confirmed finding is the record of a
     decision somebody made on a flag, and removing it would leave the decision
     standing with nothing to show for it - that one is reversed by deciding the
     flag again, not by deleting the trail.
+
+    The documents it cited are untouched. They are the taxpayer's, they were on
+    the case before this finding and they stay on it after: deleting a finding
+    is not a route to deleting evidence.
     """
-    documents = [link.document_id for link in await finding_attachment_links(session, record.id)]
     case_id, title, round_number = record.case_id, record.title, record.round_number
     await session.delete(record)
     await session.flush()
-    for document_id in documents:
-        await _discard_unheld_working_paper(session, case_id, document_id)
     await record_event(
         session,
         case_id=case_id,

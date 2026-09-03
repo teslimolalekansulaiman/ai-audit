@@ -1380,17 +1380,18 @@ class DecisionBody(BaseModel):
 
 # --------------------------------------------------------------- findings
 class FindingAttachmentOut(Model):
-    """One file behind a finding: a working paper, or a document already on file."""
+    """One document on the case that a finding cites.
+
+    Always a document that is already here - nothing is uploaded against a
+    finding. What stands behind a finding is what the taxpayer produced, and
+    letting the auditor add files at this point would put something they made
+    themselves into the same list as something they were given.
+    """
 
     document_id: uuid.UUID
     filename: str
     size_bytes: int
     note: str = ""
-    #: True where the file is the auditor's own working paper rather than
-    #: something the taxpayer produced. The distinction is the point: a
-    #: screenshot of a spreadsheet is not evidence from the taxpayer, and a
-    #: report that presented it as such would overstate what was received.
-    working_paper: bool = False
     uploaded_at: datetime
 
 

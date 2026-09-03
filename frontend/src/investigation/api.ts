@@ -575,41 +575,6 @@ export const investigationApi = {
     })
   },
 
-  /**
-   * Uploads the auditor's own supporting files onto a finding they wrote.
-   *
-   * A rejected file never discards the rest, so the answer carries both what
-   * went on and what did not, with the reason.
-   */
-  async attachToFinding(
-    caseId: string,
-    findingId: string,
-    files: File[],
-  ): Promise<{ finding: Finding; rejected: { filename: string; reason: string }[] }> {
-    const form = new FormData()
-    for (const file of files) form.append('files', file)
-    const result = await request<{
-      finding: Finding
-      rejected?: { filename: string; reason: string }[]
-    }>(`/cases/${caseId}/investigation/findings/${findingId}/attachments`, {
-      method: 'POST',
-      body: form,
-    })
-    return { finding: result.finding, rejected: result.rejected ?? [] }
-  },
-
-  async detachFromFinding(
-    caseId: string,
-    findingId: string,
-    documentId: string,
-  ): Promise<Finding> {
-    const result = await request<{ finding: Finding }>(
-      `/cases/${caseId}/investigation/findings/${findingId}/attachments/${documentId}`,
-      { method: 'DELETE' },
-    )
-    return result.finding
-  },
-
   async deleteFinding(caseId: string, findingId: string): Promise<void> {
     await request(`/cases/${caseId}/investigation/findings/${findingId}`, { method: 'DELETE' })
   },

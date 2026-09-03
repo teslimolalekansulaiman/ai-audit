@@ -9,8 +9,7 @@ import type { ArticleSummary, RegulationDocument } from '../../regulations/types
 import { useModalDismiss } from '../../hooks/useModalDismiss'
 import { caseApi } from '../../lib/api'
 import type { CaseDocument } from '../../types'
-import { formatBytes } from '../../lib/format'
-import { CloseIcon, UploadIcon } from '../Icons'
+import { CloseIcon } from '../Icons'
 import { StateNotice } from '../StateNotice'
 
 const STATUSES: FindingStatus[] = ['POTENTIAL_ISSUE', 'CONFIRMED', 'REQUIRES_FURTHER_INVESTIGATION']
@@ -66,9 +65,7 @@ function draftFrom(finding: Finding): FindingDraft {
     regulationVersionId: finding.regulationVersionId,
     regulationArticle: finding.regulationArticle,
     supportingEvidence: finding.supportingEvidence,
-    attachmentDocumentIds: finding.attachments
-      .filter((attachment) => !attachment.workingPaper)
-      .map((attachment) => attachment.documentId),
+    attachmentDocumentIds: finding.attachments.map((attachment) => attachment.documentId),
     auditorComment: finding.auditorComment,
   }
 }
@@ -108,11 +105,9 @@ export function AddFindingModal({
   const [draft, setDraft] = useState<FindingDraft>(
     editing ? draftFrom(editing) : emptyDraft(period),
   )
-  const [files, setFiles] = useState<File[]>([])
   const [documents, setDocuments] = useState<CaseDocument[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [rejected, setRejected] = useState<{ filename: string; reason: string }[]>([])
   const firstField = useRef<HTMLInputElement>(null)
 
   useModalDismiss(onClose)
@@ -137,45 +132,34 @@ export function AddFindingModal({
 
   async function save() {
     if (!ready) return
-    setBusy(true); setError(null); setRejected([])
+    setBusy(true); setError(null)
     try {
-      const saved = editing
-        ? await investigationApi.updateFinding(caseId, editing.id, {
-            title: draft.title,
-            statement: draft.statement,
-            status: draft.status,
-            category: draft.category,
-            rationale: draft.rationale,
-            amount: draft.amount,
-            vat_impact: draft.vatImpact,
-            period_from: draft.periodFrom,
-            period_to: draft.periodTo,
-            related_reference: draft.relatedReference,
-            related_document_id: draft.relatedDocumentId,
-            regulatory_reference: draft.regulatoryReference,
-            regulation_version_id: draft.regulationVersionId,
-            regulation_article: draft.regulationArticle,
-            supporting_evidence: draft.supportingEvidence,
-            attachment_document_ids: draft.attachmentDocumentIds,
-            auditor_comment: draft.auditorComment,
-            // Every optional field is sent, including the empty ones. The API
-            // reads a field sent as null as "erase it" and an absent one as
-            // "leave it", and this form knows the whole state of the finding —
-            // so a box the auditor emptied is emptied on the record too.
-          })
-        : await investigationApi.addFinding(caseId, draft)
-
-      if (files.length > 0) {
-        const result = await investigationApi.attachToFinding(caseId, saved.id, files)
-        if (result.rejected.length > 0) {
-          // The finding is saved; only some files are not. Saying so and
-          // staying open is the honest outcome — closing would look like the
-          // whole thing worked.
-          setRejected(result.rejected)
-          setFiles([])
-          onSaved()
-          return
-        }
+      if (editing) {
+        await investigationApi.updateFinding(caseId, editing.id, {
+          title: draft.title,
+          statement: draft.statement,
+          status: draft.status,
+          category: draft.category,
+          rationale: draft.rationale,
+          amount: draft.amount,
+          vat_impact: draft.vatImpact,
+          period_from: draft.periodFrom,
+          period_to: draft.periodTo,
+          related_reference: draft.relatedReference,
+          related_document_id: draft.relatedDocumentId,
+          regulatory_reference: draft.regulatoryReference,
+          regulation_version_id: draft.regulationVersionId,
+          regulation_article: draft.regulationArticle,
+          supporting_evidence: draft.supportingEvidence,
+          attachment_document_ids: draft.attachmentDocumentIds,
+          auditor_comment: draft.auditorComment,
+          // Every optional field is sent, including the empty ones. The API
+          // reads a field sent as null as "erase it" and an absent one as
+          // "leave it", and this form knows the whole state of the finding —
+          // so a box the auditor emptied is emptied on the record too.
+        })
+      } else {
+        await investigationApi.addFinding(caseId, draft)
       }
       onSaved()
       onClose()
@@ -337,8 +321,6 @@ export function AddFindingModal({
                 onChange={(ids) => set('attachmentDocumentIds', ids)}
               />
             ) : null}
-            {editing ? <ExistingAttachments caseId={caseId} finding={editing} onChanged={onSaved} /> : null}
-            <FilePicker files={files} disabled={busy} onChange={setFiles} />
           </Section>
 
           <label className="block">
@@ -348,22 +330,6 @@ export function AddFindingModal({
                    placeholder="Anything the next reader should know."
                    className="field-input mt-1" />
           </label>
-
-          {rejected.length > 0 ? (
-            <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3" role="alert">
-              <p className="text-sm font-semibold text-amber-900">
-                The finding was saved. {rejected.length} file
-                {rejected.length === 1 ? ' was' : 's were'} not attached.
-              </p>
-              <ul className="mt-1.5 space-y-1">
-                {rejected.map((entry) => (
-                  <li key={entry.filename} className="text-sm text-amber-800">
-                    <span className="font-medium">{entry.filename}</span> — {entry.reason}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
 
           {error ? <StateNotice tone="error" title="Not saved" message={error} /> : null}
         </div>
@@ -675,136 +641,6 @@ function DocumentPicker({
           </li>
         ))}
       </ul>
-    </div>
-  )
-}
-
-/** Files already hanging off a finding being edited, with a way to drop one. */
-function ExistingAttachments({
-  caseId, finding, onChanged,
-}: {
-  caseId: string
-  finding: Finding
-  onChanged: () => void
-}) {
-  const [attachments, setAttachments] = useState(finding.attachments.filter((a) => a.workingPaper))
-  const [busy, setBusy] = useState<string | null>(null)
-
-  if (attachments.length === 0) return null
-
-  async function detach(documentId: string) {
-    setBusy(documentId)
-    try {
-      const updated = await investigationApi.detachFromFinding(caseId, finding.id, documentId)
-      setAttachments(updated.attachments.filter((a) => a.workingPaper))
-      onChanged()
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  return (
-    <div>
-      <span className={LABEL}>Your files already on this finding</span>
-      <ul className="mt-1 space-y-1.5">
-        {attachments.map((attachment) => (
-          <li key={attachment.documentId}
-              className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
-            <span className="min-w-0 flex-1 truncate text-sm text-slate-700">{attachment.filename}</span>
-            <span className="shrink-0 text-xs text-slate-400">{formatBytes(attachment.sizeBytes)}</span>
-            <button type="button" aria-label={`Remove ${attachment.filename}`}
-                    disabled={busy === attachment.documentId}
-                    onClick={() => void detach(attachment.documentId)}
-                    className="shrink-0 rounded p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700">
-              <CloseIcon className="h-4 w-4" />
-            </button>
-          </li>
-        ))}
-      </ul>
-    </div>
-  )
-}
-
-/**
- * The auditor's own files: a screenshot, a workpaper extract, a PDF.
- *
- * Any type is accepted, and none of it is read. These are stored as working
- * papers and never as evidence — a screenshot of a ledger extract is not the
- * ledger, and a platform that filed it as one would put a population of nothing
- * behind every check that read it.
- */
-function FilePicker({
-  files, disabled, onChange,
-}: {
-  files: File[]
-  disabled: boolean
-  onChange: (files: File[]) => void
-}) {
-  const inputRef = useRef<HTMLInputElement>(null)
-  const [dragging, setDragging] = useState(false)
-  const depth = useRef(0)
-
-  function add(incoming: FileList | null) {
-    if (!incoming || incoming.length === 0) return
-    const existing = new Set(files.map((file) => `${file.name}:${file.size}`))
-    onChange([
-      ...files,
-      ...Array.from(incoming).filter((file) => !existing.has(`${file.name}:${file.size}`)),
-    ])
-  }
-
-  return (
-    <div>
-      <span className={LABEL}>Attach your own files</span>
-      <div
-        data-testid="finding-dropzone"
-        onDragEnter={(event) => { event.preventDefault(); depth.current += 1; setDragging(true) }}
-        onDragOver={(event) => event.preventDefault()}
-        onDragLeave={(event) => {
-          event.preventDefault()
-          depth.current -= 1
-          if (depth.current <= 0) { depth.current = 0; setDragging(false) }
-        }}
-        onDrop={(event) => {
-          event.preventDefault(); depth.current = 0; setDragging(false); add(event.dataTransfer.files)
-        }}
-        className={`mt-1 flex flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed
-                    px-6 py-5 text-center transition ${
-                      dragging ? 'border-brand-600 bg-brand-50' : 'border-slate-300 bg-slate-50/60'
-                    }`}
-      >
-        <UploadIcon className="h-5 w-5 text-slate-400" />
-        <p className="text-sm text-slate-600">
-          {dragging ? 'Drop them here' : 'Drop a screenshot or workpaper, or browse'}
-        </p>
-        <p className="max-w-md text-xs text-slate-500">
-          Kept as your working papers. Never read as data and never counted among the documents the
-          taxpayer sent.
-        </p>
-        <button type="button" className="btn-secondary mt-1" disabled={disabled}
-                onClick={() => inputRef.current?.click()}>
-          Browse files
-        </button>
-        <input ref={inputRef} type="file" multiple className="hidden"
-               onChange={(event) => { add(event.target.files); event.target.value = '' }} />
-      </div>
-
-      {files.length > 0 ? (
-        <ul className="mt-2 space-y-1.5">
-          {files.map((file) => (
-            <li key={`${file.name}:${file.size}`}
-                className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
-              <span className="min-w-0 flex-1 truncate text-sm text-slate-700">{file.name}</span>
-              <span className="shrink-0 text-xs text-slate-400">{formatBytes(file.size)}</span>
-              <button type="button" aria-label={`Remove ${file.name}`} disabled={disabled}
-                      onClick={() => onChange(files.filter((entry) => entry !== file))}
-                      className="shrink-0 rounded p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700">
-                <CloseIcon className="h-4 w-4" />
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : null}
     </div>
   )
 }

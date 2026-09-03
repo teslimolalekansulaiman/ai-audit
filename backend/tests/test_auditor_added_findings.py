@@ -15,12 +15,6 @@ summed everything in the table.
 
 import pytest
 
-XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-
-
-def _files(name, data, content_type=XLSX):
-    return [("files", (name, data, content_type))]
-
 
 async def _add(client, case_id, **fields) -> dict:
     payload = {
@@ -286,13 +280,21 @@ class TestEditingAndRemoving:
         assert "flag" in response.json()["detail"].lower()
 
 
-class TestSupportingFiles:
+class TestSupportingEvidence:
+    """What stands behind a finding is what the taxpayer produced.
+
+    Nothing is uploaded here. The auditor names what supports the finding in
+    words, and ticks the documents already on the case - which keeps the one
+    thing that matters true: everything on this list came from the taxpayer,
+    so nothing on it can be read as evidence they never gave.
+    """
+
     async def test_a_document_on_the_case_can_stand_behind_it(self, client, investigated):
         documents = (await client.get(f"/api/cases/{investigated}/documents")).json()
         target = documents[0]
         finding = await _add(client, investigated, attachment_document_ids=[target["id"]])
         assert [a["document_id"] for a in finding["attachments"]] == [target["id"]]
-        assert finding["attachments"][0]["working_paper"] is False
+        assert finding["attachments"][0]["filename"] == target["filename"]
 
     async def test_a_document_that_is_not_on_this_case_is_not_linked(self, client, investigated):
         """A finding must never cite a file this taxpayer never had, so an id
@@ -304,82 +306,52 @@ class TestSupportingFiles:
         )
         assert finding["attachments"] == []
 
-    async def test_the_auditors_own_paper_is_stored_as_a_working_paper(self, client, investigated):
-        finding = await _add(client, investigated)
-        response = await client.post(
-            f"/api/cases/{investigated}/investigation/findings/{finding['id']}/attachments",
-            files=_files("screenshot.png", b"\x89PNG not really", "image/png"),
+    async def test_evidence_in_words_needs_no_file_at_all(self, client, investigated):
+        """Most of what supports a finding is a row, a sample or a
+        conversation, and none of those is a document."""
+        finding = await _add(
+            client,
+            investigated,
+            supporting_evidence=["Purchase register rows 410-412", "Discussed with the FC"],
         )
-        assert response.status_code == 200, response.text
-        assert response.json()["rejected"] == []
-        attachments = response.json()["finding"]["attachments"]
-        assert [a["filename"] for a in attachments] == ["screenshot.png"]
-        assert attachments[0]["working_paper"] is True
+        assert finding["supporting_evidence"] == [
+            "Purchase register rows 410-412",
+            "Discussed with the FC",
+        ]
+        assert finding["attachments"] == []
 
-    async def test_a_working_paper_never_becomes_a_dataset(self, client, investigated):
-        """The reason it has its own pack: a screenshot of a ledger extract read
-        as the ledger would put a population of nothing behind every check."""
-        before = (await client.get(f"/api/cases/{investigated}/investigation/summary")).json()
-        finding = await _add(client, investigated)
-        await client.post(
-            f"/api/cases/{investigated}/investigation/findings/{finding['id']}/attachments",
-            files=_files("workpaper.xlsx", b"not a workbook at all", "application/octet-stream"),
-        )
-        after = (await client.get(f"/api/cases/{investigated}/investigation/summary")).json()
-        assert after["pack"] == before["pack"]
-
-    async def test_a_file_already_on_the_case_as_evidence_is_refused(self, client, investigated):
-        """What was received and what we made must never be confused. The
-        auditor is told to link it rather than upload a second copy."""
-        documents = (await client.get(f"/api/cases/{investigated}/documents")).json()
-        target = documents[0]
-        raw = await client.get(f"/api/cases/{investigated}/documents/{target['id']}/download")
-        finding = await _add(client, investigated)
-        response = await client.post(
-            f"/api/cases/{investigated}/investigation/findings/{finding['id']}/attachments",
-            files=_files(target["filename"], raw.content),
-        )
-        assert response.status_code == 200
-        assert response.json()["finding"]["attachments"] == []
-        assert "received" in response.json()["rejected"][0]["reason"]
-
-    async def test_detaching_a_working_paper_discards_it(self, client, investigated):
-        finding = await _add(client, investigated)
-        attached = (
-            await client.post(
-                f"/api/cases/{investigated}/investigation/findings/{finding['id']}/attachments",
-                files=_files("note.png", b"\x89PNG note", "image/png"),
-            )
-        ).json()["finding"]
-        document_id = attached["attachments"][0]["document_id"]
-
-        response = await client.delete(
-            f"/api/cases/{investigated}/investigation/findings/{finding['id']}/attachments/{document_id}"
-        )
-        assert response.status_code == 200
-        assert response.json()["finding"]["attachments"] == []
-        listed = (await client.get(f"/api/cases/{investigated}/documents")).json()
-        assert document_id not in {d["id"] for d in listed}
-
-    async def test_replacing_the_linked_documents_leaves_working_papers_alone(self, client, investigated):
-        """They are attached by upload rather than by id, so a replacement list
-        that does not mention them must not silently detach them."""
+    async def test_changing_the_list_replaces_it(self, client, investigated):
         documents = (await client.get(f"/api/cases/{investigated}/documents")).json()
         finding = await _add(client, investigated, attachment_document_ids=[documents[0]["id"]])
-        await client.post(
-            f"/api/cases/{investigated}/investigation/findings/{finding['id']}/attachments",
-            files=_files("note.png", b"\x89PNG note", "image/png"),
-        )
         edited = (
             await client.patch(
                 f"/api/cases/{investigated}/investigation/findings/{finding['id']}",
                 json={"attachment_document_ids": [documents[1]["id"]]},
             )
         ).json()
-        kept = {a["filename"] for a in edited["attachments"] if a["working_paper"]}
-        linked = {a["document_id"] for a in edited["attachments"] if not a["working_paper"]}
-        assert kept == {"note.png"}
-        assert linked == {documents[1]["id"]}
+        assert [a["document_id"] for a in edited["attachments"]] == [documents[1]["id"]]
+
+    async def test_there_is_no_way_to_upload_a_file_against_a_finding(self, client, investigated):
+        """Deliberately absent. A file the auditor made themselves sitting in
+        the same list as the taxpayer's documents would let a report present
+        one as the other."""
+        finding = await _add(client, investigated)
+        response = await client.post(
+            f"/api/cases/{investigated}/investigation/findings/{finding['id']}/attachments",
+            files=[("files", ("screenshot.png", b"\x89PNG", "image/png"))],
+        )
+        # 404 because no such route exists, which is the point: the endpoint
+        # was removed rather than left in place refusing everything.
+        assert response.status_code == 404
+
+    async def test_deleting_a_finding_never_deletes_the_evidence(self, client, investigated):
+        """The documents were on the case before the finding and stay on it
+        after: removing a finding is not a route to removing evidence."""
+        documents = (await client.get(f"/api/cases/{investigated}/documents")).json()
+        finding = await _add(client, investigated, attachment_document_ids=[documents[0]["id"]])
+        await client.delete(f"/api/cases/{investigated}/investigation/findings/{finding['id']}")
+        still_there = (await client.get(f"/api/cases/{investigated}/documents")).json()
+        assert {d["id"] for d in still_there} == {d["id"] for d in documents}
 
 
 class TestTheReportSaysWhereItCameFrom:
