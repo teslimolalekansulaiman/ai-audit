@@ -1097,7 +1097,12 @@ export interface CompletenessGap {
 /** What the comparison could read. Shown beside the result, never behind it. */
 export interface CompletenessBasis {
   lettersRecorded: number
-  lettersRead: number
+  /** Confirmed by an auditor and used in the comparison below. */
+  lettersConfirmed: number
+  /** Recorded but not yet confirmed - either still on the review screen, or
+   *  one no model could read at all. Either way, nothing in it is compared
+   *  until an auditor confirms it. */
+  lettersAwaitingReview: number
   lettersReason: string
   quotesDiscarded: number
   templatesSent: number
@@ -1115,6 +1120,39 @@ export interface CompletenessView {
   /** Set when there was nothing to compare. No gaps and no reason means the
    *  comparison ran and found none; a reason means it did not run. */
   notRun: string
+}
+
+/* ------------------------------------------------------- email ask review */
+
+/** One thing a model's reading of an email said was asked for. */
+export interface AskReadingItem {
+  what: string
+  /** The words it was read from, verified against the email before storage. */
+  quote: string
+  documentKind: string | null
+  documentLabel: string
+}
+
+/**
+ * A model's reading of one letter, and where it stands with the auditor.
+ *
+ * `proposedItems` is the model's own answer and never changes. `confirmedItems`
+ * is null until an auditor confirms this letter, and is the only thing the
+ * completeness comparison ever reads.
+ */
+export interface AskReading {
+  correspondenceId: string
+  subject: string
+  sentAt: string | null
+  read: boolean
+  reason: string
+  proposedItems: AskReadingItem[]
+  discarded: number
+  unclassified: number
+  confirmed: boolean
+  confirmedItems: AskReadingItem[] | null
+  confirmedBy: string
+  confirmedAt: string | null
 }
 
 /* ------------------------------------------------------------- audit report */

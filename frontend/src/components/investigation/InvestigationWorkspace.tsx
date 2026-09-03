@@ -263,7 +263,11 @@ export function InvestigationWorkspace({ caseId, auditPeriod, tab, onSelectTab }
           {documentSection === 'correspondence' ? (
             <TaxpayerCorrespondenceTab caseId={caseId} />
           ) : documentSection === 'completeness' ? (
-            <CompletenessTab caseId={caseId} key={`completeness:${reload}`} />
+            <CompletenessTab
+              caseId={caseId}
+              kindOptions={summary.kindOptions}
+              key={`completeness:${reload}`}
+            />
           ) : (
             <>
               {hasRequests && evidence ? (

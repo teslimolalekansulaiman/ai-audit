@@ -1588,7 +1588,8 @@ class CompletenessBasisOut(Model):
     """What the comparison could read. Shown beside the result, never behind it."""
 
     letters_recorded: int
-    letters_read: int
+    letters_confirmed: int
+    letters_awaiting_review: int
     letters_reason: str
     quotes_discarded: int
     templates_sent: int
@@ -1609,6 +1610,54 @@ class CompletenessView(Model):
     #: gaps and no reason means the comparison ran and found none; one with a
     #: reason means it did not run.
     not_run: str
+
+
+class AskReadingItemOut(Model):
+    """One thing a model's reading of an email said was asked for."""
+
+    what: str
+    #: The words it was read from, verified against the email before storage.
+    quote: str
+    document_kind: str | None
+    document_label: str
+
+
+class AskReadingOut(Model):
+    """A model's reading of one letter, and where it stands with the auditor.
+
+    ``proposed_items`` is the model's own answer and never changes once
+    stored. ``confirmed_items`` is null until an auditor confirms this letter,
+    and is what the completeness comparison reads from that point on - never
+    the proposal, however long it has stood unconfirmed.
+    """
+
+    correspondence_id: uuid.UUID
+    subject: str
+    sent_at: datetime | None
+    read: bool
+    #: Why it could not be read, when it was not.
+    reason: str
+    proposed_items: list[AskReadingItemOut]
+    #: Quotes the model returned that were not in the email, discarded before
+    #: ever reaching proposed_items.
+    discarded: int
+    #: Items whose stated document kind was not a real one.
+    unclassified: int
+    confirmed: bool
+    confirmed_items: list[AskReadingItemOut] | None
+    confirmed_by: str
+    confirmed_at: datetime | None
+
+
+class ConfirmAskReadingItem(Model):
+    what: str
+    quote: str = ""
+    document_kind: str | None = None
+
+
+class ConfirmAskReadingBody(Model):
+    items: list[ConfirmAskReadingItem] = []
+    confirmed_by: str = "Auditor"
 
 
 class DraftRequestBody(BaseModel):

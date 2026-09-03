@@ -87,6 +87,22 @@ async def investigated(client, case_id, pack) -> str:
     return case_id
 
 
+@pytest.fixture
+async def investigated_with_open_criticals(client, case_id, pack) -> str:
+    """Like `investigated`, but the Criticals are left standing.
+
+    `investigated` clears them so the rest of the suite tests the report
+    rather than the gate. This is the one fixture that deliberately does not,
+    because what it tests is what the report does with what was left open.
+    """
+    await _upload(client, case_id, "VAT_RETURN", "return.xlsx", pack.vat_return)
+    await _upload(client, case_id, "SALES_REGISTER", "sales.xlsx", pack.sales_register)
+    await _upload(client, case_id, "PURCHASE_REGISTER", "purchases.xlsx", pack.purchase_register)
+    response = await client.post(f"/api/cases/{case_id}/investigation/rounds", json={"trigger": "INITIAL"})
+    assert response.status_code == 201, response.text
+    return case_id
+
+
 class TestComposedCorrespondence:
     """The composer is pure, so what it will and will not say is testable."""
 
@@ -598,6 +614,70 @@ class TestAuditReport:
         chain = report["traceability"][finding["id"]]
         assert chain["flag_code"]
         assert chain["round_number"] == 1
+
+
+class TestCarriedOpenCriticalsInTheReport:
+    """A sign-off carrying an undecided Critical must say so on the page.
+
+    Confirming a finding opens the gate past an open Critical; it does not make
+    the Critical go away. The version records it as carried open, and a report
+    that never printed that would let the one thing that made this sign-off
+    different from a clean one disappear between the outcome screen and the
+    document a reader actually sees.
+    """
+
+    async def _sign_off_with_a_critical_left_open(self, client, case_id) -> dict:
+        finding = await _confirm_a_finding(client, case_id)
+        blocking = (await client.get(f"/api/cases/{case_id}/investigation/exceptions")).json()["blocking"]
+        assert blocking, "the demo register should still carry an open Critical to test against"
+        await _finalize(client, case_id)
+        return finding
+
+    async def test_it_appears_under_future_audits(self, client, investigated_with_open_criticals):
+        await self._sign_off_with_a_critical_left_open(client, investigated_with_open_criticals)
+        report = (
+            await client.post(
+                f"/api/cases/{investigated_with_open_criticals}/investigation/report", json={}
+            )
+        ).json()
+        section = next(s for s in report["sections"] if s["key"] == "audit_outcome")
+        block = next(b for b in section["blocks"] if b["key"] == "future_audits")
+        assert "Critical exception" in block["value"]
+        assert "open and undecided at sign-off" in block["value"]
+        assert block["source"] == "POPULATED"
+
+    async def test_an_accepted_exception_is_not_repeated_as_open(
+        self, client, investigated_with_open_criticals
+    ):
+        """Accepting one is a decision, recorded with a reason where the
+        exception lives. Printing it here too would say a settled matter is
+        still open, which is the wrong direction to be wrong."""
+        case_id = investigated_with_open_criticals
+        await _confirm_a_finding(client, case_id)
+        log = (await client.get(f"/api/cases/{case_id}/investigation/exceptions")).json()
+        first = log["blocking"][0]
+        await client.patch(
+            f"/api/cases/{case_id}/investigation/exceptions/{first['id']}",
+            json={"status": "ACCEPTED", "owner": "Sara Al-Juhani", "note": "Reviewed and accepted."},
+        )
+        await _finalize(client, case_id)
+        report = (await client.post(f"/api/cases/{case_id}/investigation/report", json={})).json()
+        section = next(s for s in report["sections"] if s["key"] == "audit_outcome")
+        block = next(b for b in section["blocks"] if b["key"] == "future_audits")
+        # Other exceptions may share this rule_id with a different evidence_ref
+        # and still be open, so what must not appear is this one row - the
+        # exact reference the auditor accepted.
+        assert first["evidence_ref"] not in block["value"]
+
+    async def test_a_clean_sign_off_carries_nothing_extra(self, client, investigated):
+        """`investigated` clears every Critical before finalizing, so nothing
+        here should read as carried open."""
+        await _confirm_a_finding(client, investigated)
+        await _finalize(client, investigated)
+        report = (await client.post(f"/api/cases/{investigated}/investigation/report", json={})).json()
+        section = next(s for s in report["sections"] if s["key"] == "audit_outcome")
+        block = next(b for b in section["blocks"] if b["key"] == "future_audits")
+        assert "Critical exception" not in block["value"]
 
 
 class TestFindingsCommunication:

@@ -3,7 +3,7 @@
 import { ApiError } from '../lib/api'
 import type {
   AgentFinding, AgentRun, AssessmentView, AuditReport, AuditorDecisionKind, ConfirmationResult,
-  ChatView, CompletenessView, Correspondence,
+  AskReading, ChatView, CompletenessView, Correspondence,
   CorrespondenceView,
   EvidenceView, ExceptionLogView, ExceptionStatus, Finding, FindingDraft, FlagDetail, FlagsView,
   InvestigationSummary, OutcomeView,
@@ -413,6 +413,28 @@ export const investigationApi = {
   /* ------------------------------------------------------------ completeness */
   completeness(caseId: string): Promise<CompletenessView> {
     return request(`/cases/${caseId}/investigation/completeness`)
+  },
+
+  /** Every request letter, with a model's reading proposed if it has none yet.
+   *  Opening this is what triggers the read - see the gate this stands for. */
+  askedForReview(caseId: string): Promise<AskReading[]> {
+    return request(`/cases/${caseId}/investigation/completeness/asked-for`)
+  },
+  rereadAskedFor(caseId: string, correspondenceId: string): Promise<AskReading> {
+    return request(
+      `/cases/${caseId}/investigation/completeness/asked-for/${correspondenceId}/reread`,
+      { method: 'POST', body: JSON.stringify({}) },
+    )
+  },
+  confirmAskedFor(
+    caseId: string,
+    correspondenceId: string,
+    body: { items: { what: string; quote?: string; document_kind?: string | null }[]; confirmed_by: string },
+  ): Promise<AskReading> {
+    return request(
+      `/cases/${caseId}/investigation/completeness/asked-for/${correspondenceId}/confirm`,
+      { method: 'POST', body: JSON.stringify(body) },
+    )
   },
 
   /* ------------------------------------------------ taxpayer correspondence */

@@ -15,6 +15,7 @@ file that came back short is a fact about the file, and what it means is the
 auditor's to decide.
 """
 
+import uuid
 from io import BytesIO
 
 import pytest
@@ -22,7 +23,9 @@ from openpyxl import Workbook
 
 from app.ai.asked_for import read_asked_for, verify
 from app.domain.documents import DocumentKind
-from app.investigation import completeness, matching
+from app.investigation import ask_review, completeness, matching
+
+_uuid = uuid.UUID
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -62,6 +65,8 @@ def _template(sheet_name: str = "Imports", headers: list[str] | None = None) -> 
 
 
 async def _record(client, case_id, *, files=None, body: str = EMAIL) -> dict:
+    """Records the letter and returns the correspondence row itself, not the
+    envelope the endpoint wraps it in (which also carries what was rejected)."""
     response = await client.post(
         f"/api/cases/{case_id}/investigation/correspondence/sent",
         data={
@@ -72,7 +77,7 @@ async def _record(client, case_id, *, files=None, body: str = EMAIL) -> dict:
         files=files if files is not None else [("files", ("schedule.xlsx", _template(), XLSX))],
     )
     assert response.status_code == 201, response.text
-    return response.json()
+    return response.json()["correspondence"]
 
 
 async def _upload(client, case_id, kind, name, data) -> dict:
@@ -94,6 +99,24 @@ async def _confirm(client, case_id) -> None:
 
 async def _completeness(client, case_id) -> dict:
     response = await client.get(f"/api/cases/{case_id}/investigation/completeness")
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def _review(client, case_id) -> list[dict]:
+    """Opens the review screen: proposes a reading for any letter without one."""
+    response = await client.get(f"/api/cases/{case_id}/investigation/completeness/asked-for")
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def _confirm_reading(
+    client, case_id, correspondence_id, items: list[dict], confirmed_by: str = "Auditor"
+) -> dict:
+    response = await client.post(
+        f"/api/cases/{case_id}/investigation/completeness/asked-for/{correspondence_id}/confirm",
+        json={"items": items, "confirmed_by": confirmed_by},
+    )
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -307,7 +330,7 @@ class TestWhatArrivedUnasked:
         await _upload(client, case_id, "TRIAL_BALANCE", "tb.xlsx", pack.sales_register)
         await _confirm(client, case_id)
         view = await _completeness(client, case_id)
-        assert view["basis"]["letters_read"] == 0, "the offline stand-in reads no email"
+        assert view["basis"]["letters_confirmed"] == 0, "nothing has been reviewed, let alone read"
         assert "ARRIVED_UNASKED" not in _codes(view), (
             "an email nobody read cannot establish that nothing asked for this"
         )
@@ -435,11 +458,21 @@ class TestWithoutAModel:
     behaviour rather than an edge case to note.
     """
 
-    async def test_the_emails_are_not_read_and_the_screen_says_so(self, client, case_id):
+    async def test_a_recorded_letter_starts_out_awaiting_review(self, client, case_id):
+        """Before anyone has even opened the review screen, nothing has been
+        read yet - propose is what the review screen triggers, not this."""
         await _record(client, case_id)
         view = await _completeness(client, case_id)
         assert view["basis"]["letters_recorded"] == 1
-        assert view["basis"]["letters_read"] == 0
+        assert view["basis"]["letters_confirmed"] == 0
+        assert view["basis"]["letters_awaiting_review"] == 1
+        assert view["basis"]["letters_reason"] == ""
+
+    async def test_opening_the_review_screen_says_the_model_could_not_read_it(self, client, case_id):
+        await _record(client, case_id)
+        await _review(client, case_id)
+        view = await _completeness(client, case_id)
+        assert view["basis"]["letters_awaiting_review"] == 1
         assert "No model is configured" in view["basis"]["letters_reason"]
 
     async def test_the_schedules_are_still_compared(self, client, case_id):
@@ -585,8 +618,6 @@ class TestTheOutboundFileStaysOutbound:
     """
 
     async def test_the_template_produces_no_sheets_and_no_dataset(self, client, session, case_id):
-        import uuid as _uuid
-
         from sqlalchemy import select
 
         from app.domain.documents import DocumentPack
@@ -597,7 +628,7 @@ class TestTheOutboundFileStaysOutbound:
         view = await _completeness(client, case_id)
         assert view["basis"]["templates_read"] == 1, "the header row must actually have been read"
 
-        wanted = _uuid.UUID(case_id)
+        wanted = _uuid(case_id)
         outbound = (
             await session.scalars(
                 select(CaseDocument).where(
@@ -622,3 +653,272 @@ class TestTheOutboundFileStaysOutbound:
         view = await _completeness(client, case_id)
         assert "schedule.xlsx" not in view["received"]
         assert view["basis"]["documents_received"] == 0
+
+
+class TestTheReviewGateOverHTTP:
+    """Nothing a model reads out of an email counts until an auditor confirms it.
+
+    The test configuration runs the offline stand-in, so the model itself
+    never produces a reading here - which is exactly the case a real
+    deployment with no model configured is in, and the route through it is
+    the same one either way: open the review screen, see that nothing could
+    be read, and confirm what you read yourself.
+    """
+
+    async def test_opening_the_review_screen_proposes_a_reading(self, client, case_id):
+        letter = await _record(client, case_id)
+        readings = await _review(client, case_id)
+        assert len(readings) == 1
+        assert readings[0]["correspondence_id"] == letter["id"]
+        assert readings[0]["confirmed"] is False
+        assert readings[0]["confirmed_items"] is None
+
+    async def test_the_auditor_can_confirm_by_hand_when_the_model_could_not_read_it(
+        self, client, case_id
+    ):
+        letter = await _record(client, case_id)
+        await _review(client, case_id)
+        confirmed = await _confirm_reading(
+            client,
+            case_id,
+            letter["id"],
+            items=[
+                {
+                    "what": "The sales register for the period",
+                    "quote": "",
+                    "document_kind": "SALES_REGISTER",
+                }
+            ],
+            confirmed_by="Reem Al-Ghamdi",
+        )
+        assert confirmed["confirmed"] is True
+        assert confirmed["confirmed_by"] == "Reem Al-Ghamdi"
+        assert confirmed["confirmed_items"] == [
+            {
+                "what": "The sales register for the period",
+                "quote": "",
+                "document_kind": "SALES_REGISTER",
+                "document_label": "Sales Register",
+            }
+        ]
+
+    async def test_a_confirmed_item_reaches_the_comparison(self, client, case_id, pack):
+        letter = await _record(client, case_id)
+        await _review(client, case_id)
+        await _confirm_reading(
+            client,
+            case_id,
+            letter["id"],
+            items=[
+                {
+                    "what": "The sales register for the period",
+                    "quote": "",
+                    "document_kind": "SALES_REGISTER",
+                }
+            ],
+        )
+        view = await _completeness(client, case_id)
+        assert view["basis"]["letters_confirmed"] == 1
+        assert view["basis"]["letters_awaiting_review"] == 0
+        email_asks = [item for item in view["asked"] if item["source"] == "EMAIL"]
+        assert len(email_asks) == 1
+        assert email_asks[0]["what"] == "The sales register for the period"
+        assert email_asks[0]["state"] == "MISSING"
+
+        # And once the file arrives, the same confirmed ask reads as answered -
+        # the gate governs whether an ask is compared at all, not how.
+        await _upload(client, case_id, "SALES_REGISTER", "sales.xlsx", pack.sales_register)
+        await _confirm(client, case_id)
+        after = await _completeness(client, case_id)
+        email_asks = [item for item in after["asked"] if item["source"] == "EMAIL"]
+        assert email_asks[0]["state"] == "RECEIVED"
+
+    async def test_an_unconfirmed_reading_is_not_treated_as_a_gap_either(self, client, case_id):
+        """Awaiting review is not the same as missing. A reading nobody has
+        looked at yet must not turn into a NOT_RECEIVED gap on its own say-so."""
+        await _record(client, case_id)
+        await _review(client, case_id)
+        view = await _completeness(client, case_id)
+        assert not any(item["source"] == "EMAIL" for item in view["asked"])
+
+    async def test_confirming_an_unknown_letter_is_refused(self, client, case_id):
+        response = await client.post(
+            f"/api/cases/{case_id}/investigation/completeness/asked-for/{uuid.uuid4()}/confirm",
+            json={"items": [], "confirmed_by": "Auditor"},
+        )
+        assert response.status_code == 404, response.text
+
+    async def test_confirming_a_letter_never_proposed_is_refused(self, client, case_id):
+        letter = await _record(client, case_id)
+        response = await client.post(
+            f"/api/cases/{case_id}/investigation/completeness/asked-for/{letter['id']}/confirm",
+            json={"items": [], "confirmed_by": "Auditor"},
+        )
+        assert response.status_code == 404, response.text
+
+    async def test_a_kind_that_is_not_real_is_dropped_to_none(self, client, case_id):
+        letter = await _record(client, case_id)
+        await _review(client, case_id)
+        confirmed = await _confirm_reading(
+            client,
+            case_id,
+            letter["id"],
+            items=[{"what": "Something", "quote": "", "document_kind": "NOT_A_REAL_KIND"}],
+        )
+        assert confirmed["confirmed_items"][0]["document_kind"] is None
+
+
+class _ScriptedAskingAgent:
+    """Stands in for the model in the review gate's own tests.
+
+    The guard under test - that nothing reaches the comparison unconfirmed -
+    sits below the model, not inside it, so what answers `.run()` here is
+    beside the point as long as it is shaped like an agent.
+    """
+
+    def __init__(self, payload: str) -> None:
+        self._payload = payload
+
+    async def run(self, **_fields) -> str:
+        return self._payload
+
+
+def _sales_register_payload() -> str:
+    return (
+        '{"items": [{"what": "Sales register", '
+        '"quote": "The sales register for the period.", '
+        '"document_kind": "SALES_REGISTER"}]}'
+    )
+
+
+class TestTheReviewGateAtTheServiceLayer:
+    """The same gate, exercised with a model that actually answers.
+
+    The app under test runs the offline stand-in, so there is no way to see a
+    real reading reach the comparison purely over HTTP - the same reason
+    TestReadingTheEmail tests `read_asked_for` directly rather than through the
+    API. This does the equivalent for the confirmation step: `ask_review` and
+    `completeness.assess` are called directly, against the same session, so
+    writes and reads see each other without depending on cross-connection
+    commit timing.
+    """
+
+    async def _letter_id(self, client, case_id):
+        record = await _record(client, case_id)
+        return _uuid(record["id"])
+
+    async def test_an_unconfirmed_proposal_does_not_reach_the_comparison(
+        self, client, session, case_id
+    ):
+        cid = _uuid(case_id)
+        letter_id = await self._letter_id(client, case_id)
+        reading = await ask_review.propose(
+            session,
+            cid,
+            letter_id,
+            agent=_ScriptedAskingAgent(_sales_register_payload()),
+            case_number="C-1",
+        )
+        assert reading.read
+        assert not reading.confirmed
+        assert len(reading.proposed_items) == 1
+
+        result = await completeness.assess(session, cid)
+        assert result.basis.letters_awaiting_review == 1
+        assert result.basis.letters_confirmed == 0
+        assert not any(item.source is completeness.AskSource.EMAIL for item in result.asked)
+
+    async def test_confirming_makes_it_count(self, client, session, case_id):
+        cid = _uuid(case_id)
+        letter_id = await self._letter_id(client, case_id)
+        await ask_review.propose(
+            session,
+            cid,
+            letter_id,
+            agent=_ScriptedAskingAgent(_sales_register_payload()),
+            case_number="C-1",
+        )
+        await ask_review.confirm(
+            session,
+            cid,
+            letter_id,
+            items=[
+                {
+                    "what": "Sales register",
+                    "quote": "The sales register for the period.",
+                    "document_kind": "SALES_REGISTER",
+                }
+            ],
+            confirmed_by="Reem Al-Ghamdi",
+        )
+        result = await completeness.assess(session, cid)
+        assert result.basis.letters_confirmed == 1
+        assert result.basis.letters_awaiting_review == 0
+        email_items = [item for item in result.asked if item.source is completeness.AskSource.EMAIL]
+        assert len(email_items) == 1
+        assert email_items[0].document_kind is DocumentKind.SALES_REGISTER
+
+    async def test_the_auditor_can_correct_what_they_keep(self, client, session, case_id):
+        """Confirming is not only approve-or-reject. The auditor's own
+        correction stands, and nothing re-checks it against the email - that
+        guard is for the model, not for a person confirming what they read."""
+        cid = _uuid(case_id)
+        letter_id = await self._letter_id(client, case_id)
+        await ask_review.propose(
+            session,
+            cid,
+            letter_id,
+            agent=_ScriptedAskingAgent(_sales_register_payload()),
+            case_number="C-1",
+        )
+        await ask_review.confirm(
+            session,
+            cid,
+            letter_id,
+            items=[
+                {
+                    "what": "The sales register and the credit note log",
+                    "quote": "",
+                    "document_kind": "SALES_REGISTER",
+                }
+            ],
+            confirmed_by="Reem Al-Ghamdi",
+        )
+        result = await completeness.assess(session, cid)
+        email_items = [item for item in result.asked if item.source is completeness.AskSource.EMAIL]
+        assert email_items[0].what == "The sales register and the credit note log"
+
+    async def test_re_proposing_after_confirmation_does_not_overwrite_it(
+        self, client, session, case_id
+    ):
+        cid = _uuid(case_id)
+        letter_id = await self._letter_id(client, case_id)
+        await ask_review.propose(
+            session, cid, letter_id, agent=_ScriptedAskingAgent(_sales_register_payload()), case_number="C-1"
+        )
+        await ask_review.confirm(
+            session,
+            cid,
+            letter_id,
+            items=[
+                {
+                    "what": "Sales register",
+                    "quote": "The sales register for the period.",
+                    "document_kind": "SALES_REGISTER",
+                }
+            ],
+            confirmed_by="Reem Al-Ghamdi",
+        )
+
+        different = (
+            '{"items": [{"what": "Purchase register", '
+            '"quote": "The purchase register for the period.", '
+            '"document_kind": "PURCHASE_REGISTER"}]}'
+        )
+        reading = await ask_review.propose(
+            session, cid, letter_id, agent=_ScriptedAskingAgent(different), case_number="C-1"
+        )
+        assert reading.confirmed
+        assert reading.confirmed_items[0]["what"] == "Sales register", (
+            "a later proposal must not overwrite what the auditor already confirmed"
+        )

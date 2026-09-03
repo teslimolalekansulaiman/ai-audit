@@ -25,13 +25,18 @@ The division of labour follows the working rules. Structure is deterministic
 and lives here: sheet names, header rows, which columns went missing, what
 arrived and what it was read as. Meaning is not, and the one genuinely semantic
 question - what does this email, in whatever language it was written, actually
-ask the taxpayer to send - goes to the model, whose answer is then checked
-against the email it came from before any of it is used. The model chooses the
-items; Python does every comparison and every count.
+ask the taxpayer to send - goes to the model. What the model returns is
+checked against the email before it is even stored (see ``app.ai.asked_for``),
+and checked again by an auditor before it counts here at all: this module
+reads confirmed readings only, from ``ask_review``, and never calls a model
+itself. An email recorded but not yet confirmed contributes nothing - not
+because it was unread, necessarily, but because nobody has said the reading
+was right. The model chooses the items and an auditor confirms them; Python
+does every comparison and every count.
 
 And where it could not look, it says so. A case with no correspondence recorded
-has not been checked and must not show a clean screen; nor has one whose email
-no model was configured to read. Both report what stopped them, next to what
+has not been checked and must not show a clean screen; nor has one whose only
+emails are still awaiting review. Both report what stopped them, next to what
 the absence cost.
 """
 
@@ -51,7 +56,14 @@ from ..ingest.workbook import read_sheet
 from ..models import CaseDocument
 from .enums import CorrespondenceStatus, CorrespondenceType
 from .matching import Arrival, arrivals_for
-from .models import Correspondence, CorrespondenceAttachment, PackSheet, RequestItem, TaxpayerRequest
+from .models import (
+    Correspondence,
+    CorrespondenceAskReading,
+    CorrespondenceAttachment,
+    PackSheet,
+    RequestItem,
+    TaxpayerRequest,
+)
 
 #: Documents the auditor holds already and never asks the taxpayer for. Their
 #: absence from a request is not a gap, and their arrival is not unsolicited -
@@ -107,6 +119,7 @@ ASK_STATE_LABELS = {
     AskState.INCOMPLETE: "Incomplete",
     AskState.NEEDS_REVIEW: "Needs auditor review",
 }
+
 
 class GapCode(StrEnum):
     """What kind of difference this is. Never a severity - that is not ours."""
@@ -201,8 +214,14 @@ class Basis:
     """
 
     letters_recorded: int = 0
-    letters_read: int = 0
-    #: Why the emails were not read, when they were not. Shown as written.
+    #: Confirmed by an auditor and used in the comparison below.
+    letters_confirmed: int = 0
+    #: Recorded but not yet confirmed - proposed and waiting on the review
+    #: screen, or one no model could read at all. Either way, nothing in it
+    #: reaches the comparison until an auditor confirms it.
+    letters_awaiting_review: int = 0
+    #: Why a reading could not be produced, for the letters where that is why
+    #: they are still awaiting review. Shown as written.
     letters_reason: str = ""
     #: Items a model returned that do not appear in the email it was given.
     #: Discarded, and counted, because a quotation nobody can find in the
@@ -309,11 +328,7 @@ def _shapes(document: CaseDocument) -> list[SheetShape]:
         shapes.append(
             SheetShape(
                 sheet_name=name or "Sheet1",
-                headers=tuple(
-                    str(cell).strip()
-                    for cell in header
-                    if cell is not None and str(cell).strip()
-                ),
+                headers=tuple(str(cell).strip() for cell in header if cell is not None and str(cell).strip()),
             )
         )
     return shapes
@@ -338,11 +353,7 @@ def _returned_shapes(sheets: Sequence[tuple[PackSheet, CaseDocument]]) -> list[t
     """
     out: list[tuple[str, SheetShape]] = []
     for sheet, document in sheets:
-        stored = [
-            str(header)
-            for header in (sheet.mapping or {}).get("headers", [])
-            if str(header).strip()
-        ]
+        stored = [str(header) for header in (sheet.mapping or {}).get("headers", []) if str(header).strip()]
         headers = stored or _read_headers(document, sheet)
         if not headers:
             continue
@@ -417,9 +428,7 @@ def compare_shape(template: SheetShape, filename: str, returned: SheetShape) -> 
         gaps.append(
             Gap(
                 code=GapCode.COLUMNS_REMOVED,
-                headline=(
-                    f"{len(removed)} column(s) on the schedule we sent are not in what came back"
-                ),
+                headline=(f"{len(removed)} column(s) on the schedule we sent are not in what came back"),
                 detail=f"{where}, against the template {template.sheet_name}.",
                 evidence=tuple(labels.get(key, key) for key in removed),
             )
@@ -442,8 +451,7 @@ def compare_shape(template: SheetShape, filename: str, returned: SheetShape) -> 
                 code=GapCode.COLUMNS_REORDERED,
                 headline="The columns came back in a different order",
                 detail=(
-                    f"{where}, against the template {template.sheet_name}. "
-                    "No column was added or removed."
+                    f"{where}, against the template {template.sheet_name}. No column was added or removed."
                 ),
                 evidence=tuple(returned.headers),
             )
@@ -455,8 +463,7 @@ def compare_shape(template: SheetShape, filename: str, returned: SheetShape) -> 
                 code=GapCode.SHEET_RENAMED,
                 headline=f"The sheet was renamed to '{returned.sheet_name}'",
                 detail=(
-                    f"Matched to the template sheet '{template.sheet_name}' by its columns, not by "
-                    "its name."
+                    f"Matched to the template sheet '{template.sheet_name}' by its columns, not by its name."
                 ),
                 evidence=(template.sheet_name, returned.sheet_name),
             )
@@ -548,9 +555,7 @@ async def _request_items(session: AsyncSession, case_id: uuid.UUID) -> list[tupl
     return [(item, number) for item, number in rows.all()]
 
 
-async def _returned_sheets(
-    session: AsyncSession, case_id: uuid.UUID
-) -> list[tuple[PackSheet, CaseDocument]]:
+async def _returned_sheets(session: AsyncSession, case_id: uuid.UUID) -> list[tuple[PackSheet, CaseDocument]]:
     """Sheets of received workbooks, with the file each was read out of."""
     rows = await session.execute(
         select(PackSheet, CaseDocument)
@@ -669,20 +674,32 @@ def _unasked(asked: Sequence[Asked], arrivals: Sequence[Arrival]) -> list[Gap]:
     return gaps
 
 
-async def assess(
-    session: AsyncSession, case_id: uuid.UUID, *, agent=None, case_number: str = ""
-) -> Completeness:
+async def _confirmed_readings(
+    session: AsyncSession, case_id: uuid.UUID
+) -> dict[uuid.UUID, CorrespondenceAskReading]:
+    """Every reading recorded on this case, by the letter it belongs to."""
+    rows = await session.execute(
+        select(CorrespondenceAskReading).where(CorrespondenceAskReading.case_id == case_id)
+    )
+    return {reading.correspondence_id: reading for reading in rows.scalars()}
+
+
+async def assess(session: AsyncSession, case_id: uuid.UUID) -> Completeness:
     """What was asked for on this case, against what the taxpayer sent back.
 
-    The agent is optional and its absence is a reported state rather than a
-    silent one: without it the emails are not read, the structured request and
-    the workbooks still are, and the basis says which half is missing.
+    An email's ask counts only once an auditor has confirmed a model's reading
+    of it - see ``ask_review``. This function never calls a model itself and
+    never guesses at what an unconfirmed reading might have meant; a letter
+    still awaiting review contributes nothing to the comparison and is
+    reported as awaiting it, the same shape as a letter no model could read at
+    all. Confirming is done from the review screen, not from here.
     """
     letters = await _letters(session, case_id)
     templates = await _templates(session, case_id)
     items = await _request_items(session, case_id)
     arrivals = await _received(session, case_id)
     returned = _returned_shapes(await _returned_sheets(session, case_id))
+    readings = await _confirmed_readings(session, case_id)
 
     basis_counts = {
         "letters_recorded": len(letters),
@@ -716,26 +733,30 @@ async def assess(
             )
         )
 
-    # --- what the emails asked for ---------------------------------------
-    letters_read, discarded, reason = 0, 0, ""
+    # --- what the emails asked for, where an auditor has confirmed it -----
+    letters_confirmed, discarded, reason = 0, 0, ""
     for letter in letters:
-        reading = await _read_letter(agent, letter, case_number)
-        if not reading.read:
-            reason = reason or reading.reason
+        reading = readings.get(letter.id)
+        if reading is None or not reading.confirmed:
+            if reading is not None and not reading.read:
+                reason = reason or reading.reason
             continue
-        letters_read += 1
+        letters_confirmed += 1
         discarded += reading.discarded
-        for entry in reading.items:
+        for entry in reading.confirmed_items or []:
+            raw_kind = entry.get("document_kind")
+            kind = DocumentKind(raw_kind) if raw_kind else None
             asked.append(
                 Asked(
                     source=AskSource.EMAIL,
-                    document_kind=entry.document_kind,
-                    what=entry.what,
-                    quote=entry.quote,
+                    document_kind=kind,
+                    what=entry.get("what", ""),
+                    quote=entry.get("quote", ""),
                     origin=letter.subject,
-                    answered_by=_answers(entry.document_kind, arrivals),
+                    answered_by=_answers(kind, arrivals),
                 )
             )
+    awaiting_review = len(letters) - letters_confirmed
 
     # --- what the blank schedules asked for ------------------------------
     template_gaps, template_asks, templates_read, unreadable = _template_gaps(templates, returned)
@@ -758,11 +779,7 @@ async def assess(
             Gap(
                 code=GapCode.NOT_RECEIVED,
                 headline=f"Nothing has arrived against: {item.what}",
-                detail=(
-                    f"Asked for on {item.origin}."
-                    if item.origin
-                    else "Asked for on the record."
-                )
+                detail=(f"Asked for on {item.origin}." if item.origin else "Asked for on the record.")
                 + (
                     ""
                     if item.document_kind is None
@@ -773,8 +790,8 @@ async def assess(
             )
         )
 
-    # Only where the whole ask was legible. See _unasked.
-    if letters_read == len(letters):
+    # Only where every letter's ask is settled. See _unasked.
+    if awaiting_review == 0:
         gaps.extend(_unasked(asked, arrivals))
 
     return Completeness(
@@ -783,27 +800,11 @@ async def assess(
         received=tuple(arrival.filename for arrival in arrivals),
         basis=Basis(
             **basis_counts,
-            letters_read=letters_read,
+            letters_confirmed=letters_confirmed,
+            letters_awaiting_review=awaiting_review,
             letters_reason=reason,
             quotes_discarded=discarded,
             templates_read=templates_read,
             templates_unreadable=tuple(unreadable),
         ),
-    )
-
-
-async def _read_letter(agent, letter: Correspondence, case_number: str):
-    """One email read for what it asks for, or the reason it was not."""
-    # Deferred, as the AI layer is elsewhere in this package: app.ai.context
-    # reads this package's models, so importing back at module scope closes a
-    # cycle. The same reason service.enrich_round defers its agent import.
-    from ..ai.asked_for import AskedForReading, read_asked_for
-
-    if agent is None:
-        return AskedForReading.unread(
-            "No model is configured, so the emails were not read. What was asked for on the "
-            "structured request, and the workbooks that went out, are still compared."
-        )
-    return await read_asked_for(
-        agent, case_number=case_number, subject=letter.subject, body=letter.body
     )

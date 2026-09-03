@@ -250,6 +250,33 @@ def _bullets(items) -> str:
     return "\n".join(f"- {item}" for item in items if item)
 
 
+def _carried_open_text(overrides: list[dict]) -> list[str]:
+    """The Critical exceptions still open when this outcome was signed off.
+
+    Read off the overrides the finalize recorded, not recomputed: this is a
+    report about the version that was actually signed, and the exceptions
+    standing against the case today may already have moved on from it.
+
+    Only ``CARRIED_OPEN`` entries are used. An ``ACCEPTED`` one was a decision
+    an auditor made and recorded with a reason - that decision belongs beside
+    the exception itself, on the Validation and Reconciliation tabs, not
+    repeated here as though it were still open. Repeating it would say a
+    resolved matter is unresolved, which is the wrong direction to be wrong in
+    a report.
+    """
+    lines = []
+    for entry in overrides:
+        if entry.get("basis") != "CARRIED_OPEN":
+            continue
+        amount = _money(entry.get("amount_sar"))
+        rule = entry.get("rule_id", "")
+        ref = entry.get("evidence_ref", "")
+        where = f" ({ref})" if ref else ""
+        figure = f" - {amount}" if amount else ""
+        lines.append(f"Critical exception {rule}{where}{figure} - open and undecided at sign-off.")
+    return lines
+
+
 def _findings_text(findings: list[dict]) -> str:
     """One block per confirmed finding, in the auditor's recorded wording."""
     blocks = []
@@ -363,7 +390,7 @@ def _reconciliation_text(rows: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def _resolve(source: str, case: AuditCase, snapshot: dict, extras: dict) -> str:
+def _resolve(source: str, case: AuditCase, snapshot: dict, extras: dict, overrides: list[dict]) -> str:
     """The value for one template field, or "" when the case does not hold it."""
     counters = snapshot.get("counters") or {}
     resolvers = {
@@ -416,9 +443,18 @@ def _resolve(source: str, case: AuditCase, snapshot: dict, extras: dict) -> str:
             f"{i.get('title')} - resolved during the investigation."
             for i in snapshot.get("resolved_issues", [])
         ),
+        # Two different kinds of "left open at sign-off", both real and kept
+        # apart in the wording: a material issue nobody decided, and a Critical
+        # exception the auditor concluded around rather than resolved or
+        # accepted. Combined here because this is the one field a reader looks
+        # to for what still needs attention, and splitting it across two
+        # sections would let one half go unread.
         "outcome.unresolved": lambda: _bullets(
-            f"{i.get('title')} - evidence remained insufficient at finalization."
-            for i in snapshot.get("unresolved_issues", [])
+            [
+                f"{i.get('title')} - evidence remained insufficient at finalization."
+                for i in snapshot.get("unresolved_issues", [])
+            ]
+            + _carried_open_text(overrides)
         ),
         "outcome.regulatory": lambda: _bullets(snapshot.get("regulatory_summary", [])),
         # What was asked for and what came back, in one place.
@@ -442,12 +478,13 @@ def populate(
 ) -> list[dict]:
     """Fills the template, marking anything the case cannot supply."""
     snapshot = outcome.snapshot or {}
+    overrides = outcome.overrides or []
     sections = []
     for section in template.sections or []:
         blocks = []
         for field in section.get("fields", []):
             source = field.get("source", "")
-            value = _resolve(source, case, snapshot, extras)
+            value = _resolve(source, case, snapshot, extras, overrides)
             # The template's own guidance always wins; ours only fills a gap.
             supplied = field.get("guidance", "")
             if value:

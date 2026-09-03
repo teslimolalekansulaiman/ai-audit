@@ -24,6 +24,7 @@ from ..ingest.classify import check_consistency
 from ..ingest.workbook import read_sheet
 from ..investigation import (
     agent_service,
+    ask_review,
     breakdown,
     chat_service,
     completeness,
@@ -54,6 +55,7 @@ from ..investigation.ingestion import (
     rebuild_dataset,
 )
 from ..investigation.models import (
+    Correspondence,
     EvidenceSubmission,
     Finding,
     InvestigationEvent,
@@ -1180,17 +1182,86 @@ async def read_correspondence(case_id: uuid.UUID, session: AsyncSession = Depend
 async def read_completeness(case_id: uuid.UUID, session: AsyncSession = Depends(get_session)):
     """What was asked of the taxpayer, against what they sent back.
 
-    The emails are read by the configured model and the comparison is done here,
-    so a case with no model still gets the structured request and the workbooks
-    compared, and is told which half it is missing rather than shown a clean
-    screen it has not earned.
+    Reads confirmed readings only - see ``/completeness/asked-for``. An email
+    recorded but not yet confirmed contributes nothing here and is counted as
+    awaiting review, the same as a case with no model still gets the
+    structured request and the workbooks compared and is told which half is
+    missing, rather than shown a clean screen it has not earned.
+    """
+    await _require_case(session, case_id)
+    result = await completeness.assess(session, case_id)
+    return _completeness_out(result)
+
+
+@router.get("/completeness/asked-for", response_model=list[S.AskReadingOut])
+async def read_asked_for_review(case_id: uuid.UUID, session: AsyncSession = Depends(get_session)):
+    """Every request letter, with a model's reading of it proposed if it has none yet.
+
+    This is the gate: nothing a model reads out of an email reaches the
+    completeness comparison until an auditor has looked at this list and
+    confirmed it. Opening this screen is what triggers the reading, not the
+    completeness screen itself - GET is not normally expected to have a side
+    effect, but the alternative is a review screen with nothing on it and a
+    button to fill it, which is a worse version of the same trip.
     """
     case = await _require_case(session, case_id)
     llm, _sink = build_traced_llm_service()
-    result = await completeness.assess(
-        session, case_id, agent=AskedForAgent(llm), case_number=case.case_number
-    )
-    return _completeness_out(result)
+    rows = await ask_review.pending(session, case_id, agent=AskedForAgent(llm), case_number=case.case_number)
+    return [ask_review.reading_out(row["letter"], row["reading"]) for row in rows]
+
+
+@router.post("/completeness/asked-for/{correspondence_id}/reread", response_model=S.AskReadingOut)
+async def reread_asked_for(
+    case_id: uuid.UUID, correspondence_id: uuid.UUID, session: AsyncSession = Depends(get_session)
+):
+    """Asks the model again. A no-op once the letter is confirmed.
+
+    For the case where the first attempt failed - no model was configured, or
+    it could not be reached - and trying again is now worth doing, rather than
+    the auditor being stuck typing the whole reading in by hand.
+    """
+    case = await _require_case(session, case_id)
+    llm, _sink = build_traced_llm_service()
+    try:
+        reading = await ask_review.propose(
+            session,
+            case_id,
+            correspondence_id,
+            agent=AskedForAgent(llm),
+            case_number=case.case_number,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail=str(error)) from error
+    letter = await session.get(Correspondence, correspondence_id)
+    return ask_review.reading_out(letter, reading)
+
+
+@router.post("/completeness/asked-for/{correspondence_id}/confirm", response_model=S.AskReadingOut)
+async def confirm_asked_for(
+    case_id: uuid.UUID,
+    correspondence_id: uuid.UUID,
+    payload: S.ConfirmAskReadingBody,
+    session: AsyncSession = Depends(get_session),
+):
+    """Records what the auditor kept, edited or added after reading the model's proposal.
+
+    This is the act that lets an email's ask reach the completeness
+    comparison at all. Nothing here re-verifies a quote against the email -
+    that guard is for the model, not for the auditor confirming what they
+    themselves read.
+    """
+    try:
+        reading = await ask_review.confirm(
+            session,
+            case_id,
+            correspondence_id,
+            items=[item.model_dump() for item in payload.items],
+            confirmed_by=payload.confirmed_by,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail=str(error)) from error
+    letter = await session.get(Correspondence, correspondence_id)
+    return ask_review.reading_out(letter, reading)
 
 
 def _completeness_out(result: completeness.Completeness) -> S.CompletenessView:
@@ -1227,7 +1298,8 @@ def _completeness_out(result: completeness.Completeness) -> S.CompletenessView:
         received=list(result.received),
         basis=S.CompletenessBasisOut(
             letters_recorded=result.basis.letters_recorded,
-            letters_read=result.basis.letters_read,
+            letters_confirmed=result.basis.letters_confirmed,
+            letters_awaiting_review=result.basis.letters_awaiting_review,
             letters_reason=result.basis.letters_reason,
             quotes_discarded=result.basis.quotes_discarded,
             templates_sent=result.basis.templates_sent,

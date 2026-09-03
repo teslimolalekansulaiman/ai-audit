@@ -848,6 +848,60 @@ class CorrespondenceAttachment(Base):
     created_at: Mapped[datetime] = _now()
 
 
+class CorrespondenceAskReading(Base):
+    """What a model read an email as asking for, and whether an auditor has said so.
+
+    This is the gate the completeness check runs behind. A model reading an
+    email is a proposal, not a fact about the case, and nothing it returns
+    reaches the comparison until an auditor has looked at it - kept, edited or
+    dropped, one item at a time - and confirmed the result. That is a
+    different question from whether the quotation is genuine: verification
+    catches the model inventing a request; this catches the model
+    *misreading* a real one, which no amount of matching against the source
+    text can rule out.
+
+    ``proposed_items`` is the model's own answer, kept verbatim once verified,
+    because a report drafted from a confirmed reading should still be able to
+    show what the model actually said against what the auditor made of it.
+    ``confirmed_items`` is null until an auditor confirms, and from that point
+    is what the comparison reads - never ``proposed_items`` directly, however
+    long it has stood, because reading the unconfirmed proposal would be the
+    gate not existing.
+    """
+
+    __tablename__ = "correspondence_ask_readings"
+    __table_args__ = (UniqueConstraint("correspondence_id", name="uq_correspondence_ask_reading"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("audit_cases.id", ondelete="CASCADE"), index=True)
+    correspondence_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("correspondence.id", ondelete="CASCADE"), index=True
+    )
+    #: Whether the model answered in a shape that could be read at all.
+    read: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    #: Why not, when it was not - no model configured, unreachable, malformed.
+    reason: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    #: The model's own answer: {what, quote, document_kind}, quotation verified
+    #: against the email before it was stored. Never edited after the fact.
+    proposed_items: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
+    #: Quotes the model returned that were not in the email, and so never made
+    #: it into proposed_items at all.
+    discarded: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    #: Items whose stated document kind was not a real one.
+    unclassified: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    #: What the auditor kept: {what, quote, document_kind}. Null until
+    #: confirmed. The completeness check reads this and nothing else.
+    confirmed_items: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    confirmed_by: Mapped[str] = mapped_column(String(120), nullable=False, server_default="")
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = _now()
+    updated_at: Mapped[datetime] = _now()
+
+    @property
+    def confirmed(self) -> bool:
+        return self.confirmed_at is not None
+
+
 # --------------------------------------------------- finalized investigation
 class InvestigationOutcome(Base):
     """The auditor-approved position the audit report is built from.
