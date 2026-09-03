@@ -21,6 +21,15 @@ os.environ.setdefault("LLM_CAPABILITIES", "json_output,document_understanding,te
 # itself override this - see tests/test_identity.py.
 os.environ.setdefault("DEV_ACTOR", "test@example.invalid")
 
+# The settings read a .env beside the compose file so an operator can point the
+# platform at a real model. A developer who has done that would otherwise find
+# their own configuration inside these tests - an EMBEDDING_TARGET set for the
+# running stack silently changing what a unit test of the settings observes.
+# The suite reads the environment above and nothing else.
+from app.llm.config import LLMSettings  # noqa: E402
+
+LLMSettings.model_config["env_file"] = None
+
 import psycopg  # noqa: E402
 import pytest  # noqa: E402
 from httpx import ASGITransport, AsyncClient  # noqa: E402

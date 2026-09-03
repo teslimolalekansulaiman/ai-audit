@@ -63,8 +63,8 @@ class TestWhatTheFileSupplied:
         assert "1 of 2" in entry.statement()
 
     def test_a_column_nothing_could_bind_to_is_absent(self):
-        document = covered(purchase_view([row()], missing=["gl_account"]))
-        assert state_of(document, "gl_account") is FieldState.ABSENT
+        document = covered(purchase_view([row()], missing=["vendor_vatin"]))
+        assert state_of(document, "vendor_vatin") is FieldState.ABSENT
 
     def test_a_bound_column_holding_nothing_is_empty_not_absent(self):
         """Different facts, and an auditor asking why needs to know which.
@@ -72,8 +72,11 @@ class TestWhatTheFileSupplied:
         Absent is a file that omits the column. Empty is a system that exports
         it and never fills it in, which is a statement about the taxpayer.
         """
-        document = covered(purchase_view([row(gl_account=None), row("INV-0002", gl_account=None)]))
-        assert state_of(document, "gl_account") is FieldState.EMPTY
+        # The row carries the storage name; the schema reports the field name.
+        document = covered(
+            purchase_view([row(counterparty_tax_id=None), row("INV-0002", counterparty_tax_id=None)])
+        )
+        assert state_of(document, "vendor_vatin") is FieldState.EMPTY
 
     def test_a_field_no_spreadsheet_could_carry_says_so(self):
         """A QR code lives in the e-invoice, not in an export of one."""
@@ -90,10 +93,10 @@ class TestWhatTheFileSupplied:
 
     def test_a_column_that_is_empty_counts_as_missing_alongside_one_that_is_absent(self):
         """Both gave the rules nothing. The states say which, the list says how many."""
-        document = covered(purchase_view([row()], missing=["vat_rate"]))
+        document = covered(purchase_view([row(description=None)], missing=["vendor_vatin"]))
         states = {f.name: f.state for f in document.missing}
-        assert states["vat_rate"] is FieldState.ABSENT
-        assert states["recoverable_flag"] is FieldState.EMPTY
+        assert states["vendor_vatin"] is FieldState.ABSENT
+        assert states["description"] is FieldState.EMPTY
 
     def test_gaps_are_listed_before_the_fields_that_were_fine(self):
         """The part an auditor can act on does not go under nine that were fine."""
@@ -110,11 +113,9 @@ class TestWhatTheFileSupplied:
 
     def test_a_field_that_is_present_carries_no_cost_even_if_a_rule_named_it(self):
         """A rule declining for another reason must not accuse a healthy column."""
-        outcomes = {"VAT-MATH-013": not_run("no split stated", "non_recoverable_amount")}
-        document = covered(
-            purchase_view([row(non_recoverable_amount=Decimal("10.00"))]), outcomes
-        )
-        entry = next(f for f in document.fields if f.name == "non_recoverable_amount")
+        outcomes = {"DATA-002": not_run("nothing to read", "description")}
+        document = covered(purchase_view([row(description="A supply")]), outcomes)
+        entry = next(f for f in document.fields if f.name == "description")
         assert entry.costs == ()
 
     def test_a_document_with_no_row_schema_is_omitted_rather_than_reported_empty(self):

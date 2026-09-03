@@ -54,23 +54,21 @@ class TestTheSchemaMatchesTheSpec:
         the file.
         """
         absent = {f.name for f in schema_for(SALES) if f.availability is Availability.NOT_IN_REGISTER}
-        assert absent == {
-            "qr_code",
-            "cryptographic_stamp",
-            "supply_category",
-            "vat_rate",
-            "payment_status",
-            "original_invoice_number",
-        }
+        assert absent == {"qr_code", "cryptographic_stamp"}
 
-    def test_the_purchase_register_declares_its_own_absent_columns(self):
-        """A purchase register carries columns a sales one never had.
+    def test_columns_the_template_omits_are_still_read_when_a_file_has_them(self):
+        """Unexpected is not the same as impossible, and the difference matters.
 
-        An absent blocked-VAT column is the dangerous one: read as nothing
-        blocked, it turns unclaimable input tax into a clean deduction.
+        The register template in use carries none of these, so their absence is
+        not reported. A file that does carry one is still read from it: an
+        original invoice number is the only thing that identifies a credit note,
+        and ignoring a column that is there would turn one into a supply.
         """
-        absent = {f.name for f in schema_for(PURCHASES) if f.availability is Availability.NOT_IN_REGISTER}
-        assert {"recoverable_flag", "non_recoverable_amount", "gl_account"} <= absent
+        unexpected = {f.name for f in schema_for(PURCHASES) if not f.expected}
+        assert {"recoverable_flag", "non_recoverable_amount", "gl_account"} <= unexpected
+        assert all(
+            f.mappable for f in schema_for(PURCHASES) if f.name in unexpected
+        ), "a column the template omits must still bind when a file supplies it"
 
 
 class TestOrdinaryLayouts:

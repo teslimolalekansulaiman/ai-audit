@@ -91,6 +91,12 @@ class CanonicalField:
     #: The column it lands in, when that differs from the spec's name for it.
     stored_as: str = ""
     availability: Availability = Availability.IN_DOCUMENT
+    #: Whether the register template in use is expected to carry this. False
+    #: means its absence is ordinary and not reported as a gap - the column is
+    #: still bound, and still read, when a file happens to supply it. Distinct
+    #: from availability, which is about whether the document could carry the
+    #: fact at all.
+    expected: bool = True
     #: Header text a real file might use. Matched case- and punctuation-blind.
     aliases: tuple[str, ...] = ()
 
@@ -112,10 +118,21 @@ def _f(
     type_: FieldType,
     *aliases: str,
     need: Need = Need.OPTIONAL,
+    expected: bool = True,
     stored_as: str = "",
     availability: Availability = Availability.IN_DOCUMENT,
 ) -> CanonicalField:
-    return CanonicalField(name, type_, need, stored_as, availability, aliases)
+    # By keyword: the dataclass has grown a field between two others before,
+    # and a positional call silently put the alias tuple in the wrong slot.
+    return CanonicalField(
+        name=name,
+        type=type_,
+        need=need,
+        stored_as=stored_as,
+        availability=availability,
+        expected=expected,
+        aliases=aliases,
+    )
 
 
 # The vocabulary for a counterparty is a small cross-product, not a list. Every
@@ -240,9 +257,9 @@ SALES_FIELDS: tuple[CanonicalField, ...] = (
     # passing on evidence the file never held.
     _f(
         "supply_category", FieldType.CATEGORY, *_SHARED_CATEGORY,
-        availability=Availability.NOT_IN_REGISTER,
+        expected=False,
     ),
-    _f("vat_rate", FieldType.RATE, *_SHARED_RATE, availability=Availability.NOT_IN_REGISTER),
+    _f("vat_rate", FieldType.RATE, *_SHARED_RATE, expected=False),
     _f("net_consideration", FieldType.MONEY, *_SHARED_NET, need=Need.REQUIRED, stored_as="amount_excl_vat"),
     _f(
         "output_vat",
@@ -270,7 +287,7 @@ SALES_FIELDS: tuple[CanonicalField, ...] = (
         "settlement status",
         "paid status",
         "حالة السداد",
-        availability=Availability.NOT_IN_REGISTER,
+        expected=False,
     ),
     # Beyond the spec's list, and load-bearing: it is the only thing that
     # identifies a credit note. The sign cannot do it, because both conventions
@@ -287,7 +304,7 @@ SALES_FIELDS: tuple[CanonicalField, ...] = (
         "related invoice",
         "adjusted invoice",
         "رقم الفاتورة الأصلية",
-        availability=Availability.NOT_IN_REGISTER,
+        expected=False,
     ),
     _f(
         "description",
@@ -352,8 +369,7 @@ PURCHASE_FIELDS: tuple[CanonicalField, ...] = (
     # Declared so a rule needing it reports that it did not run, rather than
     # passing on evidence the file never held.
     _f(
-        "supply_category", FieldType.CATEGORY, *_SHARED_CATEGORY,
-        availability=Availability.NOT_IN_REGISTER,
+        "supply_category", FieldType.CATEGORY, *_SHARED_CATEGORY, expected=False,
     ),
     _f("net_consideration", FieldType.MONEY, *_SHARED_NET, need=Need.REQUIRED, stored_as="amount_excl_vat"),
     _f(
@@ -386,7 +402,7 @@ PURCHASE_FIELDS: tuple[CanonicalField, ...] = (
         "claimable",
         "vat recoverable",
         "قابل للخصم",
-        availability=Availability.NOT_IN_REGISTER,
+        expected=False,
     ),
     _f(
         "non_recoverable_amount",
@@ -397,7 +413,7 @@ PURCHASE_FIELDS: tuple[CanonicalField, ...] = (
         "irrecoverable vat",
         "non deductible vat",
         "الضريبة غير القابلة للخصم",
-        availability=Availability.NOT_IN_REGISTER,
+        expected=False,
     ),
     _f(
         "gl_account",
@@ -409,13 +425,13 @@ PURCHASE_FIELDS: tuple[CanonicalField, ...] = (
         "account",
         "cost centre",
         "الحساب",
-        availability=Availability.NOT_IN_REGISTER,
+        expected=False,
     ),
     # Not a column of the register template in use: the sheets the platform is
     # given carry the invoice, the parties and the figures, and nothing else.
     # Declared so a rule needing it reports that it did not run, rather than
     # passing on evidence the file never held.
-    _f("vat_rate", FieldType.RATE, *_SHARED_RATE, availability=Availability.NOT_IN_REGISTER),
+    _f("vat_rate", FieldType.RATE, *_SHARED_RATE, expected=False),
     _f(
         "original_invoice_number",
         FieldType.TEXT,
@@ -424,7 +440,7 @@ PURCHASE_FIELDS: tuple[CanonicalField, ...] = (
         "against invoice",
         "credit note against",
         "رقم الفاتورة الأصلية",
-        availability=Availability.NOT_IN_REGISTER,
+        expected=False,
     ),
     _f(
         "description",
