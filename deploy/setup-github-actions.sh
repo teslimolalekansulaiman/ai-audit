@@ -130,6 +130,7 @@ PROVIDER_RESOURCE="projects/${PROJECT_NUMBER}/locations/global/workloadIdentityP
 if [ -f "${WORKFLOW}" ]; then
   sed -i "s|workload_identity_provider: .*|workload_identity_provider: ${PROVIDER_RESOURCE}|" "${WORKFLOW}"
   sed -i "s|service_account: .*|service_account: ${DEPLOYER}|" "${WORKFLOW}"
+  sed -i "s|CLOUDSDK_CORE_PROJECT: .*|CLOUDSDK_CORE_PROJECT: ${PROJECT}|" "${WORKFLOW}"
   echo
   echo "Filled these into .github/workflows/deploy-dev.yml:"
 else

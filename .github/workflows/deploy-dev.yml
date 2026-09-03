@@ -49,6 +49,22 @@ jobs:
         with:
           workload_identity_provider: projects/531453292736/locations/global/workloadIdentityPools/github/providers/github-oidc
           service_account: eaudit-deployer@emea-gcp-ema-tt-605a5-sbx-1.iam.gserviceaccount.com
+          # A plain OAuth access token, rather than the credentials file this
+          # action writes by default.
+          #
+          # That file is a federated credential, and gcloud attaches a
+          # quota-project header to every request made with one. When anything
+          # about that header is not accepted, the failure surfaces as
+          #
+          #   The user is forbidden from accessing the bucket [..._cloudbuild].
+          #   ... or if the user has the "serviceusage.services.use" permission
+          #
+          # which is a message about storage describing neither the storage nor
+          # the actual problem - and it does not go away by granting storage or
+          # serviceusage, because neither was missing. A bearer token carries no
+          # quota project, so the request is simply made as the service account
+          # and the whole question does not arise.
+          token_format: access_token
 
       - uses: google-github-actions/setup-gcloud@v2
 
@@ -56,4 +72,7 @@ jobs:
       # runs here and a deploy someone runs by hand are then the same deploy,
       # and a change to environments.sh reaches both.
       - name: Deploy dev
+        env:
+          CLOUDSDK_AUTH_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+          CLOUDSDK_CORE_PROJECT: emea-gcp-ema-tt-605a5-sbx-1
         run: deploy/deploy.sh dev
