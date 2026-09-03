@@ -173,12 +173,17 @@ echo "  service_account: ${DEPLOYER}"
 
 cat <<DONE
 
-Commit and push it, and the push itself is the first deploy:
+If the workflow file changed, commit it. Then any push to the dev branch
+deploys, and the push itself is the first one:
 
   git add .github/workflows/deploy-dev.yml
   git commit -m "Deploy dev from GitHub Actions"
-  git push origin staging
-  git push origin staging:dev
+  git push origin dev
+
+Where it was already correct there is nothing to commit, and an empty commit
+is enough to trigger a run:
+
+  git commit --allow-empty -m "Trigger dev deploy" && git push origin dev
 
 Watch it under the repository's Actions tab. Only ${REPO_PATH} can use this
 identity, and only to start a build - stable still deploys by hand.
