@@ -351,6 +351,12 @@ Leaving it stale and unmentioned is the option that misleads.
 
 Adding a third environment is adding a block to `deploy/environments.sh`.
 
+`deploy/INFRASTRUCTURE.md` is the inventory of what all of this produced —
+every service, database, secret, identity and network, with what is *not* set
+up stated as plainly as what is. `deploy/inventory.sh` prints the live state,
+queried rather than remembered, and names secrets without printing their
+values.
+
 **Pass `SHORT_SHA` explicitly.** It is populated only for trigger-fired builds;
 a manual `gcloud builds submit` leaves it empty, which produces an image tag
 ending in a bare `:` and fails the push.

@@ -22,11 +22,20 @@ set -uo pipefail
 PROJECT="${PROJECT:-$(gcloud config get-value project 2>/dev/null)}"
 REGION="${REGION:-me-central2}"
 
-SERVICES=(eaudit-app eaudit-frontend eaudit-backend eaudit-ollama)
-JOBS=(eaudit-migrate eaudit-seed)
+# Both environments, and the names retired along the way: eaudit-frontend and
+# eaudit-backend were the two-service arrangement, eaudit-ollama the model as a
+# service of its own. A teardown that only knows the current names leaves the
+# old ones billing, which is the failure mode this script exists to prevent.
+SERVICES=(eaudit-app eaudit-dev eaudit-frontend eaudit-backend eaudit-ollama)
+JOBS=(eaudit-migrate eaudit-seed eaudit-dev-migrate eaudit-dev-seed)
 SQL_INSTANCE=eaudit-db
-SECRET=eaudit-database-url
+SECRETS=(eaudit-database-url eaudit-dev-database-url)
 RUN_SA="eaudit-run@${PROJECT}.iam.gserviceaccount.com"
+DEPLOYER_SA="eaudit-deployer@${PROJECT}.iam.gserviceaccount.com"
+# What GitHub Actions authenticates as. Costs nothing to leave, and leaving it
+# leaves a repository able to act in this project, which is worth removing
+# deliberately rather than forgetting.
+WIF_POOL=github
 REPO=eaudit
 NETWORK=eaudit-net
 SUBNET=eaudit-subnet
@@ -106,15 +115,33 @@ handle "$SQL_INSTANCE" \
 
 say ""
 say "Secret Manager"
-handle "$SECRET" \
-  "gcloud secrets describe $SECRET" \
-  "gcloud secrets delete $SECRET --quiet"
+for s in "${SECRETS[@]}"; do
+  handle "$s" \
+    "gcloud secrets describe $s" \
+    "gcloud secrets delete $s --quiet"
+done
 
 say ""
-say "Service account"
-handle "$RUN_SA" \
-  "gcloud iam service-accounts describe $RUN_SA" \
-  "gcloud iam service-accounts delete $RUN_SA --quiet"
+say "Service accounts"
+for sa in "$RUN_SA" "$DEPLOYER_SA"; do
+  handle "$sa" \
+    "gcloud iam service-accounts describe $sa" \
+    "gcloud iam service-accounts delete $sa --quiet"
+done
+
+say ""
+say "Automatic deployment   (a trigger, or the identity a repository deploys as)"
+for t in eaudit-dev-on-push eaudit-stable-on-push; do
+  for r in global "$REGION"; do
+    handle "$t ($r)" \
+      "gcloud builds triggers describe $t --region=$r" \
+      "gcloud builds triggers delete $t --region=$r --quiet"
+  done
+done
+# The providers go before the pool that holds them.
+handle "$WIF_POOL (workload identity)" \
+  "gcloud iam workload-identity-pools describe $WIF_POOL --location=global" \
+  "gcloud iam workload-identity-pools delete $WIF_POOL --location=global --quiet"
 
 say ""
 say "Artifact Registry   (image layers, a few GB)"
