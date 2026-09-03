@@ -14,7 +14,13 @@ case "${ENVIRONMENT}" in
     # before there were two of them, so the URL people already hold keeps
     # working - renaming a Cloud Run service does not move its URL, it
     # abandons it.
-    BRANCH=main
+    #
+    # staging rather than main, because staging is where this work has
+    # actually been happening and pointing the live deployment at a branch
+    # nobody pushes to would have made stable the stale one. The cost is that
+    # staging stops being a scratch branch: it is now the branch the team is
+    # looking at, and reaching it is a deliberate merge from dev.
+    BRANCH=staging
     SERVICE=eaudit-app
     DB_NAME=audit
     DB_USER=audit
@@ -24,10 +30,15 @@ case "${ENVIRONMENT}" in
     MAX_INSTANCES=3
     ;;
   dev)
-    # Where a branch goes to be looked at. One instance at most: it exists to
-    # be tried, not to serve a room, and a runaway here should not be able to
-    # take three instances' worth of CPU alongside stable.
-    BRANCH=staging
+    # Where work goes to be looked at, and what the push trigger watches. A
+    # fixed name and not "whichever branch I am on": a Cloud Build trigger
+    # fires on a branch pattern, so a per-task branch cannot be the thing that
+    # deploys automatically.
+    #
+    # One instance at most: it exists to be tried, not to serve a room, and a
+    # runaway here should not take three instances' worth of CPU alongside
+    # stable on a shared database instance.
+    BRANCH=dev
     SERVICE=eaudit-dev
     DB_NAME=audit_dev
     DB_USER=audit_dev

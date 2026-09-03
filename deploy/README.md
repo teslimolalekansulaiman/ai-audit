@@ -253,8 +253,12 @@ There are two deployments:
 
 | | branch | service | database | who it is for |
 |---|---|---|---|---|
-| **stable** | `main` | `eaudit-app` | `audit` | the link your team has |
-| **dev** | `staging` | `eaudit-dev` | `audit_dev` | a branch, to be looked at |
+| **stable** | `staging` | `eaudit-app` | `audit` | the link your team has |
+| **dev** | `dev` | `eaudit-dev` | `audit_dev` | work, to be looked at |
+
+Work goes to `dev`, which deploys itself. When it holds up, merge `dev` into
+`staging` and run `deploy/deploy.sh stable` — that merge is the only thing that
+moves what your team sees.
 
 Same image, same region, same Cloud SQL instance, same model sidecar. A
 different service, a different database and a different secret — so a dev
@@ -271,7 +275,7 @@ deploy/deploy.sh stable     # from main, and it asks first
 
 It resolves the project, the SQL connection name, the runtime service account
 and your current branch itself, refuses to deploy stable from anything but
-`main`, prints what it is about to do, and asks before touching the deployment
+`staging`, prints what it is about to do, and asks before touching the deployment
 people are using. Nothing comes from an exported shell variable — see the
 warning below for why that matters more than it sounds.
 
@@ -312,9 +316,14 @@ The trigger's substitutions are frozen when it is created, so re-run the script
 after changing anything in `deploy/environments.sh`.
 
 `stable` refuses unless you pass `--i-mean-it`. A trigger cannot stop and ask,
-and every push to `main` would reach your team with nothing in between; that is
-reasonable once `main` is protected and only reached through review, and worth
-saying out loud rather than inheriting.
+and every push to `staging` would reach your team with nothing in between; that
+is reasonable once `staging` is protected and only reached through review, and
+worth saying out loud rather than inheriting.
+
+`main` deploys nothing. It is GitHub's default branch and currently identical
+to `staging`; either make `staging` the default so the branch people land on is
+the one that is live, or keep merging into `main` and treat it as the record.
+Leaving it stale and unmentioned is the option that misleads.
 
 Adding a third environment is adding a block to `deploy/environments.sh`.
 
