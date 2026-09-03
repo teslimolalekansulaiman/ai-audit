@@ -114,6 +114,17 @@ export function FindingsTab({
   const outcomes = view.outcomes ?? []
   const added = view.findings.filter((finding) => finding.origin === 'AUDITOR_ADDED')
 
+  /**
+   * The Critical exceptions still open. They block until the investigation
+   * confirms a finding; after that they are the auditor's judgement to make,
+   * like everything else on this panel - but they are not a footnote. A
+   * six-figure exposure collapsed under a summary line is one nobody reads, so
+   * it stays open on the panel while the softer warnings stay behind theirs.
+   */
+  const isCritical = (warning: FinalizeWarning) => warning.code === 'OPEN_CRITICAL_EXCEPTIONS'
+  const carried = finalized ? undefined : view.warnings.find(isCritical)
+  const softer = carried ? view.warnings.filter((warning) => !isCritical(warning)) : view.warnings
+
   /** The button is on the screen whether or not a round has ever been run. */
   const addButton = (
     <button type="button" className="btn-secondary py-1 text-xs" disabled={finalized}
@@ -239,13 +250,22 @@ export function FindingsTab({
             </div>
           ) : null}
 
-          {view.warnings.length > 0 ? (
+          {carried ? (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3">
+              <p className="text-xs font-semibold text-amber-900">
+                Signing off carries {count(carried.count)} open Critical exception(s)
+              </p>
+              <p className="mt-1 text-xs text-amber-800">{carried.message}</p>
+            </div>
+          ) : null}
+
+          {softer.length > 0 ? (
             <details className="text-xs">
               <summary className="cursor-pointer text-slate-600">
-                {view.warnings.length} warning(s) — these never block, but are recorded
+                {softer.length} warning(s) — these never block, but are recorded
               </summary>
               <ul className="mt-1.5 space-y-1 text-slate-500">
-                {view.warnings.map((warning) => <li key={warning.code}>· {warning.message}</li>)}
+                {softer.map((warning) => <li key={warning.code}>· {warning.message}</li>)}
               </ul>
             </details>
           ) : null}

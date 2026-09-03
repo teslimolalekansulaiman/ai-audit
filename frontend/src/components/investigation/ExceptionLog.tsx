@@ -11,8 +11,9 @@
  *   what is waiting - rules blocked on a document, and which one
  *   what was checked - every rule that ran, including the ones that declined
  *
- * The blocking banner is the one piece with teeth: while an open Critical
- * exception stands, the return cannot be signed off.
+ * The blocking banner is the one piece with teeth: an open Critical refuses
+ * sign-off while the investigation has concluded nothing, and one still
+ * standing when it does conclude is recorded as carried open, undecided.
  */
 
 import { useCallback, useEffect, useState } from 'react'
@@ -232,11 +233,12 @@ function BlockingBanner({ blocking }: { blocking: SpecException[] }) {
   return (
     <div className="rounded-xl border border-rose-200 bg-rose-50 px-5 py-4">
       <p className="text-sm font-semibold text-rose-900">
-        The return cannot be signed off: {count(blocking.length)} Critical exception(s) are open.
+        {count(blocking.length)} Critical exception(s) are open and undecided.
       </p>
       <p className="mt-1 text-xs text-rose-800">
         {total > 0 ? `SAR ${sar(total)} at stake. ` : ''}
         Each must be resolved, or accepted with a reason recorded against the auditor accepting it.
+        One still open at sign-off is recorded on the finalized version as carried open.
       </p>
     </div>
   )

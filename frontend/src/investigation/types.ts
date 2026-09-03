@@ -448,7 +448,8 @@ export interface ExceptionLogView {
   pending: PendingRule[]
   outcomes: RuleOutcome[]
   counts: Record<string, number>
-  /** Open Critical exceptions. Non-empty means the return cannot be signed off. */
+  /** Open Critical exceptions. Non-empty refuses sign-off until a finding is
+   *  confirmed; any still standing then are recorded as carried open. */
   blocking: SpecException[]
 }
 

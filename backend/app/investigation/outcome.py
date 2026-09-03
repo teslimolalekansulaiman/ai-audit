@@ -263,21 +263,43 @@ async def _outstanding_evidence(session: AsyncSession, case_id: uuid.UUID) -> in
     ) or 0
 
 
-async def _overrides(session: AsyncSession, case_id: uuid.UUID) -> list[dict]:
-    """Every blocker that stood and was cleared by an auditor, at the moment of finalizing.
+def _override_row(found: SpecException, basis: str) -> dict:
+    """One blocking exception, as the finalized version records it."""
+    return {
+        "rule_id": found.rule_id,
+        "evidence_ref": found.evidence_ref,
+        "severity": found.severity.value,
+        "amount_sar": str(found.amount_sar) if found.amount_sar is not None else None,
+        "basis": basis,
+        "accepted_by": found.resolved_by or found.owner,
+        "reason": found.note,
+        "accepted_at": found.resolved_at.isoformat() if found.resolved_at else None,
+    }
+
+
+async def _overrides(
+    session: AsyncSession,
+    case_id: uuid.UUID,
+    carried: list[SpecException],
+) -> list[dict]:
+    """Every blocking exception that did not stop this finalize, and how it did not.
 
     A finalized outcome with no blockers is either a clean return or a return
-    whose blockers somebody accepted, and those are not the same audit. The
-    acceptances themselves are already attributable - each carries the auditor
-    and a mandatory reason - but they are scattered across the exception log,
-    and a report built from this outcome should not have to go and reassemble
-    them. So the snapshot is taken here, in the same transaction as the
-    finalize, and it records what was overridden rather than only what remained.
+    whose blockers somebody concluded around, and those are not the same audit.
+    Two routes leave an exception in that position, and the record keeps them
+    apart because they carry different weight:
 
-    Note what this is not: it is not a route past the gate. Nothing here lets a
-    blocker be waved through at finalize time - a Critical is cleared by
-    deciding it, one at a time, with a reason recorded against whoever decided.
-    This is the record of those decisions, not an alternative to them.
+    - ``ACCEPTED`` - the auditor accepted it, one at a time, with a mandatory
+      reason recorded against whoever accepted it. Those acceptances are
+      already attributable in the exception log; they are copied here so a
+      report built from this outcome does not have to go and reassemble them.
+    - ``CARRIED_OPEN`` - it was still open, and the investigation concluded on
+      the findings that were confirmed. Nobody decided this one, which is
+      exactly why it is written down: it is the difference between an audit
+      that answered every Critical and an audit that answered some of them.
+
+    The snapshot is taken in the same transaction as the finalize, so it holds
+    the position that was actually signed rather than the position today.
     """
     accepted = (
         (
@@ -292,30 +314,21 @@ async def _overrides(session: AsyncSession, case_id: uuid.UUID) -> list[dict]:
         .scalars()
         .all()
     )
-    return [
-        {
-            "rule_id": found.rule_id,
-            "evidence_ref": found.evidence_ref,
-            "severity": found.severity.value,
-            "amount_sar": str(found.amount_sar) if found.amount_sar is not None else None,
-            "accepted_by": found.resolved_by or found.owner,
-            "reason": found.note,
-            "accepted_at": found.resolved_at.isoformat() if found.resolved_at else None,
-        }
-        for found in accepted
+    return [_override_row(found, "ACCEPTED") for found in accepted] + [
+        _override_row(found, "CARRIED_OPEN") for found in carried
     ]
 
 
-async def _blockers(session: AsyncSession, case_id: uuid.UUID) -> list[S.FinalizeBlocker]:
-    """What stops this return being signed off at all.
+async def _open_criticals(session: AsyncSession, case_id: uuid.UUID) -> list[SpecException]:
+    """The Critical exceptions standing against this case right now.
 
     The rules are re-run rather than read from store, because the gate has to
     reflect the documents as they stand now. Reading a stored log would let a
     return be signed off against exceptions computed before the last upload -
     which is the one moment where being out of date actually costs something.
 
-    An exception the auditor accepted does not block. Accepting one is exactly
-    the decision that unblocks it, and it carries a mandatory reason recorded
+    An exception the auditor accepted is not open. Accepting one is exactly the
+    decision that settles it, and it carries a mandatory reason recorded
     against whoever made it, so the override is on the record where it belongs
     rather than as an unattributed checkbox at the end.
     """
@@ -324,29 +337,71 @@ async def _blockers(session: AsyncSession, case_id: uuid.UUID) -> list[S.Finaliz
 
     ctx = await build_rule_context(session, case_id)
     ledger = await rebuild(session, case_id, ctx)
-    blocking = ledger.blocking
-    if not blocking:
-        return []
+    return list(ledger.blocking)
 
-    by_rule: dict[str, int] = {}
-    for found in blocking:
-        by_rule[found.rule_id] = by_rule.get(found.rule_id, 0) + 1
 
+def _critical_gate(
+    open_criticals: list[SpecException], *, confirmed: int
+) -> tuple[list[S.FinalizeBlocker], list[S.FinalizeWarning]]:
+    """Whether the open Criticals refuse sign-off or only ask.
+
+    They refuse while the investigation has concluded nothing. Before a finding
+    is confirmed there is no audit result to sign: there are exceptions the
+    engine raised and nobody has read, and freezing that as a version would put
+    an auditor's name behind a screen rather than behind a conclusion.
+
+    A confirmed finding changes what is being signed. It is the auditor stating
+    a conclusion, reached from the evidence, that the report will carry - and
+    from that point the Criticals still standing are theirs to weigh rather
+    than a wall. An audit may professionally conclude on what it established
+    and record what it left open, which is the position this whole module takes
+    about outstanding evidence, and there is no reason for a Critical to be the
+    one thing that overrides the auditor's judgement about their own audit. So
+    they move from the gate to the warnings.
+
+    Moving is not dropping, and every guarantee that made them a blocker holds
+    where they land. They are counted with their amount and named on screen;
+    finalizing puts them back to the auditor by name and does not go through
+    until they answer; the version that results lists them under what was
+    outstanding, and writes each one into its overrides with the rule, the
+    reference and the figure it carries, marked as carried open rather than
+    decided. What changes is who decides, not whether anybody is told.
+    """
+    if not open_criticals:
+        return [], []
+
+    count = len(open_criticals)
+    rule_ids = sorted({found.rule_id for found in open_criticals})
     total = sum(
-        (found.amount_sar for found in blocking if found.amount_sar is not None),
+        (found.amount_sar for found in open_criticals if found.amount_sar is not None),
         Decimal("0.00"),
     )
     amount = f" carrying SAR {total:,.2f}" if total else ""
-    return [
-        S.FinalizeBlocker(
+
+    if not confirmed:
+        return [
+            S.FinalizeBlocker(
+                code="OPEN_CRITICAL_EXCEPTIONS",
+                message=(
+                    f"{count} Critical exception(s){amount} are open against this case and "
+                    "nothing has been concluded. Confirm a finding to sign off on what this "
+                    "investigation established, or correct each exception and mark it resolved, "
+                    "or accept it with a reason on the Validation and Reconciliation tabs."
+                ),
+                count=count,
+                rule_ids=rule_ids,
+            )
+        ], []
+
+    return [], [
+        S.FinalizeWarning(
             code="OPEN_CRITICAL_EXCEPTIONS",
             message=(
-                f"{len(blocking)} Critical exception(s){amount} are open against this case. "
-                "A VAT return cannot be signed off while one stands. Correct each one and mark it "
-                "resolved, or accept it with a reason on the Validation and Reconciliation tabs."
+                f"{count} Critical exception(s){amount} are still open against this case. "
+                "Finalizing concludes on the finding(s) confirmed so far and records these as "
+                "open at sign-off, undecided."
             ),
-            count=len(blocking),
-            rule_ids=sorted(by_rule),
+            count=count,
         )
     ]
 
@@ -471,8 +526,12 @@ async def build(session: AsyncSession, case_id: uuid.UUID) -> S.OutcomeView:
         # report zero findings on a case that has some - the exact shape of
         # false pass the rest of the engine is arranged to prevent.
         early = await findings_for(session, case_id)
+        early_confirmed = sum(1 for f in early if f.status is FindingStatus.CONFIRMED)
+        early_blockers, early_criticals = _critical_gate(
+            await _open_criticals(session, case_id), confirmed=early_confirmed
+        )
         return S.OutcomeView(
-            blockers=await _blockers(session, case_id),
+            blockers=early_blockers,
             status=OutcomeStatus.IN_PROGRESS,
             status_label=STATUS_LABELS[OutcomeStatus.IN_PROGRESS],
             version=len(history),
@@ -481,7 +540,7 @@ async def build(session: AsyncSession, case_id: uuid.UUID) -> S.OutcomeView:
             counters=S.OutcomeCounters(
                 open_flags=0,
                 resolved_flags=0,
-                findings=sum(1 for f in early if f.status is FindingStatus.CONFIRMED),
+                findings=early_confirmed,
                 outstanding_evidence=0,
                 potential_vat_impact=None,
                 confirmed_vat_impact=_confirmed_impact(early),
@@ -496,11 +555,12 @@ async def build(session: AsyncSession, case_id: uuid.UUID) -> S.OutcomeView:
             regulatory_summary=[],
             evidence_reviewed=[],
             warnings=[
+                *early_criticals,
                 S.FinalizeWarning(
                     code="NO_INVESTIGATION",
                     message="No investigation round has been run on this case.",
                     count=1,
-                )
+                ),
             ],
             can_finalize=False,
             finalized_by="",
@@ -560,15 +620,23 @@ async def build(session: AsyncSession, case_id: uuid.UUID) -> S.OutcomeView:
         }
     )
 
-    warnings = _warnings(
-        assessment.issues,
-        open_flags,
-        outstanding,
-        sum(1 for r in reconciliations if not r.reconciles),
-        len(findings) - len(reportable),
+    # The gate before the advisories, and the criticals ahead of both when they
+    # are only advisory: a warning list that buries them under four softer ones
+    # is a screen the auditor reads past.
+    blockers, criticals = _critical_gate(
+        await _open_criticals(session, case_id),
+        confirmed=len(reportable),
     )
-
-    blockers = await _blockers(session, case_id)
+    warnings = [
+        *criticals,
+        *_warnings(
+            assessment.issues,
+            open_flags,
+            outstanding,
+            sum(1 for r in reconciliations if not r.reconciles),
+            len(findings) - len(reportable),
+        ),
+    ]
 
     if finalized is not None:
         status = OutcomeStatus.FINALIZED
@@ -606,8 +674,9 @@ async def build(session: AsyncSession, case_id: uuid.UUID) -> S.OutcomeView:
         warnings=warnings,
         blockers=blockers,
         # Warnings are the auditor's call and never remove the button. A
-        # blocker does: the spec blocks a return while a Critical exception is
-        # open, and the way past it is to deal with that exception.
+        # blocker does, and until a finding is confirmed an open Critical is
+        # one: there is nothing concluded to sign off, so the way past it is a
+        # confirmed finding, or dealing with the exception itself.
         can_finalize=finalized is None and not blockers,
         finalized_by=finalized.finalized_by if finalized else "",
         finalized_at=finalized.finalized_at if finalized else None,
@@ -670,7 +739,11 @@ async def finalize(
             "note": payload.note,
         },
         unresolved=[w.model_dump(mode="json") for w in view.warnings],
-        overrides=await _overrides(session, case_id),
+        # Recomputed rather than read back off the view, because the view
+        # carries the count and not the exceptions themselves, and a version
+        # that says "six were carried open" without saying which six leaves the
+        # next reader to go and guess at them.
+        overrides=await _overrides(session, case_id, await _open_criticals(session, case_id)),
         finalized_by=payload.finalized_by,
         finalized_at=datetime.now(UTC),
     )

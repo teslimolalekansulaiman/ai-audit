@@ -49,9 +49,11 @@ async def _upload(client, case_id, kind, name, data):
 async def _clear_blocking_exceptions(client, case_id) -> int:
     """Deals with every Critical exception, the way an auditor would.
 
-    A VAT return cannot be signed off while one stands, so any test about what
-    happens *after* sign-off has to get past that first. Accepting each with a
-    reason is the auditor's own route through, and it is recorded against them.
+    A Critical refuses sign-off while the investigation has concluded nothing,
+    so any test about what happens *after* sign-off has to get past that first.
+    Accepting each with a reason is the auditor's own route through, it is
+    recorded against them, and it leaves nothing carried open - which keeps
+    these tests about the report rather than about the gate.
     """
     log = (await client.get(f"/api/cases/{case_id}/investigation/exceptions")).json()
     for found in log["blocking"]:
@@ -363,9 +365,12 @@ class TestOutcome:
         """The two look alike on screen and behave completely differently.
 
         A warning is the auditor's judgement to make and acknowledging it
-        proceeds. A Critical exception refuses, and no acknowledgement gets
-        past it - the spec blocks a VAT return while one is open, so the way
-        through is to deal with the exception rather than to tick a box here.
+        proceeds. A Critical refuses while nothing has been concluded, and no
+        acknowledgement gets past it - what is being signed off at that point
+        is a screen nobody has read, so the way through is to deal with the
+        exception or to confirm what the investigation found, never to tick a
+        box here. (That the auditor's own conclusion opens the gate is
+        tests/test_exception_log.py's TestSignOff.)
         """
         await _upload(client, case_id, "SALES_REGISTER", "sales.xlsx", pack.sales_register)
         response = await client.post(

@@ -667,7 +667,9 @@ class ExceptionLogView(Model):
     pending: list[PendingRuleOut] = []
     outcomes: list[RuleOutcomeOut] = []
     counts: dict[str, int] = {}
-    #: Open Critical exceptions. Non-empty means the return cannot be signed off.
+    #: Open Critical exceptions. Non-empty means sign-off is refused until the
+    #: investigation confirms a finding, and each one still standing then is
+    #: recorded on the finalized version as carried open.
     blocking: list[SpecExceptionOut] = []
 
 
@@ -1604,12 +1606,18 @@ class FinalizeWarning(Model):
 class FinalizeBlocker(Model):
     """A reason finalizing is refused, rather than merely questioned.
 
-    The spec blocks a VAT return while any Critical exception is open, and
-    blocking means blocking - there is no acknowledge-and-continue. The way
-    past one is to deal with the exception itself: correct the error and mark
-    it resolved, or accept it with a reason recorded against the auditor
-    accepting it. Either way the decision lands on the exception it is about,
-    not on a checkbox at the end.
+    An open Critical refuses while the investigation has concluded nothing.
+    There is no acknowledge-and-continue past that: a version frozen over a
+    screen nobody has read is an auditor's name against no conclusion. The ways
+    past it are all decisions about the audit rather than a checkbox at the
+    end - confirm the finding the investigation reached, or deal with the
+    exception itself by correcting the error and marking it resolved, or accept
+    it with a reason recorded against the auditor accepting it.
+
+    Once a finding is confirmed the Criticals still standing are the auditor's
+    to weigh, and they move to the warnings rather than staying here. They are
+    not dropped: finalizing puts them back to the auditor by name, and the
+    version records each one as carried open.
     """
 
     code: str

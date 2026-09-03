@@ -30,6 +30,19 @@ async def _confirm(client, case_id):
     assert response.status_code == 200, response.text
 
 
+async def _confirm_a_finding(client, case_id) -> dict:
+    """The route into the findings table: a flag the engine raised, confirmed by a person."""
+    flags = (await client.get(f"/api/cases/{case_id}/investigation/flags")).json()["flags"]
+    target = next(f for f in flags if f["vat_impact"] is not None)
+    response = await client.post(
+        f"/api/cases/{case_id}/investigation/flags/{target['flag_id']}/decision",
+        json={"decision": "CONFIRM_FINDING", "rationale": "Unexplained after review."},
+    )
+    assert response.status_code == 201, response.text
+    outcome = (await client.get(f"/api/cases/{case_id}/investigation/outcome")).json()
+    return next(f for f in outcome["findings"] if f["flag_id"] == target["flag_id"])
+
+
 async def _log(client, case_id, **params):
     response = await client.get(f"/api/cases/{case_id}/investigation/exceptions", params=params)
     assert response.status_code == 200, response.text
@@ -367,12 +380,21 @@ def _uuid(value: str):
 
 
 class TestSignOff:
-    """An open Critical exception blocks sign-off, and only dealing with it clears that.
+    """An open Critical blocks sign-off until the investigation has concluded something.
 
-    The spec's wording is "block", not "warn". Everything else on the outcome
-    screen is advisory and can be acknowledged past; this cannot, and the way
-    through is the exception itself - corrected and resolved, or accepted with
-    a reason recorded against whoever accepted it.
+    Two different states reach the sign-off screen with Criticals on it, and
+    they are not the same audit. One is a case nobody has read: the engine
+    raised exceptions, no finding has been confirmed, and freezing that as a
+    version would put an auditor's name behind a screen rather than behind a
+    conclusion. That is refused, and no acknowledgement gets past it - the way
+    through is a finding, or the exception itself.
+
+    The other is an audit that reached a conclusion and did not answer
+    everything. A confirmed finding is the auditor stating what the report will
+    carry, and from there the Criticals still standing are theirs to weigh, the
+    same as outstanding evidence is. They stop blocking and become a warning -
+    counted, named, put back to the auditor before the finalize goes through,
+    and written into the version that results.
     """
 
     @pytest.fixture
@@ -382,6 +404,17 @@ class TestSignOff:
         body = await _log(client, case_id, phase=1)
         assert body["blocking"], "expected the demo register to raise a Critical"
         return case_id, body["blocking"]
+
+    @pytest.fixture
+    async def investigated_with_criticals(self, client, with_criticals):
+        """The same case with a round run, so there is something to confirm."""
+        case_id, blocking = with_criticals
+        assert (
+            await client.post(
+                f"/api/cases/{case_id}/investigation/rounds", json={"trigger": "INITIAL"}
+            )
+        ).status_code == 201
+        return case_id, blocking
 
     async def test_an_open_critical_blocks_finalizing(self, client, with_criticals):
         case_id, blocking = with_criticals
@@ -393,6 +426,16 @@ class TestSignOff:
         assert blocker["count"] == len(blocking)
         assert blocker["rule_ids"]
 
+    async def test_the_gate_names_every_route_through_it(self, client, with_criticals):
+        """A gate that lists two of the three ways past it sends the auditor to
+        accept seventy-eight rows they could have concluded on instead."""
+        case_id, _ = with_criticals
+        outcome = (await client.get(f"/api/cases/{case_id}/investigation/outcome")).json()
+        message = outcome["blockers"][0]["message"]
+        assert "Confirm a finding" in message
+        assert "resolved" in message
+        assert "accept" in message
+
     async def test_acknowledging_warnings_does_not_get_past_a_blocker(self, client, with_criticals):
         case_id, _ = with_criticals
         response = await client.post(
@@ -403,6 +446,97 @@ class TestSignOff:
         assert body.get("finalized") is not True, body
         outcome = (await client.get(f"/api/cases/{case_id}/investigation/outcome")).json()
         assert outcome["status"] != "FINALIZED"
+
+    async def test_one_confirmed_finding_opens_the_gate(self, client, investigated_with_criticals):
+        """The auditor has concluded something. What is still open is theirs to weigh."""
+        case_id, blocking = investigated_with_criticals
+        await _confirm_a_finding(client, case_id)
+
+        outcome = (await client.get(f"/api/cases/{case_id}/investigation/outcome")).json()
+        assert outcome["blockers"] == []
+        assert outcome["can_finalize"] is True
+
+    async def test_what_blocked_becomes_a_warning_rather_than_disappearing(
+        self, client, investigated_with_criticals
+    ):
+        """The exceptions did not go away. Only who decides about them changed."""
+        case_id, blocking = investigated_with_criticals
+        await _confirm_a_finding(client, case_id)
+
+        outcome = (await client.get(f"/api/cases/{case_id}/investigation/outcome")).json()
+        warning = next(w for w in outcome["warnings"] if w["code"] == "OPEN_CRITICAL_EXCEPTIONS")
+        assert warning["count"] == len(blocking)
+        assert "SAR" in warning["message"], "the figure at stake is still on screen"
+        assert outcome["warnings"][0]["code"] == "OPEN_CRITICAL_EXCEPTIONS", (
+            "buried under the softer warnings is the same as not shown"
+        )
+
+    async def test_finalizing_still_puts_them_to_the_auditor_first(self, client, investigated_with_criticals):
+        """A warning is acknowledged, not skipped. The first attempt asks."""
+        case_id, _ = investigated_with_criticals
+        await _confirm_a_finding(client, case_id)
+
+        asked = await client.post(
+            f"/api/cases/{case_id}/investigation/outcome/finalize",
+            json={"finalized_by": "Sara Al-Juhani"},
+        )
+        body = asked.json()
+        assert body["finalized"] is False
+        assert body["requires_confirmation"] is True
+        assert "OPEN_CRITICAL_EXCEPTIONS" in [w["code"] for w in body["warnings"]]
+
+        signed = await client.post(
+            f"/api/cases/{case_id}/investigation/outcome/finalize",
+            json={"finalized_by": "Sara Al-Juhani", "acknowledge_warnings": True},
+        )
+        assert signed.status_code == 201, signed.text
+        assert signed.json()["finalized"] is True
+        assert "OPEN_CRITICAL_EXCEPTIONS" in [w["code"] for w in signed.json()["unresolved"]]
+
+    async def test_the_version_records_which_criticals_were_carried_open(
+        self, client, session, investigated_with_criticals
+    ):
+        """ "Six were carried open" without saying which six leaves the next
+        reader to go and guess at them."""
+        from sqlalchemy import select
+
+        from app.investigation.models import InvestigationOutcome
+
+        case_id, blocking = investigated_with_criticals
+        await _confirm_a_finding(client, case_id)
+        signed = await client.post(
+            f"/api/cases/{case_id}/investigation/outcome/finalize",
+            json={"finalized_by": "Sara Al-Juhani", "acknowledge_warnings": True},
+        )
+        assert signed.status_code == 201, signed.text
+
+        record = await session.scalar(
+            select(InvestigationOutcome).where(InvestigationOutcome.case_id == _uuid(case_id))
+        )
+        carried = [o for o in record.overrides if o["basis"] == "CARRIED_OPEN"]
+        assert len(carried) == len(blocking)
+        assert {o["rule_id"] for o in carried} == {f["rule_id"] for f in blocking}
+        assert all(o["accepted_by"] == "" for o in carried), (
+            "nobody decided these, and the record must not imply somebody did"
+        )
+
+    async def test_an_unconfirmed_finding_is_not_a_conclusion(self, client, investigated_with_criticals):
+        """A finding the auditor wrote as a question does not reach the report,
+        so it cannot be what a sign-off stands on either."""
+        case_id, _ = investigated_with_criticals
+        response = await client.post(
+            f"/api/cases/{case_id}/investigation/findings",
+            json={
+                "title": "Possible hospitality recovery",
+                "statement": "Three dinners in November look like staff entertainment.",
+                "status": "POTENTIAL_ISSUE",
+            },
+        )
+        assert response.status_code == 201, response.text
+
+        outcome = (await client.get(f"/api/cases/{case_id}/investigation/outcome")).json()
+        assert outcome["blockers"], "a question is not a conclusion"
+        assert outcome["can_finalize"] is False
 
     async def test_dealing_with_every_critical_clears_the_gate(self, client, with_criticals):
         case_id, blocking = with_criticals

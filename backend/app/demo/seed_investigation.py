@@ -274,10 +274,11 @@ def main() -> int:
     _decide_remaining(base, confirmable, officer)
 
     # --- the Critical exceptions standing between this and sign-off -------
-    # A VAT return cannot be signed off while a Critical stands, so an auditor
-    # works through them before finalizing: each is resolved, or accepted with a
-    # reason recorded against them. Doing that here is what makes --full reach
-    # the report it promises rather than stopping at the gate.
+    # A Critical refuses sign-off while nothing has been concluded, and one
+    # left standing past that is recorded as carried open. An auditor working
+    # a case properly deals with them before finalizing: each is resolved, or
+    # accepted with a reason recorded against them. Doing that here is what
+    # makes --full reach the report it promises with nothing carried open.
     _settle_blocking_exceptions(base, officer)
 
     # --- finalize: the warnings, then the auditor's confirmation ----------

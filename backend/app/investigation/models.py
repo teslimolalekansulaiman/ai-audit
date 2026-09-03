@@ -871,10 +871,11 @@ class InvestigationOutcome(Base):
     snapshot: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
     #: What was still open when the auditor chose to conclude anyway.
     unresolved: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
-    #: Every blocker that stood and was cleared by an auditor before this
-    #: finalize, with who cleared it and why. A finalized outcome with no
-    #: blockers is either a clean return or a return whose blockers somebody
-    #: accepted, and those are not the same audit.
+    #: Every blocking exception that did not stop this finalize, and how it did
+    #: not: ACCEPTED carries who accepted it and why, CARRIED_OPEN says nobody
+    #: decided it and the investigation concluded on its confirmed findings. A
+    #: finalized outcome with no blockers is either a clean return or a return
+    #: somebody concluded around, and those are not the same audit.
     overrides: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
     finalized_by: Mapped[str] = mapped_column(String(120), nullable=False, server_default="")
     finalized_at: Mapped[datetime] = _now()

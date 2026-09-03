@@ -136,7 +136,7 @@ class TestTheWholeThing:
             )
             assert recorded.status_code in (200, 201), recorded.text
 
-        # A VAT return cannot be signed off while a Critical stands, so the
+        # A Critical refuses sign-off while nothing has been concluded, so the
         # auditor works them first. Accepted rather than resolved: the
         # underlying error was not corrected, and the record has to say which
         # of the two happened.
