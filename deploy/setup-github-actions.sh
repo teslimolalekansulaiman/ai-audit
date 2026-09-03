@@ -103,17 +103,28 @@ done
 # Scoped to this one bucket, which is what keeps admin on it reasonable: it
 # holds build sources and nothing else, and the alternative - the same role
 # across the project - would cover everything else kept in Cloud Storage.
-BUCKET="gs://${PROJECT}_cloudbuild"
-if ! gcloud storage buckets add-iam-policy-binding "${BUCKET}" \
-     --member="serviceAccount:${DEPLOYER}" --role=roles/storage.admin \
-     --format=none --quiet 2>/dev/null; then
-  echo "NOTE: could not grant storage access on ${BUCKET} - it may not exist"
-  echo "      yet, in which case one manual build creates it. Granting object"
-  echo "      access across the project instead, which is wider:"
-  gcloud projects add-iam-policy-binding "${PROJECT}" \
-    --member="serviceAccount:${DEPLOYER}" --role=roles/storage.admin \
-    --condition=None --format=none --quiet
-fi
+# On the project, and this one cannot be scoped to the bucket.
+#
+# `gcloud builds submit` does not read the staging bucket - it calls
+# buckets.insert first, "create if it does not exist", and reads the 409 that
+# comes back as proof the bucket is there. Creating a bucket is a permission on
+# the project, so a caller holding storage.admin on the bucket itself gets 403
+# where it expected 409, and gcloud reports that as
+#
+#   The user is forbidden from accessing the bucket [..._cloudbuild].
+#
+# which describes reading and was produced by a failed write. `gcloud storage
+# buckets describe` on the same bucket, as the same account, succeeds - that is
+# how this was finally established, after three rounds of granting what the
+# message asked for.
+#
+# Wider than one would like: it is admin over every bucket in the project. A
+# custom role holding storage.buckets.create alongside the object permissions
+# would be tighter, and needs iam.roleAdmin to create. Worth doing if anything
+# but build sources ever lands in this project's storage.
+gcloud projects add-iam-policy-binding "${PROJECT}" \
+  --member="serviceAccount:${DEPLOYER}" --role=roles/storage.admin \
+  --condition=None --format=none --quiet
 
 # Only this repository may act as the deployer. attribute.repository is the
 # value the provider mapped and the condition already restricted, so this is
