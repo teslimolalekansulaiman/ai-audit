@@ -126,6 +126,26 @@ gcloud projects add-iam-policy-binding "${PROJECT}" \
   --member="serviceAccount:${DEPLOYER}" --role=roles/storage.admin \
   --condition=None --format=none --quiet
 
+# Starting a build means running one as the build service account, and acting
+# as a service account is a permission on that account. Without it the source
+# uploads and the submit is refused - "caller does not have permission to act
+# as service account", naming it by a numeric id rather than an address.
+#
+# Which account that is depends on the project's age: newer projects have no
+# PROJECT_NUMBER@cloudbuild address and build as the compute default instead.
+# Granted on whichever exist, and scoped to the account rather than the
+# project, so this permits acting as the build identity and nothing else.
+for build_sa in "${PROJECT_NUMBER}-compute@developer.gserviceaccount.com" \
+                "${PROJECT_NUMBER}@cloudbuild.gserviceaccount.com"; do
+  if gcloud iam service-accounts describe "$build_sa" >/dev/null 2>&1; then
+    gcloud iam service-accounts add-iam-policy-binding "$build_sa" \
+      --member="serviceAccount:${DEPLOYER}" \
+      --role=roles/iam.serviceAccountUser --format=none --quiet \
+      && echo "May act as $build_sa." \
+      || echo "WARNING: could not grant actAs on $build_sa."
+  fi
+done
+
 # Only this repository may act as the deployer. attribute.repository is the
 # value the provider mapped and the condition already restricted, so this is
 # the second of two locks rather than the only one.
