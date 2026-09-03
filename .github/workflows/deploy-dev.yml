@@ -73,23 +73,6 @@ jobs:
           echo "CLOUDSDK_AUTH_ACCESS_TOKEN_FILE=$RUNNER_TEMP/gcloud-token" >> "$GITHUB_ENV"
           echo "CLOUDSDK_CORE_PROJECT=emea-gcp-ema-tt-605a5-sbx-1" >> "$GITHUB_ENV"
 
-      # Temporary, and here because two rounds were spent acting on what the
-      # submit error said rather than on what was refused. It prints which
-      # identity is in use and lets Cloud Storage answer for itself: every other
-      # API in this job already answers, so a storage-only refusal is a fact
-      # about storage and worth reading directly.
-      - name: What the runner can actually do
-        continue-on-error: true
-        run: |
-          gcloud version | head -2
-          echo "--- account ---"
-          gcloud auth list 2>&1 | head -5
-          echo "--- describing the staging bucket ---"
-          gcloud storage buckets describe gs://emea-gcp-ema-tt-605a5-sbx-1_cloudbuild \
-            --format='value(name,location,uniform_bucket_level_access)' 2>&1 | head -20
-          echo "--- listing builds (a Cloud Build read) ---"
-          gcloud builds list --limit=1 --format='value(id,status)' 2>&1 | head -5
-
       # The repository's own script, not a copy of what it does. A deploy that
       # runs here and a deploy someone runs by hand are then the same deploy,
       # and a change to environments.sh reaches both.
