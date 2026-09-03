@@ -66,12 +66,42 @@ printf '%s' "postgresql+psycopg://${DB_USER}:${DB_PASS}@/${DB_NAME}?host=/clouds
   | gcloud secrets create "${DB_SECRET}" --data-file=- --quiet
 unset DB_PASS
 
-# Without this the service starts, reads the secret, and cannot open it -
-# which surfaces as a database error rather than a permissions one.
+# The runtime account has to be able to open this secret, or the service
+# starts, reads it, fails, and reports a database error rather than a
+# permissions one.
+#
+# Usually it already can: setup grants secretmanager.secretAccessor on the
+# *project*, which covers every secret in it including one created a minute
+# ago. So the project is checked first - and where the grant is there, binding
+# the secret individually adds nothing and needs a permission
+# (secretmanager.secrets.setIamPolicy) that a project Editor does not hold.
+#
+# Which is why a refusal here is reported and not fatal. Everything that
+# matters - the database, the user, the secret - already exists at this point,
+# and exiting non-zero over a binding that was not needed would read as though
+# none of it had worked.
 if [ -n "${RUN_SA}" ]; then
-  gcloud secrets add-iam-policy-binding "${DB_SECRET}" \
-    --member="serviceAccount:${RUN_SA}" \
-    --role=roles/secretmanager.secretAccessor --quiet --format=none
+  if gcloud projects get-iam-policy "${PROJECT}" \
+       --flatten="bindings[].members" \
+       --filter="bindings.role:roles/secretmanager.secretAccessor" \
+       --format="value(bindings.members)" 2>/dev/null \
+       | grep -q "serviceAccount:${RUN_SA}"; then
+    echo "${RUN_SA} can read secrets project-wide; no binding needed."
+  elif gcloud secrets add-iam-policy-binding "${DB_SECRET}" \
+         --member="serviceAccount:${RUN_SA}" \
+         --role=roles/secretmanager.secretAccessor --quiet --format=none; then
+    echo "Granted ${RUN_SA} access to ${DB_SECRET}."
+  else
+    echo
+    echo "WARNING: could not grant ${RUN_SA} access to ${DB_SECRET}, and it has"
+    echo "no project-wide grant either. The service will fail to start. Ask for"
+    echo "one of these:"
+    echo
+    echo "  gcloud secrets add-iam-policy-binding ${DB_SECRET} \\"
+    echo "    --member=serviceAccount:${RUN_SA} \\"
+    echo "    --role=roles/secretmanager.secretAccessor"
+    echo
+  fi
 fi
 
 cat <<DONE
