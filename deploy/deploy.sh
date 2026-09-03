@@ -1,0 +1,166 @@
+#!/usr/bin/env bash
+#
+# Deploy one environment.
+#
+#   deploy/deploy.sh dev        # from staging
+#   deploy/deploy.sh stable     # from main, and it asks first
+#
+# There are two deployments and one of them is the one your team is looking at,
+# so this exists to make the difference between them impossible to get wrong by
+# typing. It resolves every value itself - no exported variables, which do not
+# survive a Cloud Shell reconnect and which, passed empty, override a build
+# config's defaults rather than falling back to them.
+#
+# Flags:
+#   --branch X   deploy this branch instead of the environment's own
+#   --member M   who may reach it (default: whoever may reach stable today)
+#   --no-iap     skip the sign-in setup, leaving Cloud Run IAM alone
+#   --yes        do not ask, for a stable deploy
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "${HERE}/.." && pwd)"
+
+ENVIRONMENT="${1:-}"
+if [ -z "${ENVIRONMENT}" ]; then
+  echo "Usage: deploy/deploy.sh <stable|dev> [--branch X] [--member M] [--no-iap] [--yes]" >&2
+  exit 2
+fi
+shift
+
+OVERRIDE_BRANCH=""
+MEMBER=""
+WANT_IAP=true
+ASSUME_YES=false
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --branch) OVERRIDE_BRANCH="${2:-}"; shift 2 ;;
+    --member) MEMBER="${2:-}"; shift 2 ;;
+    --no-iap) WANT_IAP=false; shift ;;
+    --yes|-y) ASSUME_YES=true; shift ;;
+    *) echo "Unknown flag: $1" >&2; exit 2 ;;
+  esac
+done
+
+# shellcheck source=environments.sh
+. "${HERE}/environments.sh"
+
+WANT_BRANCH="${OVERRIDE_BRANCH:-${BRANCH}}"
+ON_BRANCH="$(git -C "${ROOT}" rev-parse --abbrev-ref HEAD)"
+SHA="$(git -C "${ROOT}" rev-parse --short HEAD)"
+
+# The image is tagged with the commit, so an uncommitted edit deploys under a
+# tag that does not describe it - and the rollback to that tag will not
+# reproduce it. Worth stopping for on stable; worth saying on dev.
+DIRTY=""
+if [ -n "$(git -C "${ROOT}" status --porcelain)" ]; then
+  DIRTY="yes"
+fi
+
+if [ "${ON_BRANCH}" != "${WANT_BRANCH}" ]; then
+  echo "Refusing: ${ENVIRONMENT} deploys from '${WANT_BRANCH}', and you are on '${ON_BRANCH}'."
+  echo
+  echo "  git checkout ${WANT_BRANCH} && git pull"
+  echo
+  echo "Or deploy this branch deliberately:  deploy/deploy.sh ${ENVIRONMENT} --branch ${ON_BRANCH}"
+  exit 1
+fi
+
+# Behind the remote means deploying something that is not what the branch says.
+git -C "${ROOT}" fetch -q origin "${WANT_BRANCH}" 2>/dev/null || true
+BEHIND="$(git -C "${ROOT}" rev-list --count "HEAD..origin/${WANT_BRANCH}" 2>/dev/null || echo 0)"
+
+SQL_INSTANCE="$(gcloud sql instances describe "${SQL_INSTANCE_NAME}" \
+  --format='value(connectionName)' 2>/dev/null || true)"
+if [ -z "${SQL_INSTANCE}" ]; then
+  echo "Cannot find the Cloud SQL instance '${SQL_INSTANCE_NAME}'." >&2
+  echo "If it is stopped, start it:  gcloud sql instances patch ${SQL_INSTANCE_NAME} --activation-policy=ALWAYS" >&2
+  exit 1
+fi
+
+if ! gcloud secrets describe "${DB_SECRET}" >/dev/null 2>&1; then
+  echo "The secret '${DB_SECRET}' does not exist, so this environment has no database yet."
+  echo "Create it once:  deploy/new-environment.sh ${ENVIRONMENT}"
+  exit 1
+fi
+
+# Who may reach it. Taken from whoever may reach stable today rather than
+# written into the repository, so a company's domain is not a line of code and
+# a new environment cannot accidentally be opened wider than the old one.
+if [ -z "${MEMBER}" ]; then
+  MEMBER="$(gcloud run services get-iam-policy eaudit-app --region "${REGION}" \
+    --format=json 2>/dev/null | python3 -c '
+import json, sys
+try:
+    policy = json.load(sys.stdin)
+except Exception:
+    sys.exit()
+for binding in policy.get("bindings", []):
+    if binding.get("role") == "roles/run.invoker":
+        for member in binding.get("members", []):
+            if member.startswith(("domain:", "group:")):
+                print(member)
+                sys.exit()
+' || true)"
+fi
+
+# A service that does not exist yet has no IAP annotation to preserve, so the
+# first deploy of an environment has to turn it on rather than carry it
+# forward - otherwise the new URL answers 403 to everyone, including you.
+FIRST_DEPLOY=false
+if ! gcloud run services describe "${SERVICE}" --region "${REGION}" >/dev/null 2>&1; then
+  FIRST_DEPLOY=true
+fi
+IAP_SETTING=preserve
+if [ "${WANT_IAP}" = "true" ] && [ "${FIRST_DEPLOY}" = "true" ]; then
+  IAP_SETTING=true
+fi
+
+cat <<SUMMARY
+
+  environment   ${ENVIRONMENT}
+  branch        ${WANT_BRANCH} @ ${SHA}$([ -n "${DIRTY}" ] && echo "  (UNCOMMITTED CHANGES)")
+  service       ${SERVICE}$([ "${FIRST_DEPLOY}" = "true" ] && echo "  (new)")
+  database      ${DB_NAME} on ${SQL_INSTANCE_NAME}
+  secret        ${DB_SECRET}
+  region        ${REGION}
+  runs as       ${RUN_SA:-default compute account}
+  reachable by  ${MEMBER:-nobody new - leaving the IAM policy alone}
+  sign-in       $([ "${WANT_IAP}" = "true" ] && echo "IAP (${IAP_SETTING})" || echo "not touched")
+
+SUMMARY
+
+if [ "${BEHIND}" != "0" ]; then
+  echo "  origin/${WANT_BRANCH} is ${BEHIND} commit(s) ahead of you. Pull first, or you are"
+  echo "  deploying an older commit than the branch name suggests."
+  echo
+fi
+
+if [ "${ENVIRONMENT}" = "stable" ] && [ "${ASSUME_YES}" != "true" ]; then
+  echo "This is the deployment your team has the link to."
+  read -r -p "Type the environment name to continue: " CONFIRM
+  if [ "${CONFIRM}" != "stable" ]; then
+    echo "Nothing was deployed."
+    exit 1
+  fi
+fi
+
+RUN_SA_SUB="${RUN_SA}"
+gcloud builds submit "${ROOT}" --config "${HERE}/cloudbuild.sidecar.yaml" \
+  --substitutions=SHORT_SHA="${SHA}",_REGION="${REGION}",_REPO="${REPO}",\
+_SERVICE="${SERVICE}",_MIGRATE_JOB="${MIGRATE_JOB}",_SQL_INSTANCE="${SQL_INSTANCE}",\
+_DB_SECRET="${DB_SECRET}",_RUN_SA="${RUN_SA_SUB}",_NETWORK="${NETWORK}",_SUBNET="${SUBNET}",\
+_MAX_INSTANCES="${MAX_INSTANCES}",_INVOKER="${MEMBER}",_IAP="${IAP_SETTING}"
+
+# Only on creation. On every later deploy the annotation is carried through by
+# the build itself, and re-running this would be two more minutes for nothing.
+if [ "${WANT_IAP}" = "true" ] && [ "${FIRST_DEPLOY}" = "true" ] && [ -n "${MEMBER}" ]; then
+  echo
+  echo "--- new service: setting up the sign-in allow-list ---"
+  gcloud builds submit "${ROOT}" --config "${HERE}/cloudbuild.iap.yaml" \
+    --substitutions=_REGION="${REGION}",_SERVICE="${SERVICE}",_MEMBER="${MEMBER}"
+fi
+
+echo
+echo "--- ${ENVIRONMENT} is at ---"
+gcloud run services describe "${SERVICE}" --region "${REGION}" --format='value(status.url)'

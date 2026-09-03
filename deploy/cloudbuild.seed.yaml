@@ -17,7 +17,11 @@
 substitutions:
   _REGION: me-central2
   _REPO: eaudit
-  _BACKEND: eaudit-backend
+  # The application image, which the deploy already built and pushed under
+  # this commit. Named eaudit-backend while there were two services; that
+  # image no longer exists, so the job pulled nothing and the seed failed
+  # on a repository path rather than on anything to do with seeding.
+  _SERVICE: eaudit-app
   _SEED_JOB: eaudit-seed
   _SQL_INSTANCE: ''              # PROJECT:REGION:INSTANCE
   _DB_SECRET: eaudit-database-url
@@ -43,7 +47,7 @@ steps:
         SA_FLAG=""
         if [ -n "${_RUN_SA}" ]; then SA_FLAG="--service-account=${_RUN_SA}"; fi
 
-        IMAGE="${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_BACKEND}:${SHORT_SHA}"
+        IMAGE="${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:${SHORT_SHA}"
         echo "Seeding from $$IMAGE"
 
         gcloud run jobs deploy "${_SEED_JOB}" \
