@@ -47,6 +47,12 @@ done
 
 WANT_BRANCH="${OVERRIDE_BRANCH:-${BRANCH}}"
 ON_BRANCH="$(git -C "${ROOT}" rev-parse --abbrev-ref HEAD)"
+# A CI checkout is detached, so the branch has to come from the runner. Without
+# this the automatic deploy refuses itself: it compares 'HEAD' with 'dev' and
+# concludes it is on the wrong branch.
+if [ "${ON_BRANCH}" = "HEAD" ]; then
+  ON_BRANCH="${GITHUB_REF_NAME:-HEAD}"
+fi
 SHA="$(git -C "${ROOT}" rev-parse --short HEAD)"
 
 # The image is tagged with the commit, so an uncommitted edit deploys under a
@@ -137,6 +143,14 @@ if [ "${BEHIND}" != "0" ]; then
 fi
 
 if [ "${ENVIRONMENT}" = "stable" ] && [ "${ASSUME_YES}" != "true" ]; then
+  # Nothing is reading a terminal in CI, so a prompt there is not a question -
+  # it is a hang, or an EOF read as a wrong answer. Refuse instead, and say so.
+  if [ ! -t 0 ]; then
+    echo "Refusing: stable is deployed by a person, after someone has looked."
+    echo "Nothing here can answer the confirmation, so this would either hang"
+    echo "or proceed on an empty reply. Run deploy/deploy.sh stable by hand."
+    exit 1
+  fi
   echo "This is the deployment your team has the link to."
   read -r -p "Type the environment name to continue: " CONFIRM
   if [ "${CONFIRM}" != "stable" ]; then

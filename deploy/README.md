@@ -312,6 +312,30 @@ two cannot drift. It needs the repository connected to Cloud Build once —
 **Cloud Build → Triggers → Connect Repository** in the console, which installs
 the Cloud Build GitHub App and needs someone who can authorise that on GitHub.
 
+**Where that connection cannot be made**, deploy from GitHub Actions instead:
+
+```bash
+deploy/setup-github-actions.sh
+```
+
+A repository under a *personal* GitHub account can only be linked to Cloud
+Build by its owner — a collaborator cannot, no matter what the owner installs,
+because the connection authenticates as whoever makes it and GitHub does not
+share an app installation with collaborators. Actions runs inside the
+repository, so there is nothing to link and nothing to ask for.
+
+The script configures workload identity federation and writes the two resulting
+names into `.github/workflows/deploy-dev.yml`; commit it and the push is the
+first deploy. **No secret is stored anywhere.** The workflow exchanges a
+short-lived GitHub token for Google credentials, and the trust is a condition on
+Google's side restricted to this one repository — so there is no service-account
+key to leak, and adding it needs only write access, not repository admin.
+
+The workflow runs `deploy/deploy.sh dev`, not a copy of what it does, so an
+automatic deploy and a hand-run one stay the same deploy. `stable` refuses to
+run without a terminal: its confirmation cannot be answered by a machine, and a
+prompt nothing can answer is a hang rather than a question.
+
 The trigger's substitutions are frozen when it is created, so re-run the script
 after changing anything in `deploy/environments.sh`.
 

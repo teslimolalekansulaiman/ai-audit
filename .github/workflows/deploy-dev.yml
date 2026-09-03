@@ -1,0 +1,59 @@
+# Push to dev, and dev deploys.
+#
+# This exists because the ordinary route does not work here. Cloud Build
+# triggers need the repository linked to the project, and that link is made by
+# whoever owns the GitHub account - which for a repository under a personal
+# account is only its owner, not a collaborator. Actions runs inside the
+# repository instead, so no link is needed.
+#
+# Nothing secret is stored. The workflow asks GitHub for a short-lived identity
+# token and exchanges it for Google credentials; the two identifiers below are
+# names, not keys, and the trust is configured on Google's side - restricted to
+# this repository, so another repository presenting a token is refused. There
+# is no service-account key anywhere, which is the point: a key in a repository
+# secret is a credential that does not expire and cannot be seen leaving.
+#
+# Set up the Google side once with deploy/setup-github-actions.sh, which fills
+# in the two values below.
+#
+# stable is deliberately absent. It deploys by hand, after someone has looked.
+name: Deploy dev
+
+on:
+  push:
+    branches: [dev]
+  # So a deploy can be re-run without an empty commit.
+  workflow_dispatch:
+
+# Only one deploy at a time, and a newer push wins: two builds racing to
+# replace the same Cloud Run service would leave whichever finished last,
+# which is not necessarily the newer commit.
+concurrency:
+  group: deploy-dev
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  # Required to mint the OIDC token. Without it the auth step fails with a
+  # message about the token endpoint rather than about permissions.
+  id-token: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: WORKLOAD_IDENTITY_PROVIDER
+          service_account: DEPLOYER_SERVICE_ACCOUNT
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      # The repository's own script, not a copy of what it does. A deploy that
+      # runs here and a deploy someone runs by hand are then the same deploy,
+      # and a change to environments.sh reaches both.
+      - name: Deploy dev
+        run: deploy/deploy.sh dev
