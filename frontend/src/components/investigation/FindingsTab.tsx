@@ -10,7 +10,6 @@ import { PlusIcon } from '../Icons'
 import { StateNotice } from '../StateNotice'
 import { AddFindingModal } from './AddFindingModal'
 import { Chip, EmptyState, Figure, Notice, Panel } from './primitives'
-import { ReportTab } from './ReportTab'
 
 /**
  * The conclusion, not another analysis engine.
@@ -28,15 +27,17 @@ export function FindingsTab({
   auditPeriod,
   view,
   onRefresh,
+  onGoToReport,
 }: {
   caseId: string
   auditPeriod: { from: string; to: string }
   view: OutcomeView
   onRefresh: () => void
+  /** Signing off is the moment the report exists, so it hands over to it. */
+  onGoToReport: () => void
 }) {
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [showReport, setShowReport] = useState(view.status === 'FINALIZED')
   const [confirming, setConfirming] = useState<FinalizeWarning[] | null>(null)
   const [note, setNote] = useState('')
   /** Open on nothing to write a new finding, on a finding to edit it. */
@@ -67,6 +68,11 @@ export function FindingsTab({
       }
       setConfirming(null)
       onRefresh()
+      // Signing off is the moment the report becomes possible, so this is where
+      // the work goes next. Leaving the auditor on a screen whose only
+      // remaining action is a link they have to notice is how a finished audit
+      // sits unreported.
+      onGoToReport()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not finalize the investigation.')
     } finally {
@@ -268,12 +274,11 @@ export function FindingsTab({
 
           {finalized ? (
             <div className="flex flex-wrap items-center gap-3">
-              <button type="button" className="btn-secondary py-1 text-xs"
-                      onClick={() => setShowReport((value) => !value)}>
-                {showReport ? 'Hide the report' : 'Open the audit report'}
+              <button type="button" className="btn-primary py-1 text-xs" onClick={onGoToReport}>
+                Open the audit report
               </button>
               <span className="text-xs text-slate-500">
-                Finalized by {view.finalizedBy}. The report is built from this version.
+                Finalized by {view.finalizedBy}. The report on the next tab is built from this version.
               </span>
             </div>
           ) : (
@@ -292,17 +297,13 @@ export function FindingsTab({
                 {busy === 'finalize' ? 'Finalizing…' : 'Finalize the investigation'}
               </button>
               <p className="text-xs text-slate-500">
-                The audit report opens once this is done — a report drawn from live analysis would carry
-                issues nobody has decided on.
+                The Report tab fills in once this is done — a report drawn from live analysis would
+                carry issues nobody has decided on.
               </p>
             </div>
           )}
         </div>
       </Panel>
-
-      {showReport && view.status === 'FINALIZED' ? (
-        <ReportTab caseId={caseId} finalized onGoToOutcome={() => setShowReport(false)} />
-      ) : null}
 
       <Notice>
         Only findings a person confirmed reach the report. An outstanding issue is a question nobody has

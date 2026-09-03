@@ -34,6 +34,21 @@ export const DOCUMENT_SECTIONS = [
 ] as const
 
 /**
+ * Findings & Report holds two sections, in the order the work happens.
+ *
+ * Deciding the issues and writing the report are two activities, not one
+ * screen. The report is drawn from the finalized outcome and cannot exist
+ * before the auditor has signed one off, so it lived at the bottom of Findings
+ * behind a toggle - which put the deliverable of the whole audit somewhere an
+ * auditor had to scroll past their own sign-off panel to reach, and made it
+ * look like part of deciding rather than the thing deciding is for.
+ */
+export const FINDINGS_SECTIONS = [
+  { key: 'findings', label: 'Findings' },
+  { key: 'report', label: 'Report' },
+] as const
+
+/**
  * Analysis holds four sections at a second level.
  *
  * They are sections rather than tabs because they are one activity seen at
@@ -56,6 +71,7 @@ export const CASE_TABS = [
 
 export type InvestigationTabKey = (typeof INVESTIGATION_TABS)[number]['key']
 export type DocumentSectionKey = (typeof DOCUMENT_SECTIONS)[number]['key']
+export type FindingsSectionKey = (typeof FINDINGS_SECTIONS)[number]['key']
 export type AnalysisSectionKey = (typeof ANALYSIS_SECTIONS)[number]['key']
 export type CaseTabKey = (typeof CASE_TABS)[number]['key']
 export type TabKey = InvestigationTabKey | CaseTabKey
@@ -71,6 +87,11 @@ export const DEFAULT_CASE_TAB: TabKey = 'documents'
  */
 export const DEFAULT_DOCUMENT_SECTION: DocumentSectionKey = 'received'
 export const DEFAULT_ANALYSIS_SECTION: AnalysisSectionKey = 'overview'
+/**
+ * Findings opens on the decisions, because the report has nothing to be built
+ * from until they are made.
+ */
+export const DEFAULT_FINDINGS_SECTION: FindingsSectionKey = 'findings'
 
 export function isInvestigationTab(tab: TabKey): tab is InvestigationTabKey {
   return INVESTIGATION_TABS.some((entry) => entry.key === tab)

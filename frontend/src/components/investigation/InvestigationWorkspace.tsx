@@ -4,8 +4,10 @@ import type {
   EvidenceView, InvestigationSummary, OutcomeView, TimelineEntry,
 } from '../../investigation/types'
 import {
-  DEFAULT_ANALYSIS_SECTION, DEFAULT_DOCUMENT_SECTION, DOCUMENT_SECTIONS, INVESTIGATION_TABS,
-  type AnalysisSectionKey, type DocumentSectionKey, type InvestigationTabKey,
+  DEFAULT_ANALYSIS_SECTION, DEFAULT_DOCUMENT_SECTION, DEFAULT_FINDINGS_SECTION,
+  DOCUMENT_SECTIONS, FINDINGS_SECTIONS, INVESTIGATION_TABS,
+  type AnalysisSectionKey, type DocumentSectionKey, type FindingsSectionKey,
+  type InvestigationTabKey,
 } from '../../navigation'
 import { StateNotice } from '../StateNotice'
 import { AnalysisTab } from './AnalysisTab'
@@ -15,6 +17,7 @@ import { DataDocumentsTab } from './DataDocumentsTab'
 import { FindingsTab } from './FindingsTab'
 import { HistoryTab } from './HistoryTab'
 import { JourneyStrip } from './JourneyStrip'
+import { ReportTab } from './ReportTab'
 import { RequestTracking } from './RequestTracking'
 import { TaxpayerCorrespondenceTab } from './TaxpayerCorrespondenceTab'
 
@@ -66,6 +69,8 @@ export function InvestigationWorkspace({ caseId, auditPeriod, tab, onSelectTab }
   /** Documents holds two: what we asked for, and what came back. */
   const [documentSection, setDocumentSection] =
     useState<DocumentSectionKey>(DEFAULT_DOCUMENT_SECTION)
+  const [findingsSection, setFindingsSection] =
+    useState<FindingsSectionKey>(DEFAULT_FINDINGS_SECTION)
   /** null means "latest"; a number pins every tab to that round. */
   const [pinnedRound, setPinnedRound] = useState<number | null>(null)
 
@@ -247,26 +252,12 @@ export function InvestigationWorkspace({ caseId, auditPeriod, tab, onSelectTab }
           know to reach what changed. */}
       {tab === 'documents' ? (
         <div className="space-y-5">
-          {/* Chips, matching the second level inside Analysis: the tab bar above
-              is already underlined and a third control shaped like it reads as
-              the same one moved. */}
-          <nav className="flex flex-wrap items-center gap-1.5" aria-label="Document sections">
-            {DOCUMENT_SECTIONS.map((entry) => (
-              <button
-                key={entry.key}
-                type="button"
-                onClick={() => setDocumentSection(entry.key)}
-                aria-current={documentSection === entry.key ? 'page' : undefined}
-                className={`rounded-full px-3 py-1 text-xs font-medium transition ${
-                  documentSection === entry.key
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:text-slate-900 hover:ring-slate-300'
-                }`}
-              >
-                {entry.label}
-              </button>
-            ))}
-          </nav>
+          <SectionChips
+            label="Document sections"
+            sections={DOCUMENT_SECTIONS}
+            active={documentSection}
+            onSelect={setDocumentSection}
+          />
 
           {documentSection === 'correspondence' ? (
             <TaxpayerCorrespondenceTab caseId={caseId} />
@@ -306,9 +297,32 @@ export function InvestigationWorkspace({ caseId, auditPeriod, tab, onSelectTab }
       ) : null}
 
       {tab === 'findings' ? (
-        outcome
-          ? <FindingsTab caseId={caseId} auditPeriod={auditPeriod} view={outcome} onRefresh={refresh} />
-          : <StateNotice tone="loading" title="Loading" message="Fetching the outcome." />
+        <div className="space-y-5">
+          <SectionChips
+            label="Findings sections"
+            sections={FINDINGS_SECTIONS}
+            active={findingsSection}
+            onSelect={setFindingsSection}
+          />
+
+          {findingsSection === 'report' ? (
+            <ReportTab
+              caseId={caseId}
+              finalized={outcome ? outcome.status === 'FINALIZED' : null}
+              onGoToOutcome={() => setFindingsSection('findings')}
+            />
+          ) : outcome ? (
+            <FindingsTab
+              caseId={caseId}
+              auditPeriod={auditPeriod}
+              view={outcome}
+              onRefresh={refresh}
+              onGoToReport={() => setFindingsSection('report')}
+            />
+          ) : (
+            <StateNotice tone="loading" title="Loading" message="Fetching the outcome." />
+          )}
+        </div>
       ) : null}
 
       {/* History is reachable from every tab and is a destination on none of
@@ -345,5 +359,42 @@ export function InvestigationWorkspace({ caseId, auditPeriod, tab, onSelectTab }
         onClose={() => setChatOpen(false)}
       />
     </div>
+  )
+}
+
+/**
+ * The second level inside a tab, as chips.
+ *
+ * Chips rather than another underlined row: the tab bar above is already
+ * underlined, and a third control shaped like it reads as the same one moved
+ * rather than as a level below it. Shared by Documents and by Findings so the
+ * two second levels are visibly the same kind of thing.
+ */
+function SectionChips<K extends string>({
+  label, sections, active, onSelect,
+}: {
+  label: string
+  sections: readonly { key: K; label: string }[]
+  active: K
+  onSelect: (key: K) => void
+}) {
+  return (
+    <nav className="flex flex-wrap items-center gap-1.5" aria-label={label}>
+      {sections.map((entry) => (
+        <button
+          key={entry.key}
+          type="button"
+          onClick={() => onSelect(entry.key)}
+          aria-current={active === entry.key ? 'page' : undefined}
+          className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+            active === entry.key
+              ? 'bg-slate-900 text-white'
+              : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:text-slate-900 hover:ring-slate-300'
+          }`}
+        >
+          {entry.label}
+        </button>
+      ))}
+    </nav>
   )
 }
