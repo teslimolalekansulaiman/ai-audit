@@ -1,0 +1,255 @@
+#!/usr/bin/env bash
+#
+# Render the Cloud Run service spec and apply it. Run by the deploy step of
+# deploy/cloudbuild.sidecar.yaml, which passes every substitution in as an
+# environment variable of the same name without its leading underscore.
+#
+# A file rather than an inline script because Cloud Build caps a step argument
+# at 10,000 characters, and this one grew past it - taking the whole build down
+# with an error about "build step 6 arg 1" that says nothing about which step
+# or why. It belongs in a file anyway: it is shell, and shell in a YAML string
+# is checked by nobody.
+set -euo pipefail
+
+set -euo pipefail
+
+if [ -n "${DEV_ACTOR}" ]; then
+  echo "WARNING: recording every sign-off as ${DEV_ACTOR}."
+fi
+
+OLLAMA_TAG="$(cat /workspace/ollama-tag)"
+
+# Read rather than assumed. A service that does not exist yet, or one
+# that has never had IAP, both answer no - which is correct, and is why
+# a failed describe is not an error here.
+IAP="${IAP}"
+if [ "$IAP" = "preserve" ]; then
+  IAP=false
+  if gcloud run services describe "${SERVICE}" --region "${REGION}" \
+       --format='yaml(metadata.annotations)' 2>/dev/null \
+       | grep -q "iap-enabled: 'true'"; then
+    IAP=true
+  fi
+  echo "IAP: carrying forward the service's current setting ($IAP)."
+fi
+
+# Two independent questions - where generation comes from, where
+# embeddings come from - and the sidecar exists only if either answer
+# is "here". Written as fragments spliced into the spec below, because
+# a heredoc cannot branch and a heredoc terminator cannot be indented.
+#
+# The indentation of these printf arguments is 8 spaces shallower than
+# the identical lines in that heredoc. That is not a mistake: YAML
+# strips the block scalar's indent from the heredoc and strips nothing
+# from a quoted argument. Matching them by eye yields a spec that fails
+# to parse several minutes into a build.
+: > /workspace/llm-endpoint.yaml
+
+if [ -n "${LLM_BASE_URL}" ]; then
+  if [ -z "${LLM_SECRET}" ]; then
+    echo "Refusing: a gateway needs a key and _LLM_SECRET names none." >&2
+    echo "  read -rs -p 'key: ' K; echo" >&2
+    echo "  printf '%s' \"\$K\" | gcloud secrets create eaudit-llm-api-key --data-file=-" >&2
+    exit 1
+  fi
+  printf '%s\n' \
+    "            - name: OPENAI_COMPATIBLE_BASE_URL" \
+    "              value: ${LLM_BASE_URL}" \
+    "            - name: OPENAI_COMPATIBLE_API_KEY" \
+    "              valueFrom:" \
+    "                secretKeyRef:" \
+    "                  name: ${LLM_SECRET}" \
+    "                  key: latest" \
+    >> /workspace/llm-endpoint.yaml
+else
+  # localhost: the containers share a network namespace, so this
+  # crosses no network and needs no credential. The placeholder key is
+  # required anyway - Ollama checks nothing, but the client refuses to
+  # call without one and says "Missing credentials", which reads as a
+  # mistake rather than as the client's own requirement.
+  printf '%s\n' \
+    "            - name: OPENAI_COMPATIBLE_BASE_URL" \
+    "              value: http://localhost:11434/v1" \
+    "            - name: OPENAI_COMPATIBLE_API_KEY" \
+    "              value: ollama-local" \
+    >> /workspace/llm-endpoint.yaml
+fi
+
+# Embeddings follow generation unless told otherwise, so the same host
+# needs no second block - and gets no second credential to rotate.
+if [ "${EMBEDDING_BASE_URL}" = "${LLM_BASE_URL}" ] && [ -n "${LLM_BASE_URL}" ]; then
+  echo "Embeddings follow generation to ${LLM_BASE_URL}."
+elif [ -n "${EMBEDDING_BASE_URL}" ]; then
+  EMB_SECRET="${EMBEDDING_SECRET}"
+  [ -z "$EMB_SECRET" ] && EMB_SECRET="${LLM_SECRET}"
+  if [ -z "$EMB_SECRET" ]; then
+    echo "Refusing: embeddings at ${EMBEDDING_BASE_URL} need a key," >&2
+    echo "and neither _EMBEDDING_SECRET nor _LLM_SECRET names one." >&2
+    exit 1
+  fi
+  printf '%s\n' \
+    "            - name: EMBEDDING_TARGET" \
+    "              value: openai_compatible" \
+    "            - name: EMBEDDING_BASE_URL" \
+    "              value: ${EMBEDDING_BASE_URL}" \
+    "            - name: EMBEDDING_API_KEY" \
+    "              valueFrom:" \
+    "                secretKeyRef:" \
+    "                  name: $EMB_SECRET" \
+    "                  key: latest" \
+    >> /workspace/llm-endpoint.yaml
+elif [ -n "${LLM_BASE_URL}" ]; then
+  # Generation has moved and embeddings have not. Pinned explicitly,
+  # because left to follow LLM_TARGET they would move too - and every
+  # vector already in the corpus would become unreachable by the model
+  # now asked to search it. Retrieval returns nothing, and every part
+  # of the system reports itself healthy while it does.
+  printf '%s\n' \
+    "            - name: EMBEDDING_TARGET" \
+    "              value: openai_compatible" \
+    "            - name: EMBEDDING_BASE_URL" \
+    "              value: http://localhost:11434/v1" \
+    "            - name: EMBEDDING_API_KEY" \
+    "              value: ollama-local" \
+    >> /workspace/llm-endpoint.yaml
+fi
+
+# Chosen from where the models are, because the two cannot disagree:
+# a remote endpoint with all-traffic egress is a service that cannot
+# reach it.
+EGRESS="${VPC_EGRESS}"
+if [ -z "$EGRESS" ]; then
+  if [ -n "${LLM_BASE_URL}" ] || [ -n "${EMBEDDING_BASE_URL}" ]; then
+    EGRESS=private-ranges-only
+  else
+    EGRESS=all-traffic
+  fi
+fi
+echo "VPC egress: $EGRESS"
+
+# The sidecar, only where something local is still asked for.
+: > /workspace/ollama-container.yaml
+if [ -z "${LLM_BASE_URL}" ] || [ -z "${EMBEDDING_BASE_URL}" ]; then
+  echo "Sidecar: serving ${_LLM_BASE_URL:+embeddings}${_LLM_BASE_URL:-generation and embeddings}."
+  printf '%s\n' \
+    "        # No ports. Reached on localhost by the container above." \
+    "        - name: ollama" \
+    "          image: ${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO}/${OLLAMA_IMAGE}:$OLLAMA_TAG" \
+    "          env:" \
+    "            - name: OLLAMA_HOST" \
+    "              value: 0.0.0.0:11434" \
+    "            - name: OLLAMA_KEEP_ALIVE" \
+    "              value: \"-1\"" \
+    "            - name: OLLAMA_NUM_PARALLEL" \
+    "              value: \"${OLLAMA_PARALLEL}\"" \
+    "            - name: OLLAMA_CONTEXT_LENGTH" \
+    "              value: \"${CONTEXT_LENGTH}\"" \
+    "          resources:" \
+    "            limits:" \
+    "              cpu: \"${OLLAMA_CPU}\"" \
+    "              memory: ${OLLAMA_MEMORY}" \
+    > /workspace/ollama-container.yaml
+else
+  echo "No sidecar: nothing is served locally."
+fi
+
+cat > /workspace/service.yaml <<YAML
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: ${SERVICE}
+  annotations:
+    run.googleapis.com/ingress: all
+    run.googleapis.com/iap-enabled: "$IAP"
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/minScale: "0"
+        autoscaling.knative.dev/maxScale: "${MAX_INSTANCES}"
+        run.googleapis.com/cloudsql-instances: ${SQL_INSTANCE}
+        run.googleapis.com/network-interfaces: '[{"network":"${NETWORK}","subnetwork":"${SUBNET}"}]'
+        run.googleapis.com/vpc-access-egress: $EGRESS
+    spec:
+      serviceAccountName: ${RUN_SA}
+      containerConcurrency: ${CONCURRENCY}
+      timeoutSeconds: 600
+      containers:
+        # The only container with a port. Cloud Run routes ingress here.
+        - name: app
+          image: ${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO}/${SERVICE}:${SHORT_SHA}
+          ports:
+            - containerPort: 8080
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: ${DB_SECRET}
+                  key: latest
+            # One protocol, two possible hosts. Nothing above app/llm/
+            # knows which is serving, which is the point of the adapter
+            # layer - and why pointing this at HUMAIN later is this
+            # same setting rather than a change to any agent.
+            - name: LLM_TARGET
+              value: openai_compatible
+            __LLM_ENDPOINT__
+            # Generation. Every role that is not embeddings resolves to
+            # this unless an operator overrides that role by name.
+            - name: LLM_DEFAULT_MODEL
+              value: "${GENERATION_MODEL}"
+            # Embeddings, and not the same model. Set to the model that
+            # produced the corpus vectors; changing it strands them.
+            - name: LLM_EMBEDDING_MODEL
+              value: "${EMBEDDING_MODEL}"
+            - name: LLM_CAPABILITIES
+              value: "${CAPABILITIES}"
+            - name: LLM_CONTEXT_WINDOW
+              value: "${CONTEXT_LENGTH}"
+            - name: LLM_MAX_OUTPUT_TOKENS
+              value: "${MAX_OUTPUT_TOKENS}"
+            - name: LLM_EMBEDDING_DIMENSIONS
+              value: "${EMBEDDING_DIMENSIONS}"
+            # Generation on CPU is minutes, not seconds, and the timeout
+            # has to allow for it - an answer abandoned at 180s looks to
+            # the auditor like a model that cannot answer. Kept under
+            # timeoutSeconds above, so the platform's own limit is what
+            # ends a genuinely stuck call.
+            - name: LLM_TIMEOUT_SECONDS
+              value: "480"
+            - name: DEV_ACTOR
+              value: "${DEV_ACTOR}"
+          # Per-container CPU must be a fraction up to 1, or one of
+          # 1, 2, 4, 6, 8 - not any integer, and the instance total is
+          # bound by the same list.
+          resources:
+            limits:
+              cpu: "2"
+              memory: 2Gi
+        __OLLAMA_CONTAINER__
+YAML
+
+# An empty serviceAccountName is invalid; the default account is what an
+# unconfigured project has, and is expressed by omitting the field.
+if [ -z "${RUN_SA}" ]; then
+  sed -i '/serviceAccountName:/d' /workspace/service.yaml
+fi
+
+# Off is the absence of the annotation, not the annotation saying false.
+# Removing it is what `--no-iap` does, and it is the state every service
+# that has never had IAP is already in.
+if [ "$IAP" != "true" ]; then
+  sed -i '/iap-enabled:/d' /workspace/service.yaml
+fi
+
+# Spliced rather than branched inside the heredoc, which cannot: one
+# of two fragments, written at the indentation of the env list it
+# joins. A secret is referenced by name, so no key value appears in
+# the rendered spec, in this build's log, or anywhere on disk.
+sed -i -e '/__LLM_ENDPOINT__/{r /workspace/llm-endpoint.yaml' -e 'd}' \
+  -e '/__OLLAMA_CONTAINER__/{r /workspace/ollama-container.yaml' -e 'd}' \
+  /workspace/service.yaml
+
+cat /workspace/service.yaml
+gcloud run services replace /workspace/service.yaml \
+  --region "${REGION}" --quiet
+
