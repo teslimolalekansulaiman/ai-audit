@@ -351,6 +351,22 @@ function QuestionRow({
             </Field>
           ) : null}
 
+          {/* A provision applied without the exceptions it states produces
+              findings that are wrong, so they are shown on the question rather
+              than left on the regulatory screen the auditor may not open. */}
+          {detail(hypothesis, 'exceptions_the_provision_states') ? (
+            <Field label="Exceptions this provision itself states">
+              {detail(hypothesis, 'exceptions_the_provision_states')}
+            </Field>
+          ) : null}
+
+          {detail(hypothesis, 'article') ? (
+            <Field label="Provision">
+              {detail(hypothesis, 'article')}
+              {detail(hypothesis, 'criteria') ? ` — ${detail(hypothesis, 'criteria')}` : ''}
+            </Field>
+          ) : null}
+
           {hypothesis.observations.length > 0 ? (
             <div>
               <p className="text-xs font-medium text-slate-700">
@@ -457,6 +473,18 @@ function QuestionRow({
       ) : null}
     </li>
   )
+}
+
+/**
+ * One named figure from the signal that raised a question.
+ *
+ * The detail is an open map rather than a fixed shape - what a rule records is
+ * not what a provision records - so the panel asks for the keys it can render
+ * and shows nothing where a question has none.
+ */
+function detail(hypothesis: Hypothesis, key: string): string {
+  const found = hypothesis.detail?.[key]
+  return typeof found === 'string' ? found : ''
 }
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {

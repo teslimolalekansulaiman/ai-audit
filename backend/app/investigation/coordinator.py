@@ -165,6 +165,7 @@ async def open_from_signals(
             # the state is not, because that is the auditor's or the gate's.
             found.signal_statement = signal.statement
             found.signal_refs = list(signal.refs)
+            found.signal_detail = dict(signal.detail)
             found.amount_at_stake = signal.amount
             continue
 
@@ -176,6 +177,7 @@ async def open_from_signals(
             signal_key=signal.key,
             signal_statement=signal.statement,
             signal_refs=list(signal.refs),
+            signal_detail=dict(signal.detail),
             amount_at_stake=signal.amount,
             state=HypothesisState.PROPOSED,
             state_reason=(

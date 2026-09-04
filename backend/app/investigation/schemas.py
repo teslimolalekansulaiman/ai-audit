@@ -2028,6 +2028,9 @@ class HypothesisOut(Model):
     signal_key: str = ""
     signal_statement: str = ""
     signal_refs: list[str] = []
+    #: What the signal carried, as whatever raised it recorded it. Open because
+    #: a rule, a provision and a description sweep record different things.
+    detail: dict[str, str] = {}
     flag_id: uuid.UUID | None = None
     opened_round: int = 0
 

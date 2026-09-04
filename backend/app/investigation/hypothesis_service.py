@@ -28,7 +28,7 @@ from ..ai.regulation import RegulationSource, null_source
 from ..domain.documents import DocumentKind
 from ..llm import LLMService
 from ..rules.triangle import triangle
-from . import business_service, coordinator, discovery
+from . import business_service, coordinator, discovery, regulatory_signals
 from . import schemas as S
 from .enums import (
     MEASURED_ORIGINS,
@@ -91,9 +91,10 @@ async def signals_for(session: AsyncSession, case_id: uuid.UUID, round_number: i
     are compared against each other rather than a population being checked
     against itself.
 
-    The fourth is read rather than computed, and reaches here only because it
-    was already read and stored: a business profile that does not match the
-    registration. Reading that row is not a model call, so this function still
+    The other two are read rather than computed, and reach here only because
+    they were already read and stored: a business profile that does not match
+    the registration, and the provisions the last corpus sweep found reaching
+    this file. Reading those rows is not a model call, so this function still
     answers with no model configured - it just answers with fewer signals,
     which is the degradation the whole arrangement is built around.
     """
@@ -115,6 +116,11 @@ async def signals_for(session: AsyncSession, case_id: uuid.UUID, round_number: i
     divergence = business_service.divergence_signal(await business_service.read(session, case_id))
     if divergence is not None:
         raised.append(divergence)
+
+    # What the corpus found when it was last swept over this file. Read rather
+    # than re-swept: a sweep is the whole corpus against the whole register, and
+    # running one on every pass would be minutes of model calls per button press.
+    raised.extend(await regulatory_signals.signals_from_sweep(session, case_id))
 
     return collect(observations=snapshot.observations, triangles=triangles, raised=raised)
 
@@ -198,6 +204,7 @@ def _out(
         signal_key=record.signal_key,
         signal_statement=record.signal_statement,
         signal_refs=[str(ref) for ref in (record.signal_refs or [])],
+        detail={str(k): str(v) for k, v in (record.signal_detail or {}).items()},
         flag_id=record.flag_id,
         opened_round=record.opened_round,
         statement=record.statement,

@@ -1271,6 +1271,9 @@ export interface Hypothesis {
   signalKey: string
   signalStatement: string
   signalRefs: string[]
+  /** What the signal carried. Open, because a rule, a provision and a reading
+      of the descriptions each record different things. */
+  detail: Record<string, string>
   flagId: string | null
   openedRound: number
 

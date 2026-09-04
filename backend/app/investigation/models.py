@@ -1360,6 +1360,18 @@ class Hypothesis(Base):
     #: A stable key for the question this asks, so the same signal in a later
     #: round finds the hypothesis already open rather than raising a second.
     signal_key: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    #: The named figures and facts the signal carried, as whatever raised it
+    #: recorded them. An open map because what a rule records is not what a
+    #: provision records: a rule reports a population and an amount, a corpus
+    #: candidate reports the article, its criteria and the exceptions the
+    #: provision itself states, and a description sweep reports the words it
+    #: read and the rows it read them on.
+    #:
+    #: Those exceptions are why this is stored rather than left on the screen
+    #: that produced it. A provision applied without the conditions it states
+    #: produces findings that are wrong, and the challenger arguing against a
+    #: hypothesis is exactly who needs to see them.
+    signal_detail: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
 
     # ---------------------------------------------------------- the hypothesis
     #: The explanation being tested. Empty while the signal has been recorded
