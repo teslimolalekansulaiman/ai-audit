@@ -470,6 +470,32 @@ dimensions, and a corpus embedded above that can never be given one without
 embedding it again. Nothing here needs an index at this size, which is what
 makes the ceiling easy to walk into.
 
+### The trap: a service on the VPC cannot reach the internet
+
+`--vpc-egress all-traffic` sends **every** outbound packet through `eaudit-net`,
+and that network has no Cloud NAT. Nothing on the internet is reachable from
+the service.
+
+This is invisible while the only destinations are `localhost` and Cloud SQL's
+private IP — which is the whole of the sidecar arrangement. It appears the
+moment anything points at a hosted API, and it appears badly: every call hangs
+until Cloud Run returns **504**, and the only clue in the log is a LiteLLM
+warning about failing to fetch a *cost map*. Nothing mentions the gateway,
+nothing mentions the model, and the obvious conclusion — that the model is
+broken — is wrong.
+
+So egress is chosen from where the models are rather than fixed:
+
+| generation and embeddings | egress |
+|---|---|
+| both local | `all-traffic` |
+| either remote | `private-ranges-only` |
+
+`private-ranges-only` keeps RFC1918 on the VPC, which is what the Cloud SQL
+connector needs, and lets everything else go straight out. `_VPC_EGRESS`
+overrides it — set `all-traffic` where a Cloud Router and Cloud NAT keep every
+packet inside the VPC for inspection, which costs about $33/month plus data.
+
 `_CAPABILITIES` is what the operator declares the generation model can do, and
 it is a declaration rather than an interrogation: an agent that needs something
 undeclared fails **by name** instead of grinding against a model that cannot

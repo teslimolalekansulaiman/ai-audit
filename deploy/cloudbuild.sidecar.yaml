@@ -107,6 +107,22 @@ substitutions:
   # a permitted number.
   _OLLAMA_CPU: '4'
   _OLLAMA_MEMORY: 10Gi
+  # How much of the service's outbound traffic goes through the VPC. Blank
+  # chooses, and choosing is the point.
+  #
+  # all-traffic sends every packet through eaudit-net, which has no Cloud NAT -
+  # so nothing on the internet is reachable. That is invisible while the only
+  # destinations are localhost and a private-IP database, and it is why the
+  # first deploy that pointed generation at a gateway returned 504 on every
+  # call with "[Errno 101] Network is unreachable" buried in a LiteLLM warning
+  # about a cost map. The model was never the problem.
+  #
+  # private-ranges-only sends RFC1918 through the VPC - which is what the Cloud
+  # SQL connector needs - and lets the rest go straight out. The alternative is
+  # a Cloud Router and a Cloud NAT, which keeps every packet inside the VPC
+  # where an organisation could inspect it, and costs about $33 a month plus
+  # data to do so. Worth it where egress must be controlled; not worth it here.
+  _VPC_EGRESS: ''
   # What the operator declares the generation model can do. Capabilities are
   # configuration here, not introspection - an agent that needs something
   # undeclared fails by name instead of grinding against a model that cannot
@@ -408,6 +424,19 @@ steps:
             >> /workspace/llm-endpoint.yaml
         fi
 
+        # Chosen from where the models are, because the two cannot disagree:
+        # a remote endpoint with all-traffic egress is a service that cannot
+        # reach it.
+        EGRESS="${_VPC_EGRESS}"
+        if [ -z "$$EGRESS" ]; then
+          if [ -n "${_LLM_BASE_URL}" ] || [ -n "${_EMBEDDING_BASE_URL}" ]; then
+            EGRESS=private-ranges-only
+          else
+            EGRESS=all-traffic
+          fi
+        fi
+        echo "VPC egress: $$EGRESS"
+
         # The sidecar, only where something local is still asked for.
         : > /workspace/ollama-container.yaml
         if [ -z "${_LLM_BASE_URL}" ] || [ -z "${_EMBEDDING_BASE_URL}" ]; then
@@ -450,7 +479,7 @@ steps:
                 autoscaling.knative.dev/maxScale: "${_MAX_INSTANCES}"
                 run.googleapis.com/cloudsql-instances: ${_SQL_INSTANCE}
                 run.googleapis.com/network-interfaces: '[{"network":"${_NETWORK}","subnetwork":"${_SUBNET}"}]'
-                run.googleapis.com/vpc-access-egress: all-traffic
+                run.googleapis.com/vpc-access-egress: $$EGRESS
             spec:
               serviceAccountName: ${_RUN_SA}
               containerConcurrency: ${_CONCURRENCY}
