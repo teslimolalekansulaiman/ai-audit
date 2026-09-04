@@ -179,6 +179,14 @@ class FindingOrigin(StrEnum):
     SYSTEM_CONFIRMED = "SYSTEM_CONFIRMED"
     #: Written by the auditor against no flag. Carries neither.
     AUDITOR_ADDED = "AUDITOR_ADDED"
+    #: Confirmed from a hypothesis the investigation worked. Carries the
+    #: hypothesis, and through it the signal it started from and every test
+    #: that was run against it - which a flag alone does not, because the
+    #: investigation reaches things no rule looks for. Kept apart from
+    #: SYSTEM_CONFIRMED because the evidence behind them differs in kind: one
+    #: is a rule firing on a population, the other is an explanation that
+    #: survived being tested and challenged.
+    INVESTIGATION_CONFIRMED = "INVESTIGATION_CONFIRMED"
 
 
 class FindingStatus(StrEnum):
@@ -612,3 +620,107 @@ class ExceptionStatus(StrEnum):
     IN_PROGRESS = "IN_PROGRESS"
     RESOLVED = "RESOLVED"
     ACCEPTED = "ACCEPTED"
+
+
+# ------------------------------------------------------------- investigation
+class SignalOrigin(StrEnum):
+    """Where the thing worth investigating came from.
+
+    Four, and the ordering is not decorative: the first two need no model at
+    all. A deterministic exception is a rule that fired, and a cross-document
+    observation is two files disagreeing - both are arithmetic, both are
+    reproducible, and neither waits on a model being configured. Recording the
+    origin on the hypothesis is what lets a reader tell an investigation that
+    started from a measurement from one that started from somebody's judgement,
+    which the report has to be able to say.
+
+    A signal is not a finding, an exception or an accusation. It is a reason to
+    look.
+    """
+
+    #: A rule in the spec rulebook or the registry engine raised an exception.
+    DETERMINISTIC_EXCEPTION = "DETERMINISTIC_EXCEPTION"
+    #: Two documents that should agree do not, or one says something the other
+    #: does not carry. Computed, not read.
+    CROSS_DOCUMENT_OBSERVATION = "CROSS_DOCUMENT_OBSERVATION"
+    #: A reconciliation left an amount it could not explain.
+    RECONCILIATION_DIFFERENCE = "RECONCILIATION_DIFFERENCE"
+    #: The auditor saw something and said so. Needs no other justification.
+    AUDITOR_RAISED = "AUDITOR_RAISED"
+
+
+#: The origins that are computed rather than judged. Named once so the
+#: distinction is enforceable rather than a comment somebody has to remember.
+MEASURED_ORIGINS: frozenset[SignalOrigin] = frozenset(
+    {SignalOrigin.DETERMINISTIC_EXCEPTION, SignalOrigin.CROSS_DOCUMENT_OBSERVATION}
+)
+
+
+class HypothesisState(StrEnum):
+    """How far one candidate explanation has got.
+
+    A lifecycle rather than a label, because the useful question about a
+    hypothesis is not what it says but what has been done to it. The three
+    middle states are statements about testing and the engine may reach them;
+    the last two are statements about a decision and only an auditor may.
+
+    ``UNRESOLVED`` is the state this vocabulary exists for. Without it a
+    hypothesis nothing could test has to be recorded as either supported or
+    refuted, and both are lies - one inflates the assessment and the other
+    quietly drops a real question. It is the same guarantee rule 2 makes about
+    a check that did not look, applied to an explanation nothing measured.
+    """
+
+    #: Raised from a signal. Nothing has been asked of it yet.
+    PROPOSED = "PROPOSED"
+    #: A test was chosen and is being run.
+    TESTING = "TESTING"
+    #: A test ran and the evidence is consistent with it.
+    SUPPORTED = "SUPPORTED"
+    #: A test ran and the evidence contradicts it.
+    REFUTED = "REFUTED"
+    #: Nothing on hand could settle it. Not weak evidence - no evidence.
+    UNRESOLVED = "UNRESOLVED"
+    #: Auditor only. This is an issue, and it goes to the findings.
+    CONFIRMED = "CONFIRMED"
+    #: Auditor only. They read it and it is not an issue.
+    DISMISSED = "DISMISSED"
+
+
+#: The states an auditor alone may put a hypothesis into.
+AUDITOR_ONLY_STATES: frozenset[HypothesisState] = frozenset(
+    {HypothesisState.CONFIRMED, HypothesisState.DISMISSED}
+)
+
+#: The states from which nothing further follows automatically.
+SETTLED_STATES: frozenset[HypothesisState] = frozenset(
+    {HypothesisState.CONFIRMED, HypothesisState.DISMISSED}
+)
+
+#: The states that mean testing has finished, whatever it concluded.
+TESTED_STATES: frozenset[HypothesisState] = frozenset(
+    {HypothesisState.SUPPORTED, HypothesisState.REFUTED, HypothesisState.UNRESOLVED}
+)
+
+
+class SpecialistRole(StrEnum):
+    """Which task mode produced an assessment.
+
+    Not agents in the autonomous sense and deliberately not named as such:
+    each is one prompt bound to one of the model roles the adapter layer
+    already resolves, asked one question, answering once. They never call each
+    other and never call a tool on their own; a Python coordinator asks each
+    separately and does everything with the answers. Recorded so an assessment
+    on the file says which question was being answered when it was written.
+    """
+
+    #: Proposes explanations and the measurement that would test each.
+    INVESTIGATOR = "INVESTIGATOR"
+    #: Argues the hypothesis is wrong, from its own context.
+    CHALLENGER = "CHALLENGER"
+    #: Reads the narrative text in the case's documents - every kind of them,
+    #: not only invoices - and reports what it says.
+    EVIDENCE_REVIEWER = "EVIDENCE_REVIEWER"
+    #: Retrieves the regulatory position from the ingested corpus. Never states
+    #: one that is not in it.
+    VAT_LAWYER = "VAT_LAWYER"

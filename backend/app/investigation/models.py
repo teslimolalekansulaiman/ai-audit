@@ -55,6 +55,7 @@ from .enums import (
     FindingOrigin,
     FindingStatus,
     FlagStatus,
+    HypothesisState,
     LifecycleTransition,
     OutcomeStatus,
     ParseStatus,
@@ -73,6 +74,8 @@ from .enums import (
     RuleCategory,
     RuleStatus,
     Severity,
+    SignalOrigin,
+    SpecialistRole,
 )
 
 
@@ -669,6 +672,14 @@ class Finding(Base):
     decision_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("flag_decisions.id", ondelete="CASCADE"), nullable=True
     )
+    #: The hypothesis it was confirmed from, on an INVESTIGATION_CONFIRMED
+    #: finding. Not unique: one explanation can be the cause of several
+    #: findings, and forcing them into one row would be rule 4 read backwards -
+    #: consolidation groups rows that share a cause, it does not merge separate
+    #: conclusions that happen to share an investigation.
+    hypothesis_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("hypotheses.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     origin: Mapped[FindingOrigin] = mapped_column(
         SAEnum(FindingOrigin, name="finding_origin"),
         nullable=False,
@@ -1112,6 +1123,13 @@ class RequestItem(Base):
     flag_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("audit_flags.id", ondelete="SET NULL"), nullable=True
     )
+    #: The hypothesis this was asked for. An investigation reaches things no
+    #: rule looks for, so what it needs cannot always hang off a flag - and an
+    #: ask nobody can trace back to the question it answers is an ask nobody
+    #: can close when the answer arrives.
+    hypothesis_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("hypotheses.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     document_kind: Mapped[DocumentKind] = mapped_column(
         SAEnum(DocumentKind, name="document_kind", create_type=False), nullable=False
     )
@@ -1205,6 +1223,12 @@ class AgentRun(Base):
         ForeignKey("investigation_rounds.id", ondelete="CASCADE"), index=True
     )
     round_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    #: The hypothesis this run was working, when it was working one. Null on a
+    #: sweep that opened hypotheses rather than testing an existing one, which
+    #: is why it is nullable rather than the run being keyed on it.
+    hypothesis_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("hypotheses.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     status: Mapped[AgentRunStatus] = mapped_column(
         SAEnum(AgentRunStatus, name="agent_run_status"), nullable=False, default=AgentRunStatus.RUNNING
     )
@@ -1276,6 +1300,216 @@ class AgentFinding(Base):
     challenged: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     dismissed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     dismissed_by: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    created_at: Mapped[datetime] = _now()
+
+
+# ------------------------------------------------------------ investigation
+class Hypothesis(Base):
+    """One candidate explanation, and everything that was done to it.
+
+    The durable unit of investigative work, and deliberately not an
+    :class:`AuditFlag`. A flag is a consolidated *issue* - it exists because
+    rules fired, it has a population and a measured figure, and it is the
+    engine's claim about the taxpayer. A hypothesis is a *question*: it can be
+    opened by a rule firing, but equally by two documents disagreeing, by a
+    reconciliation that would not close, or by the auditor saying so - and most
+    of them turn out to be nothing, which is the normal and correct outcome of
+    asking.
+
+    Requiring a flag behind every one would have meant either inventing flags
+    for questions no rule asks, or refusing to record the question. Both are
+    worse than a second table.
+
+    Nothing here decides anything. The engine may move a hypothesis as far as
+    SUPPORTED, REFUTED or UNRESOLVED - all three are statements about what was
+    tested - and the last two states are an auditor's. :mod:`app.investigation.
+    hypothesis` holds the gate, and it is Python: a specialist returns a
+    structured assessment, the coordinator checks the preconditions actually
+    hold, and only then does the state change.
+    """
+
+    __tablename__ = "hypotheses"
+
+    id: Mapped[uuid.UUID] = _pk()
+    case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("audit_cases.id", ondelete="CASCADE"), index=True)
+    #: The round it was opened in. A hypothesis outlives its round - the
+    #: taxpayer answers, another round runs, and the same question is still
+    #: open - so this records where it started rather than where it belongs.
+    round_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("investigation_rounds.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    opened_round: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+    # ------------------------------------------------------------- the signal
+    #: Where the reason to look came from. Never inferred; set by whatever
+    #: raised it, and MEASURED_ORIGINS says which two needed no model.
+    origin: Mapped[SignalOrigin] = mapped_column(
+        SAEnum(SignalOrigin, name="signal_origin"), nullable=False, index=True
+    )
+    #: The evidence references the signal was built from, as ``kind:key@rN``
+    #: strings. References rather than figures, so a later round showing a
+    #: different number does not silently rewrite what was investigated.
+    signal_refs: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    #: What the signal said, in a sentence a person can read. Written by
+    #: whatever raised it - deterministic prose for the measured origins.
+    signal_statement: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: Set when the signal came from a flag, which is common but not required.
+    flag_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("audit_flags.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    #: A stable key for the question this asks, so the same signal in a later
+    #: round finds the hypothesis already open rather than raising a second.
+    signal_key: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+
+    # ---------------------------------------------------------- the hypothesis
+    #: The explanation being tested. Empty while the signal has been recorded
+    #: but nothing has proposed an explanation for it yet.
+    statement: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: What would have to be true, expressed so it can be measured.
+    prediction: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    state: Mapped[HypothesisState] = mapped_column(
+        SAEnum(HypothesisState, name="hypothesis_state"),
+        nullable=False,
+        default=HypothesisState.PROPOSED,
+        index=True,
+    )
+    #: Why it is in that state, in the coordinator's words rather than a
+    #: model's. A state with no stated reason is unreviewable.
+    state_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: Every state this passed through, appended never rewritten: each entry
+    #: carries the state, the reason, who moved it and when.
+    history: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+
+    # ------------------------------------------------------------ what it cost
+    #: Derived in Python from what actually ran. Never stated by a model.
+    evidence_grade: Mapped[EvidenceGrade | None] = mapped_column(
+        SAEnum(EvidenceGrade, name="evidence_grade", create_type=False), nullable=True
+    )
+    grade_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: DocumentKind values that would settle it, so what is missing can
+    #: populate a request item rather than sitting in prose nobody acts on.
+    would_settle_it: Mapped[list] = mapped_column(ARRAY(Text), nullable=False, default=list)
+
+    priority: Mapped[Priority | None] = mapped_column(
+        SAEnum(Priority, name="priority", create_type=False), nullable=True
+    )
+    #: Why it is worth the auditor's time before the others. Prose, because a
+    #: number here would be the fake precision rule 3 forbids.
+    priority_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+    created_by: Mapped[str] = mapped_column(String(120), nullable=False, default="System")
+    created_at: Mapped[datetime] = _now()
+    updated_at: Mapped[datetime] = _now()
+    settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    settled_by: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+
+    assessments: Mapped[list["HypothesisAssessment"]] = relationship(
+        back_populates="hypothesis",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+        order_by="HypothesisAssessment.created_at",
+    )
+
+
+class HypothesisAssessment(Base):
+    """One specialist's answer to one question about one hypothesis.
+
+    Stored per specialist rather than merged, because merging is where the
+    guarantee would be lost. The challenger's objection and the investigator's
+    claim have to stay separately readable for the objection to mean anything -
+    once they are one paragraph, nobody can tell whether the alternative was
+    considered or written to be dismissed.
+
+    Carries its own provenance for the same reason :class:`FlagNarrative` does:
+    the model configuration moves on, and an assessment nobody can attribute is
+    a claim of unknown origin sitting in an audit file.
+    """
+
+    __tablename__ = "hypothesis_assessments"
+
+    id: Mapped[uuid.UUID] = _pk()
+    hypothesis_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("hypotheses.id", ondelete="CASCADE"), index=True
+    )
+    run_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("agent_runs.id", ondelete="SET NULL"), nullable=True
+    )
+    specialist: Mapped[SpecialistRole] = mapped_column(
+        SAEnum(SpecialistRole, name="specialist_role"), nullable=False
+    )
+    #: The structured answer, in the shape that specialist's prompt asks for.
+    #: Validated before it is acted on; stored whether or not it validated, so
+    #: a rejected answer is reviewable rather than lost.
+    content: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    #: What the coordinator did with it, and why. Empty until it acts.
+    disposition: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: False when validation rejected it. The row stays either way.
+    accepted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+    model_role: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    adapter: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    model: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    prompt_version: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    created_at: Mapped[datetime] = _now()
+
+    hypothesis: Mapped[Hypothesis] = relationship(back_populates="assessments")
+
+
+class EvidenceObservation(Base):
+    """Something the Evidence Reviewer read in a document, quoted back.
+
+    Every document, not only invoices. A purchase register's description
+    column, a general ledger's narration, an account name on a trial balance,
+    a customs declaration's goods description, a supplier name - the text an
+    accounting system carries alongside its figures is where the reason for a
+    transaction is written, and it is the one place the deterministic layer
+    cannot go. Rule 1 puts meaning behind a model precisely so this can be read
+    in whatever language the taxpayer keeps their books in.
+
+    What protects it is the quotation. The reviewer reports what it read *and
+    the words it read it from*, and a quote that is not in the source is
+    discarded before it counts - the same guard :mod:`app.ai.asked_for` applies
+    to an email. An observation is a reading, never a conclusion: it has no VAT
+    impact, no severity, and no route to a finding that does not pass through a
+    hypothesis and then an auditor.
+    """
+
+    __tablename__ = "evidence_observations"
+
+    id: Mapped[uuid.UUID] = _pk()
+    case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("audit_cases.id", ondelete="CASCADE"), index=True)
+    hypothesis_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("hypotheses.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    #: Which document it was read from. A dataset rather than a file where the
+    #: text came out of a parsed register.
+    document_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("case_documents.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    dataset_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("datasets.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    #: Where in it - a row number, a sheet and cell, a page. Free text because
+    #: what locates a passage differs by document kind.
+    locator: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+
+    #: What the reviewer says the text says. Its reading, in its words.
+    reading: Mapped[str] = mapped_column(Text, nullable=False)
+    #: The words it read that from, verbatim from the source.
+    quote: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: True when the quote was found in the source text it claims to come from.
+    #: An unverified observation is kept and shown as unverified rather than
+    #: deleted: that the model produced it is itself part of the record.
+    verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    #: Whether this reading bears for or against the hypothesis, or neither.
+    #: Three-valued on purpose - a reviewer forced to choose a side will find
+    #: one, and most narrative text is simply neutral.
+    bearing: Mapped[str] = mapped_column(String(16), nullable=False, default="NEUTRAL")
+
+    model_role: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    adapter: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    model: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    prompt_version: Mapped[str] = mapped_column(String(32), nullable=False, default="")
     created_at: Mapped[datetime] = _now()
 
 

@@ -1,0 +1,294 @@
+"""What is worth looking at, and where the reason to look came from.
+
+A signal is a reason to open a question. It is not an exception, not a finding
+and not an accusation - most signals turn out to be nothing, which is the
+normal outcome of asking rather than a failure of the check that raised one.
+
+Four origins, and the split that matters runs between the first two and the
+rest:
+
+    deterministic exception       a rule fired on a population
+    cross-document observation    two sources that should agree do not
+    -----------------------------------------------------------------
+    reconciliation difference     an amount that would not close
+    auditor raised                a person said so
+
+Everything above the line is arithmetic. It reproduces, it needs no model, and
+it stands up on a deployment where no model is configured at all - which is
+the property this module exists to preserve. The investigation degrades to
+*fewer questions asked*, never to *questions asked without evidence*. Below the
+line, a reconciliation difference is equally computed but is a statement about
+a bridge rather than about a population, and an auditor-raised signal needs no
+justification beyond the auditor.
+
+Two things this module will not do.
+
+**It does not judge.** A signal carries what was measured and the words that
+describe it, both produced deterministically. What might explain it is the
+investigator's question, and whether it is an issue is the auditor's.
+
+**It does not raise one signal per row.** Rule 4 read at its source: the
+observations it reads are already aggregated per rule, per probe and per
+reconciliation, and :func:`collect` deduplicates on a key that is stable across
+rounds - so the same question in round 2 finds the hypothesis that round 1
+opened rather than raising a second one beside it.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
+from decimal import Decimal
+
+from ..ai.context import Observation, RefKind
+from ..domain.documents import DocumentKind
+from ..rules.triangle import Leg, Triangle
+from .enums import Severity, SignalOrigin
+
+
+@dataclass(frozen=True, slots=True)
+class Signal:
+    """One reason to look, with everything needed to open a question from it."""
+
+    origin: SignalOrigin
+    #: Stable across rounds, and deliberately without the round number in it.
+    #: A rule that fires again in round 2 is the same question, and a key that
+    #: changed every round would open a new hypothesis each time and lose every
+    #: thing the previous one established.
+    key: str
+    #: What was measured, in a sentence. Deterministic prose - for the measured
+    #: origins this is the rule's or the comparison's own summary, never a
+    #: model's paraphrase of it.
+    statement: str
+    #: The evidence references behind it, as ``kind:key@rN``. Carried with the
+    #: round in them, unlike the key: what was investigated in round 1 must
+    #: keep pointing at round 1's figures after round 2 has run.
+    refs: tuple[str, ...] = ()
+    severity: Severity | None = None
+    #: What is at stake, where that is calculable. Never zeroed when it is not.
+    amount: Decimal | None = None
+    #: Document kinds that would help settle it, where the source named any.
+    needs: tuple[DocumentKind, ...] = ()
+    #: The flag code this came from, where it came from one.
+    flag_code: str = ""
+    detail: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def measured(self) -> bool:
+        """Whether this stands up with no model configured.
+
+        True for every origin except the auditor's, which is a judgement and
+        does not claim to be anything else.
+        """
+        return self.origin is not SignalOrigin.AUDITOR_RAISED
+
+
+# ---------------------------------------------------- from what the rules found
+def from_observations(observations: Iterable[Observation]) -> list[Signal]:
+    """Signals from the deterministic layer's own output.
+
+    Only the anomalous ones. An observation that fell inside its band is a
+    measurement that answered its question, and opening an investigation into
+    it would be manufacturing work rather than finding it.
+
+    What is *not* re-derived here: whether the observation should have been
+    suppressed because the file cannot answer it. Rule 2b puts that in
+    :mod:`app.rules.engine`, which withholds those before they ever become a
+    RuleResult - so a second judgement at this layer would either duplicate it
+    or, worse, disagree with it.
+    """
+    signals: list[Signal] = []
+    for observation in observations:
+        if not observation.anomalous:
+            continue
+
+        origin = _origin_of(observation)
+        if origin is None:
+            continue
+
+        signals.append(
+            Signal(
+                origin=origin,
+                key=f"{observation.ref.kind.value}:{observation.ref.key}",
+                statement=observation.statement or observation.label,
+                refs=(str(observation.ref),),
+                severity=observation.severity,
+                amount=_amount_from(observation),
+                needs=observation.needs,
+                flag_code=observation.ref.key if observation.ref.kind is RefKind.RULE else "",
+                detail=dict(observation.detail),
+            )
+        )
+    return signals
+
+
+def _origin_of(observation: Observation) -> SignalOrigin | None:
+    """Which origin an observation belongs to, by what produced it.
+
+    A probe is a deterministic exception rather than a cross-document one even
+    though a model chose the question: what settles the origin is what
+    *measured* it, and a probe runs over a single dataset. Cross-document means
+    two sources compared against each other, which in this codebase is the
+    triangle and nothing else.
+    """
+    if observation.ref.kind is RefKind.RECON:
+        return SignalOrigin.RECONCILIATION_DIFFERENCE
+    if observation.ref.kind in (RefKind.RULE, RefKind.PROBE):
+        return SignalOrigin.DETERMINISTIC_EXCEPTION
+    return None
+
+
+def _amount_from(observation: Observation) -> Decimal | None:
+    """What is at stake, preferring VAT over the gross figure.
+
+    Read out of the detail rather than off ``value``, because ``value`` is
+    whatever the observation measured - a count for a rule, a percentage for a
+    concentration probe - and reading a count as money would put "156" into a
+    column of riyals.
+    """
+    for name in ("vat_impact", "amount_affected", "amount_matched", "unexplained"):
+        raw = observation.detail.get(name)
+        if raw:
+            try:
+                return Decimal(str(raw).replace(",", ""))
+            except (ArithmeticError, ValueError):
+                continue
+    return None
+
+
+# ------------------------------------------------ from documents disagreeing
+def from_triangles(triangles: Iterable[Triangle]) -> list[Signal]:
+    """Signals from sources that should agree and do not.
+
+    The conclusion three sources buy that two cannot: where two agree and one
+    does not, the odd one out is named, and that is a materially stronger
+    signal than "these two numbers differ". Where the triangle is incomplete,
+    each disagreeing edge is still a signal in its own right - it just cannot
+    say which side is wrong, and it says so rather than implying it.
+    """
+    signals: list[Signal] = []
+    for found in triangles:
+        odd = found.odd_one_out()
+        if odd is not None:
+            signals.append(
+                Signal(
+                    origin=SignalOrigin.CROSS_DOCUMENT_OBSERVATION,
+                    key=f"xdoc:{found.side.value}:odd-{odd.value}",
+                    statement=f"{found.label}: {found.reading()}",
+                    refs=(f"recon:{found.side.value}",),
+                    severity=Severity.HIGH,
+                    amount=_widest(found.legs),
+                    detail={leg.label: _leg_detail(leg) for leg in found.legs if leg.drawn},
+                )
+            )
+            # The odd-one-out supersedes the individual edges: reporting both
+            # would put the same disagreement on the screen three times, which
+            # is rule 4 broken by a layer that is meant to enforce it.
+            continue
+
+        for leg in found.legs:
+            if leg.drawn and leg.agrees is False:
+                signals.append(
+                    Signal(
+                        origin=SignalOrigin.CROSS_DOCUMENT_OBSERVATION,
+                        key=f"xdoc:{found.side.value}:{leg.left.value}-{leg.right.value}",
+                        statement=(f"{found.label}, {leg.label}: {_leg_detail(leg)}. {leg.meaning}"),
+                        refs=(f"recon:{found.side.value}",),
+                        severity=Severity.MEDIUM,
+                        amount=abs(leg.vat_difference) if leg.vat_difference is not None else None,
+                        detail={leg.label: _leg_detail(leg)},
+                    )
+                )
+    return signals
+
+
+def _leg_detail(leg: Leg) -> str:
+    parts = []
+    if leg.net_difference is not None:
+        parts.append(f"net differs by {leg.net_difference}")
+    if leg.vat_difference is not None:
+        parts.append(f"VAT differs by {leg.vat_difference}")
+    return "; ".join(parts) if parts else "no figure could be compared"
+
+
+def _widest(legs: Sequence[Leg]) -> Decimal | None:
+    """The largest VAT difference across the drawn edges.
+
+    The widest rather than the sum: the three edges of a triangle measure the
+    same underlying disagreement from three angles, and adding them would
+    report roughly twice the money that is actually at stake.
+    """
+    figures = [abs(leg.vat_difference) for leg in legs if leg.drawn and leg.vat_difference is not None]
+    return max(figures) if figures else None
+
+
+# -------------------------------------------------------- from the auditor
+def raised_by_auditor(
+    *,
+    statement: str,
+    refs: Sequence[str] = (),
+    needs: Sequence[DocumentKind] = (),
+    key: str = "",
+) -> Signal:
+    """A question the auditor opened themselves.
+
+    Needs no rule behind it and is not made to pretend it has one. An audit
+    reaches things the rulebook does not look for, and a platform with nowhere
+    to put that either loses it or pushes the auditor to force it into the
+    nearest check that half fits - which is how a file ends up with a finding
+    against a rule that was never really the point.
+    """
+    return Signal(
+        origin=SignalOrigin.AUDITOR_RAISED,
+        key=key.strip() or f"auditor:{_slug(statement)}",
+        statement=statement.strip(),
+        refs=tuple(refs),
+        needs=tuple(needs),
+    )
+
+
+def _slug(text: str) -> str:
+    kept = [character if character.isalnum() else "-" for character in text.lower()]
+    return "".join(kept).strip("-")[:80] or "note"
+
+
+# --------------------------------------------------------------- gathering up
+def collect(
+    *,
+    observations: Iterable[Observation] = (),
+    triangles: Iterable[Triangle] = (),
+    raised: Iterable[Signal] = (),
+) -> list[Signal]:
+    """Every signal on the case, deduplicated and ordered by what to look at first.
+
+    Deduplication is on the key, and first one wins. The order the sources are
+    read in therefore matters and is chosen: a cross-document observation
+    naming the odd source out is a stronger statement of the same disagreement
+    than the reconciliation difference underneath it, so it is read first and
+    the weaker one is dropped rather than shown beside it.
+    """
+    seen: dict[str, Signal] = {}
+    for signal in [*from_triangles(triangles), *from_observations(observations), *raised]:
+        seen.setdefault(signal.key, signal)
+    return sorted(seen.values(), key=_worst_first)
+
+
+#: Highest first. A signal with no severity sorts below every graded one rather
+#: than at the top, which is where a naive "unknown is worst" ordering puts it.
+_RANK = {
+    Severity.CRITICAL: 0,
+    Severity.HIGH: 1,
+    Severity.MEDIUM: 2,
+    Severity.LOW: 3,
+    Severity.INFO: 4,
+}
+
+
+def _worst_first(signal: Signal) -> tuple[int, Decimal, str]:
+    rank = _RANK.get(signal.severity, 5) if signal.severity else 5
+    # Negated so the larger amount sorts first within a severity band.
+    amount = -(signal.amount or Decimal(0))
+    return (rank, amount, signal.key)
+
+
+__all__ = ["Signal", "collect", "from_observations", "from_triangles", "raised_by_auditor"]
