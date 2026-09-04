@@ -465,10 +465,26 @@ retrieval returns nothing while every health check stays green. Delete the
 document versions and load them again.
 
 `_EMBEDDING_DIMENSIONS` asks the platform for a shorter vector where it
-supports one. Worth setting: pgvector's approximate indexes stop at 2000
-dimensions, and a corpus embedded above that can never be given one without
-embedding it again. Nothing here needs an index at this size, which is what
-makes the ceiling easy to walk into.
+supports one — worth setting, because pgvector's approximate indexes stop at
+2000 dimensions and a corpus embedded above that can never be given one without
+embedding it again.
+
+**Whether it can be used depends on the client, not only the platform.** LiteLLM
+decides which parameters an embedding model accepts by matching its *name*
+against OpenAI's models. A gateway serving something else under the same
+protocol is unrecognised, and the call is refused before it is sent:
+
+```
+UnsupportedParamsError: Setting dimensions is not supported for
+OpenAI `text-embedding-3` and later models.
+```
+
+That is not the gateway's answer — ours honours the parameter at 768, 1536 and
+3072. It is a client-side guess about a model it has never heard of. The
+adapter sets `drop_params = False` deliberately, so this raises rather than
+silently sending the call without the parameter and storing vectors at a width
+nobody chose. Leave it blank against such a gateway and take the model's
+default.
 
 ### The trap: a service on the VPC cannot reach the internet
 

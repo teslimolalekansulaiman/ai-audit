@@ -78,11 +78,26 @@ case "${ENVIRONMENT}" in
     # stop being readable. Delete the versions and load the documents again.
     EMBEDDING_BASE_URL=https://pulse.deloitte.com
     EMBEDDING_MODEL=gemini-embedding-2
-    # Under pgvector's 2000-dimension ceiling for approximate indexes, which
-    # the model's own 3072 is not. Nothing here needs an index at corpus
-    # scale today; a corpus embedded above the ceiling cannot be given one
-    # later without embedding it again. Blank if the gateway ignores it.
-    EMBEDDING_DIMENSIONS=1536
+    # Blank, and not for want of trying: the gateway honours dimensions - 768,
+    # 1536 and 3072 each come back at the size asked for - but LiteLLM will
+    # not send the parameter. It matches the model name against OpenAI's
+    # embedding models, does not recognise gemini-embedding-2, and concludes
+    # the parameter is unsupported:
+    #
+    #   UnsupportedParamsError: Setting dimensions is not supported for
+    #   OpenAI `text-embedding-3` and later models.
+    #
+    # The adapter sets drop_params = False on purpose, so this raises rather
+    # than quietly sending the call without it - a vector coming back at a
+    # width nobody chose is worse than a failed ingestion.
+    #
+    # So the corpus is embedded at the model's own 3072. What that costs is
+    # one thing, and it is not retrieval quality: pgvector's approximate
+    # indexes stop at 2000 dimensions, so this corpus can never be given one
+    # without embedding it again. At two documents the exact scan is fast and
+    # nothing needs an index; it is a constraint to remember before the corpus
+    # grows, not a problem today.
+    EMBEDDING_DIMENSIONS=""
     ;;
   *)
     echo "Unknown environment '${ENVIRONMENT}'. Known: stable, dev." >&2
