@@ -141,6 +141,8 @@ fi
 
 WHERE="on the sidecar"
 [ -n "${LLM_BASE_URL}" ] && WHERE="at ${LLM_BASE_URL}"
+EMB_WHERE="on the sidecar"
+[ -n "${EMBEDDING_BASE_URL}" ] && EMB_WHERE="at ${EMBEDDING_BASE_URL}"
 
 cat <<SUMMARY
 
@@ -152,7 +154,7 @@ cat <<SUMMARY
   region        ${REGION}
   runs as       ${RUN_SA:-default compute account}
   generation    ${GENERATION_MODEL} ${WHERE}
-  embeddings    bge-m3 on the sidecar
+  embeddings    ${EMBEDDING_MODEL} ${EMB_WHERE}
   reachable by  ${MEMBER:-nobody new - leaving the IAM policy alone}
   sign-in       $([ "${WANT_IAP}" = "true" ] && echo "IAP (${IAP_SETTING})" || echo "not touched")
 
@@ -188,7 +190,9 @@ _SERVICE="${SERVICE}",_MIGRATE_JOB="${MIGRATE_JOB}",_SQL_INSTANCE="${SQL_INSTANC
 _DB_SECRET="${DB_SECRET}",_RUN_SA="${RUN_SA_SUB}",_NETWORK="${NETWORK}",_SUBNET="${SUBNET}",\
 _MAX_INSTANCES="${MAX_INSTANCES}",_INVOKER="${MEMBER}",_IAP="${IAP_SETTING}",\
 _LLM_BASE_URL="${LLM_BASE_URL}",_LLM_SECRET="${LLM_SECRET}",\
-_GENERATION_MODEL="${GENERATION_MODEL}",_MAX_OUTPUT_TOKENS="${MAX_OUTPUT_TOKENS}"
+_GENERATION_MODEL="${GENERATION_MODEL}",_MAX_OUTPUT_TOKENS="${MAX_OUTPUT_TOKENS}",\
+_EMBEDDING_BASE_URL="${EMBEDDING_BASE_URL}",_EMBEDDING_MODEL="${EMBEDDING_MODEL}",\
+_EMBEDDING_DIMENSIONS="${EMBEDDING_DIMENSIONS}"
 
 # Only on creation. On every later deploy the annotation is carried through by
 # the build itself, and re-running this would be two more minutes for nothing.

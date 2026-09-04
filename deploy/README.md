@@ -439,6 +439,37 @@ re-ingestion of the whole corpus.
 change stays a configuration change — which is the whole reason `app/llm/`
 exists as a layer.
 
+### Where embeddings come from, and whether there is a sidecar at all
+
+`_EMBEDDING_BASE_URL` is the second half of the same question. The sidecar
+exists only if something is still served locally:
+
+| generation | embeddings | instance |
+|---|---|---|
+| sidecar | sidecar | app + ollama, 6 CPU / 12 GiB |
+| gateway | sidecar | app + ollama, 6 CPU / 12 GiB |
+| gateway | gateway | **app alone, 2 CPU / 2 GiB** |
+
+With nothing local the model image is not built either, which is most of the
+build's wall-clock — the weights are gigabytes and a fresh worker has no cache.
+A deploy drops from 15–25 minutes to about five, and the cold start stops
+including a minute of loading weights.
+
+Point both at the same host and no second block is emitted: embeddings follow
+the generation target by design, so there is one endpoint and one credential.
+Point them somewhere else and `_EMBEDDING_SECRET` gives that host its own.
+
+**Changing the embedding model means re-ingesting the corpus.** Vectors do not
+convert — they stop being readable by the model now asked to search them, and
+retrieval returns nothing while every health check stays green. Delete the
+document versions and load them again.
+
+`_EMBEDDING_DIMENSIONS` asks the platform for a shorter vector where it
+supports one. Worth setting: pgvector's approximate indexes stop at 2000
+dimensions, and a corpus embedded above that can never be given one without
+embedding it again. Nothing here needs an index at this size, which is what
+makes the ceiling easy to walk into.
+
 `_CAPABILITIES` is what the operator declares the generation model can do, and
 it is a declaration rather than an interrogation: an agent that needs something
 undeclared fails **by name** instead of grinding against a model that cannot

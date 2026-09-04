@@ -82,6 +82,31 @@ substitutions:
   # and says "I could not reach a model" - the same sentence it uses when no
   # model is configured at all.
   _MAX_OUTPUT_TOKENS: ''
+  # Where embeddings are served from, and the second half of what decides
+  # whether this deployment has a sidecar at all. Empty means the sidecar.
+  #
+  # Set to the same host as _LLM_BASE_URL and nothing else is emitted:
+  # embeddings follow the generation target by design, which is one endpoint,
+  # one credential and one thing to get wrong. Set to a different host and it
+  # gets its own block.
+  _EMBEDDING_BASE_URL: ''
+  # Only when embeddings come from somewhere other than generation. Blank
+  # reuses _LLM_SECRET, which is right when it is one gateway.
+  _EMBEDDING_SECRET: ''
+  # Ask the platform for a shorter vector than its default. Blank sends
+  # nothing and takes what the model gives.
+  #
+  # Worth setting where the model supports it: pgvector's approximate indexes
+  # stop at 2000 dimensions, so a corpus embedded above that can never be
+  # given one without re-embedding. The exact scan is fast at this size, which
+  # makes the ceiling easy to walk into and expensive to walk back out of.
+  _EMBEDDING_DIMENSIONS: ''
+  # The sidecar's share of the instance, where there is one. Per-container CPU
+  # must be a fraction up to 1 or one of 1, 2, 4, 6, 8, and the instance total
+  # is bound by the same list - so this plus the application's 2 has to land on
+  # a permitted number.
+  _OLLAMA_CPU: '4'
+  _OLLAMA_MEMORY: 10Gi
   # What the operator declares the generation model can do. Capabilities are
   # configuration here, not introspection - an agent that needs something
   # undeclared fails by name instead of grinding against a model that cannot
@@ -226,6 +251,16 @@ steps:
         set -euo pipefail
         TAG="$$(echo "${_MODELS}" | tr ' :' '--')"
         echo "$$TAG" > /workspace/ollama-tag
+
+        # Nothing local is asked for, so there is nothing to build. Skipping
+        # this is most of the build's wall-clock: the weights are gigabytes
+        # and a fresh worker has no cache, so it re-pulls them every time to
+        # produce an image no revision would reference.
+        if [ -n "${_LLM_BASE_URL}" ] && [ -n "${_EMBEDDING_BASE_URL}" ]; then
+          echo "Generation and embeddings are both remote; no model image needed."
+          exit 0
+        fi
+
         IMAGE="${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_OLLAMA_IMAGE}:$$TAG"
         docker build --build-arg MODELS="${_MODELS}" -t "$$IMAGE" deploy/ollama
         docker push "$$IMAGE"
@@ -292,32 +327,25 @@ steps:
           echo "IAP: carrying forward the service's current setting ($$IAP)."
         fi
 
+        # Two independent questions - where generation comes from, where
+        # embeddings come from - and the sidecar exists only if either answer
+        # is "here". Written as fragments spliced into the spec below, because
+        # a heredoc cannot branch and a heredoc terminator cannot be indented.
+        #
+        # The indentation of these printf arguments is 8 spaces shallower than
+        # the identical lines in that heredoc. That is not a mistake: YAML
+        # strips the block scalar's indent from the heredoc and strips nothing
+        # from a quoted argument. Matching them by eye yields a spec that fails
+        # to parse several minutes into a build.
+        : > /workspace/llm-endpoint.yaml
+
         if [ -n "${_LLM_BASE_URL}" ]; then
           if [ -z "${_LLM_SECRET}" ]; then
             echo "Refusing: a gateway needs a key and _LLM_SECRET names none." >&2
-            echo "Create one, then name it here. Typed at a prompt rather than" >&2
-            echo "passed as an argument, so it stays out of the shell history" >&2
-            echo "and out of the process list:" >&2
-            echo "" >&2
-            echo "  read -rs -p 'key: ' K" >&2
+            echo "  read -rs -p 'key: ' K; echo" >&2
             echo "  printf '%s' \"\$$K\" | gcloud secrets create eaudit-llm-api-key --data-file=-" >&2
             exit 1
           fi
-          echo "Generation: ${_GENERATION_MODEL} at ${_LLM_BASE_URL}"
-          echo "Embeddings: ${_EMBEDDING_MODEL} on the sidecar, unmoved."
-          # printf and not a heredoc: a heredoc terminator has to sit at column
-          # zero, which would end the block scalar this whole script lives in.
-          #
-          # The indentation below is 8 spaces shallower than the same lines in
-          # the spec heredoc, and that is not a mistake: YAML strips the block
-          # scalar's own indent from the heredoc, and strips nothing from a
-          # quoted printf argument. Matching them by eye produces a spec that
-          # fails to parse several minutes into a build.
-          #
-          # EMBEDDING_* is set explicitly for one reason. Left unset, embeddings
-          # follow LLM_TARGET to the gateway - and every vector already in the
-          # corpus becomes unreachable by the model now asked to search it.
-          # Retrieval returns nothing and the corpus takes the blame.
           printf '%s\n' \
             "            - name: OPENAI_COMPATIBLE_BASE_URL" \
             "              value: ${_LLM_BASE_URL}" \
@@ -326,15 +354,8 @@ steps:
             "                secretKeyRef:" \
             "                  name: ${_LLM_SECRET}" \
             "                  key: latest" \
-            "            - name: EMBEDDING_TARGET" \
-            "              value: openai_compatible" \
-            "            - name: EMBEDDING_BASE_URL" \
-            "              value: http://localhost:11434/v1" \
-            "            - name: EMBEDDING_API_KEY" \
-            "              value: ollama-local" \
-            > /workspace/llm-endpoint.yaml
+            >> /workspace/llm-endpoint.yaml
         else
-          echo "Generation and embeddings both on the sidecar."
           # localhost: the containers share a network namespace, so this
           # crosses no network and needs no credential. The placeholder key is
           # required anyway - Ollama checks nothing, but the client refuses to
@@ -345,7 +366,72 @@ steps:
             "              value: http://localhost:11434/v1" \
             "            - name: OPENAI_COMPATIBLE_API_KEY" \
             "              value: ollama-local" \
-            > /workspace/llm-endpoint.yaml
+            >> /workspace/llm-endpoint.yaml
+        fi
+
+        # Embeddings follow generation unless told otherwise, so the same host
+        # needs no second block - and gets no second credential to rotate.
+        if [ "${_EMBEDDING_BASE_URL}" = "${_LLM_BASE_URL}" ] && [ -n "${_LLM_BASE_URL}" ]; then
+          echo "Embeddings follow generation to ${_LLM_BASE_URL}."
+        elif [ -n "${_EMBEDDING_BASE_URL}" ]; then
+          EMB_SECRET="${_EMBEDDING_SECRET}"
+          [ -z "$$EMB_SECRET" ] && EMB_SECRET="${_LLM_SECRET}"
+          if [ -z "$$EMB_SECRET" ]; then
+            echo "Refusing: embeddings at ${_EMBEDDING_BASE_URL} need a key," >&2
+            echo "and neither _EMBEDDING_SECRET nor _LLM_SECRET names one." >&2
+            exit 1
+          fi
+          printf '%s\n' \
+            "            - name: EMBEDDING_TARGET" \
+            "              value: openai_compatible" \
+            "            - name: EMBEDDING_BASE_URL" \
+            "              value: ${_EMBEDDING_BASE_URL}" \
+            "            - name: EMBEDDING_API_KEY" \
+            "              valueFrom:" \
+            "                secretKeyRef:" \
+            "                  name: $$EMB_SECRET" \
+            "                  key: latest" \
+            >> /workspace/llm-endpoint.yaml
+        elif [ -n "${_LLM_BASE_URL}" ]; then
+          # Generation has moved and embeddings have not. Pinned explicitly,
+          # because left to follow LLM_TARGET they would move too - and every
+          # vector already in the corpus would become unreachable by the model
+          # now asked to search it. Retrieval returns nothing, and every part
+          # of the system reports itself healthy while it does.
+          printf '%s\n' \
+            "            - name: EMBEDDING_TARGET" \
+            "              value: openai_compatible" \
+            "            - name: EMBEDDING_BASE_URL" \
+            "              value: http://localhost:11434/v1" \
+            "            - name: EMBEDDING_API_KEY" \
+            "              value: ollama-local" \
+            >> /workspace/llm-endpoint.yaml
+        fi
+
+        # The sidecar, only where something local is still asked for.
+        : > /workspace/ollama-container.yaml
+        if [ -z "${_LLM_BASE_URL}" ] || [ -z "${_EMBEDDING_BASE_URL}" ]; then
+          echo "Sidecar: serving $${_LLM_BASE_URL:+embeddings}$${_LLM_BASE_URL:-generation and embeddings}."
+          printf '%s\n' \
+            "        # No ports. Reached on localhost by the container above." \
+            "        - name: ollama" \
+            "          image: ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_OLLAMA_IMAGE}:$$OLLAMA_TAG" \
+            "          env:" \
+            "            - name: OLLAMA_HOST" \
+            "              value: 0.0.0.0:11434" \
+            "            - name: OLLAMA_KEEP_ALIVE" \
+            "              value: \"-1\"" \
+            "            - name: OLLAMA_NUM_PARALLEL" \
+            "              value: \"${_OLLAMA_PARALLEL}\"" \
+            "            - name: OLLAMA_CONTEXT_LENGTH" \
+            "              value: \"${_CONTEXT_LENGTH}\"" \
+            "          resources:" \
+            "            limits:" \
+            "              cpu: \"${_OLLAMA_CPU}\"" \
+            "              memory: ${_OLLAMA_MEMORY}" \
+            > /workspace/ollama-container.yaml
+        else
+          echo "No sidecar: nothing is served locally."
         fi
 
         cat > /workspace/service.yaml <<YAML
@@ -402,6 +488,8 @@ steps:
                       value: "${_CONTEXT_LENGTH}"
                     - name: LLM_MAX_OUTPUT_TOKENS
                       value: "${_MAX_OUTPUT_TOKENS}"
+                    - name: LLM_EMBEDDING_DIMENSIONS
+                      value: "${_EMBEDDING_DIMENSIONS}"
                     # Generation on CPU is minutes, not seconds, and the timeout
                     # has to allow for it - an answer abandoned at 180s looks to
                     # the auditor like a model that cannot answer. Kept under
@@ -418,29 +506,7 @@ steps:
                     limits:
                       cpu: "2"
                       memory: 2Gi
-                # No ports. Reached on localhost by the container above.
-                - name: ollama
-                  image: ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_OLLAMA_IMAGE}:$$OLLAMA_TAG
-                  env:
-                    # Rebound off 8080, which belongs to the application.
-                    - name: OLLAMA_HOST
-                      value: 0.0.0.0:11434
-                    # Holds the model in memory for the instance's life. The
-                    # instance still scales to zero; this only stops a reload
-                    # between requests. With two models resident that is about
-                    # 4.5 GB held, which the memory limit below allows for.
-                    - name: OLLAMA_KEEP_ALIVE
-                      value: "-1"
-                    - name: OLLAMA_NUM_PARALLEL
-                      value: "${_OLLAMA_PARALLEL}"
-                    - name: OLLAMA_CONTEXT_LENGTH
-                      value: "${_CONTEXT_LENGTH}"
-                  # Generation is what needs the cores; embeddings never did.
-                  # 4 + 2 = 6, which is one of the permitted instance sizes.
-                  resources:
-                    limits:
-                      cpu: "4"
-                      memory: 10Gi
+                __OLLAMA_CONTAINER__
         YAML
 
         # An empty serviceAccountName is invalid; the default account is what an
@@ -461,6 +527,7 @@ steps:
         # joins. A secret is referenced by name, so no key value appears in
         # the rendered spec, in this build's log, or anywhere on disk.
         sed -i -e '/__LLM_ENDPOINT__/{r /workspace/llm-endpoint.yaml' -e 'd}' \
+          -e '/__OLLAMA_CONTAINER__/{r /workspace/ollama-container.yaml' -e 'd}' \
           /workspace/service.yaml
 
         cat /workspace/service.yaml

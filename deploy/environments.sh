@@ -33,6 +33,9 @@ case "${ENVIRONMENT}" in
     LLM_SECRET=""
     GENERATION_MODEL=gemma3:4b
     MAX_OUTPUT_TOKENS=""
+    EMBEDDING_BASE_URL=""
+    EMBEDDING_MODEL=bge-m3
+    EMBEDDING_DIMENSIONS=""
     ;;
   dev)
     # Where work goes to be looked at, and what the push trigger watches. A
@@ -65,6 +68,21 @@ case "${ENVIRONMENT}" in
     # as a model that would not answer, and reports as "I could not reach a
     # model". A configuration problem wearing the costume of an outage.
     MAX_OUTPUT_TOKENS=8000
+    # Embeddings on the same gateway, which leaves nothing served locally and
+    # so leaves no sidecar: 2 CPU and 2 GiB instead of 6 and 12, an image
+    # without gigabytes of weights in it, a build of minutes instead of tens
+    # of minutes, and no cold start spent loading a model.
+    #
+    # The cost is a re-ingestion. A corpus is bound to whichever model
+    # produced its vectors, so the bge-m3 embeddings do not convert - they
+    # stop being readable. Delete the versions and load the documents again.
+    EMBEDDING_BASE_URL=https://pulse.deloitte.com
+    EMBEDDING_MODEL=gemini-embedding-2
+    # Under pgvector's 2000-dimension ceiling for approximate indexes, which
+    # the model's own 3072 is not. Nothing here needs an index at corpus
+    # scale today; a corpus embedded above the ceiling cannot be given one
+    # later without embedding it again. Blank if the gateway ignores it.
+    EMBEDDING_DIMENSIONS=1536
     ;;
   *)
     echo "Unknown environment '${ENVIRONMENT}'. Known: stable, dev." >&2
