@@ -54,6 +54,90 @@ substitutions:
   # name, and pointing either at the whole list produces a model id no host has.
   _EMBEDDING_MODEL: bge-m3
   _GENERATION_MODEL: gemma3:4b
+  # Where generation is served from. Empty means the sidecar on localhost.
+  #
+  # Set to a gateway's address and generation moves there while embeddings stay
+  # on the sidecar - which is the arrangement worth having during a change
+  # rather than a compromise. The corpus is bound to whichever model produced
+  # its vectors, so moving embeddings means re-ingesting the whole corpus;
+  # moving generation means changing this line. They should not have to move
+  # together, and this is what keeps them apart.
+  #
+  # The host only, with no path. LiteLLM appends /chat/completions itself, so a
+  # URL that already ends in it produces a 404 that reads like the gateway is
+  # down rather than like a setting that is wrong.
+  _LLM_BASE_URL: ''
+  # Secret Manager secret holding the key for that gateway. Named here, never
+  # valued: the key is read at start-up by the runtime service account, and
+  # does not pass through this file, a deploy command, or a build log.
+  _LLM_SECRET: ''
+  # A ceiling on one response. Blank is read as unset - the settings treat a
+  # blank as the absence of a value - and nothing is sent, which is right for
+  # a local model.
+  #
+  # Against a reasoning model it is not optional. Reasoning tokens come out of
+  # the same budget as the answer, so a ceiling that looks generous can be
+  # spent entirely before a visible token is written: HTTP 200, finish_reason
+  # "length", content "". This platform reads that as a model that declined,
+  # and says "I could not reach a model" - the same sentence it uses when no
+  # model is configured at all.
+  _MAX_OUTPUT_TOKENS: ''
+  # Where embeddings are served from, and the second half of what decides
+  # whether this deployment has a sidecar at all. Empty means the sidecar.
+  #
+  # Set to the same host as _LLM_BASE_URL and nothing else is emitted:
+  # embeddings follow the generation target by design, which is one endpoint,
+  # one credential and one thing to get wrong. Set to a different host and it
+  # gets its own block.
+  _EMBEDDING_BASE_URL: ''
+  # Only when embeddings come from somewhere other than generation. Blank
+  # reuses _LLM_SECRET, which is right when it is one gateway.
+  _EMBEDDING_SECRET: ''
+  # Ask the platform for a shorter vector than its default. Blank sends
+  # nothing and takes what the model gives.
+  #
+  # Worth setting where the model supports it: pgvector's approximate indexes
+  # stop at 2000 dimensions, so a corpus embedded above that can never be
+  # given one without re-embedding. The exact scan is fast at this size, which
+  # makes the ceiling easy to walk into and expensive to walk back out of.
+  _EMBEDDING_DIMENSIONS: ''
+  # How many texts one embedding request may carry, and how many requests
+  # run at once. A platform property rather than a preference: a gateway
+  # that embeds only the first input answers HTTP 200 with one vector
+  # however many are sent, and the corpus quietly ends up a fraction of
+  # its size while reporting itself ingested.
+  _EMBEDDING_BATCH_SIZE: '64'
+  _EMBEDDING_CONCURRENCY: '1'
+  # The sidecar's share of the instance, where there is one. Per-container CPU
+  # must be a fraction up to 1 or one of 1, 2, 4, 6, 8, and the instance total
+  # is bound by the same list - so this plus the application's 2 has to land on
+  # a permitted number.
+  # The application container's share. Held at 2 and 2Gi while the sidecar
+  # took the rest of the instance - and left there when the sidecar went,
+  # which halved the instance without anyone deciding to. The application
+  # then had to do alone what the two of them had done between them: parse a
+  # 160-page PDF while holding sixteen embedding requests and thousands of
+  # 3072-float vectors, on the smallest allocation it had ever had.
+  _APP_CPU: '2'
+  _APP_MEMORY: 2Gi
+  _OLLAMA_CPU: '4'
+  _OLLAMA_MEMORY: 10Gi
+  # How much of the service's outbound traffic goes through the VPC. Blank
+  # chooses, and choosing is the point.
+  #
+  # all-traffic sends every packet through eaudit-net, which has no Cloud NAT -
+  # so nothing on the internet is reachable. That is invisible while the only
+  # destinations are localhost and a private-IP database, and it is why the
+  # first deploy that pointed generation at a gateway returned 504 on every
+  # call with "[Errno 101] Network is unreachable" buried in a LiteLLM warning
+  # about a cost map. The model was never the problem.
+  #
+  # private-ranges-only sends RFC1918 through the VPC - which is what the Cloud
+  # SQL connector needs - and lets the rest go straight out. The alternative is
+  # a Cloud Router and a Cloud NAT, which keeps every packet inside the VPC
+  # where an organisation could inspect it, and costs about $33 a month plus
+  # data to do so. Worth it where egress must be controlled; not worth it here.
+  _VPC_EGRESS: ''
   # What the operator declares the generation model can do. Capabilities are
   # configuration here, not introspection - an agent that needs something
   # undeclared fails by name instead of grinding against a model that cannot
@@ -198,6 +282,16 @@ steps:
         set -euo pipefail
         TAG="$$(echo "${_MODELS}" | tr ' :' '--')"
         echo "$$TAG" > /workspace/ollama-tag
+
+        # Nothing local is asked for, so there is nothing to build. Skipping
+        # this is most of the build's wall-clock: the weights are gigabytes
+        # and a fresh worker has no cache, so it re-pulls them every time to
+        # produce an image no revision would reference.
+        if [ -n "${_LLM_BASE_URL}" ] && [ -n "${_EMBEDDING_BASE_URL}" ]; then
+          echo "Generation and embeddings are both remote; no model image needed."
+          exit 0
+        fi
+
         IMAGE="${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_OLLAMA_IMAGE}:$$TAG"
         docker build --build-arg MODELS="${_MODELS}" -t "$$IMAGE" deploy/ollama
         docker push "$$IMAGE"
@@ -228,159 +322,44 @@ steps:
           --max-retries 0 --task-timeout 10m --quiet
         gcloud run jobs execute "${_MIGRATE_JOB}" --region "${_REGION}" --wait
 
-  # Written as a service spec rather than assembled from flags.
-  #
-  # `gcloud run deploy --container` infers a port for any container whose image
-  # declares EXPOSE, and Cloud Run refuses a revision where more than one does:
-  # "Revision template should contain exactly one container with an exposed
-  # port". The Ollama image declares EXPOSE 8080 because it was written to be a
-  # service of its own. Stating the spec says which container has the port
-  # instead of inferring it, so the sidecar simply has none.
   - id: deploy
     name: gcr.io/google.com/cloudsdktool/cloud-sdk
     entrypoint: bash
-    args:
-      - -c
-      - |
-        set -euo pipefail
-
-        if [ -n "${_DEV_ACTOR}" ]; then
-          echo "WARNING: recording every sign-off as ${_DEV_ACTOR}."
-        fi
-
-        OLLAMA_TAG="$$(cat /workspace/ollama-tag)"
-
-        # Read rather than assumed. A service that does not exist yet, or one
-        # that has never had IAP, both answer no - which is correct, and is why
-        # a failed describe is not an error here.
-        IAP="${_IAP}"
-        if [ "$$IAP" = "preserve" ]; then
-          IAP=false
-          if gcloud run services describe "${_SERVICE}" --region "${_REGION}" \
-               --format='yaml(metadata.annotations)' 2>/dev/null \
-               | grep -q "iap-enabled: 'true'"; then
-            IAP=true
-          fi
-          echo "IAP: carrying forward the service's current setting ($$IAP)."
-        fi
-
-        cat > /workspace/service.yaml <<YAML
-        apiVersion: serving.knative.dev/v1
-        kind: Service
-        metadata:
-          name: ${_SERVICE}
-          annotations:
-            run.googleapis.com/ingress: all
-            run.googleapis.com/iap-enabled: "$$IAP"
-        spec:
-          template:
-            metadata:
-              annotations:
-                autoscaling.knative.dev/minScale: "0"
-                autoscaling.knative.dev/maxScale: "${_MAX_INSTANCES}"
-                run.googleapis.com/cloudsql-instances: ${_SQL_INSTANCE}
-                run.googleapis.com/network-interfaces: '[{"network":"${_NETWORK}","subnetwork":"${_SUBNET}"}]'
-                run.googleapis.com/vpc-access-egress: all-traffic
-            spec:
-              serviceAccountName: ${_RUN_SA}
-              containerConcurrency: ${_CONCURRENCY}
-              timeoutSeconds: 600
-              containers:
-                # The only container with a port. Cloud Run routes ingress here.
-                - name: app
-                  image: ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:${SHORT_SHA}
-                  ports:
-                    - containerPort: 8080
-                  env:
-                    - name: DATABASE_URL
-                      valueFrom:
-                        secretKeyRef:
-                          name: ${_DB_SECRET}
-                          key: latest
-                    - name: LLM_TARGET
-                      value: openai_compatible
-                    # localhost: the containers share a network namespace, so
-                    # this crosses no network and needs no credential.
-                    - name: OPENAI_COMPATIBLE_BASE_URL
-                      value: http://localhost:11434/v1
-                    # A placeholder, and it has to be here. Ollama checks no
-                    # credential, but the OpenAI-compatible client refuses to
-                    # make the call without one - "Missing credentials. Please
-                    # pass an api_key" - which reads as a configuration mistake
-                    # rather than a client requirement. Nothing authenticates
-                    # against this value; the sidecar is reached on localhost
-                    # and is not addressable from anywhere else.
-                    - name: OPENAI_COMPATIBLE_API_KEY
-                      value: ollama-local
-                    # Generation. Every role that is not embeddings resolves to
-                    # this unless an operator overrides that role by name.
-                    - name: LLM_DEFAULT_MODEL
-                      value: "${_GENERATION_MODEL}"
-                    # Embeddings, and not the same model. Set to the model that
-                    # produced the corpus vectors; changing it strands them.
-                    - name: LLM_EMBEDDING_MODEL
-                      value: "${_EMBEDDING_MODEL}"
-                    - name: LLM_CAPABILITIES
-                      value: "${_CAPABILITIES}"
-                    - name: LLM_CONTEXT_WINDOW
-                      value: "${_CONTEXT_LENGTH}"
-                    # Generation on CPU is minutes, not seconds, and the timeout
-                    # has to allow for it - an answer abandoned at 180s looks to
-                    # the auditor like a model that cannot answer. Kept under
-                    # timeoutSeconds above, so the platform's own limit is what
-                    # ends a genuinely stuck call.
-                    - name: LLM_TIMEOUT_SECONDS
-                      value: "480"
-                    - name: DEV_ACTOR
-                      value: "${_DEV_ACTOR}"
-                  # Per-container CPU must be a fraction up to 1, or one of
-                  # 1, 2, 4, 6, 8 - not any integer, and the instance total is
-                  # bound by the same list.
-                  resources:
-                    limits:
-                      cpu: "2"
-                      memory: 2Gi
-                # No ports. Reached on localhost by the container above.
-                - name: ollama
-                  image: ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_OLLAMA_IMAGE}:$$OLLAMA_TAG
-                  env:
-                    # Rebound off 8080, which belongs to the application.
-                    - name: OLLAMA_HOST
-                      value: 0.0.0.0:11434
-                    # Holds the model in memory for the instance's life. The
-                    # instance still scales to zero; this only stops a reload
-                    # between requests. With two models resident that is about
-                    # 4.5 GB held, which the memory limit below allows for.
-                    - name: OLLAMA_KEEP_ALIVE
-                      value: "-1"
-                    - name: OLLAMA_NUM_PARALLEL
-                      value: "${_OLLAMA_PARALLEL}"
-                    - name: OLLAMA_CONTEXT_LENGTH
-                      value: "${_CONTEXT_LENGTH}"
-                  # Generation is what needs the cores; embeddings never did.
-                  # 4 + 2 = 6, which is one of the permitted instance sizes.
-                  resources:
-                    limits:
-                      cpu: "4"
-                      memory: 10Gi
-        YAML
-
-        # An empty serviceAccountName is invalid; the default account is what an
-        # unconfigured project has, and is expressed by omitting the field.
-        if [ -z "${_RUN_SA}" ]; then
-          sed -i '/serviceAccountName:/d' /workspace/service.yaml
-        fi
-
-        # Off is the absence of the annotation, not the annotation saying false.
-        # Removing it is what `--no-iap` does, and it is the state every service
-        # that has never had IAP is already in.
-        if [ "$$IAP" != "true" ]; then
-          sed -i '/iap-enabled:/d' /workspace/service.yaml
-        fi
-
-        cat /workspace/service.yaml
-        gcloud run services replace /workspace/service.yaml \
-          --region "${_REGION}" --quiet
+    args: ['deploy/render-and-deploy.sh']
+    env:
+      - 'PROJECT_ID=${PROJECT_ID}'
+      - 'SHORT_SHA=${SHORT_SHA}'
+      - 'CAPABILITIES=${_CAPABILITIES}'
+      - 'CONCURRENCY=${_CONCURRENCY}'
+      - 'CONTEXT_LENGTH=${_CONTEXT_LENGTH}'
+      - 'DB_SECRET=${_DB_SECRET}'
+      - 'DEV_ACTOR=${_DEV_ACTOR}'
+      - 'EMBEDDING_BASE_URL=${_EMBEDDING_BASE_URL}'
+      - 'EMBEDDING_DIMENSIONS=${_EMBEDDING_DIMENSIONS}'
+      - 'EMBEDDING_BATCH_SIZE=${_EMBEDDING_BATCH_SIZE}'
+      - 'EMBEDDING_CONCURRENCY=${_EMBEDDING_CONCURRENCY}'
+      - 'EMBEDDING_MODEL=${_EMBEDDING_MODEL}'
+      - 'EMBEDDING_SECRET=${_EMBEDDING_SECRET}'
+      - 'GENERATION_MODEL=${_GENERATION_MODEL}'
+      - 'IAP=${_IAP}'
+      - 'LLM_BASE_URL=${_LLM_BASE_URL}'
+      - 'LLM_SECRET=${_LLM_SECRET}'
+      - 'MAX_INSTANCES=${_MAX_INSTANCES}'
+      - 'MAX_OUTPUT_TOKENS=${_MAX_OUTPUT_TOKENS}'
+      - 'NETWORK=${_NETWORK}'
+      - 'APP_CPU=${_APP_CPU}'
+      - 'APP_MEMORY=${_APP_MEMORY}'
+      - 'OLLAMA_CPU=${_OLLAMA_CPU}'
+      - 'OLLAMA_IMAGE=${_OLLAMA_IMAGE}'
+      - 'OLLAMA_MEMORY=${_OLLAMA_MEMORY}'
+      - 'OLLAMA_PARALLEL=${_OLLAMA_PARALLEL}'
+      - 'REGION=${_REGION}'
+      - 'REPO=${_REPO}'
+      - 'RUN_SA=${_RUN_SA}'
+      - 'SERVICE=${_SERVICE}'
+      - 'SQL_INSTANCE=${_SQL_INSTANCE}'
+      - 'SUBNET=${_SUBNET}'
+      - 'VPC_EGRESS=${_VPC_EGRESS}'
 
   - id: grant-invoker
     name: gcr.io/google.com/cloudsdktool/cloud-sdk

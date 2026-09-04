@@ -410,6 +410,108 @@ annotation off the running service and carries it through, which is right in
 both directions, since a code push should neither add a sign-in nobody asked for
 nor remove one an administrator put there. `_IAP=true` or `_IAP=false` force it.
 
+### Pointing generation at a gateway
+
+`_LLM_BASE_URL` moves generation to an OpenAI-shaped endpoint and leaves
+embeddings on the sidecar:
+
+```bash
+read -rs -p 'key: ' K
+printf '%s' "$K" | gcloud secrets create eaudit-llm-api-key --data-file=-
+unset K
+```
+
+then deploy with `_LLM_BASE_URL=https://your-gateway`,
+`_LLM_SECRET=eaudit-llm-api-key`, `_GENERATION_MODEL=<the model's id>`.
+
+**The host only — no path.** LiteLLM appends `/chat/completions` itself, so a
+URL that already ends in it 404s in a way that reads like the gateway is down.
+
+**Embeddings deliberately do not follow.** The corpus is bound to whichever
+model produced its vectors, so the deploy pins `EMBEDDING_*` back at the
+sidecar. Left to follow `LLM_TARGET`, every vector already stored becomes
+unreachable by the model now asked to search it — and retrieval returns nothing
+while appearing to work. Moving embeddings is a separate decision that costs a
+re-ingestion of the whole corpus.
+
+**This is also the HUMAIN path.** `LLM_TARGET=humain` with `HUMAIN_BASE_URL` and
+`HUMAIN_MODEL` is the same wire protocol under a different name, so a platform
+change stays a configuration change — which is the whole reason `app/llm/`
+exists as a layer.
+
+### Where embeddings come from, and whether there is a sidecar at all
+
+`_EMBEDDING_BASE_URL` is the second half of the same question. The sidecar
+exists only if something is still served locally:
+
+| generation | embeddings | instance |
+|---|---|---|
+| sidecar | sidecar | app + ollama, 6 CPU / 12 GiB |
+| gateway | sidecar | app + ollama, 6 CPU / 12 GiB |
+| gateway | gateway | **app alone, 2 CPU / 2 GiB** |
+
+With nothing local the model image is not built either, which is most of the
+build's wall-clock — the weights are gigabytes and a fresh worker has no cache.
+A deploy drops from 15–25 minutes to about five, and the cold start stops
+including a minute of loading weights.
+
+Point both at the same host and no second block is emitted: embeddings follow
+the generation target by design, so there is one endpoint and one credential.
+Point them somewhere else and `_EMBEDDING_SECRET` gives that host its own.
+
+**Changing the embedding model means re-ingesting the corpus.** Vectors do not
+convert — they stop being readable by the model now asked to search them, and
+retrieval returns nothing while every health check stays green. Delete the
+document versions and load them again.
+
+`_EMBEDDING_DIMENSIONS` asks the platform for a shorter vector where it
+supports one — worth setting, because pgvector's approximate indexes stop at
+2000 dimensions and a corpus embedded above that can never be given one without
+embedding it again.
+
+**Whether it can be used depends on the client, not only the platform.** LiteLLM
+decides which parameters an embedding model accepts by matching its *name*
+against OpenAI's models. A gateway serving something else under the same
+protocol is unrecognised, and the call is refused before it is sent:
+
+```
+UnsupportedParamsError: Setting dimensions is not supported for
+OpenAI `text-embedding-3` and later models.
+```
+
+That is not the gateway's answer — ours honours the parameter at 768, 1536 and
+3072. It is a client-side guess about a model it has never heard of. The
+adapter sets `drop_params = False` deliberately, so this raises rather than
+silently sending the call without the parameter and storing vectors at a width
+nobody chose. Leave it blank against such a gateway and take the model's
+default.
+
+### The trap: a service on the VPC cannot reach the internet
+
+`--vpc-egress all-traffic` sends **every** outbound packet through `eaudit-net`,
+and that network has no Cloud NAT. Nothing on the internet is reachable from
+the service.
+
+This is invisible while the only destinations are `localhost` and Cloud SQL's
+private IP — which is the whole of the sidecar arrangement. It appears the
+moment anything points at a hosted API, and it appears badly: every call hangs
+until Cloud Run returns **504**, and the only clue in the log is a LiteLLM
+warning about failing to fetch a *cost map*. Nothing mentions the gateway,
+nothing mentions the model, and the obvious conclusion — that the model is
+broken — is wrong.
+
+So egress is chosen from where the models are rather than fixed:
+
+| generation and embeddings | egress |
+|---|---|
+| both local | `all-traffic` |
+| either remote | `private-ranges-only` |
+
+`private-ranges-only` keeps RFC1918 on the VPC, which is what the Cloud SQL
+connector needs, and lets everything else go straight out. `_VPC_EGRESS`
+overrides it — set `all-traffic` where a Cloud Router and Cloud NAT keep every
+packet inside the VPC for inspection, which costs about $33/month plus data.
+
 `_CAPABILITIES` is what the operator declares the generation model can do, and
 it is a declaration rather than an interrogation: an agent that needs something
 undeclared fails **by name** instead of grinding against a model that cannot

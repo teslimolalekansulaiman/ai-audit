@@ -28,6 +28,21 @@ case "${ENVIRONMENT}" in
     MIGRATE_JOB=eaudit-migrate
     SEED_JOB=eaudit-seed
     MAX_INSTANCES=3
+    # The sidecar. Stable moves when dev has shown the gateway holds up.
+    LLM_BASE_URL=""
+    LLM_SECRET=""
+    GENERATION_MODEL=gemma3:4b
+    MAX_OUTPUT_TOKENS=""
+    EMBEDDING_BASE_URL=""
+    EMBEDDING_MODEL=bge-m3
+    EMBEDDING_DIMENSIONS=""
+    # Ollama returns one vector per input for any batch, so neither of
+    # these needs to move for the sidecar.
+    EMBEDDING_BATCH_SIZE=64
+    EMBEDDING_CONCURRENCY=1
+    # 2 and 2Gi beside the sidecar's 4 and 10Gi: an instance of 6 and 12.
+    APP_CPU=2
+    APP_MEMORY=2Gi
     ;;
   dev)
     # Where work goes to be looked at, and what the push trigger watches. A
@@ -46,6 +61,70 @@ case "${ENVIRONMENT}" in
     MIGRATE_JOB=eaudit-dev-migrate
     SEED_JOB=eaudit-dev-seed
     MAX_INSTANCES=1
+    # Generation through the corporate gateway; embeddings stay on the sidecar,
+    # where the corpus was built. The same protocol HUMAIN speaks, so that
+    # move is this block again rather than a change to any agent.
+    LLM_BASE_URL=https://pulse.deloitte.com
+    LLM_SECRET=eaudit-llm-api-key
+    GENERATION_MODEL=gpt-5
+    # Not optional against a reasoning model, and the reason is worth stating.
+    # Reasoning tokens are spent from the same budget as the answer, so a
+    # ceiling that looks generous for a reply can be consumed entirely before
+    # a single visible token is written. The call then returns HTTP 200,
+    # finish_reason "length", and an empty string - which this platform reads
+    # as a model that would not answer, and reports as "I could not reach a
+    # model". A configuration problem wearing the costume of an outage.
+    MAX_OUTPUT_TOKENS=8000
+    # Embeddings on the same gateway, which leaves nothing served locally and
+    # so leaves no sidecar: 2 CPU and 2 GiB instead of 6 and 12, an image
+    # without gigabytes of weights in it, a build of minutes instead of tens
+    # of minutes, and no cold start spent loading a model.
+    #
+    # The cost is a re-ingestion. A corpus is bound to whichever model
+    # produced its vectors, so the bge-m3 embeddings do not convert - they
+    # stop being readable. Delete the versions and load the documents again.
+    EMBEDDING_BASE_URL=https://pulse.deloitte.com
+    EMBEDDING_MODEL=gemini-embedding-2
+    # Blank, and not for want of trying: the gateway honours dimensions - 768,
+    # 1536 and 3072 each come back at the size asked for - but LiteLLM will
+    # not send the parameter. It matches the model name against OpenAI's
+    # embedding models, does not recognise gemini-embedding-2, and concludes
+    # the parameter is unsupported:
+    #
+    #   UnsupportedParamsError: Setting dimensions is not supported for
+    #   OpenAI `text-embedding-3` and later models.
+    #
+    # The adapter sets drop_params = False on purpose, so this raises rather
+    # than quietly sending the call without it - a vector coming back at a
+    # width nobody chose is worse than a failed ingestion.
+    #
+    # So the corpus is embedded at the model's own 3072. What that costs is
+    # one thing, and it is not retrieval quality: pgvector's approximate
+    # indexes stop at 2000 dimensions, so this corpus can never be given one
+    # without embedding it again. At two documents the exact scan is fast and
+    # nothing needs an index; it is a constraint to remember before the corpus
+    # grows, not a problem today.
+    EMBEDDING_DIMENSIONS=""
+    # One text per request, because that is all the gateway honours.
+    # Sent 2, 8 or 64 it returns exactly one vector - embedding the first
+    # input and discarding the rest, with HTTP 200 and a well-formed
+    # body. Nothing in the response says so, and the corpus would have
+    # ended up a sixty-fourth of its size looking perfectly ingested.
+    #
+    # And sixteen at once, because of what that costs. A few thousand
+    # chunks at one round trip each runs past Cloud Run's request
+    # timeout, and an ingestion that times out leaves nothing to resume.
+    EMBEDDING_BATCH_SIZE=1
+    EMBEDDING_CONCURRENCY=16
+    # The instance dev had before the sidecar was removed, now all of it the
+    # application's. Ingestion is where it is needed and ingestion is the
+    # heaviest thing this container does: a long PDF parsed, sixteen embedding
+    # requests in flight, and every chunk's 3072-float vector held until the
+    # batch is written. On 2Gi the instance was killed and the request came
+    # back 503, which reads as the service being down rather than as the work
+    # being too big for the box it was given.
+    APP_CPU=4
+    APP_MEMORY=12Gi
     ;;
   *)
     echo "Unknown environment '${ENVIRONMENT}'. Known: stable, dev." >&2
