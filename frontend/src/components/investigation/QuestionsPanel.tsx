@@ -1,0 +1,451 @@
+import { useState } from 'react'
+import { investigationApi } from '../../investigation/api'
+import { PRIORITY_STYLES, documentLabel, humanise, sar } from '../../investigation/display'
+import type { Hypothesis, HypothesisState, InvestigationView } from '../../investigation/types'
+import { Chip, EmptyState, Notice, Panel } from './primitives'
+
+/**
+ * The questions the investigation is working, and what has been done to each.
+ *
+ * Deliberately not a list of findings. Most questions turn out to be nothing,
+ * which is the normal outcome of asking rather than a failure of the check that
+ * raised one - so the screen is built to make an open question readable rather
+ * than to make a count of issues look impressive.
+ *
+ * Three things are surfaced that a conclusion-shaped panel would hide.
+ *
+ * **Where the reason to look came from.** Two of the four origins need no model
+ * at all, and the badge says which - so an auditor on a deployment with no
+ * model configured can see that the arithmetic still raised everything it can.
+ *
+ * **What was refused.** The history shows the moves the gate blocked, not only
+ * the ones it allowed. A model that keeps proposing conclusions it has not
+ * earned should be visible, and a screen that only ever showed successful
+ * transitions would make it invisible.
+ *
+ * **The words a reading came from.** Every Evidence Reviewer observation is
+ * shown with its quotation and the row it was read in, so an auditor can go and
+ * check rather than take it.
+ */
+
+const STATE_TONE: Record<HypothesisState, string> = {
+  PROPOSED: 'bg-slate-100 text-slate-600 ring-slate-200',
+  TESTING: 'bg-sky-50 text-sky-700 ring-sky-200',
+  SUPPORTED: 'bg-amber-50 text-amber-800 ring-amber-200',
+  REFUTED: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+  UNRESOLVED: 'bg-violet-50 text-violet-700 ring-violet-200',
+  CONFIRMED: 'bg-rose-50 text-rose-700 ring-rose-200',
+  DISMISSED: 'bg-slate-100 text-slate-500 ring-slate-200',
+}
+
+const STATE_LABEL: Record<HypothesisState, string> = {
+  PROPOSED: 'Not yet worked',
+  TESTING: 'Being tested',
+  SUPPORTED: 'Test held',
+  REFUTED: 'Test contradicted it',
+  UNRESOLVED: 'Nothing could test it',
+  CONFIRMED: 'Confirmed by the auditor',
+  DISMISSED: 'Dismissed by the auditor',
+}
+
+const ORIGIN_LABEL: Record<string, string> = {
+  DETERMINISTIC_EXCEPTION: 'A rule fired',
+  CROSS_DOCUMENT_OBSERVATION: 'Two sources disagree',
+  RECONCILIATION_DIFFERENCE: 'A reconciliation would not close',
+  AUDITOR_RAISED: 'Raised by the auditor',
+}
+
+const BEARING_TONE: Record<string, string> = {
+  FOR: 'bg-amber-50 text-amber-800 ring-amber-200',
+  AGAINST: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+  NEUTRAL: 'bg-slate-100 text-slate-600 ring-slate-200',
+}
+
+const SPECIALIST_LABEL: Record<string, string> = {
+  INVESTIGATOR: 'Investigator',
+  CHALLENGER: 'Challenger',
+  EVIDENCE_REVIEWER: 'Evidence reviewer',
+  VAT_LAWYER: 'VAT lawyer',
+}
+
+export function QuestionsPanel({
+  caseId,
+  round,
+  view,
+  onRefresh,
+}: {
+  caseId: string
+  round: number | null
+  view: InvestigationView
+  onRefresh: () => void
+}) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [openId, setOpenId] = useState<string | null>(null)
+  const [raising, setRaising] = useState(false)
+  const [statement, setStatement] = useState('')
+
+  async function run() {
+    setBusy(true)
+    setError(null)
+    try {
+      await investigationApi.runInvestigation(caseId, round)
+      onRefresh()
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'The pass could not run.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function raise() {
+    if (!statement.trim()) return
+    setBusy(true)
+    setError(null)
+    try {
+      await investigationApi.raiseHypothesis(caseId, statement.trim(), [], round)
+      setStatement('')
+      setRaising(false)
+      onRefresh()
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'The question could not be opened.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const open = view.hypotheses.filter(
+    (item) => item.state !== 'CONFIRMED' && item.state !== 'DISMISSED',
+  )
+  const settled = view.hypotheses.filter(
+    (item) => item.state === 'CONFIRMED' || item.state === 'DISMISSED',
+  )
+
+  return (
+    <Panel
+      title="Questions being worked"
+      subtitle={
+        view.hypotheses.length === 0
+          ? 'Nothing has been asked of this case yet.'
+          : `${open.length} open, ${settled.length} settled.` +
+            (view.signalsOpen > 0
+              ? ` ${view.signalsOpen} signal(s) the arithmetic raised have no question open yet.`
+              : '')
+      }
+      action={
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={() => setRaising((was) => !was)}
+            className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+          >
+            Raise a question
+          </button>
+          <button
+            type="button"
+            onClick={run}
+            disabled={busy}
+            className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+          >
+            {busy ? 'Working…' : 'Run a pass'}
+          </button>
+        </div>
+      }
+    >
+      <div className="space-y-3 px-5 py-4">
+        {error ? <Notice tone="warn">{error}</Notice> : null}
+
+        {/* The note is where a pass says what it could not do - most often that
+            no model answered. Shown rather than swallowed: an empty result and
+            a result nothing could work on look identical otherwise. */}
+        {view.note ? <Notice tone="warn">{view.note}</Notice> : null}
+
+        {raising ? (
+          <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+            <label className="block text-xs font-medium text-slate-700" htmlFor="raise-question">
+              What did you notice? It needs no rule behind it.
+            </label>
+            <textarea
+              id="raise-question"
+              value={statement}
+              onChange={(event) => setStatement(event.target.value)}
+              rows={2}
+              className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              placeholder="The Riyadh branch stopped invoicing in March."
+            />
+            <div className="mt-2 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => { setRaising(false); setStatement('') }}
+                className="rounded-lg px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-100"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={raise}
+                disabled={busy || !statement.trim()}
+                className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+              >
+                Open it
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        {view.hypotheses.length === 0 ? (
+          <EmptyState
+            title="No questions yet"
+            message={
+              view.unavailableReason ??
+              'Run a pass to open a question for everything the checks found worth looking at.'
+            }
+          />
+        ) : (
+          <ul className="space-y-2">
+            {view.hypotheses.map((item) => (
+              <QuestionRow
+                key={item.id}
+                caseId={caseId}
+                hypothesis={item}
+                isOpen={item.id === openId}
+                onToggle={() => setOpenId(item.id === openId ? null : item.id)}
+                onDecided={onRefresh}
+              />
+            ))}
+          </ul>
+        )}
+
+        <Notice>
+          A question is a reason to look, not a finding. Most turn out to be nothing — that is the
+          normal result of asking. Only an auditor can confirm or dismiss one.
+        </Notice>
+      </div>
+    </Panel>
+  )
+}
+
+function QuestionRow({
+  caseId,
+  hypothesis,
+  isOpen,
+  onToggle,
+  onDecided,
+}: {
+  caseId: string
+  hypothesis: Hypothesis
+  isOpen: boolean
+  onToggle: () => void
+  onDecided: () => void
+}) {
+  const [reason, setReason] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function decide(state: HypothesisState) {
+    if (!reason.trim()) {
+      setError('Say why. A decision nobody can account for later is not one anybody can defend.')
+      return
+    }
+    setBusy(true)
+    setError(null)
+    try {
+      await investigationApi.decideHypothesis(caseId, hypothesis.id, state, reason.trim())
+      setReason('')
+      onDecided()
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'That could not be recorded.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const settled = hypothesis.state === 'CONFIRMED' || hypothesis.state === 'DISMISSED'
+  const refused = hypothesis.history.filter((move) => !move.applied)
+
+  return (
+    <li className="rounded-lg border border-slate-200 bg-white">
+      <button
+        type="button"
+        onClick={onToggle}
+        className="flex w-full flex-wrap items-start justify-between gap-3 px-4 py-3 text-left hover:bg-slate-50"
+      >
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Chip label={STATE_LABEL[hypothesis.state]} tone={STATE_TONE[hypothesis.state]} />
+            <Chip
+              label={ORIGIN_LABEL[hypothesis.origin] ?? humanise(hypothesis.origin)}
+              tone="bg-slate-50 text-slate-600 ring-slate-200"
+              title={
+                hypothesis.measured
+                  ? 'Computed. This question stands up with no model configured.'
+                  : 'Raised by a person, and does not claim to be anything else.'
+              }
+            />
+            {hypothesis.priority ? (
+              <Chip
+                label={humanise(hypothesis.priority)}
+                tone={PRIORITY_STYLES[hypothesis.priority]}
+                title={hypothesis.priorityReason}
+              />
+            ) : null}
+            {hypothesis.evidenceGrade ? (
+              <Chip
+                label={humanise(hypothesis.evidenceGrade)}
+                tone="bg-slate-50 text-slate-600 ring-slate-200"
+                title={hypothesis.gradeReason}
+              />
+            ) : null}
+          </div>
+          <p className="mt-1.5 text-sm text-slate-900">
+            {hypothesis.statement || hypothesis.signalStatement}
+          </p>
+          {hypothesis.statement ? (
+            <p className="mt-0.5 text-xs text-slate-500">
+              Raised from: {hypothesis.signalStatement}
+            </p>
+          ) : null}
+        </div>
+        {hypothesis.amountAtStake ? (
+          <span className="font-mono text-sm tabular-nums text-slate-700">
+            SAR {sar(hypothesis.amountAtStake)}
+          </span>
+        ) : null}
+      </button>
+
+      {isOpen ? (
+        <div className="space-y-3 border-t border-slate-200 px-4 py-3">
+          <Field label="Where it stands">{hypothesis.stateReason}</Field>
+          {hypothesis.prediction ? (
+            <Field label="What was predicted, before the test ran">{hypothesis.prediction}</Field>
+          ) : null}
+          {hypothesis.gradeReason ? (
+            <Field label="How well evidenced">{hypothesis.gradeReason}</Field>
+          ) : null}
+          {hypothesis.wouldSettleIt.length > 0 ? (
+            <Field label="What would settle it">
+              {hypothesis.wouldSettleIt.map((kind) => documentLabel(kind)).join(', ')}
+            </Field>
+          ) : null}
+          {hypothesis.signalRefs.length > 0 ? (
+            <Field label="Measured from">
+              <span className="font-mono text-[11px]">{hypothesis.signalRefs.join(', ')}</span>
+            </Field>
+          ) : null}
+
+          {hypothesis.observations.length > 0 ? (
+            <div>
+              <p className="text-xs font-medium text-slate-700">
+                Read in the records' own descriptions
+              </p>
+              <ul className="mt-1.5 space-y-1.5">
+                {hypothesis.observations.map((observation) => (
+                  <li
+                    key={observation.id}
+                    className="rounded-md border border-slate-200 bg-slate-50/60 p-2"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="text-xs text-slate-800">{observation.reading}</p>
+                      <Chip
+                        label={humanise(observation.bearing)}
+                        tone={BEARING_TONE[observation.bearing] ?? BEARING_TONE.NEUTRAL}
+                      />
+                    </div>
+                    {/* The quotation and the row it was read in, so an auditor
+                        can go and check rather than take the reading on trust. */}
+                    <p className="mt-1 font-mono text-[11px] text-slate-500">
+                      “{observation.quote}” — {observation.locator}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
+          {hypothesis.assessments.length > 0 ? (
+            <div>
+              <p className="text-xs font-medium text-slate-700">What each specialist said</p>
+              <ul className="mt-1.5 space-y-1">
+                {hypothesis.assessments.map((assessment) => (
+                  <li key={assessment.id} className="text-xs text-slate-600">
+                    <span className="font-medium text-slate-800">
+                      {SPECIALIST_LABEL[assessment.specialist] ?? humanise(assessment.specialist)}
+                    </span>
+                    {assessment.disposition ? ` — ${assessment.disposition}` : ''}
+                    <span className="ml-1 text-slate-400">
+                      ({assessment.model || assessment.modelRole})
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
+          {refused.length > 0 ? (
+            <div>
+              <p className="text-xs font-medium text-slate-700">Moves that were refused</p>
+              <ul className="mt-1 space-y-1">
+                {refused.map((move, index) => (
+                  <li key={`${move.at}-${index}`} className="text-xs text-slate-500">
+                    <span className="font-medium">{humanise(move.toState)}</span> — {move.reason}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
+          {settled ? (
+            <p className="text-xs text-slate-500">
+              {humanise(hypothesis.state)} by {hypothesis.settledBy || 'an auditor'}.
+            </p>
+          ) : (
+            <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+              <label
+                className="block text-xs font-medium text-slate-700"
+                htmlFor={`reason-${hypothesis.id}`}
+              >
+                Your decision, and why
+              </label>
+              <textarea
+                id={`reason-${hypothesis.id}`}
+                value={reason}
+                onChange={(event) => setReason(event.target.value)}
+                rows={2}
+                className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                placeholder="Confirmed against the contract file."
+              />
+              {error ? <p className="mt-1 text-xs text-rose-600">{error}</p> : null}
+              <div className="mt-2 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => decide('DISMISSED')}
+                  disabled={busy}
+                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-white disabled:opacity-50"
+                >
+                  Not an issue
+                </button>
+                <button
+                  type="button"
+                  onClick={() => decide('CONFIRMED')}
+                  disabled={busy}
+                  className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-rose-500 disabled:opacity-50"
+                >
+                  Confirm as a finding
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      ) : null}
+    </li>
+  )
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <p className="text-xs font-medium text-slate-700">{label}</p>
+      <p className="mt-0.5 text-xs text-slate-600">{children}</p>
+    </div>
+  )
+}

@@ -1198,3 +1198,108 @@ export interface AuditReport {
   createdAt: string
   updatedAt: string
 }
+
+// ------------------------------------------------------------- investigation
+/** Where the reason to look came from. The first two need no model at all. */
+export type SignalOrigin =
+  | 'DETERMINISTIC_EXCEPTION'
+  | 'CROSS_DOCUMENT_OBSERVATION'
+  | 'RECONCILIATION_DIFFERENCE'
+  | 'AUDITOR_RAISED'
+
+/** How far a question has got. The last two are an auditor's alone. */
+export type HypothesisState =
+  | 'PROPOSED'
+  | 'TESTING'
+  | 'SUPPORTED'
+  | 'REFUTED'
+  | 'UNRESOLVED'
+  | 'CONFIRMED'
+  | 'DISMISSED'
+
+export type SpecialistRole =
+  | 'INVESTIGATOR'
+  | 'CHALLENGER'
+  | 'EVIDENCE_REVIEWER'
+  | 'VAT_LAWYER'
+
+/** One specialist's answer, shown apart from the others on purpose. */
+export interface Assessment {
+  id: string
+  specialist: SpecialistRole
+  content: Record<string, unknown>
+  accepted: boolean
+  disposition: string
+  modelRole: string
+  adapter: string
+  model: string
+  promptVersion: string
+  createdAt: string
+}
+
+/** Something read in a document's own text, with the words it came from. */
+export interface EvidenceObservation {
+  id: string
+  locator: string
+  reading: string
+  quote: string
+  verified: boolean
+  bearing: 'FOR' | 'AGAINST' | 'NEUTRAL'
+  createdAt: string
+}
+
+/**
+ * One entry in a question's history, including the moves that were refused.
+ *
+ * `applied: false` is the one worth showing. A model that keeps proposing
+ * conclusions it has not earned should be visible rather than merely blocked.
+ */
+export interface HypothesisMove {
+  at: string
+  actor: string
+  fromState: string
+  toState: string
+  applied: boolean
+  reason: string
+}
+
+export interface Hypothesis {
+  id: string
+  origin: SignalOrigin
+  signalKey: string
+  signalStatement: string
+  signalRefs: string[]
+  flagId: string | null
+  openedRound: number
+
+  statement: string
+  prediction: string
+  state: HypothesisState
+  stateReason: string
+
+  evidenceGrade: EvidenceGrade | null
+  gradeReason: string
+  wouldSettleIt: string[]
+  amountAtStake: string | null
+  priority: 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW' | null
+  priorityReason: string
+
+  /** True where the question stands on arithmetic alone. */
+  measured: boolean
+  history: HypothesisMove[]
+  assessments: Assessment[]
+  observations: EvidenceObservation[]
+
+  createdBy: string
+  createdAt: string
+  settledAt: string | null
+  settledBy: string
+}
+
+export interface InvestigationView {
+  hypotheses: Hypothesis[]
+  counts: Record<string, number>
+  signalsOpen: number
+  unavailableReason: string | null
+  note: string
+}

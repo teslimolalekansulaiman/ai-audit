@@ -13,12 +13,14 @@ from .enums import (
     CorrespondenceOrigin,
     CorrespondenceStatus,
     CorrespondenceType,
+    EvidenceGrade,
     EvidenceStatus,
     ExceptionStatus,
     ExplanationCategory,
     FindingOrigin,
     FindingStatus,
     FlagStatus,
+    HypothesisState,
     IssueOutcome,
     LifecycleTransition,
     OutcomeStatus,
@@ -36,6 +38,8 @@ from .enums import (
     RuleCategory,
     RuleStatus,
     Severity,
+    SignalOrigin,
+    SpecialistRole,
 )
 
 
@@ -1962,5 +1966,132 @@ class ChatView(Model):
 
 class AskBody(BaseModel):
     question: str
+    round_number: int | None = None
+    actor: str = "Auditor"
+
+
+# ------------------------------------------------------------- investigation
+class AssessmentOut(Model):
+    """One specialist's answer, as the panel shows it.
+
+    Shown per specialist rather than merged, for the same reason it is stored
+    that way: once the challenger's objection and the investigator's claim are
+    one paragraph, a reader cannot tell whether the alternative was genuinely
+    considered or written in order to be dismissed.
+    """
+
+    id: uuid.UUID
+    specialist: SpecialistRole
+    content: dict = {}
+    accepted: bool = True
+    disposition: str = ""
+    model_role: str = ""
+    adapter: str = ""
+    model: str = ""
+    prompt_version: str = ""
+    created_at: datetime
+
+
+class EvidenceObservationOut(Model):
+    """Something read in a document's own text, with the words it came from."""
+
+    id: uuid.UUID
+    locator: str = ""
+    reading: str
+    quote: str = ""
+    verified: bool = False
+    bearing: str = "NEUTRAL"
+    created_at: datetime
+
+
+class HypothesisMove(Model):
+    """One entry in a hypothesis's history, including the refused ones.
+
+    ``applied`` is the field worth having. A move the gate refused is part of
+    how the investigation was conducted - a model that repeatedly proposes
+    conclusions it has not earned should be visible, not merely blocked.
+    """
+
+    at: str = ""
+    actor: str = ""
+    from_state: str = ""
+    to_state: str = ""
+    applied: bool = False
+    reason: str = ""
+
+
+class HypothesisOut(Model):
+    """One question the investigation is working, and everything done to it."""
+
+    id: uuid.UUID
+    origin: SignalOrigin
+    signal_key: str = ""
+    signal_statement: str = ""
+    signal_refs: list[str] = []
+    flag_id: uuid.UUID | None = None
+    opened_round: int = 0
+
+    statement: str = ""
+    prediction: str = ""
+    state: HypothesisState
+    state_reason: str = ""
+
+    evidence_grade: EvidenceGrade | None = None
+    grade_reason: str = ""
+    would_settle_it: list[str] = []
+    amount_at_stake: Decimal | None = None
+    priority: Priority | None = None
+    priority_reason: str = ""
+
+    #: True where the question stands on arithmetic alone. What the panel uses
+    #: to say which questions survive a deployment with no model configured.
+    measured: bool = True
+    history: list[HypothesisMove] = []
+    assessments: list[AssessmentOut] = []
+    observations: list[EvidenceObservationOut] = []
+
+    created_by: str = "System"
+    created_at: datetime
+    settled_at: datetime | None = None
+    settled_by: str = ""
+
+
+class InvestigationView(Model):
+    """The Investigation section: every open question, worst first."""
+
+    hypotheses: list[HypothesisOut] = []
+    #: Counts by state, so the panel can say what was asked and what was settled
+    #: without the reader totalling a list.
+    counts: dict[str, int] = {}
+    #: Signals arithmetic raised that no question has been opened for yet.
+    signals_open: int = 0
+    #: Says plainly why nothing can run, when nothing can.
+    unavailable_reason: str | None = None
+    #: What the last pass could not do. Empty when it did everything.
+    note: str = ""
+
+
+class RaiseHypothesisBody(BaseModel):
+    """The auditor opening a question themselves.
+
+    Needs no rule behind it. An audit reaches things the rulebook does not look
+    for, and a platform with nowhere to put that pushes the auditor to force it
+    into the nearest check that half fits.
+    """
+
+    statement: str
+    would_settle_it: list[DocumentKind] = []
+    actor: str = "Auditor"
+
+
+class HypothesisDecisionBody(BaseModel):
+    """The auditor settling a question. The only route to CONFIRMED."""
+
+    state: HypothesisState
+    reason: str
+    actor: str = "Auditor"
+
+
+class RunInvestigationPass(BaseModel):
     round_number: int | None = None
     actor: str = "Auditor"

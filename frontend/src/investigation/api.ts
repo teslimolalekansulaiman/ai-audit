@@ -6,7 +6,7 @@ import type {
   AskReading, ChatView, CompletenessView, Correspondence,
   CorrespondenceView,
   EvidenceView, ExceptionLogView, ExceptionStatus, Finding, FindingDraft, FlagDetail, FlagsView,
-  InvestigationSummary, OutcomeView,
+  Hypothesis, HypothesisState, InvestigationSummary, InvestigationView, OutcomeView,
   InvestigatorView, MappingWorkView, ReconciliationView, RegulatoryView, ReportTemplate,
   RoundProgress, RoundSummary, SheetMapping,
   Breakdown,
@@ -158,6 +158,53 @@ export const investigationApi = {
     return request(`/cases/${caseId}/investigation/agent`, {
       method: 'POST',
       body: JSON.stringify({ round_number: roundNumber ?? null }),
+    })
+  },
+
+  /** Every question the investigation is working, worst first. */
+  hypotheses(caseId: string, round?: number | null): Promise<InvestigationView> {
+    const query = round == null ? '' : `?round=${round}`
+    return request(`/cases/${caseId}/investigation/hypotheses${query}`)
+  },
+
+  /**
+   * Opens every question the arithmetic raises, then works what it can.
+   *
+   * The two halves fail independently: opening is arithmetic and always
+   * happens, working them needs a model. A pass that could reach no model
+   * still returns the questions, with `note` saying so.
+   */
+  runInvestigation(caseId: string, roundNumber?: number | null): Promise<InvestigationView> {
+    return request(`/cases/${caseId}/investigation/hypotheses/run`, {
+      method: 'POST',
+      body: JSON.stringify({ round_number: roundNumber ?? null }),
+    })
+  },
+
+  /** The auditor opening a question themselves, against no rule at all. */
+  raiseHypothesis(
+    caseId: string,
+    statement: string,
+    wouldSettleIt: string[] = [],
+    round?: number | null,
+  ): Promise<Hypothesis> {
+    const query = round == null ? '' : `?round=${round}`
+    return request(`/cases/${caseId}/investigation/hypotheses${query}`, {
+      method: 'POST',
+      body: JSON.stringify({ statement, would_settle_it: wouldSettleIt }),
+    })
+  },
+
+  /** The auditor settling a question. The only route to CONFIRMED. */
+  decideHypothesis(
+    caseId: string,
+    hypothesisId: string,
+    state: HypothesisState,
+    reason: string,
+  ): Promise<Hypothesis> {
+    return request(`/cases/${caseId}/investigation/hypotheses/${hypothesisId}/decision`, {
+      method: 'POST',
+      body: JSON.stringify({ state, reason }),
     })
   },
 

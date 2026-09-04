@@ -649,10 +649,20 @@ class SignalOrigin(StrEnum):
     AUDITOR_RAISED = "AUDITOR_RAISED"
 
 
-#: The origins that are computed rather than judged. Named once so the
-#: distinction is enforceable rather than a comment somebody has to remember.
+#: The origins that are computed rather than judged - every one except the
+#: auditor's. Named once so the distinction is enforceable rather than a comment
+#: somebody has to remember, and so the panel can say which questions survive a
+#: deployment with no model configured at all.
+#:
+#: A reconciliation difference belongs here with the other two. It is a
+#: statement about a bridge rather than about a population, which changes how it
+#: reads and not whether it was measured.
 MEASURED_ORIGINS: frozenset[SignalOrigin] = frozenset(
-    {SignalOrigin.DETERMINISTIC_EXCEPTION, SignalOrigin.CROSS_DOCUMENT_OBSERVATION}
+    {
+        SignalOrigin.DETERMINISTIC_EXCEPTION,
+        SignalOrigin.CROSS_DOCUMENT_OBSERVATION,
+        SignalOrigin.RECONCILIATION_DIFFERENCE,
+    }
 )
 
 
@@ -693,9 +703,7 @@ AUDITOR_ONLY_STATES: frozenset[HypothesisState] = frozenset(
 )
 
 #: The states from which nothing further follows automatically.
-SETTLED_STATES: frozenset[HypothesisState] = frozenset(
-    {HypothesisState.CONFIRMED, HypothesisState.DISMISSED}
-)
+SETTLED_STATES: frozenset[HypothesisState] = frozenset({HypothesisState.CONFIRMED, HypothesisState.DISMISSED})
 
 #: The states that mean testing has finished, whatever it concluded.
 TESTED_STATES: frozenset[HypothesisState] = frozenset(

@@ -29,6 +29,7 @@ from ..investigation import (
     chat_service,
     completeness,
     docx_template,
+    hypothesis_service,
     mappings,
     progress,
     reset,
@@ -713,6 +714,135 @@ async def review_agent_finding(
     )
     await session.commit()
     return agent_service._finding_out(finding)
+
+
+# ------------------------------------------------------------- investigation
+@router.get("/hypotheses", response_model=S.InvestigationView)
+async def read_hypotheses(
+    case_id: uuid.UUID, round: int | None = RoundParam, session: AsyncSession = Depends(get_session)
+):
+    """Every question the investigation is working, worst first."""
+    await _require_case(session, case_id)
+    return await hypothesis_service.view(session, case_id, round)
+
+
+@router.post("/hypotheses/run", response_model=S.InvestigationView, status_code=http_status.HTTP_201_CREATED)
+async def run_investigation_pass(
+    case_id: uuid.UUID,
+    payload: S.RunInvestigationPass,
+    actor: Actor,
+    session: AsyncSession = Depends(get_session),
+):
+    """Opens every question the arithmetic raises, then works what it can.
+
+    Explicit rather than automatic, for the same reason the older agent run is:
+    every round would otherwise carry a pass whether or not anyone wanted one.
+
+    The two halves fail independently and that is deliberate. Opening the
+    questions is arithmetic and always happens; working them needs a model, and
+    where none answers the questions are still on the file with their evidence,
+    saying plainly that nothing has been asked of them.
+    """
+    payload.actor = actor  # the caller's claim is not evidence
+    case = await _require_case(session, case_id)
+    llm, _ = build_traced_llm_service()
+    regulation = await rag_source.build(
+        session,
+        llm,
+        period_start=case.tax_period_from,
+        period_end=case.tax_period_to,
+        case_id=case.case_number,
+    )
+    panel, error = await hypothesis_service.investigate(
+        session,
+        case_id,
+        payload.round_number,
+        llm,
+        regulation=regulation,
+        actor=payload.actor,
+    )
+    if panel is None:
+        raise HTTPException(
+            status_code=http_status.HTTP_409_CONFLICT,
+            detail=error or "Nothing to investigate.",
+        )
+    await session.commit()
+    return panel
+
+
+@router.post(
+    "/hypotheses",
+    response_model=S.HypothesisOut,
+    status_code=http_status.HTTP_201_CREATED,
+)
+async def raise_hypothesis(
+    case_id: uuid.UUID,
+    payload: S.RaiseHypothesisBody,
+    actor: Actor,
+    round: int | None = RoundParam,
+    session: AsyncSession = Depends(get_session),
+):
+    """The auditor opening a question themselves, against no rule at all."""
+    payload.actor = actor  # the caller's claim is not evidence
+    await _require_case(session, case_id)
+    record = await hypothesis_service.raise_one(session, case_id, round, payload)
+    if record is None:
+        raise HTTPException(
+            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="A question needs a statement of what is being asked.",
+        )
+
+    await service.record_event(
+        session,
+        case_id=case_id,
+        round_number=record.opened_round or None,
+        event_type=EventType.INVESTIGATION_RUN,
+        title=f"Question raised: {record.signal_statement[:120]}",
+        detail={"hypothesis_id": str(record.id), "origin": record.origin.value},
+        actor=actor,
+    )
+    await session.commit()
+    return hypothesis_service._out(record, [])
+
+
+@router.post("/hypotheses/{hypothesis_id}/decision", response_model=S.HypothesisOut)
+async def decide_hypothesis(
+    case_id: uuid.UUID,
+    hypothesis_id: uuid.UUID,
+    payload: S.HypothesisDecisionBody,
+    actor: Actor,
+    session: AsyncSession = Depends(get_session),
+):
+    """The auditor settling a question. The only route to CONFIRMED.
+
+    A refused move is a 409 rather than a silent no-op: the auditor asked for
+    something the lifecycle does not allow, and they are entitled to be told
+    which rule stopped them rather than watching the screen not change.
+    """
+    payload.actor = actor  # the caller's claim is not evidence
+    await _require_case(session, case_id)
+    record, reason = await hypothesis_service.decide(session, case_id, hypothesis_id, payload)
+    if record is None:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail=reason)
+    if record.state is not payload.state:
+        await session.commit()  # the refusal is recorded on the history
+        raise HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail=reason)
+
+    await service.record_event(
+        session,
+        case_id=case_id,
+        round_number=record.opened_round or None,
+        event_type=EventType.AGENT_FINDING_REVIEWED,
+        title=f"Question {record.state.value.lower()}: {record.signal_statement[:100]}",
+        detail={
+            "hypothesis_id": str(record.id),
+            "state": record.state.value,
+            "reason": payload.reason,
+        },
+        actor=actor,
+    )
+    await session.commit()
+    return hypothesis_service._out(record, [])
 
 
 # ---------------------------------------------------- case-aware conversation
@@ -1468,9 +1598,7 @@ async def detach_from_correspondence(
 ):
     """Removes one attachment, and the file with it where nothing else sent it."""
     await _require_case(session, case_id)
-    record = await service.remove_correspondence_attachment(
-        session, case_id, correspondence_id, document_id
-    )
+    record = await service.remove_correspondence_attachment(session, case_id, correspondence_id, document_id)
     if record is None:
         raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Correspondence not found.")
     return await service._correspondence_out(session, record)

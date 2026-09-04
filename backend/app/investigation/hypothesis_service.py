@@ -1,0 +1,397 @@
+"""Reading and working the investigation from the workspace.
+
+Kept apart from :mod:`app.investigation.service` for the reason that module's
+sibling gives: everything in there is measured, and most of what an
+investigation produces is read. One module holding both would make the two look
+interchangeable to whoever edits it next.
+
+The one thing worth stating plainly here, because it is where an auditor's
+click meets the guarantee: :func:`decide` is the only function in the codebase
+that passes ``by_auditor=True``. Nothing on a model-driven path can reach it,
+which is what makes "the AI does not decide" a property of the call graph
+rather than a sentence in a prompt. And confirming a hypothesis writes a
+Finding with its own origin - INVESTIGATION_CONFIRMED - because what stands
+behind it is an explanation that was tested and challenged, not a rule firing
+on a population, and a report is entitled to say which.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ..ai import context as case_context
+from ..ai.regulation import RegulationSource, null_source
+from ..domain.documents import DocumentKind
+from ..llm import LLMService
+from ..rules.triangle import triangle
+from . import coordinator
+from . import schemas as S
+from .enums import (
+    MEASURED_ORIGINS,
+    EventType,
+    FindingOrigin,
+    FindingStatus,
+    HypothesisState,
+    ReconciliationSide,
+)
+from .hypothesis import Move, advance
+from .models import (
+    EvidenceObservation,
+    Finding,
+    Hypothesis,
+    HypothesisAssessment,
+    InvestigationRound,
+)
+from .orchestrator import build_rule_context
+from .signals import Signal, collect, raised_by_auditor
+
+
+async def _hypotheses(session: AsyncSession, case_id: uuid.UUID) -> list[Hypothesis]:
+    return list(
+        (
+            await session.execute(
+                select(Hypothesis).where(Hypothesis.case_id == case_id).order_by(Hypothesis.created_at)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+async def _observations(
+    session: AsyncSession, case_id: uuid.UUID
+) -> dict[uuid.UUID, list[EvidenceObservation]]:
+    rows = (
+        (
+            await session.execute(
+                select(EvidenceObservation)
+                .where(EvidenceObservation.case_id == case_id)
+                .order_by(EvidenceObservation.created_at)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    found: dict[uuid.UUID, list[EvidenceObservation]] = {}
+    for row in rows:
+        if row.hypothesis_id is not None:
+            found.setdefault(row.hypothesis_id, []).append(row)
+    return found
+
+
+async def signals_for(session: AsyncSession, case_id: uuid.UUID, round_number: int | None) -> list[Signal]:
+    """Every signal the arithmetic raises on this case. No model involved.
+
+    Both sources are computed: the round's own observations, and the triangles,
+    which are the only place in this codebase where two independent sources are
+    compared against each other rather than a population being checked against
+    itself.
+    """
+    snapshot = await case_context.build(session, case_id, round_number=round_number)
+    if snapshot is None:
+        return []
+
+    triangles = []
+    try:
+        ctx = await build_rule_context(session, case_id, round_number=round_number or 0)
+        for side in (ReconciliationSide.SALES, ReconciliationSide.PURCHASES):
+            found = triangle(ctx, side)
+            if found is not None:
+                triangles.append(found)
+    except Exception:  # noqa: BLE001 - a case with no register has no triangle
+        triangles = []
+
+    return collect(observations=snapshot.observations, triangles=triangles)
+
+
+async def view(session: AsyncSession, case_id: uuid.UUID, round_number: int | None) -> S.InvestigationView:
+    """The panel: every question on the case, worst first."""
+    records = await _hypotheses(session, case_id)
+    observations = await _observations(session, case_id)
+
+    counts: dict[str, int] = {}
+    for record in records:
+        counts[record.state.value] = counts.get(record.state.value, 0) + 1
+
+    signals = await signals_for(session, case_id, round_number)
+    known = {record.signal_key for record in records}
+    open_signals = sum(1 for signal in signals if signal.key not in known)
+
+    unavailable = None
+    if not records and not signals:
+        snapshot = await case_context.build(session, case_id, round_number=round_number)
+        unavailable = (
+            "Run an investigation round first - there is nothing measured to investigate yet."
+            if snapshot is None or snapshot.round is None
+            else "Nothing in this round fell outside its expected band, so there is nothing to explain."
+        )
+
+    return S.InvestigationView(
+        hypotheses=[
+            _out(record, observations.get(record.id, []), list(record.assessments))
+            for record in _worst_first(records)
+        ],
+        counts=counts,
+        signals_open=open_signals,
+        unavailable_reason=unavailable,
+    )
+
+
+def _worst_first(records: list[Hypothesis]) -> list[Hypothesis]:
+    """Open questions before settled ones, then by priority, then by exposure.
+
+    Settled last rather than hidden: what was dismissed and why is part of the
+    file, and a panel that drops its rejects cannot be reviewed afterwards.
+    """
+    rank = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
+    order = {
+        HypothesisState.SUPPORTED: 0,
+        HypothesisState.UNRESOLVED: 1,
+        HypothesisState.TESTING: 2,
+        HypothesisState.PROPOSED: 3,
+        HypothesisState.REFUTED: 4,
+        HypothesisState.CONFIRMED: 5,
+        HypothesisState.DISMISSED: 6,
+    }
+    return sorted(
+        records,
+        key=lambda record: (
+            order.get(record.state, 9),
+            rank.get(record.priority.value if record.priority else "", 4),
+            -(record.amount_at_stake or 0),
+            record.created_at,
+        ),
+    )
+
+
+def _out(
+    record: Hypothesis,
+    observations: list[EvidenceObservation],
+    assessments: list[HypothesisAssessment] | None = None,
+) -> S.HypothesisOut:
+    """The hypothesis as the panel sees it.
+
+    Both collections are passed in rather than read off the relationship. A row
+    that was just created has never loaded either, and touching one after the
+    request has committed asks the async session for IO from a context that
+    cannot do it - which surfaces as a greenlet error rather than as anything
+    resembling the missing data it actually is.
+    """
+    return S.HypothesisOut(
+        id=record.id,
+        origin=record.origin,
+        signal_key=record.signal_key,
+        signal_statement=record.signal_statement,
+        signal_refs=[str(ref) for ref in (record.signal_refs or [])],
+        flag_id=record.flag_id,
+        opened_round=record.opened_round,
+        statement=record.statement,
+        prediction=record.prediction,
+        state=record.state,
+        state_reason=record.state_reason,
+        evidence_grade=record.evidence_grade,
+        grade_reason=record.grade_reason,
+        would_settle_it=list(record.would_settle_it or []),
+        amount_at_stake=record.amount_at_stake,
+        priority=record.priority,
+        priority_reason=record.priority_reason,
+        measured=record.origin in MEASURED_ORIGINS,
+        history=[_move(entry) for entry in (record.history or [])],
+        assessments=[S.AssessmentOut.model_validate(item) for item in (assessments or [])],
+        observations=[S.EvidenceObservationOut.model_validate(item) for item in observations],
+        created_by=record.created_by,
+        created_at=record.created_at,
+        settled_at=record.settled_at,
+        settled_by=record.settled_by,
+    )
+
+
+def _move(entry: dict) -> S.HypothesisMove:
+    return S.HypothesisMove(
+        at=str(entry.get("at") or ""),
+        actor=str(entry.get("actor") or ""),
+        from_state=str(entry.get("from") or ""),
+        to_state=str(entry.get("to") or ""),
+        applied=bool(entry.get("applied")),
+        reason=str(entry.get("reason") or ""),
+    )
+
+
+# ------------------------------------------------------------------ the work
+async def investigate(
+    session: AsyncSession,
+    case_id: uuid.UUID,
+    round_number: int | None,
+    llm: LLMService,
+    *,
+    regulation: RegulationSource | None = None,
+    actor: str = "Auditor",
+) -> tuple[S.InvestigationView | None, str | None]:
+    """Opens every question the arithmetic raises, then works what it can."""
+    snapshot = await case_context.build(session, case_id, round_number=round_number)
+    if snapshot is None or snapshot.round is None:
+        return None, "There is no completed round to investigate."
+
+    round_ = await session.get(InvestigationRound, snapshot.round.round_id)
+    if round_ is None:
+        return None, "There is no completed round to investigate."
+
+    signals = await signals_for(session, case_id, round_number)
+    outcome = await coordinator.run(
+        session,
+        case_id=case_id,
+        round_=round_,
+        context=snapshot,
+        signals=signals,
+        llm=llm,
+        regulation=regulation or null_source(),
+        actor=actor,
+    )
+
+    from .service import record_event
+
+    await record_event(
+        session,
+        case_id=case_id,
+        round_number=round_.round_number,
+        event_type=EventType.INVESTIGATION_RUN,
+        title=(f"Investigation opened {len(outcome.opened)} question(s) and worked {len(outcome.worked)}"),
+        detail={
+            "status": outcome.run.status.value,
+            "signals": len(signals),
+            "opened": len(outcome.opened),
+            "worked": len(outcome.worked),
+            "stand_in": outcome.run.stand_in,
+        },
+        actor=actor,
+    )
+    await session.flush()
+
+    panel = await view(session, case_id, round_number)
+    panel.note = outcome.note or (outcome.run.error or "")
+    return panel, None
+
+
+async def raise_one(
+    session: AsyncSession,
+    case_id: uuid.UUID,
+    round_number: int | None,
+    payload: S.RaiseHypothesisBody,
+) -> Hypothesis | None:
+    """The auditor opening a question themselves, against no rule at all."""
+    statement = payload.statement.strip()
+    if not statement:
+        return None
+
+    round_ = None
+    if round_number is not None:
+        round_ = (
+            await session.execute(
+                select(InvestigationRound).where(
+                    InvestigationRound.case_id == case_id,
+                    InvestigationRound.round_number == round_number,
+                )
+            )
+        ).scalar_one_or_none()
+
+    signal = raised_by_auditor(
+        statement=statement,
+        needs=[DocumentKind(kind) for kind in payload.would_settle_it],
+        key=f"auditor:{uuid.uuid4().hex[:12]}",
+    )
+    opened = await coordinator.open_from_signals(
+        session, case_id=case_id, round_=round_, signals=[signal], actor=payload.actor
+    )
+    return opened[0] if opened else None
+
+
+# ---------------------------------------------------------------- the decision
+async def decide(
+    session: AsyncSession,
+    case_id: uuid.UUID,
+    hypothesis_id: uuid.UUID,
+    payload: S.HypothesisDecisionBody,
+) -> tuple[Hypothesis | None, str]:
+    """The auditor settling a question. The only caller that may.
+
+    The gate still applies. An auditor may confirm something nothing tested -
+    they often know what the file does not - but a move with no stated reason
+    is refused whoever makes it, because a decision an auditor cannot account
+    for six months later is not a decision anybody can defend.
+    """
+    record = await session.get(Hypothesis, hypothesis_id)
+    if record is None or record.case_id != case_id:
+        return None, "No such question on this case."
+
+    verdict = advance(
+        record,
+        Move(
+            payload.state,
+            payload.reason,
+            actor=payload.actor,
+            # The one place in the codebase this is set.
+            by_auditor=True,
+        ),
+    )
+    if not verdict.allowed:
+        await session.flush()
+        return record, verdict.reason
+
+    if payload.state is HypothesisState.CONFIRMED:
+        await _confirm(session, record, payload)
+
+    await session.flush()
+    return record, verdict.reason
+
+
+async def _confirm(
+    session: AsyncSession, record: Hypothesis, payload: S.HypothesisDecisionBody
+) -> Finding | None:
+    """Writes the finding a confirmed hypothesis produces.
+
+    Its own origin, because what stands behind it differs in kind from a
+    confirmed flag: a rule firing on a population has a measured figure and a
+    denominator, and an investigation that survived a test and a challenge has
+    a tested explanation. Presenting the second as the first would overstate
+    what the report can show.
+
+    Idempotent on the hypothesis: confirming twice does not write two findings,
+    because the second would be the same conclusion counted again in the
+    assessment.
+    """
+    existing = await session.scalar(
+        select(func.count()).select_from(Finding).where(Finding.hypothesis_id == record.id)
+    )
+    if existing:
+        return None
+
+    finding = Finding(
+        case_id=record.case_id,
+        hypothesis_id=record.id,
+        flag_id=None,
+        decision_id=None,
+        origin=FindingOrigin.INVESTIGATION_CONFIRMED,
+        status=FindingStatus.CONFIRMED,
+        round_number=record.opened_round,
+        title=(record.statement or record.signal_statement)[:200],
+        statement=record.statement or record.signal_statement,
+        rationale=payload.reason,
+        amount=record.amount_at_stake,
+        # No VAT impact: what the hypothesis put at stake is what the signal
+        # measured, and calling that a VAT assessment would be the engine
+        # deciding the number. The auditor sets it on the finding.
+        vat_impact=None,
+        supporting_evidence=[str(ref) for ref in (record.signal_refs or [])],
+        created_by=payload.actor,
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+    session.add(finding)
+    return finding
+
+
+__all__ = ["decide", "investigate", "raise_one", "signals_for", "view"]

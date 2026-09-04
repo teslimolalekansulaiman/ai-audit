@@ -43,7 +43,7 @@ from decimal import Decimal
 from ..ai.context import Observation, RefKind
 from ..domain.documents import DocumentKind
 from ..rules.triangle import Leg, Triangle
-from .enums import Severity, SignalOrigin
+from .enums import MEASURED_ORIGINS, Severity, SignalOrigin
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,9 +78,11 @@ class Signal:
         """Whether this stands up with no model configured.
 
         True for every origin except the auditor's, which is a judgement and
-        does not claim to be anything else.
+        does not claim to be anything else. Read off MEASURED_ORIGINS rather
+        than restated, because two definitions of "measured" in one codebase
+        will eventually disagree - and this one did.
         """
-        return self.origin is not SignalOrigin.AUDITOR_RAISED
+        return self.origin in MEASURED_ORIGINS
 
 
 # ---------------------------------------------------- from what the rules found

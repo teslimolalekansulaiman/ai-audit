@@ -2,11 +2,12 @@ import { useEffect, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import { ANALYSIS_SECTIONS, type AnalysisSectionKey } from '../../navigation'
 import type {
-  EvidenceView, ExceptionLogView, FlagsView, ReconciliationView, ValidationView,
+  EvidenceView, ExceptionLogView, FlagsView, InvestigationView, ReconciliationView, ValidationView,
 } from '../../investigation/types'
 import { StateNotice } from '../StateNotice'
 import { AnalysisOverview } from './AnalysisOverview'
 import { InvestigationSection } from './InvestigationSection'
+import { QuestionsPanel } from './QuestionsPanel'
 import { ReconciliationTab } from './ReconciliationTab'
 import { ValidationTab } from './ValidationTab'
 
@@ -41,7 +42,10 @@ export function AnalysisTab({
   const [flags, setFlags] = useState<FlagsView | null>(null)
   const [evidence, setEvidence] = useState<EvidenceView | null>(null)
   const [exceptions, setExceptions] = useState<ExceptionLogView | null>(null)
+  const [questions, setQuestions] = useState<InvestigationView | null>(null)
   const [error, setError] = useState<string | null>(null)
+  /** Bumped when a decision lands, so the questions reload without the rest. */
+  const [decided, setDecided] = useState(0)
 
   // Overview reads across three of the four, so the whole set is loaded once
   // for the tab rather than per section. Switching sections then costs
@@ -59,21 +63,23 @@ export function AnalysisTab({
       investigationApi.flags(caseId, round),
       investigationApi.evidence(caseId, round),
       investigationApi.exceptionLog(caseId, 1),
+      investigationApi.hypotheses(caseId, round),
     ])
-      .then(([v, r, f, e, x]) => {
+      .then(([v, r, f, e, x, q]) => {
         if (cancelled) return
         setValidation(v)
         setReconciliation(r)
         setFlags(f)
         setEvidence(e)
         setExceptions(x)
+        setQuestions(q)
         setError(null)
       })
       .catch((cause: unknown) => {
         if (!cancelled) setError(cause instanceof Error ? cause.message : 'Could not load the analysis.')
       })
     return () => { cancelled = true }
-  }, [caseId, round])
+  }, [caseId, round, decided])
 
   return (
     <div className="space-y-4">
@@ -127,14 +133,24 @@ export function AnalysisTab({
             message="Run the initial investigation from Documents. Validation and Reconciliation work from the attached files and have something to say already."
           />
         ) : flags ? (
-          <InvestigationSection
-            caseId={caseId}
-            round={round}
-            flags={flags}
-            evidence={evidence}
-            onRefresh={onRefresh}
-            onAskAi={onAskAi}
-          />
+          <div className="space-y-4">
+            {questions ? (
+              <QuestionsPanel
+                caseId={caseId}
+                round={round}
+                view={questions}
+                onRefresh={() => { setDecided((n) => n + 1); onRefresh() }}
+              />
+            ) : null}
+            <InvestigationSection
+              caseId={caseId}
+              round={round}
+              flags={flags}
+              evidence={evidence}
+              onRefresh={onRefresh}
+              onAskAi={onAskAi}
+            />
+          </div>
         ) : (
           <StateNotice tone="loading" title="Loading" message="Fetching the issues." />
         )
