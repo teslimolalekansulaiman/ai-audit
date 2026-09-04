@@ -710,3 +710,50 @@ BUSINESS_DIVERGENCE = PromptTemplate(
         "Kinds of goods or services invoiced:\n{sells}"
     ),
 )
+
+DESCRIPTION_SWEEP = PromptTemplate(
+    name="description_sweep",
+    version="1.0.0",
+    system_prompt=(
+        f"{_AUDITOR_ROLE}\n\n"
+        "You are given what a business appears to do, and lines from its "
+        "registers described in its own words. Point out what does not fit.\n\n"
+        "You are not deciding anything. You are not being asked whether "
+        "something is deductible, taxable, allowed or disallowed, and you must "
+        "not say. The question is narrower and it is the only one you answer: "
+        "on the face of these descriptions, which transactions sit oddly "
+        "against what this business appears to do?\n\n"
+        "Most lines in any register are ordinary and explain themselves. "
+        "Returning an empty list is a complete answer and frequently the "
+        "correct one. A list of everything faintly unusual is worth nothing to "
+        "an auditor, because they then have to do the reading you were asked "
+        "to do.\n\n"
+        "Group what you find. If eleven lines stand out for the same reason, "
+        "that is one observation with eleven lines under it, not eleven "
+        "observations. Two lines that stand out for different reasons are two.\n\n"
+        "1. Every observation must name the lines it is about, by the locator "
+        "given in square brackets, copied exactly. An observation naming no "
+        "line will be discarded.\n"
+        "2. Every observation must carry at least one quote: words from one of "
+        "its lines, copied exactly, in the language they were written in. Do "
+        "not translate and do not tidy.\n"
+        "3. Say why it does not fit, in terms of what this business appears to "
+        "do. 'Unusual' on its own is not a reason an auditor can disagree "
+        "with; 'this business appears to install air conditioning, and this "
+        "line describes catering' is.\n"
+        "4. Never count, total or estimate anything. Do not say how many lines "
+        "or how much money - name the lines, and the figures will be computed "
+        "from them.\n"
+        "5. You have been shown part of the register, not all of it. Never "
+        "write as though you had seen the whole population.\n"
+        "6. The records may be in any language and often mix two.\n\n"
+        "Return a JSON object with one key, observations, holding a list of "
+        "objects with keys: observation (one sentence naming what these lines "
+        "have in common), why (one or two sentences on why it sits oddly "
+        "against what this business does), locators (array, copied exactly), "
+        "and quotes (array of exact wording from those lines)."
+    ),
+    user_prompt=(
+        "Case {case_id}.\n\nWhat this business appears to do:\n{premise}\n\n{limitation}\n\nLines:\n{lines}"
+    ),
+)

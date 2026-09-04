@@ -305,3 +305,29 @@ class BusinessDivergenceAgent(Agent):
 
     async def run(self, *, case_id: str, registered: str, derived: str, sells: str) -> str:
         return await self._complete(case_id=case_id, registered=registered, derived=derived, sells=sells)
+
+
+class DescriptionSweepAgent(Agent):
+    """Reads a register against what the business appears to do.
+
+    The Evidence Reviewer with no question in hand. Everywhere else it answers
+    "what do the records say about this?"; here it asks "what in these records
+    would make somebody ask a question?" - which is the only mode that can
+    reach an issue on a file where every deterministic check passes.
+
+    It returns groups rather than rows, because a screen of forty faintly
+    unusual lines is worse than nothing: the auditor then does the reading the
+    sweep was supposed to do. And it names lines rather than counting them, so
+    every figure an auditor eventually sees was summed in Python from rows whose
+    amounts the model was never shown.
+    """
+
+    spec = AgentSpec(
+        name="description_sweep",
+        role=ModelRole.DOCUMENT_ANALYSIS,
+        prompt=prompts.DESCRIPTION_SWEEP,
+        requires=requires(Capability.JSON_OUTPUT),
+    )
+
+    async def run(self, *, case_id: str, premise: str, limitation: str, lines: str) -> str:
+        return await self._complete(case_id=case_id, premise=premise, limitation=limitation, lines=lines)

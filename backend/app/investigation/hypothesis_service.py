@@ -28,7 +28,7 @@ from ..ai.regulation import RegulationSource, null_source
 from ..domain.documents import DocumentKind
 from ..llm import LLMService
 from ..rules.triangle import triangle
-from . import business_service, coordinator
+from . import business_service, coordinator, discovery
 from . import schemas as S
 from .enums import (
     MEASURED_ORIGINS,
@@ -255,9 +255,21 @@ async def investigate(
     # is the premise a description-derived observation stands on, and building
     # it first is what lets the same pass both raise those observations and
     # show the auditor what they were drawn against.
-    await business_service.build(session, case_id=case_id, context=snapshot, llm=llm)
+    profile = await business_service.build(session, case_id=case_id, context=snapshot, llm=llm)
+
+    # Then read the registers against it. This is the only source that can
+    # raise a question on a file where every deterministic check passes, and it
+    # refuses to run rather than sweep without a premise.
+    found = await discovery.sweep(
+        session,
+        case_id=case_id,
+        case_number=snapshot.case.case_number,
+        profile=profile,
+        llm=llm,
+    )
 
     signals = await signals_for(session, case_id, round_number)
+    signals.extend(discovery.to_signals(found))
     outcome = await coordinator.run(
         session,
         case_id=case_id,
@@ -280,6 +292,7 @@ async def investigate(
         detail={
             "status": outcome.run.status.value,
             "signals": len(signals),
+            "read_from_descriptions": len(found.observations),
             "opened": len(outcome.opened),
             "worked": len(outcome.worked),
             "stand_in": outcome.run.stand_in,
@@ -289,7 +302,12 @@ async def investigate(
     await session.flush()
 
     panel = await view(session, case_id, round_number)
-    panel.note = outcome.note or (outcome.run.error or "")
+    # The sweep's own refusal is worth as much as the coordinator's: a pass
+    # that read no descriptions and one that read them and found nothing look
+    # identical on a screen, and only one of them means the register is clean.
+    panel.note = " ".join(
+        part for part in (outcome.note or (outcome.run.error or ""), found.reason) if part
+    ).strip()
     return panel, None
 
 
