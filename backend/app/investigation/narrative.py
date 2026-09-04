@@ -45,7 +45,7 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .enums import DatasetKind
@@ -66,6 +66,11 @@ PER_DATASET = 60
 #: Characters kept from one passage. Long enough for a real narration, short
 #: enough that sixty of them stay a readable prompt.
 MAX_PASSAGE = 400
+
+#: Rows examined when deciding what carries text at all, where that cannot be
+#: asked of the database. Higher than the passage cap, because it bounds memory
+#: rather than the prompt.
+SCAN_LIMIT = 5_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -232,8 +237,7 @@ async def _from_dataset(
             columns=("account_name", "account_type", "gl_account_code"),
             text_columns=(LedgerAccount.account_name,),
             limit=limit,
-            row_numbers=None,
-            numbering="gl_account_code",
+            row_numbers=row_numbers,
         )
 
     if dataset.kind is DatasetKind.BANK_STATEMENT:
@@ -273,7 +277,6 @@ async def _rows(
     text_columns: tuple,
     limit: int,
     row_numbers: Sequence[int] | None,
-    numbering: str = "row_number",
 ) -> tuple[list[Passage], int]:
     where = [model.dataset_id == dataset.id]
     # "Carries text" is decided on the columns that hold a narrative, not on
@@ -284,18 +287,22 @@ async def _rows(
         condition = condition | extra
     where.append(condition)
 
-    total = len((await session.execute(select(model.id).where(*where))).scalars().all())
+    # Counted in the database rather than by loading every id. The whole point
+    # of this figure is that it covers a register of a hundred thousand rows,
+    # which is exactly the size at which pulling them back to call len() stops
+    # being merely wasteful.
+    total = int(await session.scalar(select(func.count()).select_from(model).where(*where)) or 0)
 
     query = select(model).where(*where)
-    if row_numbers and hasattr(model, "row_number"):
+    if row_numbers:
         query = query.where(model.row_number.in_(list(row_numbers)))
-    query = query.order_by(getattr(model, numbering)).limit(limit)
+    query = query.order_by(model.row_number).limit(limit)
 
     found: list[Passage] = []
     for row in (await session.execute(query)).scalars().all():
         passage = _passage(
             prefix=prefix,
-            row_number=getattr(row, numbering, "?"),
+            row_number=row.row_number,
             parts={name: getattr(row, name, None) for name in columns},
             dataset_id=dataset.id,
             kind=dataset.kind,
@@ -315,12 +322,17 @@ async def _evidence_rows(
     string is dropped because "1250.00" tells a reader nothing the amount
     columns have not already said.
     """
+    # Scanned rather than counted in the database: what counts as text here is
+    # decided by inspecting each row's JSON, which SQL cannot do for us. Capped
+    # so a large evidence dataset cannot pull unbounded rows into memory - and
+    # the cap is part of what Gathering reports, not hidden behind it.
     rows = (
         (
             await session.execute(
                 select(EvidenceRow)
                 .where(EvidenceRow.dataset_id == dataset.id)
                 .order_by(EvidenceRow.row_number)
+                .limit(SCAN_LIMIT)
             )
         )
         .scalars()
@@ -349,7 +361,23 @@ async def _evidence_rows(
         )
         if passage is not None:
             found.append(passage)
-    return found, carrying
+
+    if len(rows) < SCAN_LIMIT:
+        return found, carrying
+
+    # The scan hit its cap, so `carrying` is a floor rather than the figure. The
+    # denominator falls back to the dataset's whole row count, which overstates
+    # how much was missed - some of those rows carry no text. That is the right
+    # direction to be wrong in: a limitation reported larger than it is costs a
+    # reader nothing, and one reported smaller is the silent incompleteness this
+    # module exists to prevent.
+    everything = int(
+        await session.scalar(
+            select(func.count()).select_from(EvidenceRow).where(EvidenceRow.dataset_id == dataset.id)
+        )
+        or 0
+    )
+    return found, max(carrying, everything)
 
 
 def _looks_numeric(value: str) -> bool:
@@ -363,4 +391,4 @@ def _looks_numeric(value: str) -> bool:
     return True
 
 
-__all__ = ["MAX_PASSAGE", "PER_DATASET", "Gathering", "Passage", "gather"]
+__all__ = ["MAX_PASSAGE", "PER_DATASET", "SCAN_LIMIT", "Gathering", "Passage", "gather"]

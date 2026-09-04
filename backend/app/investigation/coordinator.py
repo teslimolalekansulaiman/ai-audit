@@ -328,7 +328,7 @@ async def _work_one(
         {"explanations": [_as_dict(item) for item in explanations]},
     )
     if not explanations:
-        advance(
+        verdict = advance(
             record,
             Move(
                 HypothesisState.UNRESOLVED,
@@ -337,6 +337,11 @@ async def _work_one(
                 actor=actor,
             ),
         )
+        # Graded and prioritised even here. A question nothing could explain is
+        # still a question an auditor has to rank against the others, and one
+        # that reached the panel with an empty grade and no priority would sort
+        # below everything and read as though it had been dealt with.
+        _settle(record, tests=(), alternative="", context=context, verdict=verdict)
         return
 
     chosen = explanations[0]
