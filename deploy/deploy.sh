@@ -90,6 +90,23 @@ if ! gcloud secrets describe "${DB_SECRET}" >/dev/null 2>&1; then
   exit 1
 fi
 
+# Checked here rather than discovered by the deploy. A named secret that does
+# not exist fails inside `gcloud run services replace`, several minutes in,
+# with a message about the revision - and the fix is a command nobody has to
+# hand at that point.
+if [ -n "${LLM_SECRET}" ] && ! gcloud secrets describe "${LLM_SECRET}" >/dev/null 2>&1; then
+  echo "The secret '${LLM_SECRET}' does not exist, and ${ENVIRONMENT} sends"
+  echo "generation to ${LLM_BASE_URL}, which needs it."
+  echo
+  echo "Create it. Typed at a prompt and piped, so the key is never an"
+  echo "argument - it stays out of the shell history and the process list:"
+  echo
+  echo "  read -rs -p 'key: ' K; echo"
+  echo "  printf '%s' \"\$K\" | gcloud secrets create ${LLM_SECRET} --data-file=-"
+  echo "  unset K"
+  exit 1
+fi
+
 # Who may reach it. Taken from whoever may reach stable today rather than
 # written into the repository, so a company's domain is not a line of code and
 # a new environment cannot accidentally be opened wider than the old one.
@@ -122,6 +139,9 @@ if [ "${WANT_IAP}" = "true" ] && [ "${FIRST_DEPLOY}" = "true" ]; then
   IAP_SETTING=true
 fi
 
+WHERE="on the sidecar"
+[ -n "${LLM_BASE_URL}" ] && WHERE="at ${LLM_BASE_URL}"
+
 cat <<SUMMARY
 
   environment   ${ENVIRONMENT}
@@ -131,6 +151,8 @@ cat <<SUMMARY
   secret        ${DB_SECRET}
   region        ${REGION}
   runs as       ${RUN_SA:-default compute account}
+  generation    ${GENERATION_MODEL} ${WHERE}
+  embeddings    bge-m3 on the sidecar
   reachable by  ${MEMBER:-nobody new - leaving the IAM policy alone}
   sign-in       $([ "${WANT_IAP}" = "true" ] && echo "IAP (${IAP_SETTING})" || echo "not touched")
 
@@ -164,7 +186,9 @@ gcloud builds submit "${ROOT}" --config "${HERE}/cloudbuild.sidecar.yaml" \
   --substitutions=SHORT_SHA="${SHA}",_REGION="${REGION}",_REPO="${REPO}",\
 _SERVICE="${SERVICE}",_MIGRATE_JOB="${MIGRATE_JOB}",_SQL_INSTANCE="${SQL_INSTANCE}",\
 _DB_SECRET="${DB_SECRET}",_RUN_SA="${RUN_SA_SUB}",_NETWORK="${NETWORK}",_SUBNET="${SUBNET}",\
-_MAX_INSTANCES="${MAX_INSTANCES}",_INVOKER="${MEMBER}",_IAP="${IAP_SETTING}"
+_MAX_INSTANCES="${MAX_INSTANCES}",_INVOKER="${MEMBER}",_IAP="${IAP_SETTING}",\
+_LLM_BASE_URL="${LLM_BASE_URL}",_LLM_SECRET="${LLM_SECRET}",\
+_GENERATION_MODEL="${GENERATION_MODEL}",_MAX_OUTPUT_TOKENS="${MAX_OUTPUT_TOKENS}"
 
 # Only on creation. On every later deploy the annotation is carried through by
 # the build itself, and re-running this would be two more minutes for nothing.

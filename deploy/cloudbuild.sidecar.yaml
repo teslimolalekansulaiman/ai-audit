@@ -71,6 +71,17 @@ substitutions:
   # valued: the key is read at start-up by the runtime service account, and
   # does not pass through this file, a deploy command, or a build log.
   _LLM_SECRET: ''
+  # A ceiling on one response. Blank is read as unset - the settings treat a
+  # blank as the absence of a value - and nothing is sent, which is right for
+  # a local model.
+  #
+  # Against a reasoning model it is not optional. Reasoning tokens come out of
+  # the same budget as the answer, so a ceiling that looks generous can be
+  # spent entirely before a visible token is written: HTTP 200, finish_reason
+  # "length", content "". This platform reads that as a model that declined,
+  # and says "I could not reach a model" - the same sentence it uses when no
+  # model is configured at all.
+  _MAX_OUTPUT_TOKENS: ''
   # What the operator declares the generation model can do. Capabilities are
   # configuration here, not introspection - an agent that needs something
   # undeclared fails by name instead of grinding against a model that cannot
@@ -389,6 +400,8 @@ steps:
                       value: "${_CAPABILITIES}"
                     - name: LLM_CONTEXT_WINDOW
                       value: "${_CONTEXT_LENGTH}"
+                    - name: LLM_MAX_OUTPUT_TOKENS
+                      value: "${_MAX_OUTPUT_TOKENS}"
                     # Generation on CPU is minutes, not seconds, and the timeout
                     # has to allow for it - an answer abandoned at 180s looks to
                     # the auditor like a model that cannot answer. Kept under

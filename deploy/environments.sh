@@ -28,6 +28,11 @@ case "${ENVIRONMENT}" in
     MIGRATE_JOB=eaudit-migrate
     SEED_JOB=eaudit-seed
     MAX_INSTANCES=3
+    # The sidecar. Stable moves when dev has shown the gateway holds up.
+    LLM_BASE_URL=""
+    LLM_SECRET=""
+    GENERATION_MODEL=gemma3:4b
+    MAX_OUTPUT_TOKENS=""
     ;;
   dev)
     # Where work goes to be looked at, and what the push trigger watches. A
@@ -46,6 +51,20 @@ case "${ENVIRONMENT}" in
     MIGRATE_JOB=eaudit-dev-migrate
     SEED_JOB=eaudit-dev-seed
     MAX_INSTANCES=1
+    # Generation through the corporate gateway; embeddings stay on the sidecar,
+    # where the corpus was built. The same protocol HUMAIN speaks, so that
+    # move is this block again rather than a change to any agent.
+    LLM_BASE_URL=https://pulse.deloitte.com
+    LLM_SECRET=eaudit-llm-api-key
+    GENERATION_MODEL=gpt-5
+    # Not optional against a reasoning model, and the reason is worth stating.
+    # Reasoning tokens are spent from the same budget as the answer, so a
+    # ceiling that looks generous for a reply can be consumed entirely before
+    # a single visible token is written. The call then returns HTTP 200,
+    # finish_reason "length", and an empty string - which this platform reads
+    # as a model that would not answer, and reports as "I could not reach a
+    # model". A configuration problem wearing the costume of an outage.
+    MAX_OUTPUT_TOKENS=8000
     ;;
   *)
     echo "Unknown environment '${ENVIRONMENT}'. Known: stable, dev." >&2
