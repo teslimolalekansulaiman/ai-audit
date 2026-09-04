@@ -40,6 +40,9 @@ case "${ENVIRONMENT}" in
     # these needs to move for the sidecar.
     EMBEDDING_BATCH_SIZE=64
     EMBEDDING_CONCURRENCY=1
+    # 2 and 2Gi beside the sidecar's 4 and 10Gi: an instance of 6 and 12.
+    APP_CPU=2
+    APP_MEMORY=2Gi
     ;;
   dev)
     # Where work goes to be looked at, and what the push trigger watches. A
@@ -113,6 +116,15 @@ case "${ENVIRONMENT}" in
     # timeout, and an ingestion that times out leaves nothing to resume.
     EMBEDDING_BATCH_SIZE=1
     EMBEDDING_CONCURRENCY=16
+    # The instance dev had before the sidecar was removed, now all of it the
+    # application's. Ingestion is where it is needed and ingestion is the
+    # heaviest thing this container does: a long PDF parsed, sixteen embedding
+    # requests in flight, and every chunk's 3072-float vector held until the
+    # batch is written. On 2Gi the instance was killed and the request came
+    # back 503, which reads as the service being down rather than as the work
+    # being too big for the box it was given.
+    APP_CPU=4
+    APP_MEMORY=12Gi
     ;;
   *)
     echo "Unknown environment '${ENVIRONMENT}'. Known: stable, dev." >&2

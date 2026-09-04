@@ -229,8 +229,8 @@ spec:
           # bound by the same list.
           resources:
             limits:
-              cpu: "2"
-              memory: 2Gi
+              cpu: "${APP_CPU}"
+              memory: ${APP_MEMORY}
         __OLLAMA_CONTAINER__
 YAML
 

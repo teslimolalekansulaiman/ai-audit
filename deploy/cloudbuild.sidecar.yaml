@@ -112,6 +112,14 @@ substitutions:
   # must be a fraction up to 1 or one of 1, 2, 4, 6, 8, and the instance total
   # is bound by the same list - so this plus the application's 2 has to land on
   # a permitted number.
+  # The application container's share. Held at 2 and 2Gi while the sidecar
+  # took the rest of the instance - and left there when the sidecar went,
+  # which halved the instance without anyone deciding to. The application
+  # then had to do alone what the two of them had done between them: parse a
+  # 160-page PDF while holding sixteen embedding requests and thousands of
+  # 3072-float vectors, on the smallest allocation it had ever had.
+  _APP_CPU: '2'
+  _APP_MEMORY: 2Gi
   _OLLAMA_CPU: '4'
   _OLLAMA_MEMORY: 10Gi
   # How much of the service's outbound traffic goes through the VPC. Blank
@@ -339,6 +347,8 @@ steps:
       - 'MAX_INSTANCES=${_MAX_INSTANCES}'
       - 'MAX_OUTPUT_TOKENS=${_MAX_OUTPUT_TOKENS}'
       - 'NETWORK=${_NETWORK}'
+      - 'APP_CPU=${_APP_CPU}'
+      - 'APP_MEMORY=${_APP_MEMORY}'
       - 'OLLAMA_CPU=${_OLLAMA_CPU}'
       - 'OLLAMA_IMAGE=${_OLLAMA_IMAGE}'
       - 'OLLAMA_MEMORY=${_OLLAMA_MEMORY}'
