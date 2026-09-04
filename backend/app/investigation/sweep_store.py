@@ -87,6 +87,7 @@ async def store(
                 article_number=candidate.article_number,
                 article_title=candidate.article_title,
                 obligation=candidate.obligation,
+                rule=candidate.rule,
                 criteria=candidate.criteria,
                 dataset=candidate.dataset,
                 disqualifying_facts=list(candidate.disqualifying_facts),

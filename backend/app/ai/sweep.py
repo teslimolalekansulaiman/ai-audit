@@ -87,6 +87,12 @@ SCREEN_BATCH = 8
 #: Register lines per classification call, for the same reason.
 LINE_BATCH = 40
 
+#: Rules examined from one article. Each costs a full classification pass over
+#: the register, and a model asked to decompose an article will decompose it -
+#: so the cap is a cost control, and the remainder is reported rather than
+#: dropped quietly.
+MAX_PROVISIONS = 4
+
 #: How much of one article's text goes into a screening batch. The whole
 #: article where it fits; a screening decision does not usually need the last
 #: sub-paragraph, and a truncated tail is marked so the record does not claim
@@ -181,9 +187,19 @@ class LineVerdict:
 
 @dataclass(slots=True)
 class Examination:
-    """How one article would be tested against this file."""
+    """How one *rule* within an article would be tested against this file.
+
+    One article commonly states several requirements, each turning on different
+    facts and each carrying its own exceptions. They are examined separately
+    because collapsing them is how a requirement an article also imposes goes
+    unexamined while the article is recorded as read - and because an entry
+    applied with another rule\'s exceptions produces findings that are wrong.
+    """
 
     method: Method
+    #: Which of the article\'s requirements this is, in the article\'s terms.
+    #: Empty on an article that really does state only one.
+    rule: str = ""
     dataset: str = ""
     criteria: str = ""
     disqualifying_facts: tuple[str, ...] = ()
@@ -205,6 +221,10 @@ class Candidate:
     obligation: str
     criteria: str
     dataset: str
+    #: Which of the article\'s rules this candidate is about. Two candidates
+    #: from one article are two questions, and a screen that showed only the
+    #: article number would present them as one repeated twice.
+    rule: str = ""
     engaged: list[LineVerdict] = field(default_factory=list)
     excluded: list[LineVerdict] = field(default_factory=list)
     unclear: list[LineVerdict] = field(default_factory=list)
@@ -236,6 +256,7 @@ class Candidate:
             "article_title": self.article_title,
             "document_code": self.document_code,
             "obligation": self.obligation,
+            "rule": self.rule,
             "criteria": self.criteria,
             "dataset": self.dataset,
             "lines_engaged": len(self.engaged),
@@ -269,6 +290,10 @@ class Coverage:
     obligation: str = ""
     reason: str = ""
     method: Method | None = None
+    #: How many separate rules the examination found in this article. Recorded
+    #: because "article 50 was examined" means something different when it
+    #: carries four requirements and one of them was untestable.
+    provisions: int = 0
     lines_examined: int = 0
     lines_unclear: int = 0
     candidate: bool = False
@@ -286,6 +311,7 @@ class Coverage:
             "obligation": self.obligation,
             "reason": self.reason,
             "method": self.method.value if self.method else None,
+            "provisions": self.provisions,
             "lines_examined": self.lines_examined,
             "lines_unclear": self.lines_unclear,
             "candidate": self.candidate,
@@ -510,8 +536,19 @@ async def screen(
 
 async def examine(
     llm: LLMService, case_ref: str, chunk: RegulatoryChunk, record: Coverage, held: Holdings
-) -> Examination | None:
-    """How one testable article would actually be tested."""
+) -> list[Examination]:
+    """Every rule this article states, and how each would be tested.
+
+    A list because an article is rarely one rule. Article-level examination
+    returned a single criteria, so an article stating four requirements was
+    tested on whichever one the model wrote down first and recorded as
+    examined - and the other three were never looked at, invisibly.
+
+    Capped, because each rule costs a full classification pass over the
+    register and a model asked to decompose will decompose. An article that
+    genuinely carries more than the cap has its remainder reported as unread
+    rather than silently dropped.
+    """
     text, _ = _article_text(chunk)
     payload = await _complete(
         llm,
@@ -520,18 +557,45 @@ async def examine(
         agent="sweep-examination",
         fields={"period": _period(held), "holdings": held.describe(), "article": text},
     )
-    try:
-        method = Method(str(payload.get("method", "")).strip().upper())
-    except ValueError:
-        return None
-    facts = payload.get("disqualifying_facts")
-    return Examination(
-        method=method,
-        dataset=str(payload.get("dataset", "")).strip().upper(),
-        criteria=str(payload.get("criteria", "")).strip(),
-        disqualifying_facts=tuple(str(f) for f in facts if str(f).strip()) if isinstance(facts, list) else (),
-        what_would_settle_it=str(payload.get("what_would_settle_it", "")).strip(),
-    )
+
+    raw = payload.get("provisions")
+    if not isinstance(raw, list):
+        return []
+
+    if len(raw) > MAX_PROVISIONS:
+        # Said out loud on the article\'s own record. An article cut at the cap
+        # and one that stated exactly four rules look identical afterwards, and
+        # only one of them was read to the end.
+        record.reason = (
+            f"{record.reason} This article states {len(raw)} separate rules; the first "
+            f"{MAX_PROVISIONS} were examined and the rest were not."
+        ).strip()
+
+    out: list[Examination] = []
+    for entry in raw[:MAX_PROVISIONS]:
+        if not isinstance(entry, dict):
+            continue
+        try:
+            method = Method(str(entry.get("method", "")).strip().upper())
+        except ValueError:
+            # A rule with no usable method is dropped rather than guessed at.
+            # The others in the same article stand: one unreadable entry is not
+            # a reason to stop examining the article.
+            continue
+        facts = entry.get("disqualifying_facts")
+        out.append(
+            Examination(
+                method=method,
+                rule=str(entry.get("rule", "")).strip(),
+                dataset=str(entry.get("dataset", "")).strip().upper(),
+                criteria=str(entry.get("criteria", "")).strip(),
+                disqualifying_facts=(
+                    tuple(str(f) for f in facts if str(f).strip()) if isinstance(facts, list) else ()
+                ),
+                what_would_settle_it=str(entry.get("what_would_settle_it", "")).strip(),
+            )
+        )
+    return out
 
 
 def _period(held: Holdings) -> str:
@@ -748,56 +812,68 @@ async def run(
         if record.verdict is not Verdict.TESTABLE:
             continue
         chunk = by_citation[record.citation_id]
-        plan = await examine(llm, case_ref, chunk, record, held)
-        if plan is None:
+        plans = await examine(llm, case_ref, chunk, record, held)
+        if not plans:
             record.reason = (record.reason or "") + " No examination could be derived, so nothing was tested."
             record.verdict = Verdict.NOT_TESTABLE
             continue
-        record.method = plan.method
+        record.provisions = len(plans)
 
-        # MEASURE articles are handed to the deterministic layer rather than
-        # answered here. A quantity, a date or a threshold is Python's, and a
-        # model asked for one produces a figure nobody can check.
-        if plan.method is not Method.READ_LINES:
-            continue
+        # Each rule the article states is worked on its own. An article that
+        # carries four requirements produces up to four candidates, and the one
+        # that cannot be tested is recorded as untested rather than absorbed
+        # into a sibling that could be.
+        for plan in plans:
+            record.method = plan.method
+            named = f"{chunk.citation_id} ({plan.rule})" if plan.rule else chunk.citation_id
 
-        kind = _DATASETS.get(plan.dataset)
-        if kind is None:
-            record.reason = f"{record.reason} The examination named no readable register.".strip()
-            continue
+            # MEASURE rules are handed to the deterministic layer rather than
+            # answered here. A quantity, a date or a threshold is Python's, and
+            # a model asked for one produces a figure nobody can check.
+            if plan.method is not Method.READ_LINES:
+                continue
 
-        lines, population = await _lines(session, case_id, kind)
-        if not lines:
-            record.verdict = Verdict.NOT_TESTABLE
-            record.reason = (
-                f"{plan.dataset} holds no line descriptions, so the criteria could not be applied."
+            kind = _DATASETS.get(plan.dataset)
+            if kind is None:
+                record.reason = f"{record.reason} {named}: no readable register was named.".strip()
+                continue
+
+            lines, population = await _lines(session, case_id, kind)
+            if not lines:
+                record.reason = (
+                    f"{record.reason} {named}: {plan.dataset} holds no line descriptions, "
+                    "so the criteria could not be applied."
+                ).strip()
+                continue
+
+            verdicts = await classify(llm, case_ref, chunk, record, plan, lines, held)
+            candidate = Candidate(
+                citation_id=chunk.citation_id,
+                article_number=chunk.article_number,
+                article_title=chunk.article_title,
+                document_code=chunk.document_code,
+                obligation=record.obligation,
+                rule=plan.rule,
+                criteria=plan.criteria,
+                dataset=plan.dataset,
+                population=population,
+                what_would_settle_it=plan.what_would_settle_it,
+                disqualifying_facts=plan.disqualifying_facts,
             )
-            continue
+            candidate = await quantify(session, candidate, verdicts)
+            # Summed across the article's rules rather than overwritten: two
+            # rules read the register twice, and reporting one pass would say
+            # less was looked at than was.
+            record.lines_examined += candidate.lines_examined
+            record.lines_unclear += len(candidate.unclear)
 
-        verdicts = await classify(llm, case_ref, chunk, record, plan, lines, held)
-        candidate = Candidate(
-            citation_id=chunk.citation_id,
-            article_number=chunk.article_number,
-            article_title=chunk.article_title,
-            document_code=chunk.document_code,
-            obligation=record.obligation,
-            criteria=plan.criteria,
-            dataset=plan.dataset,
-            population=population,
-            what_would_settle_it=plan.what_would_settle_it,
-            disqualifying_facts=plan.disqualifying_facts,
-        )
-        candidate = await quantify(session, candidate, verdicts)
-        record.lines_examined = candidate.lines_examined
-        record.lines_unclear = len(candidate.unclear)
-
-        if population > len(lines):
-            result.notes.append(
-                f"{chunk.citation_id}: {len(lines)} of {population} lines were read "
-                f"(ceiling {MAX_LINES}). The remainder is unassessed, not clean."
-            )
-        if candidate.engaged:
-            record.candidate = True
+            if population > len(lines):
+                result.notes.append(
+                    f"{named}: {len(lines)} of {population} lines were read "
+                    f"(ceiling {MAX_LINES}). The remainder is unassessed, not clean."
+                )
+            if candidate.engaged:
+                record.candidate = True
             result.candidates.append(candidate)
 
     result.candidates.sort(key=lambda c: c.vat_at_risk, reverse=True)

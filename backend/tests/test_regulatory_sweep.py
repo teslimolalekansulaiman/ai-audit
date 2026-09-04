@@ -17,6 +17,7 @@ import re
 import uuid
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -395,3 +396,198 @@ class TestAgainstTheCorpus:
         body = source.split("async def whole_articles")[1].split("async def ")[0]
         assert "include_annex" in body and "in_annex.is_(False)" in body
         assert await indexing.whole_articles(session, []) == []
+
+
+class TestAnArticleIsRarelyOneRule:
+    """The gap this closes, and why it was invisible.
+
+    Examination used to return one criteria per article. An article stating
+    four requirements was therefore tested on whichever the model wrote down
+    first, and recorded as examined - so the coverage screen said "article 50:
+    testable, examined, no candidate", and three of its four requirements had
+    never been looked at. Nothing on any screen could tell that apart from an
+    article whose single rule genuinely found nothing.
+    """
+
+    @staticmethod
+    def _stub(monkeypatch, payload: dict) -> None:
+        async def _complete(llm, template, *, case_ref, agent, fields):
+            return payload
+
+        monkeypatch.setattr(sweep, "_complete", _complete)
+
+    @staticmethod
+    def _chunk():
+        return SimpleNamespace(
+            citation_id="X-1",
+            article_number=1,
+            article_label="1",
+            article_title="A title",
+            document_code="X",
+            text="Some provision text.",
+            in_annex=False,
+        )
+
+    @staticmethod
+    def _record() -> Coverage:
+        return Coverage(citation_id="X-1", article_number=1, article_title="A title", document_code="X")
+
+    @staticmethod
+    def _held() -> sweep.Holdings:
+        return sweep.Holdings(
+            datasets=("PURCHASE_REGISTER",),
+            fields_with_data={"PURCHASE_REGISTER": ("description",)},
+            row_counts={"PURCHASE_REGISTER": 10},
+            period_start=None,
+            period_end=None,
+            activities=(),
+        )
+
+    @pytest.mark.asyncio
+    async def test_several_rules_become_several_examinations(self, monkeypatch):
+        self._stub(
+            monkeypatch,
+            {
+                "provisions": [
+                    {
+                        "rule": "The first requirement.",
+                        "method": "READ_LINES",
+                        "dataset": "PURCHASE_REGISTER",
+                        "criteria": "Lines of the first kind.",
+                        "disqualifying_facts": ["The first exception."],
+                    },
+                    {
+                        "rule": "The second requirement.",
+                        "method": "MEASURE",
+                        "dataset": "VAT_RETURN",
+                        "criteria": "A threshold.",
+                        "disqualifying_facts": ["A different exception."],
+                    },
+                ]
+            },
+        )
+        plans = await sweep.examine(None, "VAT-1", self._chunk(), self._record(), self._held())
+
+        assert len(plans) == 2
+        assert plans[0].rule == "The first requirement."
+        assert plans[0].method is Method.READ_LINES
+        assert plans[1].method is Method.MEASURE
+
+    @pytest.mark.asyncio
+    async def test_each_rule_keeps_its_own_exceptions(self, monkeypatch):
+        """A rule applied with a sibling's exceptions produces wrong findings.
+
+        The exceptions are the part that decides whether a line is in scope at
+        all, and two rules in one article rarely share them.
+        """
+        self._stub(
+            monkeypatch,
+            {
+                "provisions": [
+                    {
+                        "rule": "First.",
+                        "method": "READ_LINES",
+                        "dataset": "PURCHASE_REGISTER",
+                        "disqualifying_facts": ["Exception A"],
+                    },
+                    {
+                        "rule": "Second.",
+                        "method": "READ_LINES",
+                        "dataset": "PURCHASE_REGISTER",
+                        "disqualifying_facts": ["Exception B", "Exception C"],
+                    },
+                ]
+            },
+        )
+        first, second = await sweep.examine(None, "VAT-1", self._chunk(), self._record(), self._held())
+
+        assert first.disqualifying_facts == ("Exception A",)
+        assert second.disqualifying_facts == ("Exception B", "Exception C")
+
+    @pytest.mark.asyncio
+    async def test_an_article_stating_one_rule_returns_one(self, monkeypatch):
+        self._stub(
+            monkeypatch,
+            {"provisions": [{"rule": "The only one.", "method": "READ_LINES", "dataset": "SALES_REGISTER"}]},
+        )
+        plans = await sweep.examine(None, "VAT-1", self._chunk(), self._record(), self._held())
+        assert len(plans) == 1
+
+    @pytest.mark.asyncio
+    async def test_one_unreadable_rule_does_not_take_the_others_with_it(self, monkeypatch):
+        """An article is not abandoned because one of its rules came back
+        malformed. The others were read and stand."""
+        self._stub(
+            monkeypatch,
+            {
+                "provisions": [
+                    {"rule": "Fine.", "method": "READ_LINES", "dataset": "PURCHASE_REGISTER"},
+                    {"rule": "Broken.", "method": "INVENTED_METHOD"},
+                    {"rule": "Also fine.", "method": "MEASURE", "dataset": "VAT_RETURN"},
+                ]
+            },
+        )
+        plans = await sweep.examine(None, "VAT-1", self._chunk(), self._record(), self._held())
+
+        assert [plan.rule for plan in plans] == ["Fine.", "Also fine."]
+
+    @pytest.mark.asyncio
+    async def test_an_article_cut_at_the_cap_says_so_on_its_record(self, monkeypatch):
+        """Otherwise an article truncated at four and one that stated exactly
+        four look identical, and only one of them was read to the end."""
+        self._stub(
+            monkeypatch,
+            {
+                "provisions": [
+                    {"rule": f"Rule {index}", "method": "READ_LINES", "dataset": "PURCHASE_REGISTER"}
+                    for index in range(sweep.MAX_PROVISIONS + 3)
+                ]
+            },
+        )
+        record = self._record()
+        plans = await sweep.examine(None, "VAT-1", self._chunk(), record, self._held())
+
+        assert len(plans) == sweep.MAX_PROVISIONS
+        assert f"{sweep.MAX_PROVISIONS + 3} separate rules" in record.reason
+        assert "the rest were not" in record.reason
+
+    @pytest.mark.asyncio
+    async def test_an_article_at_the_cap_exactly_claims_nothing_extra(self, monkeypatch):
+        self._stub(
+            monkeypatch,
+            {
+                "provisions": [
+                    {"rule": f"Rule {index}", "method": "READ_LINES", "dataset": "PURCHASE_REGISTER"}
+                    for index in range(sweep.MAX_PROVISIONS)
+                ]
+            },
+        )
+        record = self._record()
+        await sweep.examine(None, "VAT-1", self._chunk(), record, self._held())
+        assert record.reason == ""
+
+    @pytest.mark.asyncio
+    async def test_an_answer_in_the_wrong_shape_examines_nothing(self, monkeypatch):
+        """Rather than being coerced into one provision the model did not state."""
+        self._stub(monkeypatch, {"method": "READ_LINES", "criteria": "the old shape"})
+        assert await sweep.examine(None, "VAT-1", self._chunk(), self._record(), self._held()) == []
+
+    def test_a_candidate_names_which_rule_provoked_it(self):
+        """Two candidates from one article are two questions. A screen showing
+        only the article number would present them as one, repeated."""
+        candidate = Candidate(
+            citation_id="X-1",
+            article_number=1,
+            article_title="A title",
+            document_code="X",
+            obligation="",
+            rule="The second requirement.",
+            criteria="",
+            dataset="PURCHASE_REGISTER",
+        )
+        assert candidate.as_dict()["rule"] == "The second requirement."
+
+    def test_coverage_records_how_many_rules_the_article_carried(self):
+        record = Coverage(citation_id="X-1", article_number=1, article_title="A", document_code="X")
+        record.provisions = 4
+        assert record.as_dict()["provisions"] == 4

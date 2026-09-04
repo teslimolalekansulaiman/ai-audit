@@ -1968,6 +1968,12 @@ class RegulatoryCandidate(Base):
     article_title: Mapped[str] = mapped_column(Text, nullable=False, default="")
 
     obligation: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: Which of the article's rules this candidate is about. An article commonly
+    #: states several requirements with different conditions and different
+    #: exceptions, and each is examined separately - so two candidates can share
+    #: a citation and be two entirely different questions. Without this the
+    #: screen would show them as one article repeated.
+    rule: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
     #: What marked a line as engaging the article, in the article's own terms.
     criteria: Mapped[str] = mapped_column(Text, nullable=False, default="")
     dataset: Mapped[str] = mapped_column(String(32), nullable=False, default="")
