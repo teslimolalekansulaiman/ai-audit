@@ -48,6 +48,24 @@ _NUMBER = re.compile(r"(?<![\w.])-?\d[\d,]*(?:\.\d+)?(?![\w])")
 #: Dates in the forms the platform emits them, skipped before number scanning.
 _DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}/\d{1,2}/\d{2,4}\b")
 
+#: A year on its own, which is a date written at its coarsest.
+#:
+#: _DATE removes a full date, and every case snapshot carries its tax period as
+#: one - but a model writing "the 2026 period" leaves four digits standing, and
+#: `numbers()` collects observation values, finding amounts and request totals,
+#: not the period. So the year appeared nowhere in the allowed set and every
+#: answer that named the audit period was rejected for citing a figure nobody
+#: measured. On a VAT audit that is most answers, which is the failure this
+#: module's own docstring warns about: a guard that rejects ordinary output is
+#: a guard somebody turns off.
+#:
+#: Narrow deliberately. Four digits, no thousands separator, no decimal, inside
+#: a range a tax period can occupy. "2,026" and "2026.00" are money-shaped and
+#: still checked, so a fabricated amount has to be written as a bare integer
+#: that also reads as a year to slip through.
+_YEAR = re.compile(r"^\d{4}$")
+_YEAR_RANGE = range(1900, 2200)
+
 #: A reference as EvidenceRef renders it. The key may contain dots but cannot
 #: end on one, so a reference closing a sentence is not read as including the
 #: full stop - which would reject every correctly-cited sentence.
@@ -258,6 +276,13 @@ def _figures(text: str) -> list[str]:
         except ValueError:
             continue
         if magnitude < SMALL_NUMBER and "." not in token:
+            continue
+        # A trailing comma belongs to the sentence, not the number: "in 2025,
+        # output tax fell" captures "2025," and a year test that does not
+        # allow for it exempts a year at the end of a clause and no other.
+        # An internal separator is left alone, so "2,026" stays money-shaped.
+        bare = token.rstrip(",")
+        if _YEAR.match(bare) and int(bare) in _YEAR_RANGE:
             continue
         found.append(token)
     return found

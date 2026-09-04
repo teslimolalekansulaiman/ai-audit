@@ -141,6 +141,21 @@ class TestNumberGuard:
         text = "3 of the 12 issues remain open as at 2026-03-31."
         assert guards.check_numbers(text, context).clean
 
+    def test_the_audit_period_is_a_date_not_a_figure(self):
+        # A year on its own survived the date pattern, so an answer naming the
+        # period it audits was rejected for citing a figure nobody measured.
+        # On a VAT audit that is most answers.
+        context = _context()
+        assert guards.check_numbers("The 2026 period is understated.", context).clean
+        assert guards.check_numbers("Compared with 2025, output tax fell.", context).clean
+
+    def test_a_year_shaped_amount_is_still_checked_when_written_as_money(self):
+        # The exemption is for a bare integer that reads as a year. Written the
+        # way money is written, it is a figure again.
+        context = _context()
+        assert not guards.check_numbers("The adjustment is 2,026.", context).clean
+        assert not guards.check_numbers("The adjustment is 2026.00.", context).clean
+
     def test_a_caller_may_admit_figures_from_outside_the_snapshot(self):
         context = _context()
         text = "Please respond by providing 30000.00 in supporting invoices."
