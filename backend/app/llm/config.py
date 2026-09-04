@@ -174,6 +174,18 @@ class LLMSettings(BaseSettings):
     llm_role_report_generation_model: str = ""
     llm_embedding_model: str = ""
     llm_embedding_dimensions: int | None = None
+    #: Texts per embedding request.
+    #:
+    #: A platform decision, not a preference. A local Ollama returns one vector
+    #: per input for any batch; a gateway may embed only the first input and
+    #: return one vector however many are sent - silently, with HTTP 200. The
+    #: corpus would then hold one vector per batch of 64 and appear ingested.
+    #: Set this to what the platform actually honours.
+    llm_embedding_batch_size: int = 64
+    #: Requests in flight at once. Only worth raising where the batch size is
+    #: forced down to 1: a corpus of a few thousand chunks, one round trip
+    #: each, otherwise runs past the request timeout and the ingestion is lost.
+    llm_embedding_concurrency: int = 1
 
     #: JSON object keyed by role name, for overriding more than the model.
     llm_role_overrides: str = ""

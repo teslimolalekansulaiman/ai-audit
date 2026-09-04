@@ -15,13 +15,32 @@ than searched with whatever is there.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 
 from ..llm import CallContext, LLMService, ModelRole
 
-#: Texts per request. Large enough to be worth a round trip, small enough that
-#: one oversized batch does not fail a whole ingestion.
+#: Texts per request where the operator has declared nothing. Large enough to
+#: be worth a round trip, small enough that one oversized batch does not fail a
+#: whole ingestion - and overridden by LLM_EMBEDDING_BATCH_SIZE, because how
+#: many inputs a platform honours is a property of the platform.
 BATCH_SIZE = 64
+
+
+class EmbeddingCountMismatch(RuntimeError):
+    """The platform returned a different number of vectors than texts sent.
+
+    Its own paragraph because of how it fails otherwise. A platform that embeds
+    only the first input and returns one vector answers HTTP 200 with a
+    well-formed body; nothing in it says the other sixty-three were discarded.
+    Zipping vectors onto chunks then stores one and drops the rest, or - worse,
+    where the counts happen to line up across batches - stores each chunk
+    against another chunk's vector. The corpus reports itself ingested either
+    way, and retrieval returns confident, wrong articles.
+
+    So the count is checked on every request, and a mismatch stops the
+    ingestion naming the numbers and the setting that fixes it.
+    """
 
 
 class EmbeddingUnavailable(RuntimeError):
@@ -61,12 +80,33 @@ async def embed(
     if not texts:
         return Embedded((), Binding(configured_model(llm), 0))
 
+    size = llm.embedding_batch_size
+    batches = [texts[start : start + size] for start in range(0, len(texts), size)]
+
+    # Concurrency exists for one case: a platform that honours a batch of one.
+    # A few thousand chunks at one round trip each runs past the request
+    # timeout, and an ingestion that times out leaves nothing behind. Ordered
+    # results, so a vector is never paired with another chunk's text.
+    limit = asyncio.Semaphore(llm.embedding_concurrency)
+
+    async def run(batch: list[str]):
+        async with limit:
+            result = await llm.embed(texts=batch, context=CallContext(agent=purpose, case_id=case_id))
+        if len(result.vectors) != len(batch):
+            raise EmbeddingCountMismatch(
+                f"{len(batch)} text(s) were sent for embedding and "
+                f"{len(result.vectors)} vector(s) came back. This platform does "
+                f"not embed a batch of that size. Set LLM_EMBEDDING_BATCH_SIZE "
+                f"to what it honours - one, where it embeds only the first input."
+            )
+        return result
+
+    results = await asyncio.gather(*(run(batch) for batch in batches))
+
     vectors: list[tuple[float, ...]] = []
     model = configured_model(llm)
     dimensions = 0
-    for start in range(0, len(texts), BATCH_SIZE):
-        batch = texts[start : start + BATCH_SIZE]
-        result = await llm.embed(texts=batch, context=CallContext(agent=purpose, case_id=case_id))
+    for result in results:
         vectors.extend(result.vectors)
         model = result.model or model
         dimensions = result.dimensions or dimensions

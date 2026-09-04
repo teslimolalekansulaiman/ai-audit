@@ -11,8 +11,6 @@
 # is checked by nobody.
 set -euo pipefail
 
-set -euo pipefail
-
 if [ -n "${DEV_ACTOR}" ]; then
   echo "WARNING: recording every sign-off as ${DEV_ACTOR}."
 fi
@@ -130,7 +128,11 @@ echo "VPC egress: $EGRESS"
 # The sidecar, only where something local is still asked for.
 : > /workspace/ollama-container.yaml
 if [ -z "${LLM_BASE_URL}" ] || [ -z "${EMBEDDING_BASE_URL}" ]; then
-  echo "Sidecar: serving ${_LLM_BASE_URL:+embeddings}${_LLM_BASE_URL:-generation and embeddings}."
+  if [ -n "${LLM_BASE_URL}" ]; then
+    echo "Sidecar: serving embeddings."
+  else
+    echo "Sidecar: serving generation and embeddings."
+  fi
   printf '%s\n' \
     "        # No ports. Reached on localhost by the container above." \
     "        - name: ollama" \
@@ -209,6 +211,10 @@ spec:
               value: "${MAX_OUTPUT_TOKENS}"
             - name: LLM_EMBEDDING_DIMENSIONS
               value: "${EMBEDDING_DIMENSIONS}"
+            - name: LLM_EMBEDDING_BATCH_SIZE
+              value: "${EMBEDDING_BATCH_SIZE}"
+            - name: LLM_EMBEDDING_CONCURRENCY
+              value: "${EMBEDDING_CONCURRENCY}"
             # Generation on CPU is minutes, not seconds, and the timeout
             # has to allow for it - an answer abandoned at 180s looks to
             # the auditor like a model that cannot answer. Kept under

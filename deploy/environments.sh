@@ -36,6 +36,10 @@ case "${ENVIRONMENT}" in
     EMBEDDING_BASE_URL=""
     EMBEDDING_MODEL=bge-m3
     EMBEDDING_DIMENSIONS=""
+    # Ollama returns one vector per input for any batch, so neither of
+    # these needs to move for the sidecar.
+    EMBEDDING_BATCH_SIZE=64
+    EMBEDDING_CONCURRENCY=1
     ;;
   dev)
     # Where work goes to be looked at, and what the push trigger watches. A
@@ -98,6 +102,17 @@ case "${ENVIRONMENT}" in
     # nothing needs an index; it is a constraint to remember before the corpus
     # grows, not a problem today.
     EMBEDDING_DIMENSIONS=""
+    # One text per request, because that is all the gateway honours.
+    # Sent 2, 8 or 64 it returns exactly one vector - embedding the first
+    # input and discarding the rest, with HTTP 200 and a well-formed
+    # body. Nothing in the response says so, and the corpus would have
+    # ended up a sixty-fourth of its size looking perfectly ingested.
+    #
+    # And sixteen at once, because of what that costs. A few thousand
+    # chunks at one round trip each runs past Cloud Run's request
+    # timeout, and an ingestion that times out leaves nothing to resume.
+    EMBEDDING_BATCH_SIZE=1
+    EMBEDDING_CONCURRENCY=16
     ;;
   *)
     echo "Unknown environment '${ENVIRONMENT}'. Known: stable, dev." >&2

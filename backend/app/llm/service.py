@@ -75,6 +75,16 @@ class LLMService:
         :attr:`LLMSettings.embeddings_are_representative`."""
         return self._settings.embeddings_are_representative
 
+    @property
+    def embedding_batch_size(self) -> int:
+        """Texts one embedding request may carry, as the operator declared."""
+        return max(1, self._settings.llm_embedding_batch_size)
+
+    @property
+    def embedding_concurrency(self) -> int:
+        """Embedding requests in flight at once."""
+        return max(1, self._settings.llm_embedding_concurrency)
+
     def model_for(self, role: ModelRole) -> ModelSpec:
         """The model currently serving ``role``. Used by RAG to bind a corpus."""
         return self._settings.resolve_model(role)
