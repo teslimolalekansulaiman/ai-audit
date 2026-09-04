@@ -54,6 +54,23 @@ substitutions:
   # name, and pointing either at the whole list produces a model id no host has.
   _EMBEDDING_MODEL: bge-m3
   _GENERATION_MODEL: gemma3:4b
+  # Where generation is served from. Empty means the sidecar on localhost.
+  #
+  # Set to a gateway's address and generation moves there while embeddings stay
+  # on the sidecar - which is the arrangement worth having during a change
+  # rather than a compromise. The corpus is bound to whichever model produced
+  # its vectors, so moving embeddings means re-ingesting the whole corpus;
+  # moving generation means changing this line. They should not have to move
+  # together, and this is what keeps them apart.
+  #
+  # The host only, with no path. LiteLLM appends /chat/completions itself, so a
+  # URL that already ends in it produces a 404 that reads like the gateway is
+  # down rather than like a setting that is wrong.
+  _LLM_BASE_URL: ''
+  # Secret Manager secret holding the key for that gateway. Named here, never
+  # valued: the key is read at start-up by the runtime service account, and
+  # does not pass through this file, a deploy command, or a build log.
+  _LLM_SECRET: ''
   # What the operator declares the generation model can do. Capabilities are
   # configuration here, not introspection - an agent that needs something
   # undeclared fails by name instead of grinding against a model that cannot
@@ -264,6 +281,62 @@ steps:
           echo "IAP: carrying forward the service's current setting ($$IAP)."
         fi
 
+        if [ -n "${_LLM_BASE_URL}" ]; then
+          if [ -z "${_LLM_SECRET}" ]; then
+            echo "Refusing: a gateway needs a key and _LLM_SECRET names none." >&2
+            echo "Create one, then name it here. Typed at a prompt rather than" >&2
+            echo "passed as an argument, so it stays out of the shell history" >&2
+            echo "and out of the process list:" >&2
+            echo "" >&2
+            echo "  read -rs -p 'key: ' K" >&2
+            echo "  printf '%s' \"\$$K\" | gcloud secrets create eaudit-llm-api-key --data-file=-" >&2
+            exit 1
+          fi
+          echo "Generation: ${_GENERATION_MODEL} at ${_LLM_BASE_URL}"
+          echo "Embeddings: ${_EMBEDDING_MODEL} on the sidecar, unmoved."
+          # printf and not a heredoc: a heredoc terminator has to sit at column
+          # zero, which would end the block scalar this whole script lives in.
+          #
+          # The indentation below is 8 spaces shallower than the same lines in
+          # the spec heredoc, and that is not a mistake: YAML strips the block
+          # scalar's own indent from the heredoc, and strips nothing from a
+          # quoted printf argument. Matching them by eye produces a spec that
+          # fails to parse several minutes into a build.
+          #
+          # EMBEDDING_* is set explicitly for one reason. Left unset, embeddings
+          # follow LLM_TARGET to the gateway - and every vector already in the
+          # corpus becomes unreachable by the model now asked to search it.
+          # Retrieval returns nothing and the corpus takes the blame.
+          printf '%s\n' \
+            "            - name: OPENAI_COMPATIBLE_BASE_URL" \
+            "              value: ${_LLM_BASE_URL}" \
+            "            - name: OPENAI_COMPATIBLE_API_KEY" \
+            "              valueFrom:" \
+            "                secretKeyRef:" \
+            "                  name: ${_LLM_SECRET}" \
+            "                  key: latest" \
+            "            - name: EMBEDDING_TARGET" \
+            "              value: openai_compatible" \
+            "            - name: EMBEDDING_BASE_URL" \
+            "              value: http://localhost:11434/v1" \
+            "            - name: EMBEDDING_API_KEY" \
+            "              value: ollama-local" \
+            > /workspace/llm-endpoint.yaml
+        else
+          echo "Generation and embeddings both on the sidecar."
+          # localhost: the containers share a network namespace, so this
+          # crosses no network and needs no credential. The placeholder key is
+          # required anyway - Ollama checks nothing, but the client refuses to
+          # call without one and says "Missing credentials", which reads as a
+          # mistake rather than as the client's own requirement.
+          printf '%s\n' \
+            "            - name: OPENAI_COMPATIBLE_BASE_URL" \
+            "              value: http://localhost:11434/v1" \
+            "            - name: OPENAI_COMPATIBLE_API_KEY" \
+            "              value: ollama-local" \
+            > /workspace/llm-endpoint.yaml
+        fi
+
         cat > /workspace/service.yaml <<YAML
         apiVersion: serving.knative.dev/v1
         kind: Service
@@ -297,21 +370,13 @@ steps:
                         secretKeyRef:
                           name: ${_DB_SECRET}
                           key: latest
+                    # One protocol, two possible hosts. Nothing above app/llm/
+                    # knows which is serving, which is the point of the adapter
+                    # layer - and why pointing this at HUMAIN later is this
+                    # same setting rather than a change to any agent.
                     - name: LLM_TARGET
                       value: openai_compatible
-                    # localhost: the containers share a network namespace, so
-                    # this crosses no network and needs no credential.
-                    - name: OPENAI_COMPATIBLE_BASE_URL
-                      value: http://localhost:11434/v1
-                    # A placeholder, and it has to be here. Ollama checks no
-                    # credential, but the OpenAI-compatible client refuses to
-                    # make the call without one - "Missing credentials. Please
-                    # pass an api_key" - which reads as a configuration mistake
-                    # rather than a client requirement. Nothing authenticates
-                    # against this value; the sidecar is reached on localhost
-                    # and is not addressable from anywhere else.
-                    - name: OPENAI_COMPATIBLE_API_KEY
-                      value: ollama-local
+                    __LLM_ENDPOINT__
                     # Generation. Every role that is not embeddings resolves to
                     # this unless an operator overrides that role by name.
                     - name: LLM_DEFAULT_MODEL
@@ -377,6 +442,13 @@ steps:
         if [ "$$IAP" != "true" ]; then
           sed -i '/iap-enabled:/d' /workspace/service.yaml
         fi
+
+        # Spliced rather than branched inside the heredoc, which cannot: one
+        # of two fragments, written at the indentation of the env list it
+        # joins. A secret is referenced by name, so no key value appears in
+        # the rendered spec, in this build's log, or anywhere on disk.
+        sed -i -e '/__LLM_ENDPOINT__/{r /workspace/llm-endpoint.yaml' -e 'd}' \
+          /workspace/service.yaml
 
         cat /workspace/service.yaml
         gcloud run services replace /workspace/service.yaml \

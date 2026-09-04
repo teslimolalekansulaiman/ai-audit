@@ -410,6 +410,35 @@ annotation off the running service and carries it through, which is right in
 both directions, since a code push should neither add a sign-in nobody asked for
 nor remove one an administrator put there. `_IAP=true` or `_IAP=false` force it.
 
+### Pointing generation at a gateway
+
+`_LLM_BASE_URL` moves generation to an OpenAI-shaped endpoint and leaves
+embeddings on the sidecar:
+
+```bash
+read -rs -p 'key: ' K
+printf '%s' "$K" | gcloud secrets create eaudit-llm-api-key --data-file=-
+unset K
+```
+
+then deploy with `_LLM_BASE_URL=https://your-gateway`,
+`_LLM_SECRET=eaudit-llm-api-key`, `_GENERATION_MODEL=<the model's id>`.
+
+**The host only — no path.** LiteLLM appends `/chat/completions` itself, so a
+URL that already ends in it 404s in a way that reads like the gateway is down.
+
+**Embeddings deliberately do not follow.** The corpus is bound to whichever
+model produced its vectors, so the deploy pins `EMBEDDING_*` back at the
+sidecar. Left to follow `LLM_TARGET`, every vector already stored becomes
+unreachable by the model now asked to search it — and retrieval returns nothing
+while appearing to work. Moving embeddings is a separate decision that costs a
+re-ingestion of the whole corpus.
+
+**This is also the HUMAIN path.** `LLM_TARGET=humain` with `HUMAIN_BASE_URL` and
+`HUMAIN_MODEL` is the same wire protocol under a different name, so a platform
+change stays a configuration change — which is the whole reason `app/llm/`
+exists as a layer.
+
 `_CAPABILITIES` is what the operator declares the generation model can do, and
 it is a declaration rather than an interrogation: an agent that needs something
 undeclared fails **by name** instead of grinding against a model that cannot
