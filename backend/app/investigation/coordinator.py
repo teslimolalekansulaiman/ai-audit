@@ -1,0 +1,862 @@
+"""The thing that runs the investigation. It is Python, and it does not reason.
+
+Four specialists work on a case and **none of them talks to any other**. Each is
+one prompt bound to one of the model roles the adapter layer already resolves,
+asked one question, answering once into a fixed shape. This module asks each of
+them separately, collects the answers, and does everything that follows.
+
+    Investigator       what would explain this, and what would test it
+    Engine             runs the test. Python. The model never supplies a figure
+    Evidence Reviewer  what the records' own descriptions say about it
+    Challenger         why the explanation is wrong, given only the evidence
+    VAT Lawyer         what the retrieved regulation requires, if any was found
+
+The arrangement is the design, so it is worth saying what it buys.
+
+**A conversation between agents converges on agreement.** Two models passing
+messages produce consensus quickly and it means nothing - the second is
+continuing the first's text, not opposing it. Giving the challenger only the
+hypothesis and the measurements, never the reasoning that produced them, is
+what makes its objection real. It cannot agree with an argument it has not
+been shown.
+
+**Somebody has to be accountable for the state, and it cannot be a model.** The
+specialists produce structured assessments; :mod:`app.investigation.hypothesis`
+decides whether the state may change and refuses when the claim is not earned.
+So the flow is always: specialist proposes → Python validates the preconditions
+actually hold → allowed transition, or a recorded refusal.
+
+**The verdict is arithmetic, not judgement.** The investigator states which way
+its probe should come out *before* the probe runs, and the outcome is then a
+comparison of two enum values. A model that saw the result first would explain
+whatever it saw; one that committed in advance can be wrong, and being wrong is
+the only thing that makes being right worth anything.
+
+What happens with no model configured: :func:`open_from_signals` still runs.
+Every question arithmetic can raise is opened, recorded and shown, and stays at
+PROPOSED with the reason saying so. The investigation degrades to fewer
+questions answered, never to answers without evidence.
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ..ai import prompts
+from ..ai.agents import EvidenceReviewerAgent
+from ..ai.context import CaseContext
+from ..ai.evidence import Review, review
+from ..ai.parsing import parse_object
+from ..ai.regulation import RegulationSource, is_configured, null_source
+from ..ai.tools import Capability as ToolCapability
+from ..ai.tools import ToolCall, ToolContext, invoke
+from ..domain.documents import DocumentKind
+from ..llm import CallContext, Capability, LLMService, ModelRole, requires
+from ..probes.spec import ProbeField, ProbeShape
+from . import narrative
+from .enums import (
+    TESTED_STATES,
+    AgentRunStatus,
+    HypothesisState,
+    SpecialistRole,
+)
+from .hypothesis import Measurement, Move, Verdict, advance, grade, prioritise
+from .models import (
+    AgentRun,
+    EvidenceObservation,
+    Hypothesis,
+    HypothesisAssessment,
+    InvestigationRound,
+)
+from .signals import Signal
+
+#: Hypotheses worked in one pass. Bounded so a case with forty signals cannot
+#: silently become two hundred model calls.
+MAX_WORKED = 6
+
+#: Explanations carried forward from one signal. A model asked for more returns
+#: a list rather than an argument, and every one costs a challenge call.
+MAX_EXPLANATIONS = 2
+
+#: What the model may express a probe in, rendered from the engine's own enums
+#: so the vocabulary offered can never drift from what will parse.
+VOCABULARY = {
+    "shapes": [shape.value for shape in ProbeShape],
+    "fields": [field_.value for field_ in ProbeField],
+    "operators": ["eq", "ne", "gt", "gte", "lt", "lte", "is_null", "not_null", "contains"],
+}
+
+#: The two directions a probe can be committed to in advance.
+_DIRECTIONS = ("FLAGGED", "WITHIN")
+
+
+class NoModel(RuntimeError):
+    """No model answered - the offline stand-in did, or the shape was wrong.
+
+    Raised rather than parsed around: a placeholder flowing through the pipeline
+    would produce hypotheses that look reasoned and are not, and the whole point
+    is that a reader can tell the difference.
+    """
+
+
+@dataclass(slots=True)
+class Explanation:
+    """One candidate explanation as the investigator proposed it."""
+
+    statement: str
+    prediction: str
+    #: Which probe outcome the investigator committed to before running it.
+    expect: str
+    probe: dict[str, Any] | None
+    would_need: tuple[str, ...] = ()
+
+
+@dataclass(slots=True)
+class Outcome:
+    """What one pass produced, for the caller to report."""
+
+    run: AgentRun
+    opened: list[Hypothesis] = field(default_factory=list)
+    worked: list[Hypothesis] = field(default_factory=list)
+    #: Why nothing was worked, when nothing was.
+    note: str = ""
+
+
+# ------------------------------------------------------ opening the questions
+async def open_from_signals(
+    session: AsyncSession,
+    *,
+    case_id: uuid.UUID,
+    round_: InvestigationRound | None,
+    signals: Iterable[Signal],
+    actor: str = "System",
+) -> list[Hypothesis]:
+    """Finds or opens one hypothesis per signal. No model is involved.
+
+    Find-or-open rather than open: the signal key is stable across rounds by
+    construction, so a rule that fires again in round 2 lands on the hypothesis
+    round 1 opened and keeps everything that was established about it. A second
+    row would present one question as two and lose the history of the first.
+
+    A signal that reaches a hypothesis an auditor has already settled does not
+    reopen it. Re-raising something a person has ruled on is how an assistant
+    becomes noise, and the auditor can reopen it themselves if they want to.
+    """
+    existing = {
+        record.signal_key: record
+        for record in (await session.execute(select(Hypothesis).where(Hypothesis.case_id == case_id)))
+        .scalars()
+        .all()
+    }
+
+    opened: list[Hypothesis] = []
+    for signal in signals:
+        found = existing.get(signal.key)
+        if found is not None:
+            # The statement is refreshed because the underlying figure moved;
+            # the state is not, because that is the auditor's or the gate's.
+            found.signal_statement = signal.statement
+            found.signal_refs = list(signal.refs)
+            found.amount_at_stake = signal.amount
+            continue
+
+        record = Hypothesis(
+            case_id=case_id,
+            round_id=round_.id if round_ is not None else None,
+            opened_round=round_.round_number if round_ is not None else 0,
+            origin=signal.origin,
+            signal_key=signal.key,
+            signal_statement=signal.statement,
+            signal_refs=list(signal.refs),
+            amount_at_stake=signal.amount,
+            state=HypothesisState.PROPOSED,
+            state_reason=(
+                "Raised from what the deterministic layer measured. Nothing has been asked of it yet."
+                if signal.measured
+                else "Raised by the auditor."
+            ),
+            would_settle_it=[kind.value for kind in signal.needs],
+            created_by=actor,
+        )
+        session.add(record)
+        opened.append(record)
+        existing[signal.key] = record
+
+    await session.flush()
+    return opened
+
+
+# ------------------------------------------------------- working the questions
+async def run(
+    session: AsyncSession,
+    *,
+    case_id: uuid.UUID,
+    round_: InvestigationRound,
+    context: CaseContext,
+    signals: Sequence[Signal],
+    llm: LLMService,
+    regulation: RegulationSource | None = None,
+    actor: str = "System",
+    limit: int = MAX_WORKED,
+) -> Outcome:
+    """Opens every question the signals raise, then works as many as the budget allows."""
+    source = regulation or null_source()
+    record = AgentRun(
+        case_id=case_id,
+        round_id=round_.id,
+        round_number=round_.round_number,
+        status=AgentRunStatus.RUNNING,
+        model=llm.model_for(ModelRole.AUDIT_REASONING).model,
+        adapter=llm.adapter_name,
+        prompt_versions={
+            "hypothesis": prompts.HYPOTHESIS.version,
+            "challenger": prompts.CHALLENGER.version,
+            "evidence_reviewer": prompts.EVIDENCE_REVIEWER.version,
+        },
+    )
+    session.add(record)
+    await session.flush()
+
+    # Deterministic, and first. Whatever happens to the model calls below, the
+    # questions are on the file.
+    opened = await open_from_signals(session, case_id=case_id, round_=round_, signals=signals, actor=actor)
+    record.anomalies_considered = len(signals)
+
+    outcome = Outcome(run=record, opened=opened)
+    tools = ToolContext(
+        session=session,
+        case_id=case_id,
+        round_id=round_.id,
+        round_number=round_.round_number,
+        regulation=source,
+    )
+
+    try:
+        queue = await _worth_working(session, case_id, limit=limit)
+        if not queue:
+            outcome.note = "Every question raised has either been worked already or settled."
+        gathering = await narrative.gather(session, case_id)
+        for record_ in queue:
+            await _work_one(
+                session,
+                record_,
+                context=context,
+                gathering=gathering,
+                llm=llm,
+                tools=tools,
+                run=record,
+                actor=actor,
+            )
+            outcome.worked.append(record_)
+        record.hypotheses = len(outcome.worked)
+        record.status = AgentRunStatus.COMPLETED
+    except NoModel as error:
+        # Not a failure of the pipeline - a statement that no model was reached.
+        # The hypotheses opened above stand; only the answers are missing.
+        record.status = AgentRunStatus.FAILED
+        record.stand_in = True
+        record.error = str(error)
+        outcome.note = str(error)
+    except Exception as error:  # noqa: BLE001 - recorded, not swallowed
+        record.status = AgentRunStatus.FAILED
+        record.error = f"{type(error).__name__}: {error}"
+        outcome.note = record.error
+
+    record.tool_calls = [call.as_dict() for call in tools.calls]
+    record.finished_at = datetime.now(UTC)
+    await session.flush()
+    return outcome
+
+
+async def _worth_working(session: AsyncSession, case_id: uuid.UUID, *, limit: int) -> list[Hypothesis]:
+    """The open questions, worst first, capped.
+
+    Settled ones are excluded: an auditor has ruled and the engine does not get
+    to re-open that. Tested ones are excluded too - re-testing an unchanged
+    question against unchanged data produces the same answer at the cost of
+    four more model calls.
+    """
+    rows = (
+        (
+            await session.execute(
+                select(Hypothesis).where(
+                    Hypothesis.case_id == case_id,
+                    # TESTING as well as PROPOSED: a hypothesis left in TESTING
+                    # is one a previous pass died part-way through, and leaving
+                    # it there would strand the question forever.
+                    Hypothesis.state.in_((HypothesisState.PROPOSED, HypothesisState.TESTING)),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return list(rows)[:limit]
+
+
+async def _work_one(
+    session: AsyncSession,
+    record: Hypothesis,
+    *,
+    context: CaseContext,
+    gathering: narrative.Gathering,
+    llm: LLMService,
+    tools: ToolContext,
+    run: AgentRun,
+    actor: str,
+) -> None:
+    """One question, put to each specialist separately, then decided in Python."""
+    case_ref = context.case.case_number
+
+    # 1 - the investigator. What would explain this, and what would test it.
+    explanations = await _explain(llm, record, context)
+    _store(
+        session,
+        record,
+        run,
+        SpecialistRole.INVESTIGATOR,
+        llm,
+        prompts.HYPOTHESIS,
+        {"explanations": [_as_dict(item) for item in explanations]},
+    )
+    if not explanations:
+        advance(
+            record,
+            Move(
+                HypothesisState.UNRESOLVED,
+                "Nothing proposed an explanation that could be tested, so this stays an open "
+                "question rather than a conclusion.",
+                actor=actor,
+            ),
+        )
+        return
+
+    chosen = explanations[0]
+    record.statement = chosen.statement
+    record.prediction = chosen.prediction
+    if chosen.would_need:
+        record.would_settle_it = list(dict.fromkeys([*record.would_settle_it, *chosen.would_need]))
+
+    advance(
+        record,
+        Move(HypothesisState.TESTING, f"Testing: {chosen.prediction or chosen.statement}", actor=actor),
+    )
+
+    # 2 - the engine. The model never supplies the figure.
+    call = await _measure(tools, chosen)
+    tests = _measurements(call)
+
+    # 3 - the evidence reviewer, on the records' own descriptions. A separate
+    # call to a separate role: this is reading a document, not judging an audit.
+    reading = await _read(llm, record, gathering, case_ref)
+    _persist_readings(session, record, reading, llm)
+    _store(
+        session,
+        record,
+        run,
+        SpecialistRole.EVIDENCE_REVIEWER,
+        llm,
+        prompts.EVIDENCE_REVIEWER,
+        {
+            "read": reading.read,
+            "reason": reading.reason,
+            "readings": [
+                {
+                    "reading": item.reading,
+                    "quote": item.quote,
+                    "locator": item.locator,
+                    "bearing": item.bearing,
+                }
+                for item in reading.readings
+            ],
+            "unquoted": reading.unquoted,
+            "misplaced": reading.misplaced,
+        },
+    )
+
+    # 4 - the challenger, given only the claim and the evidence. Never the
+    # reasoning that produced the claim, so it has nothing to agree with.
+    challenge = await _challenge(llm, record, chosen, call, reading, context)
+    _store(session, record, run, SpecialistRole.CHALLENGER, llm, prompts.CHALLENGER, challenge)
+
+    # 5 - the decision. Arithmetic over two enum values, plus the gate.
+    alternative = _unexcluded(challenge)
+    state, reason = _decide(expect=chosen.expect, call=call, alternative=alternative)
+    verdict = advance(record, Move(state, reason, actor=actor, tests=tests))
+
+    _settle(record, tests=tests, alternative=alternative, context=context, verdict=verdict)
+
+    # 6 - the VAT lawyer, and only where a corpus is actually connected. It
+    # reads what the retrieved provisions require against what is held; it does
+    # not move the state. Whether the taxpayer complied is a legal question and
+    # a legal answer here would be a conclusion nobody measured - so its output
+    # is an assessment on the file, for the auditor, and nothing more.
+    law = await _law(llm, record, tools, context)
+    if law is not None:
+        _store(
+            session,
+            record,
+            run,
+            SpecialistRole.VAT_LAWYER,
+            llm,
+            prompts.REGULATORY_ASSESSMENT,
+            law,
+            disposition=(
+                "Recorded for the auditor. A regulatory reading does not move a hypothesis: "
+                "what was measured is settled by the probe, and whether it is a breach is a "
+                "decision."
+            ),
+        )
+
+
+def _settle(
+    record: Hypothesis,
+    *,
+    tests: tuple[Measurement, ...],
+    alternative: str,
+    context: CaseContext,
+    verdict: Verdict,
+) -> None:
+    """The grade and the priority, both computed, neither stated by a model."""
+    level, why = grade(
+        tests=tests,
+        unexcluded_alternative=alternative,
+        corroborating_documents=tuple(context.documents.held),
+    )
+    record.evidence_grade = level
+    record.grade_reason = why
+
+    band, because = prioritise(
+        state=record.state,
+        grade_=level,
+        amount_at_stake=record.amount_at_stake,
+        would_settle_it=record.would_settle_it or [],
+    )
+    record.priority = band
+    record.priority_reason = because
+    if verdict.refused and record.state not in TESTED_STATES:
+        # The gate withheld the move. The reason it gave is what the auditor
+        # needs to see, so it replaces the priority note rather than sitting
+        # only in the history where nobody looks.
+        record.priority_reason = f"{because} {verdict.reason}"
+
+
+# ------------------------------------------------------------ the decision
+def _decide(*, expect: str, call: ToolCall | None, alternative: str) -> tuple[HypothesisState, str]:
+    """What the measurement established, decided by comparing two enum values.
+
+    The investigator committed to a direction before the probe ran, so this is
+    a comparison rather than an interpretation. Everything that is not a clean
+    match on one of the two directions lands in UNRESOLVED, and says which of
+    the several reasons applied - a test that could not run, a probe with no
+    threshold to judge against, and a direction the model never stated are
+    three different failures and an auditor reading "unresolved" is entitled to
+    know which one they have.
+    """
+    if call is None:
+        return (
+            HypothesisState.UNRESOLVED,
+            "No test could be expressed for this, so nothing here confirms or excludes it.",
+        )
+    if not call.ok:
+        return (
+            HypothesisState.UNRESOLVED,
+            f"The proposed test did not run: {call.error or 'no reason given'}.",
+        )
+
+    status = str((call.result or {}).get("status") or "")
+    if status == "NOT_RUN":
+        why = str((call.result or {}).get("skipped_reason") or "the data it needs is not on the case")
+        return (HypothesisState.UNRESOLVED, f"The test could not run: {why}.")
+    if status == "MEASURED":
+        return (
+            HypothesisState.UNRESOLVED,
+            "The test produced a figure but carried no threshold to judge it against, so it "
+            "does not distinguish this explanation from any other.",
+        )
+    if expect not in _DIRECTIONS:
+        return (
+            HypothesisState.UNRESOLVED,
+            "The test ran, but no direction was stated for it in advance, so its result "
+            "cannot be read as supporting or refuting anything.",
+        )
+
+    summary = str((call.result or {}).get("summary") or "").strip()
+    if status == expect:
+        contested = (
+            f" An alternative the evidence does not exclude was raised: {alternative}" if alternative else ""
+        )
+        return (
+            HypothesisState.SUPPORTED,
+            f"The test came out as predicted. {summary}{contested}".strip(),
+        )
+    return (
+        HypothesisState.REFUTED,
+        f"The test came out the other way from the prediction. {summary}".strip(),
+    )
+
+
+def _unexcluded(challenge: dict[str, Any]) -> str:
+    """The challenger's alternative, where the evidence does not rule it out."""
+    if challenge.get("excluded_by_evidence"):
+        return ""
+    return str(challenge.get("alternative_explanation") or "").strip()
+
+
+# ---------------------------------------------------------------- specialists
+async def _explain(llm: LLMService, record: Hypothesis, context: CaseContext) -> list[Explanation]:
+    payload = await _complete(
+        llm,
+        prompts.HYPOTHESIS,
+        case_ref=context.case.case_number,
+        agent="hypothesis",
+        fields={
+            "round_number": record.opened_round,
+            "signal": _json(
+                {
+                    "origin": record.origin.value,
+                    "statement": record.signal_statement,
+                    "refs": list(record.signal_refs or []),
+                }
+            ),
+            "context": _json(context.as_prompt_dict()),
+            "vocabulary": _json(VOCABULARY),
+        },
+    )
+
+    out: list[Explanation] = []
+    for entry in payload.get("hypotheses", [])[:MAX_EXPLANATIONS]:
+        if not isinstance(entry, dict) or not entry.get("explanation"):
+            continue
+        probe = entry.get("probe")
+        out.append(
+            Explanation(
+                statement=str(entry["explanation"]),
+                prediction=str(entry.get("prediction", "")),
+                expect=str(entry.get("expect", "")).strip().upper(),
+                probe=probe if isinstance(probe, dict) else None,
+                would_need=_document_kinds(entry.get("would_need")),
+            )
+        )
+    return out
+
+
+async def _measure(tools: ToolContext, explanation: Explanation) -> ToolCall | None:
+    """Runs the explanation's own probe, if it proposed one.
+
+    Returning None rather than inventing a test is deliberate: an explanation
+    with no way to be wrong is worth reporting as exactly that.
+    """
+    if not explanation.probe:
+        return None
+    spec = dict(explanation.probe)
+    key = str(spec.pop("key", "")).strip() or "proposed-test"
+    return await invoke(
+        tools,
+        ToolCapability.INVESTIGATOR,
+        "run_probe",
+        {
+            "key": key,
+            "spec": spec,
+            "question": explanation.prediction,
+            "rationale": explanation.statement,
+        },
+    )
+
+
+async def _read(llm: LLMService, record: Hypothesis, gathering: narrative.Gathering, case_ref: str) -> Review:
+    """What the records' own descriptions say, if anything.
+
+    Never raises. The reviewer being unavailable costs the investigation a
+    source; it does not cost it the question, and a case whose model is
+    misconfigured should still record everything the arithmetic established.
+    """
+    question = record.statement or record.signal_statement
+    return await review(EvidenceReviewerAgent(llm), gathering, case_number=case_ref, question=question)
+
+
+async def _challenge(
+    llm: LLMService,
+    record: Hypothesis,
+    explanation: Explanation,
+    call: ToolCall | None,
+    reading: Review,
+    context: CaseContext,
+) -> dict[str, Any]:
+    """Argues the explanation is wrong, from its own context.
+
+    Given the claim, the measurement and what the records say - never the
+    reasoning that produced the claim. What the reviewer read is included
+    because an ordinary explanation written on the face of the register is
+    exactly the kind of thing a challenge should be built from, and withholding
+    it would make the challenger argue from less than the auditor has.
+    """
+    payload = await _complete(
+        llm,
+        prompts.CHALLENGER,
+        case_ref=context.case.case_number,
+        agent="challenger",
+        fields={
+            "round_number": record.opened_round,
+            "hypothesis": f"{explanation.statement}\nPrediction: {explanation.prediction}",
+            "anomalies": _json(
+                [{"statement": record.signal_statement, "refs": list(record.signal_refs or [])}]
+            ),
+            "results": _json(
+                {
+                    "probe": call.as_dict() if call else {"tested": False},
+                    "descriptions_on_the_records": [
+                        {"reading": item.reading, "quote": item.quote, "locator": item.locator}
+                        for item in reading.readings
+                    ],
+                }
+            ),
+        },
+    )
+    return payload or {}
+
+
+async def _law(
+    llm: LLMService,
+    record: Hypothesis,
+    tools: ToolContext,
+    context: CaseContext,
+) -> dict[str, Any] | None:
+    """What the retrieved regulation requires, or nothing at all.
+
+    Returns None where no corpus is connected, and that is the correct answer
+    rather than a degraded one. Rule 3: an issue is allowed to have no
+    regulatory basis; it is not allowed to have one we made up, and a model
+    asked "which article covers this" with no extracts in front of it will
+    produce a plausible article number every time.
+
+    Nothing is hardcoded here - no article, no rate, no example. What the law
+    says arrives from the corpus through retrieval or it does not arrive.
+    """
+    if not is_configured(tools.regulation):
+        return None
+
+    query = record.statement or record.signal_statement
+    hits = await invoke(tools, ToolCapability.INVESTIGATOR, "regulation_search", {"query": query})
+    if not hits.ok or not hits.result:
+        return None
+    retrieved = list(hits.result.get("hits", []))
+    if not retrieved:
+        return {
+            "answered": False,
+            "reason": "Nothing in the connected corpus reached this question.",
+        }
+
+    result = await llm.complete(
+        role=ModelRole.RAG_GENERATION,
+        messages=prompts.REGULATORY_ASSESSMENT.render(
+            case_id=context.case.case_number,
+            period=_period(context),
+            observation=record.signal_statement,
+            evidence_held=_json(context.documents.as_dict()),
+            context=_json(retrieved),
+        ),
+        requires=requires(Capability.JSON_OUTPUT),
+        json_output=True,
+        context=CallContext(
+            agent="vat_lawyer",
+            case_id=context.case.case_number,
+            prompt_version=prompts.REGULATORY_ASSESSMENT.version,
+        ),
+    )
+    payload = parse_object(result.text)
+    if payload is None or payload.get("stand_in"):
+        return None
+
+    # Only identifiers that came back from retrieval survive. A citation the
+    # model composed is dropped rather than stored, however confident it reads.
+    allowed = {str(hit.get("citation_id") or hit.get("reference") or "") for hit in retrieved} - {""}
+    payload["citations"] = [item for item in _strings(payload.get("citations")) if item in allowed]
+    return payload
+
+
+def _period(context: CaseContext) -> str:
+    facts = context.case
+    start, end = facts.period_from, facts.period_to
+    if start and end:
+        return f"{start} to {end}"
+    return "not stated on the case"
+
+
+# -------------------------------------------------------------------- storage
+def _store(
+    session: AsyncSession,
+    record: Hypothesis,
+    run: AgentRun,
+    specialist: SpecialistRole,
+    llm: LLMService,
+    template: prompts.PromptTemplate,
+    content: dict[str, Any],
+    *,
+    accepted: bool = True,
+    disposition: str = "",
+) -> None:
+    """One specialist's answer, kept whether or not it was acted on.
+
+    What the investigation considered is part of the audit file. An assessment
+    the gate refused is exactly the thing a reviewer wants to see, and one that
+    was silently dropped leaves a hypothesis whose state nobody can account for.
+    """
+    resolved = llm.model_for(_role_for(specialist))
+    session.add(
+        HypothesisAssessment(
+            hypothesis_id=record.id,
+            run_id=run.id,
+            specialist=specialist,
+            content=content,
+            accepted=accepted,
+            disposition=disposition,
+            model_role=_role_for(specialist).value,
+            adapter=llm.adapter_name,
+            model=resolved.model,
+            prompt_version=template.version,
+        )
+    )
+
+
+def _role_for(specialist: SpecialistRole) -> ModelRole:
+    return {
+        SpecialistRole.INVESTIGATOR: ModelRole.AUDIT_REASONING,
+        SpecialistRole.CHALLENGER: ModelRole.AUDIT_REASONING,
+        SpecialistRole.EVIDENCE_REVIEWER: ModelRole.DOCUMENT_ANALYSIS,
+        SpecialistRole.VAT_LAWYER: ModelRole.RAG_GENERATION,
+    }[specialist]
+
+
+def _persist_readings(session: AsyncSession, record: Hypothesis, reading: Review, llm: LLMService) -> None:
+    """Each verified reading as its own row, pointing at the row it came from."""
+    resolved = llm.model_for(ModelRole.DOCUMENT_ANALYSIS)
+    for item in reading.readings:
+        session.add(
+            EvidenceObservation(
+                case_id=record.case_id,
+                hypothesis_id=record.id,
+                dataset_id=item.passage.dataset_id if item.passage else None,
+                locator=item.locator[:160],
+                reading=item.reading,
+                quote=item.quote,
+                # True by construction: an unverified reading never reaches
+                # here, because _accept drops it. Recorded explicitly so a
+                # later route that keeps them can say which is which.
+                verified=True,
+                bearing=item.bearing,
+                model_role=ModelRole.DOCUMENT_ANALYSIS.value,
+                adapter=llm.adapter_name,
+                model=resolved.model,
+                prompt_version=prompts.EVIDENCE_REVIEWER.version,
+            )
+        )
+
+
+# --------------------------------------------------------------------- helpers
+async def _complete(
+    llm: LLMService,
+    template: prompts.PromptTemplate,
+    *,
+    case_ref: str,
+    agent: str,
+    fields: dict[str, Any],
+) -> dict[str, Any]:
+    """One model call, returning parsed JSON.
+
+    A response that is not JSON, or that is the offline adapter's placeholder,
+    is refused here rather than coerced into a shape the rest of the pipeline
+    would treat as reasoning.
+    """
+    result = await llm.complete(
+        role=ModelRole.AUDIT_REASONING,
+        messages=template.render(case_id=case_ref, **fields),
+        requires=requires(Capability.JSON_OUTPUT),
+        json_output=True,
+        context=CallContext(agent=agent, case_id=case_ref, prompt_version=template.version),
+    )
+    payload = parse_object(result.text)
+    if payload is None:
+        raise NoModel(
+            f"The model configured for audit reasoning did not return a JSON object at the "
+            f"{agent} stage. Every question the arithmetic raised is still on the file; none "
+            "of them has been explained. Smaller models often need json_output declared in "
+            "LLM_CAPABILITIES."
+        )
+    if payload.get("stand_in"):
+        raise NoModel(
+            "No model was called - the offline stand-in adapter answered. Every question the "
+            "arithmetic raised is on the file and none has been explained. Configure a model "
+            "for audit reasoning to work them."
+        )
+    return payload
+
+
+def _measurements(call: ToolCall | None) -> tuple[Measurement, ...]:
+    """The tool call as the gate needs to see it."""
+    if call is None:
+        return ()
+    result = call.result or {}
+    ran = bool(call.ok) and str(result.get("status") or "") not in ("", "NOT_RUN")
+    return (
+        Measurement(
+            key=str(result.get("key") or "proposed-test"),
+            ran=ran,
+            detail={
+                name: str(value)
+                for name, value in result.items()
+                if isinstance(value, (str, int, float)) and str(value)
+            },
+            error=call.error or str(result.get("skipped_reason") or ""),
+        ),
+    )
+
+
+def _as_dict(explanation: Explanation) -> dict:
+    return {
+        "explanation": explanation.statement,
+        "prediction": explanation.prediction,
+        "expect": explanation.expect,
+        "probe": explanation.probe,
+        "would_need": list(explanation.would_need),
+    }
+
+
+def _document_kinds(value: Any) -> tuple[str, ...]:
+    """Whatever was named, reduced to kinds a request item can carry.
+
+    Anything that is not a document kind is dropped rather than kept as prose:
+    the value of this field is that it populates an ask, and text does not.
+    """
+    out: list[str] = []
+    for name in _strings(value):
+        try:
+            kind = DocumentKind(str(name).strip().upper().replace(" ", "_"))
+        except ValueError:
+            continue
+        if kind.value not in out:
+            out.append(kind.value)
+    return tuple(out)
+
+
+def _strings(value: Any) -> tuple[str, ...]:
+    if isinstance(value, str):
+        return (value,)
+    if isinstance(value, (list, tuple)):
+        return tuple(str(item) for item in value if isinstance(item, (str, int, float)) and str(item).strip())
+    return ()
+
+
+def _json(value: Any) -> str:
+    return json.dumps(value, default=str, ensure_ascii=False)
+
+
+__all__ = ["MAX_WORKED", "NoModel", "Outcome", "open_from_signals", "run"]

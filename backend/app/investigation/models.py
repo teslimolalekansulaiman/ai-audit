@@ -1390,6 +1390,11 @@ class Hypothesis(Base):
     #: populate a request item rather than sitting in prose nobody acts on.
     would_settle_it: Mapped[list] = mapped_column(ARRAY(Text), nullable=False, default=list)
 
+    #: What the signal put at stake when it was last raised, where that is
+    #: calculable. Refreshed each round rather than frozen, because the figure
+    #: moves when the taxpayer sends a corrected register - and never zeroed
+    #: when it cannot be worked out, which would read as "nothing at stake".
+    amount_at_stake: Mapped[Decimal | None] = _money(nullable=True)
     priority: Mapped[Priority | None] = mapped_column(
         SAEnum(Priority, name="priority", create_type=False), nullable=True
     )

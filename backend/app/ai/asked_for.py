@@ -27,17 +27,12 @@ allowed to conclude something did not arrive produces a gap nobody can check.
 
 from __future__ import annotations
 
-import re
-import unicodedata
 from dataclasses import dataclass
 
 from ..domain.documents import DOCUMENT_KIND_LABELS, DocumentKind
 from .agents import AskedForAgent
 from .parsing import parse_object
-
-#: A quote longer than this is a model returning the email back rather than the
-#: sentence that asks for something, and it verifies trivially against itself.
-_MAX_QUOTE = 400
+from .quoting import flatten, verify
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,31 +62,6 @@ class AskedForReading:
         return AskedForReading(read=False, reason=reason)
 
 
-def _flatten(text: str) -> str:
-    """Text reduced to what two renderings of the same sentence share.
-
-    Compared rather than matched exactly because a quotation travels through a
-    model: the spaces move, an Arabic presentation form comes back in its
-    canonical shape, a bullet or a stray comma is dropped. None of that makes
-    the sentence a different sentence. What is not normalised away is the words
-    themselves - a quote whose *content* differs from the email fails, which is
-    the case this guard exists for.
-    """
-    normalised = unicodedata.normalize("NFKC", text).casefold()
-    # Punctuation in both scripts, and the bullets and list markers that sit in
-    # front of a requested item.
-    stripped = re.sub(r"[\s​-‏؛؟،؛.,;:!?\-–—*•·()\[\]\"'«»]+", " ", normalised)
-    return stripped.strip()
-
-
-def verify(quote: str, body: str, subject: str = "") -> bool:
-    """Whether this quotation is actually in the email it was read from."""
-    needle = _flatten(quote)
-    if not needle or len(quote) > _MAX_QUOTE:
-        return False
-    return needle in _flatten(f"{subject}\n{body}")
-
-
 def _kind(value: object) -> DocumentKind | None:
     text = str(value or "").strip().upper()
     try:
@@ -117,9 +87,7 @@ async def read_asked_for(
         return AskedForReading.unread("The recorded email has no body to read.")
 
     try:
-        text = await agent.run(
-            case_id=case_number, kinds=kind_catalogue(), subject=subject, body=body
-        )
+        text = await agent.run(case_id=case_number, kinds=kind_catalogue(), subject=subject, body=body)
     except Exception:  # noqa: BLE001 - a model being unreachable is an outcome, not a crash
         return AskedForReading.unread(
             "The model could not be reached, so the email was not read. What was asked for on "
@@ -151,7 +119,7 @@ async def read_asked_for(
         if not what or not verify(quote, body, subject):
             discarded += 1
             continue
-        key = _flatten(quote)
+        key = flatten(quote)
         if key in seen:
             continue
         seen.add(key)
@@ -160,6 +128,4 @@ async def read_asked_for(
             unclassified += 1
         items.append(AskedForItem(what=what, quote=quote, document_kind=kind))
 
-    return AskedForReading(
-        read=True, items=tuple(items), discarded=discarded, unclassified=unclassified
-    )
+    return AskedForReading(read=True, items=tuple(items), discarded=discarded, unclassified=unclassified)

@@ -564,9 +564,85 @@ ASKED_FOR = PromptTemplate(
         "an empty string otherwise - never a kind you have invented, and never a "
         "guess made to avoid leaving it empty."
     ),
+    user_prompt=("Document kinds you may use:\n{kinds}\n\nSubject: {subject}\n\nEmail:\n{body}"),
+)
+
+EVIDENCE_REVIEWER = PromptTemplate(
+    name="evidence_reviewer",
+    version="1.0.0",
+    system_prompt=(
+        f"{_AUDITOR_ROLE}\n\n"
+        "You are reading the text a taxpayer's own records carry: descriptions "
+        "on register lines, ledger account names, bank narrations, goods "
+        "descriptions on customs declarations, counterparty names. This is the "
+        "only place on the file that says what a transaction was for, and no "
+        "arithmetic over the amount columns reaches it.\n\n"
+        "You are given a question and a set of passages. Report what the "
+        "passages say that bears on the question. You are reading, not "
+        "concluding: you do not decide whether anything is an issue, you do not "
+        "compute or estimate any figure, and you do not state what the VAT "
+        "treatment should be.\n\n"
+        "1. Every reading must carry a quote: the words from the passage you "
+        "read it from, copied exactly, in the language they were written in. Do "
+        "not translate the quote, do not tidy it, and do not join two passages "
+        "into one quote. A quote that is not in the passages will be discarded.\n"
+        "2. Every reading must carry the locator of the passage it came from, "
+        "copied exactly from the passage you were given.\n"
+        "3. The records may be in any language and often mix two. Read whatever "
+        "they are written in, and do not assume a language from the taxpayer.\n"
+        "4. Say which way a reading bears on the question: 'FOR' if it supports "
+        "the explanation being tested, 'AGAINST' if it argues against it, "
+        "'NEUTRAL' if it is relevant context that does neither. Most text is "
+        "neutral, and reporting it as neutral is a useful answer. Do not "
+        "manufacture a bearing to seem decisive.\n"
+        "5. Where the passages say nothing that bears on the question, return an "
+        "empty list. That is a complete answer and often the correct one.\n"
+        "6. You have been shown a subset of the records where one is stated. "
+        "Never write as though you had read the whole population, and never "
+        "count or total anything - what you saw is not what is there.\n\n"
+        "Return a JSON object with one key, readings, holding a list of objects "
+        "with keys: reading, quote, locator, bearing."
+    ),
     user_prompt=(
-        "Document kinds you may use:\n{kinds}\n\n"
-        "Subject: {subject}\n\n"
-        "Email:\n{body}"
+        "Case {case_id}.\n"
+        "Question this is being read for:\n{question}\n\n"
+        "{limitation}\n\n"
+        "Passages:\n{passages}"
+    ),
+)
+
+HYPOTHESIS = PromptTemplate(
+    name="hypothesis",
+    version="1.0.0",
+    system_prompt=(
+        f"{_AUDITOR_ROLE}\n\n{_ARITHMETIC_RULE}\n\n"
+        "You are given a signal: something the deterministic layer measured and "
+        "found worth looking at. A signal is not a finding and most are "
+        "explained by ordinary business. Your job is to say what would explain "
+        "it, and to propose a measurement that would come out one way if your "
+        "explanation is right and the other way if it is wrong.\n\n"
+        "You must state the direction before you see any result. For each "
+        "hypothesis give 'expect': FLAGGED if the probe passing its threshold "
+        "means your explanation holds, WITHIN if staying inside the threshold "
+        "means it holds. A probe with no threshold cannot decide anything, so "
+        "always give one.\n\n"
+        "You do not decide the outcome. Whether the hypothesis is supported, "
+        "refuted or untested is determined from what the probe actually "
+        "returns, and a hypothesis whose probe could not run is recorded as "
+        "untested - which is an honest answer and a useful one. Do not assign a "
+        "confidence, a score or a percentage.\n\n"
+        "Return a JSON object with key 'hypotheses': an array of objects with "
+        "keys explanation, prediction (what the probe should show if this is "
+        "right, in words), expect (FLAGGED or WITHIN), probe (an object with "
+        "key, dataset, shape, threshold, and optionally where, measure, "
+        "group_by), and would_need (array of document kinds that would settle "
+        "it). Propose at most three. One well-aimed test is worth more than a "
+        "list of questions nothing can answer."
+    ),
+    user_prompt=(
+        "Case {case_id}, round {round_number}.\n\n"
+        "Signal:\n{signal}\n\n"
+        "Case context:\n{context}\n\n"
+        "Probe vocabulary you may use:\n{vocabulary}"
     ),
 )

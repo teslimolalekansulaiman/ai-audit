@@ -237,3 +237,30 @@ class CaseDraftAgent(Agent):
     async def run(self, *, activities: str, sizes: str, seed: str) -> str:
         # No case_id: this runs before a case exists.
         return await self._complete(case_id=None, activities=activities, sizes=sizes, seed=seed)
+
+
+class EvidenceReviewerAgent(Agent):
+    """Reads the narrative text in a case's documents - all of them.
+
+    Bound to DOCUMENT_ANALYSIS rather than AUDIT_REASONING because the task is
+    comprehension of a document rather than judgement about an audit, and the
+    two are configured to different models on purpose: a deployment can put a
+    cheaper long-context model on reading and keep its strongest one for the
+    reasoning that follows.
+
+    What it returns is checked before any of it counts. Every reading quotes
+    the words it was read from and names the passage it came from, and both are
+    verified against what was actually sent - see :mod:`app.ai.evidence`.
+    """
+
+    spec = AgentSpec(
+        name="evidence_reviewer",
+        role=ModelRole.DOCUMENT_ANALYSIS,
+        prompt=prompts.EVIDENCE_REVIEWER,
+        requires=requires(Capability.JSON_OUTPUT),
+    )
+
+    async def run(self, *, case_id: str, question: str, limitation: str, passages: str) -> str:
+        return await self._complete(
+            case_id=case_id, question=question, limitation=limitation, passages=passages
+        )
