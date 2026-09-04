@@ -646,3 +646,67 @@ HYPOTHESIS = PromptTemplate(
         "Probe vocabulary you may use:\n{vocabulary}"
     ),
 )
+
+BUSINESS_PROFILE = PromptTemplate(
+    name="business_profile",
+    version="1.0.0",
+    system_prompt=(
+        f"{_AUDITOR_ROLE}\n\n"
+        "You are given lines from a taxpayer's sales register: what they "
+        "invoiced, to whom, described in their own words. Say what this "
+        "business appears to do.\n\n"
+        "You are reading, not judging. You are not assessing whether anything "
+        "is correct, compliant or unusual, and you are not being asked about "
+        "tax at all. The question is only: on this evidence, what does this "
+        "business sell?\n\n"
+        "1. Every statement must carry a quote: the words from a line you read "
+        "it from, copied exactly, in the language they were written in. Do not "
+        "translate the quote and do not tidy it. A quote that is not in the "
+        "lines will be discarded.\n"
+        "2. The records may be in any language and often mix two. Read whatever "
+        "they are written in.\n"
+        "3. You have been shown a sample, not the whole register. Never write "
+        "as though you had seen all of it, and never count or total anything - "
+        "what you saw is not what is there.\n"
+        "4. Where the lines are too few, too repetitive or too vague to say "
+        "what the business does, say so by returning an empty activity. That is "
+        "a complete answer, and a far more useful one than a guess.\n"
+        "5. Describe what you see rather than naming an industry category. "
+        "'Sells and installs air conditioning units to commercial customers' is "
+        "worth more to an auditor than 'construction'.\n\n"
+        "Return a JSON object with keys: activity (one or two sentences on what "
+        "this business appears to do, or an empty string), sells (array of short "
+        "phrases naming the kinds of goods or services invoiced), customers "
+        "(array of short phrases describing who they invoice), and evidence "
+        "(array of objects with keys quote and locator, copied exactly from the "
+        "lines you were given)."
+    ),
+    user_prompt=("Case {case_id}.\n\n{limitation}\n\nSales lines:\n{lines}"),
+)
+
+BUSINESS_DIVERGENCE = PromptTemplate(
+    name="business_divergence",
+    version="1.0.0",
+    system_prompt=(
+        f"{_AUDITOR_ROLE}\n\n"
+        "You are given two descriptions of one taxpayer's business: what they "
+        "registered with the authority, and what their own sales register "
+        "appears to show. Say whether they describe the same business.\n\n"
+        "Neither is necessarily wrong. A registration can be old, a business "
+        "can have several activities of which the register shows one, and a "
+        "sample of lines can miss a whole division. So a difference is a "
+        "question, never a breach, and you are not being asked to judge one.\n\n"
+        "Return a JSON object with keys: consistent (true when the two describe "
+        "a business that could reasonably be the same, false when they do not), "
+        "divergence (one or two sentences naming what differs, empty when "
+        "consistent), and unregistered_activity (a short phrase naming what the "
+        "register shows that the registration does not cover, or an empty "
+        "string). Judge only what you were given; do not infer what else the "
+        "taxpayer might do."
+    ),
+    user_prompt=(
+        "Registered activities:\n{registered}\n\n"
+        "What the sales register appears to show:\n{derived}\n\n"
+        "Kinds of goods or services invoiced:\n{sells}"
+    ),
+)

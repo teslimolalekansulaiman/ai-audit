@@ -264,3 +264,44 @@ class EvidenceReviewerAgent(Agent):
         return await self._complete(
             case_id=case_id, question=question, limitation=limitation, passages=passages
         )
+
+
+class BusinessProfileAgent(Agent):
+    """Reads what a taxpayer sells out of their own sales register.
+
+    Deliberately never shown the registered activity. A model given "division
+    41 - construction of buildings" and asked what the business does will
+    describe a construction company, whatever the lines say, and the comparison
+    against the registration would then be the registration compared with
+    itself. Blind derivation is what makes the cross-check mean anything.
+    """
+
+    spec = AgentSpec(
+        name="business_profile",
+        role=ModelRole.DOCUMENT_ANALYSIS,
+        prompt=prompts.BUSINESS_PROFILE,
+        requires=requires(Capability.JSON_OUTPUT),
+    )
+
+    async def run(self, *, case_id: str, limitation: str, lines: str) -> str:
+        return await self._complete(case_id=case_id, limitation=limitation, lines=lines)
+
+
+class BusinessDivergenceAgent(Agent):
+    """Compares what was registered against what the register appears to show.
+
+    A separate call from the derivation, for the reason above: the two facts
+    have to reach a model at different times or the second one contaminates the
+    first. This one is shown both, and asked only whether they could be the
+    same business - never whether anything is wrong.
+    """
+
+    spec = AgentSpec(
+        name="business_divergence",
+        role=ModelRole.AUDIT_REASONING,
+        prompt=prompts.BUSINESS_DIVERGENCE,
+        requires=requires(Capability.JSON_OUTPUT),
+    )
+
+    async def run(self, *, case_id: str, registered: str, derived: str, sells: str) -> str:
+        return await self._complete(case_id=case_id, registered=registered, derived=derived, sells=sells)

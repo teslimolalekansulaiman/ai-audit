@@ -645,24 +645,46 @@ class SignalOrigin(StrEnum):
     CROSS_DOCUMENT_OBSERVATION = "CROSS_DOCUMENT_OBSERVATION"
     #: A reconciliation left an amount it could not explain.
     RECONCILIATION_DIFFERENCE = "RECONCILIATION_DIFFERENCE"
+    #: Something read in the documents' own text: a description that does not
+    #: fit what this business appears to do, a registration that does not match
+    #: what the register shows. The first origin that needs a model, and the
+    #: first that can raise a question with every deterministic check passing -
+    #: which is the whole reason it exists. A register of blocked expenses foots
+    #: perfectly, computes VAT at the right rate and reconciles to the riyal.
+    DOCUMENT_READING = "DOCUMENT_READING"
+    #: A provision in the corpus that imposes a condition this file could be
+    #: tested against. Comes from the regulations rather than from the data, so
+    #: it reaches obligations no rule in the spec was written for.
+    REGULATORY_CONDITION = "REGULATORY_CONDITION"
     #: The auditor saw something and said so. Needs no other justification.
     AUDITOR_RAISED = "AUDITOR_RAISED"
 
 
-#: The origins that are computed rather than judged - every one except the
-#: auditor's. Named once so the distinction is enforceable rather than a comment
-#: somebody has to remember, and so the panel can say which questions survive a
-#: deployment with no model configured at all.
+#: The origins that are arithmetic: they reproduce, and they stand up on a
+#: deployment with no model configured at all. Named once so the distinction is
+#: enforceable rather than a comment somebody has to remember.
 #:
 #: A reconciliation difference belongs here with the other two. It is a
 #: statement about a bridge rather than about a population, which changes how it
 #: reads and not whether it was measured.
+#:
+#: DOCUMENT_READING and REGULATORY_CONDITION deliberately do not, however
+#: carefully their readings are quoted and verified. A quotation proves the
+#: words exist; that a description is inconsistent with this business, or that a
+#: provision reaches this file, is a judgement. Putting either in this set would
+#: let a model's reading be reported to an auditor as a measurement.
 MEASURED_ORIGINS: frozenset[SignalOrigin] = frozenset(
     {
         SignalOrigin.DETERMINISTIC_EXCEPTION,
         SignalOrigin.CROSS_DOCUMENT_OBSERVATION,
         SignalOrigin.RECONCILIATION_DIFFERENCE,
     }
+)
+
+#: The origins a model produced. Distinct from "not measured", which also
+#: catches the auditor: a screen has three things to tell apart, not two.
+READ_ORIGINS: frozenset[SignalOrigin] = frozenset(
+    {SignalOrigin.DOCUMENT_READING, SignalOrigin.REGULATORY_CONDITION}
 )
 
 

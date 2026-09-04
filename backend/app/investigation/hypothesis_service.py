@@ -28,7 +28,7 @@ from ..ai.regulation import RegulationSource, null_source
 from ..domain.documents import DocumentKind
 from ..llm import LLMService
 from ..rules.triangle import triangle
-from . import coordinator
+from . import business_service, coordinator
 from . import schemas as S
 from .enums import (
     MEASURED_ORIGINS,
@@ -84,12 +84,18 @@ async def _observations(
 
 
 async def signals_for(session: AsyncSession, case_id: uuid.UUID, round_number: int | None) -> list[Signal]:
-    """Every signal the arithmetic raises on this case. No model involved.
+    """Every signal on this case, without calling a model.
 
-    Both sources are computed: the round's own observations, and the triangles,
-    which are the only place in this codebase where two independent sources are
-    compared against each other rather than a population being checked against
-    itself.
+    Three of the sources are arithmetic: the round's own observations, and the
+    triangles - the only place in this codebase where two independent sources
+    are compared against each other rather than a population being checked
+    against itself.
+
+    The fourth is read rather than computed, and reaches here only because it
+    was already read and stored: a business profile that does not match the
+    registration. Reading that row is not a model call, so this function still
+    answers with no model configured - it just answers with fewer signals,
+    which is the degradation the whole arrangement is built around.
     """
     snapshot = await case_context.build(session, case_id, round_number=round_number)
     if snapshot is None:
@@ -105,7 +111,12 @@ async def signals_for(session: AsyncSession, case_id: uuid.UUID, round_number: i
     except Exception:  # noqa: BLE001 - a case with no register has no triangle
         triangles = []
 
-    return collect(observations=snapshot.observations, triangles=triangles)
+    raised: list[Signal] = []
+    divergence = business_service.divergence_signal(await business_service.read(session, case_id))
+    if divergence is not None:
+        raised.append(divergence)
+
+    return collect(observations=snapshot.observations, triangles=triangles, raised=raised)
 
 
 async def view(session: AsyncSession, case_id: uuid.UUID, round_number: int | None) -> S.InvestigationView:
@@ -239,6 +250,12 @@ async def investigate(
     round_ = await session.get(InvestigationRound, snapshot.round.round_id)
     if round_ is None:
         return None, "There is no completed round to investigate."
+
+    # What this business does, before anything is asked about it. The profile
+    # is the premise a description-derived observation stands on, and building
+    # it first is what lets the same pass both raise those observations and
+    # show the auditor what they were drawn against.
+    await business_service.build(session, case_id=case_id, context=snapshot, llm=llm)
 
     signals = await signals_for(session, case_id, round_number)
     outcome = await coordinator.run(

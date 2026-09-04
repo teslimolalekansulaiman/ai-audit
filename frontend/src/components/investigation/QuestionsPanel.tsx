@@ -14,9 +14,10 @@ import { Chip, EmptyState, Notice, Panel } from './primitives'
  *
  * Three things are surfaced that a conclusion-shaped panel would hide.
  *
- * **Where the reason to look came from.** Two of the four origins need no model
- * at all, and the badge says which - so an auditor on a deployment with no
- * model configured can see that the arithmetic still raised everything it can.
+ * **Where the reason to look came from.** Three of the six origins are
+ * arithmetic and need no model at all, two are a model's reading of the
+ * documents or the regulations, and one is the auditor. The badge says which,
+ * because how hard to look at a question depends on what raised it.
  *
  * **What was refused.** The history shows the moves the gate blocked, not only
  * the ones it allowed. A model that keeps proposing conclusions it has not
@@ -52,7 +53,28 @@ const ORIGIN_LABEL: Record<string, string> = {
   DETERMINISTIC_EXCEPTION: 'A rule fired',
   CROSS_DOCUMENT_OBSERVATION: 'Two sources disagree',
   RECONCILIATION_DIFFERENCE: 'A reconciliation would not close',
+  DOCUMENT_READING: 'Read in the documents',
+  REGULATORY_CONDITION: 'A regulation applies',
   AUDITOR_RAISED: 'Raised by the auditor',
+}
+
+/**
+ * Three states, not two.
+ *
+ * "Measured" and "not measured" was enough while the only thing that was not
+ * measured was the auditor. A question a model read out of a description is
+ * neither: the quotation behind it proves the words exist, but that they are
+ * inconsistent with this business is a judgement, and an auditor deciding how
+ * hard to look needs to know which of the three they have.
+ */
+const MODEL_READ: readonly string[] = ['DOCUMENT_READING', 'REGULATORY_CONDITION']
+
+function provenance(origin: string, measured: boolean): string {
+  if (measured) return 'Computed. This question stands up with no model configured.'
+  if (MODEL_READ.includes(origin)) {
+    return 'Read by a model from the documents or the regulations, and quoted back against them. A reading, not a measurement.'
+  }
+  return 'Raised by a person, and does not claim to be anything else.'
 }
 
 const BEARING_TONE: Record<string, string> = {
@@ -276,11 +298,7 @@ function QuestionRow({
             <Chip
               label={ORIGIN_LABEL[hypothesis.origin] ?? humanise(hypothesis.origin)}
               tone="bg-slate-50 text-slate-600 ring-slate-200"
-              title={
-                hypothesis.measured
-                  ? 'Computed. This question stands up with no model configured.'
-                  : 'Raised by a person, and does not claim to be anything else.'
-              }
+              title={provenance(hypothesis.origin, hypothesis.measured)}
             />
             {hypothesis.priority ? (
               <Chip

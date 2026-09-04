@@ -1205,6 +1205,8 @@ export type SignalOrigin =
   | 'DETERMINISTIC_EXCEPTION'
   | 'CROSS_DOCUMENT_OBSERVATION'
   | 'RECONCILIATION_DIFFERENCE'
+  | 'DOCUMENT_READING'
+  | 'REGULATORY_CONDITION'
   | 'AUDITOR_RAISED'
 
 /** How far a question has got. The last two are an auditor's alone. */

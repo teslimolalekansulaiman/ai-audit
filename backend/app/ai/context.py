@@ -35,6 +35,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..domain.documents import DocumentKind
+from ..domain.gastat import activity_label
 from ..investigation.enums import (
     DatasetKind,
     FlagStatus,
@@ -58,7 +59,7 @@ from ..investigation.models import (
     RuleResult,
     TaxpayerRequest,
 )
-from ..models import AuditCase, Taxpayer
+from ..models import AuditCase, Taxpayer, TaxpayerActivity
 
 
 class RefKind(StrEnum):
@@ -173,7 +174,20 @@ class Observation:
 
 @dataclass(frozen=True, slots=True)
 class CaseFacts:
-    """Who and what the case is about. No taxpayer detail beyond identity."""
+    """Who and what the case is about, and what the taxpayer is registered to do.
+
+    The registered activity is here for one reason: it is the only statement
+    about what this taxpayer does that the file cannot contradict by being
+    wrong. Everything else about their business has to be read out of the
+    documents they sent, and a register can be incomplete, mislabelled or
+    simply describe a business that has moved on from its registration.
+
+    That makes it a cross-check rather than the answer. A purchase that looks
+    out of place against a *derived* profile might just mean the profile was
+    read off too few lines; one that looks out of place against both the
+    derived profile and the registration is a different kind of observation.
+    Neither is a finding.
+    """
 
     case_id: uuid.UUID
     case_number: str
@@ -183,6 +197,9 @@ class CaseFacts:
     period_to: date | None
     status: str
     creation_reason: str
+    #: GASTAT (ISIC Rev. 4) divisions, primary first, rendered with their
+    #: catalogue labels. Empty where the taxpayer registered none.
+    registered_activities: tuple[str, ...] = ()
 
     def as_dict(self) -> dict:
         return {
@@ -193,6 +210,7 @@ class CaseFacts:
             "period_to": self.period_to.isoformat() if self.period_to else None,
             "status": self.status,
             "creation_reason": self.creation_reason,
+            "registered_activities": list(self.registered_activities),
         }
 
 
@@ -406,6 +424,7 @@ async def build(
         period_to=case.tax_period_to,
         status=case.status.value,
         creation_reason=case.creation_reason or "",
+        registered_activities=await _activities(session, case.taxpayer_id),
     )
 
     observations: list[Observation] = []
@@ -429,6 +448,28 @@ async def build(
         findings=await _findings(session, case_id),
         decided=await _decided(session, case_id),
     )
+
+
+async def _activities(session: AsyncSession, taxpayer_id: uuid.UUID) -> tuple[str, ...]:
+    """The taxpayer's registered divisions, primary first, with their labels.
+
+    Rendered through the catalogue rather than passed as bare codes: "41" means
+    nothing to a model, and asking one to recall what ISIC division 41 covers
+    would be inviting it to supply a fact from memory that the catalogue holds
+    already.
+    """
+    codes = (
+        (
+            await session.execute(
+                select(TaxpayerActivity.activity_code)
+                .where(TaxpayerActivity.taxpayer_id == taxpayer_id)
+                .order_by(TaxpayerActivity.position)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return tuple(activity_label(code) for code in codes)
 
 
 async def _round(

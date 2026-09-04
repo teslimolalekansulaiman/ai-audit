@@ -1416,6 +1416,91 @@ class Hypothesis(Base):
     )
 
 
+class BusinessProfile(Base):
+    """What the taxpayer appears to do, read off their own sales register.
+
+    The premise every description-derived observation rests on. "This purchase
+    is inconsistent with the business" is unarguable; "this purchase is
+    inconsistent with a business the sales register shows selling air
+    conditioning installation, read off 120 of 4,200 lines" can be argued with
+    in three separate places - and one of them is this row.
+
+    That is why it is stored rather than recomputed per question. An auditor
+    who disagrees with the premise should be able to correct it once, not
+    reject fourteen observations that each restate it. :attr:`confirmed_at`
+    marks that they have looked; :attr:`auditor_activity` replaces the reading
+    when they disagree, and from that point it is the auditor's statement and
+    nothing overwrites it.
+
+    Derived from *sales* deliberately. The profile exists to test purchases
+    against, and a profile built from purchases absorbs whatever is unusual in
+    them - a block of entertainment invoices becomes "this business does
+    hospitality", and then nothing in it looks out of place.
+    """
+
+    __tablename__ = "business_profiles"
+    __table_args__ = (UniqueConstraint("case_id", name="uq_business_profile_case"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("audit_cases.id", ondelete="CASCADE"), index=True)
+
+    #: True when a model read the register. False carries the reason instead.
+    read: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    reason: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+
+    #: What the register appears to show, in the reader's own words.
+    activity: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    sells: Mapped[list] = mapped_column(ARRAY(Text), nullable=False, server_default="{}")
+    customers: Mapped[list] = mapped_column(ARRAY(Text), nullable=False, server_default="{}")
+    #: The lines it was read from: quote and locator, so the premise itself can
+    #: be checked against the file rather than taken.
+    support: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
+
+    #: How far the reading goes. A profile off 12 lines and one off 400 are
+    #: different claims and the screen has to be able to say which.
+    lines_read: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    basis: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    unquoted: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+
+    #: The registration at the time of reading, snapshotted: the cross-check
+    #: has to stay legible after the taxpayer record is edited.
+    registered_activities: Mapped[list] = mapped_column(ARRAY(Text), nullable=False, server_default="{}")
+    #: Null where the comparison could not be made - no registration on file,
+    #: or nothing readable to compare it with.
+    consistent: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    divergence: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    unregistered_activity: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    divergence_reason: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+
+    #: The auditor's own statement of what the business does, which supersedes
+    #: the reading entirely. Empty until they write one.
+    auditor_activity: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    confirmed_by: Mapped[str] = mapped_column(String(120), nullable=False, server_default="")
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    model_role: Mapped[str] = mapped_column(String(64), nullable=False, server_default="")
+    adapter: Mapped[str] = mapped_column(String(64), nullable=False, server_default="")
+    model: Mapped[str] = mapped_column(String(128), nullable=False, server_default="")
+    prompt_version: Mapped[str] = mapped_column(String(32), nullable=False, server_default="")
+    created_at: Mapped[datetime] = _now()
+    updated_at: Mapped[datetime] = _now()
+
+    @property
+    def stated(self) -> str:
+        """What the rest of the investigation should treat as the premise.
+
+        The auditor's wording where they gave one, the reading otherwise. A
+        single accessor because every caller wants the same precedence and one
+        of them will otherwise get it backwards.
+
+        Both are read through ``or ""``: a server_default fills a column at
+        INSERT, so a row constructed in Python and not yet flushed carries None
+        in every one of them, and the premise is read on exactly that row when
+        a profile is built and used in the same pass.
+        """
+        return (self.auditor_activity or "").strip() or (self.activity or "").strip()
+
+
 class HypothesisAssessment(Base):
     """One specialist's answer to one question about one hypothesis.
 
