@@ -1,30 +1,38 @@
 import { useEffect, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import type {
-  AskedItem, AskReading, AskReadingItem, AskState, CompletenessGap, CompletenessView,
-  DocumentKindOption,
+  AskedItem, AskState, CompletenessGap, CompletenessView, DocumentKindOption,
 } from '../../investigation/types'
 import { StateNotice } from '../StateNotice'
+import { AskedForReview } from './CompletenessAskReview'
+import { ReplyLine, TaxpayerReplies } from './CompletenessReplies'
 import { Chip, EmptyState, Notice, Panel } from './primitives'
 
 /**
- * The ask and the answers, set against each other.
+ * Did we get what we asked for, and did it come back in the shape we sent it in.
  *
- * Both halves were already on the case and nobody had read them together: the
- * email the auditor sent with the schedules attached, and the pack that came
- * back. What sits between them is the question asked before any figure is
- * looked at - did we get what we asked for, and did it come back in the shape
- * we sent it in.
+ * Two questions, and the screen answers both in a sentence before anything else
+ * appears. Underneath them is one ledger with one row per thing asked for,
+ * because those two questions are two columns of the same row: a missing
+ * register and a reordered column are different problems needing different
+ * actions, and a single flat list of "differences" made an auditor sort them
+ * out by hand.
  *
- * Nothing here is a finding. A schedule two columns short is a fact about the
- * file, and whether that is an export limitation, a different accounting
- * system or something worse is the audit, not this screen. So the gaps carry
- * no severity and no score, and the tab reports and stops.
+ * Three rules the layout enforces rather than implies.
  *
- * What it does insist on is saying what it could not read. A case with nothing
- * recorded and a case where everything matched both have an empty gap list,
- * and only one of them means anything - so the basis sits above the result
- * rather than under it.
+ * **Each fact appears once.** A missing purchase register used to be three
+ * entries - "Missing" on the ask list, "Not received" on the gap list, and an
+ * absence from a wall of filenames. Here it is one row, and the filenames live
+ * on the row that explains why they are there.
+ *
+ * **"Not checked" is an answer, and it is grey.** Shape can only be compared
+ * where a blank schedule went out, which is a minority of what is asked for. A
+ * blank cell for everything else reads exactly like a file that came back
+ * perfect, and those are opposite answers - so the cell says which.
+ *
+ * **Nothing here is a finding.** A schedule two columns short is a fact about
+ * the file; whether that is an export limitation, a different accounting system
+ * or something worse is the audit. The chips carry no severity and no score.
  */
 export function CompletenessTab({
   caseId,
@@ -38,7 +46,7 @@ export function CompletenessTab({
 }) {
   const [view, setView] = useState<CompletenessView | null>(null)
   const [error, setError] = useState<string | null>(null)
-  /** Bumped after a confirm, to pull the comparison forward without a reload. */
+  /** Bumped after a confirmation, to pull the comparison forward. */
   const [reload, setReload] = useState(0)
 
   useEffect(() => {
@@ -54,6 +62,8 @@ export function CompletenessTab({
     return () => { cancelled = true }
   }, [caseId, reload])
 
+  const refresh = () => setReload((count) => count + 1)
+
   if (error) return <StateNotice tone="error" title="Could not compare" message={error} />
   if (!view) {
     return (
@@ -67,165 +77,243 @@ export function CompletenessTab({
 
   if (view.notRun) {
     return (
-      <div className="space-y-5">
+      <div className="space-y-4">
         <EmptyState title="Nothing to compare against" message={view.notRun} />
-        <Basis view={view} />
+        <BasisLine view={view} />
+        <TaxpayerReplies caseId={caseId} asked={[]} onChanged={refresh} />
       </div>
     )
   }
 
-  const outstanding = view.asked.filter(
-    (item) => item.state === 'MISSING' || item.state === 'INCOMPLETE',
-  )
-
   return (
-    <div className="space-y-5">
-      <AskedForReview
-        caseId={caseId}
-        kindOptions={kindOptions}
-        onConfirmed={() => setReload((count) => count + 1)}
-      />
+    <div className="space-y-4">
+      <div className="grid gap-3 lg:grid-cols-2">
+        <AnswerCard {...arrivalAnswer(view.asked)} />
+        <AnswerCard {...shapeAnswer(view.asked, view.gaps)} />
+      </div>
 
-      <Basis view={view} />
+      <BasisLine view={view} />
 
-      <Panel
-        title={view.gaps.length ? `${view.gaps.length} difference(s)` : 'No differences found'}
-        subtitle={
-          view.gaps.length
-            ? 'Between what was asked for and what came back. None of this is a finding — what each one means is yours to decide.'
-            : 'Everything asked for on the record arrived, and the schedules came back in the shape they went out in.'
-        }
-      >
-        {view.gaps.length ? (
-          <ul className="divide-y divide-slate-100">
-            {view.gaps.map((gap, index) => <GapRow key={`${gap.code}:${index}`} gap={gap} />)}
-          </ul>
-        ) : (
-          <p className="px-5 py-6 text-sm text-slate-500">
-            Read this against the basis above: a comparison that could not read half the record
-            finds fewer differences than one that could.
-          </p>
-        )}
-      </Panel>
+      <AskedForReview caseId={caseId} kindOptions={kindOptions} onConfirmed={refresh} />
 
-      <Panel
-        title="What was asked for"
-        subtitle={
-          outstanding.length
-            ? `${outstanding.length} of ${view.asked.length} is missing or came back short.`
-            : `All ${view.asked.length} arrived in the shape they were asked for.`
-        }
-      >
-        {view.asked.length ? (
-          <ul className="divide-y divide-slate-100">
-            {view.asked.map((item, index) => <AskedRow key={`${item.source}:${index}`} item={item} />)}
-          </ul>
-        ) : (
-          <p className="px-5 py-6 text-sm text-slate-500">
-            Nothing on the record names a document. The email was recorded, and what it asks for
-            has not been read out of it — see the basis above.
-          </p>
-        )}
-      </Panel>
+      <Ledger caseId={caseId} view={view} onDrafted={refresh} />
 
-      <Panel
-        title="What the taxpayer sent"
-        subtitle="Everything attached to this case that did not go the other way."
-      >
-        {view.received.length ? (
-          <ul className="flex flex-wrap gap-2 px-5 py-4">
-            {view.received.map((filename) => (
-              <li key={filename}>
-                <Chip label={filename} tone="bg-slate-100 text-slate-700 ring-slate-200" />
+      <TaxpayerReplies caseId={caseId} asked={view.asked} onChanged={refresh} />
+
+      <Folds view={view} />
+    </div>
+  )
+}
+
+/* ------------------------------------------------------------- the answers */
+
+interface Answer {
+  question: string
+  verdict: string
+  segments: { count: number; colour: string; label: string }[]
+  note: string
+}
+
+const plural = (n: number, one: string, many?: string) => (n === 1 ? one : (many ?? `${one}s`))
+
+/**
+ * Did everything arrive.
+ *
+ * INCOMPLETE counts as arrived, because it did: the file is on the case and is
+ * short of what was asked. Reporting it as not received would overstate the
+ * gap, and it has its own answer in the second card.
+ */
+function arrivalAnswer(asked: AskedItem[]): Answer {
+  const here = asked.filter((i) => i.state === 'RECEIVED' || i.state === 'INCOMPLETE').length
+  const missing = asked.filter((i) => i.state === 'MISSING').length
+  const written = asked.filter((i) => i.state === 'ANSWERED_IN_REPLY').length
+  const open = asked.filter((i) => i.state === 'NEEDS_REVIEW').length
+
+  let verdict: string
+  if (missing) {
+    verdict = `No — ${missing} of ${asked.length} ${plural(missing, 'has', 'have')} not arrived.`
+  } else if (open) {
+    // Not "yes". Every document arrived, and something asked for is still
+    // unanswered - it just is not a document, so no file was ever going to
+    // settle it. Saying yes here is the overstatement this card exists to avoid.
+    verdict = `Every document asked for arrived. ${open} ${plural(open, 'ask is', 'asks are')} still open.`
+  } else {
+    verdict = `Yes — all ${here + written} arrived or were answered.`
+  }
+
+  const notes: string[] = []
+  if (written) {
+    notes.push(
+      `${written} ${plural(written, 'was', 'were')} asked for in words, not as a document, and ${plural(written, 'was', 'were')} answered in the taxpayer's reply.`,
+    )
+  }
+  if (open) {
+    notes.push(
+      `${open} ${plural(open, 'is', 'are')} something no file would settle and nobody has answered yet.`,
+    )
+  }
+
+  return {
+    question: 'Did we receive everything we asked for?',
+    verdict,
+    segments: [
+      { count: here, colour: 'bg-brand-600', label: 'Arrived' },
+      { count: missing, colour: 'bg-rose-600', label: 'Outstanding' },
+      { count: written, colour: 'bg-brand-200', label: 'Answered in writing' },
+      { count: open, colour: 'bg-slate-300', label: 'No file settles it' },
+    ].filter((segment) => segment.count > 0),
+    note: notes.join(' ') || 'Every row below carries the letter it was asked on.',
+  }
+}
+
+/**
+ * Did the structure change.
+ *
+ * The denominator is what was actually compared, which is the whole point of
+ * this card. A schedule that never came back cannot answer the question either
+ * way and is counted out of it rather than reported as changed; everything for
+ * which no blank schedule went out was never compared at all, and the note says
+ * so rather than letting an empty result read as "unchanged".
+ */
+function shapeAnswer(asked: AskedItem[], gaps: CompletenessGap[]): Answer {
+  const shapes = asked.map((item) => shapeOf(item, gaps))
+  const clean = shapes.filter((s) => s.tone === 'clean').length
+  const short = shapes.filter((s) => s.tone === 'short').length
+  const changed = shapes.filter((s) => s.tone === 'changed').length
+  const gone = shapes.filter((s) => s.tone === 'gone').length
+  const unchecked = shapes.filter((s) => s.tone === 'unchecked').length
+
+  const compared = clean + short + changed
+  const differing = short + changed
+
+  let verdict: string
+  if (!compared && !gone) {
+    verdict = 'Not checked — no blank schedule was sent.'
+  } else if (!compared) {
+    verdict = `Cannot say — ${plural(gone, 'the schedule we sent has', 'neither schedule has')} come back.`
+  } else if (differing) {
+    verdict = `Yes — ${differing} of the ${compared} ${plural(compared, 'schedule', 'schedules')} that came back changed shape.`
+  } else {
+    verdict = `No — ${plural(compared, 'the schedule', `all ${compared} schedules`)} came back as sent.`
+  }
+
+  const cannot: string[] = []
+  if (unchecked) cannot.push(`${unchecked} no blank schedule went out for`)
+  if (gone) cannot.push(`${gone} that ${plural(gone, 'has', 'have')} not come back`)
+
+  return {
+    question: 'Did the taxpayer change the structure of the documents?',
+    verdict,
+    segments: [
+      { count: clean, colour: 'bg-brand-600', label: 'As sent' },
+      { count: changed, colour: 'bg-sky-600', label: 'Changed' },
+      { count: short, colour: 'bg-amber-500', label: 'Came back short' },
+      { count: gone, colour: 'bg-rose-600', label: 'Never came back' },
+      { count: unchecked, colour: 'bg-slate-300', label: 'Not checked' },
+    ].filter((segment) => segment.count > 0),
+    note: cannot.length
+      ? `Shape could not be checked on ${cannot.join(', and ')} — there is nothing to compare against, which is not the same as unchanged.`
+      : 'Everything that arrived was compared against the schedule it was sent on.',
+  }
+}
+
+function AnswerCard({ question, verdict, segments, note }: Answer) {
+  const total = segments.reduce((sum, segment) => sum + segment.count, 0)
+  return (
+    <article className="flex flex-col gap-2.5 rounded-xl border border-slate-200 bg-white px-5 py-4">
+      <p className="text-xs font-medium text-slate-500">{question}</p>
+      <p className="text-lg leading-snug font-semibold text-balance text-slate-900">{verdict}</p>
+
+      {total ? (
+        <>
+          <div className="flex h-1.5 overflow-hidden rounded-full bg-slate-200">
+            {segments.map((segment) => (
+              <span
+                key={segment.label}
+                className={segment.colour}
+                style={{ width: `${(segment.count / total) * 100}%` }}
+                title={`${segment.label}: ${segment.count}`}
+              />
+            ))}
+          </div>
+          <ul className="flex flex-wrap gap-x-3.5 gap-y-1 text-[11px] text-slate-500">
+            {segments.map((segment) => (
+              <li key={segment.label} className="flex items-center gap-1.5">
+                <span className={`inline-block size-2 rounded-sm ${segment.colour}`} />
+                {segment.label}{' '}
+                <span className="font-mono font-semibold tabular-nums text-slate-700">
+                  {segment.count}
+                </span>
               </li>
             ))}
           </ul>
-        ) : (
-          <p className="px-5 py-6 text-sm text-slate-500">Nothing has been attached yet.</p>
-        )}
-      </Panel>
-    </div>
+        </>
+      ) : null}
+
+      <p className="text-xs leading-relaxed text-slate-500">{note}</p>
+    </article>
   )
 }
 
 /**
- * What the comparison could read, above the result rather than beneath it.
+ * What the comparison could read, in one line rather than four tiles.
  *
- * A clean screen means one of two completely different things, and the only
- * way to tell them apart is this.
+ * The counters were about our own record-keeping and sat above the answer they
+ * qualified. What has to be loud is the opposite: when something is waiting on
+ * a confirmation, this says what that absence *costs* - not "1 email awaits
+ * review" but how many things it asks for are not being checked.
  */
-function Basis({ view }: { view: CompletenessView }) {
+function BasisLine({ view }: { view: CompletenessView }) {
   const { basis } = view
+  const waiting = basis.lettersAwaitingReview + basis.repliesAwaitingReview
+
+  const read: string[] = []
+  if (basis.lettersRecorded) {
+    read.push(`${basis.lettersConfirmed} of ${basis.lettersRecorded} recorded ${plural(basis.lettersRecorded, 'email')} confirmed`)
+  }
+  if (basis.templatesSent) {
+    read.push(`${basis.templatesRead} of ${basis.templatesSent} sent ${plural(basis.templatesSent, 'schedule')} opened`)
+  }
+  if (basis.requestItems) read.push(`${basis.requestItems} request items`)
+  if (basis.repliesRecorded) {
+    read.push(`${basis.repliesConfirmed} of ${basis.repliesRecorded} ${plural(basis.repliesRecorded, 'reply', 'replies')} confirmed`)
+  }
+  read.push(`${basis.documentsReceived} ${plural(basis.documentsReceived, 'file')} received`)
+
+  if (waiting) {
+    return (
+      <Notice tone="warn">
+        <span className="font-medium">
+          {waiting} recorded {plural(waiting, 'message')} not yet confirmed, so nothing {plural(waiting, 'it says', 'they say')} is
+          counted in the answers above.
+        </span>{' '}
+        {basis.lettersReason || basis.repliesReason || 'Confirm the reading below to include it.'}{' '}
+        Compared against {read.join(' · ')}.
+      </Notice>
+    )
+  }
+
   return (
-    <div className="space-y-2">
-      <div className="grid gap-3 sm:grid-cols-4">
-        <Count
-          label="Emails recorded"
-          value={basis.lettersRecorded}
-          note={`${basis.lettersConfirmed} confirmed`}
-        />
-        <Count
-          label="Schedules sent"
-          value={basis.templatesSent}
-          note={`${basis.templatesRead} opened`}
-        />
-        <Count label="Request items" value={basis.requestItems} note="on the evidence request" />
-        <Count
-          label="Documents received"
-          value={basis.documentsReceived}
-          note="from the taxpayer"
-        />
-      </div>
-
-      {basis.lettersAwaitingReview > 0 ? (
-        <Notice tone="warn">
-          <span className="font-medium">
-            {basis.lettersAwaitingReview} of {basis.lettersRecorded} recorded email(s) await your
-            review.
-          </span>{' '}
-          {basis.lettersReason || 'Confirm what was read from them above to include them in the comparison.'}
-        </Notice>
-      ) : null}
-
-      {basis.quotesDiscarded > 0 ? (
-        <Notice>
-          {basis.quotesDiscarded} item(s) the model returned quoted words that are not in the email
-          they were read from, and were discarded rather than counted as things you asked for.
-        </Notice>
-      ) : null}
-
-      {basis.templatesUnreadable.length ? (
-        <Notice tone="warn">
-          <span className="font-medium">
-            {basis.templatesUnreadable.length} schedule(s) could not be opened,
-          </span>{' '}
-          so nothing that came back was compared against them: {basis.templatesUnreadable.join('; ')}.
-        </Notice>
-      ) : null}
-    </div>
+    <p className="rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-xs text-slate-500">
+      <span className="font-medium text-slate-700">Compared against everything on the record.</span>{' '}
+      {read.join(' · ')}.
+    </p>
   )
 }
 
-function Count({ label, value, note }: { label: string; value: number; note: string }) {
-  return (
-    <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
-      <p className="text-[11px] tracking-wide text-slate-500 uppercase">{label}</p>
-      <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-slate-900">{value}</p>
-      <p className="mt-0.5 text-[11px] text-slate-400">{note}</p>
-    </div>
-  )
-}
+/* -------------------------------------------------------------- the ledger */
 
-/** How each kind of difference reads on the screen. Never a severity. */
-const GAP_TONE: Record<string, string> = {
-  NOT_RECEIVED: 'bg-rose-50 text-rose-700 ring-rose-200',
-  TEMPLATE_NOT_RETURNED: 'bg-rose-50 text-rose-700 ring-rose-200',
-  SHEET_NOT_RETURNED: 'bg-rose-50 text-rose-700 ring-rose-200',
-  COLUMNS_REMOVED: 'bg-amber-50 text-amber-800 ring-amber-200',
-  COLUMNS_ADDED: 'bg-sky-50 text-sky-700 ring-sky-200',
-  COLUMNS_REORDERED: 'bg-sky-50 text-sky-700 ring-sky-200',
-  SHEET_RENAMED: 'bg-sky-50 text-sky-700 ring-sky-200',
-  ARRIVED_UNASKED: 'bg-slate-100 text-slate-600 ring-slate-200',
+/** Differences that describe the shape of a file rather than its absence. */
+const SHAPE_CODES = new Set([
+  'COLUMNS_REMOVED', 'COLUMNS_ADDED', 'COLUMNS_REORDERED', 'SHEET_RENAMED',
+  'SHEET_NOT_RETURNED', 'TEMPLATE_NOT_RETURNED',
+])
+
+type ShapeTone = 'clean' | 'changed' | 'short' | 'gone' | 'unchecked' | 'none'
+
+interface ShapeCell {
+  tone: ShapeTone
+  label: string
 }
 
 const GAP_LABELS: Record<string, string> = {
@@ -239,310 +327,422 @@ const GAP_LABELS: Record<string, string> = {
   ARRIVED_UNASKED: 'Arrived unasked',
 }
 
-function GapRow({ gap }: { gap: CompletenessGap }) {
-  return (
-    <li className="px-5 py-3.5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <p className="text-sm font-medium text-slate-900" dir="auto">{gap.headline}</p>
-        <Chip
-          label={GAP_LABELS[gap.code] ?? gap.code}
-          tone={GAP_TONE[gap.code] ?? 'bg-slate-100 text-slate-600 ring-slate-200'}
-        />
-      </div>
-      <p className="mt-1 text-xs text-slate-500" dir="auto">{gap.detail}</p>
-      {gap.evidence.length ? (
-        <ul className="mt-2 flex flex-wrap gap-1.5">
-          {gap.evidence.map((entry, index) => (
-            <li
-              key={`${entry}:${index}`}
-              dir="auto"
-              className="rounded bg-slate-50 px-1.5 py-0.5 font-mono text-[11px] text-slate-600"
-            >
-              {entry}
-            </li>
-          ))}
-        </ul>
-      ) : null}
-    </li>
-  )
+const SHAPE_TONE: Record<ShapeTone, string> = {
+  clean: 'bg-brand-50 text-brand-700 ring-brand-200',
+  changed: 'bg-sky-50 text-sky-700 ring-sky-200',
+  short: 'bg-amber-50 text-amber-800 ring-amber-200',
+  gone: 'bg-rose-50 text-rose-700 ring-rose-200',
+  unchecked: 'bg-slate-100 text-slate-500 ring-slate-200',
+  none: '',
+}
+
+function shapeGaps(item: AskedItem, gaps: CompletenessGap[]): CompletenessGap[] {
+  return gaps.filter((gap) => gap.askKey === item.key && SHAPE_CODES.has(gap.code))
 }
 
 /**
- * The four words, and the one thing the colours must not do.
+ * What the shape column says for one ask.
  *
- * "Needs auditor review" is the check saying it cannot decide, not a fault
- * found. Painting it the same red as Missing would have an auditor chase a
- * taxpayer over the checker's own uncertainty.
+ * The order matters. A schedule that never came back is reported as that rather
+ * than as unchecked, because the reason is different and so is the action. An
+ * ask for which no schedule went out is unchecked, and is never called
+ * unchanged - that is the claim this column exists to stop the screen making.
  */
-const ASK_STATE_TONE: Record<AskState, string> = {
+function shapeOf(item: AskedItem, gaps: CompletenessGap[]): ShapeCell {
+  const mine = shapeGaps(item, gaps)
+  if (mine.some((gap) => gap.code === 'TEMPLATE_NOT_RETURNED')) {
+    return { tone: 'gone', label: 'Never came back' }
+  }
+  if (!item.shapeChecked) {
+    return item.arrived
+      ? { tone: 'unchecked', label: 'Not checked' }
+      : { tone: 'none', label: '—' }
+  }
+  const removed = mine.find((gap) => gap.code === 'COLUMNS_REMOVED')
+  if (removed) {
+    return { tone: 'short', label: `${removed.evidence.length} ${plural(removed.evidence.length, 'column')} removed` }
+  }
+  if (mine.some((gap) => gap.code === 'SHEET_NOT_RETURNED')) {
+    return { tone: 'short', label: 'Sheet not returned' }
+  }
+  if (mine.length) {
+    return { tone: 'changed', label: GAP_LABELS[mine[0].code] ?? 'Changed' }
+  }
+  return { tone: 'clean', label: 'Unchanged' }
+}
+
+const ARRIVAL_TONE: Record<AskState, string> = {
   RECEIVED: 'bg-brand-50 text-brand-700 ring-brand-200',
+  INCOMPLETE: 'bg-brand-50 text-brand-700 ring-brand-200',
   MISSING: 'bg-rose-50 text-rose-700 ring-rose-200',
-  INCOMPLETE: 'bg-amber-50 text-amber-800 ring-amber-200',
   NEEDS_REVIEW: 'bg-slate-100 text-slate-600 ring-slate-200',
+  ANSWERED_IN_REPLY: 'bg-brand-50 text-brand-700 ring-brand-200',
 }
 
-function AskedRow({ item }: { item: AskedItem }) {
-  return (
-    <li className="px-5 py-3.5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <p className="text-sm text-slate-900" dir="auto">{item.what}</p>
-        <Chip label={item.stateLabel} tone={ASK_STATE_TONE[item.state]} />
-      </div>
-
-      <p className="mt-1 text-xs text-slate-500">
-        {item.sourceLabel}
-        {item.origin ? ` · ${item.origin}` : ''}
-        {item.documentLabel ? ` · ${item.documentLabel}` : ''}
-      </p>
-
-      {/* The words the model read it from, in the language they were written
-          in. Shown because an ask nobody can trace to the email is an ask an
-          auditor cannot argue with. */}
-      {item.quote ? (
-        <blockquote
-          dir="auto"
-          className="mt-2 border-l-2 border-slate-200 pl-3 text-xs text-slate-500 italic"
-        >
-          {item.quote}
-        </blockquote>
-      ) : null}
-
-      {item.answeredBy.length ? (
-        <p className="mt-1.5 text-xs text-slate-500">
-          Answered by {item.answeredBy.join(', ')}.
-        </p>
-      ) : null}
-    </li>
-  )
+/** What the arrival column says. INCOMPLETE arrived - its shortfall is the
+ *  other column's answer, and saying it twice is how one fact becomes two. */
+const ARRIVAL_LABEL: Record<AskState, string> = {
+  RECEIVED: 'Received',
+  INCOMPLETE: 'Received',
+  MISSING: 'Not received',
+  NEEDS_REVIEW: 'Not settled by a file',
+  ANSWERED_IN_REPLY: 'Answered in writing',
 }
 
-/* -------------------------------------------------------------- ask review */
-
-/** One item under edit on the review screen: the model's or the auditor's. */
-interface DraftItem {
-  what: string
-  quote: string
-  documentKind: string | null
-  kept: boolean
+const STRIPE: Record<string, string> = {
+  MISSING: 'border-l-rose-500',
+  INCOMPLETE: 'border-l-amber-400',
+  NEEDS_REVIEW: 'border-l-slate-200',
+  RECEIVED: 'border-l-transparent',
+  ANSWERED_IN_REPLY: 'border-l-transparent',
 }
 
-function draftFrom(item: AskReadingItem): DraftItem {
-  return { what: item.what, quote: item.quote, documentKind: item.documentKind, kept: true }
-}
+const needsChasing = (item: AskedItem) => item.state === 'MISSING' || item.state === 'INCOMPLETE'
 
-/**
- * The gate: nothing a model reads out of an email counts until this confirms it.
- *
- * A model reading an email is a proposal, not a fact about the case - it can
- * quote real words and still misread what they mean, and no amount of
- * checking a quotation against the source catches that. So every recorded
- * request letter sits here until an auditor has looked at what the model
- * made of it and confirmed, edited or dropped each line. Renders nothing once
- * there is nothing left to review, and nothing at all on a case with no
- * letters recorded.
- */
-function AskedForReview({
+function Ledger({
   caseId,
-  kindOptions,
-  onConfirmed,
+  view,
+  onDrafted,
 }: {
   caseId: string
-  kindOptions: DocumentKindOption[]
-  onConfirmed: () => void
+  view: CompletenessView
+  onDrafted: () => void
 }) {
-  const [readings, setReadings] = useState<AskReading[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [reload, setReload] = useState(0)
-
-  useEffect(() => {
-    let cancelled = false
-    investigationApi
-      .askedForReview(caseId)
-      .then((result) => { if (!cancelled) { setReadings(result); setError(null) } })
-      .catch((cause: unknown) => {
-        if (!cancelled) {
-          setError(cause instanceof Error ? cause.message : 'Could not read the recorded emails.')
-        }
-      })
-    return () => { cancelled = true }
-  }, [caseId, reload])
-
-  const refresh = () => setReload((count) => count + 1)
-  const confirmedHere = () => { refresh(); onConfirmed() }
-
-  if (error) return <Notice tone="warn">{error}</Notice>
-  if (!readings || readings.length === 0) return null
-
-  const pending = readings.filter((reading) => !reading.confirmed)
-  const reviewed = readings.filter((reading) => reading.confirmed)
-
-  if (pending.length === 0) {
-    return (
-      <details className="text-xs">
-        <summary className="cursor-pointer text-slate-600">
-          {reviewed.length} recorded email(s) reviewed and confirmed
-        </summary>
-        <ul className="mt-2 space-y-2">
-          {reviewed.map((reading) => (
-            <ReviewedLetter key={reading.correspondenceId} reading={reading} />
-          ))}
-        </ul>
-      </details>
-    )
-  }
+  const chase = view.asked.filter(needsChasing)
+  const settled = view.asked.filter(
+    (item) => item.state === 'RECEIVED' || item.state === 'ANSWERED_IN_REPLY',
+  )
+  const open = view.asked.filter((item) => item.state === 'NEEDS_REVIEW')
 
   return (
     <Panel
-      title={`${pending.length} recorded email(s) need your review`}
-      subtitle="What a model read them as asking for. Nothing here counts in the comparison below until you confirm it, edited or as read."
+      title="The ask ledger"
+      subtitle={
+        chase.length
+          ? `${chase.length} of ${view.asked.length} need something from the taxpayer. Nothing here is a finding — what each one means is yours to decide.`
+          : `All ${view.asked.length} arrived in the shape they were asked for.`
+      }
+      action={chase.length ? <FollowUpButton caseId={caseId} count={chase.length} onDrafted={onDrafted} /> : null}
     >
-      <div className="space-y-4 px-5 py-4">
-        {pending.map((reading) => (
-          <PendingLetter
-            key={reading.correspondenceId}
-            caseId={caseId}
-            reading={reading}
-            kindOptions={kindOptions}
-            onConfirmed={confirmedHere}
-            onReread={refresh}
-          />
-        ))}
-      </div>
+      {view.asked.length ? (
+        <div>
+          <div className="hidden grid-cols-[1fr_9rem_9rem_11rem_9rem] gap-3 border-b border-slate-200 bg-slate-50/60 px-5 py-2 text-[10px] font-semibold tracking-wider text-slate-400 uppercase lg:grid">
+            <span>What we asked for</span>
+            <span>Asked in</span>
+            <span>Arrived</span>
+            <span>Came back as</span>
+            <span>Shape</span>
+          </div>
+
+          {chase.length ? <Group tone="bg-rose-500" title="Needs chasing" count={chase.length} /> : null}
+          {chase.map((item) => <Row key={item.key} item={item} gaps={view.gaps} />)}
+
+          {settled.length ? (
+            <Group
+              tone="bg-brand-600"
+              title={chase.length ? 'Nothing to chase' : 'Everything asked for'}
+              count={settled.length}
+            />
+          ) : null}
+          {settled.map((item) => <Row key={item.key} item={item} gaps={view.gaps} />)}
+
+          {open.length ? (
+            <Group tone="bg-slate-400" title="Not settled by a document" count={open.length} />
+          ) : null}
+          {open.map((item) => <Row key={item.key} item={item} gaps={view.gaps} />)}
+        </div>
+      ) : (
+        <p className="px-5 py-6 text-sm text-slate-500">
+          Nothing on the record names a document. The emails were recorded, and what they ask for
+          has not been confirmed yet — see the line above.
+        </p>
+      )}
     </Panel>
   )
 }
 
-function ReviewedLetter({ reading }: { reading: AskReading }) {
+function Group({ tone, title, count }: { tone: string; title: string; count: number }) {
   return (
-    <li className="rounded-lg border border-slate-200 bg-white px-3 py-2">
-      <p className="text-xs font-medium text-slate-700" dir="auto">{reading.subject}</p>
-      <p className="mt-0.5 text-[11px] text-slate-400">
-        Confirmed by {reading.confirmedBy || 'an auditor'} — {reading.confirmedItems?.length ?? 0} item(s) kept.
-      </p>
-    </li>
+    <div className="flex items-center gap-2 border-y border-slate-200 bg-slate-50/70 px-5 py-1.5">
+      <span className={`inline-block size-1.5 rounded-full ${tone}`} />
+      <span className="text-[11px] font-semibold text-slate-700">{title}</span>
+      <span className="font-mono text-[11px] tabular-nums text-slate-400">{count}</span>
+    </div>
   )
 }
 
-function PendingLetter({
+function Row({ item, gaps }: { item: AskedItem; gaps: CompletenessGap[] }) {
+  const [open, setOpen] = useState(false)
+  const shape = shapeOf(item, gaps)
+  const mine = gaps.filter((gap) => gap.askKey === item.key)
+
+  return (
+    <div className={`border-b border-slate-100 border-l-2 last:border-b-0 ${STRIPE[item.state]}`}>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((current) => !current)}
+        className="grid w-full grid-cols-1 gap-x-3 gap-y-1.5 px-5 py-3 text-left hover:bg-slate-50/70 lg:grid-cols-[1fr_9rem_9rem_11rem_9rem] lg:items-center"
+      >
+        <span className="min-w-0">
+          <span className="block text-sm text-slate-900" dir="auto">{item.what}</span>
+          <span className="block text-[11px] text-slate-400">
+            {item.documentLabel || item.sourceLabel}
+          </span>
+        </span>
+
+        <span className="min-w-0 text-xs text-slate-600">
+          <span className="lg:hidden">Asked in: </span>
+          {item.sourceLabel}
+          {item.origin ? (
+            <span className="block text-slate-400" dir="auto">{item.origin}</span>
+          ) : null}
+        </span>
+
+        <span>
+          <Chip label={ARRIVAL_LABEL[item.state]} tone={ARRIVAL_TONE[item.state]} />
+        </span>
+
+        <span className="min-w-0 text-xs">
+          {item.answeredBy.length ? (
+            item.answeredBy.map((name) => (
+              <span key={name} className="block font-mono text-[11px] break-words text-slate-600">
+                {name}
+              </span>
+            ))
+          ) : (
+            <span className="text-slate-400">Nothing</span>
+          )}
+        </span>
+
+        <span>
+          {shape.tone === 'none' ? (
+            <span className="text-xs text-slate-400">—</span>
+          ) : (
+            <Chip label={shape.label} tone={SHAPE_TONE[shape.tone]} />
+          )}
+        </span>
+      </button>
+
+      {open ? (
+        <div className="border-t border-dashed border-slate-200 bg-slate-50/50 px-5 py-3.5">
+          <dl className="grid gap-x-4 gap-y-1.5 text-xs sm:grid-cols-[9rem_1fr]">
+            <dt className="text-slate-400">Asked for on</dt>
+            <dd className="text-slate-700" dir="auto">{item.origin || 'the record'}</dd>
+
+            {item.quote ? (
+              <>
+                <dt className="text-slate-400">Read from</dt>
+                <dd>
+                  <blockquote dir="auto" className="border-l-2 border-slate-200 pl-3 text-slate-500 italic">
+                    {item.quote}
+                  </blockquote>
+                </dd>
+              </>
+            ) : null}
+
+            <dt className="text-slate-400">Shape</dt>
+            <dd className="text-slate-700">
+              {item.shapeChecked
+                ? 'Compared against the blank schedule that went out.'
+                : item.arrived
+                  ? 'Not checked. No blank schedule went out for this, so there is nothing to compare its columns against — which is not a statement that the file is unchanged.'
+                  : 'Not applicable — nothing came back to compare.'}
+            </dd>
+          </dl>
+
+          {mine.length ? (
+            <ul className="mt-3 space-y-2">
+              {mine.map((gap, index) => (
+                <li key={`${gap.code}:${index}`} className="rounded-lg border border-slate-200 bg-white px-3 py-2">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <p className="text-xs font-medium text-slate-800" dir="auto">{gap.headline}</p>
+                    <Chip label={GAP_LABELS[gap.code] ?? gap.code} tone="bg-slate-100 text-slate-600 ring-slate-200" />
+                  </div>
+                  <p className="mt-1 text-[11px] text-slate-500" dir="auto">{gap.detail}</p>
+                  {gap.evidence.length ? (
+                    <ul className="mt-1.5 flex flex-wrap gap-1.5">
+                      {gap.evidence.map((entry, position) => (
+                        <li
+                          key={`${entry}:${position}`}
+                          dir="auto"
+                          className="rounded bg-slate-50 px-1.5 py-0.5 font-mono text-[11px] text-slate-600"
+                        >
+                          {entry}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+
+          {item.replies.length ? (
+            <div className="mt-3">
+              <p className="text-[11px] font-medium text-slate-500">What the taxpayer said about this</p>
+              {item.replies.map((answer, index) => (
+                <ReplyLine key={index} {...answer} />
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+/**
+ * The chase letter, written from what the comparison actually found.
+ *
+ * The ledger already knows which three of eleven items have not arrived and
+ * which schedule came back two columns short. Retyping that into a letter is
+ * where a chase for something already received comes from. It produces a draft
+ * and nothing more: the auditor edits it, approves it and sends it, on the
+ * correspondence screen, as with every other letter this platform composes.
+ */
+function FollowUpButton({
   caseId,
-  reading,
-  kindOptions,
-  onConfirmed,
-  onReread,
+  count,
+  onDrafted,
 }: {
   caseId: string
-  reading: AskReading
-  kindOptions: DocumentKindOption[]
-  onConfirmed: () => void
-  onReread: () => void
+  count: number
+  onDrafted: () => void
 }) {
-  const [items, setItems] = useState<DraftItem[]>(() => reading.proposedItems.map(draftFrom))
   const [busy, setBusy] = useState(false)
+  const [done, setDone] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const update = (index: number, patch: Partial<DraftItem>) => {
-    setItems((current) => current.map((item, i) => (i === index ? { ...item, ...patch } : item)))
-  }
-  const addBlank = () => {
-    setItems((current) => [...current, { what: '', quote: '', documentKind: null, kept: true }])
-  }
-
-  async function confirm() {
+  async function draft() {
     setBusy(true); setError(null)
     try {
-      await investigationApi.confirmAskedFor(caseId, reading.correspondenceId, {
-        items: items
-          .filter((item) => item.kept && item.what.trim())
-          .map((item) => ({ what: item.what.trim(), quote: item.quote, document_kind: item.documentKind })),
-        confirmed_by: 'Auditor',
-      })
-      onConfirmed()
+      await investigationApi.draftFollowUp(caseId)
+      setDone(true)
+      onDrafted()
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not save your review.')
+      setError(cause instanceof Error ? cause.message : 'Could not draft the letter.')
     } finally {
       setBusy(false)
     }
   }
 
-  async function reread() {
-    setBusy(true); setError(null)
-    try {
-      const fresh = await investigationApi.rereadAskedFor(caseId, reading.correspondenceId)
-      setItems(fresh.proposedItems.map(draftFrom))
-      onReread()
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not read the email again.')
-    } finally {
-      setBusy(false)
-    }
+  if (done) {
+    return (
+      <span className="text-xs text-brand-700">
+        Drafted — edit and send it under Correspondence to taxpayer.
+      </span>
+    )
   }
 
   return (
-    <div className="rounded-lg border border-amber-200 bg-amber-50/60 px-4 py-3">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <p className="text-sm font-medium text-slate-900" dir="auto">{reading.subject}</p>
-        {!reading.read ? (
-          <button type="button" className="btn-secondary py-0.5 text-[11px]" disabled={busy} onClick={() => void reread()}>
-            Try reading it again
-          </button>
-        ) : null}
-      </div>
+    <div className="text-right">
+      <button type="button" className="btn-secondary py-1 text-xs" disabled={busy} onClick={() => void draft()}>
+        {busy ? 'Drafting…' : `Draft a follow-up for the ${count} outstanding`}
+      </button>
+      {error ? <p className="mt-1 text-[11px] text-rose-600">{error}</p> : null}
+    </div>
+  )
+}
 
-      {!reading.read ? (
-        <p className="mt-1 text-xs text-amber-900">{reading.reason || 'The email could not be read.'}</p>
-      ) : (
-        <p className="mt-1 text-xs text-slate-600">
-          Read as asking for {reading.proposedItems.length} thing(s).
-          {reading.discarded ? ` ${reading.discarded} more quoted words not actually in the email and were dropped.` : ''}
+/* --------------------------------------------------------------- the folds */
+
+/**
+ * Everything that is not one of the two answers, folded away.
+ *
+ * It is here rather than deleted because of the rule the whole screen turns on:
+ * a comparison that could read half the record finds fewer differences than one
+ * that could read all of it, and a clean result means nothing without knowing
+ * which. Folded, not hidden - one click, and no scrolling past it to reach the
+ * answer.
+ */
+function Folds({ view }: { view: CompletenessView }) {
+  const unasked = view.gaps.filter((gap) => gap.code === 'ARRIVED_UNASKED')
+  const { basis } = view
+
+  return (
+    <div className="space-y-2">
+      {unasked.length ? (
+        <Fold title={`${unasked.length} ${plural(unasked.length, 'file')} arrived that ${plural(unasked.length, 'answers', 'answer')} nothing on the record`}>
+          <ul className="space-y-2">
+            {unasked.map((gap, index) => (
+              <li key={index} className="text-xs">
+                <p className="text-slate-700" dir="auto">{gap.headline}</p>
+                <p className="text-slate-500" dir="auto">{gap.detail}</p>
+              </li>
+            ))}
+          </ul>
+        </Fold>
+      ) : null}
+
+      {view.unplacedReplies.length ? (
+        <Fold title={`${view.unplacedReplies.length} confirmed ${plural(view.unplacedReplies.length, 'answer')} no longer matched to a row`}>
+          <p className="mb-2 text-xs text-slate-500">
+            You confirmed these, and the ask each pointed at has since changed — usually because the
+            file arrived and its schedule folded into the document's own row. They are shown rather
+            than dropped.
+          </p>
+          {view.unplacedReplies.map((answer, index) => <ReplyLine key={index} {...answer} />)}
+        </Fold>
+      ) : null}
+
+      <Fold title="What this check could read">
+        <p className="mb-3 text-xs leading-relaxed text-slate-500">
+          A comparison that could read half the record finds fewer differences than one that could
+          read all of it. This is that half.
         </p>
-      )}
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          <Count label="Emails recorded" value={basis.lettersRecorded} note={`${basis.lettersConfirmed} confirmed`} />
+          <Count label="Schedules sent" value={basis.templatesSent} note={`${basis.templatesRead} opened and read`} />
+          <Count label="Replies recorded" value={basis.repliesRecorded} note={`${basis.repliesConfirmed} confirmed`} />
+          <Count label="Files received" value={basis.documentsReceived} note="from the taxpayer" />
+        </div>
+        {basis.quotesDiscarded ? (
+          <p className="mt-3 text-xs text-slate-500">
+            {basis.quotesDiscarded} item(s) the model returned quoted words that are not in the
+            email they were read from, and were discarded rather than counted as things you asked for.
+          </p>
+        ) : null}
+        {basis.templatesUnreadable.length ? (
+          <p className="mt-2 text-xs text-amber-800">
+            {basis.templatesUnreadable.length} schedule(s) could not be opened, so nothing that came
+            back was compared against them: {basis.templatesUnreadable.join('; ')}.
+          </p>
+        ) : null}
+      </Fold>
 
-      <ul className="mt-3 space-y-2">
-        {items.map((item, index) => (
-          <li key={index} className="flex items-start gap-2 rounded border border-slate-200 bg-white px-2.5 py-2">
-            <input
-              type="checkbox"
-              checked={item.kept}
-              onChange={(event) => update(index, { kept: event.target.checked })}
-              className="mt-1.5"
-              aria-label="Keep this item"
-            />
-            <div className="min-w-0 flex-1 space-y-1.5">
-              <input
-                value={item.what}
-                onChange={(event) => update(index, { what: event.target.value })}
-                placeholder="What is being asked for"
-                className="field-input py-1 text-xs"
-              />
-              {item.quote ? (
-                <blockquote dir="auto" className="border-l-2 border-slate-200 pl-2 text-[11px] text-slate-500 italic">
-                  {item.quote}
-                </blockquote>
-              ) : null}
-              <select
-                value={item.documentKind ?? ''}
-                onChange={(event) => update(index, { documentKind: event.target.value || null })}
-                className="field-input w-auto py-1 text-[11px]"
-              >
-                <option value="">No document kind</option>
-                {kindOptions.map((option) => (
-                  <option key={option.value} value={option.value}>{option.label}</option>
-                ))}
-              </select>
-            </div>
-          </li>
-        ))}
-      </ul>
+      {view.received.length ? (
+        <Fold title={`${view.received.length} ${plural(view.received.length, 'file')} on the case from the taxpayer`}>
+          <ul className="flex flex-wrap gap-2">
+            {view.received.map((filename) => (
+              <li key={filename}>
+                <Chip label={filename} tone="bg-slate-100 text-slate-700 ring-slate-200" />
+              </li>
+            ))}
+          </ul>
+        </Fold>
+      ) : null}
+    </div>
+  )
+}
 
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <button type="button" className="btn-secondary py-1 text-xs" onClick={addBlank}>
-          Add what was missed
-        </button>
-        <button type="button" className="btn-primary py-1 text-xs" disabled={busy} onClick={() => void confirm()}>
-          {busy ? 'Saving…' : 'Confirm this reading'}
-        </button>
-      </div>
-      {error ? <p className="mt-1.5 text-xs text-rose-600">{error}</p> : null}
+function Fold({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <details className="rounded-xl border border-slate-200 bg-white">
+      <summary className="cursor-pointer px-5 py-2.5 text-xs font-medium text-slate-600">
+        {title}
+      </summary>
+      <div className="border-t border-slate-100 px-5 py-3.5">{children}</div>
+    </details>
+  )
+}
+
+function Count({ label, value, note }: { label: string; value: number; note: string }) {
+  return (
+    <div className="rounded-lg border border-slate-200 px-3 py-2">
+      <p className="text-[10px] tracking-wide text-slate-400 uppercase">{label}</p>
+      <p className="mt-0.5 font-mono text-base font-semibold tabular-nums text-slate-900">{value}</p>
+      <p className="text-[11px] text-slate-400">{note}</p>
     </div>
   )
 }

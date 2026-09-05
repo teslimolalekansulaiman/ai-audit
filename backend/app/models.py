@@ -23,7 +23,7 @@ from sqlalchemy import (
 from sqlalchemy import (
     Enum as SAEnum,
 )
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.dialects.postgresql import UUID as PgUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -316,6 +316,20 @@ class CaseDocument(Base):
 
     #: Extracted on upload so the attachment list is informative.
     sheet_names: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, default=list)
+    #: The header row of each sheet, by sheet name, read once when the workbook
+    #: was attached. {sheet_name: [header, ...]}.
+    #:
+    #: Cached because it cannot change. The completeness comparison needs the
+    #: columns of every blank schedule that ever went out, and computing that on
+    #: demand meant opening and parsing every outbound workbook on the case each
+    #: time the screen was opened. Received sheets were already spared this by
+    #: the mapping stored on PackSheet; the templates never were, because no
+    #: round parses a blank file.
+    #:
+    #: Empty is a real state and is not a cache miss: a workbook attached before
+    #: this column existed, or one whose header row could not be found, both read
+    #: as absent and fall back to reading the file.
+    sheet_headers: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}", default=dict)
     total_rows: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
     data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)

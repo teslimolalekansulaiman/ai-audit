@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import services
-from ..ai import AskedForAgent
+from ..ai import AskedForAgent, TaxpayerReplyAgent
 from ..db import get_session
 from ..domain.documents import (
     DOCUMENT_KIND_LABELS,
@@ -32,6 +32,7 @@ from ..investigation import (
     hypothesis_service,
     mappings,
     progress,
+    reply_review,
     reset,
     service,
     sweep_service,
@@ -1407,6 +1408,177 @@ async def confirm_asked_for(
     return ask_review.reading_out(letter, reading)
 
 
+@router.post(
+    "/completeness/follow-up",
+    response_model=S.CorrespondenceOut,
+    status_code=http_status.HTTP_201_CREATED,
+)
+async def draft_completeness_follow_up(
+    case_id: uuid.UUID,
+    payload: S.DraftFollowUpBody,
+    session: AsyncSession = Depends(get_session),
+):
+    """Drafts a chase letter for exactly what the comparison found outstanding.
+
+    A draft, like every other letter this platform composes: it is the auditor
+    who edits it, approves it and sends it. Refused with a reason rather than
+    an empty letter where nothing is outstanding, because a chase for nothing
+    is the one thing this must never produce.
+    """
+    await _require_case(session, case_id)
+    record, reason = await service.draft_completeness_follow_up(session, case_id, payload)
+    if record is None:
+        raise HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail=reason)
+    return await service._correspondence_out(session, record)
+
+
+# ------------------------------------------------------ the taxpayer's reply
+@router.post(
+    "/completeness/replies",
+    response_model=S.ReplyReadingOut,
+    status_code=http_status.HTTP_201_CREATED,
+)
+async def record_taxpayer_reply(
+    case_id: uuid.UUID,
+    payload: S.RecordReplyBody,
+    actor: Actor,
+    session: AsyncSession = Depends(get_session),
+):
+    """Records what the taxpayer wrote back, and reads it against the open asks.
+
+    Recorded and read in one trip, because an auditor who has just pasted a
+    reply in wants to see what was made of it, and a second button between the
+    two is a step with no decision in it. The reading is still only a proposal:
+    nothing in it reaches the comparison until it is confirmed below.
+    """
+    case = await _require_case(session, case_id)
+    if not payload.body.strip():
+        raise HTTPException(
+            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Paste the reply before recording it - there is nothing to read.",
+        )
+
+    record = await service.record_taxpayer_reply(
+        session,
+        case_id,
+        subject=payload.subject,
+        body=payload.body,
+        sender=payload.sender,
+        received_at=payload.received_at,
+        actor=actor,
+    )
+    llm, _sink = build_traced_llm_service()
+    asks = await reply_review.catalogue(session, case_id)
+    reading = await reply_review.propose(
+        session,
+        case_id,
+        record.id,
+        agent=TaxpayerReplyAgent(llm),
+        case_number=case.case_number,
+        asks=asks,
+    )
+    return reply_review.reading_out(record, reading, asks.labels)
+
+
+@router.get("/completeness/replies", response_model=list[S.ReplyReadingOut])
+async def read_reply_review(case_id: uuid.UUID, session: AsyncSession = Depends(get_session)):
+    """Every recorded reply, with a model's reading of it proposed if it has none.
+
+    The same gate as the outbound readings, for the same reason: a model can
+    quote the taxpayer correctly and still misread which ask they were
+    answering, and nothing but an auditor looking at it catches that.
+    """
+    case = await _require_case(session, case_id)
+    llm, _sink = build_traced_llm_service()
+    rows = await reply_review.pending(
+        session, case_id, agent=TaxpayerReplyAgent(llm), case_number=case.case_number
+    )
+    return [reply_review.reading_out(row["reply"], row["reading"], row["asks"].labels) for row in rows]
+
+
+@router.post("/completeness/replies/{correspondence_id}/reread", response_model=S.ReplyReadingOut)
+async def reread_taxpayer_reply(
+    case_id: uuid.UUID, correspondence_id: uuid.UUID, session: AsyncSession = Depends(get_session)
+):
+    """Asks the model again. A no-op once the reply is confirmed.
+
+    Worth having twice over here. The first attempt may have failed, and the
+    list of asks may have grown since - a reply read before its request letter
+    was confirmed had less to match against than the same reply read now.
+    """
+    case = await _require_case(session, case_id)
+    llm, _sink = build_traced_llm_service()
+    asks = await reply_review.catalogue(session, case_id)
+    try:
+        reading = await reply_review.propose(
+            session,
+            case_id,
+            correspondence_id,
+            agent=TaxpayerReplyAgent(llm),
+            case_number=case.case_number,
+            asks=asks,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail=str(error)) from error
+    reply = await session.get(Correspondence, correspondence_id)
+    return reply_review.reading_out(reply, reading, asks.labels)
+
+
+@router.post("/completeness/replies/{correspondence_id}/confirm", response_model=S.ReplyReadingOut)
+async def confirm_taxpayer_reply(
+    case_id: uuid.UUID,
+    correspondence_id: uuid.UUID,
+    payload: S.ConfirmReplyReadingBody,
+    session: AsyncSession = Depends(get_session),
+):
+    """Records what the auditor kept after reading the model's proposal.
+
+    This is the act that lets a reply reach the completeness comparison at all.
+    An item pointing at an ask that is not on this case is dropped rather than
+    stored: a confirmed answer with nothing to sit on would be invisible on
+    every screen that matters.
+    """
+    try:
+        reading = await reply_review.confirm(
+            session,
+            case_id,
+            correspondence_id,
+            items=[item.model_dump() for item in payload.items],
+            confirmed_by=payload.confirmed_by,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail=str(error)) from error
+    reply = await session.get(Correspondence, correspondence_id)
+    asks = await reply_review.catalogue(session, case_id)
+    return reply_review.reading_out(reply, reading, asks.labels)
+
+
+@router.delete("/completeness/replies/{correspondence_id}", status_code=http_status.HTTP_204_NO_CONTENT)
+async def delete_taxpayer_reply(
+    case_id: uuid.UUID, correspondence_id: uuid.UUID, session: AsyncSession = Depends(get_session)
+):
+    """Removes a reply filed on the wrong case, with the reading of it."""
+    await _require_case(session, case_id)
+    record = await session.get(Correspondence, correspondence_id)
+    if record is None or record.case_id != case_id:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="No such reply.")
+    if record.kind is not CorrespondenceType.TAXPAYER_REPLY:
+        raise HTTPException(
+            status_code=http_status.HTTP_400_BAD_REQUEST,
+            detail="That is a letter to the taxpayer. Delete it from the correspondence screen.",
+        )
+    await session.delete(record)
+
+
+def _reply_answer_out(answer: completeness.ReplyAnswer) -> S.ReplyAnswerOut:
+    return S.ReplyAnswerOut(
+        stance=answer.stance.value,
+        stance_label=answer.label,
+        quote=answer.quote,
+        letter=answer.letter,
+    )
+
+
 def _completeness_out(result: completeness.Completeness) -> S.CompletenessView:
     """The comparison as the screen reads it."""
     return S.CompletenessView(
@@ -1425,6 +1597,9 @@ def _completeness_out(result: completeness.Completeness) -> S.CompletenessView:
                 arrived=item.arrived,
                 state=item.state.value,
                 state_label=completeness.ASK_STATE_LABELS[item.state],
+                key=item.key,
+                shape_checked=item.shape_checked,
+                replies=[_reply_answer_out(answer) for answer in item.replies],
             )
             for item in result.asked
         ],
@@ -1435,10 +1610,12 @@ def _completeness_out(result: completeness.Completeness) -> S.CompletenessView:
                 detail=gap.detail,
                 document_kind=gap.document_kind.value if gap.document_kind else None,
                 evidence=list(gap.evidence),
+                ask_key=gap.ask_key,
             )
             for gap in result.gaps
         ],
         received=list(result.received),
+        unplaced_replies=[_reply_answer_out(answer) for answer in result.unplaced_replies],
         basis=S.CompletenessBasisOut(
             letters_recorded=result.basis.letters_recorded,
             letters_confirmed=result.basis.letters_confirmed,
@@ -1450,6 +1627,10 @@ def _completeness_out(result: completeness.Completeness) -> S.CompletenessView:
             templates_unreadable=list(result.basis.templates_unreadable),
             request_items=result.basis.request_items,
             documents_received=result.basis.documents_received,
+            replies_recorded=result.basis.replies_recorded,
+            replies_confirmed=result.basis.replies_confirmed,
+            replies_awaiting_review=result.basis.replies_awaiting_review,
+            replies_reason=result.basis.replies_reason,
         ),
         not_run=result.not_run,
     )

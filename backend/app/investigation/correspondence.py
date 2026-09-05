@@ -86,6 +86,40 @@ class RequestLine:
     scope_note: str = ""
 
 
+class ChaseReason(StrEnum):
+    """Why one item is being chased. What the letter says turns on it.
+
+    Kept separate because they are two different asks. "You have not sent this"
+    and "you sent this and two columns were missing" call for different
+    sentences, and a letter that merges them into "please resupply the
+    following" makes a taxpayer who supplied nine of eleven documents read it as
+    an accusation that they supplied none.
+    """
+
+    NOT_RECEIVED = "NOT_RECEIVED"
+    #: It arrived, and it arrived short of the schedule that was sent.
+    RETURNED_SHORT = "RETURNED_SHORT"
+
+
+@dataclass(slots=True)
+class ChaseLine:
+    """One thing still outstanding, and what the record already says about it."""
+
+    what: str
+    reason: ChaseReason
+    #: Columns the returned schedule is missing, where that is the problem.
+    columns: list[str] = field(default_factory=list)
+    #: Which file and sheet it was found in, for a RETURNED_SHORT line.
+    where: str = ""
+    #: What the taxpayer already told us about this item, as a stance rather
+    #: than their words. A letter that re-asks blankly for something they have
+    #: already said they cannot produce is one an auditor has to apologise for.
+    #: Their exact wording is deliberately not quoted back: it is on the case
+    #: file where it belongs, and a formal letter quoting a taxpayer's own email
+    #: at them reads as an accusation rather than an acknowledgement.
+    already_said: str = ""
+
+
 @dataclass(slots=True)
 class FindingLine:
     """One confirmed finding, in the auditor's own words."""
@@ -263,6 +297,125 @@ def compose_information_request(
             "composed_from": "approved_request_items",
             "item_count": len(lines),
             "request_number": request_number,
+            "round_number": round_number,
+            "due_at": due_at.isoformat() if due_at else None,
+            "generator": "deterministic_template",
+        },
+    )
+
+
+#: How each stance the taxpayer took reads back to them in a letter. Statements
+#: about our own record - what they told us and what has arrived since - and
+#: nothing about what we make of it.
+_ACKNOWLEDGED: dict[str, str] = {
+    "SENDING": "Your earlier response indicated that this would follow. It has not yet reached us.",
+    "WITHHELD": (
+        "We note the position stated in your earlier response. Please either provide the "
+        "documentation or confirm that position in writing."
+    ),
+    "ANSWERED": "We note your earlier response on this point.",
+    "ADDRESSED": "Your earlier response referred to this item.",
+}
+
+
+def compose_completeness_follow_up(
+    case: CaseHeader,
+    lines: list[ChaseLine],
+    *,
+    due_at: date | None = None,
+    round_number: int | None = None,
+    auditor_note: str = "",
+) -> Draft:
+    """A follow-up asking only for what the record shows is still outstanding.
+
+    Composed from the completeness comparison rather than from a request the
+    auditor has built by hand, which is what makes it worth having: the screen
+    already knows which three of eleven items have not arrived and which
+    schedule came back two columns short, and retyping that into a letter is
+    where a chase for something already received comes from.
+
+    Every sentence is still built from the case record. The two sections are
+    what the comparison measured; the acknowledgement lines are what the
+    taxpayer themselves told us, in our words rather than theirs. Nothing here
+    asserts a figure, a period or a regulation, because a completeness letter
+    has no business asserting any of them.
+    """
+    period = _period_phrase(case)
+    missing = [line for line in lines if line.reason is ChaseReason.NOT_RECEIVED]
+    short = [line for line in lines if line.reason is ChaseReason.RETURNED_SHORT]
+
+    subject = f"Outstanding information - VAT audit {period}"
+
+    opening = (
+        f"Further to our previous correspondence in relation to the VAT audit for the period "
+        f"{period}, and having reviewed what has been received to date, the following items "
+        "remain outstanding."
+    )
+
+    body: list[str] = []
+    if missing:
+        body.append("Not yet received")
+        body.append("")
+        for index, line in enumerate(missing, start=1):
+            body.append(f"{index}. {line.what}")
+            if line.already_said:
+                body.append(f"   - {_ACKNOWLEDGED.get(line.already_said, '')}".rstrip(" -"))
+            body.append("")
+
+    if short:
+        body.append("Received, but not in the form requested")
+        body.append("")
+        for index, line in enumerate(short, start=1):
+            body.append(f"{index}. {line.what}")
+            if line.where:
+                body.append(f"   - Received as: {line.where}")
+            if line.columns:
+                shown = ", ".join(line.columns[:12])
+                more = len(line.columns) - 12
+                if more > 0:
+                    shown += f", and {more} further column(s)"
+                body.append(f"   - Columns not present in what was returned: {shown}")
+            if line.already_said:
+                body.append(f"   - {_ACKNOWLEDGED.get(line.already_said, '')}".rstrip(" -"))
+            body.append("")
+
+    deadline = (
+        f"Please provide the outstanding items by {due_at.isoformat()}."
+        if due_at
+        else "Please provide the outstanding items in due course."
+    )
+
+    blocks = [
+        Block("salutation", BlockKind.ASSERTION, f"Dear {case.taxpayer_name},"),
+        Block("opening", BlockKind.FRAME, opening),
+        # The list itself is what the comparison found. An item rephrased is a
+        # different item, and a taxpayer producing the wrong thing because the
+        # letter was improved is the failure to avoid.
+        Block("items", BlockKind.ASSERTION, "\n".join(body).rstrip()),
+    ]
+    if auditor_note:
+        blocks.append(Block("auditor_note", BlockKind.ASSERTION, auditor_note))
+    blocks.extend(
+        [
+            Block("deadline", BlockKind.ASSERTION, deadline),
+            Block(
+                "closing",
+                BlockKind.FRAME,
+                "Should any of the outstanding information be unavailable, please provide the "
+                "relevant explanation or supporting clarification.",
+            ),
+            Block("signature", BlockKind.ASSERTION, _signature(case)),
+        ]
+    )
+
+    return Draft(
+        subject=subject,
+        body=_render(blocks),
+        blocks=tuple(blocks),
+        provenance={
+            "composed_from": "completeness_comparison",
+            "not_received": len(missing),
+            "returned_short": len(short),
             "round_number": round_number,
             "due_at": due_at.isoformat() if due_at else None,
             "generator": "deterministic_template",

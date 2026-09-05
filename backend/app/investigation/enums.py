@@ -340,15 +340,45 @@ SETTLED_DECISIONS = frozenset(
 
 
 class CorrespondenceType(StrEnum):
-    """What a letter to the taxpayer is for.
+    """What one piece of correspondence on the case is.
 
     Requests and findings are different communications and are never merged:
     one asks for evidence mid-audit, the other reports a finalized outcome.
+
+    The fourth travels the other way. A taxpayer answers a request in prose as
+    often as in files - "we do not hold separate bank statements for the branch",
+    "the Q3 movement is the cancelled Aramco contract" - and until that reply is
+    on the record the case file holds only half the exchange. It shares this
+    table with the letters because the question an auditor asks is "what has
+    passed between us", and an answer split across two tables is one they have
+    to assemble themselves.
     """
 
     INFORMATION_REQUEST = "INFORMATION_REQUEST"
     FOLLOW_UP_REQUEST = "FOLLOW_UP_REQUEST"
     FINDINGS_COMMUNICATION = "FINDINGS_COMMUNICATION"
+    #: What the taxpayer wrote back, pasted in by the auditor. Never sent by us.
+    TAXPAYER_REPLY = "TAXPAYER_REPLY"
+
+    @property
+    def inbound(self) -> bool:
+        """Whether this came from the taxpayer rather than going to them.
+
+        Derived rather than stored. A direction column beside the kind could
+        disagree with it, and there is no correspondence whose kind does not
+        already settle which way it travelled.
+        """
+        return self is CorrespondenceType.TAXPAYER_REPLY
+
+
+#: The letters that ask the taxpayer for something, and so the population every
+#: completeness question is asked of. Defined once because it was written out
+#: three times - in the comparison, in the review gate and in the composer - and
+#: a fourth kind arriving is exactly when three copies drift apart.
+REQUEST_KINDS: tuple[CorrespondenceType, ...] = (
+    CorrespondenceType.INFORMATION_REQUEST,
+    CorrespondenceType.FOLLOW_UP_REQUEST,
+)
 
 
 class CorrespondenceStatus(StrEnum):

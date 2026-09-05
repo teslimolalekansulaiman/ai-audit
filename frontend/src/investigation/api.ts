@@ -3,7 +3,7 @@
 import { ApiError } from '../lib/api'
 import type {
   AgentFinding, AgentRun, AssessmentView, AuditReport, AuditorDecisionKind, ConfirmationResult,
-  AskReading, ChatView, CompletenessView, Correspondence,
+  AskReading, ChatView, CompletenessView, Correspondence, ReplyReading,
   CorrespondenceView,
   EvidenceView, ExceptionLogView, ExceptionStatus, Finding, FindingDraft, FlagDetail, FlagsView,
   Hypothesis, HypothesisState, InvestigationSummary, InvestigationView, OutcomeView,
@@ -487,6 +487,61 @@ export const investigationApi = {
       `/cases/${caseId}/investigation/completeness/asked-for/${correspondenceId}/confirm`,
       { method: 'POST', body: JSON.stringify(body) },
     )
+  },
+
+  /* ------------------------------------------------- the taxpayer's reply */
+
+  /** Files what the taxpayer wrote back, and reads it against the open asks
+   *  in the same trip. The reading is a proposal until it is confirmed. */
+  recordReply(
+    caseId: string,
+    body: { subject?: string; body: string; sender?: string; received_at?: string | null },
+  ): Promise<ReplyReading> {
+    return request(`/cases/${caseId}/investigation/completeness/replies`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+  },
+
+  /** Every recorded reply with its reading. Opening this is what triggers a
+   *  read for one that has none - the same gate the outbound readings stand
+   *  behind, in the other direction. */
+  replyReview(caseId: string): Promise<ReplyReading[]> {
+    return request(`/cases/${caseId}/investigation/completeness/replies`)
+  },
+  rereadReply(caseId: string, correspondenceId: string): Promise<ReplyReading> {
+    return request(
+      `/cases/${caseId}/investigation/completeness/replies/${correspondenceId}/reread`,
+      { method: 'POST', body: JSON.stringify({}) },
+    )
+  },
+  confirmReply(
+    caseId: string,
+    correspondenceId: string,
+    body: { items: { ask: string; stance: string; quote: string }[]; confirmed_by: string },
+  ): Promise<ReplyReading> {
+    return request(
+      `/cases/${caseId}/investigation/completeness/replies/${correspondenceId}/confirm`,
+      { method: 'POST', body: JSON.stringify(body) },
+    )
+  },
+  deleteReply(caseId: string, correspondenceId: string): Promise<void> {
+    return request(`/cases/${caseId}/investigation/completeness/replies/${correspondenceId}`, {
+      method: 'DELETE',
+    })
+  },
+
+  /** Drafts a chase letter for exactly what the comparison found outstanding.
+   *  Refused with a reason where nothing is - a chase for nothing is the one
+   *  letter this must never produce. */
+  draftFollowUp(
+    caseId: string,
+    payload: { due_at?: string | null; auditor_note?: string } = {},
+  ): Promise<Correspondence> {
+    return request(`/cases/${caseId}/investigation/completeness/follow-up`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
   },
 
   /* ------------------------------------------------ taxpayer correspondence */

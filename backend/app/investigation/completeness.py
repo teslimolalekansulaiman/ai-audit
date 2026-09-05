@@ -15,6 +15,19 @@ Three comparisons, and they are three because they fail in three different ways:
                                the one that was sent
     arrived unasked            something came back that answers nothing
 
+And one thing that is not a comparison of files at all. A taxpayer answers a
+request in prose as often as in documents - explaining a movement, saying a
+record is not held, promising a schedule next week - and an ask like "explain
+the fall in output tax" can never be settled by a file arriving or not arriving.
+Their reply is read too, behind the same auditor gate (see ``reply_review``),
+and what it says is carried onto the ask it speaks to.
+
+It is carried, not applied. A reply never turns a missing document into a
+received one: a taxpayer writing "the bank statements are attached" has made a
+statement, and whether the file is on the case is a question about the file. The
+one thing a reply can settle by itself is an ask that was never a document, and
+only where it actually answered it.
+
 None of it is a finding about the taxpayer. A register that arrived with two
 columns missing is a fact about the file, and what it means - an export
 limitation, a different accounting system, an evasion - is the auditor's to
@@ -44,22 +57,25 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..ai.quoting import flatten
+from ..ai.reply import STANCE_LABELS, Stance
 from ..domain.documents import DOCUMENT_KIND_LABELS, DocumentKind, DocumentPack
 from ..ingest.mapper import find_header_row, header_at, normalise_header
 from ..ingest.workbook import read_sheet
 from ..models import CaseDocument
-from .enums import CorrespondenceStatus, CorrespondenceType
+from .enums import REQUEST_KINDS, CorrespondenceStatus, CorrespondenceType
 from .matching import Arrival, arrivals_for
 from .models import (
     Correspondence,
     CorrespondenceAskReading,
     CorrespondenceAttachment,
+    CorrespondenceReplyReading,
     PackSheet,
     RequestItem,
     TaxpayerRequest,
@@ -111,6 +127,11 @@ class AskState(StrEnum):
     MISSING = "MISSING"
     INCOMPLETE = "INCOMPLETE"
     NEEDS_REVIEW = "NEEDS_REVIEW"
+    #: Settled by what the taxpayer wrote rather than by a file. Reachable only
+    #: for an ask no document answers - an explanation, a confirmation - and
+    #: only where a confirmed reading of their reply says the reply answered it.
+    #: A document ask never reaches this state however the reply is worded.
+    ANSWERED_IN_REPLY = "ANSWERED_IN_REPLY"
 
 
 ASK_STATE_LABELS = {
@@ -118,6 +139,7 @@ ASK_STATE_LABELS = {
     AskState.MISSING: "Missing",
     AskState.INCOMPLETE: "Incomplete",
     AskState.NEEDS_REVIEW: "Needs auditor review",
+    AskState.ANSWERED_IN_REPLY: "Answered in their reply",
 }
 
 
@@ -140,6 +162,44 @@ class GapCode(StrEnum):
 #: teaches an auditor to stop reading it. An added column is not one either -
 #: the taxpayer supplied more than was asked for, which is not a shortfall.
 _INCOMPLETE_CODES = frozenset({GapCode.COLUMNS_REMOVED, GapCode.SHEET_NOT_RETURNED})
+
+
+def ask_key(source: AskSource, what: str) -> str:
+    """The handle for one ask. See :attr:`Asked.key`."""
+    return f"{source.value}:{flatten(what)[:80]}"
+
+
+@dataclass(frozen=True, slots=True)
+class ReplyAnswer:
+    """What the taxpayer's reply said about one ask, in their own words.
+
+    Carried onto the ask rather than kept in a list of its own, because the
+    question an auditor is asking when they read it is about that ask: "has
+    anyone told me why this has not come?" A separate panel of replies makes
+    them cross-reference two screens to find out.
+    """
+
+    stance: Stance
+    #: The words from the reply, verbatim and in the language they were written.
+    #: Verified against the reply before it was ever stored, and confirmed by an
+    #: auditor before it reached here.
+    quote: str
+    #: The subject line of the reply it was read from.
+    letter: str = ""
+
+    @property
+    def label(self) -> str:
+        return STANCE_LABELS[self.stance]
+
+    @property
+    def settles_a_non_document_ask(self) -> bool:
+        """Whether this alone can close an ask no file would answer.
+
+        Only ANSWERED. A promise to send, a refusal, or a mention in passing all
+        leave the ask open - they tell an auditor what to expect, which is worth
+        having on the row and is not the same as an answer.
+        """
+        return self.stance is Stance.ANSWERED
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,6 +228,38 @@ class Asked:
     #: rather than derived on the screen, so the word an auditor reads and the
     #: gap it came from cannot drift apart.
     incomplete: bool = False
+    #: Whether the columns of what arrived were compared against anything.
+    #:
+    #: False is the common case and is not a defect: shape can only be checked
+    #: where a blank schedule went out, and most documents are asked for in
+    #: words. It is carried explicitly because the alternative - a screen
+    #: showing nothing under "shape" - looks exactly like a file that came back
+    #: perfect, which is the false pass rule 2 exists to prevent.
+    shape_checked: bool = False
+    #: What the taxpayer's reply said about this ask, where one has been
+    #: recorded and an auditor has confirmed the reading of it.
+    replies: tuple[ReplyAnswer, ...] = ()
+
+    @property
+    def key(self) -> str:
+        """A stable handle for this ask, so a difference can name the ask it is about.
+
+        Built from what was asked and where it was asked, rather than a row id,
+        because the asks are assembled from three records on every request and
+        nothing about them is persisted. Two asks worded identically from the
+        same source are the same ask - and would be one row on the screen
+        either way.
+        """
+        return ask_key(self.source, self.what)
+
+    @property
+    def answered_in_reply(self) -> bool:
+        """Whether their reply answered this outright.
+
+        Never consulted for a document ask. A file is on the case or it is not,
+        and no wording in a reply changes which.
+        """
+        return any(answer.settles_a_non_document_ask for answer in self.replies)
 
     @property
     def checkable(self) -> bool:
@@ -184,8 +276,15 @@ class Asked:
     @property
     def state(self) -> AskState:
         if not self.checkable:
-            return AskState.NEEDS_REVIEW
+            # The only place a reply can settle anything. An explanation asked
+            # for in words is answered in words or it is not, and no file
+            # arriving would have told us either way.
+            return AskState.ANSWERED_IN_REPLY if self.answered_in_reply else AskState.NEEDS_REVIEW
         if not self.answered_by:
+            # Deliberately not softened by a reply. "The statements are
+            # attached" and "we no longer hold them" are both worth reading -
+            # and both leave the document missing. The words appear on the row;
+            # they do not change the state.
             return AskState.MISSING
         return AskState.INCOMPLETE if self.incomplete else AskState.RECEIVED
 
@@ -202,6 +301,11 @@ class Gap:
     document_kind: DocumentKind | None = None
     #: Filenames, sheet names or column names - whatever the gap is about.
     evidence: tuple[str, ...] = ()
+    #: The ask this difference is about - ``Asked.key`` - so a screen can put it
+    #: on that ask's row rather than in a second list beside it. Empty on a gap
+    #: that belongs to no ask, which is what ARRIVED_UNASKED means by
+    #: definition.
+    ask_key: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -233,6 +337,15 @@ class Basis:
     templates_unreadable: tuple[str, ...] = ()
     request_items: int = 0
     documents_received: int = 0
+    #: Replies from the taxpayer on the record.
+    replies_recorded: int = 0
+    #: Confirmed by an auditor, and so read onto the asks below.
+    replies_confirmed: int = 0
+    #: Recorded but not yet confirmed. Nothing in them reaches an ask.
+    replies_awaiting_review: int = 0
+    #: Why a reply could not be read, for the ones still awaiting review
+    #: because of that. Shown as written.
+    replies_reason: str = ""
 
     @property
     def compared_anything(self) -> bool:
@@ -248,6 +361,15 @@ class Completeness:
     gaps: tuple[Gap, ...] = ()
     received: tuple[str, ...] = ()
     basis: Basis = field(default_factory=Basis)
+    #: Confirmed answers from a reply that name an ask no longer on the list.
+    #:
+    #: Reachable when the file arrives between a reply being read and the
+    #: reading being confirmed: the schedule row it named is folded into the
+    #: document row it answers, and the key it was confirmed against is gone.
+    #: Kept and shown rather than dropped - an auditor confirmed these words,
+    #: and a confirmation that silently evaporates is worse than one shown in
+    #: the wrong place.
+    unplaced_replies: tuple[ReplyAnswer, ...] = ()
     #: Set when nothing could be compared. The reason, in the auditor's terms.
     not_run: str = ""
 
@@ -314,24 +436,61 @@ def _looks_like_a_figure(text: str) -> bool:
 def _shapes(document: CaseDocument) -> list[SheetShape]:
     """Every sheet of one workbook, as its column names.
 
-    This opens an outbound file, which is the one thing the storage rule for
-    them forbids being done casually. The rule exists so an empty template is
-    never *parsed* - never classified, never turned into a dataset, never
-    counted as a population a rule could pass against. None of that happens
-    here: the header row is read and the file is closed. What is being asked is
-    what shape we sent, which is a question only the file can answer.
+    Read from the cache the workbook was attached with where there is one. A
+    blank schedule's header row cannot change after it has gone to the
+    taxpayer, and computing it on demand meant opening and parsing every
+    outbound workbook on the case every time this screen was opened - the only
+    slow thing on it, repeated for an answer that was settled the day the file
+    was sent.
+
+    Falling back to the file is not a failure path: a workbook attached before
+    the cache existed has none, and an empty entry means the header row could
+    not be found rather than that the sheet has no columns.
+
+    Reading the file opens an outbound document, which the storage rule for them
+    forbids being done casually. That rule exists so an empty template is never
+    *parsed* - never classified, never turned into a dataset, never counted as a
+    population a rule could pass against. None of that happens here: the header
+    row is read and the file is closed.
     """
+    cached = document.sheet_headers or {}
     shapes: list[SheetShape] = []
     for name in document.sheet_names or [""]:
+        sheet = name or "Sheet1"
+        stored = [str(header) for header in cached.get(sheet, []) if str(header).strip()]
+        if stored:
+            shapes.append(SheetShape(sheet_name=sheet, headers=tuple(stored)))
+            continue
         _, rows = read_sheet(document.data, name or None, max_rows=_HEADER_SCAN)
         header = _header_row(rows)
         shapes.append(
             SheetShape(
-                sheet_name=name or "Sheet1",
+                sheet_name=sheet,
                 headers=tuple(str(cell).strip() for cell in header if cell is not None and str(cell).strip()),
             )
         )
     return shapes
+
+
+def cache_headers(document: CaseDocument) -> dict[str, list[str]]:
+    """The header row of every sheet of a workbook, to store with it.
+
+    Called once when a file is attached. Returns the map rather than assigning
+    it, so the caller decides whether a file that could not be opened is worth
+    failing over - here it never is, and an unreadable workbook simply caches
+    nothing and is read again next time.
+    """
+    headers: dict[str, list[str]] = {}
+    for name in document.sheet_names or [""]:
+        try:
+            _, rows = read_sheet(document.data, name or None, max_rows=_HEADER_SCAN)
+        except Exception:  # noqa: BLE001 - an unreadable sheet caches nothing
+            continue
+        row = _header_row(rows)
+        found = [str(cell).strip() for cell in row if cell is not None and str(cell).strip()]
+        if found:
+            headers[name or "Sheet1"] = found
+    return headers
 
 
 def _returned_shapes(sheets: Sequence[tuple[PackSheet, CaseDocument]]) -> list[tuple[str, SheetShape]]:
@@ -510,9 +669,25 @@ async def _letters(session: AsyncSession, case_id: uuid.UUID) -> list[Correspond
         .where(
             Correspondence.case_id == case_id,
             Correspondence.status == CorrespondenceStatus.SENT,
-            Correspondence.kind.in_(
-                (CorrespondenceType.INFORMATION_REQUEST, CorrespondenceType.FOLLOW_UP_REQUEST)
-            ),
+            Correspondence.kind.in_(REQUEST_KINDS),
+        )
+        .order_by(Correspondence.created_at)
+    )
+    return list(rows.scalars())
+
+
+async def _replies(session: AsyncSession, case_id: uuid.UUID) -> list[Correspondence]:
+    """What the taxpayer wrote back, in the order it was recorded.
+
+    Not filtered on status. A letter's status says whether *we* have sent it,
+    which is a question about our own workflow; a reply is on the record because
+    it arrived, and there is no draft of somebody else's email.
+    """
+    rows = await session.execute(
+        select(Correspondence)
+        .where(
+            Correspondence.case_id == case_id,
+            Correspondence.kind == CorrespondenceType.TAXPAYER_REPLY,
         )
         .order_by(Correspondence.created_at)
     )
@@ -590,6 +765,9 @@ def _template_gaps(
             continue
         read += 1
 
+        what = f"The schedule {document.filename}, filled in and returned"
+        key = ask_key(AskSource.TEMPLATE, what)
+
         answered: list[str] = []
         mine: list[Gap] = []
         for shape in shapes:
@@ -604,12 +782,13 @@ def _template_gaps(
                             "carries its name or enough of its columns to be it."
                         ),
                         evidence=(document.filename, shape.sheet_name),
+                        ask_key=key,
                     )
                 )
                 continue
             filename, back = paired
             answered.append(filename)
-            mine.extend(compare_shape(shape, filename, back))
+            mine.extend(replace(gap, ask_key=key) for gap in compare_shape(shape, filename, back))
 
         if not answered:
             mine.append(
@@ -618,6 +797,7 @@ def _template_gaps(
                     headline=f"The schedule {document.filename} has not come back",
                     detail=f"Sent with '{subject}'. Nothing received matches any sheet on it.",
                     evidence=(document.filename,),
+                    ask_key=key,
                 )
             )
 
@@ -625,10 +805,12 @@ def _template_gaps(
             Asked(
                 source=AskSource.TEMPLATE,
                 document_kind=None,
-                what=f"The schedule {document.filename}, filled in and returned",
+                what=what,
                 origin=subject,
                 answered_by=tuple(dict.fromkeys(answered)),
                 incomplete=any(gap.code in _INCOMPLETE_CODES for gap in mine),
+                # The one kind of ask whose columns were actually compared.
+                shape_checked=True,
             )
         )
         gaps.extend(mine)
@@ -674,6 +856,84 @@ def _unasked(asked: Sequence[Asked], arrivals: Sequence[Arrival]) -> list[Gap]:
     return gaps
 
 
+def _fold_templates(asked: Sequence[Asked], gaps: Sequence[Gap]) -> tuple[list[Asked], list[Gap]]:
+    """One row where a schedule we sent and a document we asked for are one file.
+
+    A purchase register is routinely asked for twice over: once as an item on
+    the request, and once as the blank workbook that went out to be filled in.
+    They are two records and they were two rows, so the answer to "did the
+    purchase register arrive, and is it intact" sat in two places and the shape
+    of the file was reported against a row named after a template filename.
+
+    They are merged only where the *same file* answers both, which is measured
+    rather than guessed: `_pair` established which returned sheet is the filled-in
+    schedule by its columns, and `_answers` established which arrivals read as the
+    requested kind. A filename in both is one file doing both jobs. Where no
+    filename is shared, nothing links them and the schedule keeps its own row -
+    which is the honest answer, not a failure to match.
+    """
+    documents = [item for item in asked if item.source is not AskSource.TEMPLATE]
+    kept: list[Asked] = []
+    # {template ask key: the document ask key its differences move to}
+    remap: dict[str, str] = {}
+    folded: dict[str, Asked] = {item.key: item for item in documents}
+
+    for template in asked:
+        if template.source is not AskSource.TEMPLATE:
+            continue
+        landed = next(
+            (
+                item
+                for item in documents
+                if item.answered_by and set(item.answered_by) & set(template.answered_by)
+            ),
+            None,
+        )
+        if landed is None:
+            kept.append(template)
+            continue
+        remap[template.key] = landed.key
+        current = folded[landed.key]
+        folded[landed.key] = replace(
+            current,
+            shape_checked=True,
+            # Either record can be the one that found the shortfall.
+            incomplete=current.incomplete or template.incomplete,
+            # Every file that answered either record. A schedule can be paired
+            # to a sheet in a second workbook, and dropping that filename here
+            # would leave it answering nothing on the record - which _unasked
+            # would then report as an unsolicited arrival.
+            answered_by=tuple(dict.fromkeys(current.answered_by + template.answered_by)),
+        )
+
+    # Keyed, because the key is what a row is identified by from here on. Two
+    # asks worded identically from the same source are the same ask, which is
+    # what `Asked.key` already says they are.
+    merged: dict[str, Asked] = {}
+    for item in documents:
+        merged.setdefault(item.key, folded[item.key])
+    for item in kept:
+        merged.setdefault(item.key, item)
+    return list(merged.values()), [replace(gap, ask_key=remap.get(gap.ask_key, gap.ask_key)) for gap in gaps]
+
+
+async def _confirmed_reply_readings(
+    session: AsyncSession, case_id: uuid.UUID
+) -> dict[uuid.UUID, CorrespondenceReplyReading]:
+    """Every reading of a taxpayer reply on this case, by the reply it belongs to."""
+    rows = await session.execute(
+        select(CorrespondenceReplyReading).where(CorrespondenceReplyReading.case_id == case_id)
+    )
+    return {reading.correspondence_id: reading for reading in rows.scalars()}
+
+
+def _stance(value: object) -> Stance | None:
+    try:
+        return Stance(str(value or "").strip().upper())
+    except ValueError:
+        return None
+
+
 async def _confirmed_readings(
     session: AsyncSession, case_id: uuid.UUID
 ) -> dict[uuid.UUID, CorrespondenceAskReading]:
@@ -687,25 +947,35 @@ async def _confirmed_readings(
 async def assess(session: AsyncSession, case_id: uuid.UUID) -> Completeness:
     """What was asked for on this case, against what the taxpayer sent back.
 
-    An email's ask counts only once an auditor has confirmed a model's reading
-    of it - see ``ask_review``. This function never calls a model itself and
-    never guesses at what an unconfirmed reading might have meant; a letter
-    still awaiting review contributes nothing to the comparison and is
-    reported as awaiting it, the same shape as a letter no model could read at
-    all. Confirming is done from the review screen, not from here.
+    Both directions of the correspondence count, and both stand behind the same
+    gate. An email's ask counts only once an auditor has confirmed a model's
+    reading of it (``ask_review``); what a taxpayer's reply says about an ask
+    counts only once an auditor has confirmed that reading too
+    (``reply_review``). This function never calls a model itself and never
+    guesses at what an unconfirmed reading might have meant: anything still
+    awaiting review contributes nothing and is reported as awaiting it, the same
+    shape as one no model could read at all.
+
+    What a reply may do is bounded here rather than in the prompt. It can settle
+    an ask no document would have answered, and only where it actually answered
+    it. It can never fill a missing document, however it is worded - that is a
+    question about the file, and the arrivals answer it.
     """
     letters = await _letters(session, case_id)
+    replies = await _replies(session, case_id)
     templates = await _templates(session, case_id)
     items = await _request_items(session, case_id)
     arrivals = await _received(session, case_id)
     returned = _returned_shapes(await _returned_sheets(session, case_id))
     readings = await _confirmed_readings(session, case_id)
+    reply_readings = await _confirmed_reply_readings(session, case_id)
 
     basis_counts = {
         "letters_recorded": len(letters),
         "templates_sent": len(templates),
         "request_items": len(items),
         "documents_received": len(arrivals),
+        "replies_recorded": len(replies),
     }
     if not (letters or templates or items):
         return Completeness(
@@ -763,6 +1033,37 @@ async def assess(session: AsyncSession, case_id: uuid.UUID) -> Completeness:
     asked.extend(template_asks)
     gaps.extend(template_gaps)
 
+    # --- one row where a schedule and a requested document are one file ---
+    asked, gaps = _fold_templates(asked, gaps)
+
+    # --- what the taxpayer said, on the asks it speaks to -----------------
+    #
+    # Read after the fold, because the fold is what settles which asks exist.
+    # Confirmed readings only, for the same reason the outbound ones are: a
+    # model reading a reply is a proposal until an auditor has looked at it.
+    answers: dict[str, list[ReplyAnswer]] = {}
+    replies_confirmed, replies_reason = 0, ""
+    for reply in replies:
+        reading = reply_readings.get(reply.id)
+        if reading is None or not reading.confirmed:
+            if reading is not None and not reading.read:
+                replies_reason = replies_reason or reading.reason
+            continue
+        replies_confirmed += 1
+        for entry in reading.confirmed_items or []:
+            stance = _stance(entry.get("stance"))
+            quote = str(entry.get("quote") or "").strip()
+            if stance is None or not quote:
+                continue
+            answers.setdefault(str(entry.get("ask") or ""), []).append(
+                ReplyAnswer(stance=stance, quote=quote, letter=reply.subject)
+            )
+    replies_awaiting = len(replies) - replies_confirmed
+
+    keys = {item.key for item in asked}
+    asked = [replace(item, replies=tuple(answers.get(item.key, ()))) for item in asked]
+    unplaced = tuple(answer for key, found in answers.items() if key not in keys for answer in found)
+
     # --- and the arithmetic over all of it -------------------------------
     #
     # The internal kinds are deliberately not excluded here. They are excluded
@@ -784,9 +1085,18 @@ async def assess(session: AsyncSession, case_id: uuid.UUID) -> Completeness:
                     ""
                     if item.document_kind is None
                     else f" Nothing on the case reads as {_label(item.document_kind)}."
+                )
+                + (
+                    # What the taxpayer has already said about it, so a chase
+                    # written from this gap is not written into an answer that
+                    # is already on the record.
+                    f" The taxpayer has replied about this: {item.replies[0].label.lower()}."
+                    if item.replies
+                    else ""
                 ),
                 document_kind=item.document_kind,
                 evidence=(item.quote,) if item.quote else (),
+                ask_key=item.key,
             )
         )
 
@@ -798,6 +1108,7 @@ async def assess(session: AsyncSession, case_id: uuid.UUID) -> Completeness:
         asked=tuple(asked),
         gaps=tuple(gaps),
         received=tuple(arrival.filename for arrival in arrivals),
+        unplaced_replies=unplaced,
         basis=Basis(
             **basis_counts,
             letters_confirmed=letters_confirmed,
@@ -806,5 +1117,8 @@ async def assess(session: AsyncSession, case_id: uuid.UUID) -> Completeness:
             quotes_discarded=discarded,
             templates_read=templates_read,
             templates_unreadable=tuple(unreadable),
+            replies_confirmed=replies_confirmed,
+            replies_awaiting_review=replies_awaiting,
+            replies_reason=replies_reason,
         ),
     )

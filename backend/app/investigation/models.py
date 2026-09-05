@@ -913,6 +913,63 @@ class CorrespondenceAskReading(Base):
         return self.confirmed_at is not None
 
 
+class CorrespondenceReplyReading(Base):
+    """What a model read the taxpayer's reply as answering, and whether an
+    auditor has said so.
+
+    The mirror of :class:`CorrespondenceAskReading`, one direction over. A
+    taxpayer answers a request in prose as often as in files, and until the
+    reply is read against the asks it stands beside, an ask like "explain the
+    movement in output tax" can never be settled by anything: no file arriving
+    proves it and no file missing disproves it.
+
+    Two things it is deliberately not allowed to do, and both are enforced in
+    ``app.ai.reply`` rather than left to the prompt.
+
+    It does not decide whether an answer is *good*. The model reports that this
+    reply speaks to that ask, in these words. Whether the explanation holds is
+    the audit - it is the whole point of the investigation - and a model that
+    graded it would be settling the case on a paragraph of prose.
+
+    It does not turn a missing document into a received one. A taxpayer writing
+    "we no longer hold the 2024 bank statements" has explained an absence, not
+    filled it. The completeness comparison keeps the ask outstanding and puts
+    their words on the row, which is the difference between chasing blindly and
+    chasing knowing what you will be told.
+    """
+
+    __tablename__ = "correspondence_reply_readings"
+    __table_args__ = (UniqueConstraint("correspondence_id", name="uq_correspondence_reply_reading"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("audit_cases.id", ondelete="CASCADE"), index=True)
+    correspondence_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("correspondence.id", ondelete="CASCADE"), index=True
+    )
+    #: Whether the model answered in a shape that could be read at all.
+    read: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    #: Why not, when it was not - no model configured, unreachable, malformed.
+    reason: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    #: The model's own answer: {ask, stance, quote}, quotation verified against
+    #: the reply before it was stored. Never edited after the fact.
+    proposed_items: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
+    #: Items dropped because their quotation is not in the reply.
+    discarded: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    #: Items naming an ask that was never put to this taxpayer.
+    unmatched: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    #: What the auditor kept: {ask, stance, quote}. Null until confirmed, and
+    #: the only thing the completeness comparison ever reads.
+    confirmed_items: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    confirmed_by: Mapped[str] = mapped_column(String(120), nullable=False, server_default="")
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = _now()
+    updated_at: Mapped[datetime] = _now()
+
+    @property
+    def confirmed(self) -> bool:
+        return self.confirmed_at is not None
+
+
 # --------------------------------------------------- finalized investigation
 class InvestigationOutcome(Base):
     """The auditor-approved position the audit report is built from.

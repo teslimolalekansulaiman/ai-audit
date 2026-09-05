@@ -27,9 +27,9 @@ from ..rules.coverage import DocumentCoverage
 from ..rules.rulebook import Phase, rulebook
 from ..rules.transactions import Comparison
 from ..rules.triangle import Triangle, triangle
+from . import completeness, matching, progress, reassessment
 from . import correspondence as corr
 from . import exception_log as exception_log_service
-from . import matching, progress, reassessment
 from . import schemas as S
 from .attribution import attribute
 from .consolidation import ConsolidatedIssue, consolidate
@@ -2557,6 +2557,7 @@ CORRESPONDENCE_LABELS = {
     CorrespondenceType.INFORMATION_REQUEST: "Information / document request",
     CorrespondenceType.FOLLOW_UP_REQUEST: "Follow-up information request",
     CorrespondenceType.FINDINGS_COMMUNICATION: "Findings communication",
+    CorrespondenceType.TAXPAYER_REPLY: "Reply from the taxpayer",
 }
 
 
@@ -2694,11 +2695,22 @@ async def _correspondence_out(session: AsyncSession, record: Correspondence) -> 
 
 
 async def correspondence_view(session: AsyncSession, case_id: uuid.UUID) -> S.CorrespondenceView:
-    """The full correspondence history for the case, newest first."""
+    """The letters that went to the taxpayer, newest first.
+
+    Their replies are correspondence too and share the table, but they are not
+    listed here. This screen is built around what a letter can have done to it -
+    drafted, edited, approved, recorded as sent - and none of it applies to
+    somebody else's email. Replies are recorded and read on the completeness
+    screen, where the question they answer is asked. Including them is one
+    clause, if that turns out to be what an auditor wants.
+    """
     records = (
         await session.execute(
             select(Correspondence)
-            .where(Correspondence.case_id == case_id)
+            .where(
+                Correspondence.case_id == case_id,
+                Correspondence.kind != CorrespondenceType.TAXPAYER_REPLY,
+            )
             .order_by(Correspondence.created_at.desc())
         )
     ).scalars()
@@ -2757,6 +2769,12 @@ async def _store_outbound(
         total_rows=info.total_rows,
         data=data,
     )
+    # The header row of a blank schedule cannot change once it has gone to the
+    # taxpayer, and the completeness comparison needs it every time it runs.
+    # Read once here rather than by reopening every outbound workbook on the
+    # case each time that screen is opened. An unreadable file caches nothing
+    # and is simply read again - see completeness._shapes.
+    document.sheet_headers = completeness.cache_headers(document)
     session.add(document)
     await session.flush()
     return document
@@ -2839,6 +2857,63 @@ async def record_sent_correspondence(
         actor=actor,
     )
     return record, rejected
+
+
+async def record_taxpayer_reply(
+    session: AsyncSession,
+    case_id: uuid.UUID,
+    *,
+    subject: str,
+    body: str,
+    sender: str,
+    received_at: datetime | None,
+    actor: str = "Auditor",
+) -> Correspondence:
+    """Files what the taxpayer wrote back, verbatim.
+
+    The other half of an exchange the case file only ever held one side of. An
+    auditor pastes the reply in; nothing is drafted, reformatted or checked for
+    internal vocabulary, because none of those guards is about somebody else's
+    words.
+
+    No attachments. Files that came with a reply go in through the documents
+    tab, where they are classified, read and turned into datasets - the same
+    path every other piece of evidence takes. A second, weaker route in would
+    put a register on the case that no rule had looked at.
+    """
+    round_ = await resolve_round(session, case_id, None)
+    record = Correspondence(
+        case_id=case_id,
+        kind=CorrespondenceType.TAXPAYER_REPLY,
+        # SENT is the taxpayer's act, not ours. There is no draft of an email
+        # somebody else wrote, and the statuses below SENT all describe a letter
+        # working its way towards being sent by us.
+        status=CorrespondenceStatus.SENT,
+        origin=CorrespondenceOrigin.RECORDED,
+        round_number=round_.round_number if round_ else None,
+        subject=subject.strip(),
+        body=body,
+        generated_body="",
+        # The column holds the other party either way: who a letter went to, or
+        # who a reply came from.
+        recipient=sender.strip(),
+        sent_at=received_at or datetime.now(UTC),
+        provenance={"recorded_by": actor, "direction": "from_taxpayer"},
+        auditor_edited=False,
+    )
+    session.add(record)
+    await session.flush()
+
+    await record_event(
+        session,
+        case_id=case_id,
+        round_number=record.round_number,
+        event_type=EventType.CORRESPONDENCE_RECORDED,
+        title="Reply from the taxpayer recorded",
+        detail={"subject": record.subject, "from": record.recipient},
+        actor=actor,
+    )
+    return record
 
 
 async def add_correspondence_attachments(
@@ -3007,6 +3082,103 @@ async def draft_request_letter(
         due_at=payload.due_at or request.due_at,
         supersede_filter=Correspondence.request_id == request.id,
     )
+
+
+#: Which of a taxpayer's answers shapes the sentence we write back, when they
+#: gave more than one on the same item. Ordered by how much it changes what
+#: should be said: a stated refusal changes the letter most, a passing mention
+#: least.
+_STANCE_PRIORITY = ("WITHHELD", "SENDING", "ANSWERED", "ADDRESSED")
+
+
+def _already_said(item: completeness.Asked) -> str:
+    """The stance to acknowledge for this item, where the taxpayer gave one."""
+    stances = {answer.stance.value for answer in item.replies}
+    return next((stance for stance in _STANCE_PRIORITY if stance in stances), "")
+
+
+async def draft_completeness_follow_up(
+    session: AsyncSession,
+    case_id: uuid.UUID,
+    payload: S.DraftFollowUpBody,
+) -> tuple[Correspondence | None, str]:
+    """Composes a follow-up from what the completeness comparison found outstanding.
+
+    Returns the draft and, where none was composed, the reason - which is a
+    real answer and the common one on a case where everything has arrived.
+
+    Two states are deliberately never chased. An ask the checker could not
+    decide is one it says so about, and a letter written from the platform's own
+    uncertainty is one the auditor has to apologise for. An ask the taxpayer
+    answered in writing has been answered; whether the answer holds is the
+    audit, not a completeness chase.
+    """
+    header = await _case_header(session, case_id)
+    if header is None:
+        return None, "This case has no taxpayer or period recorded, so no letter can be addressed."
+
+    result = await completeness.assess(session, case_id)
+    if result.not_run:
+        return None, result.not_run
+
+    columns: dict[str, list[str]] = {}
+    where: dict[str, str] = {}
+    for gap in result.gaps:
+        if not gap.ask_key:
+            continue
+        if gap.code is completeness.GapCode.COLUMNS_REMOVED:
+            columns.setdefault(gap.ask_key, []).extend(gap.evidence)
+        elif gap.code is completeness.GapCode.SHEET_NOT_RETURNED and gap.evidence:
+            where.setdefault(gap.ask_key, gap.evidence[0])
+
+    lines: list[corr.ChaseLine] = []
+    for item in result.asked:
+        if item.state is completeness.AskState.MISSING:
+            lines.append(
+                corr.ChaseLine(
+                    what=item.what,
+                    reason=corr.ChaseReason.NOT_RECEIVED,
+                    already_said=_already_said(item),
+                )
+            )
+        elif item.state is completeness.AskState.INCOMPLETE:
+            lines.append(
+                corr.ChaseLine(
+                    what=item.what,
+                    reason=corr.ChaseReason.RETURNED_SHORT,
+                    columns=columns.get(item.key, []),
+                    where=where.get(item.key) or ", ".join(item.answered_by),
+                    already_said=_already_said(item),
+                )
+            )
+
+    if not lines:
+        return None, (
+            "Everything asked for on the record has arrived, and nothing came back short. "
+            "There is nothing outstanding to chase."
+        )
+
+    round_ = await resolve_round(session, case_id, None)
+    draft = corr.compose_completeness_follow_up(
+        header,
+        lines,
+        due_at=payload.due_at,
+        round_number=round_.round_number if round_ else None,
+        auditor_note=payload.auditor_note,
+    )
+    record = await _store_draft(
+        session,
+        case_id=case_id,
+        kind=CorrespondenceType.FOLLOW_UP_REQUEST,
+        draft=draft,
+        round_number=round_.round_number if round_ else None,
+        due_at=payload.due_at,
+        # Superseding only its own predecessor. A follow-up composed from the
+        # comparison is not a new version of the request letter that started the
+        # round - that one asked for eleven things and this one chases three.
+        supersede_filter=Correspondence.provenance["composed_from"].astext == "completeness_comparison",
+    )
+    return record, ""
 
 
 async def draft_findings_letter(

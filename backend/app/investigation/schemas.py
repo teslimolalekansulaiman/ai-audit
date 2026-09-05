@@ -1551,6 +1551,20 @@ class CorrespondenceView(Model):
 
 
 # ------------------------------------------------------------- completeness
+class ReplyAnswerOut(Model):
+    """What the taxpayer's reply said about one ask, in their own words."""
+
+    #: ANSWERED, SENDING, WITHHELD or ADDRESSED. Never a judgement about
+    #: whether the answer is a good one - that is the audit.
+    stance: str
+    stance_label: str
+    #: The words from the reply, verbatim and in the language they were
+    #: written. Verified against the reply, then confirmed by an auditor.
+    quote: str
+    #: The subject line of the reply it was read from.
+    letter: str
+
+
 class AskedOut(Model):
     """One thing the taxpayer was asked to send, and what answered it."""
 
@@ -1565,13 +1579,26 @@ class AskedOut(Model):
     origin: str
     answered_by: list[str]
     arrived: bool
-    #: Where this ask stands, in the four words the solution design settles on:
-    #: RECEIVED, MISSING, INCOMPLETE, NEEDS_REVIEW. The last two are the pair
-    #: that earns its place - one is a defect the taxpayer must fix, the other
-    #: is the check saying it cannot decide, and a chase written from the
-    #: second should not have been sent.
+    #: Where this ask stands. RECEIVED, MISSING, INCOMPLETE, NEEDS_REVIEW and
+    #: ANSWERED_IN_REPLY. The pair that earns its place is INCOMPLETE against
+    #: NEEDS_REVIEW - one is a defect the taxpayer must fix, the other is the
+    #: check saying it cannot decide, and a chase written from the second
+    #: should not have been sent.
     state: str
     state_label: str
+    #: This ask's handle, so a difference can be shown on its row rather than
+    #: in a second list beside it.
+    key: str
+    #: Whether the columns of what arrived were compared against anything.
+    #:
+    #: False is the common case and is not a defect - shape can only be checked
+    #: where a blank schedule went out. It is sent explicitly because a screen
+    #: showing nothing under "shape" looks exactly like a file that came back
+    #: perfect, and those are opposite answers.
+    shape_checked: bool
+    #: What the taxpayer's reply said about this ask, where one is recorded and
+    #: an auditor has confirmed the reading of it.
+    replies: list[ReplyAnswerOut]
 
 
 class GapOut(Model):
@@ -1586,6 +1613,9 @@ class GapOut(Model):
     detail: str
     document_kind: str | None
     evidence: list[str]
+    #: The ask this difference is about - ``AskedOut.key``. Empty where it
+    #: belongs to no ask, which is what ARRIVED_UNASKED means by definition.
+    ask_key: str
 
 
 class CompletenessBasisOut(Model):
@@ -1601,6 +1631,13 @@ class CompletenessBasisOut(Model):
     templates_unreadable: list[str]
     request_items: int
     documents_received: int
+    #: Replies from the taxpayer on the record.
+    replies_recorded: int
+    #: Confirmed by an auditor, and so read onto the asks.
+    replies_confirmed: int
+    #: Recorded but not yet confirmed. Nothing in them reaches an ask.
+    replies_awaiting_review: int
+    replies_reason: str
 
 
 class CompletenessView(Model):
@@ -1610,6 +1647,9 @@ class CompletenessView(Model):
     gaps: list[GapOut]
     received: list[str]
     basis: CompletenessBasisOut
+    #: Confirmed answers naming an ask that is no longer on the list. Shown
+    #: rather than dropped: an auditor confirmed these words.
+    unplaced_replies: list[ReplyAnswerOut]
     #: Set when there was nothing to compare, with the reason. A screen with no
     #: gaps and no reason means the comparison ran and found none; one with a
     #: reason means it did not run.
@@ -1664,10 +1704,94 @@ class ConfirmAskReadingBody(Model):
     confirmed_by: str = "Auditor"
 
 
+# ------------------------------------------------------ the taxpayer's reply
+class RecordReplyBody(Model):
+    """What the taxpayer wrote back, as the auditor pastes it in.
+
+    Kept verbatim. Any files that came with it are attached the way any other
+    evidence is - through the documents tab, where they are classified and
+    read - because a file on the case is a file on the case however it arrived,
+    and routing it through here would give it a second, weaker path in.
+    """
+
+    subject: str = ""
+    body: str
+    #: Who it came from, in the auditor's words. Free text: a reply arrives from
+    #: a person, an agent or an accounting firm, and the platform has no
+    #: register of who may answer for a taxpayer.
+    sender: str = ""
+    #: When it arrived. Defaults to now, and is the auditor's to correct.
+    received_at: datetime | None = None
+
+
+class ReplyReadingItemOut(Model):
+    """One thing a model read the taxpayer's reply as saying about one ask."""
+
+    #: The ask this points at - ``AskedOut.key``.
+    ask: str
+    #: The words of that ask, for a screen that has only this object.
+    ask_label: str
+    stance: str
+    stance_label: str
+    #: The words from the reply, verified against it before storage.
+    quote: str
+
+
+class ReplyReadingOut(Model):
+    """A model's reading of one reply, and where it stands with the auditor.
+
+    Same gate as the outbound reading, and the same rule: ``confirmed_items``
+    is null until an auditor confirms, and is what the completeness comparison
+    reads from that point on - never the proposal, however long it has stood.
+    """
+
+    correspondence_id: uuid.UUID
+    subject: str
+    #: Who it came from, as recorded.
+    sender: str
+    received_at: datetime | None
+    read: bool
+    #: Why it could not be read, when it was not.
+    reason: str
+    proposed_items: list[ReplyReadingItemOut]
+    #: Quotes the model returned that are not in the reply, discarded before
+    #: ever reaching proposed_items.
+    discarded: int
+    #: Items naming an ask that was never put to this taxpayer.
+    unmatched: int
+    confirmed: bool
+    confirmed_items: list[ReplyReadingItemOut] | None
+    confirmed_by: str
+    confirmed_at: datetime | None
+
+
+class ConfirmReplyReadingItem(Model):
+    ask: str
+    stance: str = "ADDRESSED"
+    quote: str = ""
+
+
+class ConfirmReplyReadingBody(Model):
+    items: list[ConfirmReplyReadingItem] = []
+    confirmed_by: str = "Auditor"
+
+
 class DraftRequestBody(BaseModel):
     """Draft a letter for one already-created taxpayer request."""
 
     request_id: uuid.UUID
+    due_at: date | None = None
+    auditor_note: str = ""
+
+
+class DraftFollowUpBody(BaseModel):
+    """Draft a chase letter from what the completeness comparison found open.
+
+    No item list. What is outstanding is a measured fact about the case, and a
+    caller choosing which of it to chase would let a letter be composed from the
+    platform's authority over a list somebody typed.
+    """
+
     due_at: date | None = None
     auditor_note: str = ""
 

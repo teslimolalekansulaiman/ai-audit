@@ -1067,7 +1067,27 @@ export type AskSource = 'REQUEST_ITEM' | 'EMAIL' | 'TEMPLATE'
 /** Where one ask stands. The last two are the pair that earns its place: one
  *  is a defect the taxpayer must fix, the other is the check saying it cannot
  *  decide, and a chase written from the second should not have been sent. */
-export type AskState = 'RECEIVED' | 'MISSING' | 'INCOMPLETE' | 'NEEDS_REVIEW'
+export type AskState =
+  | 'RECEIVED'
+  | 'MISSING'
+  | 'INCOMPLETE'
+  | 'NEEDS_REVIEW'
+  /** Settled by what the taxpayer wrote rather than by a file. Only ever
+   *  reached by an ask no document would have answered. */
+  | 'ANSWERED_IN_REPLY'
+
+/** What the reply does about one ask, as the reply's own words show it.
+ *  Never a judgement about whether the answer is a good one. */
+export type ReplyStance = 'ANSWERED' | 'SENDING' | 'WITHHELD' | 'ADDRESSED'
+
+export interface ReplyAnswer {
+  stance: ReplyStance
+  stanceLabel: string
+  /** The taxpayer's own words, verified against the reply and confirmed. */
+  quote: string
+  /** The subject line of the reply it was read from. */
+  letter: string
+}
 
 export interface AskedItem {
   source: AskSource
@@ -1083,6 +1103,15 @@ export interface AskedItem {
   arrived: boolean
   state: AskState
   stateLabel: string
+  /** This ask's handle, so a difference can be shown on its own row. */
+  key: string
+  /** Whether the columns of what arrived were compared against anything.
+   *
+   *  False is the common case and is not a defect - shape can only be checked
+   *  where a blank schedule went out. Shown explicitly, because an empty shape
+   *  cell looks exactly like a file that came back perfect. */
+  shapeChecked: boolean
+  replies: ReplyAnswer[]
 }
 
 /** One difference between what was asked for and what came back. */
@@ -1092,6 +1121,9 @@ export interface CompletenessGap {
   detail: string
   documentKind: string | null
   evidence: string[]
+  /** The ask this is about - `AskedItem.key`. Empty where it belongs to no
+   *  ask, which is what ARRIVED_UNASKED means by definition. */
+  askKey: string
 }
 
 /** What the comparison could read. Shown beside the result, never behind it. */
@@ -1110,6 +1142,13 @@ export interface CompletenessBasis {
   templatesUnreadable: string[]
   requestItems: number
   documentsReceived: number
+  /** Replies from the taxpayer on the record. */
+  repliesRecorded: number
+  /** Confirmed by an auditor, and so read onto the asks. */
+  repliesConfirmed: number
+  /** Recorded but not confirmed. Nothing in them reaches an ask. */
+  repliesAwaitingReview: number
+  repliesReason: string
 }
 
 export interface CompletenessView {
@@ -1117,6 +1156,9 @@ export interface CompletenessView {
   gaps: CompletenessGap[]
   received: string[]
   basis: CompletenessBasis
+  /** Confirmed answers naming an ask that is no longer on the list. Shown
+   *  rather than dropped: an auditor confirmed these words. */
+  unplacedReplies: ReplyAnswer[]
   /** Set when there was nothing to compare. No gaps and no reason means the
    *  comparison ran and found none; a reason means it did not run. */
   notRun: string
@@ -1151,6 +1193,43 @@ export interface AskReading {
   unclassified: number
   confirmed: boolean
   confirmedItems: AskReadingItem[] | null
+  confirmedBy: string
+  confirmedAt: string | null
+}
+
+/* ---------------------------------------------------- the taxpayer's reply */
+
+/** One thing a model read the taxpayer's reply as saying about one ask. */
+export interface ReplyReadingItem {
+  /** The ask this points at - `AskedItem.key`. */
+  ask: string
+  /** The words of that ask, for a screen that has only this object. */
+  askLabel: string
+  stance: ReplyStance
+  stanceLabel: string
+  /** The words from the reply, verified against it before storage. */
+  quote: string
+}
+
+/**
+ * A model's reading of one reply, and where it stands with the auditor.
+ *
+ * The same gate as the outbound reading: `confirmedItems` is null until an
+ * auditor confirms, and is the only thing the comparison ever reads.
+ */
+export interface ReplyReading {
+  correspondenceId: string
+  subject: string
+  sender: string
+  receivedAt: string | null
+  read: boolean
+  reason: string
+  proposedItems: ReplyReadingItem[]
+  discarded: number
+  /** Items naming an ask that was never put to this taxpayer. */
+  unmatched: number
+  confirmed: boolean
+  confirmedItems: ReplyReadingItem[] | null
   confirmedBy: string
   confirmedAt: string | null
 }

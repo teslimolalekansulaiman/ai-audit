@@ -224,6 +224,31 @@ class AskedForAgent(Agent):
         return await self._complete(case_id=case_id, kinds=kinds, subject=subject, body=body)
 
 
+class TaxpayerReplyAgent(Agent):
+    """Reads a taxpayer's reply against the things they were asked for.
+
+    The other half of the completeness question. A taxpayer answers a request in
+    prose as often as in files - explaining a movement, saying a record is not
+    held, promising a schedule next week - and none of that reaches a comparison
+    of documents against documents. What the model returns is quoted back from
+    the reply, checked against it, and confined to asks that were actually made.
+
+    It reports what was said and never what to make of it: whether an
+    explanation holds is tested against the taxpayer's records, and whether a
+    file arrived is a question about the file.
+    """
+
+    spec = AgentSpec(
+        name="taxpayer_reply",
+        role=ModelRole.DOCUMENT_ANALYSIS,
+        prompt=prompts.TAXPAYER_REPLY,
+        requires=requires(Capability.JSON_OUTPUT),
+    )
+
+    async def run(self, *, case_id: str, asks: str, subject: str, body: str) -> str:
+        return await self._complete(case_id=case_id, asks=asks, subject=subject, body=body)
+
+
 class CaseDraftAgent(Agent):
     """Drafts a fictitious taxpayer and case for an auditor to review and edit."""
 
