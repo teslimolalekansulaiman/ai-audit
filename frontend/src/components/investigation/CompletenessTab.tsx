@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import type {
-  AskedItem, AskState, CompletenessGap, CompletenessView, DocumentKindOption,
+  AskedItem, AskSource, AskState, CompletenessGap, CompletenessView, DocumentKindOption,
 } from '../../investigation/types'
 import { StateNotice } from '../StateNotice'
 import { AskedForReview } from './CompletenessAskReview'
@@ -198,8 +198,12 @@ function shapeAnswer(asked: AskedItem[], gaps: CompletenessGap[]): Answer {
   }
 
   const cannot: string[] = []
-  if (unchecked) cannot.push(`${unchecked} no blank schedule went out for`)
-  if (gone) cannot.push(`${gone} that ${plural(gone, 'has', 'have')} not come back`)
+  if (unchecked) {
+    cannot.push(`${unchecked} ${plural(unchecked, 'document')} no blank schedule went out for`)
+  }
+  if (gone) {
+    cannot.push(`${gone} ${plural(gone, 'schedule')} that ${plural(gone, 'has', 'have')} not come back`)
+  }
 
   return {
     question: 'Did the taxpayer change the structure of the documents?',
@@ -399,6 +403,19 @@ const STRIPE: Record<string, string> = {
 
 const needsChasing = (item: AskedItem) => item.state === 'MISSING' || item.state === 'INCOMPLETE'
 
+/**
+ * Where an ask is recorded, in a table cell rather than a sentence.
+ *
+ * The API's own labels read "Read from the email you sent" and "A schedule you
+ * sent to be filled in" - right for a detail line and four wrapped lines in a
+ * column repeated on every row. The sentence stays, in the expanded row.
+ */
+const SOURCE_SHORT: Record<AskSource, string> = {
+  REQUEST_ITEM: 'Evidence request',
+  EMAIL: 'Email',
+  TEMPLATE: 'Schedule sent',
+}
+
 function Ledger({
   caseId,
   view,
@@ -426,7 +443,7 @@ function Ledger({
     >
       {view.asked.length ? (
         <div>
-          <div className="hidden grid-cols-[1fr_9rem_9rem_11rem_9rem] gap-3 border-b border-slate-200 bg-slate-50/60 px-5 py-2 text-[10px] font-semibold tracking-wider text-slate-400 uppercase lg:grid">
+          <div className="hidden grid-cols-[minmax(0,1fr)_11rem_8.5rem_10rem_9rem] gap-3 border-b border-slate-200 bg-slate-50/60 px-5 py-2 text-[10px] font-semibold tracking-wider text-slate-400 uppercase lg:grid">
             <span>What we asked for</span>
             <span>Asked in</span>
             <span>Arrived</span>
@@ -482,20 +499,22 @@ function Row({ item, gaps }: { item: AskedItem; gaps: CompletenessGap[] }) {
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((current) => !current)}
-        className="grid w-full grid-cols-1 gap-x-3 gap-y-1.5 px-5 py-3 text-left hover:bg-slate-50/70 lg:grid-cols-[1fr_9rem_9rem_11rem_9rem] lg:items-center"
+        className="grid w-full grid-cols-1 gap-x-3 gap-y-1.5 px-5 py-3 text-left hover:bg-slate-50/70 lg:grid-cols-[minmax(0,1fr)_11rem_8.5rem_10rem_9rem] lg:items-center"
       >
         <span className="min-w-0">
           <span className="block text-sm text-slate-900" dir="auto">{item.what}</span>
-          <span className="block text-[11px] text-slate-400">
-            {item.documentLabel || item.sourceLabel}
-          </span>
+          {/* The kind, where one was settled. Not the source - that is its own
+              column, and printing it twice is how one fact becomes two. */}
+          {item.documentLabel ? (
+            <span className="block text-[11px] text-slate-400">{item.documentLabel}</span>
+          ) : null}
         </span>
 
         <span className="min-w-0 text-xs text-slate-600">
           <span className="lg:hidden">Asked in: </span>
-          {item.sourceLabel}
+          <span className="line-clamp-2" dir="auto">{item.origin || SOURCE_SHORT[item.source]}</span>
           {item.origin ? (
-            <span className="block text-slate-400" dir="auto">{item.origin}</span>
+            <span className="block text-[11px] text-slate-400">{SOURCE_SHORT[item.source]}</span>
           ) : null}
         </span>
 
@@ -528,7 +547,10 @@ function Row({ item, gaps }: { item: AskedItem; gaps: CompletenessGap[] }) {
         <div className="border-t border-dashed border-slate-200 bg-slate-50/50 px-5 py-3.5">
           <dl className="grid gap-x-4 gap-y-1.5 text-xs sm:grid-cols-[9rem_1fr]">
             <dt className="text-slate-400">Asked for on</dt>
-            <dd className="text-slate-700" dir="auto">{item.origin || 'the record'}</dd>
+            <dd className="text-slate-700" dir="auto">
+              {item.origin || 'the record'}
+              <span className="block text-slate-400">{item.sourceLabel}</span>
+            </dd>
 
             {item.quote ? (
               <>
