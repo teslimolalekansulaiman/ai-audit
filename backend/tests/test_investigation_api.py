@@ -319,6 +319,65 @@ class TestEvidenceRequests:
         assert body["request_number"] == "REQ-001"
         assert body["items"]
 
+    async def test_the_created_request_is_then_on_the_evidence_view(self, client, investigated):
+        """What the screen the button lives on actually renders.
+
+        The plan and the requests are different things, and nothing else on
+        that panel changes when a request is created - the recommendation stays
+        approved and the cards re-render identically. If the request does not
+        come back on the view, pressing the button is indistinguishable from
+        pressing a dead one.
+        """
+        view = (await client.get(f"/api/cases/{investigated}/investigation/evidence")).json()
+        assert view["requests"] == []
+
+        target = view["recommendations"][0]["id"]
+        await client.patch(
+            f"/api/cases/{investigated}/investigation/recommendations/{target}",
+            json={"status": "APPROVED"},
+        )
+        await client.post(
+            f"/api/cases/{investigated}/investigation/requests",
+            json={"recommendation_ids": [target], "notes": ""},
+        )
+
+        after = (await client.get(f"/api/cases/{investigated}/investigation/evidence")).json()
+        assert [r["request_number"] for r in after["requests"]] == ["REQ-001"]
+        assert after["requests"][0]["status"] == "DRAFT"
+
+    async def test_the_requests_a_case_holds_do_not_depend_on_a_round(self, session, client, investigated):
+        """The two halves of the evidence view are scoped differently.
+
+        A recommendation belongs to the round that proposed it. A request is a
+        record of what was asked, and reading it needs no round at all. They
+        were being fetched as one thing, so the view returned no requests
+        whenever no round resolved - and the endpoint that had just created one
+        then could not read it back, which surfaced as a bare StopIteration and
+        an unexplained 500.
+
+        Not reachable from the workspace today: clearing the analysis deletes
+        the requests too, deliberately. This pins the scoping so it stays that
+        way rather than waiting for a path that does reach it.
+        """
+        import uuid as _uuid
+
+        from app.investigation.service import _requests_view
+
+        view = (await client.get(f"/api/cases/{investigated}/investigation/evidence")).json()
+        target = view["recommendations"][0]["id"]
+        await client.patch(
+            f"/api/cases/{investigated}/investigation/recommendations/{target}",
+            json={"status": "APPROVED"},
+        )
+        await client.post(
+            f"/api/cases/{investigated}/investigation/requests",
+            json={"recommendation_ids": [target], "notes": ""},
+        )
+
+        found = await _requests_view(session, _uuid.UUID(investigated))
+        assert [r.request_number for r in found] == ["REQ-001"]
+        assert found[0].items
+
 
 class TestAuditorDecision:
     @pytest.fixture

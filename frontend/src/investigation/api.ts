@@ -8,7 +8,7 @@ import type {
   EvidenceView, ExceptionLogView, ExceptionStatus, Finding, FindingDraft, FlagDetail, FlagsView,
   Hypothesis, HypothesisState, InvestigationSummary, InvestigationView, OutcomeView,
   InvestigatorView, MappingWorkView, ReconciliationView, RegulatoryView, ReportTemplate,
-  RoundProgress, RoundSummary, SheetMapping,
+  RoundProgress, RoundSummary, SheetMapping, TaxpayerRequest,
   Breakdown,
   ConsolidatedIssue,
   RuleExceptionRow, SpecException,
@@ -417,7 +417,12 @@ export const investigationApi = {
     })
   },
 
-  createRequest(caseId: string, recommendationIds: string[], notes = ''): Promise<unknown> {
+  /** Returns the request it created, so the caller can name it back. */
+  createRequest(
+    caseId: string,
+    recommendationIds: string[],
+    notes = '',
+  ): Promise<TaxpayerRequest> {
     return request(`/cases/${caseId}/investigation/requests`, {
       method: 'POST',
       body: JSON.stringify({ recommendation_ids: recommendationIds, notes }),

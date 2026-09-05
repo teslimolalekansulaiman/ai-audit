@@ -71,6 +71,49 @@ export function EvidencePlan({
         </button>
       </div>
 
+      {/* What the button produces, shown where it is pressed.
+
+          Read off the data rather than held in state, and that is not a style
+          choice: onRefresh bumps a key that remounts this whole tab, so a
+          "created REQ-003" message kept in useState would be wiped in the same
+          tick it was set. The list survives because it comes back with the
+          refetch.
+
+          The plan and the requests are also genuinely different things - one is
+          what we would ask for, the other is what we asked - so this is not a
+          duplicate of the cards below it. */}
+      {view.requests.length > 0 ? (
+        <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50/60 px-4 py-3">
+          <p className="text-xs font-medium text-emerald-900">
+            {count(view.requests.length)} request(s) created from this plan
+          </p>
+          <ul className="mt-1.5 space-y-1">
+            {view.requests.map((request) => (
+              <li key={request.id} className="flex flex-wrap items-baseline gap-x-2 text-xs text-emerald-900">
+                <span className="font-mono font-medium">{request.requestNumber}</span>
+                <Chip
+                  label={humanise(request.status)}
+                  tone={
+                    request.status === 'DRAFT'
+                      ? 'bg-white text-slate-600 ring-slate-200'
+                      : 'bg-sky-50 text-sky-700 ring-sky-200'
+                  }
+                />
+                <span className="opacity-80">
+                  {count(request.items.length)} item(s)
+                  {request.sentAt ? ` · sent ${formatDateTime(request.sentAt)}` : ' · not sent yet'}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-xs text-emerald-900/80">
+            A request stops being a plan once it exists, so it is worked from{' '}
+            <strong className="font-semibold">Documents → Received documents</strong> — that is where
+            it is sent and where the answers are tracked against it.
+          </p>
+        </div>
+      ) : null}
+
       <ul className="mt-3 space-y-3">
         {view.recommendations.map((recommendation) => (
           <RecommendationCard

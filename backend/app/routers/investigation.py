@@ -1194,7 +1194,20 @@ async def create_taxpayer_request(
             detail="Approve at least one recommendation before creating a request.",
         )
     view = await service.evidence_view(session, case_id, None)
-    return next(r for r in view.requests if r.id == request.id)
+    created = next((r for r in view.requests if r.id == request.id), None)
+    if created is None:
+        # It was written a line ago, so its absence means the view is not
+        # showing something that exists rather than that the request failed.
+        # Said plainly: a bare next() raised StopIteration here, which FastAPI
+        # turns into an unexplained 500 with nothing in it to debug from.
+        raise HTTPException(
+            status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=(
+                f"Request {request.request_number} was created but could not be read back. "
+                "The request exists; the evidence view is not returning it."
+            ),
+        )
+    return created
 
 
 @router.patch("/requests/{request_id}", response_model=S.TaxpayerRequestOut)

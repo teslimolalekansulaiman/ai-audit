@@ -1692,60 +1692,16 @@ async def update_request_item(
     )
 
 
-async def evidence_view(
-    session: AsyncSession, case_id: uuid.UUID, round_number: int | None
-) -> S.EvidenceView:
-    round_ = await resolve_round(session, case_id, round_number)
-    if round_ is None:
-        return S.EvidenceView(round_number=0, recommendations=[], requests=[])
+async def _requests_view(session: AsyncSession, case_id: uuid.UUID) -> list[S.TaxpayerRequestOut]:
+    """Every request on the case, with how far each item has got.
 
-    records = (
-        (
-            await session.execute(
-                select(EvidenceRecommendation).where(EvidenceRecommendation.round_id == round_.id)
-            )
-        )
-        .scalars()
-        .all()
-    )
-
-    recommendations: list[S.RecommendationOut] = []
-    for record in records:
-        state = await session.get(FlagState, record.flag_state_id)
-        flag = await session.get(AuditFlag, state.flag_id) if state else None
-        recommendations.append(
-            S.RecommendationOut(
-                id=record.id,
-                document_kind=record.document_kind,
-                kind_label=DOCUMENT_KIND_LABELS.get(record.document_kind, record.document_kind.value),
-                flag_code=flag.flag_code if flag else "",
-                flag_title=flag.title if flag else "",
-                proves=record.proves,
-                expected_resolution=record.expected_resolution,
-                evidence_held=record.evidence_held,
-                scope_note=record.scope_note,
-                scope=dict(record.scope or {}),
-                issues=await _request_issues(session, record.id),
-                edits=list(record.edits or []),
-                rationale=record.rationale,
-                population_count=record.population_count,
-                population_value=record.population_value,
-                sample_count=record.sample_count,
-                sample_value=record.sample_value,
-                sampling_method=record.sampling_method,
-                sampling_criteria=list(record.sampling_criteria or []),
-                priority=record.priority,
-                status=record.status,
-                origin=record.origin.value,
-                auditor_comment=record.auditor_comment,
-                samples=[S.SampleOut.model_validate(s, from_attributes=True) for s in record.samples],
-            )
-        )
-
-    priority_order = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
-    recommendations.sort(key=lambda r: (priority_order.get(r.priority.value, 9), -(r.population_value or 0)))
-
-    requests = []
+    Lifted out of :func:`evidence_view` because the two halves are scoped
+    differently and reading them as one thing produced a bug: a
+    recommendation belongs to the round that proposed it, but a request is
+    sent to the taxpayer and outlives every round. The early return for a
+    case with no round was dropping requests that exist.
+    """
+    requests: list[S.TaxpayerRequestOut] = []
     for request in (
         await session.execute(
             select(TaxpayerRequest)
@@ -1797,6 +1753,73 @@ async def evidence_view(
                 progress=progress,
             )
         )
+    return requests
+
+
+async def evidence_view(
+    session: AsyncSession, case_id: uuid.UUID, round_number: int | None
+) -> S.EvidenceView:
+    round_ = await resolve_round(session, case_id, round_number)
+    if round_ is None:
+        # Recommendations belong to a round and there is none, but requests do
+        # not: one is sent to the taxpayer and outlives whatever round proposed
+        # it. Returning an empty list here dropped requests that genuinely
+        # exist, and the endpoint that had just created one then could not
+        # find it in the view.
+        return S.EvidenceView(
+            round_number=0,
+            recommendations=[],
+            requests=await _requests_view(session, case_id),
+            unsolicited=await _unsolicited(session, case_id),
+        )
+
+    records = (
+        (
+            await session.execute(
+                select(EvidenceRecommendation).where(EvidenceRecommendation.round_id == round_.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    recommendations: list[S.RecommendationOut] = []
+    for record in records:
+        state = await session.get(FlagState, record.flag_state_id)
+        flag = await session.get(AuditFlag, state.flag_id) if state else None
+        recommendations.append(
+            S.RecommendationOut(
+                id=record.id,
+                document_kind=record.document_kind,
+                kind_label=DOCUMENT_KIND_LABELS.get(record.document_kind, record.document_kind.value),
+                flag_code=flag.flag_code if flag else "",
+                flag_title=flag.title if flag else "",
+                proves=record.proves,
+                expected_resolution=record.expected_resolution,
+                evidence_held=record.evidence_held,
+                scope_note=record.scope_note,
+                scope=dict(record.scope or {}),
+                issues=await _request_issues(session, record.id),
+                edits=list(record.edits or []),
+                rationale=record.rationale,
+                population_count=record.population_count,
+                population_value=record.population_value,
+                sample_count=record.sample_count,
+                sample_value=record.sample_value,
+                sampling_method=record.sampling_method,
+                sampling_criteria=list(record.sampling_criteria or []),
+                priority=record.priority,
+                status=record.status,
+                origin=record.origin.value,
+                auditor_comment=record.auditor_comment,
+                samples=[S.SampleOut.model_validate(s, from_attributes=True) for s in record.samples],
+            )
+        )
+
+    priority_order = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
+    recommendations.sort(key=lambda r: (priority_order.get(r.priority.value, 9), -(r.population_value or 0)))
+
+    requests = await _requests_view(session, case_id)
 
     return S.EvidenceView(
         round_number=round_.round_number,
