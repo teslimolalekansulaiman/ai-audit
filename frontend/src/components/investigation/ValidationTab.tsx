@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import { RULE_STATUS_STYLES, count, groupDigits, humanise, sar } from '../../investigation/display'
 import type {
-  Completeness, ProbeResult, RuleExceptionRow, RuleResult, ValidationView,
+  Completeness, DocumentObservation, ProbeResult, RuleExceptionRow, RuleResult, ValidationView,
 } from '../../investigation/types'
 import { ChevronIcon } from '../Icons'
 import { ValidationSummary } from './ValidationSummary'
@@ -10,6 +10,7 @@ import { ValidationFigures } from './ValidationFigures'
 import { PeriodStrip } from './PeriodStrip'
 import { ColumnMapping } from './ColumnMapping'
 import { ExceptionLog } from './ExceptionLog'
+import { LooseObservations, ObservationChip, ObservationRow } from './DocumentObservations'
 import { Chip, Figure } from './primitives'
 
 export function ValidationTab({
@@ -22,6 +23,17 @@ export function ValidationTab({
   view: ValidationView
 }) {
   const [open, setOpen] = useState<Set<string>>(new Set())
+  /**
+   * What each document *is*, established before any rule judged its contents.
+   *
+   * Handed up by the exception log below rather than fetched again, and shown
+   * on the card of the document it is about. It used to lead the page as a
+   * banner over everything, which put a fact about one register above the
+   * verdicts on all three - and an auditor reading the Purchase Register card
+   * had to remember a sentence from the top of the screen to make sense of it.
+   */
+  const [observations, setObservations] = useState<DocumentObservation[]>([])
+  const takeObservations = useCallback((found: DocumentObservation[]) => setObservations(found), [])
 
   function toggle(key: string) {
     setOpen((current) => {
@@ -57,6 +69,14 @@ export function ValidationTab({
 
   const documentSections = view.sections.filter((section) => DOCUMENT_KEYS.has(section.key))
   const populationSections = view.sections.filter((section) => !DOCUMENT_KEYS.has(section.key))
+
+  // A section with no rule results is not rendered at all, so a document can
+  // be attached, be observed, and have no card to say so on. Hanging an
+  // observation off a card and stopping there would drop it in exactly that
+  // case - and a limitation of the file that the screen keeps to itself is the
+  // silent suppression the engine is built to refuse.
+  const carded = new Set(documentSections.map((section) => section.documentKind))
+  const homeless = observations.filter((o) => !carded.has(o.document))
 
   // The rules spec first. It runs against whatever is attached right now,
   // rather than against the last round, so it is the current answer to "is
@@ -100,14 +120,17 @@ export function ValidationTab({
           is, and how much of each file was actually reached. */}
       {view.sections.length > 0 ? <ValidationFigures sections={view.sections} /> : null}
 
-      {/* 2 and 3 - What blocks sign-off, and what is true of the file as a
-             whole. Both before any per-document detail: an anonymised register
-             explains a screenful of findings, and reading it afterwards is too
-             late to be useful. */}
+      {/* 2 and 3 - What blocks sign-off, and the dispositions an auditor may
+             record. What each file *is* used to lead here too; it now sits on
+             the card of the document it describes, which is where somebody
+             reading that document's verdicts will be looking. */}
+      <LooseObservations observations={homeless} />
+
       <ExceptionLog
         caseId={caseId}
         phase={1}
         part="lead"
+        onObservations={takeObservations}
         emptyTitle="No documents to validate"
         emptyMessage="Attach a VAT return, a register, a bank statement or a trial balance from Data & Documents. Each one starts the checks that apply to it."
       />
@@ -124,6 +147,7 @@ export function ValidationTab({
                   caseId={caseId}
                   round={round}
                   section={section}
+                  observations={observations.filter((o) => o.document === section.documentKind)}
                   isOpen={open.has(section.key)}
                   onToggle={() => toggle(section.key)}
                 />
@@ -201,12 +225,14 @@ const DOCUMENT_KEYS = new Set(['vat_return', 'sales', 'purchase'])
 const STATUS_ORDER = ['EXCEPTION', 'WARNING', 'NOT_RUN', 'PASSED']
 
 function SectionCard({
-  caseId, round, section, note, isOpen, onToggle,
+  caseId, round, section, note, observations = [], isOpen, onToggle,
 }: {
   caseId: string
   round: number | null
   section: ValidationView['sections'][number]
   note?: string
+  /** What this document is, where the profiler established anything about it. */
+  observations?: DocumentObservation[]
   isOpen: boolean
   onToggle: () => void
 }) {
@@ -251,6 +277,14 @@ function SectionCard({
               <Chip label={`${section.notRun} could not run`}
                     tone="bg-slate-100 text-slate-600 ring-slate-200" />
             ) : null}
+            {/* What the file is, on the closed card. The card opens on a
+                click and most never get one, so an observation shown only
+                inside it would be a limitation the screen kept to itself -
+                and a limitation nobody sees is the false pass the whole
+                engine exists to avoid. */}
+            {observations.map((observation, index) => (
+              <ObservationChip key={index} observation={observation} />
+            ))}
           </span>
         </span>
         {/* The money the section is about, where there is any. Five warnings
@@ -265,10 +299,15 @@ function SectionCard({
       </button>
 
       {isOpen ? (
-        <div className="divide-y divide-slate-100 border-t border-slate-200">
-          {ranked.map((result) => (
-            <RuleRow key={result.ruleCode} caseId={caseId} round={round} result={result} />
+        <div className="border-t border-slate-200">
+          {observations.map((observation, index) => (
+            <ObservationRow key={index} observation={observation} />
           ))}
+          <div className="divide-y divide-slate-100">
+            {ranked.map((result) => (
+              <RuleRow key={result.ruleCode} caseId={caseId} round={round} result={result} />
+            ))}
+          </div>
         </div>
       ) : null}
     </section>

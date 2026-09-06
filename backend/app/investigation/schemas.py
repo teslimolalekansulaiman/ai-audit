@@ -250,6 +250,12 @@ class RuleExceptionOut(Model):
 class ValidationSection(Model):
     key: str
     label: str
+    #: The population this section tests, where it tests one - empty on the
+    #: sections that test the file as a whole. Carried so a screen can put a
+    #: fact about a document on that document's own card without keeping its
+    #: own copy of which key means which file; that copy drifts, and a document
+    #: observation shown against the wrong register is worse than one not shown.
+    document_kind: str = ""
     available: bool
     records_analysed: int
     passed: int

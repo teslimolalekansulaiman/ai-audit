@@ -652,6 +652,14 @@ async def validation(session: AsyncSession, case_id: uuid.UUID, round_number: in
             S.ValidationSection(
                 key=key,
                 label=label,
+                # Through the reverse map, not off the DatasetKind. The two
+                # enums name their members identically today, so `.value` would
+                # give the right string - and would go on giving a plausible
+                # wrong one the day either of them gains a member the other
+                # spells differently.
+                document_kind=(
+                    _DATASET_DOCUMENTS[dataset_kind].value if dataset_kind in _DATASET_DOCUMENTS else ""
+                ),
                 available=any(r.status is not RuleStatus.NOT_RUN for r in subset),
                 records_analysed=dataset.row_count if dataset else analysed,
                 passed=sum(1 for r in subset if r.status in CLEAN_STATUSES),

@@ -48,12 +48,22 @@ export function ExceptionLog({
   emptyTitle,
   emptyMessage,
   part = 'all',
+  onObservations,
 }: {
   caseId: string
   phase?: 1 | 2
   emptyTitle: string
   emptyMessage: string
   part?: LogPart
+  /**
+   * Hands out the document observations this fetch already carried.
+   *
+   * What a file *is* belongs on that file's own card, not in a banner above
+   * every card. Passing them up rather than fetching them again where they are
+   * shown matters: this fetch re-runs the rulebook, and a second one to
+   * position a sentence would run it twice per page load.
+   */
+  onObservations?: (observations: DocumentObservation[]) => void
 }) {
   const [view, setView] = useState<ExceptionLogView | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -85,6 +95,11 @@ export function ExceptionLog({
     }
   }, [caseId, phase, runs])
 
+  const observations = view?.observations
+  useEffect(() => {
+    if (observations) onObservations?.(observations)
+  }, [observations, onObservations])
+
   if (error) {
     return <Notice tone="warn">{error}</Notice>
   }
@@ -109,13 +124,6 @@ export function ExceptionLog({
       {showScope ? <Coverage view={view} busy={busy} onRefresh={reload} /> : null}
 
       {showLead && view.blocking.length > 0 ? <BlockingBanner blocking={view.blocking} /> : null}
-
-      {/*
-        What kind of file this is, before anything judges what is in it. An
-        anonymised extract explains a whole screen of identifier findings, and
-        an auditor told that once reads past them.
-      */}
-      {showLead ? <ObservationPanel observations={view.observations ?? []} /> : null}
 
       {/*
         What the files gave us, before what the rules made of it. A verdict is
@@ -657,51 +665,6 @@ const STATE_TONES: Record<string, string> = {
   ABSENT: 'bg-slate-100 text-slate-600 ring-slate-200',
   SUPPLIED: 'bg-sky-50 text-sky-700 ring-sky-200',
   NOT_IN_REGISTER: 'bg-slate-100 text-slate-500 ring-slate-200',
-}
-
-function ObservationPanel({ observations }: { observations: DocumentObservation[] }) {
-  if (observations.length === 0) return null
-  return (
-    <section className="rounded-xl border border-amber-200 bg-amber-50/60">
-      <header className="border-b border-amber-200 px-5 py-3">
-        <h3 className="text-sm font-semibold text-amber-900">What these documents are</h3>
-        <p className="mt-0.5 text-xs text-amber-900/70">
-          Established before any rule ran. Read this first — it explains findings below that are
-          about the file rather than about the taxpayer.
-        </p>
-      </header>
-      <ul className="divide-y divide-amber-200/70">
-        {observations.map((observation, index) => (
-          <li key={index} className="px-5 py-3">
-            <div className="flex flex-wrap items-baseline gap-2">
-              <Chip
-                label={humanise(observation.kind)}
-                tone="bg-amber-100 text-amber-900 ring-amber-300"
-              />
-              <span className="text-xs text-amber-900/60">{documentLabel(observation.document)}</span>
-              {observation.suppresses && observation.covers > 0 ? (
-                <Chip
-                  label={`${count(observation.covers)} row(s) not tested`}
-                  tone="bg-white text-amber-900 ring-amber-300"
-                />
-              ) : null}
-            </div>
-            <p className="mt-1 text-sm text-amber-950">{observation.statement}</p>
-            <p className="mt-1 text-xs leading-relaxed text-amber-900/80">{observation.consequence}</p>
-            {observation.suppresses && observation.covers > 0 ? (
-              <p className="mt-1.5 text-xs leading-relaxed text-amber-900/80">
-                Checks on that field are withheld for those rows rather than reported against the
-                taxpayer. Any row of this register that kept a real value is still tested, and{' '}
-                {observation.qualifies.length > 0
-                  ? `${observation.qualifies.join(', ')} say how much of the population they could reach.`
-                  : 'the affected checks say how much of the population they could reach.'}
-              </p>
-            ) : null}
-          </li>
-        ))}
-      </ul>
-    </section>
-  )
 }
 
 /**

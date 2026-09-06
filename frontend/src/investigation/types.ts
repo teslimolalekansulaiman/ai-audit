@@ -231,6 +231,11 @@ export interface RuleExceptionRow {
 
 export interface ValidationSection {
   key: string; label: string; available: boolean; recordsAnalysed: number
+  /** The population this section tests, where it tests one — empty on the
+      sections that test the file as a whole. It is what lets a fact about a
+      document be shown on that document's own card without this screen
+      keeping its own copy of which key means which file. */
+  documentKind: string
   passed: number; warnings: number; exceptions: number; notRun: number; results: RuleResult[]
 }
 

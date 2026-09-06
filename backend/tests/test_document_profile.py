@@ -317,3 +317,46 @@ class TestTheReturnUploadIsNotTheReturn:
         assert ObservationKind.RETURN_BOXES_MISSING not in {
             o.kind for o in profile(case(sales=[row("SI-0001")]))
         }
+
+
+class TestEveryObservationHasSomewhereToGo:
+    """A fact about a document is only useful on a screen that shows it.
+
+    The validation screen hangs each observation off the card of the document
+    it names, matching the section's own ``document_kind`` against the
+    observation's. That join is the whole mechanism, and it fails to silence
+    rather than to red: an observation about a document no section declares is
+    not an error anywhere, it simply never appears - which is exactly the
+    invisible limitation rule 2b is written to prevent.
+
+    So the two ends are pinned here. The frontend keeps a fallback for the
+    observation that lands on no card, and it has to: no rule carries the VAT
+    return's category any more, so its section is never emitted at all.
+    """
+
+    def test_a_section_declares_the_document_kind_the_profiler_names(self):
+        from app.domain.documents import DocumentKind
+        from app.investigation.service import _DATASET_DOCUMENTS, _SECTIONS
+        from app.rules.profile import _REGISTERS
+
+        observable = {DocumentKind.VAT_RETURN, *_REGISTERS.values()}
+        declared = {
+            _DATASET_DOCUMENTS[dataset] for _, _, _, dataset in _SECTIONS if dataset in _DATASET_DOCUMENTS
+        }
+        assert observable <= declared, (
+            f"{observable - declared} can carry an observation that no section names, "
+            "so it would reach the screen attached to nothing"
+        )
+
+    def test_the_join_is_by_document_kind_not_by_dataset_kind(self):
+        """The two enums spell these three identically, so reading the value off
+        the DatasetKind gives the right answer today and would go on giving a
+        plausible wrong one the day either gains a member the other spells
+        differently."""
+        from app.domain.documents import DocumentKind
+        from app.investigation.service import _DATASET_DOCUMENTS, _SECTIONS
+
+        by_key = {key: dataset for key, _, _, dataset in _SECTIONS}
+        assert _DATASET_DOCUMENTS[by_key["vat_return"]] is DocumentKind.VAT_RETURN
+        assert _DATASET_DOCUMENTS[by_key["sales"]] is DocumentKind.SALES_REGISTER
+        assert _DATASET_DOCUMENTS[by_key["purchase"]] is DocumentKind.PURCHASE_REGISTER

@@ -1,13 +1,14 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import { humanise, sar } from '../../investigation/display'
 import type {
-  Breakdown, LineComparison, MatchState, Reconciliation, ReconciliationSide,
-  ReconciliationView,
+  Breakdown, DocumentObservation, LineComparison, MatchState, Reconciliation,
+  ReconciliationSide, ReconciliationView,
 } from '../../investigation/types'
 import { ChevronIcon } from '../Icons'
 import { StateNotice } from '../StateNotice'
 import { ExceptionLog } from './ExceptionLog'
+import { LooseObservations } from './DocumentObservations'
 import { Chip, Figure, Notice } from './primitives'
 import { EffectiveRate, QuestionChip } from './ReconciliationFigures'
 import { Attribution, QuestionGrid, ThreeWay } from './ThreeWay'
@@ -45,8 +46,24 @@ export function ReconciliationTab({ caseId, round, view }: {
   const overview = sides.find((side) => side.side === 'OVERVIEW') ?? null
   const halves = sides.filter((side) => side.side !== 'OVERVIEW')
 
+  /**
+   * What the documents behind these bridges are.
+   *
+   * A scrubbed purchase register is why the input-VAT reconciliation is short
+   * of the rows it would otherwise have tested, and REC-INP-002 is one of the
+   * checks the observation qualifies. Showing the difference and withholding
+   * the reason for it would be the false pass the engine exists to refuse - so
+   * it leads the screen here rather than sitting inside the collapsed rule log
+   * at the bottom, which is the only place the log renders on a case that has
+   * bridges at all.
+   */
+  const [observations, setObservations] = useState<DocumentObservation[]>([])
+  const takeObservations = useCallback((found: DocumentObservation[]) => setObservations(found), [])
+
   return (
     <div className="space-y-6">
+      <LooseObservations observations={observations} />
+
       {sides.length === 0 ? null : (
         <div className="space-y-4">
           {/* 1 - The answer. */}
@@ -84,6 +101,7 @@ export function ReconciliationTab({ caseId, round, view }: {
               <ExceptionLog
                 caseId={caseId}
                 phase={2}
+                onObservations={takeObservations}
                 emptyTitle="Nothing to reconcile yet"
                 emptyMessage="A reconciliation needs both sides. Attach the VAT return and a register to start, then the bank statement and trial balance for the rest."
               />
@@ -96,6 +114,7 @@ export function ReconciliationTab({ caseId, round, view }: {
         <ExceptionLog
           caseId={caseId}
           phase={2}
+          onObservations={takeObservations}
           emptyTitle="Nothing to reconcile yet"
           emptyMessage="A reconciliation needs both sides. Attach the VAT return and a register to start, then the bank statement and trial balance for the rest."
         />
