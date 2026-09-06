@@ -56,7 +56,19 @@ Attached is the schedule to be completed and returned with the above.`
  * the platform keeps them apart absolutely: an outbound file is stored, never
  * parsed, and never counted as anything the taxpayer supplied.
  */
-export function TaxpayerCorrespondenceTab({ caseId }: { caseId: string }) {
+export function TaxpayerCorrespondenceTab({
+  caseId,
+  reloadToken = 0,
+}: {
+  caseId: string
+  /**
+   * Bumped by the workspace when something elsewhere on the case may have
+   * produced a letter. It refetches rather than remounting: a draft can be
+   * raised while the auditor is mid-sentence in this box, and throwing the
+   * component away would take the sentence with it.
+   */
+  reloadToken?: number
+}) {
   const [items, setItems] = useState<Correspondence[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [reload, setReload] = useState(0)
@@ -73,7 +85,7 @@ export function TaxpayerCorrespondenceTab({ caseId }: { caseId: string }) {
         }
       })
     return () => { cancelled = true }
-  }, [caseId, reload])
+  }, [caseId, reload, reloadToken])
 
   const refresh = useCallback(() => setReload((value) => value + 1), [])
 

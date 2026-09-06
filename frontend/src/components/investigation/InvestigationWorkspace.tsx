@@ -278,7 +278,7 @@ export function InvestigationWorkspace({ caseId, auditPeriod, tab, onSelectTab }
 
           {documentSection === 'correspondence' ? (
             <div className="space-y-5">
-              <TaxpayerCorrespondenceTab caseId={caseId} key={`correspondence:${reload}`} />
+              <TaxpayerCorrespondenceTab caseId={caseId} reloadToken={reload} />
               {/* The evidence request and the letter composed from it live
                   here, beside the other letters going out, rather than on
                   Received documents - which is about what came back. */}
