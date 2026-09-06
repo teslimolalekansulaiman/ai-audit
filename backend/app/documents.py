@@ -9,6 +9,7 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .domain.documents import DocumentPack
 from .domain.spreadsheet import checksum, inspect_workbook
 from .models import AuditCase, CaseDocument
 from .services import ConflictError
@@ -21,8 +22,17 @@ async def attach_document(
     info = inspect_workbook(filename, data)
     digest = checksum(data)
 
+    # Scoped the way the index is: among documents that are still live, and
+    # only against ones facing the same way. A blank schedule that went out to
+    # the taxpayer and the same workbook coming back are one file by checksum
+    # and two different facts.
     existing = await session.scalar(
-        select(CaseDocument).where(CaseDocument.case_id == case.id, CaseDocument.sha256 == digest)
+        select(CaseDocument).where(
+            CaseDocument.case_id == case.id,
+            CaseDocument.sha256 == digest,
+            CaseDocument.superseded_by.is_(None),
+            CaseDocument.pack != DocumentPack.OUTBOUND,
+        )
     )
     if existing is not None:
         raise ConflictError(

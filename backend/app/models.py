@@ -13,12 +13,14 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     LargeBinary,
     String,
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy import (
     Enum as SAEnum,
@@ -282,7 +284,34 @@ class CaseDocument(Base):
 
     __tablename__ = "case_documents"
     __table_args__ = (
-        UniqueConstraint("case_id", "sha256", name="uq_case_document_checksum"),
+        # Identical bytes cannot be on the case twice *in the same direction*,
+        # among documents that are still live.
+        #
+        # It used to be one constraint over the whole case, which made two
+        # ordinary things impossible. A blank schedule the auditor sent to the
+        # taxpayer and the same workbook coming back are one file by checksum
+        # and two completely different facts, and the second was refused as a
+        # duplicate of the first. And a document superseded by a re-upload went
+        # on blocking its own bytes for ever, so attaching a corrected file and
+        # then restoring the original could not be done.
+        #
+        # Partial indexes rather than columns in the key: OUTBOUND against
+        # everything else is the distinction that matters, and adding `pack` to
+        # the key would instead permit the same evidence in two inbound packs.
+        Index(
+            "uq_case_document_live_inbound",
+            "case_id",
+            "sha256",
+            unique=True,
+            postgresql_where=text("superseded_by IS NULL AND pack <> 'OUTBOUND'"),
+        ),
+        Index(
+            "uq_case_document_live_outbound",
+            "case_id",
+            "sha256",
+            unique=True,
+            postgresql_where=text("superseded_by IS NULL AND pack = 'OUTBOUND'"),
+        ),
         CheckConstraint("size_bytes > 0", name="ck_case_document_size"),
     )
 

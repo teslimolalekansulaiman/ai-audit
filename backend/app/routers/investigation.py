@@ -163,11 +163,17 @@ async def upload_documents(
             info = inspect_workbook(filename, data)
             digest = checksum(data)
 
+            # Only against live documents facing the same way. The blank
+            # schedules an auditor sends out are stored on the same case, and
+            # a taxpayer returning one unchanged - or an auditor attaching the
+            # workbook they emailed - used to be refused as a duplicate of the
+            # copy that went out, which is two different facts about one file.
             duplicate = await session.scalar(
                 select(CaseDocument).where(
                     CaseDocument.case_id == case_id,
                     CaseDocument.sha256 == digest,
                     CaseDocument.superseded_by.is_(None),
+                    CaseDocument.pack != DocumentPack.OUTBOUND,
                 )
             )
             if duplicate is not None:

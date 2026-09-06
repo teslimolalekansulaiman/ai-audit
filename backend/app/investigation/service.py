@@ -323,9 +323,16 @@ def _sheet_out(sheet: PackSheet, document: CaseDocument, parsed_rows: int | None
 def _readiness(available: list[str], has_evidence: bool, unassigned: int = 0, awaiting: int = 0) -> dict:
     """States plainly which analyses will run and which will be skipped.
 
-    The pack takes any workbook, so the message reports what is attached rather
-    than counting against a fixed list - but the two reconciliations still need
-    the return and a register, and saying so is the point of this line.
+    The lead line counts what is attached and nothing else. It used to read
+    "1 of the 3 core documents attached", which asserts that an audit has three
+    documents it is supposed to have - a claim about every taxpayer, every file
+    and every engagement, made by a screen that has seen one of them. There is
+    no such set. A case is whatever was sent, and what that supports is the two
+    lists below, which name the checks rather than a quota.
+
+    The lists are still built from what each analysis needs, because that is a
+    fact about the arithmetic: a reconciliation compares a return against a
+    register, and without one of them there is nothing to compare.
     """
     has_return = DocumentKind.VAT_RETURN.value in available
     has_sales = DocumentKind.SALES_REGISTER.value in available
@@ -337,18 +344,17 @@ def _readiness(available: list[str], has_evidence: bool, unassigned: int = 0, aw
     (will_run if has_purchases else will_skip).append("Purchase register validation")
     (will_run if has_return and has_sales else will_skip).append("Sales reconciliation")
     (will_run if has_return and has_purchases else will_skip).append("Purchase reconciliation")
-    core = [k for k in CORE_PACK if k.value in available]
-    extra = len(available) - len(core)
+    # Anything beyond the return and the two registers. Counted only to decide
+    # whether the evidence-enabled rules have something to read - never reported
+    # as a shortfall against a list nobody agreed to.
+    extra = len([kind for kind in available if kind not in {k.value for k in CORE_PACK}])
     # Evidence-enabled rules read the supporting datasets, wherever those came
     # from: attached to the pack by the auditor, or received against a request.
     (will_run if has_evidence or extra else will_skip).append("Evidence-enabled analysis")
     if not available:
         message = "Attach any Excel workbooks to begin - the engine reads each sheet and says what it holds."
     else:
-        parts = [f"{len(core)} of the 3 core documents"]
-        if extra:
-            parts.append(f"{extra} further dataset{'' if extra == 1 else 's'}")
-        message = " and ".join(parts) + " attached."
+        message = f"{len(available)} dataset{'' if len(available) == 1 else 's'} attached."
     # One sentence, because an unnamed sheet is also an awaiting sheet and
     # reporting both counts reads as two separate problems.
     if awaiting:
@@ -2737,22 +2743,29 @@ async def _store_outbound(
     Sending the same template again is not a new document. The checksum guard
     that stops evidence being attached twice would otherwise refuse the
     follow-up email that legitimately encloses the same blank schedule, so an
-    identical outbound file is reused and linked to both letters. An identical
-    file that arrived as *evidence* is a different matter and is refused: the
-    two directions must not be confused in the record.
+    identical outbound file is reused and linked to both letters.
+
+    An identical file that arrived as *evidence* used to be refused here, on the
+    reasoning that the two directions must not be confused in the record. They
+    are not confused: they are two rows, in two packs, and the one thing that
+    made the rule untenable is that a taxpayer returning a blank schedule
+    untouched is a real and meaningful event that could not be recorded at all.
+    Uniqueness is per direction, and this looks only at its own side - the
+    inbound path does the same, so the pair of actions no longer succeeds or
+    fails depending on which was done first.
     """
     info = inspect_workbook(filename, data)  # raises SpreadsheetError on anything else
     digest = checksum(data)
 
     existing = await session.scalar(
-        select(CaseDocument).where(CaseDocument.case_id == case_id, CaseDocument.sha256 == digest)
+        select(CaseDocument).where(
+            CaseDocument.case_id == case_id,
+            CaseDocument.sha256 == digest,
+            CaseDocument.superseded_by.is_(None),
+            CaseDocument.pack == DocumentPack.OUTBOUND,
+        )
     )
     if existing is not None:
-        if existing.pack is not DocumentPack.OUTBOUND:
-            raise SpreadsheetError(
-                f"'{existing.filename}' is already on this case as a document received from the "
-                "taxpayer. The same file cannot also be recorded as one sent to them."
-            )
         return existing
 
     document = CaseDocument(

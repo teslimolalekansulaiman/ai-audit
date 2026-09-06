@@ -134,9 +134,20 @@ class TestAnOutboundFileIsNeverEvidence:
         assert summary["readiness"]["can_run"] is False
         assert summary["readiness"]["present"] == []
 
-    async def test_the_same_file_arriving_as_evidence_is_still_refused(self, client, case_id):
-        """Recording it as sent must not consume the checksum an inbound file
-        needs, but the two directions must not be confused either."""
+    async def test_the_same_file_may_also_arrive_as_evidence(self, client, case_id):
+        """Recording a file as sent must not consume the checksum an inbound
+        copy needs.
+
+        This used to be refused, on the reasoning that the two directions must
+        not be confused in the record. They are not confused - they are two
+        rows in two packs - and the rule made an ordinary thing impossible: a
+        taxpayer returning a blank schedule untouched is a real and meaningful
+        event, and identical bytes meant it could not be recorded at all. It
+        also produced the confusing case an auditor actually hit, where a
+        register enclosed on a recorded email made that register impossible to
+        attach as evidence, with a message naming a file they had never
+        uploaded as evidence.
+        """
         template = _template()
         await _record(client, case_id, files=[("files", ("schedule.xlsx", template, XLSX))])
         response = await client.post(
@@ -145,7 +156,40 @@ class TestAnOutboundFileIsNeverEvidence:
             files=[("files", ("schedule.xlsx", template, XLSX))],
         )
         assert response.status_code == 201, response.text
-        assert response.json()["rejected"], "the same bytes were accepted in both directions"
+        assert response.json()["rejected"] == [], response.json()["rejected"]
+        assert response.json()["accepted"], "the inbound copy is its own document"
+
+    async def test_and_the_order_of_the_two_does_not_matter(self, client, case_id):
+        """Attaching as evidence first and then recording the same file as sent
+        must work exactly as well. An asymmetric rule - permitted one way round
+        and refused the other - is worse than either rule on its own."""
+        template = _template()
+        first = await client.post(
+            f"/api/cases/{case_id}/investigation/documents",
+            data={"document_kind": "CUSTOMS_IMPORT"},
+            files=[("files", ("schedule.xlsx", template, XLSX))],
+        )
+        assert first.json()["accepted"], first.text
+
+        recorded = await _record(client, case_id, files=[("files", ("schedule.xlsx", template, XLSX))])
+        assert recorded["rejected"] == [], recorded["rejected"]
+
+    async def test_the_same_file_twice_in_one_direction_is_still_refused(self, client, case_id):
+        """Uniqueness is per direction, not abandoned. Attaching one workbook
+        as evidence twice is still a mistake, and still caught."""
+        template = _template()
+        await client.post(
+            f"/api/cases/{case_id}/investigation/documents",
+            data={"document_kind": "CUSTOMS_IMPORT"},
+            files=[("files", ("schedule.xlsx", template, XLSX))],
+        )
+        again = await client.post(
+            f"/api/cases/{case_id}/investigation/documents",
+            data={"document_kind": "CUSTOMS_IMPORT"},
+            files=[("files", ("copy.xlsx", template, XLSX))],
+        )
+        assert again.json()["accepted"] == []
+        assert "already been attached" in again.json()["rejected"][0]["reason"]
 
 
 class TestChangingWhatWasRecorded:
@@ -172,17 +216,14 @@ class TestChangingWhatWasRecorded:
         letter = (await _record(client, case_id))["correspondence"]
         document_id = letter["attachments"][0]["document_id"]
         response = await client.delete(
-            f"/api/cases/{case_id}/investigation/correspondence/{letter['id']}"
-            f"/attachments/{document_id}"
+            f"/api/cases/{case_id}/investigation/correspondence/{letter['id']}/attachments/{document_id}"
         )
         assert response.status_code == 200, response.text
         assert response.json()["attachments"] == []
 
     async def test_a_recorded_email_can_be_deleted(self, client, case_id):
         letter = (await _record(client, case_id))["correspondence"]
-        response = await client.delete(
-            f"/api/cases/{case_id}/investigation/correspondence/{letter['id']}"
-        )
+        response = await client.delete(f"/api/cases/{case_id}/investigation/correspondence/{letter['id']}")
         assert response.status_code == 204, response.text
         assert await _letters(client, case_id) == []
 
