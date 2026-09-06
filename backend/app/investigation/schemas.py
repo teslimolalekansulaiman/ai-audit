@@ -1551,6 +1551,19 @@ class CorrespondenceView(Model):
 
 
 # ------------------------------------------------------------- completeness
+class ReplyNoteOut(Model):
+    """Something the reply raises that answers no ask, and is worth knowing.
+
+    It settles nothing and moves nothing. A note is a reason for an auditor to
+    look at something, and no state anywhere turns on one.
+    """
+
+    #: What it is, in a short line.
+    note: str
+    #: The taxpayer's own words, verified against the reply before storage.
+    quote: str
+
+
 class ReplyAnswerOut(Model):
     """What the taxpayer's reply said about one ask, in their own words."""
 
@@ -1630,6 +1643,9 @@ class CompletenessBasisOut(Model):
     templates_read: int
     templates_unreadable: list[str]
     request_items: int
+    #: Items on a request drafted and not yet sent. Not compared - nobody has
+    #: been asked for them - and reported so a draft is not invisible.
+    request_items_not_sent: int
     documents_received: int
     #: Replies from the taxpayer on the record.
     replies_recorded: int
@@ -1650,6 +1666,8 @@ class CompletenessView(Model):
     #: Confirmed answers naming an ask that is no longer on the list. Shown
     #: rather than dropped: an auditor confirmed these words.
     unplaced_replies: list[ReplyAnswerOut]
+    #: What the taxpayer said that answered nothing anybody asked for.
+    notes: list[ReplyNoteOut]
     #: Set when there was nothing to compare, with the reason. A screen with no
     #: gaps and no reason means the comparison ran and found none; one with a
     #: reason means it did not run.
@@ -1754,6 +1772,8 @@ class ReplyReadingOut(Model):
     #: Why it could not be read, when it was not.
     reason: str
     proposed_items: list[ReplyReadingItemOut]
+    #: Things it raised that answer no ask. See ReplyNoteOut.
+    proposed_notes: list[ReplyNoteOut]
     #: Quotes the model returned that are not in the reply, discarded before
     #: ever reaching proposed_items.
     discarded: int
@@ -1761,6 +1781,7 @@ class ReplyReadingOut(Model):
     unmatched: int
     confirmed: bool
     confirmed_items: list[ReplyReadingItemOut] | None
+    confirmed_notes: list[ReplyNoteOut] | None
     confirmed_by: str
     confirmed_at: datetime | None
 
@@ -1771,8 +1792,14 @@ class ConfirmReplyReadingItem(Model):
     quote: str = ""
 
 
+class ConfirmReplyReadingNote(Model):
+    note: str
+    quote: str = ""
+
+
 class ConfirmReplyReadingBody(Model):
     items: list[ConfirmReplyReadingItem] = []
+    notes: list[ConfirmReplyReadingNote] = []
     confirmed_by: str = "Auditor"
 
 

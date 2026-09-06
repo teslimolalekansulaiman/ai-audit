@@ -5,8 +5,8 @@ import type {
 } from '../../investigation/types'
 import { StateNotice } from '../StateNotice'
 import { AskedForReview } from './CompletenessAskReview'
-import { ReplyLine, TaxpayerReplies } from './CompletenessReplies'
-import { Chip, EmptyState, Notice, Panel } from './primitives'
+import { ReplyLine, ReplyReview } from './CompletenessReplies'
+import { Chip, EmptyState, Panel } from './primitives'
 
 /**
  * Did we get what we asked for, and did it come back in the shape we sent it in.
@@ -80,7 +80,7 @@ export function CompletenessTab({
       <div className="space-y-4">
         <EmptyState title="Nothing to compare against" message={view.notRun} />
         <BasisLine view={view} />
-        <TaxpayerReplies caseId={caseId} asked={[]} onChanged={refresh} />
+        <ReplyReview caseId={caseId} asked={[]} onChanged={refresh} />
       </div>
     )
   }
@@ -88,7 +88,7 @@ export function CompletenessTab({
   return (
     <div className="space-y-4">
       <div className="grid gap-3 lg:grid-cols-2">
-        <AnswerCard {...arrivalAnswer(view.asked)} />
+        <AnswerCard {...arrivalAnswer(view.asked, unread(view))} />
         <AnswerCard {...shapeAnswer(view.asked, view.gaps)} />
       </div>
 
@@ -98,7 +98,9 @@ export function CompletenessTab({
 
       <Ledger caseId={caseId} view={view} onDrafted={refresh} />
 
-      <TaxpayerReplies caseId={caseId} asked={view.asked} onChanged={refresh} />
+      <ReplyReview caseId={caseId} asked={view.asked} onChanged={refresh} />
+
+      <AlsoMentioned view={view} />
 
       <Folds view={view} />
     </div>
@@ -116,6 +118,16 @@ interface Answer {
 
 const plural = (n: number, one: string, many?: string) => (n === 1 ? one : (many ?? `${one}s`))
 
+/** Recorded messages nobody has confirmed the reading of yet.
+ *
+ *  This decides whether the first card may state an answer at all. An
+ *  unconfirmed email may ask for four more documents; until somebody has said
+ *  what it asks for, any count of what arrived is a count against the wrong
+ *  list. */
+function unread(view: CompletenessView): number {
+  return view.basis.lettersAwaitingReview + view.basis.repliesAwaitingReview
+}
+
 /**
  * Did everything arrive.
  *
@@ -123,14 +135,20 @@ const plural = (n: number, one: string, many?: string) => (n === 1 ? one : (many
  * short of what was asked. Reporting it as not received would overstate the
  * gap, and it has its own answer in the second card.
  */
-function arrivalAnswer(asked: AskedItem[]): Answer {
+function arrivalAnswer(asked: AskedItem[], unconfirmed: number): Answer {
   const here = asked.filter((i) => i.state === 'RECEIVED' || i.state === 'INCOMPLETE').length
   const missing = asked.filter((i) => i.state === 'MISSING').length
   const written = asked.filter((i) => i.state === 'ANSWERED_IN_REPLY').length
   const open = asked.filter((i) => i.state === 'NEEDS_REVIEW').length
 
   let verdict: string
-  if (missing) {
+  if (unconfirmed) {
+    // Declining, rather than stating a count against a list that is still
+    // incomplete. This card used to read "2 of 4 have not arrived" as fact with
+    // an amber banner beside it saying nothing in the unread email counted -
+    // the false pass this screen exists to prevent, printed as the headline.
+    verdict = `Cannot say yet — ${unconfirmed} recorded ${plural(unconfirmed, 'message')} ${plural(unconfirmed, 'has', 'have')} not been read back to you.`
+  } else if (missing) {
     verdict = `No — ${missing} of ${asked.length} ${plural(missing, 'has', 'have')} not arrived.`
   } else if (open) {
     // Not "yes". Every document arrived, and something asked for is still
@@ -142,6 +160,11 @@ function arrivalAnswer(asked: AskedItem[]): Answer {
   }
 
   const notes: string[] = []
+  if (unconfirmed) {
+    notes.push(
+      `Confirm the reading below to include what it asks for. Against what is confirmed so far: ${here} arrived, ${missing} outstanding.`,
+    )
+  }
   if (written) {
     notes.push(
       `${written} ${plural(written, 'was', 'were')} asked for in words, not as a document, and ${plural(written, 'was', 'were')} answered in the taxpayer's reply.`,
@@ -260,16 +283,18 @@ function AnswerCard({ question, verdict, segments, note }: Answer) {
 }
 
 /**
- * What the comparison could read, in one line rather than four tiles.
+ * What the comparison could read, in one line.
  *
- * The counters were about our own record-keeping and sat above the answer they
- * qualified. What has to be loud is the opposite: when something is waiting on
- * a confirmation, this says what that absence *costs* - not "1 email awaits
- * review" but how many things it asks for are not being checked.
+ * Quiet on purpose. When something is waiting on a confirmation the answer card
+ * above already declines to state a figure, and the review panel below already
+ * carries the action - a third alarm saying the same thing in amber was the
+ * screen shouting at an auditor who had understood it the first time.
+ *
+ * So this stays what it is: the population the answers were read against, one
+ * line, including the parts that could not be read.
  */
 function BasisLine({ view }: { view: CompletenessView }) {
   const { basis } = view
-  const waiting = basis.lettersAwaitingReview + basis.repliesAwaitingReview
 
   const read: string[] = []
   if (basis.lettersRecorded) {
@@ -279,28 +304,23 @@ function BasisLine({ view }: { view: CompletenessView }) {
     read.push(`${basis.templatesRead} of ${basis.templatesSent} sent ${plural(basis.templatesSent, 'schedule')} opened`)
   }
   if (basis.requestItems) read.push(`${basis.requestItems} request items`)
+  if (basis.requestItemsNotSent) {
+    // Counted out of the comparison and named anyway. A drafted request is the
+    // thing an auditor is most likely to send next, and a screen that omitted
+    // it would be hiding work rather than declining to judge it.
+    read.push(`${basis.requestItemsNotSent} more on a request not yet sent, not counted`)
+  }
   if (basis.repliesRecorded) {
     read.push(`${basis.repliesConfirmed} of ${basis.repliesRecorded} ${plural(basis.repliesRecorded, 'reply', 'replies')} confirmed`)
   }
   read.push(`${basis.documentsReceived} ${plural(basis.documentsReceived, 'file')} received`)
 
-  if (waiting) {
-    return (
-      <Notice tone="warn">
-        <span className="font-medium">
-          {waiting} recorded {plural(waiting, 'message')} not yet confirmed, so nothing {plural(waiting, 'it says', 'they say')} is
-          counted in the answers above.
-        </span>{' '}
-        {basis.lettersReason || basis.repliesReason || 'Confirm the reading below to include it.'}{' '}
-        Compared against {read.join(' · ')}.
-      </Notice>
-    )
-  }
-
   return (
     <p className="rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-xs text-slate-500">
-      <span className="font-medium text-slate-700">Compared against everything on the record.</span>{' '}
-      {read.join(' · ')}.
+      <span className="font-medium text-slate-700">Read against:</span> {read.join(' · ')}.
+      {basis.lettersReason || basis.repliesReason
+        ? ` ${basis.lettersReason || basis.repliesReason}`
+        : ''}
     </p>
   )
 }
@@ -745,6 +765,37 @@ function Folds({ view }: { view: CompletenessView }) {
         </Fold>
       ) : null}
     </div>
+  )
+}
+
+/**
+ * What the taxpayer told us that answers nothing we asked for.
+ *
+ * Open, not folded, and above the folds. A remark that the accounting system
+ * changed mid-period or that a branch was sold is worth more to an auditor than
+ * most of the ledger above it, and it arrived by chance rather than because
+ * anybody thought to ask - which is exactly why it must not need a click.
+ *
+ * It settles nothing and moves nothing. There is no state on it and no action.
+ */
+function AlsoMentioned({ view }: { view: CompletenessView }) {
+  if (view.notes.length === 0) return null
+  return (
+    <Panel
+      title="The taxpayer also mentioned"
+      subtitle="Raised in their reply, answering nothing that was asked for. Confirmed by you, and carried here because it is worth knowing."
+    >
+      <ul className="divide-y divide-slate-100">
+        {view.notes.map((note, index) => (
+          <li key={index} className="px-5 py-3">
+            <p className="text-sm text-slate-900" dir="auto">{note.note}</p>
+            <blockquote dir="auto" className="mt-1 border-l-2 border-slate-200 pl-3 text-xs text-slate-500 italic">
+              {note.quote}
+            </blockquote>
+          </li>
+        ))}
+      </ul>
+    </Panel>
   )
 }
 

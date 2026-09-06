@@ -39,6 +39,18 @@ answers it from the documents. The stance annotates the row; it never fills it.
 records were lost in an office move and one that declines to produce them both
 land in WITHHELD, carrying their own words. Which of the two an auditor is
 reading is a judgement with consequences, and it is theirs.
+
+And one thing it does beyond the asks. A taxpayer answering a document request
+routinely says something in passing that no request asked about and an auditor
+would want to know - the accounting system changed mid-period, a branch was
+sold, a warehouse fire took the 2024 records, the person who filed the returns
+has left. None of it maps to an ask, so a reader confined to the ask list drops
+it on the floor. It is reported separately, quoted, and it settles nothing: a
+note is something to look at, not an answer to anything.
+
+The bar is deliberately high. Pleasantries, acknowledgements and restatements of
+what was asked are not notes, and a screen carrying five of those per reply is a
+screen an auditor stops reading.
 """
 
 from __future__ import annotations
@@ -54,6 +66,11 @@ from .quoting import flatten, verify
 #: More than a reply plausibly speaks to. A model returning eighty items about
 #: nine asks has misunderstood the task, and the excess is noise on a screen.
 MAX_ITEMS = 40
+
+#: A reply carrying more than a handful of things worth knowing is a model
+#: reporting pleasantries. Capped low on purpose - the value of this list is
+#: that an auditor reads all of it.
+MAX_NOTES = 5
 
 
 class Stance(StrEnum):
@@ -102,11 +119,27 @@ class ReplyItem:
 
 
 @dataclass(frozen=True, slots=True)
+class ReplyNote:
+    """Something the reply raises that answers no ask, and is worth knowing.
+
+    It settles nothing. A note is a reason for an auditor to look at something,
+    and turning one into an answer would be the model deciding what matters.
+    """
+
+    #: What it is, in a short English line.
+    note: str
+    #: The taxpayer's own words, verified against the reply before storage.
+    quote: str
+
+
+@dataclass(frozen=True, slots=True)
 class ReplyReading:
     """What one reply was read as saying, and whether it was read at all."""
 
     read: bool
     items: tuple[ReplyItem, ...] = ()
+    #: Things the reply raises that answer no ask. See ReplyNote.
+    notes: tuple[ReplyNote, ...] = ()
     #: Why nothing was read. Empty when it was.
     reason: str = ""
     #: Items dropped because their quote is not in the reply.
@@ -207,7 +240,43 @@ async def read_reply(
         seen.add(key)
         items.append(ReplyItem(ask=ask, stance=_stance(entry.get("stance")), quote=quote))
 
-    return ReplyReading(read=True, items=tuple(items), discarded=discarded, unmatched=unmatched)
+    # The same quotation guard, for the same reason: an auditor cannot act on
+    # words nobody can find in the email they were supposedly read from.
+    notes: list[ReplyNote] = []
+    told: set[str] = set()
+    for entry in payload.get("notes") or []:
+        if len(notes) >= MAX_NOTES:
+            break
+        if not isinstance(entry, dict):
+            discarded += 1
+            continue
+        note = str(entry.get("note") or "").strip()[:300]
+        quote = str(entry.get("quote") or "").strip()
+        if not note or not verify(quote, body, subject):
+            discarded += 1
+            continue
+        key = flatten(quote)
+        if key in told:
+            continue
+        told.add(key)
+        notes.append(ReplyNote(note=note, quote=quote))
+
+    return ReplyReading(
+        read=True,
+        items=tuple(items),
+        notes=tuple(notes),
+        discarded=discarded,
+        unmatched=unmatched,
+    )
 
 
-__all__ = ["MAX_ITEMS", "ReplyItem", "ReplyReading", "STANCE_LABELS", "Stance", "read_reply"]
+__all__ = [
+    "MAX_ITEMS",
+    "MAX_NOTES",
+    "STANCE_LABELS",
+    "ReplyItem",
+    "ReplyNote",
+    "ReplyReading",
+    "Stance",
+    "read_reply",
+]

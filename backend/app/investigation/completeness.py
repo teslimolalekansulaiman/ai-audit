@@ -60,7 +60,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..ai.quoting import flatten
@@ -69,7 +69,7 @@ from ..domain.documents import DOCUMENT_KIND_LABELS, DocumentKind, DocumentPack
 from ..ingest.mapper import find_header_row, header_at, normalise_header
 from ..ingest.workbook import read_sheet
 from ..models import CaseDocument
-from .enums import REQUEST_KINDS, CorrespondenceStatus, CorrespondenceType
+from .enums import REQUEST_KINDS, CorrespondenceStatus, CorrespondenceType, RequestStatus
 from .matching import Arrival, arrivals_for
 from .models import (
     Correspondence,
@@ -200,6 +200,19 @@ class ReplyAnswer:
         having on the row and is not the same as an answer.
         """
         return self.stance is Stance.ANSWERED
+
+
+@dataclass(frozen=True, slots=True)
+class ReplyNote:
+    """Something the taxpayer's reply raised that answers no ask.
+
+    It settles nothing and moves no state. Shown, and that is all.
+    """
+
+    note: str
+    quote: str
+    #: The subject line of the reply it was read from.
+    letter: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -336,6 +349,10 @@ class Basis:
     #: Why a template could not be opened, per file.
     templates_unreadable: tuple[str, ...] = ()
     request_items: int = 0
+    #: Items on a request that has been drafted and not yet sent. Not part of
+    #: the comparison - nobody has been asked for them - and shown so a drafted
+    #: request is not silently invisible.
+    request_items_not_sent: int = 0
     documents_received: int = 0
     #: Replies from the taxpayer on the record.
     replies_recorded: int = 0
@@ -370,6 +387,12 @@ class Completeness:
     #: and a confirmation that silently evaporates is worse than one shown in
     #: the wrong place.
     unplaced_replies: tuple[ReplyAnswer, ...] = ()
+    #: What the taxpayer said that answered nothing anybody asked for, where an
+    #: auditor has confirmed it. Carried here so it reaches the same screen the
+    #: asks do - a remark that the accounting system changed mid-period is worth
+    #: more to an auditor than most of what is on the ledger, and it would
+    #: otherwise be visible only inside the reply's own review card.
+    notes: tuple[ReplyNote, ...] = ()
     #: Set when nothing could be compared. The reason, in the auditor's terms.
     not_run: str = ""
 
@@ -719,15 +742,60 @@ async def _templates(session: AsyncSession, case_id: uuid.UUID) -> list[tuple[Ca
     return templates
 
 
+#: Requests that have actually reached the taxpayer. The states below SENT
+#: describe a request working its way towards being sent by us, which is our own
+#: workflow and not something anybody has been asked for.
+_SENT_REQUESTS: tuple[RequestStatus, ...] = (
+    RequestStatus.SENT,
+    RequestStatus.PARTIALLY_RECEIVED,
+    RequestStatus.RECEIVED,
+    RequestStatus.CLOSED,
+)
+
+
 async def _request_items(session: AsyncSession, case_id: uuid.UUID) -> list[tuple[RequestItem, str]]:
-    """Approved request items, with the request number each belongs to."""
+    """Items on a request that has gone to the taxpayer, with its request number.
+
+    Filtered on the request's status, the same rule `_letters` applies to
+    correspondence and for the same reason: a draft is a plan, and nobody has
+    been told it.
+
+    This was the whole of a real defect. Without the filter an auditor who had
+    emailed asking for two registers, and had a draft request sitting beside it
+    carrying three items the platform had recommended, was told that five things
+    were asked for and three had not arrived - none of the five being the two
+    they had actually asked for. The screen was reporting the taxpayer had
+    failed to provide documents nobody had requested.
+    """
     rows = await session.execute(
         select(RequestItem, TaxpayerRequest.request_number)
         .join(TaxpayerRequest, TaxpayerRequest.id == RequestItem.request_id)
-        .where(TaxpayerRequest.case_id == case_id)
+        .where(
+            TaxpayerRequest.case_id == case_id,
+            TaxpayerRequest.status.in_(_SENT_REQUESTS),
+        )
         .order_by(TaxpayerRequest.created_at, RequestItem.description)
     )
     return [(item, number) for item, number in rows.all()]
+
+
+async def _unsent_request_items(session: AsyncSession, case_id: uuid.UUID) -> int:
+    """How many items sit on requests that have not gone out.
+
+    Counted rather than dropped. A drafted request is the thing an auditor is
+    most likely to send next, and a screen that simply omitted it would be
+    hiding work rather than declining to judge it.
+    """
+    total = await session.scalar(
+        select(func.count())
+        .select_from(RequestItem)
+        .join(TaxpayerRequest, TaxpayerRequest.id == RequestItem.request_id)
+        .where(
+            TaxpayerRequest.case_id == case_id,
+            TaxpayerRequest.status.not_in(_SENT_REQUESTS),
+        )
+    )
+    return int(total or 0)
 
 
 async def _returned_sheets(session: AsyncSession, case_id: uuid.UUID) -> list[tuple[PackSheet, CaseDocument]]:
@@ -974,6 +1042,7 @@ async def assess(session: AsyncSession, case_id: uuid.UUID) -> Completeness:
         "letters_recorded": len(letters),
         "templates_sent": len(templates),
         "request_items": len(items),
+        "request_items_not_sent": await _unsent_request_items(session, case_id),
         "documents_received": len(arrivals),
         "replies_recorded": len(replies),
     }
@@ -1042,6 +1111,7 @@ async def assess(session: AsyncSession, case_id: uuid.UUID) -> Completeness:
     # Confirmed readings only, for the same reason the outbound ones are: a
     # model reading a reply is a proposal until an auditor has looked at it.
     answers: dict[str, list[ReplyAnswer]] = {}
+    notes: list[ReplyNote] = []
     replies_confirmed, replies_reason = 0, ""
     for reply in replies:
         reading = reply_readings.get(reply.id)
@@ -1050,6 +1120,11 @@ async def assess(session: AsyncSession, case_id: uuid.UUID) -> Completeness:
                 replies_reason = replies_reason or reading.reason
             continue
         replies_confirmed += 1
+        for entry in reading.confirmed_notes or []:
+            note = str(entry.get("note") or "").strip()
+            quote = str(entry.get("quote") or "").strip()
+            if note and quote:
+                notes.append(ReplyNote(note=note, quote=quote, letter=reply.subject))
         for entry in reading.confirmed_items or []:
             stance = _stance(entry.get("stance"))
             quote = str(entry.get("quote") or "").strip()
@@ -1109,6 +1184,7 @@ async def assess(session: AsyncSession, case_id: uuid.UUID) -> Completeness:
         gaps=tuple(gaps),
         received=tuple(arrival.filename for arrival in arrivals),
         unplaced_replies=unplaced,
+        notes=tuple(notes),
         basis=Basis(
             **basis_counts,
             letters_confirmed=letters_confirmed,

@@ -1080,6 +1080,14 @@ export type AskState =
  *  Never a judgement about whether the answer is a good one. */
 export type ReplyStance = 'ANSWERED' | 'SENDING' | 'WITHHELD' | 'ADDRESSED'
 
+/** Something the taxpayer's reply raised that answers no ask.
+ *  It settles nothing and moves nothing — it is shown, and that is all. */
+export interface ReplyNote {
+  note: string
+  /** Their own words, verified against the reply before storage. */
+  quote: string
+}
+
 export interface ReplyAnswer {
   stance: ReplyStance
   stanceLabel: string
@@ -1141,6 +1149,9 @@ export interface CompletenessBasis {
   templatesRead: number
   templatesUnreadable: string[]
   requestItems: number
+  /** Items on a request drafted and not yet sent. Not compared — nobody has
+   *  been asked for them — and reported so a draft is not invisible. */
+  requestItemsNotSent: number
   documentsReceived: number
   /** Replies from the taxpayer on the record. */
   repliesRecorded: number
@@ -1159,6 +1170,8 @@ export interface CompletenessView {
   /** Confirmed answers naming an ask that is no longer on the list. Shown
    *  rather than dropped: an auditor confirmed these words. */
   unplacedReplies: ReplyAnswer[]
+  /** What the taxpayer said that answered nothing anybody asked for. */
+  notes: ReplyNote[]
   /** Set when there was nothing to compare. No gaps and no reason means the
    *  comparison ran and found none; a reason means it did not run. */
   notRun: string
@@ -1225,11 +1238,14 @@ export interface ReplyReading {
   read: boolean
   reason: string
   proposedItems: ReplyReadingItem[]
+  /** Things it raised that answer no ask. */
+  proposedNotes: ReplyNote[]
   discarded: number
   /** Items naming an ask that was never put to this taxpayer. */
   unmatched: number
   confirmed: boolean
   confirmedItems: ReplyReadingItem[] | null
+  confirmedNotes: ReplyNote[] | null
   confirmedBy: string
   confirmedAt: string | null
 }

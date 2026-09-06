@@ -39,6 +39,8 @@ from app.investigation.correspondence import (
     compose_completeness_follow_up,
     internal_leaks,
 )
+from app.investigation.enums import RequestItemStatus, RequestStatus
+from app.investigation.models import RequestItem, TaxpayerRequest
 
 _uuid = uuid.UUID
 
@@ -419,3 +421,82 @@ def test_the_ask_key_is_stable_across_two_assessments():
     first = ask_key(AskSource.TEMPLATE, "The schedule imports.xlsx, filled in and returned")
     second = ask_key(AskSource.TEMPLATE, "The schedule imports.xlsx, filled in and returned")
     assert first == second
+
+
+class TestADraftRequestIsNotAnAsk:
+    """The defect that made the screen report a taxpayer failure that never happened.
+
+    `_request_items` was documented as returning "approved request items" and had
+    no status filter, so a request the auditor had drafted and never sent counted
+    exactly like one that had gone out. An auditor who had emailed asking for two
+    registers, with a draft request beside it carrying three items the platform
+    had recommended, was told five things were asked for and three had not
+    arrived - and not one of the five was either of the two they had asked for.
+
+    The rule is the one `_letters` has always applied one function above:
+    nobody has been told about a draft.
+    """
+
+    async def _request(self, session, case_id, status: RequestStatus, *, number: str) -> None:
+        request = TaxpayerRequest(case_id=_uuid(case_id), request_number=number, status=status)
+        session.add(request)
+        await session.flush()
+        session.add(
+            RequestItem(
+                request_id=request.id,
+                document_kind=DocumentKind.BANK_STATEMENT,
+                description="Bank statements for the period",
+                status=RequestItemStatus.OUTSTANDING,
+            )
+        )
+        await session.commit()
+
+    async def test_an_item_on_a_draft_request_is_never_counted(self, client, case_id, session):
+        await _record(client, case_id, files=[])
+        await self._request(session, case_id, RequestStatus.DRAFT, number="REQ-001")
+
+        view = await _view(client, case_id)
+        assert all(item["source"] != "REQUEST_ITEM" for item in view["asked"]), (
+            "a request nobody has sent is a plan, not something the taxpayer failed to provide"
+        )
+
+    async def test_and_is_reported_rather_than_hidden(self, client, case_id, session):
+        """A drafted request is the thing an auditor is most likely to send
+        next. Omitting it silently would be hiding work."""
+        await _record(client, case_id, files=[])
+        await self._request(session, case_id, RequestStatus.DRAFT, number="REQ-001")
+
+        view = await _view(client, case_id)
+        assert view["basis"]["request_items_not_sent"] == 1
+        assert view["basis"]["request_items"] == 0
+
+    async def test_once_it_has_gone_out_it_counts(self, client, case_id, session):
+        await _record(client, case_id, files=[])
+        await self._request(session, case_id, RequestStatus.SENT, number="REQ-002")
+
+        view = await _view(client, case_id)
+        asked = [item for item in view["asked"] if item["source"] == "REQUEST_ITEM"]
+        assert len(asked) == 1
+        assert asked[0]["state"] == "MISSING"
+        assert view["basis"]["request_items"] == 1
+        assert view["basis"]["request_items_not_sent"] == 0
+
+    @pytest.mark.parametrize(
+        "status", [RequestStatus.PARTIALLY_RECEIVED, RequestStatus.RECEIVED, RequestStatus.CLOSED]
+    )
+    async def test_every_state_past_sent_counts_too(self, client, case_id, session, status):
+        """A request that has been answered was still a request. Counting only
+        SENT would make an ask vanish the moment the taxpayer replied to it."""
+        await _record(client, case_id, files=[])
+        await self._request(session, case_id, status, number="REQ-003")
+
+        view = await _view(client, case_id)
+        assert view["basis"]["request_items"] == 1
+
+    async def test_a_case_whose_only_ask_is_a_draft_has_not_been_checked(self, client, case_id, session):
+        """And says so, rather than showing a clean comparison. Nothing has been
+        asked of this taxpayer yet."""
+        await self._request(session, case_id, RequestStatus.DRAFT, number="REQ-001")
+
+        view = await _view(client, case_id)
+        assert view["not_run"], "a draft request is not an ask, so nothing has been asked"

@@ -1544,6 +1544,7 @@ async def confirm_taxpayer_reply(
             case_id,
             correspondence_id,
             items=[item.model_dump() for item in payload.items],
+            notes=[note.model_dump() for note in payload.notes],
             confirmed_by=payload.confirmed_by,
         )
     except ValueError as error:
@@ -1568,6 +1569,10 @@ async def delete_taxpayer_reply(
             detail="That is a letter to the taxpayer. Delete it from the correspondence screen.",
         )
     await session.delete(record)
+
+
+def _reply_note_out(note: completeness.ReplyNote) -> S.ReplyNoteOut:
+    return S.ReplyNoteOut(note=note.note, quote=note.quote)
 
 
 def _reply_answer_out(answer: completeness.ReplyAnswer) -> S.ReplyAnswerOut:
@@ -1616,6 +1621,7 @@ def _completeness_out(result: completeness.Completeness) -> S.CompletenessView:
         ],
         received=list(result.received),
         unplaced_replies=[_reply_answer_out(answer) for answer in result.unplaced_replies],
+        notes=[_reply_note_out(note) for note in result.notes],
         basis=S.CompletenessBasisOut(
             letters_recorded=result.basis.letters_recorded,
             letters_confirmed=result.basis.letters_confirmed,
@@ -1626,6 +1632,7 @@ def _completeness_out(result: completeness.Completeness) -> S.CompletenessView:
             templates_read=result.basis.templates_read,
             templates_unreadable=list(result.basis.templates_unreadable),
             request_items=result.basis.request_items,
+            request_items_not_sent=result.basis.request_items_not_sent,
             documents_received=result.basis.documents_received,
             replies_recorded=result.basis.replies_recorded,
             replies_confirmed=result.basis.replies_confirmed,

@@ -28,7 +28,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..ai.reply import STANCE_LABELS, ReplyItem, Stance, read_reply
+from ..ai.reply import MAX_NOTES, STANCE_LABELS, ReplyItem, ReplyNote, Stance, read_reply
 from . import schemas as S
 from .completeness import ASK_STATE_LABELS, AskState, assess
 from .enums import CorrespondenceType
@@ -107,6 +107,10 @@ def _item_dict(item: ReplyItem, keys: dict[str, str]) -> dict:
     return {"ask": keys.get(item.ask, item.ask), "stance": item.stance.value, "quote": item.quote}
 
 
+def _note_dict(note: ReplyNote) -> dict:
+    return {"note": note.note, "quote": note.quote}
+
+
 async def propose(
     session: AsyncSession,
     case_id: uuid.UUID,
@@ -142,6 +146,7 @@ async def propose(
     record.read = reading.read
     record.reason = reading.reason
     record.proposed_items = [_item_dict(item, asks.keys) for item in reading.items]
+    record.proposed_notes = [_note_dict(note) for note in reading.notes]
     record.discarded = reading.discarded
     record.unmatched = reading.unmatched
     record.updated_at = datetime.now(UTC)
@@ -180,6 +185,7 @@ async def confirm(
     correspondence_id: uuid.UUID,
     *,
     items: list[dict],
+    notes: list[dict] | None = None,
     confirmed_by: str,
 ) -> CorrespondenceReplyReading:
     """Records what the auditor kept, in the words they left it in.
@@ -211,12 +217,27 @@ async def confirm(
             stance = Stance.ADDRESSED
         cleaned.append({"ask": ask, "stance": stance.value, "quote": quote})
 
+    # A note settles nothing, so nothing about it is validated beyond it having
+    # words in it. Capped for the same reason the reader caps them: a list an
+    # auditor stops reading is worse than no list.
     record.confirmed_items = cleaned
+    record.confirmed_notes = [
+        {"note": str(entry.get("note") or "").strip()[:300], "quote": str(entry.get("quote") or "").strip()}
+        for entry in (notes or [])
+        if str(entry.get("note") or "").strip() and str(entry.get("quote") or "").strip()
+    ][:MAX_NOTES]
     record.confirmed_by = confirmed_by
     record.confirmed_at = datetime.now(UTC)
     record.updated_at = record.confirmed_at
     await session.flush()
     return record
+
+
+def _note_out(entry: dict) -> S.ReplyNoteOut:
+    return S.ReplyNoteOut(
+        note=str(entry.get("note") or ""),
+        quote=str(entry.get("quote") or ""),
+    )
 
 
 def _item_out(entry: dict, asks: dict[str, str]) -> S.ReplyReadingItemOut:
@@ -254,12 +275,18 @@ def reading_out(
         read=reading.read,
         reason=reading.reason,
         proposed_items=[_item_out(item, asks) for item in (reading.proposed_items or [])],
+        proposed_notes=[_note_out(note) for note in (reading.proposed_notes or [])],
         discarded=reading.discarded,
         unmatched=reading.unmatched,
         confirmed=reading.confirmed,
         confirmed_items=(
             [_item_out(item, asks) for item in reading.confirmed_items]
             if reading.confirmed_items is not None
+            else None
+        ),
+        confirmed_notes=(
+            [_note_out(note) for note in reading.confirmed_notes]
+            if reading.confirmed_notes is not None
             else None
         ),
         confirmed_by=reading.confirmed_by,

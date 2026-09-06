@@ -518,7 +518,11 @@ export const investigationApi = {
   confirmReply(
     caseId: string,
     correspondenceId: string,
-    body: { items: { ask: string; stance: string; quote: string }[]; confirmed_by: string },
+    body: {
+      items: { ask: string; stance: string; quote: string }[]
+      notes: { note: string; quote: string }[]
+      confirmed_by: string
+    },
   ): Promise<ReplyReading> {
     return request(
       `/cases/${caseId}/investigation/completeness/replies/${correspondenceId}/confirm`,

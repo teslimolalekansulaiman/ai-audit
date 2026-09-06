@@ -13,6 +13,7 @@ import { StateNotice } from '../StateNotice'
 import { AnalysisTab } from './AnalysisTab'
 import { CaseChat, CaseChatButton } from './CaseChat'
 import { CompletenessTab } from './CompletenessTab'
+import { RecordTaxpayerReply } from './CompletenessReplies'
 import { RoundProgressModal } from './RoundProgressModal'
 import { DataDocumentsTab } from './DataDocumentsTab'
 import { FindingsTab } from './FindingsTab'
@@ -261,7 +262,23 @@ export function InvestigationWorkspace({ caseId, auditPeriod, tab, onSelectTab }
           />
 
           {documentSection === 'correspondence' ? (
-            <TaxpayerCorrespondenceTab caseId={caseId} />
+            <div className="space-y-5">
+              <TaxpayerCorrespondenceTab caseId={caseId} />
+              {/* The evidence request and the letter composed from it live
+                  here, beside the other letters going out, rather than on
+                  Received documents - which is about what came back. */}
+              {hasRequests && evidence ? (
+                <section>
+                  <h2 className="text-sm font-semibold text-slate-900">
+                    Evidence requests · round {evidence.roundNumber}
+                  </h2>
+                  <p className="mt-0.5 mb-3 text-xs text-slate-500">
+                    What was asked of the taxpayer, and the letter composed from it.
+                  </p>
+                  <RequestTracking caseId={caseId} view={evidence} onRefresh={refresh} />
+                </section>
+              ) : null}
+            </div>
           ) : documentSection === 'completeness' ? (
             <CompletenessTab
               caseId={caseId}
@@ -269,23 +286,16 @@ export function InvestigationWorkspace({ caseId, auditPeriod, tab, onSelectTab }
               key={`completeness:${reload}`}
             />
           ) : (
-            <>
-              {hasRequests && evidence ? (
-                <section>
-                  <h2 className="text-sm font-semibold text-slate-900">
-                    Requested and received · round {evidence.roundNumber}
-                  </h2>
-                  <p className="mt-0.5 mb-3 text-xs text-slate-500">
-                    What was asked of the taxpayer, how far each answer got, and anything that arrived
-                    against nothing we asked for.
-                  </p>
-                  <RequestTracking caseId={caseId} view={evidence} onRefresh={refresh} />
-                </section>
-              ) : null}
+            /* What arrived, in the order it arrives in: the files, then the
+               email that came with them. Nothing else on this tab - the
+               request and its letter are on Correspondence, where letters
+               going out belong. */
+            <div className="space-y-5">
               <DataDocumentsTab caseId={caseId} summary={summary} isRunning={isRunning}
                                 onRefresh={refresh} onRunRound={runRound}
                                 onClearAnalysis={clearAnalysis} />
-            </>
+              <RecordTaxpayerReply caseId={caseId} onRecorded={refresh} />
+            </div>
           )}
         </div>
       ) : null}

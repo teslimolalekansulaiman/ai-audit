@@ -28,7 +28,7 @@ import uuid
 
 import pytest
 
-from app.ai.reply import Stance, read_reply
+from app.ai.reply import MAX_NOTES, Stance, read_reply
 from app.domain.documents import DocumentKind
 from app.investigation import completeness
 from app.investigation.completeness import AskSource, AskState, ReplyAnswer, ask_key
@@ -294,4 +294,180 @@ class TestTheAskKey:
     def test_the_same_words_from_a_different_source_are_not(self):
         assert ask_key(AskSource.EMAIL, "The sales register") != ask_key(
             AskSource.REQUEST_ITEM, "The sales register"
+        )
+
+
+class TestWhatElseTheySaid:
+    """A taxpayer answering a document request says things nobody asked about.
+
+    The accounting system changed mid-period. A branch was sold. The 2024
+    records went in an office move. The person who filed the returns has left.
+    None of it maps to an ask, so a reader confined to the ask list drops all of
+    it on the floor - and it is routinely worth more to an auditor than the
+    document that did arrive.
+
+    A note settles nothing. It is a reason to look.
+    """
+
+    async def test_something_raised_that_answers_no_ask_is_reported(self):
+        reading = await _read(
+            '{"items": [], "notes": [{"note": "The bank no longer holds records for the period", '
+            '"quote": "our bank no longer holds records for that period"}]}'
+        )
+        assert reading.read
+        assert len(reading.notes) == 1
+        assert reading.notes[0].note.startswith("The bank no longer holds")
+
+    async def test_a_note_quoting_words_that_are_not_there_is_discarded(self):
+        """The same guard the items stand behind. An auditor cannot act on words
+        nobody can find in the email they were supposedly read from."""
+        reading = await _read(
+            '{"items": [], "notes": [{"note": "They changed accounting system", '
+            '"quote": "we migrated from SAP to Oracle in August"}]}'
+        )
+        assert reading.notes == ()
+        assert reading.discarded == 1
+
+    async def test_a_note_with_no_words_of_its_own_is_discarded(self):
+        reading = await _read(
+            '{"items": [], "notes": [{"note": "", '
+            '"quote": "our bank no longer holds records for that period"}]}'
+        )
+        assert reading.notes == ()
+        assert reading.discarded == 1
+
+    async def test_the_same_remark_twice_is_one_note(self):
+        quote = "our bank no longer holds records for that period"
+        reading = await _read(
+            '{"items": [], "notes": ['
+            f'{{"note": "Records not held", "quote": "{quote}"}}, '
+            f'{{"note": "Bank records missing", "quote": "{quote}"}}]}}'
+        )
+        assert len(reading.notes) == 1
+
+    async def test_a_model_reporting_pleasantries_is_capped(self):
+        """A list an auditor stops reading is worse than no list."""
+        quotes = [
+            "our bank no longer holds records for that period",
+            "The fall in output tax in the third quarter is explained",
+            "the cancellation of the Aramco framework contract in July",
+            "The purchase register for the period is attached",
+            "We will send the customs declarations next week",
+            "Thank you for your letter",
+        ]
+        payload = ", ".join(f'{{"note": "Note {i}", "quote": "{q}"}}' for i, q in enumerate(quotes))
+        reading = await _read('{"items": [], "notes": [' + payload + "]}")
+        assert len(reading.notes) == MAX_NOTES
+
+    async def test_a_reply_raising_nothing_reports_no_notes(self):
+        """The normal answer."""
+        reading = await _read('{"items": [], "notes": []}')
+        assert reading.read
+        assert reading.notes == ()
+
+    async def test_a_reading_with_no_notes_key_at_all_is_still_read(self):
+        """An older model, or one that answered only the first half."""
+        reading = await _read(
+            '{"items": [{"ask": "A1", "stance": "SENDING", "quote": '
+            '"The purchase register for the period is attached to this email."}]}'
+        )
+        assert reading.read
+        assert reading.notes == ()
+        assert len(reading.items) == 1
+
+
+class TestANoteSettlesNothing:
+    async def test_it_reaches_the_screen_only_once_confirmed(self, client, case_id):
+        """The same gate as everything else a model reads."""
+        response = await client.post(
+            f"/api/cases/{case_id}/investigation/correspondence/sent",
+            data={
+                "subject": "VAT audit",
+                "body": "Please provide the purchase register.",
+                "recipient": "f@t.example",
+            },
+            files=[],
+        )
+        assert response.status_code == 201, response.text
+
+        recorded = await client.post(
+            f"/api/cases/{case_id}/investigation/completeness/replies",
+            json={"subject": "Re: VAT audit", "body": REPLY},
+        )
+        assert recorded.status_code == 201, recorded.text
+        reply_id = recorded.json()["correspondence_id"]
+
+        before = (await client.get(f"/api/cases/{case_id}/investigation/completeness")).json()
+        assert before["notes"] == []
+
+        confirmed = await client.post(
+            f"/api/cases/{case_id}/investigation/completeness/replies/{reply_id}/confirm",
+            json={
+                "items": [],
+                "notes": [
+                    {
+                        "note": "The bank no longer holds records for the period",
+                        "quote": "our bank no longer holds records for that period",
+                    }
+                ],
+                "confirmed_by": "Auditor",
+            },
+        )
+        assert confirmed.status_code == 200, confirmed.text
+
+        after = (await client.get(f"/api/cases/{case_id}/investigation/completeness")).json()
+        assert len(after["notes"]) == 1
+        assert after["notes"][0]["note"].startswith("The bank no longer holds")
+
+    async def test_it_moves_no_ask_into_any_state(self, client, case_id):
+        """A note is not an answer. Confirming one must not settle anything."""
+        response = await client.post(
+            f"/api/cases/{case_id}/investigation/correspondence/sent",
+            data={
+                "subject": "VAT audit",
+                "body": "Please explain the movement in output tax between Q2 and Q3.",
+                "recipient": "f@t.example",
+            },
+            files=[],
+        )
+        letter_id = response.json()["correspondence"]["id"]
+        await client.get(f"/api/cases/{case_id}/investigation/completeness/asked-for")
+        await client.post(
+            f"/api/cases/{case_id}/investigation/completeness/asked-for/{letter_id}/confirm",
+            json={
+                "items": [
+                    {
+                        "what": "An explanation of the movement in output tax",
+                        "quote": "Please explain the movement in output tax between Q2 and Q3.",
+                        "document_kind": None,
+                    }
+                ],
+                "confirmed_by": "Auditor",
+            },
+        )
+
+        recorded = await client.post(
+            f"/api/cases/{case_id}/investigation/completeness/replies",
+            json={"subject": "Re:", "body": REPLY},
+        )
+        reply_id = recorded.json()["correspondence_id"]
+        await client.post(
+            f"/api/cases/{case_id}/investigation/completeness/replies/{reply_id}/confirm",
+            json={
+                "items": [],
+                "notes": [
+                    {
+                        "note": "The Q3 movement is a cancelled contract",
+                        "quote": "The fall in output tax in the third quarter is explained",
+                    }
+                ],
+                "confirmed_by": "Auditor",
+            },
+        )
+
+        view = (await client.get(f"/api/cases/{case_id}/investigation/completeness")).json()
+        assert len(view["notes"]) == 1
+        ask = next(item for item in view["asked"] if item["document_kind"] is None)
+        assert ask["state"] == "NEEDS_REVIEW", (
+            "a note explains something; only a confirmed ANSWERED item settles an ask"
         )

@@ -587,7 +587,7 @@ ASKED_FOR = PromptTemplate(
 
 TAXPAYER_REPLY = PromptTemplate(
     name="taxpayer_reply",
-    version="1.0.0",
+    version="2.0.0",
     system_prompt=(
         f"{_AUDITOR_ROLE}\n\n"
         "You are given the text of a reply a taxpayer sent to a tax auditor, and "
@@ -615,9 +615,22 @@ TAXPAYER_REPLY = PromptTemplate(
         "is attached is a statement the taxpayer made; whether the file arrived is "
         "checked separately, against the documents themselves.\n"
         "6. Where the reply speaks to nothing on the list, return an empty list. "
-        "That is a complete answer.\n\n"
-        "Return a JSON object with one key, items, holding a list of objects with "
-        "keys: ask, stance, quote.\n\n"
+        "That is a complete answer.\n"
+        "7. Separately, report anything else the reply says that an auditor "
+        "would want to know and that answers nothing on the list - a change of "
+        "accounting system or bookkeeper, a branch or business sold or closed, "
+        "records lost or destroyed, a period the records do not cover, a dispute, "
+        "an amendment already made, or a fact about the business that would "
+        "change how its figures are read. Put these under notes.\n"
+        "8. The bar for a note is high. Greetings, thanks, apologies, promises "
+        "about timing, restatements of what was asked, and anything already "
+        "reported as an item above are NOT notes. Report at most a few, and "
+        "none at all where the reply raises nothing. An empty list is the "
+        "normal answer.\n\n"
+        "Return a JSON object with two keys. items holds a list of objects with "
+        "keys: ask, stance, quote. notes holds a list of objects with keys: "
+        "note, quote - where note is a short line in English saying what it is, "
+        "and quote is the exact wording it was read from, per rule 2.\n\n"
         "ask is the key of the thing being spoken to, exactly as listed. quote is "
         "the exact wording from the reply, per rule 2. stance is one of:\n"
         "ANSWERED - the reply gives the substance that was asked for, in the "

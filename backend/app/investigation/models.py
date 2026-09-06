@@ -957,9 +957,18 @@ class CorrespondenceReplyReading(Base):
     discarded: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     #: Items naming an ask that was never put to this taxpayer.
     unmatched: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    #: The model's own answer to a different question: {note, quote} for things
+    #: the reply raises that answer no ask. A taxpayer saying in passing that
+    #: the accounting system changed mid-period has told the auditor something
+    #: no document request asked about, and a reader confined to the ask list
+    #: drops it on the floor.
+    proposed_notes: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
     #: What the auditor kept: {ask, stance, quote}. Null until confirmed, and
     #: the only thing the completeness comparison ever reads.
     confirmed_items: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    #: The notes the auditor kept. Null until confirmed, like the items. A note
+    #: settles nothing and moves nothing - it is shown, and that is all.
+    confirmed_notes: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     confirmed_by: Mapped[str] = mapped_column(String(120), nullable=False, server_default="")
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = _now()
