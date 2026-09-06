@@ -165,8 +165,14 @@ class TestWhatTheReturnSlotReports:
 
 
 class TestPartialData:
-    async def test_a_return_alone_runs_return_rules_and_skips_register_rules(self, client, case_id, pack):
-        """A missing register must be reported, never assumed clean."""
+    async def test_a_return_alone_skips_the_register_rules(self, client, case_id, pack):
+        """A missing register must be reported, never assumed clean.
+
+        The return itself no longer has rules of its own to run. It is ZATCA's
+        record of what was filed, and the checks that re-derived its boxes from
+        each other were removed - so what a return-only case demonstrates is
+        that the register rules decline rather than pass.
+        """
         await _upload(client, case_id, "VAT_RETURN", "return.xlsx", pack.vat_return)
         await _run_round(client, case_id)
 
@@ -174,7 +180,9 @@ class TestPartialData:
         results = [r for section in view["sections"] for r in section["results"]]
         by_code = {r["rule_code"]: r for r in results}
 
-        assert by_code["VR-TOT-001"]["status"] != "NOT_RUN"
+        assert not [code for code in by_code if code.startswith("VR-") and code != "VR-ADJ-001"], (
+            "the return's own arithmetic is not audited"
+        )
         assert by_code["SR-ARI-001"]["status"] == "NOT_RUN"
         assert by_code["SR-ARI-001"]["skipped_reason"], "skipped without a reason"
 

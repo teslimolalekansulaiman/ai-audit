@@ -59,6 +59,13 @@ class RuleCategory(StrEnum):
     PURCHASE = "PURCHASE"
     RECONCILIATION = "RECONCILIATION"
     ANALYTICAL = "ANALYTICAL"
+    #: A statutory limit or filing obligation, tested against whatever document
+    #: happens to evidence it. Kept apart from the document categories because
+    #: those name the thing being audited, and here the document is the evidence
+    #: rather than the subject: the correction limit reads the VAT return, which
+    #: is the authority's own record and not in doubt, to ask whether the
+    #: taxpayer should have filed an amended one.
+    COMPLIANCE = "COMPLIANCE"
     EVIDENCE = "EVIDENCE"
     #: Whether the population behaves the way genuine trading behaves, as
     #: distinct from whether each line is arithmetically correct.

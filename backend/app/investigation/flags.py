@@ -115,11 +115,14 @@ FLAG_DEFINITIONS: tuple[FlagDefinition, ...] = (
         code="OUTPUT-VAT-CALC",
         title="Potential output VAT calculation difference",
         base_severity=Severity.HIGH,
-        contributing_rules=("VR-CAL-001", "SR-RAT-001", "SR-ARI-001"),
-        observation="Output VAT does not follow from the amounts it is charged on, on the return, in "
-        "the register, or both.",
-        why_flagged="Declared VAT was recomputed as amount x the standard rate for the period, and each "
-        "register line was checked for base + VAT = total within the line tolerance.",
+        # VR-CAL-001 was here and recomputed the return's own output VAT from
+        # its own amount. The return is the authority's record of what was
+        # filed, so that comparison asked whether ZATCA's figure agreed with
+        # itself and reported the answer against the taxpayer.
+        contributing_rules=("SR-RAT-001", "SR-ARI-001"),
+        observation="Output VAT does not follow from the amounts it is charged on in the register.",
+        why_flagged="Each register line was checked for base + VAT = total within the line "
+        "tolerance, and against the standard rate for the period.",
         recommended_step="Obtain the affected sales invoices to establish the amount actually charged.",
         evidence_missing=("Sales invoices for the affected transactions",),
         strategies=(
@@ -331,27 +334,6 @@ FLAG_DEFINITIONS: tuple[FlagDefinition, ...] = (
             ),
         ),
         regulatory_tags=("correction", "amended return"),
-    ),
-    FlagDefinition(
-        code="RETURN-INTEGRITY",
-        title="VAT return is not internally consistent",
-        base_severity=Severity.HIGH,
-        contributing_rules=("VR-TOT-001", "VR-TOT-002", "VR-CAL-003", "VR-CAL-004", "VR-STR-002"),
-        observation="Boxes on the return do not agree with each other.",
-        why_flagged="Totals were recomputed from their components and the VAT computation was rebuilt "
-        "from the declared boxes.",
-        recommended_step="Establish whether the return was filed as shown, and obtain the schedule "
-        "supporting the declared totals.",
-        evidence_missing=("Schedule supporting the declared boxes",),
-        strategies=(
-            EvidenceStrategy(
-                DocumentKind.SUPPORTING_SCHEDULE,
-                "how the declared boxes were built up",
-                _HIGH,
-                SamplingPolicy("FULL_POPULATION", 1, ("PERIOD",)),
-            ),
-        ),
-        regulatory_tags=("return filing", "record keeping"),
     ),
     FlagDefinition(
         code="DATA-QUALITY",

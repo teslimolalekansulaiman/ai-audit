@@ -13,7 +13,7 @@ import pytest
 
 from app.domain.documents import DocumentKind
 from app.rules.profile import ObservationKind, profile
-from tests.spec_fixtures import case, row
+from tests.spec_fixtures import case, row, vat_return
 
 
 def _anon(n: int = 20, **kwargs):
@@ -141,11 +141,7 @@ class TestWhatItIsNot:
     @pytest.mark.parametrize("kind", [DocumentKind.SALES_REGISTER, DocumentKind.PURCHASE_REGISTER])
     def test_both_registers_are_profiled(self, kind):
         rows = _anon()
-        ctx = (
-            case(sales=rows)
-            if kind is DocumentKind.SALES_REGISTER
-            else case(purchases=rows)
-        )
+        ctx = case(sales=rows) if kind is DocumentKind.SALES_REGISTER else case(purchases=rows)
         found = profile(ctx)
         assert found and all(o.document is kind for o in found)
 
@@ -205,9 +201,7 @@ class TestAmbiguousReference:
         assert ObservationKind.AMBIGUOUS_REFERENCE not in _observe(rows)
 
     def test_it_names_the_worst_offender_and_counts_the_collisions(self):
-        observation = _observe(self._shared(distinct=4, total=20))[
-            ObservationKind.AMBIGUOUS_REFERENCE
-        ]
+        observation = _observe(self._shared(distinct=4, total=20))[ObservationKind.AMBIGUOUS_REFERENCE]
         assert "4 distinct document references" in observation.statement
         assert observation.detail["distinct references"] == "4 of 20"
         assert observation.detail["extra lines behind a shared reference"] == "16"
@@ -249,3 +243,77 @@ class TestAmbiguousReference:
         assert (ObservationKind.AMBIGUOUS_REFERENCE in latin) == (
             ObservationKind.AMBIGUOUS_REFERENCE in arabic
         )
+
+
+class TestTheReturnUploadIsNotTheReturn:
+    """The return is ZATCA's record of what was filed; the workbook is not.
+
+    Six rules used to re-derive the return's boxes from each other - box 6
+    against 1 to 5, box 13 against the VAT in the boxes above it - and raise the
+    answer against the taxpayer. They are gone: the authority's figure agreeing
+    with itself is not an audit finding, and when it did agree, nine green ticks
+    said nothing.
+
+    What could not go with them is whether the *file* gave us the boxes at all.
+    The reconciliations read them, so a missing box 6 with nothing said about it
+    produces a difference reported against the sales register - blaming the
+    taxpayer's records for a hole in a spreadsheet. It reports as what it is: a
+    limitation of the upload, carried onto the comparisons that read it.
+    """
+
+    def _observe(self, **kwargs):
+        return {o.kind: o for o in profile(case(returned=vat_return(**kwargs)))}
+
+    def test_a_complete_upload_says_nothing(self):
+        from app.domain.vat_return import VAT_BOXES
+
+        full = {box.key: Decimal("100.00") for box in VAT_BOXES}
+        found = self._observe(amounts=full, vats=full)
+        assert ObservationKind.RETURN_BOXES_MISSING not in found
+
+    def test_boxes_the_workbook_did_not_carry_are_reported(self):
+        found = self._observe()
+        assert ObservationKind.RETURN_BOXES_MISSING in found
+
+    def test_it_is_about_the_file_and_says_so(self):
+        note = self._observe()[ObservationKind.RETURN_BOXES_MISSING]
+        assert note.document is DocumentKind.VAT_RETURN
+        assert "uploaded workbook" in note.statement
+        assert "not of the return that was filed" in note.consequence
+
+    def test_it_travels_to_the_comparisons_that_read_those_boxes(self):
+        """Otherwise the difference is reported against the registers."""
+        note = self._observe()[ObservationKind.RETURN_BOXES_MISSING]
+        assert "REC-OUT-001" in note.qualifies
+        assert "REC-INP-001" in note.qualifies
+
+    def test_it_silences_nothing(self):
+        """A reconciliation that can still be drawn is still worth drawing. The
+        auditor needs the difference *and* the reason to doubt it."""
+        note = self._observe()[ObservationKind.RETURN_BOXES_MISSING]
+        assert note.suppresses is False
+        assert note.covers == frozenset()
+
+    def test_a_negative_supply_box_is_the_export_not_the_filing(self):
+        found = self._observe(amounts={"standard_rated_sales": Decimal("-1000.00")})
+        note = found[ObservationKind.RETURN_BOX_NEGATIVE]
+        assert "no negative supply" in note.consequence
+
+    def test_the_boxes_a_return_may_legitimately_carry_negative_are_left_alone(self):
+        """A correction to an earlier period and the netted totals are allowed
+        to be negative on a real return."""
+        found = self._observe(
+            amounts={
+                "previous_period_corrections": Decimal("-500.00"),
+                "net_vat_due": Decimal("-2000.00"),
+                "total_vat_due": Decimal("-2000.00"),
+                "credit_carried_forward": Decimal("-2000.00"),
+            }
+        )
+        assert ObservationKind.RETURN_BOX_NEGATIVE not in found
+
+    def test_a_case_with_no_return_at_all_says_nothing_about_one(self):
+        assert profile(case(sales=[row("SI-0001")])) is not None
+        assert ObservationKind.RETURN_BOXES_MISSING not in {
+            o.kind for o in profile(case(sales=[row("SI-0001")]))
+        }

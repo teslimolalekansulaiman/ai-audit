@@ -29,6 +29,7 @@ from decimal import Decimal
 from enum import StrEnum
 
 from ..domain.documents import DocumentKind
+from ..domain.vat_return import BOXES_BY_KEY, VAT_BOXES
 from ..investigation.enums import DatasetKind
 from .registry import RegisterView, RuleContext
 
@@ -49,12 +50,24 @@ PLACEHOLDER_LENGTH = 5
 #: Enough rows for a proportion to mean something.
 ENOUGH = 5
 
+#: Boxes a filed return may legitimately carry as a negative: a correction to an
+#: earlier period, and the three that net one side against the other.
+_MAY_BE_NEGATIVE = frozenset(
+    {"previous_period_corrections", "net_vat_due", "total_vat_due", "credit_carried_forward"}
+)
+
 
 class ObservationKind(StrEnum):
     ANONYMISED = "ANONYMISED"
     ALL_NEGATIVE = "ALL_NEGATIVE"
     MOSTLY_NEGATIVE = "MOSTLY_NEGATIVE"
     AMBIGUOUS_REFERENCE = "AMBIGUOUS_REFERENCE"
+    #: Boxes the return schema declares that the uploaded workbook did not
+    #: carry. About the export, never about the filing.
+    RETURN_BOXES_MISSING = "RETURN_BOXES_MISSING"
+    #: A sales or purchase box that came through negative. A filed return has
+    #: no negative supply, so this is the spreadsheet, not the return.
+    RETURN_BOX_NEGATIVE = "RETURN_BOX_NEGATIVE"
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,6 +118,23 @@ UNIQUENESS_RULES: tuple[str, ...] = ("DUP-001", "DUP-002", "DUP-003", "DUP-004",
 #: share of distinct references the file is not identifying its rows at all.
 DISTINCT_ENOUGH = 0.95
 
+#: Rules that read the return's boxes, and so inherit whatever the upload got
+#: wrong. Named here so an incomplete workbook caveats the comparison rather
+#: than the comparison reporting the shortfall against the registers.
+RETURN_READING_RULES: tuple[str, ...] = (
+    "REC-OUT-001",
+    "REC-OUT-002",
+    "REC-OUT-003",
+    "REC-OUT-004",
+    "REC-INP-001",
+    "REC-INP-002",
+    "REC-INP-003",
+    "REC-INP-004",
+    "REC-EXP-001",
+    "REC-EXP-002",
+    "REC-REV-001",
+)
+
 #: Rules whose reading depends on which way the amounts point.
 SIGN_RULES: tuple[str, ...] = (
     "DATA-014",
@@ -120,6 +150,7 @@ SIGN_RULES: tuple[str, ...] = (
 def profile(ctx: RuleContext) -> list[DocumentObservation]:
     """Everything worth saying about the documents before judging their contents."""
     found: list[DocumentObservation] = []
+    found.extend(vat_return_upload(ctx))
     for dataset, document in _REGISTERS.items():
         view = ctx.register(dataset)
         if view is None or len(view.rows) < ENOUGH:
@@ -136,6 +167,85 @@ def profile(ctx: RuleContext) -> list[DocumentObservation]:
     return found
 
 
+def vat_return_upload(ctx: RuleContext) -> list[DocumentObservation]:
+    """What the uploaded return workbook could not give us.
+
+    The return itself is the authority's record of what was filed and is not
+    audited here. The *file* is a spreadsheet somebody exported or typed, and it
+    can be short of a box or carry one the wrong way round - which is a fact
+    about the export, reported as one.
+
+    It is a limitation rather than a rule because of what it costs. The
+    reconciliations read these boxes; a missing box 6 with no observation
+    against it produces a difference reported against the sales register, which
+    blames the taxpayer's records for a hole in a spreadsheet. So the affected
+    comparisons are named in ``qualifies`` and the observation travels with
+    them.
+
+    Nothing is suppressed. A reconciliation that can still be drawn is still
+    worth drawing, and an auditor reading the difference needs to know a box was
+    missing rather than be shown nothing at all.
+    """
+    vat_return = ctx.vat_return()
+    if vat_return is None:
+        return []
+
+    found: list[DocumentObservation] = []
+
+    missing = [
+        box for box in VAT_BOXES if box.key not in vat_return.amounts and box.key not in vat_return.vats
+    ]
+    if missing:
+        shown = ", ".join(f"box {box.code}" for box in missing[:6])
+        more = len(missing) - 6
+        found.append(
+            DocumentObservation(
+                kind=ObservationKind.RETURN_BOXES_MISSING,
+                document=DocumentKind.VAT_RETURN,
+                statement=(
+                    f"{len(missing)} of the {len(VAT_BOXES)} boxes the return schema declares were "
+                    f"not found in the uploaded workbook: {shown}"
+                    + (f", and {more} more." if more > 0 else ".")
+                ),
+                consequence=(
+                    "This is a property of the file that was uploaded, not of the return that was "
+                    "filed. Any comparison reading one of these boxes is reading a blank, and a "
+                    "difference it reports may be the gap in the workbook rather than anything in "
+                    "the registers."
+                ),
+                detail={"missing": str(len(missing)), "declared": str(len(VAT_BOXES))},
+                qualifies=RETURN_READING_RULES,
+            )
+        )
+
+    negative = [
+        (key, value)
+        for key, value in vat_return.amounts.items()
+        if value is not None and value < 0 and key not in _MAY_BE_NEGATIVE
+    ]
+    if negative:
+        found.append(
+            DocumentObservation(
+                kind=ObservationKind.RETURN_BOX_NEGATIVE,
+                document=DocumentKind.VAT_RETURN,
+                statement=(
+                    f"{len(negative)} sales or purchase box came through negative: "
+                    + ", ".join(f"box {BOXES_BY_KEY[key].code}" for key, _ in negative[:6])
+                    + "."
+                ),
+                consequence=(
+                    "A filed return carries no negative supply, so this is how the workbook was "
+                    "exported rather than what was declared. Read the figures against the file "
+                    "before reading a difference against the registers."
+                ),
+                detail={"boxes": str(len(negative))},
+                qualifies=RETURN_READING_RULES,
+            )
+        )
+
+    return found
+
+
 def _anonymised(view: RegisterView, document: DocumentKind) -> DocumentObservation | None:
     """Whether the counterparty identifiers were replaced before the file was sent.
 
@@ -148,9 +258,7 @@ def _anonymised(view: RegisterView, document: DocumentKind) -> DocumentObservati
     named = [r for r in view.rows if r.counterparty_name]
 
     scrubbed_ids = [r for r in stated if len(str(r.counterparty_tax_id).strip()) < PLACEHOLDER_LENGTH]
-    scrubbed_names = [
-        r for r in named if _is_code(str(r.counterparty_name).strip())
-    ]
+    scrubbed_names = [r for r in named if _is_code(str(r.counterparty_name).strip())]
     ids = [str(r.counterparty_tax_id).strip() for r in stated]
     short_ids = [str(r.counterparty_tax_id).strip() for r in scrubbed_ids]
     names = [str(r.counterparty_name).strip() for r in named]

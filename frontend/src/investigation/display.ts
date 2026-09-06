@@ -114,7 +114,10 @@ export const FINDING_STATUS_STYLES: Record<string, string> = {
  * failed to load would leave the auditor unable to file anything.
  */
 export const RULE_CATEGORIES = [
-  'VAT_RETURN',
+  // No VAT_RETURN. The return is the authority's record of what was filed, not
+  // a document this platform audits, so there is nothing for an auditor to file
+  // a finding against under that heading. The label below stays, because rounds
+  // already run carry results categorised that way and their history is theirs.
   'SALES',
   'PURCHASE',
   'RECONCILIATION',
@@ -123,6 +126,7 @@ export const RULE_CATEGORIES = [
   'PATTERN',
   'IMPORTS',
   'EXPORTS',
+  'COMPLIANCE',
 ] as const
 
 export const CATEGORY_LABELS: Record<string, string> = {
@@ -133,6 +137,7 @@ export const CATEGORY_LABELS: Record<string, string> = {
   ANALYTICAL: 'Analytical review',
   EVIDENCE: 'Evidence',
   PATTERN: 'Transaction patterns',
+  COMPLIANCE: 'Compliance',
   IMPORTS: 'Imports',
   EXPORTS: 'Exports',
 }

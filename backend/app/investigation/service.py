@@ -339,7 +339,10 @@ def _readiness(available: list[str], has_evidence: bool, unassigned: int = 0, aw
     has_purchases = DocumentKind.PURCHASE_REGISTER.value in available
 
     will_run, will_skip = [], []
-    (will_run if has_return else will_skip).append("VAT return validation")
+    # No "VAT return validation". The return is ZATCA's record of what was
+    # filed, and the rules that re-derived its boxes from each other have been
+    # removed - so there is nothing to offer to run against it. It still gates
+    # the two reconciliations below, because those compare the registers to it.
     (will_run if has_sales else will_skip).append("Sales register validation")
     (will_run if has_purchases else will_skip).append("Purchase register validation")
     (will_run if has_return and has_sales else will_skip).append("Sales reconciliation")
