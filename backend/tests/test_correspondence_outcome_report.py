@@ -6,6 +6,7 @@ a resolved flag never becomes a finding, and a finalized outcome is never edited
 in place.
 """
 
+import uuid
 from datetime import date
 from decimal import Decimal
 
@@ -196,7 +197,10 @@ class TestRequestCorrespondence:
         assert "Dear" in letter["body"]
         assert letter["provenance"]["internal_terms_check"] == "clean"
 
-    async def test_a_second_request_letter_is_a_follow_up(self, client, investigated):
+    async def test_a_second_request_asks_for_something_new_rather_than_chasing(self, client, investigated):
+        """The opening request says what the audit needs to begin. A later one
+        asks for what the analysis turned out to need, which is a different
+        letter - and not a chase, because nothing in it was asked for before."""
         first = await _make_request(client, investigated)
         await client.post(
             f"/api/cases/{investigated}/investigation/correspondence/request",
@@ -207,7 +211,58 @@ class TestRequestCorrespondence:
             f"/api/cases/{investigated}/investigation/correspondence/request",
             json={"request_id": second},
         )
-        assert response.json()["kind"] == "FOLLOW_UP_REQUEST"
+        assert response.json()["kind"] == "ADDITIONAL_REQUEST"
+        assert response.json()["kind_label"] == "Additional documents requested"
+
+    async def test_redrafting_the_same_request_does_not_make_it_a_later_one(self, client, investigated):
+        """A second version of one letter is the same ask, worded again. The
+        rule counts the requests behind the letters rather than the letters, so
+        redrafting the opening request cannot promote it."""
+        request_id = await _make_request(client, investigated)
+        base = f"/api/cases/{investigated}/investigation/correspondence"
+        first = (await client.post(f"{base}/request", json={"request_id": request_id})).json()
+        second = (await client.post(f"{base}/request", json={"request_id": request_id})).json()
+        assert first["kind"] == "INFORMATION_REQUEST"
+        assert second["kind"] == "INFORMATION_REQUEST"
+
+    async def test_a_chase_does_not_make_the_first_real_request_a_follow_up(self, client, investigated):
+        """The bug the old rule had. It counted every request-family letter, so
+        a completeness chase drafted first made the opening ask of the whole
+        audit arrive under the heading of a follow-up."""
+        from app.db import SessionLocal
+        from app.investigation.enums import CorrespondenceStatus, CorrespondenceType
+        from app.investigation.models import Correspondence
+
+        async with SessionLocal() as session:
+            session.add(
+                Correspondence(
+                    case_id=uuid.UUID(investigated),
+                    kind=CorrespondenceType.FOLLOW_UP_REQUEST,
+                    status=CorrespondenceStatus.DRAFT,
+                    subject="Outstanding information",
+                    body="Please provide the outstanding items.",
+                    generated_body="Please provide the outstanding items.",
+                )
+            )
+            await session.commit()
+
+        request_id = await _make_request(client, investigated)
+        response = await client.post(
+            f"/api/cases/{investigated}/investigation/correspondence/request",
+            json={"request_id": request_id},
+        )
+        assert response.json()["kind"] == "INFORMATION_REQUEST"
+
+    async def test_a_later_request_letter_acknowledges_what_already_arrived(self, client, investigated):
+        """The wording follows the kind. An additional request that opened
+        "please provide the following" would read, to a taxpayer who has already
+        sent three registers, as though none of them had been received."""
+        first = await _make_request(client, investigated)
+        base = f"/api/cases/{investigated}/investigation/correspondence"
+        await client.post(f"{base}/request", json={"request_id": first})
+        second = await _make_request(client, investigated)
+        letter = (await client.post(f"{base}/request", json={"request_id": second})).json()
+        assert "Further to the information already provided" in letter["generated_body"]
 
     async def test_edits_are_kept_apart_from_the_generated_draft(self, client, investigated):
         request_id = await _make_request(client, investigated)
@@ -343,9 +398,7 @@ class TestOutcome:
         figure an assessment is actually about - alongside the two sides it is
         made of, rather than summarising a subset.
         """
-        recon = (
-            await client.get(f"/api/cases/{investigated}/investigation/reconciliation")
-        ).json()
+        recon = (await client.get(f"/api/cases/{investigated}/investigation/reconciliation")).json()
         outcome = (await client.get(f"/api/cases/{investigated}/investigation/outcome")).json()
 
         built = {entry["kind"] for entry in recon["reconciliations"]}
@@ -636,9 +689,7 @@ class TestCarriedOpenCriticalsInTheReport:
     async def test_it_appears_under_future_audits(self, client, investigated_with_open_criticals):
         await self._sign_off_with_a_critical_left_open(client, investigated_with_open_criticals)
         report = (
-            await client.post(
-                f"/api/cases/{investigated_with_open_criticals}/investigation/report", json={}
-            )
+            await client.post(f"/api/cases/{investigated_with_open_criticals}/investigation/report", json={})
         ).json()
         section = next(s for s in report["sections"] if s["key"] == "audit_outcome")
         block = next(b for b in section["blocks"] if b["key"] == "future_audits")

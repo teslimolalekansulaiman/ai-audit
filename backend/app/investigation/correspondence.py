@@ -220,10 +220,14 @@ def compose_information_request(
 ) -> Draft:
     """A request letter listing exactly the approved items, and nothing else."""
     period = _period_phrase(case)
-    follow_up = kind is CorrespondenceType.FOLLOW_UP_REQUEST
+    # Anything that is not the opening request opens by acknowledging what has
+    # already been provided. Tested against the opening kind rather than for a
+    # later one, so a kind added to the request family reads correctly on the
+    # day it is added rather than the day somebody notices.
+    further = kind is not CorrespondenceType.INFORMATION_REQUEST
 
     subject = (
-        f"{'Further request' if follow_up else 'Request'} for information and supporting "
+        f"{'Further request' if further else 'Request'} for information and supporting "
         f"documentation - VAT audit {period}"
     )
 
@@ -232,7 +236,7 @@ def compose_information_request(
         "please provide the information and supporting documentation listed below "
         "to support the review."
     )
-    if follow_up:
+    if further:
         opening = (
             f"Further to the information already provided in relation to the VAT audit for "
             f"the period {period}, please provide the additional information and supporting "

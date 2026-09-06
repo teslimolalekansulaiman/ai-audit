@@ -349,10 +349,22 @@ SETTLED_DECISIONS = frozenset(
 class CorrespondenceType(StrEnum):
     """What one piece of correspondence on the case is.
 
-    Requests and findings are different communications and are never merged:
-    one asks for evidence mid-audit, the other reports a finalized outcome.
+    Three of them ask the taxpayer for something, and they are not the same ask.
+    The opening request says what the audit needs to begin. A follow-up chases
+    what that request asked for and did not get - the same items, named again.
+    An additional request asks for something nobody had thought to ask for
+    until the analysis ran, which is a different letter with a different reason
+    behind it and a different thing to say if the taxpayer disputes it.
 
-    The fourth travels the other way. A taxpayer answers a request in prose as
+    They were one kind for a while, decided by whether any letter had gone out
+    before. That answered "is this the first?" and nothing else, so a chase and
+    a fresh ask arrived under the same heading, and the sent list could not say
+    which of them the taxpayer had actually been sent.
+
+    The findings communication is not a request at all: it reports a finalized
+    outcome rather than asking for evidence, and the two are never merged.
+
+    The last travels the other way. A taxpayer answers a request in prose as
     often as in files - "we do not hold separate bank statements for the branch",
     "the Q3 movement is the cancelled Aramco contract" - and until that reply is
     on the record the case file holds only half the exchange. It shares this
@@ -363,6 +375,9 @@ class CorrespondenceType(StrEnum):
 
     INFORMATION_REQUEST = "INFORMATION_REQUEST"
     FOLLOW_UP_REQUEST = "FOLLOW_UP_REQUEST"
+    #: Documents the investigation turned out to need, which the opening request
+    #: had no reason to ask for. Not a chase: nothing here was asked for before.
+    ADDITIONAL_REQUEST = "ADDITIONAL_REQUEST"
     FINDINGS_COMMUNICATION = "FINDINGS_COMMUNICATION"
     #: What the taxpayer wrote back, pasted in by the auditor. Never sent by us.
     TAXPAYER_REPLY = "TAXPAYER_REPLY"
@@ -385,6 +400,7 @@ class CorrespondenceType(StrEnum):
 REQUEST_KINDS: tuple[CorrespondenceType, ...] = (
     CorrespondenceType.INFORMATION_REQUEST,
     CorrespondenceType.FOLLOW_UP_REQUEST,
+    CorrespondenceType.ADDITIONAL_REQUEST,
 )
 
 

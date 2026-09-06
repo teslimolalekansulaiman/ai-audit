@@ -27,7 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..ai.asked_for import AskedForItem, read_asked_for
 from ..domain.documents import DOCUMENT_KIND_LABELS, DocumentKind
 from . import schemas as S
-from .enums import CorrespondenceStatus, CorrespondenceType
+from .enums import REQUEST_KINDS, CorrespondenceStatus
 from .models import Correspondence, CorrespondenceAskReading
 
 __all__ = ["confirm", "pending", "propose", "reading_out"]
@@ -40,9 +40,7 @@ async def _letters(session: AsyncSession, case_id: uuid.UUID) -> list[Correspond
         .where(
             Correspondence.case_id == case_id,
             Correspondence.status == CorrespondenceStatus.SENT,
-            Correspondence.kind.in_(
-                (CorrespondenceType.INFORMATION_REQUEST, CorrespondenceType.FOLLOW_UP_REQUEST)
-            ),
+            Correspondence.kind.in_(REQUEST_KINDS),
         )
         .order_by(Correspondence.created_at)
     )

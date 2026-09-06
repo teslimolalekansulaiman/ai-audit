@@ -2584,6 +2584,7 @@ DRAFT_SOURCES = {
 CORRESPONDENCE_LABELS = {
     CorrespondenceType.INFORMATION_REQUEST: "Information request",
     CorrespondenceType.FOLLOW_UP_REQUEST: "Follow-up on information request",
+    CorrespondenceType.ADDITIONAL_REQUEST: "Additional documents requested",
     CorrespondenceType.FINDINGS_COMMUNICATION: "Audit outcome",
     CorrespondenceType.TAXPAYER_REPLY: "Reply from the taxpayer",
 }
@@ -3179,16 +3180,29 @@ async def draft_request_letter(
             )
         )
 
-    # An earlier round having produced a letter makes this one a follow-up.
-    prior = await session.scalar(
+    # Whether the audit has asked this taxpayer for anything before. Counted
+    # over the requests only: a completeness chase is a letter about the
+    # request that preceded it, and letting one turn the first real request
+    # letter into a "later" one made the opening ask of the audit arrive under
+    # the heading of a follow-up.
+    asked_before = await session.scalar(
         select(func.count(Correspondence.id)).where(
             Correspondence.case_id == case_id,
-            Correspondence.kind.in_(
-                (CorrespondenceType.INFORMATION_REQUEST, CorrespondenceType.FOLLOW_UP_REQUEST)
-            ),
+            Correspondence.request_id.is_not(None),
+            Correspondence.request_id != request.id,
         )
     )
-    kind = CorrespondenceType.FOLLOW_UP_REQUEST if prior else CorrespondenceType.INFORMATION_REQUEST
+    # A later request is not a chase. The opening request says what the audit
+    # needs to begin; this one asks for what the analysis turned out to need,
+    # which nobody had a reason to ask for until it ran. Chasing what was
+    # already asked for is FOLLOW_UP_REQUEST, and it is composed elsewhere -
+    # from the completeness comparison, which is the only thing that knows what
+    # is outstanding.
+    kind = (
+        CorrespondenceType.ADDITIONAL_REQUEST
+        if asked_before
+        else CorrespondenceType.INFORMATION_REQUEST
+    )
 
     round_ = await resolve_round(session, case_id, None)
     # The deadline the taxpayer is actually given is the one in the letter, so

@@ -18,10 +18,17 @@ const STATUS_TONE: Record<string, string> = {
  * What the auditor is writing. The names are theirs: the letter carrying the
  * result of the audit is an audit outcome to the person sending it, and the
  * buttons elsewhere that draft one of these say the same words.
+ *
+ * The two middle entries are the distinction the list exists for. Chasing a
+ * register that never arrived and asking for a bank statement the analysis
+ * turned out to need are different letters with different reasons behind them,
+ * and they were filed as one thing while the kind was decided by counting what
+ * had gone before rather than by what produced the letter.
  */
 const KINDS: { value: CorrespondenceKind; label: string }[] = [
   { value: 'INFORMATION_REQUEST', label: 'Information request' },
   { value: 'FOLLOW_UP_REQUEST', label: 'Follow-up on information request' },
+  { value: 'ADDITIONAL_REQUEST', label: 'Additional documents requested' },
   { value: 'FINDINGS_COMMUNICATION', label: 'Audit outcome' },
 ]
 

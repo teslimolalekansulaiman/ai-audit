@@ -853,6 +853,9 @@ export interface TimelineEntry {
 export type CorrespondenceKind =
   | 'INFORMATION_REQUEST'
   | 'FOLLOW_UP_REQUEST'
+  /** Documents the investigation turned out to need. Not a chase: the opening
+      request had no reason to ask for these, so nothing here is outstanding. */
+  | 'ADDITIONAL_REQUEST'
   | 'FINDINGS_COMMUNICATION'
 
 export type CorrespondenceState =
