@@ -7,10 +7,9 @@ import type {
   DocumentKindOption, InvestigationSummary, PackSheet, PackSlot, SheetDetection,
 } from '../../investigation/types'
 import { ApiError } from '../../lib/api'
-import { CloseIcon, EyeIcon, SparkIcon, SpreadsheetIcon, TrashIcon, UploadIcon } from '../Icons'
+import { CloseIcon, EyeIcon, SparkIcon, TrashIcon, UploadIcon } from '../Icons'
 import { StateNotice } from '../StateNotice'
-import { Chip, EmptyState, Figure, Notice } from './primitives'
-import { formatDateTime } from '../../lib/format'
+import { Chip, Figure } from './primitives'
 
 const STATUS_TONE: Record<string, string> = {
   NOT_UPLOADED: 'bg-slate-100 text-slate-500 ring-slate-200',
@@ -320,61 +319,6 @@ export function DataDocumentsTab({
             />
           ))}
         </div>
-      </section>
-
-      <section>
-        <h2 className="text-sm font-semibold text-slate-900">Additional Evidence Received</h2>
-        {summary.additionalEvidence.length === 0 ? (
-          <div className="mt-3">
-            <EmptyState
-              title="Nothing received yet"
-              message="Additional documents requested during the investigation will appear here once received."
-            />
-          </div>
-        ) : (
-          <ul className="mt-3 divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-white">
-            {summary.additionalEvidence.map((document) => (
-              <li key={document.id} className="flex items-start gap-3 px-4 py-3">
-                <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-600">
-                  <SpreadsheetIcon className="h-5 w-5" />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium text-slate-900">{document.filename}</p>
-                  <p className="mt-0.5 text-xs text-slate-500">
-                    {document.kindLabel}
-                    {document.rowCount ? ` · ${document.rowCount} rows` : ''} · received{' '}
-                    {formatDateTime(document.uploadedAt)}
-                    {document.requestNumber ? ` · ${document.requestNumber}` : ''}
-                  </p>
-                  {document.relatedFlags.length > 0 ? (
-                    <p className="mt-1 text-xs text-slate-500">Relates to: {document.relatedFlags.join(', ')}</p>
-                  ) : null}
-                </div>
-                <div className="flex shrink-0 flex-col items-end gap-1">
-                  <Chip label={humanise(document.validationStatus)} tone={STATUS_TONE[document.validationStatus]} />
-                  {document.sufficiency ? (
-                    <Chip
-                      label={humanise(document.sufficiency)}
-                      tone={
-                        document.sufficiency === 'SUFFICIENT'
-                          ? 'bg-brand-50 text-brand-700 ring-brand-200'
-                          : 'bg-slate-100 text-slate-500 ring-slate-200'
-                      }
-                    />
-                  ) : null}
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-        {summary.additionalEvidence.length > 0 ? (
-          <div className="mt-3">
-            <Notice>
-              Receiving a document does not make the evidence sufficient. Sufficiency is a reviewer's
-              judgement, recorded separately.
-            </Notice>
-          </div>
-        ) : null}
       </section>
     </div>
   )
