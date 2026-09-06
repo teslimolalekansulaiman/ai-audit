@@ -9,7 +9,7 @@ import { ChevronIcon } from '../Icons'
 import { StateNotice } from '../StateNotice'
 import { ExceptionLog } from './ExceptionLog'
 import { Chip, Figure, Notice } from './primitives'
-import { EffectiveRate, NetDirection, QuestionChip, SourcesGate } from './ReconciliationFigures'
+import { EffectiveRate, QuestionChip } from './ReconciliationFigures'
 import { Attribution, QuestionGrid, ThreeWay } from './ThreeWay'
 
 type FigureName = 'declared' | 'reconstructed' | 'unexplained'
@@ -49,28 +49,18 @@ export function ReconciliationTab({ caseId, round, view }: {
     <div className="space-y-6">
       {sides.length === 0 ? null : (
         <div className="space-y-4">
-          {/* 1 - What can be compared at all. First because it governs the
-                 weight of every figure below it: two sources can say the
-                 numbers differ, three can say which one is wrong. */}
-          <SourcesGate readiness={view.readiness} />
-
-          {/* 2 - The answer, and which way it points. The size of the
-                 difference was already on the screen; the direction was not,
-                 and it is what separates an assessment from a refund the
-                 taxpayer failed to claim. */}
+          {/* 1 - The answer. */}
           {overview ? (
             <NetPosition side={overview} reading={view.netReading} caseId={caseId} round={round} />
           ) : null}
 
-          <NetDirection sides={sides} />
-
-          {/* 3 and 4 - Each half of the return, same shape, so the eye
+          {/* 2 and 3 - Each half of the return, same shape, so the eye
                  compares them without re-learning the screen. */}
           {halves.map((side) => (
             <Side key={side.side} caseId={caseId} round={round} side={side} />
           ))}
 
-          {/* 5 - The caveats and the rules behind the figures, kept in full
+          {/* 4 - The caveats and the rules behind the figures, kept in full
                  and folded away. */}
           <details className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50/70">
             <summary className="cursor-pointer px-5 py-3.5 text-sm transition hover:bg-slate-100/70">
