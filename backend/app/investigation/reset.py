@@ -20,12 +20,12 @@ intact and a new round rebuilds from it.
 import uuid
 from dataclasses import dataclass
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import and_, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..domain.status import CaseStatus
 from ..models import AuditCase, CaseStatusEvent
-from .enums import CorrespondenceOrigin, FindingOrigin
+from .enums import CorrespondenceOrigin, CorrespondenceStatus, FindingOrigin
 from .models import (
     AgentFinding,
     AuditFlag,
@@ -61,7 +61,8 @@ _CLEARED = (
     AgentFinding,
 )
 
-#: Rows that survive a reset even though their table is cleared.
+#: Rows that survive a reset even though their table is cleared - given here as
+#: the predicate for the rows that do *not* survive.
 #:
 #: One entry so far, and it is the distinction this whole module is about. A
 #: composed draft is a conclusion: the platform wrote it from the items an
@@ -69,8 +70,16 @@ _CLEARED = (
 #: the auditor sent is not - it went to the taxpayer, they have it, and no
 #: amount of re-analysis un-sends it. Clearing the case's own workings must not
 #: erase what a person did outside the platform.
+#:
+#: So the send date decides, not the wording's author. A draft composed here,
+#: edited by the auditor and then sent keeps its COMPOSED origin, because that
+#: is where the words came from - and deleting it on a reset would un-file a
+#: letter the taxpayer is holding.
 _KEPT: dict[type, object] = {
-    Correspondence: Correspondence.origin == CorrespondenceOrigin.COMPOSED,
+    Correspondence: and_(
+        Correspondence.origin == CorrespondenceOrigin.COMPOSED,
+        Correspondence.status != CorrespondenceStatus.SENT,
+    ),
     # The same distinction, in the findings table. A finding confirmed from a
     # flag is a conclusion about an analysis that is being thrown away, and it
     # goes with it. One the auditor wrote themselves came from the audit and
@@ -108,15 +117,11 @@ async def clear_analysis(session: AsyncSession, case: AuditCase) -> ResetSummary
     """
     rounds = (
         await session.execute(
-            select(func.count()).select_from(InvestigationRound).where(
-                InvestigationRound.case_id == case.id
-            )
+            select(func.count()).select_from(InvestigationRound).where(InvestigationRound.case_id == case.id)
         )
     ).scalar_one()
     flags = (
-        await session.execute(
-            select(func.count()).select_from(AuditFlag).where(AuditFlag.case_id == case.id)
-        )
+        await session.execute(select(func.count()).select_from(AuditFlag).where(AuditFlag.case_id == case.id))
     ).scalar_one()
 
     for model in _CLEARED:

@@ -2562,10 +2562,21 @@ async def enrich_round(
 
 
 # ------------------------------------------------- taxpayer correspondence
+#: What each kind is called on the screen the auditor writes it on. The names
+#: are the auditor's, not the schema's: the letter carrying the outcome of the
+#: audit is an audit outcome to the person sending it, and calling it a
+#: "findings communication" made the one button that produces it hard to find.
+#: What each composer drew on, said the way an auditor would say it.
+DRAFT_SOURCES = {
+    "approved_request_items": "the approved request items",
+    "completeness_comparison": "what the completeness check found outstanding",
+    "confirmed_findings": "the confirmed findings",
+}
+
 CORRESPONDENCE_LABELS = {
-    CorrespondenceType.INFORMATION_REQUEST: "Information / document request",
-    CorrespondenceType.FOLLOW_UP_REQUEST: "Follow-up information request",
-    CorrespondenceType.FINDINGS_COMMUNICATION: "Findings communication",
+    CorrespondenceType.INFORMATION_REQUEST: "Information request",
+    CorrespondenceType.FOLLOW_UP_REQUEST: "Follow-up on information request",
+    CorrespondenceType.FINDINGS_COMMUNICATION: "Audit outcome",
     CorrespondenceType.TAXPAYER_REPLY: "Reply from the taxpayer",
 }
 
@@ -2829,6 +2840,7 @@ async def record_sent_correspondence(
     sent_at: datetime | None,
     files: Sequence[OutboundFile] = (),
     actor: str = "Auditor",
+    draft_id: uuid.UUID | None = None,
 ) -> tuple[Correspondence, list[dict]]:
     """Records an email the auditor has already sent, and what went with it.
 
@@ -2837,26 +2849,45 @@ async def record_sent_correspondence(
     it will be. Kept verbatim - no drafting, no reformatting and no check for
     internal vocabulary, because that guard exists to stop *the platform*
     putting flag codes into a letter, and this letter has already gone.
+
+    Where the auditor started from a draft the platform composed, that draft
+    *becomes* the sent letter rather than leaving an orphan beside a copy of
+    itself. One email that went to the taxpayer is one row: two would mean the
+    case file could not answer whether the wording was drafted here or typed,
+    and an abandoned draft of a letter that was actually sent reads, on the
+    screen, exactly like one that never went.
     """
-    round_ = await resolve_round(session, case_id, None)
-    record = Correspondence(
-        case_id=case_id,
-        kind=kind,
-        status=CorrespondenceStatus.SENT,
-        origin=CorrespondenceOrigin.RECORDED,
-        round_number=round_.round_number if round_ else None,
-        subject=subject.strip(),
-        body=body,
-        generated_body="",
-        recipient=recipient.strip(),
-        sent_at=sent_at or datetime.now(UTC),
-        # The audit trail for a recorded letter is who filed it and when. There
-        # is no composition to account for: nothing here was generated.
-        provenance={"recorded_by": actor},
-        auditor_edited=False,
-    )
-    session.add(record)
-    await session.flush()
+    if draft_id is not None:
+        record = await _send_draft(
+            session,
+            case_id,
+            draft_id,
+            subject=subject,
+            body=body,
+            recipient=recipient,
+            sent_at=sent_at,
+            actor=actor,
+        )
+    else:
+        round_ = await resolve_round(session, case_id, None)
+        record = Correspondence(
+            case_id=case_id,
+            kind=kind,
+            status=CorrespondenceStatus.SENT,
+            origin=CorrespondenceOrigin.RECORDED,
+            round_number=round_.round_number if round_ else None,
+            subject=subject.strip(),
+            body=body,
+            generated_body="",
+            recipient=recipient.strip(),
+            sent_at=sent_at or datetime.now(UTC),
+            # The audit trail for a recorded letter is who filed it and when.
+            # There is no composition to account for: nothing here was generated.
+            provenance={"recorded_by": actor},
+            auditor_edited=False,
+        )
+        session.add(record)
+        await session.flush()
 
     rejected = await _link_outbound(session, record, files)
     await record_event(
@@ -2864,15 +2895,65 @@ async def record_sent_correspondence(
         case_id=case_id,
         round_number=record.round_number,
         event_type=EventType.CORRESPONDENCE_RECORDED,
-        title=f"{CORRESPONDENCE_LABELS[kind]} recorded as sent",
+        title=f"{CORRESPONDENCE_LABELS[record.kind]} recorded as sent",
         detail={
             "subject": record.subject,
             "recipient": record.recipient,
             "attachments": len(await _attachment_links(session, record.id)),
+            # Which of the two routes it took. An auditor reading the history
+            # later cannot otherwise tell a letter this platform worded from
+            # one they wrote themselves, and only the first is ours to answer
+            # for.
+            "wording": (
+                "edited from the drafted letter"
+                if record.origin is CorrespondenceOrigin.COMPOSED and record.auditor_edited
+                else "the drafted letter, unchanged"
+                if record.origin is CorrespondenceOrigin.COMPOSED
+                else "written by the auditor"
+            ),
         },
         actor=actor,
     )
     return record, rejected
+
+
+async def _send_draft(
+    session: AsyncSession,
+    case_id: uuid.UUID,
+    draft_id: uuid.UUID,
+    *,
+    subject: str,
+    body: str,
+    recipient: str,
+    sent_at: datetime | None,
+    actor: str,
+) -> Correspondence:
+    """Turns a composed draft into the record of what was sent.
+
+    The origin stays COMPOSED because that is what happened: the platform wrote
+    the first version. What changes is that it is now a statement about the
+    past, and ``auditor_edited`` says whether the words that went out are the
+    ones it generated - which is the question anyone auditing the audit asks.
+    """
+    record = await session.get(Correspondence, draft_id)
+    if record is None or record.case_id != case_id:
+        raise ValueError("No draft with that id is on this case.")
+    if record.status is CorrespondenceStatus.SENT:
+        raise ValueError("That letter is already recorded as sent.")
+    if record.origin is not CorrespondenceOrigin.COMPOSED:
+        raise ValueError("That letter is already a record of something sent, not a draft.")
+
+    if subject.strip() != record.subject or body != record.generated_body:
+        record.auditor_edited = True
+    record.subject = subject.strip()
+    record.body = body
+    record.recipient = recipient.strip()
+    record.sent_at = sent_at or datetime.now(UTC)
+    record.status = CorrespondenceStatus.SENT
+    record.updated_at = datetime.now(UTC)
+    record.provenance = {**(record.provenance or {}), "recorded_by": actor}
+    await session.flush()
+    return record
 
 
 async def record_taxpayer_reply(
@@ -2964,22 +3045,50 @@ async def remove_correspondence_attachment(
     return record
 
 
-async def delete_recorded_correspondence(
+async def delete_correspondence_record(
     session: AsyncSession, case_id: uuid.UUID, correspondence_id: uuid.UUID
 ) -> bool:
-    """Removes a letter the auditor recorded, with anything only it enclosed.
+    """Removes a letter the auditor recorded, or a draft they never sent.
 
-    Only a recorded one. A composed draft is part of the case's own history -
-    it was produced from approved items and superseded by later versions - and
-    deleting that would remove a step the audit took rather than a note somebody
-    filed in the wrong place.
+    Two things are deletable and one is not.
+
+    A letter the auditor typed in themselves is their own note, and a note can
+    be filed on the wrong case. A draft still sitting in the composer is a
+    sentence somebody chose not to write; the auditor works one letter at a
+    time there and has to be able to put down the one they decided against.
+
+    What is never deletable is a letter the platform composed and the auditor
+    then sent. That is two facts at once - a step the audit took, and what the
+    taxpayer was actually told - and neither stops being true because we would
+    word it differently now.
     """
     record = await session.get(Correspondence, correspondence_id)
     if record is None or record.case_id != case_id:
         return False
-    if record.origin is not CorrespondenceOrigin.RECORDED:
+    auditors_own_note = record.origin is CorrespondenceOrigin.RECORDED
+    unsent_draft = (
+        record.origin is CorrespondenceOrigin.COMPOSED and record.status is CorrespondenceStatus.DRAFT
+    )
+    if not (auditors_own_note or unsent_draft):
         return False
 
+    # A discarded draft leaves the history holding "drafted" and nothing else,
+    # which reads as a letter that went out. Saying it was put down is the only
+    # thing that closes it, and the row itself is about to be gone.
+    if unsent_draft:
+        await record_event(
+            session,
+            case_id=case_id,
+            round_number=record.round_number,
+            event_type=EventType.CORRESPONDENCE_UPDATED,
+            title=f"{CORRESPONDENCE_LABELS[record.kind]} draft discarded, never sent",
+            detail={"subject": record.subject, "version": record.version},
+        )
+    return await _delete_letter(session, case_id, record)
+
+
+async def _delete_letter(session: AsyncSession, case_id: uuid.UUID, record: Correspondence) -> bool:
+    """Drops the letter and any file nothing else encloses."""
     documents = [link.document_id for link in await _attachment_links(session, record.id)]
     await session.delete(record)
     await session.flush()
@@ -3334,6 +3443,13 @@ async def _store_draft(
                     # A record of what was actually sent is not a draft and is
                     # never replaced by one. Superseding it would rewrite what
                     # the taxpayer was told because we later worded it better.
+                    #
+                    # The test is the send date, not who did the wording. A
+                    # draft the auditor edited and sent keeps its COMPOSED
+                    # origin - that is the truth about where the words came
+                    # from - so reading the origin here would have quietly
+                    # superseded letters the taxpayer already has.
+                    Correspondence.status != CorrespondenceStatus.SENT,
                     Correspondence.origin == CorrespondenceOrigin.COMPOSED,
                     supersede_filter,
                 )
@@ -3383,7 +3499,15 @@ async def _store_draft(
         round_number=round_number,
         event_type=EventType.CORRESPONDENCE_DRAFTED,
         title=f"{CORRESPONDENCE_LABELS[kind]} drafted (version {version})",
-        detail={"subject": draft.subject, "kind": kind.value, **provenance},
+        detail={
+            "subject": draft.subject,
+            "kind": kind.value,
+            # In the auditor's words, not the composer's key. The history is
+            # read by someone reconstructing why a letter went out, and
+            # "completeness_comparison" is not an answer to that.
+            "drafted_from": DRAFT_SOURCES.get(str(provenance.get("composed_from", "")), "the case record"),
+            **provenance,
+        },
     )
     return record
 
@@ -3423,19 +3547,34 @@ async def update_correspondence(
         record.approved_at = datetime.now(UTC)
 
     await session.flush()
-    await record_event(
-        session,
-        case_id=record.case_id,
-        round_number=record.round_number,
-        event_type=(EventType.CORRESPONDENCE_APPROVED if approving else EventType.CORRESPONDENCE_UPDATED),
-        title=(
-            f"{CORRESPONDENCE_LABELS[record.kind]} approved"
-            if approving
-            else f"{CORRESPONDENCE_LABELS[record.kind]} edited"
-        ),
-        detail={"version": record.version, "auditor_edited": record.auditor_edited},
-        actor=record.approved_by or "Auditor",
+
+    # Typing in a draft is not a step the audit took. The composer saves as the
+    # auditor writes, so recording each save would fill the history with a
+    # dozen "edited" lines for one letter and bury the two that matter: that it
+    # was drafted, and that it went. What the auditor changed is carried by the
+    # letter itself - it keeps the generated wording beside theirs - and the
+    # record of sending says whether the words that went out were ours.
+    #
+    # An edit to a letter already on the record is different, and still logged:
+    # correcting the address or the date on something the taxpayer received is
+    # a change to a statement about the past.
+    still_a_draft = (
+        record.origin is CorrespondenceOrigin.COMPOSED and record.status is CorrespondenceStatus.DRAFT
     )
+    if approving or not still_a_draft:
+        await record_event(
+            session,
+            case_id=record.case_id,
+            round_number=record.round_number,
+            event_type=(EventType.CORRESPONDENCE_APPROVED if approving else EventType.CORRESPONDENCE_UPDATED),
+            title=(
+                f"{CORRESPONDENCE_LABELS[record.kind]} approved"
+                if approving
+                else f"{CORRESPONDENCE_LABELS[record.kind]} edited"
+            ),
+            detail={"version": record.version, "auditor_edited": record.auditor_edited},
+            actor=record.approved_by or "Auditor",
+        )
     return record
 
 

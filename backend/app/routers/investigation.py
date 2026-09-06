@@ -1733,6 +1733,9 @@ async def record_sent_correspondence(
     recipient: str = Form(default=""),
     sent_at: datetime | None = Form(default=None),
     kind: CorrespondenceType = Form(default=CorrespondenceType.INFORMATION_REQUEST),
+    draft_id: uuid.UUID | None = Form(
+        default=None, description="The composed draft this email was written from, if any"
+    ),
     files: list[UploadFile] = File(default_factory=list),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
@@ -1746,6 +1749,10 @@ async def record_sent_correspondence(
     Attachments here went *to* the taxpayer. They are stored and never parsed:
     an empty template reads as the register it templates, and a register with no
     rows would pass every check that examined it.
+
+    ``draft_id`` says the auditor started from a letter the platform composed,
+    and that letter becomes this record instead of being left behind as a draft
+    of something already sent.
     """
     await _require_case(session, case_id)
     if not subject.strip() or not body.strip():
@@ -1755,17 +1762,21 @@ async def record_sent_correspondence(
         )
 
     uploads, oversized = await _read_uploads(files)
-    record, rejected = await service.record_sent_correspondence(
-        session,
-        case_id,
-        kind=kind,
-        subject=subject,
-        body=body,
-        recipient=recipient,
-        sent_at=sent_at,
-        files=uploads,
-        actor=actor,
-    )
+    try:
+        record, rejected = await service.record_sent_correspondence(
+            session,
+            case_id,
+            kind=kind,
+            subject=subject,
+            body=body,
+            recipient=recipient,
+            sent_at=sent_at,
+            files=uploads,
+            actor=actor,
+            draft_id=draft_id,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail=str(error)) from error
     return {
         "correspondence": await service._correspondence_out(session, record),
         "rejected": oversized + rejected,
@@ -1815,17 +1826,17 @@ async def detach_from_correspondence(
 async def delete_correspondence(
     case_id: uuid.UUID, correspondence_id: uuid.UUID, session: AsyncSession = Depends(get_session)
 ) -> Response:
-    """Removes a letter the auditor recorded, with anything only it enclosed.
+    """Removes a letter the auditor recorded, or a draft they put down.
 
-    A drafted letter is not deletable here. It was composed from approved items
-    and superseded by its own later versions, and that sequence is a step the
-    audit took rather than a note filed in the wrong place.
+    A draft the platform composed and the auditor then sent is not deletable.
+    It is both a step the audit took and what the taxpayer was told, and
+    removing it would rewrite the record of an email that has already gone.
     """
     await _require_case(session, case_id)
-    if not await service.delete_recorded_correspondence(session, case_id, correspondence_id):
+    if not await service.delete_correspondence_record(session, case_id, correspondence_id):
         raise HTTPException(
             status_code=http_status.HTTP_404_NOT_FOUND,
-            detail="No recorded correspondence with that id is on this case.",
+            detail="No correspondence with that id can be removed from this case.",
         )
     return Response(status_code=http_status.HTTP_204_NO_CONTENT)
 

@@ -78,6 +78,21 @@ export function InvestigationWorkspace({ caseId, auditPeriod, tab, onSelectTab }
 
   const refresh = useCallback(() => setReload((value) => value + 1), [])
 
+  /**
+   * The way to the one box every letter is written in.
+   *
+   * Every screen that can produce a letter - the completeness check, the
+   * evidence panel, the report - drafts it and then sends the auditor here.
+   * They do not get told where to find it, because "edit and send it under
+   * Correspondence to taxpayer" is an instruction, and an instruction is what
+   * a screen says when it cannot do the thing itself.
+   */
+  const goToCorrespondence = useCallback(() => {
+    onSelectTab('documents')
+    setDocumentSection('correspondence')
+    setReload((value) => value + 1)
+  }, [onSelectTab])
+
   useEffect(() => {
     let cancelled = false
     investigationApi
@@ -263,7 +278,7 @@ export function InvestigationWorkspace({ caseId, auditPeriod, tab, onSelectTab }
 
           {documentSection === 'correspondence' ? (
             <div className="space-y-5">
-              <TaxpayerCorrespondenceTab caseId={caseId} />
+              <TaxpayerCorrespondenceTab caseId={caseId} key={`correspondence:${reload}`} />
               {/* The evidence request and the letter composed from it live
                   here, beside the other letters going out, rather than on
                   Received documents - which is about what came back. */}
@@ -275,7 +290,8 @@ export function InvestigationWorkspace({ caseId, auditPeriod, tab, onSelectTab }
                   <p className="mt-0.5 mb-3 text-xs text-slate-500">
                     What was asked of the taxpayer, and the letter composed from it.
                   </p>
-                  <RequestTracking caseId={caseId} view={evidence} onRefresh={refresh} />
+                  <RequestTracking caseId={caseId} view={evidence} onRefresh={refresh}
+                                   onDrafted={goToCorrespondence} />
                 </section>
               ) : null}
             </div>
@@ -283,6 +299,7 @@ export function InvestigationWorkspace({ caseId, auditPeriod, tab, onSelectTab }
             <CompletenessTab
               caseId={caseId}
               kindOptions={summary.kindOptions}
+              onDrafted={goToCorrespondence}
               key={`completeness:${reload}`}
             />
           ) : (
@@ -327,6 +344,7 @@ export function InvestigationWorkspace({ caseId, auditPeriod, tab, onSelectTab }
               caseId={caseId}
               finalized={outcome ? outcome.status === 'FINALIZED' : null}
               onGoToOutcome={() => setFindingsSection('findings')}
+              onDrafted={goToCorrespondence}
             />
           ) : outcome ? (
             <FindingsTab

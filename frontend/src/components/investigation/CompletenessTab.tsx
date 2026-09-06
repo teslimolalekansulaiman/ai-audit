@@ -37,12 +37,15 @@ import { Chip, EmptyState, Panel } from './primitives'
 export function CompletenessTab({
   caseId,
   kindOptions = [],
+  onDrafted,
 }: {
   caseId: string
   /** For the document-kind picker on a reviewed email item. Optional so the
    *  tab still renders without it; the picker then offers no kind but typing
    *  the item's own description is unaffected. */
   kindOptions?: DocumentKindOption[]
+  /** Takes the auditor to the letter this screen just drafted. */
+  onDrafted?: () => void
 }) {
   const [view, setView] = useState<CompletenessView | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -96,7 +99,7 @@ export function CompletenessTab({
 
       <AskedForReview caseId={caseId} kindOptions={kindOptions} onConfirmed={refresh} />
 
-      <Ledger caseId={caseId} view={view} onDrafted={refresh} />
+      <Ledger caseId={caseId} view={view} onDrafted={onDrafted ?? refresh} />
 
       <ReplyReview caseId={caseId} asked={view.asked} onChanged={refresh} />
 
@@ -661,6 +664,9 @@ function FollowUpButton({
     try {
       await investigationApi.draftFollowUp(caseId)
       setDone(true)
+      // The letter is written where every letter is written. Landing the
+      // auditor on it is the whole point of the button: a draft they have to
+      // go and look for is one they finish by rewriting from scratch.
       onDrafted()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not draft the letter.')
@@ -669,18 +675,11 @@ function FollowUpButton({
     }
   }
 
-  if (done) {
-    return (
-      <span className="text-xs text-brand-700">
-        Drafted — edit and send it under Correspondence to taxpayer.
-      </span>
-    )
-  }
-
   return (
     <div className="text-right">
-      <button type="button" className="btn-secondary py-1 text-xs" disabled={busy} onClick={() => void draft()}>
-        {busy ? 'Drafting…' : `Draft a follow-up for the ${count} outstanding`}
+      <button type="button" className="btn-secondary py-1 text-xs" disabled={busy || done}
+              onClick={() => void draft()}>
+        {busy ? 'Drafting…' : `Ask the taxpayer for the ${count} outstanding`}
       </button>
       {error ? <p className="mt-1 text-[11px] text-rose-600">{error}</p> : null}
     </div>

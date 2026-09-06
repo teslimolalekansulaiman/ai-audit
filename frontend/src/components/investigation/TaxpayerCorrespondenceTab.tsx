@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import type { Correspondence, CorrespondenceKind } from '../../investigation/types'
-import { formatBytes, formatDay } from '../../lib/format'
+import { formatBytes, formatDateTime } from '../../lib/format'
 import { CloseIcon, DownloadIcon, SpreadsheetIcon, TrashIcon, UploadIcon } from '../Icons'
 import { StateNotice } from '../StateNotice'
 import { Chip, EmptyState, Notice, Panel } from './primitives'
@@ -14,11 +14,21 @@ const STATUS_TONE: Record<string, string> = {
   SUPERSEDED: 'bg-slate-100 text-slate-400 ring-slate-200',
 }
 
+/**
+ * What the auditor is writing. The names are theirs: the letter carrying the
+ * result of the audit is an audit outcome to the person sending it, and the
+ * buttons elsewhere that draft one of these say the same words.
+ */
 const KINDS: { value: CorrespondenceKind; label: string }[] = [
   { value: 'INFORMATION_REQUEST', label: 'Information request' },
-  { value: 'FOLLOW_UP_REQUEST', label: 'Follow-up request' },
-  { value: 'FINDINGS_COMMUNICATION', label: 'Findings communication' },
+  { value: 'FOLLOW_UP_REQUEST', label: 'Follow-up on information request' },
+  { value: 'FINDINGS_COMMUNICATION', label: 'Audit outcome' },
 ]
+
+/** A letter the platform composed and nobody has sent yet. */
+function isPendingDraft(letter: Correspondence): boolean {
+  return letter.origin === 'COMPOSED' && letter.status === 'DRAFT'
+}
 
 /** What the placeholder shows: the shape of the email, never its content. */
 const PLACEHOLDER = `Paste the email exactly as you sent it, for example:
@@ -50,6 +60,7 @@ export function TaxpayerCorrespondenceTab({ caseId }: { caseId: string }) {
   const [items, setItems] = useState<Correspondence[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [reload, setReload] = useState(0)
+  const [openDraftId, setOpenDraftId] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -64,13 +75,25 @@ export function TaxpayerCorrespondenceTab({ caseId }: { caseId: string }) {
     return () => { cancelled = true }
   }, [caseId, reload])
 
-  const refresh = () => setReload((value) => value + 1)
-  const recorded = (items ?? []).filter((item) => item.origin === 'RECORDED')
-  const drafted = (items ?? []).filter((item) => item.origin === 'COMPOSED')
+  const refresh = useCallback(() => setReload((value) => value + 1), [])
+
+  // Sent is a fact about the letter, not about who worded it. A draft the
+  // auditor edited and sent belongs beside one they typed from scratch,
+  // because the taxpayer received both and the distinction that matters here
+  // is whether it went.
+  const sent = (items ?? []).filter((item) => item.status === 'SENT')
+  const drafts = (items ?? []).filter(isPendingDraft)
+  const open = drafts.find((draft) => draft.id === openDraftId) ?? drafts[0] ?? null
 
   return (
     <div className="space-y-5">
-      <Composer caseId={caseId} onRecorded={refresh} />
+      <Composer
+        caseId={caseId}
+        draft={open}
+        others={drafts.filter((draft) => draft.id !== open?.id)}
+        onOpenDraft={setOpenDraftId}
+        onChanged={refresh}
+      />
 
       {error ? <StateNotice tone="error" title="Could not load" message={error} /> : null}
 
@@ -84,48 +107,21 @@ export function TaxpayerCorrespondenceTab({ caseId }: { caseId: string }) {
           <div className="mt-3">
             <StateNotice tone="loading" title="Loading" message="Fetching the correspondence." />
           </div>
-        ) : recorded.length === 0 ? (
+        ) : sent.length === 0 ? (
           <div className="mt-3">
             <EmptyState
               title="Nothing recorded yet"
-              message="Paste the email you sent the taxpayer above, with the workbooks you asked them to fill in."
+              message="Write or paste the email above, with the workbooks you asked them to fill in."
             />
           </div>
         ) : (
           <ul className="mt-3 space-y-3">
-            {recorded.map((letter) => (
+            {sent.map((letter) => (
               <RecordedLetter key={letter.id} caseId={caseId} letter={letter} onChanged={refresh} />
             ))}
           </ul>
         )}
       </section>
-
-      {/* Drafts the platform composed. Listed rather than edited here: they are
-          worked where they are produced, and an auditor looking at what was
-          sent needs to know a draft exists that has not been. */}
-      {drafted.length > 0 ? (
-        <section>
-          <h2 className="text-sm font-semibold text-slate-900">Drafted on the case</h2>
-          <p className="mt-0.5 text-xs text-slate-500">
-            Composed from approved request items. A draft is not correspondence until you send it and
-            record it above.
-          </p>
-          <ul className="mt-3 divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-white">
-            {drafted.map((letter) => (
-              <li key={letter.id} className="flex flex-wrap items-baseline justify-between gap-2 px-4 py-3">
-                <span className="min-w-0">
-                  <span className="text-sm font-medium text-slate-900">{letter.subject}</span>
-                  <span className="ml-2 text-xs text-slate-500">
-                    {letter.kindLabel}
-                    {letter.requestNumber ? ` · ${letter.requestNumber}` : ''} · v{letter.version}
-                  </span>
-                </span>
-                <Chip label={humaniseStatus(letter.status)} tone={STATUS_TONE[letter.status] ?? STATUS_TONE.DRAFT} />
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
     </div>
   )
 }
@@ -134,8 +130,33 @@ function humaniseStatus(status: string): string {
   return status.charAt(0) + status.slice(1).toLowerCase().replace(/_/g, ' ')
 }
 
-/** The box the auditor pastes into, and the files that went with it. */
-function Composer({ caseId, onRecorded }: { caseId: string; onRecorded: () => void }) {
+/**
+ * The one box every email to the taxpayer is written in.
+ *
+ * The auditor types into it, or a button elsewhere on the case fills it: the
+ * completeness check chasing what is outstanding, the evidence panel asking
+ * for more, the report sending the outcome. All three land here, because a
+ * platform with three places to write a letter is one where the record of what
+ * the taxpayer was told is assembled from three lists.
+ *
+ * A draft loaded here is saved as it is edited, so leaving the tab and coming
+ * back returns the auditor to their own words rather than to the generated
+ * ones. Nothing is sent from here at any point - pressing the button records
+ * that the auditor sent it.
+ */
+function Composer({
+  caseId,
+  draft,
+  others,
+  onOpenDraft,
+  onChanged,
+}: {
+  caseId: string
+  draft: Correspondence | null
+  others: Correspondence[]
+  onOpenDraft: (id: string) => void
+  onChanged: () => void
+}) {
   const [kind, setKind] = useState<CorrespondenceKind>('INFORMATION_REQUEST')
   const [subject, setSubject] = useState('')
   const [body, setBody] = useState('')
@@ -144,9 +165,47 @@ function Composer({ caseId, onRecorded }: { caseId: string; onRecorded: () => vo
   const [files, setFiles] = useState<File[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [saveError, setSaveError] = useState<string | null>(null)
   const [rejected, setRejected] = useState<{ filename: string; reason: string }[]>([])
+  const [discarding, setDiscarding] = useState(false)
+
+  // Which draft the boxes below currently hold. Adjusted while rendering
+  // rather than in an effect: an effect keyed on the letter would overwrite
+  // the auditor's typing every time the list refreshed underneath them, and
+  // one keyed on the id would show them the previous draft for a frame first.
+  const [loadedId, setLoadedId] = useState<string | null>(null)
+  if (draft && loadedId !== draft.id) {
+    setLoadedId(draft.id)
+    setKind(draft.kind)
+    setSubject(draft.subject)
+    setBody(draft.body)
+    if (draft.recipient) setRecipient(draft.recipient)
+  } else if (!draft && loadedId !== null) {
+    // The draft that was open has been sent or discarded, so the box empties
+    // itself. Clearing it at the moment of sending instead would refill it a
+    // render later, when the sent letter is still the newest thing the list
+    // knows about.
+    setLoadedId(null)
+    setSubject('')
+    setBody('')
+  }
 
   const ready = subject.trim().length > 0 && body.trim().length > 0
+
+  // Edits belong to the draft the moment they stop being typed. Without this,
+  // "it will be there when I come back" is true of the platform's wording and
+  // false of the auditor's, which is the wrong half to keep.
+  useEffect(() => {
+    if (!draft || loadedId !== draft.id) return
+    if (subject === draft.subject && body === draft.body && recipient === draft.recipient) return
+    const timer = setTimeout(() => {
+      investigationApi
+        .updateCorrespondence(caseId, draft.id, { subject, body, recipient })
+        .then(() => setSaveError(null))
+        .catch(() => setSaveError('Your edits are not being saved. Copy them somewhere safe.'))
+    }, 700)
+    return () => clearTimeout(timer)
+  }, [caseId, draft, loadedId, subject, body, recipient])
 
   async function record() {
     setBusy(true)
@@ -163,20 +222,24 @@ function Composer({ caseId, onRecorded }: { caseId: string; onRecorded: () => vo
           // "I sent it on the 3rd". An empty box means now.
           sentAt: sentAt ? new Date(sentAt).toISOString() : null,
           kind,
+          draftId: draft?.id ?? null,
         },
         files,
       )
       setRejected(result.rejected ?? [])
       if ((result.rejected ?? []).length === 0) {
-        // The recipient is deliberately kept: the follow-up goes to the same
-        // address, and retyping it is the sort of friction that gets a record
-        // filed carelessly or not at all.
-        setSubject('')
-        setBody('')
         setFiles([])
         setSentAt('')
+        // The recipient is deliberately kept: the follow-up goes to the same
+        // address, and retyping it is the sort of friction that gets a record
+        // filed carelessly or not at all. A letter written from a draft leaves
+        // the boxes to the draft going away, above.
+        if (!draft) {
+          setSubject('')
+          setBody('')
+        }
       }
-      onRecorded()
+      onChanged()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'The email could not be recorded.')
     } finally {
@@ -184,12 +247,32 @@ function Composer({ caseId, onRecorded }: { caseId: string; onRecorded: () => vo
     }
   }
 
+  async function discard() {
+    if (!draft) return
+    setBusy(true)
+    setError(null)
+    try {
+      await investigationApi.deleteCorrespondence(caseId, draft.id)
+      setDiscarding(false)
+      onChanged()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'The draft could not be discarded.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <Panel
-      title="Record an email you have sent"
-      subtitle="The request that went to the taxpayer, kept word for word, with the workbooks you asked them to fill in."
+      title={draft ? 'The email to the taxpayer' : 'Record an email you have sent'}
+      subtitle={
+        draft
+          ? 'Drafted from the case. Edit it as you like, send it from your own mailbox, then record it here.'
+          : 'The request that went to the taxpayer, kept word for word, with the workbooks you asked them to fill in.'
+      }
     >
       <div className="space-y-3 px-5 py-4">
+        {draft ? <DraftLine draft={draft} others={others} onOpenDraft={onOpenDraft} /> : null}
         <div className="grid gap-3 sm:grid-cols-3">
           <label className="block text-xs font-medium text-slate-600">
             Sent to
@@ -212,10 +295,15 @@ function Composer({ caseId, onRecorded }: { caseId: string; onRecorded: () => vo
           </label>
           <label className="block text-xs font-medium text-slate-600">
             What it is
+            {/* Fixed on a drafted letter, because the button that produced it
+                is what decides: chasing what is outstanding is a follow-up,
+                and the outcome letter is the outcome. Leaving it changeable
+                would have offered a choice the send then ignored. */}
             <select
               value={kind}
+              disabled={draft !== null}
               onChange={(event) => setKind(event.target.value as CorrespondenceKind)}
-              className="field-input mt-1 w-full text-sm"
+              className="field-input mt-1 w-full text-sm disabled:bg-slate-50 disabled:text-slate-500"
             >
               {KINDS.map((option) => (
                 <option key={option.value} value={option.value}>{option.label}</option>
@@ -267,18 +355,97 @@ function Composer({ caseId, onRecorded }: { caseId: string; onRecorded: () => vo
         ) : null}
 
         {error ? <StateNotice tone="error" title="Not recorded" message={error} /> : null}
+        {saveError ? <StateNotice tone="error" title="Not saved" message={saveError} /> : null}
 
         <div className="flex flex-wrap items-center gap-3">
           <button type="button" className="btn-primary" disabled={!ready || busy} onClick={() => void record()}>
             {busy ? 'Recording…' : 'Record what was sent'}
           </button>
+          {draft ? (
+            discarding ? (
+              <span className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-2 py-1">
+                <span className="text-xs text-rose-800">Discard this draft?</span>
+                <button
+                  type="button"
+                  className="rounded-md bg-rose-600 px-2 py-0.5 text-xs font-semibold text-white transition hover:bg-rose-700"
+                  disabled={busy}
+                  onClick={() => void discard()}
+                >
+                  Discard
+                </button>
+                <button type="button" className="text-xs text-slate-500 hover:text-slate-700"
+                        onClick={() => setDiscarding(false)}>
+                  Keep
+                </button>
+              </span>
+            ) : (
+              <button type="button" className="btn-ghost text-xs" disabled={busy}
+                      onClick={() => setDiscarding(true)}>
+                Discard draft
+              </button>
+            )
+          ) : null}
           <p className="text-xs text-slate-500">
-            Nothing is sent from here. This is the record of an email you have already sent.
+            Nothing is sent from here. This records an email you have already sent.
           </p>
         </div>
       </div>
     </Panel>
   )
+}
+
+/**
+ * Where the open draft came from, and the way back to any other.
+ *
+ * More than one at a time is rare - chasing documents and sending the outcome
+ * are months apart - so the second line only appears when there really is
+ * another, rather than standing as permanent furniture around the common case.
+ */
+function DraftLine({
+  draft,
+  others,
+  onOpenDraft,
+}: {
+  draft: Correspondence
+  others: Correspondence[]
+  onOpenDraft: (id: string) => void
+}) {
+  const from = typeof draft.provenance?.composed_from === 'string'
+    ? DRAFT_SOURCES[draft.provenance.composed_from as string]
+    : undefined
+
+  return (
+    <div className="rounded-lg border border-brand-200 bg-brand-50/60 px-3 py-2">
+      <p className="text-xs text-brand-900">
+        <span className="font-semibold">{draft.kindLabel}</span>
+        {from ? ` · drafted from ${from}` : ''}
+        {draft.requestNumber ? ` · ${draft.requestNumber}` : ''}
+        {draft.auditorEdited ? ' · edited by you' : ''}
+      </p>
+      {others.length > 0 ? (
+        <p className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-brand-800">
+          Also waiting:
+          {others.map((other) => (
+            <button
+              key={other.id}
+              type="button"
+              onClick={() => onOpenDraft(other.id)}
+              className="rounded-full bg-white px-2 py-0.5 font-medium text-brand-700 ring-1 ring-inset ring-brand-200 transition hover:bg-brand-100"
+            >
+              {other.kindLabel}
+            </button>
+          ))}
+        </p>
+      ) : null}
+    </div>
+  )
+}
+
+/** How each composer's provenance key reads to an auditor. */
+const DRAFT_SOURCES: Record<string, string> = {
+  approved_request_items: 'the approved request items',
+  completeness_comparison: 'what is outstanding',
+  confirmed_findings: 'the confirmed findings',
 }
 
 /** The files going out with the email, before it is recorded. */
@@ -404,12 +571,12 @@ function RecordedLetter({
           <p className="mt-0.5 text-xs text-slate-500">
             {letter.kindLabel}
             {letter.recipient ? ` · to ${letter.recipient}` : ''}
-            {letter.sentAt ? ` · sent ${formatDay(letter.sentAt)}` : ''}
+            {letter.sentAt ? ` · sent ${formatDateTime(letter.sentAt)}` : ''}
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <Chip label={humaniseStatus(letter.status)} tone={STATUS_TONE[letter.status] ?? STATUS_TONE.SENT} />
-          {confirmingDelete ? (
+          {letter.origin === 'COMPOSED' ? null : confirmingDelete ? (
             <span className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-2 py-1">
               <span className="text-xs text-rose-800">Remove this record?</span>
               <button

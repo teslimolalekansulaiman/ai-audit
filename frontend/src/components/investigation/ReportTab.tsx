@@ -5,7 +5,6 @@ import type { AuditReport, ReportBlock, ReportTemplate } from '../../investigati
 import { DownloadIcon } from '../Icons'
 import { StateNotice } from '../StateNotice'
 import { Chip, EmptyState, Notice, Panel } from './primitives'
-import { CorrespondenceEditor } from './CorrespondenceEditor'
 
 const SOURCE_TONE: Record<string, string> = {
   POPULATED: 'bg-brand-50 text-brand-700 ring-brand-200',
@@ -27,7 +26,7 @@ const SOURCE_LABEL: Record<string, string> = {
  * always populated into a template rather than composed freely.
  */
 export function ReportTab({
-  caseId, finalized, onGoToOutcome,
+  caseId, finalized, onGoToOutcome, onDrafted,
 }: {
   caseId: string
   /**
@@ -38,6 +37,8 @@ export function ReportTab({
    */
   finalized: boolean | null
   onGoToOutcome: () => void
+  /** Takes the auditor to the outcome letter this tab just drafted. */
+  onDrafted?: () => void
 }) {
   const [report, setReport] = useState<AuditReport | null>(null)
   const [templates, setTemplates] = useState<ReportTemplate[]>([])
@@ -275,14 +276,59 @@ export function ReportTab({
         </>
       ) : null}
 
-      {/* The taxpayer-facing output, kept separate from the report itself. */}
-      <CorrespondenceEditor
-        caseId={caseId}
-        mode="findings"
-        title="Taxpayer findings communication"
-        subtitle="A separate, taxpayer-facing letter drawn from the confirmed findings. Not the internal report."
-      />
+      {/* The taxpayer-facing output, kept separate from the report itself: this
+          report is internal, and what the taxpayer is told is a letter. */}
+      <OutcomeLetterButton caseId={caseId} onDrafted={onDrafted} />
     </div>
+  )
+}
+
+/**
+ * Drafts the letter that tells the taxpayer the outcome, and goes to it.
+ *
+ * Drawn from the confirmed findings and nothing else - the reasoning, the flag
+ * codes and the internal report stay on this side. It lands in the same box as
+ * every other letter, under Audit outcome, so what the taxpayer was told sits
+ * in one list whether it asked for a register or closed the audit.
+ */
+function OutcomeLetterButton({
+  caseId,
+  onDrafted,
+}: {
+  caseId: string
+  onDrafted?: () => void
+}) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function draft() {
+    setBusy(true); setError(null)
+    try {
+      await investigationApi.draftFindingsLetter(caseId, {})
+      onDrafted?.()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not draft the letter.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Panel
+      title="The letter to the taxpayer"
+      subtitle="Drawn from the confirmed findings. The internal report above is not sent."
+    >
+      <div className="flex flex-wrap items-center gap-3 px-5 py-4">
+        <button type="button" className="btn-secondary" disabled={busy} onClick={() => void draft()}>
+          {busy ? 'Drafting…' : 'Draft the email to the taxpayer'}
+        </button>
+        <p className="text-xs text-slate-500">
+          Opens under Documents → Correspondence to taxpayer, as an Audit outcome, for you to edit
+          and send.
+        </p>
+        {error ? <p className="text-[11px] text-rose-600">{error}</p> : null}
+      </div>
+    </Panel>
   )
 }
 

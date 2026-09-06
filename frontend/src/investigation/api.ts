@@ -587,6 +587,9 @@ export const investigationApi = {
       recipient?: string
       sentAt?: string | null
       kind?: string
+      /** The composed draft this was written from. That draft becomes the
+       *  record, rather than being left behind beside a copy of itself. */
+      draftId?: string | null
     },
     files: File[],
   ): Promise<{ correspondence: Correspondence; rejected: { filename: string; reason: string }[] }> {
@@ -596,6 +599,7 @@ export const investigationApi = {
     if (payload.recipient) form.append('recipient', payload.recipient)
     if (payload.sentAt) form.append('sent_at', payload.sentAt)
     if (payload.kind) form.append('kind', payload.kind)
+    if (payload.draftId) form.append('draft_id', payload.draftId)
     for (const file of files) form.append('files', file)
     return request(`/cases/${caseId}/investigation/correspondence/sent`, {
       method: 'POST',

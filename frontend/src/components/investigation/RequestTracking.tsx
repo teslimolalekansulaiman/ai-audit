@@ -7,7 +7,6 @@ import type {
 import { UploadIcon } from '../Icons'
 import { StateNotice } from '../StateNotice'
 import { Chip, Panel } from './primitives'
-import { CorrespondenceEditor } from './CorrespondenceEditor'
 import { formatDateTime } from '../../lib/format'
 
 /**
@@ -22,8 +21,14 @@ import { formatDateTime } from '../../lib/format'
  * received" line invents a stage the case is not in.
  */
 export function RequestTracking({
-  caseId, view, onRefresh,
-}: { caseId: string; view: EvidenceView; onRefresh: () => void }) {
+  caseId, view, onRefresh, onDrafted,
+}: {
+  caseId: string
+  view: EvidenceView
+  onRefresh: () => void
+  /** Takes the auditor to the letter drafted from this request. */
+  onDrafted?: () => void
+}) {
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -73,15 +78,11 @@ export function RequestTracking({
               ))}
             </ul>
 
-            <div className="mt-4">
-              <CorrespondenceEditor
+            <div className="mt-4 border-t border-slate-100 pt-3">
+              <DraftLetterButton
                 caseId={caseId}
-                mode="request"
                 requestId={request.id}
-                requestNumber={request.requestNumber}
-                title="The letter"
-                subtitle="Composed from the approved items and nothing else. Editable, and never sent by the platform."
-                onChanged={onRefresh}
+                onDrafted={onDrafted ?? onRefresh}
               />
             </div>
           </div>
@@ -424,5 +425,51 @@ function SubmissionRow({
         </button>
       )}
     </li>
+  )
+}
+
+/**
+ * Composes the letter for one request, and takes the auditor to it.
+ *
+ * The letter used to be edited in a panel of its own here, which meant the
+ * case had two places a taxpayer letter could be written and no single list of
+ * what had been sent. It is composed from the approved items either way; the
+ * difference is that it now lands in the box that records what went out.
+ */
+function DraftLetterButton({
+  caseId,
+  requestId,
+  onDrafted,
+}: {
+  caseId: string
+  requestId: string
+  onDrafted: () => void
+}) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function draft() {
+    setBusy(true); setError(null)
+    try {
+      await investigationApi.draftRequestLetter(caseId, { request_id: requestId })
+      onDrafted()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not draft the letter.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <button type="button" className="btn-secondary py-1 text-xs" disabled={busy}
+              onClick={() => void draft()}>
+        {busy ? 'Drafting…' : 'Draft the email to the taxpayer'}
+      </button>
+      <p className="text-xs text-slate-500">
+        Written from the approved items above, and opened in the email box at the top of this tab.
+      </p>
+      {error ? <p className="text-[11px] text-rose-600">{error}</p> : null}
+    </div>
   )
 }

@@ -278,3 +278,201 @@ class TestClearingTheAnalysis:
         letters = await _letters(client, case_id)
         assert [item["origin"] for item in letters] == ["RECORDED"]
         assert letters[0]["attachments"], "the schedule that went out was cleared with the analysis"
+
+
+async def _draft(client, case_id) -> dict:
+    """A letter the platform composed and nobody has sent."""
+    from tests.test_correspondence_outcome_report import _make_request
+
+    request_id = await _make_request(client, case_id)
+    response = await client.post(
+        f"/api/cases/{case_id}/investigation/correspondence/request",
+        json={"request_id": request_id},
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+async def _send(client, case_id, draft, **overrides) -> dict:
+    """Records the draft as sent, exactly as pressing the button does."""
+    fields = {"subject": draft["subject"], "body": draft["body"], "files": [], **overrides}
+    return (await _record(client, case_id, draft_id=draft["id"], **fields))["correspondence"]
+
+
+class TestSendingADraft:
+    """The draft the auditor edited *is* the letter that went out.
+
+    Every screen that can produce a letter hands it to one box, and pressing
+    the button there records that the auditor sent it. Recording it as a
+    separate row would leave the case file holding a draft of a letter that had
+    already gone, which reads exactly like one that never did.
+    """
+
+    async def test_the_draft_becomes_the_record_rather_than_a_second_letter(self, client, investigated):
+        draft = await _draft(client, investigated)
+        before = len(await _letters(client, investigated))
+
+        sent = await _send(client, investigated, draft)
+
+        assert sent["id"] == draft["id"]
+        assert sent["status"] == "SENT"
+        assert sent["sent_at"]
+        assert len(await _letters(client, investigated)) == before
+
+    async def test_the_origin_still_says_the_platform_wrote_it(self, client, investigated):
+        """Sending it does not make it the auditor's wording. Where the words
+        came from is the question anyone auditing the audit asks."""
+        draft = await _draft(client, investigated)
+        sent = await _send(client, investigated, draft)
+        assert sent["origin"] == "COMPOSED"
+        assert sent["generated_body"] == draft["generated_body"]
+
+    async def test_sending_it_unchanged_is_not_recorded_as_an_edit(self, client, investigated):
+        draft = await _draft(client, investigated)
+        sent = await _send(client, investigated, draft, body=draft["generated_body"])
+        assert sent["auditor_edited"] is False
+
+    async def test_sending_it_changed_is(self, client, investigated):
+        draft = await _draft(client, investigated)
+        sent = await _send(client, investigated, draft, body=draft["body"] + "\n\nPS: use the portal.")
+        assert sent["auditor_edited"] is True
+        assert sent["body"].endswith("PS: use the portal.")
+        assert sent["generated_body"] == draft["generated_body"]
+
+    async def test_the_schedule_that_went_with_it_is_attached_to_the_same_letter(self, client, investigated):
+        draft = await _draft(client, investigated)
+        sent = await _send(
+            client,
+            investigated,
+            draft,
+            files=[("files", ("schedule.xlsx", _template(), XLSX))],
+        )
+        assert [a["filename"] for a in sent["attachments"]] == ["schedule.xlsx"]
+
+    async def test_the_same_draft_cannot_be_sent_twice(self, client, investigated):
+        draft = await _draft(client, investigated)
+        await _send(client, investigated, draft)
+        response = await client.post(
+            f"/api/cases/{investigated}/investigation/correspondence/sent",
+            data={"subject": draft["subject"], "body": draft["body"], "draft_id": draft["id"]},
+        )
+        assert response.status_code == 409, response.text
+
+    async def test_a_draft_id_from_another_case_is_refused(self, client, investigated, case_payload):
+        """The id is supplied by the caller, so it is checked against the case
+        in the path rather than trusted to belong to it."""
+        draft = await _draft(client, investigated)
+        case_payload["taxpayer"]["tin"] = "3087654322"
+        case_payload["taxpayer"]["vat_number"] = "308765432200103"
+        other = (await client.post("/api/cases", json=case_payload)).json()["id"]
+
+        response = await client.post(
+            f"/api/cases/{other}/investigation/correspondence/sent",
+            data={"subject": "Hello", "body": EMAIL, "draft_id": draft["id"]},
+        )
+        assert response.status_code == 409, response.text
+
+    async def test_a_letter_that_went_out_is_never_superseded_by_a_later_draft(self, client, investigated):
+        """The guard used to read the origin, which stopped working the moment
+        a composed letter could be sent. What protects it is the send date."""
+        draft = await _draft(client, investigated)
+        await _send(client, investigated, draft)
+        await _draft(client, investigated)
+
+        statuses = {item["id"]: item["status"] for item in await _letters(client, investigated)}
+        assert statuses[draft["id"]] == "SENT"
+
+    async def test_it_survives_clearing_the_analysis(self, client, investigated):
+        """A reset throws away the platform's workings. A letter the taxpayer
+        is holding is not one of them, whoever worded it."""
+        draft = await _draft(client, investigated)
+        await _send(client, investigated, draft)
+        response = await client.delete(f"/api/cases/{investigated}/investigation/rounds")
+        assert response.status_code in (200, 204), response.text
+
+        letters = await _letters(client, investigated)
+        assert [item["id"] for item in letters] == [draft["id"]]
+        assert letters[0]["status"] == "SENT"
+
+
+class TestPuttingADraftDown:
+    async def test_an_unsent_draft_can_be_discarded(self, client, investigated):
+        draft = await _draft(client, investigated)
+        response = await client.delete(
+            f"/api/cases/{investigated}/investigation/correspondence/{draft['id']}"
+        )
+        assert response.status_code == 204, response.text
+        assert draft["id"] not in {item["id"] for item in await _letters(client, investigated)}
+
+    async def test_one_that_was_sent_cannot_be(self, client, investigated):
+        draft = await _draft(client, investigated)
+        await _send(client, investigated, draft)
+        response = await client.delete(
+            f"/api/cases/{investigated}/investigation/correspondence/{draft['id']}"
+        )
+        assert response.status_code == 404, response.text
+
+    async def test_nor_can_a_superseded_one(self, client, investigated):
+        """It is a version the case passed through, not a note in the wrong
+        place: deleting it would make the sequence of drafts unreadable."""
+        from tests.test_correspondence_outcome_report import _make_request
+
+        request_id = await _make_request(client, investigated)
+        base = f"/api/cases/{investigated}/investigation/correspondence"
+        first = (await client.post(f"{base}/request", json={"request_id": request_id})).json()
+        second = (await client.post(f"{base}/request", json={"request_id": request_id})).json()
+
+        assert (await client.get(base)).json()["items"]
+        response = await client.delete(f"{base}/{first['id']}")
+        assert response.status_code == 404, response.text
+        # The draft that replaced it is still the auditor's to put down.
+        assert (await client.delete(f"{base}/{second['id']}")).status_code == 204
+
+
+class TestWhatTheHistoryCarries:
+    """Two lines per letter, not twenty.
+
+    The composer saves as the auditor types, so what the history records had to
+    stop being "the auditor pressed a key". It records the causes: a letter was
+    drafted, and it went - or it was put down and never did.
+    """
+
+    async def _events(self, client, case_id) -> list[dict]:
+        response = await client.get(f"/api/cases/{case_id}/investigation/timeline")
+        assert response.status_code == 200, response.text
+        return response.json()["entries"]
+
+    async def test_editing_a_draft_does_not_fill_the_history(self, client, investigated):
+        draft = await _draft(client, investigated)
+        base = f"/api/cases/{investigated}/investigation/correspondence"
+        before = len(await self._events(client, investigated))
+
+        for word in ("one", "two", "three", "four", "five"):
+            response = await client.patch(
+                f"{base}/{draft['id']}", json={"body": draft["body"] + f"\n\nPS: {word}."}
+            )
+            assert response.status_code == 200, response.text
+
+        assert len(await self._events(client, investigated)) == before
+
+    async def test_the_drafting_and_the_sending_are_both_recorded(self, client, investigated):
+        draft = await _draft(client, investigated)
+        await _send(client, investigated, draft)
+        titles = [entry["title"] for entry in await self._events(client, investigated)]
+        assert any("drafted" in title for title in titles)
+        assert any("recorded as sent" in title for title in titles)
+
+    async def test_the_history_says_what_the_letter_was_drafted_from(self, client, investigated):
+        await _draft(client, investigated)
+        drafted = next(
+            entry
+            for entry in await self._events(client, investigated)
+            if entry["event_type"] == "CORRESPONDENCE_DRAFTED"
+        )
+        assert drafted["detail"]["drafted_from"] == "the approved request items"
+
+    async def test_a_discarded_draft_does_not_look_like_one_that_went_out(self, client, investigated):
+        draft = await _draft(client, investigated)
+        await client.delete(f"/api/cases/{investigated}/investigation/correspondence/{draft['id']}")
+        titles = [entry["title"] for entry in await self._events(client, investigated)]
+        assert any("never sent" in title for title in titles)
