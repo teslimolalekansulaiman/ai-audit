@@ -753,7 +753,7 @@ function Folds({ view }: { view: CompletenessView }) {
       </Fold>
 
       {view.received.length ? (
-        <Fold title={`${view.received.length} ${plural(view.received.length, 'file')} on the case from the taxpayer`}>
+        <Fold title={`${view.received.length} ${plural(view.received.length, 'file')} on the case`}>
           <ul className="flex flex-wrap gap-2">
             {view.received.map((filename) => (
               <li key={filename}>

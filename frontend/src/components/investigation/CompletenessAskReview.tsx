@@ -12,12 +12,17 @@ import { Notice, Panel } from './primitives'
  * sits here until an auditor has looked at what the model made of it and
  * confirmed, edited or dropped each line.
  *
- * It sits *below* the two answers rather than above them, which is the one
- * thing that changed when this moved out of the tab file. An auditor opening
+ * It sits *below* the two answers rather than above them. An auditor opening
  * the screen is asking whether the documents arrived; a form about how we read
  * our own emails is machinery, and machinery does not go first. What it does
  * insist on is saying what its absence costs - the basis line above carries
  * that - so a confirmation nobody has done is never invisible.
+ *
+ * Once there is nothing left to confirm it renders nothing at all. The basis
+ * line still reports how much of the record was read, which is the half a
+ * green screen has to be read against; a standing note of who confirmed what
+ * and how many lines they kept is a receipt for work the auditor did on this
+ * screen minutes ago, and it was costing a box to say so.
  */
 export function AskedForReview({
   caseId,
@@ -51,29 +56,13 @@ export function AskedForReview({
   if (error) return <Notice tone="warn">{error}</Notice>
   if (!readings || readings.length === 0) return null
 
+  // Nothing left to review is nothing left to say. The basis line above
+  // already reports how much of the record was read, which is the part a
+  // green screen has to be read against; who confirmed it and how many lines
+  // they kept is a receipt for work the auditor has just done, and it was
+  // taking a box on the screen to say so.
   const pending = readings.filter((reading) => !reading.confirmed)
-  const reviewed = readings.filter((reading) => reading.confirmed)
-
-  if (pending.length === 0) {
-    return (
-      <details className="rounded-xl border border-slate-200 bg-white">
-        <summary className="cursor-pointer px-5 py-3 text-xs font-medium text-slate-600">
-          {reviewed.length} recorded email(s) reviewed and confirmed
-        </summary>
-        <ul className="space-y-2 border-t border-slate-100 px-5 py-3">
-          {reviewed.map((reading) => (
-            <li key={reading.correspondenceId} className="text-xs">
-              <span className="font-medium text-slate-700" dir="auto">{reading.subject}</span>
-              <span className="text-slate-400">
-                {' '}— confirmed by {reading.confirmedBy || 'an auditor'},{' '}
-                {reading.confirmedItems?.length ?? 0} item(s) kept.
-              </span>
-            </li>
-          ))}
-        </ul>
-      </details>
-    )
-  }
+  if (pending.length === 0) return null
 
   return (
     <Panel
