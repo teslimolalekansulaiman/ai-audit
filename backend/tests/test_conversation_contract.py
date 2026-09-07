@@ -233,3 +233,112 @@ class TestWhatTheAnswerCarriesBack:
     async def test_a_model_saying_it_could_not_answer_is_believed(self):
         reply = await answer(json.dumps({"answer": "I do not have that.", "answered": False}))
         assert reply.unanswered
+
+
+class Sequenced(LLMAdapter):
+    """A model whose answers differ between attempts.
+
+    The scripted adapter above says the same thing however often it is asked,
+    which is exactly what a retry must not be tested against: an answer that
+    repeats cannot show whether the second attempt was made, or what it was
+    told. This one records every prompt it was given and replies from a script.
+    """
+
+    name = "sequenced"
+
+    def __init__(self, *texts: str):
+        self.texts = list(texts)
+        self.prompts: list[str] = []
+
+    async def complete(self, request) -> CompletionResult:
+        self.prompts.append("\n".join(message.content for message in request.messages))
+        text = self.texts[min(len(self.prompts) - 1, len(self.texts) - 1)]
+        return CompletionResult(
+            text=text,
+            model=request.model,
+            model_version=f"{request.model}-sequenced",
+            usage=TokenUsage(input_tokens=1, output_tokens=1),
+            finish_reason="stop",
+        )
+
+    async def embed(self, request) -> EmbeddingResult:  # pragma: no cover - unused
+        raise NotImplementedError
+
+
+def _reply(answer_text: str) -> str:
+    return json.dumps({"answer": answer_text, "answered": True})
+
+
+async def _ask(adapter: Sequenced):
+    llm = LLMService(
+        LLMSettings(llm_target="echo", llm_default_model="scripted", llm_capabilities="json_output"),
+        adapter=adapter,
+        trace_sink=InMemoryTraceSink(),
+    )
+    return await chat.ask(
+        None,
+        case_id=uuid.uuid4(),
+        question="Where does this case stand today?",
+        context=case(),
+        llm=llm,
+    )
+
+
+class TestTheOneRetry:
+    """A model that calculated when it was told not to is asked once more.
+
+    The guard catching an invented figure is the guarantee. Throwing away the
+    whole answer and asking nothing further was not part of it: the auditor got
+    nothing back from a legitimate question, and got nothing back every time
+    they asked it, because the second attempt was identical to the first.
+    """
+
+    async def test_a_first_answer_that_breaks_a_guard_is_asked_again(self):
+        adapter = Sequenced(
+            _reply("The input VAT ratio is 12.398165 percent."),
+            _reply("The sales reconciliation differs by 43210.00."),
+        )
+        reply = await _ask(adapter)
+        assert not reply.unanswered
+        assert "43210.00" in reply.body
+        assert len(adapter.prompts) == 2
+
+    async def test_the_second_attempt_is_told_which_figure_was_rejected(self):
+        """'You invented a number' tells a model nothing it can act on."""
+        adapter = Sequenced(
+            _reply("The input VAT ratio is 12.398165 percent."),
+            _reply("The sales reconciliation differs by 43210.00."),
+        )
+        await _ask(adapter)
+        assert "12.398165" in adapter.prompts[1]
+        assert "rejected" in adapter.prompts[1]
+        assert "12.398165" not in adapter.prompts[0]
+
+    async def test_a_clean_first_answer_is_not_asked_twice(self):
+        adapter = Sequenced(_reply("The sales reconciliation differs by 43210.00."))
+        reply = await _ask(adapter)
+        assert not reply.unanswered
+        assert len(adapter.prompts) == 1
+
+    async def test_a_second_failure_stands_and_is_not_asked_a_third_time(self):
+        """One retry, never a loop.
+
+        Asking until something passes would turn a guard that catches invention
+        into a filter that hides it, and the answer it finally let through
+        would be the one nobody examined.
+        """
+        adapter = Sequenced(_reply("The ratio is 12.398165 percent."))
+        reply = await _ask(adapter)
+        assert reply.unanswered
+        assert "figures this case does not hold" in reply.body
+        assert "12.398165" in reply.body
+        assert len(adapter.prompts) == 2
+
+    async def test_the_retry_does_not_smuggle_the_rejected_answer_back_in(self):
+        """The correction names the figure; it does not restate the draft."""
+        adapter = Sequenced(
+            _reply("The input VAT ratio is 12.398165 percent and rising sharply."),
+            _reply("The sales reconciliation differs by 43210.00."),
+        )
+        await _ask(adapter)
+        assert "rising sharply" not in adapter.prompts[1]

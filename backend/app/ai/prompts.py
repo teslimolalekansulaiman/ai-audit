@@ -276,7 +276,7 @@ ADJUDICATOR = PromptTemplate(
 
 CASE_CHAT = PromptTemplate(
     name="case_chat",
-    version="1.0.0",
+    version="1.1.0",
     system_prompt=(
         f"{_AUDITOR_ROLE}\n\n{_ARITHMETIC_RULE}\n\n"
         "You are answering an auditor's question about one case, from the case "
@@ -301,8 +301,22 @@ CASE_CHAT = PromptTemplate(
         "Case data:\n{context}\n\n"
         "Results of anything the platform computed for this question:\n{tool_results}\n\n"
         "Earlier in this conversation:\n{history}\n\n"
-        "Question: {question}"
+        "Question: {question}{correction}"
     ),
+)
+
+#: Appended to the user prompt when a first answer was rejected by the guards.
+#: The rejected figure is named, because "you invented a number" tells a model
+#: nothing it can act on and it will reach for the same one again. Used once
+#: and never in a loop: retrying until something passes would turn a guard that
+#: catches invention into a filter that hides it.
+CASE_CHAT_CORRECTION = (
+    "\n\nYour previous answer was rejected and not shown to the auditor. {problem}\n"
+    "Every figure you state must appear in the case data above, quoted exactly as "
+    "it is written there, or come from the computed results above. Do not derive, "
+    "convert, round or combine figures to produce a new one. Where the answer "
+    "needs a figure the case does not state, say that it is not available rather "
+    "than working it out."
 )
 
 

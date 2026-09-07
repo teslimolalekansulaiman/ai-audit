@@ -105,46 +105,61 @@ async def ask(
     # platform's and not a continuation of the auditor's sentence.
     await _precompute(tools, text)
 
-    payload = await _complete(llm, context, text, history, tools)
-    if payload is None:
-        return Answer(
-            body=(
-                "I could not reach a model to answer that. The case data is all here - the "
-                "validation, reconciliation and flags tabs show it directly - but there is no "
-                "model configured to talk about it."
-            ),
-            tool_calls=tools.calls,
-            unanswered=True,
-        )
-
-    body = str(payload.get("answer", "")).strip()
-    citations = _resolvable(payload.get("citations"), context)
-    unanswered = bool(payload.get("answered") is False) or not body
-
     # The same guards the investigator's output passes. An answer is read and
     # acted on exactly as a finding is, and a figure nobody measured is no more
     # acceptable for being conversational.
-    allowed = [
-        str(value) for call in tools.calls if call.ok and call.result for value in call.result.values()
-    ]
-    report = check_numbers(body, context, extra=allowed).merge(check_references(body, context))
-    if not report.clean:
-        return Answer(
-            body=(
-                "I drafted an answer that referred to figures this case does not hold, so I have "
-                "not shown it. What went wrong: " + report.summary()
-            ),
-            tool_calls=tools.calls,
-            unanswered=True,
-            model=llm.model_for(ModelRole.AUDIT_REASONING).model,
-            prompt_version=prompts.CASE_CHAT.version,
-        )
+    #
+    # Asked once, and asked again only if the first answer broke a guard. The
+    # prompt already forbids calculating, and a model that does it anyway is
+    # usually recoverable by being told which figure was rejected - which the
+    # guard names. Without that second attempt the auditor gets nothing back
+    # from a legitimate question, and gets nothing back every time they ask it,
+    # because the retry is what makes the second attempt differ from the first.
+    #
+    # Exactly one. A loop that ran until something passed would be a filter
+    # that hid invention rather than a guard that caught it, and the cleanest
+    # answer it eventually produced would be the least examined.
+    correction = ""
+    for attempt in range(2):
+        payload = await _complete(llm, context, text, history, tools, correction=correction)
+        if payload is None:
+            return Answer(
+                body=(
+                    "I could not reach a model to answer that. The case data is all here - the "
+                    "validation, reconciliation and flags tabs show it directly - but there is no "
+                    "model configured to talk about it."
+                ),
+                tool_calls=tools.calls,
+                unanswered=True,
+            )
 
+        body = str(payload.get("answer", "")).strip()
+        allowed = [
+            str(value) for call in tools.calls if call.ok and call.result for value in call.result.values()
+        ]
+        report = check_numbers(body, context, extra=allowed).merge(check_references(body, context))
+        if report.clean:
+            return Answer(
+                body=body,
+                citations=_resolvable(payload.get("citations"), context),
+                tool_calls=tools.calls,
+                unanswered=bool(payload.get("answered") is False) or not body,
+                model=llm.model_for(ModelRole.AUDIT_REASONING).model,
+                prompt_version=prompts.CASE_CHAT.version,
+            )
+        if attempt == 0:
+            correction = prompts.CASE_CHAT_CORRECTION.format(problem=report.summary())
+
+    # Twice is enough. The auditor is told what was wrong with it rather than
+    # that something was, so they can see whether the platform is missing a
+    # figure the case really holds or the model reached for one it never had.
     return Answer(
-        body=body,
-        citations=citations,
+        body=(
+            "I drafted an answer that referred to figures this case does not hold, so I have "
+            "not shown it. What went wrong: " + report.summary()
+        ),
         tool_calls=tools.calls,
-        unanswered=unanswered,
+        unanswered=True,
         model=llm.model_for(ModelRole.AUDIT_REASONING).model,
         prompt_version=prompts.CASE_CHAT.version,
     )
@@ -184,8 +199,13 @@ async def _complete(
     question: str,
     history: Sequence[Turn],
     tools: ToolContext,
+    correction: str = "",
 ) -> dict[str, Any] | None:
-    """One model call. Returns None when no model answered."""
+    """One model call. Returns None when no model answered.
+
+    ``correction`` is empty on the first attempt and carries the guard's own
+    account of what was wrong on the second.
+    """
     recent = list(history)[-HISTORY_TURNS:]
     try:
         result = await llm.complete(
@@ -196,6 +216,7 @@ async def _complete(
                 tool_results=json.dumps([call.as_dict() for call in tools.calls], default=str),
                 history="\n".join(f"{turn.role}: {turn.body}" for turn in recent) or "Nothing yet.",
                 question=question,
+                correction=correction,
             ),
             requires=requires(Capability.JSON_OUTPUT),
             json_output=True,
