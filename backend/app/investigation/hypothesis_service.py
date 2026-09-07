@@ -394,7 +394,7 @@ async def decide(
     await record_event(
         session,
         case_id=case_id,
-        round_number=record.round_number,
+        round_number=record.opened_round,
         event_type=EventType.HYPOTHESIS_DECIDED,
         title=f"Question {payload.state.value.lower()}: {record.statement[:120]}",
         detail={"state": payload.state.value, "reason": payload.reason},

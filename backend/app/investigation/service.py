@@ -2280,12 +2280,27 @@ async def delete_recommendation(session: AsyncSession, recommendation_id: uuid.U
         return False
     removed = record.origin is RecommendationOrigin.AUDITOR
     what = record.scope_note or record.document_kind.value
+    # A recommendation belongs to the round that proposed it, not to the case,
+    # so the case is reached through the round rather than read off the row.
+    round_ = await session.get(InvestigationRound, record.round_id)
+    if round_ is None:
+        # Nothing to file the decision against. Deleting the row and losing the
+        # line is still better than refusing the delete over its own audit
+        # trail, but it should not happen.
+        if removed:
+            await session.delete(record)
+        else:
+            record.status = RecommendationStatus.REJECTED
+        await session.flush()
+        return True
+
     # Deciding not to ask for something is a decision, and on a case where the
     # answer later turns on a document nobody has, it is the decision somebody
     # will want to read.
     session.add(
         InvestigationEvent(
-            case_id=record.case_id,
+            case_id=round_.case_id,
+            round_number=round_.round_number,
             event_type=EventType.RECOMMENDATION_EDITED,
             title=f"Evidence {'removed' if removed else 'rejected'}: {what}",
             detail={
