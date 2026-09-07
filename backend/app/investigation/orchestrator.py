@@ -422,6 +422,19 @@ async def run_round(
     session.add(round_)
     await session.flush()
 
+    # Declared from the first migration and never once written, so the history
+    # showed rounds completing that had never begun. On a round that fails
+    # halfway the start is the only line there is.
+    session.add(
+        InvestigationEvent(
+            case_id=case_id,
+            round_number=round_number,
+            event_type=EventType.ROUND_STARTED,
+            title=f"Round {round_number} started",
+            detail={"trigger": trigger.value},
+        )
+    )
+
     # 1 - pin the inputs
     datasets = await _current_datasets(session, case_id)
     for dataset in datasets:

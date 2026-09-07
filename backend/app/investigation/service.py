@@ -1679,7 +1679,10 @@ async def update_request_item(
     session.add(
         InvestigationEvent(
             case_id=case_id,
-            event_type=EventType.EVIDENCE_REVIEWED,
+            # Withdrawing an item is a change to the ask, not a judgement about
+            # something that arrived. It read as the latter until there was a
+            # type for the former.
+            event_type=EventType.REQUEST_UPDATED,
             title=f"Request item {payload.status.value.lower()}: {item.description[:60]}",
             detail={
                 "request_number": request.request_number,
@@ -2275,7 +2278,24 @@ async def delete_recommendation(session: AsyncSession, recommendation_id: uuid.U
     record = await session.get(EvidenceRecommendation, recommendation_id)
     if record is None:
         return False
-    if record.origin is RecommendationOrigin.AUDITOR:
+    removed = record.origin is RecommendationOrigin.AUDITOR
+    what = record.scope_note or record.document_kind.value
+    # Deciding not to ask for something is a decision, and on a case where the
+    # answer later turns on a document nobody has, it is the decision somebody
+    # will want to read.
+    session.add(
+        InvestigationEvent(
+            case_id=record.case_id,
+            event_type=EventType.RECOMMENDATION_EDITED,
+            title=f"Evidence {'removed' if removed else 'rejected'}: {what}",
+            detail={
+                "document": record.document_kind.value,
+                "outcome": "removed" if removed else "rejected",
+            },
+            actor="Auditor",
+        )
+    )
+    if removed:
         await session.delete(record)
     else:
         record.status = RecommendationStatus.REJECTED
@@ -2359,6 +2379,29 @@ async def update_request_status(
         )
     if status is RequestStatus.CLOSED:
         request.closed_at = datetime.now(UTC)
+        session.add(
+            InvestigationEvent(
+                case_id=request.case_id,
+                event_type=EventType.REQUEST_CLOSED,
+                title=f"Taxpayer Request {request.request_number} closed",
+                detail={"items": len(request.items)},
+                actor="Auditor",
+            )
+        )
+    elif status is not RequestStatus.SENT:
+        # Anything between the two ends. Not much on its own; the sequence is
+        # the point, and a request that went from sent to partially received
+        # and back is a thing that happened to this taxpayer.
+        became = status.value.lower().replace("_", " ")
+        session.add(
+            InvestigationEvent(
+                case_id=request.case_id,
+                event_type=EventType.REQUEST_UPDATED,
+                title=f"Taxpayer Request {request.request_number} is now {became}",
+                detail={"status": status.value},
+                actor="Auditor",
+            )
+        )
     await session.flush()
     return request
 
@@ -3198,11 +3241,7 @@ async def draft_request_letter(
     # already asked for is FOLLOW_UP_REQUEST, and it is composed elsewhere -
     # from the completeness comparison, which is the only thing that knows what
     # is outstanding.
-    kind = (
-        CorrespondenceType.ADDITIONAL_REQUEST
-        if asked_before
-        else CorrespondenceType.INFORMATION_REQUEST
-    )
+    kind = CorrespondenceType.ADDITIONAL_REQUEST if asked_before else CorrespondenceType.INFORMATION_REQUEST
 
     round_ = await resolve_round(session, case_id, None)
     # The deadline the taxpayer is actually given is the one in the letter, so
@@ -4073,7 +4112,32 @@ async def decide_exception(
     )
     if found is None or found.case_id != case_id:
         return None
+
+    # The judgement, not the rule. What the engine found was recorded when it
+    # ran; that an auditor looked at it and accepted it with a reason is a
+    # different fact, and it is the one a reviewer is there to check.
+    await record_event(
+        session,
+        case_id=case_id,
+        round_number=None,
+        event_type=EventType.EXCEPTION_DECIDED,
+        title=f"{found.rule_id} {humanised_status(payload.status)}",
+        detail={
+            "rule": found.rule_id,
+            "status": payload.status.value,
+            # The reason is the disposition. An acceptance without one is not a
+            # decision anybody can review, and the history is where it is read.
+            "reason": payload.note or "",
+            "reference": found.evidence_ref or "",
+        },
+        actor=actor or payload.owner or "Auditor",
+    )
     return S.SpecExceptionOut.model_validate(found, from_attributes=True)
+
+
+def humanised_status(status) -> str:
+    """The disposition as a sentence rather than a token."""
+    return str(getattr(status, "value", status)).lower().replace("_", " ")
 
 
 def _coverage_out(found: DocumentCoverage) -> S.DocumentCoverageOut:
@@ -4162,6 +4226,25 @@ async def decide_issue(
             note=payload.note,
             actor=payload.owner,
         )
+    # One line for the cause, not one per row. The decision was made once about
+    # one thing; writing it out 156 times would bury the other four decisions
+    # the auditor made that day.
+    await record_event(
+        session,
+        case_id=case_id,
+        round_number=None,
+        event_type=EventType.EXCEPTION_DECIDED,
+        title=f"{issue.rule_id} {humanised_status(payload.status)}",
+        detail={
+            "rule": issue.rule_id,
+            "status": payload.status.value,
+            "reason": payload.note or "",
+            "transactions": len(issue.members),
+            "cause": issue.headline(),
+        },
+        actor=payload.owner or "Auditor",
+    )
+
     refreshed = {i.key: i for i in consolidate(await exception_log_service.read(session, case_id))}
     settled = refreshed.get(key)
     return _issue_out(settled) if settled else None

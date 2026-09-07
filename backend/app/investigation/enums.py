@@ -600,7 +600,32 @@ class Applicability(StrEnum):
 
 
 class EventType(StrEnum):
+    """What happened to the case, in the order it happened.
+
+    The history is the answer to "how did this case reach that conclusion",
+    asked by somebody who was not there - a reviewer, a tribunal, the auditor
+    themselves eight months later. A step that leaves no line here did not
+    happen as far as that question is concerned, so the test is not whether an
+    action was interesting but whether its absence would make the sequence
+    unreadable.
+
+    That test failed for most of the auditor's own decisions for a while. The
+    engine's work was recorded in detail - every flag, every round, every
+    recommendation - and the judgements a person made about it were not. A case
+    could show fifteen Criticals raised and nothing about the fourteen an
+    auditor had accepted with a reason, which is the half a reviewer is
+    actually there to check.
+    """
+
     DOCUMENT_UPLOADED = "DOCUMENT_UPLOADED"
+    #: A worksheet named as a document kind, or set aside. Its own type rather
+    #: than another upload: nothing arrived, somebody decided what had.
+    SHEET_ASSIGNED = "SHEET_ASSIGNED"
+    #: A file taken off the case, with the rows it fed.
+    DOCUMENT_REMOVED = "DOCUMENT_REMOVED"
+    #: Which column of the file is which field. Every rule reads through it, so
+    #: a verdict before it was confirmed and one after are different verdicts.
+    MAPPING_CONFIRMED = "MAPPING_CONFIRMED"
     ROUND_STARTED = "ROUND_STARTED"
     ROUND_COMPLETED = "ROUND_COMPLETED"
     FLAG_RAISED = "FLAG_RAISED"
@@ -612,7 +637,22 @@ class EventType(StrEnum):
     #: A reviewer judged whether what arrived answers what was asked.
     EVIDENCE_REVIEWED = "EVIDENCE_REVIEWED"
     REQUEST_CLOSED = "REQUEST_CLOSED"
+    #: An item withdrawn, or the deadline moved. Not the request being sent or
+    #: closed, which are the two ends of it.
+    REQUEST_UPDATED = "REQUEST_UPDATED"
     DECISION_RECORDED = "DECISION_RECORDED"
+    #: An auditor accepted a rule exception with a reason, or marked it
+    #: resolved. This is what the sign-off gate counts, and it was the largest
+    #: thing the history did not carry.
+    EXCEPTION_DECIDED = "EXCEPTION_DECIDED"
+    #: A question the investigation opened, settled by a person. Distinct from
+    #: DECISION_RECORDED, which is a decision about a flag.
+    HYPOTHESIS_DECIDED = "HYPOTHESIS_DECIDED"
+    #: An auditor confirmed what a model read - out of a sent email, out of the
+    #: taxpayer's reply, or off the invoices as a business profile. Nothing a
+    #: model reads counts until this happens, so the confirmation is the step,
+    #: not the reading.
+    READING_CONFIRMED = "READING_CONFIRMED"
     RECOMMENDATION_EDITED = "RECOMMENDATION_EDITED"
     CORRESPONDENCE_DRAFTED = "CORRESPONDENCE_DRAFTED"
     #: An auditor recorded correspondence they had already sent.
@@ -630,6 +670,13 @@ class EventType(StrEnum):
     INVESTIGATION_RUN = "INVESTIGATION_RUN"
     #: An auditor set one of its findings aside, or brought it back.
     AGENT_FINDING_REVIEWED = "AGENT_FINDING_REVIEWED"
+    #: The regulation corpus was swept for provisions this case could be tested
+    #: against. Recorded even when it finds nothing, because "we looked and the
+    #: corpus is empty" and "nobody looked" are different states of a case.
+    REGULATORY_SWEEP = "REGULATORY_SWEEP"
+    #: The analysis was thrown away and the documents kept. The rounds restart
+    #: from one, and without this line the numbering restarts unexplained.
+    ANALYSIS_CLEARED = "ANALYSIS_CLEARED"
 
 
 class EvidenceGrade(StrEnum):

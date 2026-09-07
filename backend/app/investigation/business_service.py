@@ -118,6 +118,29 @@ async def confirm(
     record.confirmed_by = actor
     record.confirmed_at = datetime.now(UTC)
     record.updated_at = datetime.now(UTC)
+
+    # What this taxpayer is taken to do is the premise every "does this look
+    # like their trade" question is asked against. Whether the auditor accepted
+    # the model's reading or replaced it is the difference between the platform
+    # having decided that and a person having done so.
+    from .enums import EventType
+    from .service import record_event
+
+    replaced = bool(record.auditor_activity)
+    await record_event(
+        session,
+        case_id=case_id,
+        round_number=None,
+        event_type=EventType.READING_CONFIRMED,
+        title=(
+            "Business profile replaced by the auditor" if replaced else "Business profile confirmed as read"
+        ),
+        detail={
+            "activity": record.auditor_activity or "",
+            "read_from": "the invoices on the case",
+        },
+        actor=actor or "Auditor",
+    )
     await session.flush()
     return record
 
