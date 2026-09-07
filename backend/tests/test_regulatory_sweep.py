@@ -591,3 +591,66 @@ class TestAnArticleIsRarelyOneRule:
         record = Coverage(citation_id="X-1", article_number=1, article_title="A", document_code="X")
         record.provisions = 4
         assert record.as_dict()["provisions"] == 4
+
+
+@pytest.mark.anyio
+class TestASweepThatCannotRunStillAnswers:
+    """Two things can stop a sweep, and they are different states of a case.
+
+    No corpus means nobody has loaded the instruments. No model means the
+    instruments are there and nothing can read them. The first was answered
+    properly and the second raised, so loading the corpus onto a deployment
+    with no model configured turned this endpoint into a 500 - the sweep got
+    past "there is nothing to screen" and fell over on "there is nothing to
+    screen it with".
+    """
+
+    async def test_no_model_is_an_answer_rather_than_an_error(self, session, case_id, monkeypatch):
+        from app.ai.investigator import StandInError
+        from app.investigation import sweep_service
+
+        async def _loaded(_session):
+            return {"retrievable_chunks": 215, "articles": 182}
+
+        async def _refuse(*args, **kwargs):
+            raise StandInError("No model was called - the offline stand-in adapter answered.")
+
+        monkeypatch.setattr(sweep_service.indexing, "corpus_summary", _loaded)
+        monkeypatch.setattr(sweep_service.engine, "run", _refuse)
+
+        found = await sweep_service.run(session, SimpleNamespace(), uuid.UUID(case_id))
+        assert found["ran"] is False
+        assert "stand-in" in found["reason"]
+        # The same shape as the no-corpus refusal, so the screen reads one way.
+        assert found["candidates"] == []
+        assert found["coverage"] == []
+
+    async def test_the_attempt_is_on_the_record(self, session, case_id, monkeypatch):
+        """A sweep that was asked for and refused is a step the case took. It
+        recorded nothing at all, which is indistinguishable from never asking."""
+        from sqlalchemy import select
+
+        from app.ai.investigator import StandInError
+        from app.investigation import sweep_service
+        from app.investigation.models import InvestigationEvent
+
+        async def _loaded(_session):
+            return {"retrievable_chunks": 215, "articles": 182}
+
+        async def _refuse(*args, **kwargs):
+            raise StandInError("the offline stand-in adapter answered")
+
+        monkeypatch.setattr(sweep_service.indexing, "corpus_summary", _loaded)
+        monkeypatch.setattr(sweep_service.engine, "run", _refuse)
+        await sweep_service.run(session, SimpleNamespace(), uuid.UUID(case_id))
+
+        events = (
+            await session.execute(
+                select(InvestigationEvent).where(
+                    InvestigationEvent.case_id == uuid.UUID(case_id),
+                    InvestigationEvent.event_type == "REGULATORY_SWEEP",
+                )
+            )
+        ).scalars().all()
+        assert len(events) == 1
+        assert events[0].detail["corpus"] == "loaded"

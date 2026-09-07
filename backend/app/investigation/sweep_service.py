@@ -21,6 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..ai import sweep as engine
+from ..ai.investigator import StandInError
 from ..llm import LLMService
 from ..models import AuditCase
 from ..rag import indexing
@@ -80,14 +81,32 @@ async def run(
         .limit(1)
     )
 
-    result = await engine.run(
-        session,
-        llm,
-        case_id=case_id,
-        case_ref=case.case_number,
-        document_codes=document_codes,
-        only_articles=only_articles,
-    )
+    try:
+        result = await engine.run(
+            session,
+            llm,
+            case_id=case_id,
+            case_ref=case.case_number,
+            document_codes=document_codes,
+            only_articles=only_articles,
+        )
+    except StandInError as refusal:
+        # The same shape as the no-corpus refusal above, and for the same
+        # reason: an auditor who asks the corpus a question and gets an error
+        # page learns nothing about their case. Loading the corpus without
+        # configuring a model used to turn this endpoint into a 500 - the sweep
+        # got past "there is nothing to screen" and fell over on "there is
+        # nothing to screen it with".
+        await record_event(
+            session,
+            case_id=case_id,
+            round_number=round_.round_number if round_ else None,
+            event_type=EventType.REGULATORY_SWEEP,
+            title="Regulatory sweep could not run: no model is configured",
+            detail={"articles_screened": 0, "candidates": 0, "corpus": "loaded"},
+        )
+        await session.commit()
+        return {"ran": False, "reason": str(refusal), "candidates": [], "coverage": []}
     record = await sweep_store.store(
         session,
         result,
