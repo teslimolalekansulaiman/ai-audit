@@ -139,7 +139,15 @@ class TestIngestion:
             )
         assert "No articles were identified" in str(error.value)
 
-    async def test_every_indexed_chunk_gets_a_vector_under_the_current_model(self, session, llm, loaded):
+    async def test_every_indexed_chunk_gets_a_vector_under_a_real_model(
+        self, session, llm, loaded, monkeypatch
+    ):
+        """Nothing indexed is left unsearchable. The stand-in is patched out
+        rather than the assertion weakened: this is the contract that matters
+        the moment a deployment configures an embedding model."""
+        monkeypatch.setattr(
+            type(llm), "embeddings_are_representative", property(lambda self: True)
+        )
         await loaded(session, llm)
         from sqlalchemy import func, select
 
@@ -151,7 +159,28 @@ class TestIngestion:
         vectors = (await session.execute(select(func.count()).select_from(RegulatoryEmbedding))).scalar_one()
         assert indexed > 0 and vectors == indexed
 
-    async def test_re_embedding_is_a_no_op_when_nothing_is_missing(self, session, llm, loaded):
+    async def test_the_stand_in_leaves_the_corpus_unembedded(self, session, llm, loaded):
+        """Its vectors are a hash of the words and retrieval refuses them by
+        name, so writing them left a row per chunk that nothing ever read - and
+        an ingestion report saying "340 embedded" for an operator to mistake
+        for a warm index. The corpus is still searchable by article and by
+        wording; that is what the report has to say."""
+        await loaded(session, llm)
+        from sqlalchemy import func, select
+
+        vectors = (await session.execute(select(func.count()).select_from(RegulatoryEmbedding))).scalar_one()
+        assert vectors == 0
+
+        report = await ingestion.embed_corpus(session, llm)
+        assert report["embedded"] == 0 and report["skipped"] > 0
+        assert "article number" in report["reason"]
+
+    async def test_re_embedding_is_a_no_op_when_nothing_is_missing(
+        self, session, llm, loaded, monkeypatch
+    ):
+        monkeypatch.setattr(
+            type(llm), "embeddings_are_representative", property(lambda self: True)
+        )
         await loaded(session, llm)
         assert (await ingestion.embed_corpus(session, llm))["embedded"] == 0
 

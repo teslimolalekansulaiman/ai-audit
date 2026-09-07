@@ -286,7 +286,7 @@ class TestRefusing:
             llm=None,
         )
         assert not found.ran
-        assert "carries descriptions" in found.reason
+        assert "nothing to read" in found.reason
 
 
 # ---------------------------------------------------------------- the signals
@@ -345,3 +345,84 @@ class TestSignals:
         (signal,) = to_signals(found)
         assert "purchase-register#row-4" in signal.detail["lines"]
         assert signal.detail["rows"] == "2"
+
+
+class TestWhatTheModelIsAllowedToRead:
+    """Every population that carries text, not the two that carry prices.
+
+    The sweep used to filter its passages down to the sales and purchase
+    registers before the model saw any of them, using a test for "can Python
+    price this row" to decide "may the model read these words". So the bank
+    statement, the general ledger, the trial balance and both customs registers
+    were collected and thrown away unread - and the trial balance, whose
+    account names are the most telling text on many cases, was never collected
+    at all. An account called "entertainment" is exactly what this sweep exists
+    to notice.
+    """
+
+    def test_the_trial_balance_is_read_the_way_the_ledger_is(self):
+        """Both are lists of accounts and both land in the same rows, so a
+        reading that took one and not the other was reading the ingestion
+        table rather than the document."""
+        import inspect
+
+        from app.investigation import narrative
+
+        source = inspect.getsource(narrative._from_dataset)
+        assert "DatasetKind.TRIAL_BALANCE" in source
+
+    def test_no_population_is_filtered_out_before_the_model_sees_it(self):
+        """The guard against a claim like this drifting back in: it was one
+        list comprehension, and it read like a sensible narrowing."""
+        import inspect
+
+        from app.investigation import discovery
+
+        source = inspect.getsource(discovery.sweep)
+        assert "_QUANTIFIABLE" not in source, (
+            "the sweep is narrowing what the model may read by what Python can price"
+        )
+
+    def test_a_locator_python_cannot_price_still_carries_its_rows(self):
+        """_quantify was always built for this - 'the money is left absent
+        rather than estimated' - which is why letting the other populations
+        through needed nothing else."""
+        item = discovery.Observation(
+            observation="Accounts named for hospitality",
+            why="Two ledger accounts read as entertainment.",
+            locators=["general-ledger#row-4", "trial-balance#row-9"],
+        )
+        assert discovery._QUANTIFIABLE.get("general-ledger") is None
+        assert discovery._QUANTIFIABLE.get("trial-balance") is None
+        assert item.amount is None and item.vat is None
+
+    def test_the_signal_names_the_populations_it_was_read_from(self):
+        """"60 register line(s)" said neither which register nor, once more
+        than two were read, whether a register was involved. A question off the
+        trial balance and one off the purchase register are answered by
+        different documents."""
+        found = discovery.Sweep(
+            ran=True,
+            observations=[
+                discovery.Observation(
+                    observation="Accounts named for hospitality",
+                    why="Reads as entertainment.",
+                    locators=["trial-balance#row-9"],
+                )
+            ],
+            lines_read=3,
+            populations=("trial balance (2 line(s))", "bank statement (1 line(s))"),
+        )
+        (signal,) = discovery.to_signals(found)
+        assert "trial balance" in signal.detail["read_from"]
+        assert "bank statement" in signal.detail["read_from"]
+
+    def test_the_populations_are_counted_from_the_lines_actually_sent(self):
+        passages = [
+            *_passages("a", "b", prefix="trial-balance"),
+            *_passages("c", prefix="bank-statement"),
+        ]
+        assert discovery._populations(passages) == (
+            "trial balance (2 line(s))",
+            "bank statement (1 line(s))",
+        )

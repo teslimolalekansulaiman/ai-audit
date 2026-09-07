@@ -67,7 +67,16 @@ BATCH = 40
 #: stopped grouping, and the auditor is back to doing the reading themselves.
 MAX_OBSERVATIONS = 6
 
-#: Which locator prefixes name a register whose rows carry money.
+#: Which locator prefixes name a register the platform holds priced rows for.
+#:
+#: A quantification question, and for a while it was answered as a reading
+#: question too: the sweep filtered its passages down to these before the model
+#: saw any of them, so the bank statement, the ledger, the trial balance and
+#: both customs registers were collected and thrown away unread. Whether a row
+#: can be priced has nothing to do with whether its words are worth reading -
+#: an account called "entertainment" is exactly the kind of thing this sweep
+#: exists to notice - and :func:`_quantify` has always left the money absent
+#: on a locator it cannot price rather than estimating one.
 _QUANTIFIABLE: dict[str, DatasetKind] = {
     "sales-register": DatasetKind.SALES_REGISTER,
     "purchase-register": DatasetKind.PURCHASE_REGISTER,
@@ -111,6 +120,10 @@ class Sweep:
     reason: str = ""
     lines_read: int = 0
     basis: str = ""
+    #: Which populations the reading reached, and how much of each. A clean
+    #: sweep means nothing without it: the same "nothing found" covers a full
+    #: pack read end to end and a case carrying one register.
+    populations: tuple[str, ...] = ()
     #: Observations dropped because they named no line we sent.
     misplaced: int = 0
     #: Observations dropped because nothing they quoted is in the lines.
@@ -148,11 +161,12 @@ async def sweep(
         )
 
     gathering = await narrative.gather(session, case_id, limit=limit)
-    passages = [passage for passage in gathering.passages if passage.locator.split("#")[0] in _QUANTIFIABLE]
+    passages = list(gathering.passages)
     if not passages:
         return Sweep.refused(
-            "Neither register carries descriptions, so there is nothing to read against what "
-            "this business does."
+            "Nothing attached to this case carries text to read - no description, no "
+            "counterparty, no account name - so there is nothing to read against what this "
+            "business does."
         )
 
     agent = DescriptionSweepAgent(llm)
@@ -207,8 +221,28 @@ async def sweep(
         observations=observations,
         lines_read=len(passages),
         basis=gathering.limitation(),
+        populations=_populations(passages),
         misplaced=misplaced,
         unquoted=unquoted,
+    )
+
+
+def _populations(passages: Sequence[narrative.Passage]) -> tuple[str, ...]:
+    """Which populations the reading actually reached, worst case first.
+
+    Stated because the sweep now reads whatever the case carries rather than a
+    fixed pair, so "the registers were read" stopped being true either way: on
+    a case with only a trial balance it claimed too much, and on a full pack it
+    claimed too little. What a reading covered is the thing a clean result has
+    to be weighed against.
+    """
+    seen: dict[str, int] = {}
+    for passage in passages:
+        prefix = passage.locator.split("#")[0]
+        seen[prefix] = seen.get(prefix, 0) + 1
+    return tuple(
+        f"{name.replace('-', ' ')} ({count} line(s))"
+        for name, count in sorted(seen.items(), key=lambda pair: (-pair[1], pair[0]))
     )
 
 
@@ -327,7 +361,12 @@ def to_signals(found: Sweep) -> list[Signal]:
             "why": item.why,
             "lines": ", ".join(item.locators[:20]),
             "rows": str(item.rows),
-            "read_from": f"{found.lines_read} register line(s)",
+            # Named rather than counted. A question raised off the trial
+            # balance and one raised off the purchase register are answered by
+            # different documents, and "60 register line(s)" said neither which
+            # register nor, once the sweep read more than two, whether a
+            # register was involved at all.
+            "read_from": ", ".join(found.populations) or f"{found.lines_read} line(s)",
         }
         if item.quotes:
             detail["quoted"] = " | ".join(item.quotes[:3])

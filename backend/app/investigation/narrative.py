@@ -228,7 +228,12 @@ async def _from_dataset(
             row_numbers=row_numbers,
         )
 
-    if dataset.kind is DatasetKind.GENERAL_LEDGER:
+    # A trial balance is a list of accounts with balances, ingested into the
+    # same rows as the ledger. Its account names are among the most telling
+    # text on a case - an account called "entertainment" or "director's
+    # personal" says what a register of clean arithmetic does not - and it was
+    # the one population with readable text that nothing ever read.
+    if dataset.kind in (DatasetKind.GENERAL_LEDGER, DatasetKind.TRIAL_BALANCE):
         return await _rows(
             session,
             dataset,
