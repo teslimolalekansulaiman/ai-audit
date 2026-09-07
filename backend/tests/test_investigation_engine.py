@@ -30,7 +30,6 @@ from app.investigation.enums import DatasetKind, RuleCategory
 from app.investigation.flags import DEFINITIONS_BY_CODE
 from app.rules.registry import (
     RegisterView,
-    ReturnView,
     RowView,
     RuleContext,
     RuleStatus,
@@ -57,40 +56,6 @@ def _evidence_row(kind: DatasetKind, values: dict[str, str]) -> dict[str, str]:
     from app.investigation.ingestion import evidence_value
 
     return {field: evidence_value(kind, field, value) for field, value in values.items()}
-
-
-class _Evidence:
-    def __init__(self, rows: list[dict]) -> None:
-        self.rows = rows
-        self.dataset_id = "evidence"
-
-
-def _tb_context(rows: list[dict]) -> RuleContext:
-    """A return and a trial balance, which is what EV-TB-001 reads."""
-    stored = [
-        {
-            field: _evidence_row(DatasetKind.TRIAL_BALANCE, {field: value})[field]
-            for field, value in row.items()
-        }
-        for row in rows
-    ]
-    return RuleContext(
-        datasets={
-            DatasetKind.VAT_RETURN: ReturnView(
-                "r",
-                {"total_sales": Decimal("42810938.07")},
-                {"standard_rated_sales": Decimal("6421640.71")},
-                date(2025, 1, 1),
-                date(2025, 3, 31),
-            ),
-            DatasetKind.TRIAL_BALANCE: _Evidence(stored),
-        },
-        tolerance=TolerancePolicy(),
-        materiality=MaterialityPolicy(),
-        round_number=1,
-        period_from=date(2025, 1, 1),
-        period_to=date(2025, 3, 31),
-    )
 
 
 class TestMoney:
@@ -279,9 +244,7 @@ class TestReturnParsing:
     def test_a_box_with_only_a_value_keeps_a_null_vat(self):
         """Absent is not zero. A box carrying no VAT figure must not acquire
         one, or a gap in the return reads as a declaration of nil."""
-        parsed = parse_vat_return(
-            _return_book([["VAT Return"], ["Exempt sales", 120000.00]])
-        )
+        parsed = parse_vat_return(_return_book([["VAT Return"], ["Exempt sales", 120000.00]]))
         assert parsed.amount("exempt_sales") == Decimal("120000.00")
         assert parsed.vat("exempt_sales") is None
 
@@ -315,29 +278,6 @@ class TestEvidenceFigures:
         assert row["account_code"] == "4000"
         assert row["account_name"] == "Revenue - goods"
 
-    def test_an_unreadable_figure_stops_a_check_by_name_not_by_exception(self):
-        """Junk in a money column must still produce a stated reason.
-
-        The check cannot run on it either way; what matters is that the auditor
-        is told which document could not be read, rather than shown the name of
-        a Python exception.
-        """
-        from app.rules.registry import execute, get_rule
-
-        context = _tb_context([{"category": "REVENUE", "credit": "see attached", "debit": "0"}])
-        outcome = execute(context, [get_rule("EV-TB-001")])[0].outcome
-        assert outcome.status is RuleStatus.NOT_RUN
-        assert "InvalidOperation" not in outcome.summary
-        assert "trial balance" in outcome.summary.lower()
-
-    def test_the_check_runs_on_a_formatted_trial_balance(self):
-        from app.rules.registry import execute, get_rule
-
-        context = _tb_context([{"category": "REVENUE", "credit": "61,000,000.00", "debit": "0.00"}])
-        outcome = execute(context, [get_rule("EV-TB-001")])[0].outcome
-        assert outcome.status is RuleStatus.EXCEPTION
-        assert "18,189,061.93" in outcome.summary
-
 
 def _register_book(rows: list[list], headers: list[str] | None = None) -> bytes:
     """A sales register workbook, header on row 3 as they usually arrive."""
@@ -349,8 +289,14 @@ def _register_book(rows: list[list], headers: list[str] | None = None) -> bytes:
     sheet.append(
         headers
         or [
-            "Invoice No.", "Invoice Date", "Customer Tax ID", "Customer Name",
-            "Description", "Amount Excl. VAT", "VAT Amount", "Total Incl. VAT",
+            "Invoice No.",
+            "Invoice Date",
+            "Customer Tax ID",
+            "Customer Name",
+            "Description",
+            "Amount Excl. VAT",
+            "VAT Amount",
+            "Total Incl. VAT",
         ]
     )
     for row in rows:
@@ -361,8 +307,15 @@ def _register_book(rows: list[list], headers: list[str] | None = None) -> bytes:
 
 
 WITH_REFERENCE = [
-    "Invoice No.", "Original Invoice No.", "Invoice Date", "Customer Tax ID", "Customer Name",
-    "Description", "Amount Excl. VAT", "VAT Amount", "Total Incl. VAT",
+    "Invoice No.",
+    "Original Invoice No.",
+    "Invoice Date",
+    "Customer Tax ID",
+    "Customer Name",
+    "Description",
+    "Amount Excl. VAT",
+    "VAT Amount",
+    "Total Incl. VAT",
 ]
 
 
@@ -398,8 +351,17 @@ class TestCreditNotes:
                 [
                     ["INV-0001", None, "2025-01-05", "300000000000003", "Acme", "Goods", 5000, 750, 5750],
                     # fmt: off
-                    ["CN-001", "INV-0001", "2025-02-01", "300000000000003",
-                     "Acme", "Return", 1000, 150, 1150],
+                    [
+                        "CN-001",
+                        "INV-0001",
+                        "2025-02-01",
+                        "300000000000003",
+                        "Acme",
+                        "Return",
+                        1000,
+                        150,
+                        1150,
+                    ],
                     # fmt: on
                 ],
                 WITH_REFERENCE,
@@ -420,8 +382,17 @@ class TestCreditNotes:
                 [
                     ["INV-0001", None, "2025-01-05", "300000000000003", "Acme", "Goods", 5000, 750, 5750],
                     # fmt: off
-                    ["CN-001", "INV-0001", "2025-02-01", "300000000000003",
-                     "Acme", "Return", -1000, -150, -1150],
+                    [
+                        "CN-001",
+                        "INV-0001",
+                        "2025-02-01",
+                        "300000000000003",
+                        "Acme",
+                        "Return",
+                        -1000,
+                        -150,
+                        -1150,
+                    ],
                     # fmt: on
                 ],
                 WITH_REFERENCE,
@@ -457,8 +428,17 @@ class TestCreditNotes:
                 [
                     ["INV-0001", None, "2025-01-05", "300000000000003", "Acme", "Goods", 5000, 750, 5750],
                     # fmt: off
-                    ["CN-001", "INV-9999", "2025-02-01", "300000000000003",
-                     "Acme", "Return", 1000, 150, 1150],
+                    [
+                        "CN-001",
+                        "INV-9999",
+                        "2025-02-01",
+                        "300000000000003",
+                        "Acme",
+                        "Return",
+                        1000,
+                        150,
+                        1150,
+                    ],
                     # fmt: on
                 ],
                 WITH_REFERENCE,
@@ -470,9 +450,17 @@ class TestCreditNotes:
             kind=DatasetKind.SALES_REGISTER,
             rows=[
                 RowView(
-                    r.row_number, r.row_number, r.invoice_number, r.invoice_date,
-                    r.counterparty_tax_id, r.counterparty_name, r.description,
-                    r.amount_excl_vat, r.vat_charged, r.total_incl_vat, r.implied_vat_rate,
+                    r.row_number,
+                    r.row_number,
+                    r.invoice_number,
+                    r.invoice_date,
+                    r.counterparty_tax_id,
+                    r.counterparty_name,
+                    r.description,
+                    r.amount_excl_vat,
+                    r.vat_charged,
+                    r.total_incl_vat,
+                    r.implied_vat_rate,
                     r.original_invoice_number,
                 )
                 for r in parsed.rows

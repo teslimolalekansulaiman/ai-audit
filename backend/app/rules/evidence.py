@@ -5,18 +5,79 @@ then the executor records them as NOT_RUN, naming what is missing, so the
 auditor can see what an analysis would become rather than assuming it was done.
 """
 
+from dataclasses import dataclass
 from decimal import Decimal
 
 from ..domain.documents import DocumentKind
 from ..domain.money import ZERO, money, quantise
 from ..domain.money import total as sum_money
 from ..investigation.enums import DatasetKind, RuleCategory, RuleStatus, Severity
-from .registry import ExceptionRecord, RuleContext, RuleOutcome, RuleSpec, not_run, passed, rule
+from .registry import (
+    ExceptionRecord,
+    LedgerAccountView,
+    LedgerView,
+    RuleContext,
+    RuleOutcome,
+    RuleSpec,
+    not_run,
+    passed,
+    rule,
+)
 
 #: Treatments a sampled invoice may evidence. Anything else is not accepted as
 #: resolving the question - an unrecognised label is not evidence.
 _ACCEPTED_TREATMENTS = {"EXPORT", "ZERO_RATED", "EXEMPT", "OUT_OF_SCOPE", "STANDARD_RATED"}
 
+
+@dataclass(frozen=True, slots=True)
+class _Movement:
+    """What a group of ledger accounts moved by, and which columns said so."""
+
+    total: Decimal
+    basis: str
+    accounts: int
+
+
+def _typed(ledger: LedgerView, account_type: str) -> list[LedgerAccountView]:
+    """The accounts the file itself typed as this kind.
+
+    On the account type the ingestion layer assigned, never on the account
+    name: a chart of accounts calls the same account a dozen things, and a rule
+    matching names would work for whichever taxpayer it was written against.
+    """
+    return [a for a in ledger.accounts if (a.account_type or "").strip().upper() == account_type]
+
+
+def _movement(accounts: list[LedgerAccountView]) -> _Movement | None:
+    """Credits less debits across these accounts, on the strongest basis stated.
+
+    Two bases, in order of preference. The period's own movement is what a
+    return covering that period should agree with. A trial balance that states
+    only closing balances still answers the question for a first period, and
+    testing that is weaker than the movement and far stronger than declining -
+    so the basis used is returned with the figure rather than assumed, and the
+    rule reports it.
+
+    Credits less debits, not the debit-positive convention the view's own
+    ``period_movement`` uses: revenue and an output VAT control account are
+    credit-natured, and the figure an auditor compares against the return is
+    the credit side.
+
+    ``None`` where the accounts exist but state neither basis - which is a
+    limitation of the file to report, not an absence to read as zero.
+    """
+    for basis, debit, credit in (
+        ("period movement", "period_debit", "period_credit"),
+        ("closing balance", "closing_debit", "closing_credit"),
+    ):
+        stated = [a for a in accounts if getattr(a, debit) is not None or getattr(a, credit) is not None]
+        if stated:
+            total = sum(
+                ((getattr(a, credit) or ZERO) - (getattr(a, debit) or ZERO) for a in stated),
+                start=Decimal(0),
+            )
+            return _Movement(quantise(total), basis, len(stated))
+    return None
 
 
 class UnreadableFigure(ValueError):
@@ -194,26 +255,24 @@ def invoice_amounts(ctx: RuleContext) -> RuleOutcome:
 )
 def trial_balance_revenue(ctx: RuleContext) -> RuleOutcome:
     vat_return = ctx.vat_return()
-    trial = ctx.datasets.get(DatasetKind.TRIAL_BALANCE)
-    rows = getattr(trial, "rows", [])
+    ledger = ctx.ledger()
+    if ledger is None:
+        return not_run("No trial balance has been attached.")
 
-    revenue = Decimal(0)
-    for item in rows:
-        data = item if isinstance(item, dict) else getattr(item, "data", {})
-        category = str(data.get("category") or "").strip().upper()
-        if category != "REVENUE":
-            continue
-        try:
-            revenue += _figure(data, "credit") - _figure(data, "debit")
-        except UnreadableFigure as unreadable:
-            return not_run(f"A revenue line in the trial balance could not be read: {unreadable}.")
+    accounts = _typed(ledger, "REVENUE")
+    if not accounts:
+        return not_run("No account in the trial balance is typed as revenue.")
+    movement = _movement(accounts)
+    if movement is None:
+        return not_run(
+            f"The {len(accounts)} revenue account(s) in the trial balance state neither a "
+            "period movement nor a closing balance."
+        )
 
-    revenue = quantise(revenue)
+    revenue = movement.total
     declared = vat_return.amount("total_sales")
     if declared is None:
         return not_run("Total sales is not present in the return.")
-    if revenue == 0:
-        return not_run("No revenue accounts were identified in the trial balance.")
 
     difference = quantise(declared - revenue)
     metrics = {
@@ -221,6 +280,12 @@ def trial_balance_revenue(ctx: RuleContext) -> RuleOutcome:
         "trial_balance_revenue": str(revenue),
         "difference": str(difference),
         "tolerance": str(ctx.tolerance.aggregate),
+        # Which columns the figure came from. A trial balance stating only
+        # closing balances and one stating the period's movement answer a
+        # slightly different question, and an auditor reading the difference
+        # has to know which was available.
+        "basis": movement.basis,
+        "revenue_accounts": str(movement.accounts),
     }
     if ctx.tolerance.within_aggregate(difference):
         return passed("Declared sales agree with trial balance revenue.", evaluated=1, **metrics)
@@ -248,27 +313,21 @@ def trial_balance_revenue(ctx: RuleContext) -> RuleOutcome:
 )
 def trial_balance_output_vat(ctx: RuleContext) -> RuleOutcome:
     vat_return = ctx.vat_return()
-    trial = ctx.datasets.get(DatasetKind.TRIAL_BALANCE)
-    rows = getattr(trial, "rows", [])
+    ledger = ctx.ledger()
+    if ledger is None:
+        return not_run("No trial balance has been attached.")
 
-    control = Decimal(0)
-    found = False
-    for item in rows:
-        data = item if isinstance(item, dict) else getattr(item, "data", {})
-        if str(data.get("category") or "").strip().upper() != "OUTPUT_VAT":
-            continue
-        found = True
-        try:
-            control += _figure(data, "credit") - _figure(data, "debit")
-        except UnreadableFigure as unreadable:
-            return not_run(
-                f"The output VAT control account in the trial balance could not be read: {unreadable}."
-            )
+    accounts = _typed(ledger, "OUTPUT_VAT")
+    if not accounts:
+        return not_run("No account in the trial balance is typed as an output VAT control account.")
+    movement = _movement(accounts)
+    if movement is None:
+        return not_run(
+            f"The {len(accounts)} output VAT control account(s) in the trial balance state "
+            "neither a period movement nor a closing balance."
+        )
 
-    if not found:
-        return not_run("No output VAT control account was identified in the trial balance.")
-
-    control = quantise(control)
+    control = movement.total
     declared = vat_return.vat("standard_rated_sales")
     if declared is None:
         return not_run("Output VAT is not present in the return.")
@@ -279,6 +338,8 @@ def trial_balance_output_vat(ctx: RuleContext) -> RuleOutcome:
         "control_account": str(control),
         "difference": str(difference),
         "tolerance": str(ctx.tolerance.aggregate),
+        "basis": movement.basis,
+        "control_accounts": str(movement.accounts),
     }
     if ctx.tolerance.within_aggregate(difference):
         return passed("Output VAT agrees with the control account.", evaluated=1, **metrics)
