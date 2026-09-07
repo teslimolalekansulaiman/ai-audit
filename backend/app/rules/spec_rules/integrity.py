@@ -20,6 +20,7 @@ from ..engine import Failure, Outcome, failures, not_run, passed
 from ..narrative import extract
 from ..registry import RegisterView, RowView, RuleContext
 from ..rulebook import SpecRule, implements
+from ..series import spans_a_sequence
 from .support import described, money_or_zero
 
 #: An invoice number as a series prefix and a running number. A register mixes
@@ -37,14 +38,23 @@ def seq_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
 
     found = []
     evaluated = 0
+    unreadable = 0
     for prefix, numbers in _series(view).items():
         ordered = sorted(numbers)
         if len(ordered) < 2:
             continue
+        # References sharing a prefix are not necessarily one numbering. Where
+        # they are spread far too widely to be a running sequence, every number
+        # between them would be reported as an absent invoice - a statement
+        # about how the references were grouped, dressed as a statement about
+        # the taxpayer's record keeping.
+        if not spans_a_sequence(ordered):
+            unreadable += 1
+            continue
         evaluated += len(ordered)
-        for gap in _gaps(ordered):
-            missing = gap[-1] - gap[0] + 1
-            label = f"{prefix}{gap[0]}" if missing == 1 else f"{prefix}{gap[0]} to {prefix}{gap[-1]}"
+        for first, last in _gaps(ordered):
+            missing = last - first + 1
+            label = f"{prefix}{first}" if missing == 1 else f"{prefix}{first} to {prefix}{last}"
             found.append(
                 Failure(
                     description=(
@@ -57,7 +67,16 @@ def seq_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
                     ),
                 )
             )
-    return failures(found, evaluated)
+    if evaluated == 0 and unreadable:
+        return not_run(
+            f"{unreadable} reference series carry numbers too far apart to be one running "
+            "sequence; what they share is a prefix, not a numbering."
+        )
+    # Reported beside the result, never instead of it: a series this rule could
+    # not read is a limit on what a clean answer covers, and one that is not
+    # stated reads as a series with no gaps in it.
+    extra = {"series_not_a_sequence": str(unreadable)} if unreadable else {}
+    return failures(found, evaluated, **extra)
 
 
 @implements("SEQ-002")
@@ -203,9 +222,7 @@ def cut_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
             # A term the narrative states, invoiced once. The VAT was taken in
             # full for a service that spans periods, which is a timing question
             # rather than an error - counted and reported, not raised per row.
-            if any(
-                (unit == "month" and amount > 3) or unit == "year" for amount, unit in signals.durations
-            ):
+            if any((unit == "month" and amount > 3) or unit == "year" for amount, unit in signals.durations):
                 spanning += 1
 
             if row.invoice_date > ctx.period_to:
@@ -360,12 +377,19 @@ def _series(view: RegisterView) -> dict[str, set[int]]:
     return found
 
 
-def _gaps(ordered: list[int]) -> list[list[int]]:
-    """Runs of absent numbers between the ones present."""
-    runs = []
+def _gaps(ordered: list[int]) -> list[tuple[int, int]]:
+    """Runs of absent numbers between the ones present, as (first, last).
+
+    The endpoints, never the numbers between them. Materialising the run costs
+    memory in proportion to the size of the gap, and a gap is as large as the
+    highest reference in the file: one register whose references were grouped
+    into a single series spanning two hundred million took the engine past its
+    twelve-gigabyte limit on a few hundred rows.
+    """
+    runs: list[tuple[int, int]] = []
     for previous, current in zip(ordered, ordered[1:], strict=False):
         if current - previous > 1:
-            runs.append(list(range(previous + 1, current)))
+            runs.append((previous + 1, current - 1))
     return runs
 
 

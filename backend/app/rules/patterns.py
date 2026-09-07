@@ -29,6 +29,7 @@ from .registry import (
     passed,
     rule,
 )
+from .series import absent_runs, missing_count, spans_a_sequence
 
 #: Expected share of each leading digit under Benford's law, to four places.
 #: log10(1 + 1/d), computed once and written out so the rule does no floating
@@ -258,8 +259,28 @@ def _pattern_rules(kind: DatasetKind, prefix: str, side: str, counterparty: str)
                 series[reference].add(int(tail))
                 width[reference] = max(width.get(reference, 0), len(tail))
 
-        usable = {prefix_: numbers for prefix_, numbers in series.items() if len(numbers) >= 20}
+        long_enough = {prefix_: numbers for prefix_, numbers in series.items() if len(numbers) >= 20}
+        # Long enough is not the same as being a sequence. A prefix is whatever
+        # precedes the trailing digits, so every reference carrying no letters
+        # shares the prefix "" - and a register numbered 1001..1200 with one
+        # nine-digit reference among it puts all of them in one "series"
+        # spanning nine hundred million. Enumerating that is what took the
+        # engine past twelve gigabytes; claiming those numbers as absent
+        # invoices would have been worse, because it reads as a finding about
+        # the taxpayer when it is an artefact of how references were grouped.
+        #
+        # The bound is deliberately loose. It is here to exclude the absurd,
+        # not to judge how dense a real series should be: a register holding
+        # one month of an annual sequence is legitimately about eight per cent
+        # present, and must still be tested.
+        usable = {p: n for p, n in long_enough.items() if spans_a_sequence(n)}
+        not_a_sequence = sorted(set(long_enough) - set(usable))
         if not usable:
+            if not_a_sequence:
+                return not_run(
+                    f"{len(not_a_sequence)} reference series carry numbers too far apart to be one "
+                    "running sequence; what they share is a prefix, not a numbering."
+                )
             return not_run(
                 "No invoice-number series long enough to test; references do not share a numbered format."
             )
@@ -267,25 +288,25 @@ def _pattern_rules(kind: DatasetKind, prefix: str, side: str, counterparty: str)
         gaps: list[ExceptionRecord] = []
         missing_total = 0
         for prefix_, numbers in sorted(usable.items()):
-            low, high = min(numbers), max(numbers)
-            absent = sorted(set(range(low, high + 1)) - numbers)
-            missing_total += len(absent)
+            ordered = sorted(numbers)
+            low, high = ordered[0], ordered[-1]
+            missing_total += missing_count(ordered)
             pad = width.get(prefix_, 0)
 
             def reference_for(number: int, prefix_=prefix_, pad=pad) -> str:
                 return f"{prefix_}{number:0{pad}d}"
 
-            for start, run in _runs(absent):
+            for first, last in absent_runs(ordered):
                 gaps.append(
                     ExceptionRecord(
                         reference=(
-                            reference_for(start)
-                            if run == 1
-                            else f"{reference_for(start)} to {reference_for(start + run - 1)}"
+                            reference_for(first)
+                            if first == last
+                            else f"{reference_for(first)} to {reference_for(last)}"
                         ),
                         computed={
                             "series": prefix_ or "(no prefix)",
-                            "missing_numbers": str(run),
+                            "missing_numbers": str(last - first + 1),
                             "series_range": f"{reference_for(low)} to {reference_for(high)}",
                         },
                         dataset_id=register.dataset_id,
@@ -298,6 +319,12 @@ def _pattern_rules(kind: DatasetKind, prefix: str, side: str, counterparty: str)
             "numbers_missing": str(missing_total),
             "gaps": str(len(gaps)),
         }
+        # An incompleteness that is visible is a limitation; one that is silent
+        # is a false pass. A series this rule could not read as a sequence is
+        # reported beside the ones it could, so a clean result is read against
+        # the population it actually covered.
+        if not_a_sequence:
+            metrics["series_not_a_sequence"] = str(len(not_a_sequence))
         if not gaps:
             return passed(
                 f"{len(usable)} invoice series run without a missing number.",
@@ -534,18 +561,6 @@ def _pattern_rules(kind: DatasetKind, prefix: str, side: str, counterparty: str)
 
     # keep the closures reachable for the registry's decorator side effect
     del benford, round_numbers, sequence, near_duplicates, cutoff, one_offs
-
-
-def _runs(numbers: list[int]) -> list[tuple[int, int]]:
-    """Consecutive missing numbers collapsed into (start, length) runs."""
-    runs: list[tuple[int, int]] = []
-    for number in numbers:
-        if runs and number == runs[-1][0] + runs[-1][1]:
-            start, length = runs[-1]
-            runs[-1] = (start, length + 1)
-        else:
-            runs.append((number, 1))
-    return runs
 
 
 _pattern_rules(DatasetKind.SALES_REGISTER, "SR", "Sales", "customer")
