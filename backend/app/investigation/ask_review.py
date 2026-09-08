@@ -154,6 +154,24 @@ async def confirm(
     record.confirmed_by = confirmed_by
     record.confirmed_at = datetime.now(UTC)
     record.updated_at = record.confirmed_at
+
+    from .enums import EventType
+    from .service import record_event
+
+    # The confirmation is the step, not the reading. Nothing a model reads out
+    # of an email counts against the completeness answer until this happens,
+    # so this is the moment the case gained an ask - and the history has to be
+    # able to say when a green completeness screen started being possible.
+    letter = await session.get(Correspondence, correspondence_id)
+    await record_event(
+        session,
+        case_id=case_id,
+        round_number=letter.round_number if letter else None,
+        event_type=EventType.READING_CONFIRMED,
+        title=f"Confirmed what was asked for: {letter.subject if letter else 'a recorded email'}",
+        detail={"items": len(cleaned), "read_from": "an email sent to the taxpayer"},
+        actor=confirmed_by or "Auditor",
+    )
     await session.flush()
     return record
 

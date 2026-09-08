@@ -386,6 +386,21 @@ async def decide(
     if payload.state is HypothesisState.CONFIRMED:
         await _confirm(session, record, payload)
 
+    from .enums import EventType
+    from .service import record_event
+
+    # A question a person settled. The engine's own moves are on the hypothesis
+    # itself; this is the one an auditor made, and the reason they gave for it.
+    await record_event(
+        session,
+        case_id=case_id,
+        round_number=record.opened_round,
+        event_type=EventType.HYPOTHESIS_DECIDED,
+        title=f"Question {payload.state.value.lower()}: {record.statement[:120]}",
+        detail={"state": payload.state.value, "reason": payload.reason},
+        actor=payload.actor or "Auditor",
+    )
+
     await session.flush()
     return record, verdict.reason
 

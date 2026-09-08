@@ -3,7 +3,13 @@ import type { TimelineEntry } from '../../investigation/types'
 import { EmptyState } from './primitives'
 import { formatDateTime } from '../../lib/format'
 
-const ROUND_EVENTS = new Set(['ROUND_COMPLETED', 'ROUND_STARTED'])
+/**
+ * The events that mark where the case turned, rather than what happened inside
+ * a turn. Clearing the analysis belongs with the rounds: it is why the
+ * numbering starts again, and reading it as one more line among the flags is
+ * how a restarted case looks like a continuous one.
+ */
+const ROUND_EVENTS = new Set(['ROUND_COMPLETED', 'ROUND_STARTED', 'ANALYSIS_CLEARED'])
 
 export function HistoryTab({
   entries, onOpenRound,

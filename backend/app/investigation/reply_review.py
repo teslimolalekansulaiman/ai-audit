@@ -229,6 +229,24 @@ async def confirm(
     record.confirmed_by = confirmed_by
     record.confirmed_at = datetime.now(UTC)
     record.updated_at = record.confirmed_at
+
+    from .enums import EventType
+    from .service import record_event
+
+    reply = await session.get(Correspondence, correspondence_id)
+    await record_event(
+        session,
+        case_id=case_id,
+        round_number=reply.round_number if reply else None,
+        event_type=EventType.READING_CONFIRMED,
+        title=f"Confirmed the taxpayer's reply: {reply.subject if reply else 'a recorded reply'}",
+        detail={
+            "answers": len(cleaned),
+            "also_raised": len(record.confirmed_notes or []),
+            "read_from": "a reply from the taxpayer",
+        },
+        actor=confirmed_by or "Auditor",
+    )
     await session.flush()
     return record
 

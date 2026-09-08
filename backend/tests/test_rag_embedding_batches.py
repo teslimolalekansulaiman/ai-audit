@@ -61,3 +61,39 @@ class TestABatchThePlatformDoesNotHonour:
         result = asyncio.run(embeddings.embed(platform, texts, purpose="test"))
         assert len(result.vectors) == len(texts)
         assert platform.calls == [2, 2, 2, 1]
+
+
+class TestVectorsNothingWillRead:
+    """The stand-in's vectors are a hash of the words, and retrieval refuses
+    them by name. Writing them anyway left the corpus carrying one row per
+    chunk that nothing ever reads - and an operator reading "340 embedded" off
+    the ingestion report as a warm index."""
+
+    async def test_the_stand_in_embeds_nothing_and_says_why(self, session, monkeypatch):
+        from app.rag import ingestion
+
+        class _StandIn:
+            embeddings_are_representative = False
+
+            def model_for(self, role):  # pragma: no cover - trivial
+                raise AssertionError("the model should never be asked for")
+
+        monkeypatch.setattr(ingestion.embeddings, "configured_model", lambda llm: "echo-model")
+        monkeypatch.setattr(
+            ingestion.indexing, "chunks_missing_embeddings", _pending_stub(7)
+        )
+
+        report = await ingestion.embed_corpus(session, _StandIn())
+        assert report["embedded"] == 0
+        assert report["skipped"] == 7
+        assert "stand-in" in report["reason"]
+        assert "article number" in report["reason"], (
+            "it has to say what still works, or an operator reads it as a dead corpus"
+        )
+
+
+def _pending_stub(count: int):
+    async def _chunks(session, model, limit=None):
+        return [object()] * count
+
+    return _chunks

@@ -76,6 +76,25 @@ async def confirm(
 
     if settled.complete:
         await remember(session, settled, confirmed_by=payload.confirmed_by or "Auditor")
+
+    from .enums import EventType
+    from .service import record_event
+
+    # Every rule reads the file through this, so a verdict reached before the
+    # mapping was confirmed and one reached after are not the same verdict.
+    await record_event(
+        session,
+        case_id=case_id,
+        round_number=None,
+        event_type=EventType.MAPPING_CONFIRMED,
+        title=f"Column mapping confirmed: {filename}",
+        detail={
+            "sheet": sheet.sheet_name,
+            "columns": len(payload.choices),
+            "complete": "yes" if settled.complete else "no",
+        },
+        actor=payload.confirmed_by or "Auditor",
+    )
     await session.flush()
     return _out(sheet, filename, settled)
 

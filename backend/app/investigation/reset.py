@@ -147,6 +147,26 @@ async def clear_analysis(session: AsyncSession, case: AuditCase) -> ResetSummary
         )
         case.status = _STATUS_AFTER_RESET
 
+    # And on the investigation's own timeline, which is where somebody
+    # reconstructing the case looks. The status trail above records that the
+    # case moved backwards; this records why the round numbering restarts, and
+    # the two are read on different screens.
+    from .enums import EventType
+    from .service import record_event
+
+    await record_event(
+        session,
+        case_id=case.id,
+        round_number=None,
+        event_type=EventType.ANALYSIS_CLEARED,
+        title=f"Analysis cleared: {rounds} round(s) and {flags} flag(s) discarded",
+        detail={
+            "rounds": rounds,
+            "flags": flags,
+            "kept": "the attached documents, and every letter that was sent",
+        },
+    )
+
     await session.flush()
     return ResetSummary(rounds=int(rounds), flags=int(flags), findings_cleared=bool(flags))
 

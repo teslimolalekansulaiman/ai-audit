@@ -416,7 +416,7 @@ async def assign_sheet(
     session.add(
         InvestigationEvent(
             case_id=case_id,
-            event_type=EventType.DOCUMENT_UPLOADED,
+            event_type=EventType.SHEET_ASSIGNED,
             title=f"{sheet.sheet_name} assigned",
             detail={
                 "sheet_name": sheet.sheet_name,
@@ -533,7 +533,7 @@ async def detach_document(
     session.add(
         InvestigationEvent(
             case_id=case_id,
-            event_type=EventType.DOCUMENT_UPLOADED,
+            event_type=EventType.DOCUMENT_REMOVED,
             title=f"{filename} detached",
             detail={"filename": filename, "kinds": sorted(k.value for k in touched)},
             actor=actor,

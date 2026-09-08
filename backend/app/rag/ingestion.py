@@ -502,6 +502,24 @@ async def embed_corpus(
     re-ingestion.
     """
     model = embeddings.configured_model(llm)
+
+    # Retrieval refuses to use stand-in vectors - they are a hash of the words
+    # and measure nothing - so writing them would leave the corpus carrying a
+    # row per chunk that nothing ever reads, and an operator reading
+    # "340 embedded" as a warm index. Say it instead.
+    if not llm.embeddings_are_representative:
+        return {
+            "model": model,
+            "embedded": 0,
+            "skipped": len(await indexing.chunks_missing_embeddings(session, model)),
+            "reason": (
+                "The configured embedding model is the offline stand-in, whose vectors are "
+                "derived from a hash of the words rather than their meaning. Nothing was "
+                "embedded: the corpus is searchable by article number and by wording, and "
+                "meaning-based search needs a real embedding model configured."
+            ),
+        }
+
     pending = await indexing.chunks_missing_embeddings(session, model, limit=batch_limit)
     if not pending:
         return {"model": model, "embedded": 0, "already_embedded": 0}
