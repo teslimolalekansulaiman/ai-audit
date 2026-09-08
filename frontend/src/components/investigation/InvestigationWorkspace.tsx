@@ -11,7 +11,6 @@ import {
 } from '../../navigation'
 import { StateNotice } from '../StateNotice'
 import { AnalysisTab } from './AnalysisTab'
-import { CaseChat, CaseChatButton } from './CaseChat'
 import { CompletenessTab } from './CompletenessTab'
 import { RecordTaxpayerReply } from './CompletenessReplies'
 import { RoundProgressModal } from './RoundProgressModal'
@@ -64,8 +63,6 @@ export function InvestigationWorkspace({ caseId, auditPeriod, tab, onSelectTab }
   /** The round the progress modal is reporting on, and how it ended. */
   const [runningTrigger, setRunningTrigger] = useState<'INITIAL' | 'ENHANCED' | null>(null)
   const [runError, setRunError] = useState<string | null>(null)
-  const [chatOpen, setChatOpen] = useState(false)
-  const [chatQuestion, setChatQuestion] = useState('')
   const [historyOpen, setHistoryOpen] = useState(false)
   const [section, setSection] = useState<AnalysisSectionKey>(DEFAULT_ANALYSIS_SECTION)
   /** Documents holds two: what we asked for, and what came back. */
@@ -159,11 +156,6 @@ export function InvestigationWorkspace({ caseId, auditPeriod, tab, onSelectTab }
     }
   }, [caseId, refresh])
 
-  const askAi = useCallback((question: string) => {
-    setChatQuestion(question)
-    setChatOpen(true)
-  }, [])
-
   const openHistory = useCallback(() => {
     setHistoryOpen(true)
     if (timeline === null) {
@@ -220,7 +212,6 @@ export function InvestigationWorkspace({ caseId, auditPeriod, tab, onSelectTab }
           >
             History
           </button>
-          <CaseChatButton open={chatOpen} onToggle={() => setChatOpen((current) => !current)} />
           {hasRounds ? (
             <label className="flex items-center gap-2 text-xs text-slate-600">
               Round
@@ -326,7 +317,6 @@ export function InvestigationWorkspace({ caseId, auditPeriod, tab, onSelectTab }
           onSelectSection={setSection}
           hasRounds={hasRounds}
           onRefresh={refresh}
-          onAskAi={askAi}
         />
       ) : null}
 
@@ -384,15 +374,6 @@ export function InvestigationWorkspace({ caseId, auditPeriod, tab, onSelectTab }
           </div>
         </div>
       ) : null}
-
-      <CaseChat
-        caseId={caseId}
-        round={viewingRound ?? null}
-        open={chatOpen}
-        question={chatQuestion}
-        onQuestionChange={setChatQuestion}
-        onClose={() => setChatOpen(false)}
-      />
     </div>
   )
 }

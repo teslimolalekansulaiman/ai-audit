@@ -27,7 +27,6 @@ export function AnalysisTab({
   onSelectSection,
   hasRounds,
   onRefresh,
-  onAskAi,
 }: {
   caseId: string
   round: number | null
@@ -35,7 +34,6 @@ export function AnalysisTab({
   onSelectSection: (section: AnalysisSectionKey) => void
   hasRounds: boolean
   onRefresh: () => void
-  onAskAi: (question: string) => void
 }) {
   const [validation, setValidation] = useState<ValidationView | null>(null)
   const [reconciliation, setReconciliation] = useState<ReconciliationView | null>(null)
@@ -148,8 +146,7 @@ export function AnalysisTab({
               flags={flags}
               evidence={evidence}
               onRefresh={onRefresh}
-              onAskAi={onAskAi}
-            />
+              />
           </div>
         ) : (
           <StateNotice tone="loading" title="Loading" message="Fetching the issues." />

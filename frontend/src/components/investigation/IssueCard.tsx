@@ -1,9 +1,8 @@
-import { useCallback } from 'react'
 import {
   OUTCOME_LABELS, OUTCOME_STYLES, SEVERITY_STYLES, count, humanise, sar,
 } from '../../investigation/display'
 import type { FlagRow, Reassessment, Recommendation } from '../../investigation/types'
-import { ChevronIcon, SparkIcon } from '../Icons'
+import { ChevronIcon } from '../Icons'
 import { Chip, Figure } from './primitives'
 
 /**
@@ -26,7 +25,6 @@ export function IssueCard({
   requests,
   isOpen,
   onOpen,
-  onAskAi,
 }: {
   flag: FlagRow
   /** What changed since the round before, where there was one. */
@@ -36,13 +34,7 @@ export function IssueCard({
   /** Whether this is the issue the panel is showing. */
   isOpen: boolean
   onOpen: () => void
-  onAskAi: (question: string) => void
 }) {
-  const ask = useCallback(
-    () => onAskAi(`Explain the issue "${flag.title}" on this case: what was detected, and what would settle it?`),
-    [onAskAi, flag.title],
-  )
-
   const outcome = reassessment?.outcome
   const impact = flag.vatImpact
 
@@ -109,14 +101,6 @@ export function IssueCard({
           >
             <ChevronIcon className="h-3.5 w-3.5 -rotate-90" />
             View details
-          </button>
-          <button
-            type="button"
-            onClick={ask}
-            className="flex items-center gap-1.5 text-xs text-slate-500 transition hover:text-brand-700"
-          >
-            <SparkIcon className="h-3.5 w-3.5" />
-            Ask AI about this issue
           </button>
           {requests.length > 0 ? (
             <span className="text-xs text-slate-500">

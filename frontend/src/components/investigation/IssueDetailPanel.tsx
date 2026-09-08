@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useModalDismiss } from '../../hooks/useModalDismiss'
 import { investigationApi } from '../../investigation/api'
 import {
@@ -8,7 +8,7 @@ import {
 import type {
   AuditorDecisionKind, FlagDetail, FlagRow, Reassessment, Recommendation,
 } from '../../investigation/types'
-import { CloseIcon, SparkIcon } from '../Icons'
+import { CloseIcon } from '../Icons'
 import { StateNotice } from '../StateNotice'
 import { Chip, Figure, ModelText } from './primitives'
 
@@ -33,7 +33,6 @@ export function IssueDetailPanel({
   reassessment,
   requests,
   onClose,
-  onAskAi,
   onDecided,
 }: {
   caseId: string
@@ -42,7 +41,6 @@ export function IssueDetailPanel({
   reassessment?: Reassessment
   requests: Recommendation[]
   onClose: () => void
-  onAskAi: (question: string) => void
   onDecided: () => void
 }) {
   const [detail, setDetail] = useState<FlagDetail | null>(null)
@@ -59,11 +57,6 @@ export function IssueDetailPanel({
       })
     return () => { cancelled = true }
   }, [caseId, flag.flagId, round])
-
-  const ask = useCallback(
-    () => onAskAi(`Explain the issue "${flag.title}" on this case: what was detected, and what would settle it?`),
-    [onAskAi, flag.title],
-  )
 
   const outcome = reassessment?.outcome
 
@@ -124,15 +117,6 @@ export function IssueDetailPanel({
               <dd><Figure value={count(flag.recordsAffected)} /></dd>
             </div>
           </dl>
-
-          <button
-            type="button"
-            onClick={ask}
-            className="mt-2.5 flex items-center gap-1.5 text-xs text-slate-500 transition hover:text-brand-700"
-          >
-            <SparkIcon className="h-3.5 w-3.5" />
-            Ask AI about this issue
-          </button>
         </header>
 
         <div className="flex-1 space-y-4 px-6 py-5">

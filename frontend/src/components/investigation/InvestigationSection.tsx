@@ -25,14 +25,12 @@ export function InvestigationSection({
   flags,
   evidence,
   onRefresh,
-  onAskAi,
 }: {
   caseId: string
   round: number | null
   flags: FlagsView
   evidence: EvidenceView | null
   onRefresh: () => void
-  onAskAi: (question: string) => void
 }) {
   /** Requests indexed by the issue that raised them, so the ask sits with it. */
   const byIssue = useMemo(() => {
@@ -104,7 +102,6 @@ export function InvestigationSection({
             requests={byIssue.get(flag.flagCode) ?? []}
             isOpen={flag.flagId === openId}
             onOpen={() => setOpenId(flag.flagId)}
-            onAskAi={onAskAi}
           />
         ))}
       </ul>
@@ -118,7 +115,6 @@ export function InvestigationSection({
           reassessment={reassessed.get(opened.flagId)}
           requests={byIssue.get(opened.flagCode) ?? []}
           onClose={() => setOpenId(null)}
-          onAskAi={(question) => { setOpenId(null); onAskAi(question) }}
           onDecided={onRefresh}
         />
       ) : null}
