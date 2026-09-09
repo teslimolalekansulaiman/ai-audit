@@ -133,6 +133,45 @@ def _measures() -> list:
     ]
 
 
+#: How much of an error message is reported, and how many distinct ones.
+#:
+#: Truncated because a platform's error text can quote back the request that
+#: caused it, and a report prompt carries taxpayer figures. An error long
+#: enough to embed a document is an error that has already said what it is in
+#: its first line. Rule 7 is about what leaves the process, and an API response
+#: leaves it further than a log does.
+ERROR_EXCERPT = 300
+DISTINCT_ERRORS = 20
+
+
+async def _failures(session: AsyncSession, window: Any) -> Any:
+    """Distinct failures, most frequent first.
+
+    A count of errors says something is wrong; it never says what, and the
+    thing that says what has been sitting in a column nobody could read. The
+    same message appearing on one agent and not another is most of the
+    diagnosis before anybody opens the code.
+    """
+    message = func.left(LLMTraceRecord.error, ERROR_EXCERPT).label("message")
+    return (
+        await session.execute(
+            select(
+                LLMTraceRecord.role,
+                LLMTraceRecord.agent,
+                LLMTraceRecord.model,
+                message,
+                func.count().label("occurrences"),
+                func.avg(LLMTraceRecord.latency_ms).label("avg_ms"),
+                func.max(LLMTraceRecord.occurred_at).label("last_seen"),
+            )
+            .where(window, LLMTraceRecord.error.is_not(None))
+            .group_by(LLMTraceRecord.role, LLMTraceRecord.agent, LLMTraceRecord.model, message)
+            .order_by(func.count().desc())
+            .limit(DISTINCT_ERRORS)
+        )
+    ).all()
+
+
 def _stats(row: Any) -> dict[str, Any]:
     """One measured row as JSON, with nothing inferred that was not counted."""
     calls = int(row.calls or 0)
@@ -215,4 +254,16 @@ async def read_llm_usage(
         "by_kind": {row.kind: _stats(row) for row in split},
         "grouped_by": by,
         "breakdown": [{"key": str(row.key) if row.key is not None else None, **_stats(row)} for row in rows],
+        "failures": [
+            {
+                "role": row.role,
+                "agent": row.agent,
+                "model": row.model,
+                "message": row.message,
+                "occurrences": row.occurrences,
+                "avg_latency_ms": round(float(row.avg_ms)) if row.avg_ms is not None else None,
+                "last_seen": row.last_seen.isoformat() if row.last_seen else None,
+            }
+            for row in await _failures(session, window)
+        ],
     }
