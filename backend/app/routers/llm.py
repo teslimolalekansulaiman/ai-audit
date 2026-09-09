@@ -172,6 +172,15 @@ async def _failures(session: AsyncSession, window: Any) -> Any:
     ).all()
 
 
+def _key(value: Any) -> str | None:
+    """A group key as text, keeping absent distinct from empty.
+
+    A call with no agent recorded is still a call, and rendering it as "" would
+    put it in the same bucket as one whose agent was the empty string.
+    """
+    return None if value is None else str(value)
+
+
 def _stats(row: Any) -> dict[str, Any]:
     """One measured row as JSON, with nothing inferred that was not counted."""
     calls = int(row.calls or 0)
@@ -195,7 +204,14 @@ def _stats(row: Any) -> dict[str, Any]:
 @router.get("/usage")
 async def read_llm_usage(
     days: int = Query(7, ge=1, le=90, description="How many days back to measure."),
-    by: str = Query("role", description=f"Group the breakdown by one of: {', '.join(GROUPINGS)}."),
+    by: str = Query(
+        "role",
+        description=(
+            f"Group the breakdown by any of: {', '.join(GROUPINGS)}. "
+            "Several may be combined with commas - 'role,model' answers which model "
+            "served which role, which neither alone can."
+        ),
+    ),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """What this deployment has actually asked a model to do, and what it cost.
@@ -211,9 +227,20 @@ async def read_llm_usage(
     something this platform is told, and multiplying by a rate nobody supplied
     would be inventing the most quotable number on the page.
     """
-    if by not in GROUPINGS:
+    # Several dimensions at once, because the useful questions need two. "Which
+    # model served which role" is not answerable from a breakdown by either one
+    # - role alone hides that a role's calls were split across models mid-period,
+    # and model alone hides which workload spent them.
+    dimensions = [part.strip() for part in by.split(",") if part.strip()]
+    unknown = [part for part in dimensions if part not in GROUPINGS]
+    if unknown or not dimensions:
         # A closed set, so the error can name the whole of it.
-        return {"error": f"Cannot group by {by!r}. One of: {', '.join(GROUPINGS)}."}
+        return {
+            "error": (
+                f"Cannot group by {', '.join(repr(u) for u in unknown) or by!r}. "
+                f"One or more of: {', '.join(GROUPINGS)}."
+            )
+        }
 
     since = datetime.now(UTC) - timedelta(days=days)
     window = LLMTraceRecord.occurred_at >= since
@@ -234,13 +261,10 @@ async def read_llm_usage(
         )
     ).all()
 
-    column = GROUPINGS[by]
+    columns = [GROUPINGS[part].label(f"d{index}") for index, part in enumerate(dimensions)]
     rows = (
         await session.execute(
-            select(column.label("key"), *_measures())
-            .where(window)
-            .group_by(column)
-            .order_by(func.count().desc())
+            select(*columns, *_measures()).where(window).group_by(*columns).order_by(func.count().desc())
         )
     ).all()
 
@@ -252,8 +276,18 @@ async def read_llm_usage(
         },
         "totals": _stats(totals),
         "by_kind": {row.kind: _stats(row) for row in split},
-        "grouped_by": by,
-        "breakdown": [{"key": str(row.key) if row.key is not None else None, **_stats(row)} for row in rows],
+        "grouped_by": dimensions,
+        # Each dimension under its own name, and "key" as the whole of them
+        # joined - so a single-dimension breakdown reads as it always did and a
+        # combined one can be filtered on either half.
+        "breakdown": [
+            {
+                **{part: _key(getattr(row, f"d{index}")) for index, part in enumerate(dimensions)},
+                "key": " · ".join(_key(getattr(row, f"d{index}")) or "-" for index in range(len(dimensions))),
+                **_stats(row),
+            }
+            for row in rows
+        ],
         "failures": [
             {
                 "role": row.role,

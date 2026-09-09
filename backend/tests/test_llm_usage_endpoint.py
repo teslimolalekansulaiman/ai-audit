@@ -103,7 +103,7 @@ class TestTheBreakdown:
         await trace(session, role="AUDIT_REASONING_MODEL")
         await trace(session, role="AUDIT_REASONING_MODEL")
         body = (await client.get(USAGE)).json()
-        assert body["grouped_by"] == "role"
+        assert body["grouped_by"] == ["role"]
         # Ordered by call count, so the busiest is first.
         assert [row["key"] for row in body["breakdown"]] == [
             "AUDIT_REASONING_MODEL",
@@ -114,7 +114,7 @@ class TestTheBreakdown:
     async def test_every_offered_grouping_works(self, client, session, by):
         await trace(session, case_reference="VAT-2026-00001", prompt_version="1.1.0")
         body = (await client.get(USAGE, params={"by": by})).json()
-        assert body["grouped_by"] == by
+        assert body["grouped_by"] == [by]
         assert body["breakdown"][0]["calls"] == 1
 
     async def test_an_unknown_grouping_is_refused_by_name(self, client):
@@ -124,12 +124,17 @@ class TestTheBreakdown:
         assert "role" in body["error"]
 
     async def test_a_null_group_key_is_reported_as_null_not_dropped(self, client, session):
-        """A call with no agent recorded is still a call that happened."""
+        """A call with no agent recorded is still a call that happened.
+
+        The named field carries the value, so absent stays absent and is never
+        confused with the empty string. "key" is the display string beside it,
+        where a null has to render as something a person can see.
+        """
         await trace(session, agent=None)
-        body = (await client.get(USAGE, params={"by": "agent"})).json()
-        assert body["breakdown"] == [
-            {**body["breakdown"][0], "key": None}
-        ], "a row with no agent must still be counted"
+        rows = (await client.get(USAGE, params={"by": "agent"})).json()["breakdown"]
+        assert len(rows) == 1, "a row with no agent must still be counted"
+        assert rows[0]["agent"] is None
+        assert rows[0]["calls"] == 1
 
 
 class TestTheWindow:
@@ -162,3 +167,63 @@ class TestItInventsNothing:
         await trace(session, input_tokens=None, output_tokens=None, total_tokens=None)
         totals = (await client.get(USAGE)).json()["totals"]
         assert totals["total_tokens"] is None
+
+
+class TestCombinedGroupings:
+    """Which model served which role - a question neither dimension answers alone.
+
+    Grouping by role hides that a role's calls were split across two models
+    partway through the period, which is exactly what happens when a deployment
+    is repointed. Grouping by model hides which workload spent them.
+    """
+
+    async def test_two_dimensions_group_together(self, client, session):
+        await trace(session, role="EMBEDDING_MODEL", model="bge-m3")
+        await trace(session, role="EMBEDDING_MODEL", model="gemini-embedding-2")
+        await trace(session, role="EMBEDDING_MODEL", model="gemini-embedding-2")
+        body = (await client.get(USAGE, params={"by": "role,model"})).json()
+        assert body["grouped_by"] == ["role", "model"]
+        rows = {(row["role"], row["model"]): row["calls"] for row in body["breakdown"]}
+        assert rows == {
+            ("EMBEDDING_MODEL", "gemini-embedding-2"): 2,
+            ("EMBEDDING_MODEL", "bge-m3"): 1,
+        }
+
+    async def test_each_dimension_is_named_as_well_as_joined(self, client, session):
+        """Named so it can be filtered; joined so it reads as one line."""
+        await trace(session, role="AUDIT_REASONING_MODEL", model="gpt-5")
+        row = (await client.get(USAGE, params={"by": "role,model"})).json()["breakdown"][0]
+        assert row["role"] == "AUDIT_REASONING_MODEL"
+        assert row["model"] == "gpt-5"
+        assert row["key"] == "AUDIT_REASONING_MODEL · gpt-5"
+
+    async def test_tokens_are_summed_within_the_combination(self, client, session):
+        await trace(session, role="AUDIT_REASONING_MODEL", model="gpt-5", total_tokens=100)
+        await trace(session, role="AUDIT_REASONING_MODEL", model="gpt-5", total_tokens=250)
+        await trace(session, role="AUDIT_REASONING_MODEL", model="other", total_tokens=7)
+        rows = {
+            row["model"]: row["total_tokens"]
+            for row in (await client.get(USAGE, params={"by": "role,model"})).json()["breakdown"]
+        }
+        assert rows == {"gpt-5": 350, "other": 7}
+
+    async def test_whitespace_and_empty_parts_are_tolerated(self, client, session):
+        await trace(session)
+        body = (await client.get(USAGE, params={"by": " role , model ,"})).json()
+        assert body["grouped_by"] == ["role", "model"]
+
+    async def test_one_bad_dimension_refuses_the_whole_request(self, client):
+        """Naming only the offending part, rather than the whole string."""
+        body = (await client.get(USAGE, params={"by": "role,nonsense"})).json()
+        assert "'nonsense'" in body["error"]
+        assert "role" in body["error"]
+
+    async def test_an_empty_grouping_is_refused(self, client):
+        assert "Cannot group by" in (await client.get(USAGE, params={"by": " , "})).json()["error"]
+
+    async def test_a_null_half_of_a_pair_is_kept_distinct(self, client, session):
+        """A call with no agent is still a call, and not the empty string."""
+        await trace(session, agent=None, model="gpt-5")
+        row = (await client.get(USAGE, params={"by": "agent,model"})).json()["breakdown"][0]
+        assert row["agent"] is None
+        assert row["key"] == "- · gpt-5"
