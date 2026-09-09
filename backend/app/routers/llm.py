@@ -1,23 +1,44 @@
-"""LLM configuration introspection.
+"""LLM configuration and usage introspection.
 
 Lets an operator confirm what a deployment is actually pointed at - target
-platform, adapter, and the model behind each logical role - without shell
-access. Credentials are never included: :meth:`LLMSettings.describe` reports
-only whether a key is present.
+platform, adapter, and the model behind each logical role - and what it has
+actually been doing, without shell access. Credentials are never included:
+:meth:`LLMSettings.describe` reports only whether a key is present.
 
-Note for production: this endpoint reveals deployment names and should sit
-behind the same authentication as the rest of the API once that exists.
+Note for production: these endpoints reveal deployment names and usage volumes
+and should sit behind the same authentication as the rest of the API once that
+exists.
 """
 
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy import Integer, case, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..db import get_session
 from ..llm import get_llm_service
+from ..models import LLMTraceRecord
 
 router = APIRouter(prefix="/llm", tags=["llm"])
+
+#: What a usage breakdown may be grouped by, and the column that does it.
+#: A closed set, because the grouping reaches SQL - an open one would be an
+#: injection surface, and there is no question worth asking that needs it.
+GROUPINGS: dict[str, Any] = {
+    "role": LLMTraceRecord.role,
+    "model": LLMTraceRecord.model,
+    "agent": LLMTraceRecord.agent,
+    "case": LLMTraceRecord.case_reference,
+    "prompt_version": LLMTraceRecord.prompt_version,
+    "day": func.date(LLMTraceRecord.occurred_at),
+}
+
+#: The role the embedding path records itself under. Named once here so the
+#: split between generation and embeddings is not a string repeated in three
+#: places that drift apart.
+EMBEDDING_ROLE = "EMBEDDING_MODEL"
 
 
 @router.get("/config")
@@ -88,4 +109,110 @@ async def read_llm_readiness(session: AsyncSession = Depends(get_session)) -> di
         # it can pose these questions, and Python answers them.
         "tools": described(),
         "read_only_in_conversation": all(not tool.mutates for tool in tools_for(ToolCapability.CHAT)),
+    }
+
+
+def _measures() -> list:
+    """The columns every usage row reports, in one place.
+
+    Errors and fallbacks are counted rather than rated here; the rate is
+    computed once the counts are known, because a rate over zero calls is not
+    zero - it is undefined, and reporting it as zero would say a model that was
+    never called never failed.
+    """
+    return [
+        func.count().label("calls"),
+        func.count(LLMTraceRecord.error).label("errors"),
+        func.sum(cast(LLMTraceRecord.fallback_used, Integer)).label("fallbacks"),
+        func.sum(LLMTraceRecord.input_tokens).label("input_tokens"),
+        func.sum(LLMTraceRecord.output_tokens).label("output_tokens"),
+        func.sum(LLMTraceRecord.total_tokens).label("total_tokens"),
+        func.avg(LLMTraceRecord.latency_ms).label("avg_ms"),
+        func.percentile_disc(0.95).within_group(LLMTraceRecord.latency_ms).label("p95_ms"),
+        func.max(LLMTraceRecord.latency_ms).label("max_ms"),
+    ]
+
+
+def _stats(row: Any) -> dict[str, Any]:
+    """One measured row as JSON, with nothing inferred that was not counted."""
+    calls = int(row.calls or 0)
+    errors = int(row.errors or 0)
+    return {
+        "calls": calls,
+        "errors": errors,
+        # None rather than 0.0 on an empty population: a rate needs something
+        # to be a rate of, and "0% failed" about no calls is a false statement.
+        "error_rate": round(errors / calls, 4) if calls else None,
+        "fallbacks": int(row.fallbacks or 0),
+        "input_tokens": int(row.input_tokens) if row.input_tokens is not None else None,
+        "output_tokens": int(row.output_tokens) if row.output_tokens is not None else None,
+        "total_tokens": int(row.total_tokens) if row.total_tokens is not None else None,
+        "avg_latency_ms": round(float(row.avg_ms)) if row.avg_ms is not None else None,
+        "p95_latency_ms": int(row.p95_ms) if row.p95_ms is not None else None,
+        "max_latency_ms": int(row.max_ms) if row.max_ms is not None else None,
+    }
+
+
+@router.get("/usage")
+async def read_llm_usage(
+    days: int = Query(7, ge=1, le=90, description="How many days back to measure."),
+    by: str = Query("role", description=f"Group the breakdown by one of: {', '.join(GROUPINGS)}."),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """What this deployment has actually asked a model to do, and what it cost.
+
+    Every model call - generation and embedding alike - writes a trace row in
+    its own transaction, so this counts the calls that were made rather than
+    the ones whose surrounding work happened to succeed. A round that crashed
+    still shows the calls it made before it died, which is exactly when
+    somebody wants to know.
+
+    Tokens are reported as they came back from the platform and are ``null``
+    where it did not report them. No cost is computed: a price per token is not
+    something this platform is told, and multiplying by a rate nobody supplied
+    would be inventing the most quotable number on the page.
+    """
+    if by not in GROUPINGS:
+        # A closed set, so the error can name the whole of it.
+        return {"error": f"Cannot group by {by!r}. One of: {', '.join(GROUPINGS)}."}
+
+    since = datetime.now(UTC) - timedelta(days=days)
+    window = LLMTraceRecord.occurred_at >= since
+
+    totals = (await session.execute(select(*_measures()).where(window))).one()
+
+    # Generation and embeddings are different workloads with different shapes -
+    # one is slow and expensive per call, the other fast and numerous - and an
+    # average across both describes neither.
+    split = (
+        await session.execute(
+            select(
+                case((LLMTraceRecord.role == EMBEDDING_ROLE, "embedding"), else_="generation").label("kind"),
+                *_measures(),
+            )
+            .where(window)
+            .group_by("kind")
+        )
+    ).all()
+
+    column = GROUPINGS[by]
+    rows = (
+        await session.execute(
+            select(column.label("key"), *_measures())
+            .where(window)
+            .group_by(column)
+            .order_by(func.count().desc())
+        )
+    ).all()
+
+    return {
+        "window": {
+            "days": days,
+            "from": since.isoformat(),
+            "to": datetime.now(UTC).isoformat(),
+        },
+        "totals": _stats(totals),
+        "by_kind": {row.kind: _stats(row) for row in split},
+        "grouped_by": by,
+        "breakdown": [{"key": str(row.key) if row.key is not None else None, **_stats(row)} for row in rows],
     }
