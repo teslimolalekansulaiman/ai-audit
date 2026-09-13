@@ -215,6 +215,33 @@ class TestFindingTheHeaderRow:
         rows = [["some prose"], ["more prose"]]
         assert find_header_row(rows, SALES) is None
 
+    def test_two_plausible_columns_for_one_field_still_identifies_the_header(self):
+        """Ambiguity is evidence the row is the header, not evidence against.
+
+        Only a header row has several columns that all look like the invoice
+        date. Scoring it at zero threw away whole documents: the sheet came
+        back "No header row could be identified - the sheet may hold a
+        different document type", when the header was sitting there and the
+        only open question was which of two columns to bind. That question has
+        a screen, and the file never reached it.
+        """
+        rows = [
+            ["Invoice No", "Invoice Date", "Due Date", "Customer", "Net Amount", "VAT Amount"],
+            ["INV-0001", "2025-01-05", "2025-02-04", "Acme", 1000, 150],
+        ]
+        assert find_header_row(rows, SALES) == 0
+
+    def test_a_clean_header_still_beats_a_banner_that_merely_looks_ambiguous(self):
+        """The reason the old scoring was cautious. Counting ambiguity must not
+        let a title block outscore the row that actually names the columns."""
+        rows = [
+            ["Invoice Date summary and Invoice Date detail", None, None],
+            [],
+            ["Invoice No", "Invoice Date", "Customer", "Net Amount", "VAT Amount"],
+            ["INV-0001", "2025-01-05", "Acme", 1000, 150],
+        ]
+        assert find_header_row(rows, SALES) == 2
+
 
 class TestConfirmationAndMemory:
     def test_the_auditor_choice_wins_over_the_score(self):

@@ -78,19 +78,26 @@ CORE_PACK: tuple[DocumentKind, ...] = (
 
 #: Kinds that always have a place on the pack, whether or not one is attached.
 #:
-#: The three core documents, both directions of the customs register, and the
-#: trial balance. None of the latter three is part of the core VAT arithmetic -
-#: a return reconciles against the two registers with or without them - so they
-#: are not in :data:`CORE_PACK` and the readiness message does not count them
-#: against it. But all are read as data, checked by their own rules, and asked
-#: for often enough that a slot which only appears once something has been
-#: dropped on it is a slot an auditor does not know exists. Anything else
-#: appears once a sheet is assigned to it.
+#: The three core documents, both directions of the customs register, the trial
+#: balance and the bank statement. None of the latter four is part of the core
+#: VAT arithmetic - a return reconciles against the two registers with or
+#: without them - so they are not in :data:`CORE_PACK` and the readiness message
+#: does not count them against it. But all are read as data, checked by their
+#: own rules, and asked for often enough that a slot which only appears once
+#: something has been dropped on it is a slot an auditor does not know exists.
+#: Anything else appears once a sheet is assigned to it.
+#:
+#: The bank statement makes that argument better than anything already here:
+#: twelve rules require one - the deposit reconciliations, the VAT control
+#: account checks and a cut-off test - and every one of them reported NOT_RUN on
+#: every case, because the only way to reach the slot was to already know it
+#: existed.
 PINNED_SLOTS: tuple[DocumentKind, ...] = (
     *CORE_PACK,
     DocumentKind.CUSTOMS_IMPORT,
     DocumentKind.CUSTOMS_EXPORT,
     DocumentKind.TRIAL_BALANCE,
+    DocumentKind.BANK_STATEMENT,
 )
 
 #: Kinds an auditor can attach to the pack, in display order. Everything the

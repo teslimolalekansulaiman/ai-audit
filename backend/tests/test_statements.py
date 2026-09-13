@@ -210,3 +210,87 @@ class TestDelimitedFiles:
         balance = parse_trial_balance(b"\xef\xbb\xbf" + text.encode())
         assert balance.error is None
         assert balance.accounts[0].gl_account_code == "1100"
+
+
+class TestTheBankStatementHasASlotAndAWayThrough:
+    """Twelve rules require a bank statement: the deposit reconciliations, the
+    VAT control account checks and a cut-off test. Every one of them reported
+    NOT_RUN on every case, because the only way to reach the slot an auditor
+    would drop a statement onto was to already know it existed.
+    """
+
+    def test_the_slot_is_pinned_like_the_other_documents_that_carry_rules(self):
+        from app.domain.documents import PINNED_SLOTS, DocumentKind
+
+        assert DocumentKind.BANK_STATEMENT in PINNED_SLOTS
+
+    def test_the_rules_that_need_one_are_worth_a_slot(self):
+        """Stated as a count rather than a list: if the rulebook stops needing a
+        bank statement, the case for the slot goes with it and this says so."""
+        from app.domain.documents import DocumentKind
+        from app.rules.rulebook import rulebook
+
+        needing = [
+            rule
+            for rule in rulebook().rules
+            if DocumentKind.BANK_STATEMENT in tuple(getattr(rule, "required_documents", ()) or ())
+        ]
+        assert len(needing) >= 10
+
+    def test_a_statement_the_mapper_cannot_fully_bind_still_carries_its_mapping(self):
+        """The error tells the auditor to confirm which column holds each
+        field. Until the parser carried its mapping, nothing stored one for a
+        statement - so the remedy the message named did not exist, and the file
+        was a dead end with an instruction on it."""
+        from app.ingest.statements import parse_bank_statement
+
+        parsed = parse_bank_statement(_two_date_columns())
+        assert parsed.error, "two date columns is exactly the case that needs confirming"
+        assert parsed.mapping is not None, "no mapping means no confirmation screen"
+        assert parsed.header_row is not None, "the header row was found; only the binding is open"
+
+    def test_a_statement_that_binds_cleanly_carries_its_mapping_too(self):
+        from app.ingest.statements import parse_bank_statement
+
+        parsed = parse_bank_statement(_clean_statement())
+        assert parsed.error is None
+        assert parsed.mapping is not None and parsed.mapping.complete
+
+
+def _sheet(rows: list[list[object]]) -> bytes:
+    from io import BytesIO
+
+    from openpyxl import Workbook
+
+    book = Workbook()
+    sheet = book.active
+    for row in rows:
+        sheet.append(row)
+    buffer = BytesIO()
+    book.save(buffer)
+    return buffer.getvalue()
+
+
+def _two_date_columns() -> bytes:
+    """A statement carrying a transaction date beside a value date.
+
+    Deliberately in English and deliberately ordinary: the defect this covers
+    is not about any one file or language, it is about a schema field having
+    more than one plausible column - which is common enough that refusing the
+    whole sheet over it was throwing away documents the platform could read.
+    """
+    return _sheet(
+        [
+            ["Transaction Date", "Value Date", "Description", "Debit", "Credit", "Balance"],
+            ["2025-01-05", "2025-01-06", "Transfer from Acme", None, 1000, 1000],
+        ]
+    )
+
+
+def _clean_statement() -> bytes:
+    return _sheet(
+        [
+            ["Transaction Date", "Description", "Debit", "Credit", "Balance"],
+            ["2025-01-05", "Transfer from Acme", None, 1000, 1000],
+        ]
+    )

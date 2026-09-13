@@ -459,9 +459,7 @@ def _bound_count(headers: list[object], kind: DocumentKind) -> int:
     """How many canonical fields this header row actually binds."""
     mapping = map_headers(headers, kind)
     return sum(
-        1
-        for binding in mapping.bindings
-        if binding.resolution in (Resolution.MATCHED, Resolution.PROFILE)
+        1 for binding in mapping.bindings if binding.resolution in (Resolution.MATCHED, Resolution.PROFILE)
     )
 
 
@@ -477,6 +475,19 @@ def header_at(rows: list[list[object]], index: int, kind: DocumentKind) -> list[
         return row
     composed = compose(list(rows[index - 1]), row)
     return composed if _bound_count(composed, kind) > _bound_count(row, kind) else row
+
+
+#: Resolutions that count as evidence a row is the header.
+#:
+#: Ambiguity is deliberately worth as much as a clean match *for this question*.
+#: Finding the header row and binding its columns are different problems: the
+#: first asks "does this row name the schema's fields", and two columns that
+#: both look like the transaction date answer it more strongly than one, not
+#: less. Which of the two is the date is the mapping screen's question, and it
+#: cannot be asked at all until the row is found.
+#:
+#: An unresolved field is the absence of evidence and counts nothing.
+_HEADERISH: frozenset[Resolution] = frozenset({Resolution.MATCHED, Resolution.PROFILE, Resolution.AMBIGUOUS})
 
 
 def find_header_row(rows: list[list[object]], kind: DocumentKind, *, scan: int = HEADER_SCAN) -> int | None:
@@ -510,11 +521,13 @@ def find_header_row(rows: list[list[object]], kind: DocumentKind, *, scan: int =
         headers = header_at(rows, index, kind)
         mapping = map_headers(headers, kind, header_row=index)
         bound = mapping.by_field()
-        hits = sum(
-            1
-            for name in required
-            if (b := bound.get(name)) and b.resolution in (Resolution.MATCHED, Resolution.PROFILE)
-        )
+        # Ambiguous counts. It cost whole documents: a statement carrying a
+        # transaction date beside a due date, or a description beside a memo
+        # field, scored zero on both of its required fields and was refused with
+        # "No header row could be identified" - when the header row was sitting
+        # there and the only open question was which of two columns to bind.
+        # The auditor has a screen for that question and never reached it.
+        hits = sum(1 for name in required if (b := bound.get(name)) and b.resolution in _HEADERISH)
         others = sum(
             1
             for b in mapping.bindings

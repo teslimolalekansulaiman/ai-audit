@@ -604,6 +604,16 @@ def _ingest_bank_statement(
         label = f"{document.filename} / {sheet.sheet_name}"
         offset = index * _ROW_BLOCK
         names.append(sheet.sheet_name)
+
+        # The mapping describes the shape, and every sheet of a kind shares it,
+        # so it is recorded once - from the first sheet that reached a header
+        # row. Recorded even when the parse failed for want of a required
+        # column, because that is exactly the case the mapping screen exists to
+        # settle: the parser has already said which columns it could not bind,
+        # and an auditor told to confirm them needs somewhere to do it.
+        if parsed.mapping is not None and not sheet.mapping:
+            sheet.mapping = parsed.mapping.as_dict()
+            sheet.mapping_fingerprint = parsed.mapping.fingerprint
         if parsed.error:
             errors.append(f"{label}: {parsed.error}")
             continue
@@ -677,6 +687,14 @@ def _ingest_trial_balance(
         label = f"{document.filename} / {sheet.sheet_name}"
         offset = index * _ROW_BLOCK
         names.append(sheet.sheet_name)
+
+        # As on the statement above, and for the same reason: the trial balance
+        # is a pinned slot an auditor can reach today, and it sent them to a
+        # confirmation screen that had nothing to confirm.
+        if parsed.mapping is not None and not sheet.mapping:
+            sheet.mapping = parsed.mapping.as_dict()
+            sheet.mapping_fingerprint = parsed.mapping.fingerprint
+
         if parsed.error:
             errors.append(f"{label}: {parsed.error}")
             continue

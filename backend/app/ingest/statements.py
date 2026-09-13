@@ -18,6 +18,7 @@ from decimal import Decimal
 
 from ..domain.documents import DocumentKind
 from ..domain.money import quantise, total
+from .mapper import Mapping
 from .tabular import ParsedTable, SkippedRow, parse_table
 
 #: Markers a statement uses when it writes one amount column and puts the
@@ -57,6 +58,12 @@ class ParsedStatement:
     missing_fields: list[str] = field(default_factory=list)
     #: Headers the file carried that no canonical field was bound to.
     unmapped_columns: list[str] = field(default_factory=list)
+    #: How the columns were bound, carried so the auditor can settle what the
+    #: mapper could not. Without it a statement whose date column is one of two
+    #: candidates is told to "confirm which column holds each" and offered no
+    #: screen on which to confirm it - the error names the remedy and the
+    #: remedy does not exist.
+    mapping: Mapping | None = None
     opening_balance: Decimal | None = None
     closing_balance: Decimal | None = None
     error: str | None = None
@@ -121,6 +128,9 @@ class ParsedTrialBalance:
     missing_fields: list[str] = field(default_factory=list)
     #: Headers the file carried that no canonical field was bound to.
     unmapped_columns: list[str] = field(default_factory=list)
+    #: As on the statement above: carried so a binding the mapper could not
+    #: settle has a screen to be settled on.
+    mapping: Mapping | None = None
     error: str | None = None
 
     @property
@@ -159,6 +169,7 @@ def parse_bank_statement(
             kind=DocumentKind.BANK_STATEMENT,
             sheet_name=table.sheet_name,
             header_row=table.mapping.header_row if table.mapping else None,
+            mapping=table.mapping,
             skipped=list(table.skipped),
             unmapped_columns=table.unmapped_columns,
             error=table.error,
@@ -187,6 +198,7 @@ def parse_bank_statement(
         kind=DocumentKind.BANK_STATEMENT,
         sheet_name=table.sheet_name,
         header_row=table.mapping.header_row,
+        mapping=table.mapping,
         lines=lines,
         skipped=list(table.skipped),
         missing_fields=_unbound(table),
@@ -205,6 +217,7 @@ def parse_trial_balance(
             kind=DocumentKind.TRIAL_BALANCE,
             sheet_name=table.sheet_name,
             header_row=table.mapping.header_row if table.mapping else None,
+            mapping=table.mapping,
             skipped=list(table.skipped),
             unmapped_columns=table.unmapped_columns,
             error=table.error,
@@ -230,6 +243,7 @@ def parse_trial_balance(
         kind=DocumentKind.TRIAL_BALANCE,
         sheet_name=table.sheet_name,
         header_row=table.mapping.header_row,
+        mapping=table.mapping,
         accounts=accounts,
         skipped=list(table.skipped),
         missing_fields=_unbound(table),
