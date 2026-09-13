@@ -16,6 +16,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Protocol
 
+from ..domain.accounts import AccountRole
 from ..domain.documents import DocumentKind
 from ..domain.money import MaterialityPolicy, TolerancePolicy, standard_rate_on
 from ..investigation.enums import DatasetKind, RuleCategory, RuleStatus, Severity
@@ -161,6 +162,11 @@ class LedgerAccountView:
     period_credit: Decimal | None
     closing_debit: Decimal | None
     closing_credit: Decimal | None
+    #: What an auditor confirmed this account is for, or None where they have
+    #: not yet. None is the state the gate exists for: an account whose role a
+    #: model proposed and nobody confirmed is not one a reconciliation may use,
+    #: and a rule reading this must decline rather than fall back to the name.
+    role: AccountRole | None = None
 
     @property
     def reference(self) -> str:
@@ -178,9 +184,13 @@ class LedgerAccountView:
     def matches(self, *words: str) -> bool:
         """Whether the account name or code mentions any of these words.
 
-        How a VAT control account is found: there is no standard code, so the
-        name is the only handle, and a rule that hard-coded one chart of
-        accounts would work for exactly one taxpayer.
+        Nothing in the application calls this, and nothing should. It was the
+        first attempt at finding a VAT control account and it is the defect the
+        confirmed role exists to replace: there is no standard chart of
+        accounts, so a word list over the names works for exactly the charts it
+        was written against and mis-maps every other one in silence. Kept only
+        because removing a public helper is a separate change from the one that
+        made it unnecessary; :attr:`role` is what a rule reads.
         """
         haystack = f"{self.gl_account_code or ''} {self.account_name or ''}".lower()
         return any(word.lower() in haystack for word in words)
@@ -197,7 +207,29 @@ class LedgerView:
     total_credits: Decimal = Decimal("0.00")
 
     def find(self, *words: str) -> list[LedgerAccountView]:
+        """Accounts whose name mentions a word. See :meth:`LedgerAccountView.matches`
+        for why nothing calls this and nothing should."""
         return [account for account in self.accounts if account.matches(*words)]
+
+    def by_role(self, *roles: AccountRole) -> list[LedgerAccountView]:
+        """The accounts an auditor confirmed as one of these roles.
+
+        Confirmed only. An account whose role was proposed and not settled is
+        absent from every one of these lists, which is what makes a rule reading
+        them decline rather than analyse on a reading nobody signed.
+        """
+        wanted = set(roles)
+        return [account for account in self.accounts if account.role in wanted]
+
+    @property
+    def awaiting_a_role(self) -> list[LedgerAccountView]:
+        """Accounts nobody has confirmed. What a declining rule counts."""
+        return [account for account in self.accounts if account.role is None]
+
+    @property
+    def roles_confirmed(self) -> bool:
+        """Whether every account on this trial balance has been settled."""
+        return bool(self.accounts) and not self.awaiting_a_role
 
 
 @dataclass(slots=True)

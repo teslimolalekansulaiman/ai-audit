@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import services
-from ..ai import AskedForAgent, TaxpayerReplyAgent
+from ..ai import AccountRoleAgent, AskedForAgent, TaxpayerReplyAgent
 from ..db import get_session
 from ..domain.documents import (
     DOCUMENT_KIND_LABELS,
@@ -23,6 +23,7 @@ from ..identity import Actor
 from ..ingest.classify import check_consistency
 from ..ingest.workbook import read_sheet
 from ..investigation import (
+    account_roles,
     agent_service,
     ask_review,
     breakdown,
@@ -936,6 +937,60 @@ async def confirm_mapping(
         )
     await session.commit()
     return settled
+
+
+@router.get("/documents/account-roles", response_model=S.AccountRoleWorkView)
+async def read_account_roles(case_id: uuid.UUID, session: AsyncSession = Depends(get_session)):
+    """Every account of the taxpayer's chart, with a role proposed for any that has none.
+
+    This is the gate. Nothing a model reads out of a chart of accounts reaches
+    a reconciliation until an auditor has looked at this list and confirmed it,
+    and the checks that read the books decline until they have.
+
+    Opening the screen is what triggers the reading, as it is for the ask
+    review: GET is not normally expected to have a side effect, but the
+    alternative is a review screen with nothing on it and a button to fill it,
+    which is a worse version of the same trip. Accounts already confirmed - on
+    this case or on an earlier one for the same taxpayer - cost nothing here,
+    which is what makes remembering worth doing.
+    """
+    case = await _require_case(session, case_id)
+    llm, _sink = build_traced_llm_service()
+    view = await account_roles.work_view(
+        session, case_id, agent=AccountRoleAgent(llm), case_number=case.case_number
+    )
+    await session.commit()
+    return view
+
+
+@router.post("/documents/account-roles", response_model=S.AccountRoleWorkView)
+async def confirm_account_roles(
+    case_id: uuid.UUID,
+    payload: S.ConfirmAccountRolesBody,
+    actor: Actor,
+    session: AsyncSession = Depends(get_session),
+):
+    """Records what the auditor settled, and remembers it for this taxpayer.
+
+    Remembered against the account's name as well as its code, so the next case
+    for the same taxpayer inherits the decision while an account that has been
+    renamed under the same code comes back to be looked at - which is the case
+    worth being strict about, because a rename usually means the account now
+    holds something else.
+    """
+    await _require_case(session, case_id)
+    payload.confirmed_by = actor  # the caller's claim is not evidence
+    try:
+        await account_roles.confirm(
+            session, case_id, choices=dict(payload.choices), confirmed_by=actor
+        )
+    except ValueError as error:
+        raise HTTPException(
+            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(error)
+        ) from error
+    view = await account_roles.work_view(session, case_id)
+    await session.commit()
+    return view
 
 
 @router.get("/exceptions", response_model=S.ExceptionLogView)

@@ -37,6 +37,7 @@ from sqlalchemy.dialects.postgresql import UUID as PgUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ..db import Base
+from ..domain.accounts import AccountRole
 from ..domain.documents import DocumentKind
 from .enums import (
     AgentRunStatus,
@@ -69,6 +70,7 @@ from .enums import (
     ReportStatus,
     RequestItemStatus,
     RequestStatus,
+    RoleSource,
     RoundStatus,
     RoundTrigger,
     RuleCategory,
@@ -1747,6 +1749,98 @@ class MappingProfile(Base):
     headers: Mapped[list] = mapped_column(ARRAY(Text), nullable=False, default=list)
     label: Mapped[str] = mapped_column(String(200), nullable=False, default="")
     confirmed_by: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    times_used: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = _now()
+
+
+class CaseAccountRole(Base):
+    """What one account in this case's trial balance was taken to be.
+
+    The working state of the mapping screen: one row per account code on the
+    case, holding what was proposed, where the proposal came from, and what the
+    auditor settled. Kept per case rather than only per taxpayer because two
+    cases against the same taxpayer can be open at once, and because the history
+    of a case has to be able to say what was proposed to the auditor who worked
+    it, not only what they decided.
+
+    The confirmation is what every rule reads. A row with no ``confirmed_role``
+    has been read and not yet reviewed, and nothing analyses on it.
+    """
+
+    __tablename__ = "case_account_roles"
+    __table_args__ = (UniqueConstraint("case_id", "account_code", name="uq_case_account_role"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    case_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("audit_cases.id", ondelete="CASCADE"), index=True
+    )
+    #: The trial balance version the account was read from. Null once the
+    #: dataset it came from has been superseded, which does not invalidate a
+    #: confirmation: the auditor decided about an account, not about a file.
+    dataset_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("datasets.id", ondelete="SET NULL"), nullable=True
+    )
+    account_code: Mapped[str] = mapped_column(String(64), nullable=False)
+    account_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    #: A hash of the name as it was when this row was written. What makes a
+    #: renamed account come back for review rather than inherit a decision made
+    #: about something that was called something else.
+    name_fingerprint: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+
+    proposed_role: Mapped[AccountRole | None] = mapped_column(
+        SAEnum(AccountRole, name="account_role"), nullable=True
+    )
+    proposed_from: Mapped[RoleSource] = mapped_column(
+        SAEnum(RoleSource, name="role_source"), nullable=False, default=RoleSource.NONE
+    )
+    #: Why, in the words whatever proposed it used. Never a confidence number:
+    #: a reason is something an auditor can disagree with and a number is not.
+    proposed_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+    confirmed_role: Mapped[AccountRole | None] = mapped_column(
+        SAEnum(AccountRole, name="account_role"), nullable=True
+    )
+    confirmed_by: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    created_at: Mapped[datetime] = _now()
+    updated_at: Mapped[datetime] = _now()
+
+
+class TaxpayerAccountRole(Base):
+    """A role an auditor confirmed against one account of one taxpayer's books.
+
+    Keyed on the taxpayer rather than on a layout, which is the opposite of how
+    column mappings are remembered and right for the opposite reason. A column
+    layout belongs to an accounting system and is shared by every client of it;
+    a chart of accounts belongs to the taxpayer, and two firms using the same
+    software number their revenue differently.
+
+    A code whose account has been renamed misses on the name fingerprint and
+    comes back to be reviewed. That is the case worth being strict about: an
+    account renamed from `Suspense` to `Other revenue` has almost certainly
+    changed what it holds, and inheriting the old decision would carry a
+    confirmation forward onto something nobody confirmed.
+    """
+
+    __tablename__ = "taxpayer_account_roles"
+    __table_args__ = (
+        UniqueConstraint("taxpayer_id", "account_code", name="uq_taxpayer_account_role"),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    taxpayer_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("taxpayers.id", ondelete="CASCADE"), index=True
+    )
+    account_code: Mapped[str] = mapped_column(String(64), nullable=False)
+    account_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    name_fingerprint: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    role: Mapped[AccountRole] = mapped_column(
+        SAEnum(AccountRole, name="account_role"), nullable=False
+    )
+    confirmed_by: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    confirmed_at: Mapped[datetime] = _now()
     times_used: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = _now()

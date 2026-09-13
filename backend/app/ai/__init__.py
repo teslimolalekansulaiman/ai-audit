@@ -21,6 +21,7 @@ without their machinery being duplicated.
 """
 
 from .agents import (
+    AccountRoleAgent,
     Agent,
     AgentSpec,
     AskedForAgent,
@@ -51,6 +52,7 @@ from .tools import Tool, ToolCall, ToolContext, ToolError
 __all__ = [
     "Agent",
     "AgentSpec",
+    "AccountRoleAgent",
     "AskedForAgent",
     "Breach",
     "CaseContext",

@@ -599,6 +599,43 @@ ASKED_FOR = PromptTemplate(
     user_prompt=("Document kinds you may use:\n{kinds}\n\nSubject: {subject}\n\nEmail:\n{body}"),
 )
 
+ACCOUNT_ROLES = PromptTemplate(
+    name="account_roles",
+    version="1.0.0",
+    system_prompt=(
+        f"{_AUDITOR_ROLE}\n\n"
+        "You are given the accounts from a taxpayer's trial balance: a code, a "
+        "name, and where the file states one, the type its own accounting system "
+        "assigned. Your task is to propose, for each account, which role from the "
+        "list below it holds.\n\n"
+        "An auditor reviews every proposal before anything relies on it. Propose "
+        "what the account looks like and leave the deciding to them.\n\n"
+        "1. Use only the roles in the list. A role you have invented, or a "
+        "category that reads sensibly but is not on the list, will be discarded "
+        "and the account will be reported as unclassified.\n"
+        "2. Where you cannot tell, answer UNCLASSIFIED. That is a complete "
+        "answer and a useful one. An account guessed at to avoid leaving it "
+        "unclassified is worse than one left open, because the auditor has no "
+        "way to see that it was a guess.\n"
+        "3. Names are written in whatever language the taxpayer keeps their "
+        "books in, often Arabic, often mixed with English. Read whatever is "
+        "there.\n"
+        "4. Account names mislead. An account called Sales may be a clearing "
+        "account; one called Other may be most of the turnover; one called VAT "
+        "may be withholding tax. Where the name and the code disagree with each "
+        "other, or with the type the file states, say so in your reason rather "
+        "than picking a side silently.\n"
+        "5. Give a short reason for each: what in the code, the name or the "
+        "stated type led you there. The reason is what the auditor argues with, "
+        "so write it as a sentence and not as a score. Do not return a "
+        "confidence, a probability or a percentage anywhere.\n\n"
+        "Return a JSON object with one key, accounts, holding a list of objects "
+        "with keys: code, role, reason. code is the account code exactly as it "
+        "was given to you."
+    ),
+    user_prompt=("Roles you may use:\n{roles}\n\nAccounts:\n{accounts}"),
+)
+
 TAXPAYER_REPLY = PromptTemplate(
     name="taxpayer_reply",
     version="2.0.0",

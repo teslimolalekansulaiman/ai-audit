@@ -53,6 +53,29 @@ RAN_STATUSES: tuple[RuleStatus, ...] = (
 )
 
 
+class RoleSource(StrEnum):
+    """Where an account's proposed role came from.
+
+    Carried because the four are not equally strong evidence and an auditor
+    reviewing a hundred accounts needs to know which is which. A role the file
+    itself stated is the taxpayer's own assertion; one remembered from an
+    earlier case is an auditor's own past decision; one a model proposed is a
+    reading. None of them is relied on until it is confirmed, and after that the
+    source says what was confirmed rather than guessed at.
+    """
+
+    #: The trial balance carried an account type column and this is what it said.
+    FILE = "FILE"
+    #: Confirmed against this account on an earlier case for the same taxpayer.
+    REMEMBERED = "REMEMBERED"
+    #: Read from the account's code and name by a model.
+    MODEL = "MODEL"
+    #: Chosen or corrected by the auditor on this case.
+    AUDITOR = "AUDITOR"
+    #: Nothing proposed one. Not a failure - an account nobody could place.
+    NONE = "NONE"
+
+
 class RuleCategory(StrEnum):
     VAT_RETURN = "VAT_RETURN"
     SALES = "SALES"

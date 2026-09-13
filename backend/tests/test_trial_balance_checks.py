@@ -28,6 +28,7 @@ from decimal import Decimal
 
 import pytest
 
+from app.domain.accounts import AccountRole
 from app.domain.money import MaterialityPolicy, TolerancePolicy
 from app.investigation.enums import DatasetKind, RuleStatus
 from app.rules.registry import (
@@ -42,6 +43,19 @@ from app.rules.registry import (
 D = Decimal
 
 
+#: How the file's own type column maps onto a confirmed role, for the fixtures
+#: below. Not a mapping the engine performs: the classification screen proposes
+#: the file's stated type and an auditor confirms it, and these tests stand
+#: downstream of that having happened.
+_CONFIRMED = {
+    "REVENUE": AccountRole.REVENUE_TRADING,
+    "OUTPUT_VAT": AccountRole.VAT_OUTPUT,
+    "INPUT_VAT": AccountRole.VAT_INPUT,
+    "EXPENSE": AccountRole.EXPENSE_OPERATING,
+    "ASSET": AccountRole.RECEIVABLES,
+}
+
+
 def account(
     row: int,
     code: str,
@@ -50,12 +64,31 @@ def account(
     *,
     period: tuple[str, str] | None = None,
     closing: tuple[str, str] | None = None,
+    role: AccountRole | None = _CONFIRMED,
 ) -> LedgerAccountView:
-    """One trial balance line, in the shape orchestrator.py:223 builds."""
+    """One trial balance line, in the shape orchestrator.py builds.
+
+    ``role`` defaults to the role an auditor would have confirmed for an account
+    the file typed this way, because these tests are about the arithmetic that
+    runs after the classification is settled. Pass ``role=None`` for an account
+    nobody has confirmed - which is what the gate declines on.
+    """
     period_debit, period_credit = (D(period[0]), D(period[1])) if period else (None, None)
     closing_debit, closing_credit = (D(closing[0]), D(closing[1])) if closing else (None, None)
+    settled = _CONFIRMED.get((kind or "").strip().upper()) if role is _CONFIRMED else role
     return LedgerAccountView(
-        row, row, code, name, kind, None, None, period_debit, period_credit, closing_debit, closing_credit
+        row,
+        row,
+        code,
+        name,
+        kind,
+        None,
+        None,
+        period_debit,
+        period_credit,
+        closing_debit,
+        closing_credit,
+        settled,
     )
 
 
@@ -134,11 +167,11 @@ class TestWhatItSaysWhenItCannot:
         assert outcome("EV-TB-001", ctx).status is RuleStatus.NOT_RUN
 
     def test_a_trial_balance_with_no_revenue_account_says_so(self):
-        """And says it about the account types, not about the file being absent."""
+        """And says it about the confirmed roles, not about the file being absent."""
         without = [a for a in CASE_SIX if a.account_type != "REVENUE"]
         result = outcome("EV-TB-001", context(without))
         assert result.status is RuleStatus.NOT_RUN
-        assert "typed as revenue" in result.summary
+        assert "confirmed as" in result.summary
 
     def test_accounts_that_state_no_figures_are_not_read_as_zero(self):
         """A column the file never carried is absent, not nil.
@@ -192,5 +225,61 @@ class TestTheArithmetic:
         assert result.metrics["trial_balance_revenue"] == "42810938.07"
 
     def test_the_account_type_is_read_however_it_is_cased(self):
-        messy = [account(2, "4000", "Revenue", " revenue ", period=("0.00", "42810938.07"))]
-        assert outcome("EV-TB-001", context(messy)).status is RuleStatus.PASSED
+        """The file's own type still reaches the classification as a proposal.
+
+        It is no longer what the rule reads - see the gate below - but a file
+        that types its own accounts must still be recognised as having done so,
+        whatever case and spacing it used, or an auditor confirms a hundred
+        accounts by hand that the file already answered.
+        """
+        from app.domain.accounts import parse_role
+
+        assert parse_role(" revenue_trading ") is AccountRole.REVENUE_TRADING
+        assert parse_role("Revenue Trading") is AccountRole.REVENUE_TRADING
+        assert parse_role("P&L") is None
+
+
+class TestNothingRunsOnAnUnconfirmedRole:
+    """The gate. A model's reading of a chart of accounts is not a mapping.
+
+    An account called `Sales` is sometimes a clearing account, and there is no
+    way to tell from the file. So until an auditor has said what each account
+    is, the checks that read the books decline and say what is outstanding -
+    rather than analysing on a reading nobody signed and producing a figure
+    that is arithmetically perfect and about nothing.
+    """
+
+    def test_an_unconfirmed_chart_declines_and_says_how_much_is_open(self):
+        unsettled = [
+            account(2, "4000", "Revenue - goods", "REVENUE", period=("0.00", "35104969.22"), role=None),
+            account(3, "2100", "Output VAT", "OUTPUT_VAT", period=("0.00", "6062614.75"), role=None),
+        ]
+        result = outcome("EV-TB-001", context(unsettled))
+        assert result.status is RuleStatus.NOT_RUN
+        assert "2 of 2 account(s)" in result.summary
+        assert "Settle the account roles" in result.summary
+
+    def test_a_file_that_states_its_own_types_does_not_bypass_the_gate(self):
+        """The taxpayer's assertion about their own books is evidence, and is
+        not somebody at the authority having looked at it."""
+        stated_only = [
+            account(2, "4000", "Revenue", "REVENUE", period=("0.00", "42810938.07"), role=None)
+        ]
+        assert outcome("EV-TB-001", context(stated_only)).status is RuleStatus.NOT_RUN
+
+    def test_confirming_the_accounts_is_what_makes_it_run(self):
+        settled = [account(2, "4000", "Revenue", "REVENUE", period=("0.00", "42810938.07"))]
+        assert outcome("EV-TB-001", context(settled)).status is RuleStatus.PASSED
+
+    def test_a_partly_settled_chart_still_runs_on_what_was_settled(self):
+        """Declining is a last resort. Two revenue accounts confirmed and a
+        suspense account left open is a weaker answer than a fully settled
+        chart and a far stronger one than silence - and the outstanding count
+        is on the record either way."""
+        mixed = [
+            *[a for a in CASE_SIX if a.account_type == "REVENUE"],
+            account(9, "9999", "Suspense", None, period=("0.00", "100.00"), role=None),
+        ]
+        result = outcome("EV-TB-001", context(mixed))
+        assert result.status is RuleStatus.PASSED
+        assert result.metrics["revenue_accounts"] == "2"

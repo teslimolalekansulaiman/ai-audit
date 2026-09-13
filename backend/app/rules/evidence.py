@@ -8,6 +8,7 @@ auditor can see what an analysis would become rather than assuming it was done.
 from dataclasses import dataclass
 from decimal import Decimal
 
+from ..domain.accounts import REVENUE_ROLES, AccountRole, label_for
 from ..domain.documents import DocumentKind
 from ..domain.money import ZERO, money, quantise
 from ..domain.money import total as sum_money
@@ -38,14 +39,33 @@ class _Movement:
     accounts: int
 
 
-def _typed(ledger: LedgerView, account_type: str) -> list[LedgerAccountView]:
-    """The accounts the file itself typed as this kind.
+def _confirmed(ledger: LedgerView, *roles: AccountRole) -> list[LedgerAccountView] | RuleOutcome:
+    """The accounts an auditor confirmed as one of these roles, or why there are none.
 
-    On the account type the ingestion layer assigned, never on the account
-    name: a chart of accounts calls the same account a dozen things, and a rule
-    matching names would work for whichever taxpayer it was written against.
+    On the confirmed role, never on the account name and no longer on the type
+    the file states. A chart of accounts calls the same account a dozen things,
+    so matching names works for whichever taxpayer the rule was written against;
+    and a type column is the taxpayer's own assertion about their own books,
+    which is evidence worth reading and is not somebody at the authority having
+    looked. The classification screen puts the file's stated type up as the
+    proposal, so confirming a file that types its own accounts is one click -
+    but it is a click, and until it happens this declines.
     """
-    return [a for a in ledger.accounts if (a.account_type or "").strip().upper() == account_type]
+    if not ledger.accounts:
+        return not_run("The trial balance holds no accounts.")
+    found = ledger.by_role(*roles)
+    if found:
+        return found
+
+    outstanding = len(ledger.awaiting_a_role)
+    named = ", ".join(label_for(role).lower() for role in roles)
+    if outstanding:
+        return not_run(
+            f"{outstanding} of {len(ledger.accounts)} account(s) on this trial balance have not "
+            f"been confirmed as anything yet, and none of the confirmed ones is {named}. Settle "
+            "the account roles and this runs."
+        )
+    return not_run(f"No account on this trial balance was confirmed as {named}.")
 
 
 def _movement(accounts: list[LedgerAccountView]) -> _Movement | None:
@@ -259,9 +279,9 @@ def trial_balance_revenue(ctx: RuleContext) -> RuleOutcome:
     if ledger is None:
         return not_run("No trial balance has been attached.")
 
-    accounts = _typed(ledger, "REVENUE")
-    if not accounts:
-        return not_run("No account in the trial balance is typed as revenue.")
+    accounts = _confirmed(ledger, *REVENUE_ROLES)
+    if isinstance(accounts, RuleOutcome):
+        return accounts
     movement = _movement(accounts)
     if movement is None:
         return not_run(
@@ -317,9 +337,9 @@ def trial_balance_output_vat(ctx: RuleContext) -> RuleOutcome:
     if ledger is None:
         return not_run("No trial balance has been attached.")
 
-    accounts = _typed(ledger, "OUTPUT_VAT")
-    if not accounts:
-        return not_run("No account in the trial balance is typed as an output VAT control account.")
+    accounts = _confirmed(ledger, AccountRole.VAT_OUTPUT)
+    if isinstance(accounts, RuleOutcome):
+        return accounts
     movement = _movement(accounts)
     if movement is None:
         return not_run(

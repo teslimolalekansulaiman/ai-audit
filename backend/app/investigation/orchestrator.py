@@ -36,6 +36,7 @@ from ..rules.registry import (
     LedgerAccountView,
     LedgerView,
 )
+from .account_roles import confirmed_roles
 from .enums import (
     CLEAN_STATUSES,
     DatasetKind,
@@ -222,6 +223,10 @@ async def _build_views(session: AsyncSession, datasets: list[Dataset]) -> dict[D
                     .order_by(LedgerAccount.row_number)
                 )
             ).scalars()
+            # What the auditor confirmed each account is for. Confirmed only:
+            # a role a model proposed and nobody settled reaches no rule, which
+            # is the gate rather than a formality.
+            roles = await confirmed_roles(session, dataset.case_id)
             views[dataset.kind] = LedgerView(
                 dataset_id=dataset.id,
                 accounts=[
@@ -237,6 +242,7 @@ async def _build_views(session: AsyncSession, datasets: list[Dataset]) -> dict[D
                         a.period_credit,
                         a.closing_debit,
                         a.closing_credit,
+                        roles.get((a.gl_account_code or "").strip()),
                     )
                     for a in accounts
                 ],

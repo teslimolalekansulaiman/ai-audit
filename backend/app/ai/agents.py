@@ -249,6 +249,32 @@ class TaxpayerReplyAgent(Agent):
         return await self._complete(case_id=case_id, asks=asks, subject=subject, body=body)
 
 
+class AccountRoleAgent(Agent):
+    """Proposes what each account in a trial balance is for.
+
+    The semantic question the books cannot answer about themselves. There is no
+    standard chart of accounts, the names are in whichever language the taxpayer
+    keeps their books in, and an account called "Sales" is sometimes a clearing
+    account - so a keyword list over the names would work for the charts we
+    happened to see and silently mis-map every other one, which is the failure
+    the working rules put classification behind a model to avoid.
+
+    What it returns is a proposal and nothing more. Every role is checked
+    against the real taxonomy before it is stored, an auditor reviews all of it,
+    and no figure is computed from any of it until they have confirmed.
+    """
+
+    spec = AgentSpec(
+        name="account_roles",
+        role=ModelRole.AUDIT_REASONING,
+        prompt=prompts.ACCOUNT_ROLES,
+        requires=requires(Capability.JSON_OUTPUT),
+    )
+
+    async def run(self, *, case_id: str, roles: str, accounts: str) -> str:
+        return await self._complete(case_id=case_id, roles=roles, accounts=accounts)
+
+
 class CaseDraftAgent(Agent):
     """Drafts a fictitious taxpayer and case for an auditor to review and edit."""
 

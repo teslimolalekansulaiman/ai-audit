@@ -2,6 +2,7 @@
 
 import { ApiError } from '../lib/api'
 import type {
+  AccountRoleWorkView,
   AgentFinding, AgentRun, AssessmentView, AuditReport, AuditorDecisionKind, ConfirmationResult,
   AskReading, ChatView, CompletenessView, Correspondence, ReplyReading,
   CorrespondenceView,
@@ -314,6 +315,35 @@ export const investigationApi = {
     confirmedBy = '',
   ): Promise<SheetMapping> {
     return request(`/cases/${caseId}/investigation/documents/mappings/${sheetId}`, {
+      method: 'POST',
+      body: JSON.stringify({ choices, confirmed_by: confirmedBy }),
+    })
+  },
+
+  /**
+   * Every account of the taxpayer's chart, with a role proposed for any with none.
+   *
+   * Opening this is what triggers the reading. Accounts already settled — on
+   * this case or on an earlier one for the same taxpayer — cost nothing here,
+   * which is what makes remembering worth doing.
+   */
+  accountRoles(caseId: string): Promise<AccountRoleWorkView> {
+    return request(`/cases/${caseId}/investigation/documents/account-roles`)
+  },
+
+  /**
+   * Records what the auditor settled, and remembers it for this taxpayer.
+   *
+   * Keyed by account code. Remembered against the account's name too, so the
+   * next case inherits the decision while an account renamed under the same
+   * code comes back to be looked at.
+   */
+  confirmAccountRoles(
+    caseId: string,
+    choices: Record<string, string>,
+    confirmedBy = '',
+  ): Promise<AccountRoleWorkView> {
+    return request(`/cases/${caseId}/investigation/documents/account-roles`, {
       method: 'POST',
       body: JSON.stringify({ choices, confirmed_by: confirmedBy }),
     })

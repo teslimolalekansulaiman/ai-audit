@@ -457,6 +457,62 @@ class MappingConfirmation(BaseModel):
     confirmed_by: str = ""
 
 
+# ---------------------------------------------------- what the accounts are for
+class AccountRoleOption(Model):
+    """One role an auditor may pick, as the screen lists it."""
+
+    value: str
+    label: str
+    account_class: str
+    #: What the role covers. A picker that explains itself is one an auditor
+    #: can disagree with, which is the whole point of putting it to them.
+    describes: str
+
+
+class AccountRoleOut(Model):
+    """One account of the taxpayer's chart, and what it was taken to be."""
+
+    account_code: str
+    account_name: str
+    proposed_role: str | None = None
+    #: FILE, REMEMBERED, MODEL, AUDITOR or NONE. Not all equally strong, and an
+    #: auditor reviewing a hundred accounts needs to know which they are looking
+    #: at before they decide how hard to look.
+    proposed_from: str = "NONE"
+    proposed_reason: str = ""
+    confirmed_role: str | None = None
+    confirmed_by: str = ""
+    confirmed_at: datetime | None = None
+
+
+class AccountRoleWorkView(Model):
+    """The classification screen: every account, and how much is settled."""
+
+    accounts: list[AccountRoleOut] = []
+    options: list[AccountRoleOption] = []
+    #: Counts, so the screen can say what is outstanding without recomputing it
+    #: and a caller can gate on the same numbers the rules gate on.
+    total: int = 0
+    confirmed: int = 0
+    outstanding: int = 0
+    #: Confirmed, and confirmed as nobody being able to tell. A real answer and
+    #: a limitation every figure drawn from the books has to carry.
+    unclassified: int = 0
+
+
+class ConfirmAccountRolesBody(BaseModel):
+    """What the auditor settled, as account code to role name.
+
+    A role outside the taxonomy is refused rather than stored. Unlike a
+    free-text correction there is no reading of it that could be right, and
+    storing one would put a value in the books' classification that no rule
+    understands.
+    """
+
+    choices: dict[str, str]
+    confirmed_by: str = ""
+
+
 # ------------------------------------------- the spec's rulebook and its log
 class SpecExceptionOut(Model):
     """One row of the exception log, as the spec defines it.

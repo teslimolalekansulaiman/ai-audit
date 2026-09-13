@@ -315,6 +315,42 @@ export interface MappingWorkView {
   settled: number
 }
 
+/** One role an auditor may give an account, as the picker lists it. */
+export interface AccountRoleOption {
+  value: string
+  label: string
+  accountClass: string
+  /** What the role covers. A picker that explains itself is one you can argue with. */
+  describes: string
+}
+
+/** One account of the taxpayer's chart, and what it was taken to be. */
+export interface AccountRoleRow {
+  accountCode: string
+  accountName: string
+  proposedRole: string | null
+  /**
+   * Where the proposal came from: FILE, REMEMBERED, MODEL, AUDITOR or NONE.
+   * Not all equally strong, and worth seeing before deciding how hard to look.
+   */
+  proposedFrom: string
+  proposedReason: string
+  confirmedRole: string | null
+  confirmedBy: string
+  confirmedAt: string | null
+}
+
+/** The classification screen: every account, and how much is settled. */
+export interface AccountRoleWorkView {
+  accounts: AccountRoleRow[]
+  options: AccountRoleOption[]
+  total: number
+  confirmed: number
+  outstanding: number
+  /** Confirmed as nobody being able to tell. A real answer and a limitation. */
+  unclassified: number
+}
+
 /**
  * One row of the exception log the rules spec defines.
  *
