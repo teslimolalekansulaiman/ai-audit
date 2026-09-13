@@ -16,32 +16,49 @@ apart, and the direction is a parameter instead. What differs is named in
 :class:`Direction` and nowhere else: the rule codes, the return box the register
 is put beside, and the fact that only an import is charged duty and VAT.
 
-Four questions are asked of both, and the first is about the file rather than
-the taxpayer:
+Both directions are asked the same questions, and the first several are about
+the file rather than the taxpayer:
 
     structure   is this export the shape the engine reads, and what is missing
                 from it or additional to it
+    the period  do the declaration dates fall inside the period under audit
+    identity    does the trader on these declarations match the taxpayer whose
+                case this is
     duplicates  is a declaration recorded more than once, which would double the
                 value and any tax recovered against it
     the weights is the net weight of a consignment inside its gross weight
+    description does each declaration say what crossed the border, in words or
+                in a commodity code
+    the codes   are the commodity codes the shape a commodity code takes
+    adjustments which lines are negative, and does anything link them to what
+                they adjust
+    currency    how much of the register is invoiced in something other than
+                riyals
+    the edges   which declarations sit within days of the period boundary
+    concentration how much of the value moves through how few traders
     the return  does the register support what the return declares in the box
                 this direction belongs to
 
-The import side adds one more: whether the VAT stated at the border can be right
-at all, given the value customs assessed.
+The import side adds two more: whether the VAT stated at the border can be right
+at all given the value customs assessed, and how much of the register states no
+VAT at all.
 
 Nothing here classifies goods. What was traded, whether it was for the business,
-and whether the tax on it is recoverable are judgements about meaning; the
-arithmetic and the structure are all that is decided in Python.
+whether it is machinery or stock, and whether the tax on it is recoverable are
+judgements about meaning - and a commodity code is not a shortcut to any of them,
+which is why the code is checked for its shape and never read for its content.
+The arithmetic and the structure are all that is decided in Python.
 """
 
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal
+from functools import lru_cache
 
 from ..domain.documents import DocumentKind
 from ..domain.money import ZERO, quantise
+from ..ingest.canonical import spec_document
 from ..investigation.enums import DatasetKind, RuleCategory, RuleStatus, Severity
 from .registry import (
     CustomsView,
@@ -407,6 +424,628 @@ def _against_the_return(direction: Direction) -> Callable[[RuleContext], RuleOut
     return check
 
 
+# -------------------------------------------------------------------- the period
+def _period(direction: Direction) -> Callable[[RuleContext], RuleOutcome]:
+    """Whether these declarations belong to the period the case is auditing.
+
+    Out of period is not out of order. A declaration cleared the week before the
+    quarter began is legitimate evidence of stock sold inside it, and a claim
+    made one period late is a timing question rather than a false one. What is
+    not legitimate is including either silently in a total put beside a return
+    box, so the population is split and both halves are stated.
+    """
+
+    def check(ctx: RuleContext) -> RuleOutcome:
+        view, declined = _view(ctx, direction)
+        if declined is not None:
+            return declined
+        if ctx.period_from is None or ctx.period_to is None:
+            return not_run(
+                "This case states no audit period, so a declaration cannot be placed inside or "
+                "outside one."
+            )
+
+        dated = [line for line in view.lines if line.declaration_date is not None]
+        undated = [line for line in view.lines if line.declaration_date is None]
+        if not dated:
+            return not_run(
+                f"No declaration on this {direction.noun} register carries a date that could be read."
+            )
+
+        outside = [
+            line for line in dated if not (ctx.period_from <= line.declaration_date <= ctx.period_to)
+        ]
+        outside_value = quantise(sum((line.customs_value or ZERO for line in outside), ZERO))
+        undated_value = quantise(sum((line.customs_value or ZERO for line in undated), ZERO))
+        metrics = {
+            "declarations": str(len(view.lines)),
+            "dated": str(len(dated)),
+            "undated": str(len(undated)),
+            "outside_the_period": str(len(outside)),
+            "value_outside": str(outside_value),
+            "value_undated": str(undated_value),
+            "audit_period": f"{ctx.period_from.isoformat()} to {ctx.period_to.isoformat()}",
+        }
+        if not outside and not undated:
+            return passed(
+                f"Every one of {len(dated)} declaration(s) is dated inside the period under audit.",
+                evaluated=len(dated),
+                **metrics,
+            )
+
+        exceptions = [
+            ExceptionRecord(
+                reference=line.reference,
+                computed={
+                    "declaration_date": line.declaration_date.isoformat(),
+                    "audit_period": metrics["audit_period"],
+                    "placement": "before" if line.declaration_date < ctx.period_from else "after",
+                },
+                amount=line.customs_value,
+                vat_impact=line.import_vat,
+                row_id=line.row_id,
+                dataset_id=view.dataset_id,
+            )
+            for line in outside
+        ] + [
+            ExceptionRecord(
+                reference=line.reference,
+                computed={
+                    "declaration_date": "not stated",
+                    "consequence": "This line cannot be placed inside or outside the period.",
+                },
+                amount=line.customs_value,
+                row_id=line.row_id,
+                dataset_id=view.dataset_id,
+            )
+            for line in undated
+        ]
+        parts = []
+        if outside:
+            parts.append(f"{len(outside)} carrying SAR {outside_value:,} fall outside it")
+        if undated:
+            parts.append(f"{len(undated)} carrying SAR {undated_value:,} state no date")
+        return RuleOutcome(
+            RuleStatus.WARNING,
+            f"Not every declaration on this {direction.noun} register belongs to the period under "
+            f"audit - {'; and '.join(parts)}. Out of period is not out of order; included in a "
+            "total put beside a return box, it is.",
+            records_evaluated=len(view.lines),
+            exceptions=exceptions,
+            amount_affected=outside_value + undated_value or None,
+            metrics=metrics,
+        )
+
+    return check
+
+
+# ------------------------------------------------------------------- the trader
+def _digits(value: str | None) -> str:
+    """A tax identifier reduced to what can be compared.
+
+    Spacing, punctuation and any prefix a customs system adds are stripped, so a
+    number written one way on a registration and another on a declaration is
+    still recognised as the same number. Nothing else is normalised: two
+    different numbers stay different.
+    """
+    return "".join(character for character in (value or "") if character.isdigit())
+
+
+def _is_the_taxpayer(stated: str | None, known: set[str]) -> bool:
+    """Whether a declaration's trader identifier is the audited taxpayer's.
+
+    A registration carries two numbers for one entity and the shorter is the
+    start of the longer, so a declaration stating either is stating the same
+    taxpayer. Matching on that relationship rather than on equality is what
+    stops a file quoting the shorter number being reported as somebody else's
+    throughout.
+
+    Only values at least as long as the shortest registered identifier are
+    compared at all. A customs system's own four-digit trader code is not a
+    short tax number and must not be read as the start of one - it would match
+    every taxpayer whose number begins with the same digit.
+    """
+    digits = _digits(stated)
+    floor = min((len(one) for one in known), default=0)
+    if len(digits) < floor or not floor:
+        return False
+    return any(digits == one or digits.startswith(one) or one.startswith(digits) for one in known)
+
+
+def _identity(direction: Direction) -> Callable[[RuleContext], RuleOutcome]:
+    """Whether these declarations were filed by the taxpayer under audit.
+
+    A register of somebody else's declarations supports nothing on this case, and
+    it is the easiest thing in the world to attach by accident - a broker's
+    export covers every client they clear for. But it is also legitimate: goods
+    are cleared by agents and exported on a customer's account, and a mismatch is
+    the start of a question about the arrangement rather than the end of one.
+    So the mismatch is reported with the identifier it found, and nothing is
+    concluded from it.
+    """
+
+    def check(ctx: RuleContext) -> RuleOutcome:
+        view, declined = _view(ctx, direction)
+        if declined is not None:
+            return declined
+        known = {_digits(ctx.taxpayer_vat_number), _digits(ctx.taxpayer_tin)} - {""}
+        if not known:
+            return not_run(
+                "This case carries no registered identifier for the taxpayer, so the trader named "
+                "on these declarations cannot be compared with one."
+            )
+
+        floor = min(len(one) for one in known)
+        stated = [line for line in view.lines if len(_digits(line.trader_vatin)) >= floor]
+        if not stated:
+            return not_run(
+                f"No declaration on this {direction.noun} register states a trader identifier long "
+                "enough to be a tax number, so none of them can be tied to the taxpayer or to "
+                "anybody else."
+            )
+
+        mismatched = [line for line in stated if not _is_the_taxpayer(line.trader_vatin, known)]
+        value = quantise(sum((line.customs_value or ZERO for line in mismatched), ZERO))
+        metrics = {
+            "declarations": str(len(view.lines)),
+            "stating_an_identifier": str(len(stated)),
+            "without_a_comparable_identifier": str(len(view.lines) - len(stated)),
+            "not_the_taxpayer": str(len(mismatched)),
+            "value_not_the_taxpayer": str(value),
+        }
+        if not mismatched:
+            return passed(
+                f"Every one of {len(stated)} declaration(s) stating a trader identifier states the "
+                "taxpayer's own.",
+                evaluated=len(stated),
+                **metrics,
+            )
+        return RuleOutcome(
+            RuleStatus.WARNING,
+            f"{len(mismatched)} of {len(stated)} declaration(s) name a trader other than the "
+            f"taxpayer under audit, carrying SAR {value:,}. Goods are legitimately cleared by "
+            "agents and exported on a customer's account, so what this is depends on the "
+            "arrangement behind it.",
+            records_evaluated=len(stated),
+            exceptions=[
+                ExceptionRecord(
+                    reference=line.reference,
+                    computed={
+                        "trader_on_the_declaration": (line.trader_vatin or "").strip(),
+                        "trader_name": (line.trader_name or "").strip(),
+                        "taxpayer_under_audit": ctx.taxpayer_vat_number or ctx.taxpayer_tin or "",
+                    },
+                    amount=line.customs_value,
+                    row_id=line.row_id,
+                    dataset_id=view.dataset_id,
+                )
+                for line in mismatched
+            ],
+            amount_affected=value or None,
+            metrics=metrics,
+        )
+
+    return check
+
+
+# -------------------------------------------------------------- what was traded
+def _described(direction: Direction) -> Callable[[RuleContext], RuleOutcome]:
+    """Whether each declaration says what crossed the border.
+
+    In words or in a commodity code - either will do, and the point is that one
+    of them is there. Nothing here reads the description: what is measured is
+    whether there is anything to read, because a line describing nothing cannot
+    be matched to an invoice, tied to an asset or classified by anybody, and the
+    value riding on those lines is what says how much that costs.
+    """
+
+    def check(ctx: RuleContext) -> RuleOutcome:
+        view, declined = _view(ctx, direction)
+        if declined is not None:
+            return declined
+
+        silent = [
+            line
+            for line in view.lines
+            if not (line.description or "").strip() and not (line.hs_code or "").strip()
+        ]
+        value = quantise(sum((line.customs_value or ZERO for line in silent), ZERO))
+        total = quantise(sum((line.customs_value or ZERO for line in view.lines), ZERO))
+        metrics = {
+            "declarations": str(len(view.lines)),
+            "saying_nothing": str(len(silent)),
+            "value_undescribed": str(value),
+            "value_declared": str(total),
+        }
+        if not silent:
+            return passed(
+                f"Every one of {len(view.lines)} declaration(s) carries a description or a "
+                "commodity code.",
+                evaluated=len(view.lines),
+                **metrics,
+            )
+        share = quantise(value / total * 100) if total else ZERO
+        return RuleOutcome(
+            RuleStatus.WARNING,
+            f"{len(silent)} of {len(view.lines)} declaration(s) carry neither a description nor a "
+            f"commodity code, covering SAR {value:,} - {share}% of the value on this register. "
+            "Nothing can match, classify or trace those lines.",
+            records_evaluated=len(view.lines),
+            exceptions=[
+                ExceptionRecord(
+                    reference=line.reference,
+                    computed={
+                        "description": "not stated",
+                        "commodity_code": "not stated",
+                        "consequence": "This line cannot be matched, classified or traced.",
+                    },
+                    amount=line.customs_value,
+                    row_id=line.row_id,
+                    dataset_id=view.dataset_id,
+                )
+                for line in silent
+            ],
+            amount_affected=value or None,
+            metrics=metrics,
+        )
+
+    return check
+
+
+#: What a commodity code looks like anywhere it is used: an even number of
+#: digits, six at the narrowest and a national extension beyond that. Only the
+#: shape is tested. What a code *means* - the rate it attracts, the relief it
+#: qualifies for - is a question for a reference table this platform does not
+#: hold, and guessing at it from the digits would be inventing a treatment.
+_CODE_LENGTHS = frozenset({6, 8, 10, 12})
+
+
+def _codes(direction: Direction) -> Callable[[RuleContext], RuleOutcome]:
+    """Whether the commodity codes are the shape a commodity code takes.
+
+    Shape only, and said so in the summary: a code that is the right length is
+    not thereby the right code, and a file whose codes are all well-formed has
+    been checked for typing errors and nothing else.
+    """
+
+    def check(ctx: RuleContext) -> RuleOutcome:
+        view, declined = _view(ctx, direction)
+        if declined is not None:
+            return declined
+        coded = [line for line in view.lines if (line.hs_code or "").strip()]
+        if not coded:
+            return not_run(
+                f"No declaration on this {direction.noun} register carries a commodity code."
+            )
+
+        malformed = [
+            line
+            for line in coded
+            if len(_digits(line.hs_code)) not in _CODE_LENGTHS
+            or _digits(line.hs_code) != "".join((line.hs_code or "").split()).replace(".", "")
+        ]
+        metrics = {
+            "declarations": str(len(view.lines)),
+            "carrying_a_code": str(len(coded)),
+            "malformed": str(len(malformed)),
+            "tested_for": "shape only - digit count and separators, never meaning",
+        }
+        if not malformed:
+            return passed(
+                f"All {len(coded)} commodity code(s) on this register are the shape a commodity "
+                "code takes. What they mean is not tested here.",
+                evaluated=len(coded),
+                **metrics,
+            )
+        return RuleOutcome(
+            RuleStatus.WARNING,
+            f"{len(malformed)} of {len(coded)} commodity code(s) are not the shape a commodity code "
+            "takes. A code that cannot be read cannot be looked up, whatever it was meant to say.",
+            records_evaluated=len(coded),
+            exceptions=[
+                ExceptionRecord(
+                    reference=line.reference,
+                    computed={
+                        "commodity_code": (line.hs_code or "").strip(),
+                        "digits": str(len(_digits(line.hs_code))),
+                        "expected": "6, 8, 10 or 12 digits",
+                    },
+                    amount=line.customs_value,
+                    row_id=line.row_id,
+                    dataset_id=view.dataset_id,
+                )
+                for line in malformed
+            ],
+            metrics=metrics,
+        )
+
+    return check
+
+
+# --------------------------------------------------------------- the adjustments
+def _adjustments(direction: Direction) -> Callable[[RuleContext], RuleOutcome]:
+    """Declarations carrying a negative value, and what they adjust.
+
+    A negative line is an amendment, a cancellation or a re-export, and each is
+    ordinary. What is not ordinary is one sitting in a register with nothing it
+    reduces: netted into the total it lowers the figure put beside a return box
+    by an amount nobody traced, and left out it raises it by the same. So the
+    population is reported with whether the declaration it adjusts is on this
+    file at all.
+    """
+
+    def check(ctx: RuleContext) -> RuleOutcome:
+        view, declined = _view(ctx, direction)
+        if declined is not None:
+            return declined
+        valued = [line for line in view.lines if line.customs_value is not None]
+        if not valued:
+            return not_run(
+                f"No declaration on this {direction.noun} register states a value, so none of them "
+                "can be read as an adjustment to another."
+            )
+
+        negative = [line for line in valued if line.customs_value < ZERO]
+        if not negative:
+            return passed(
+                f"No declaration among {len(valued)} states a negative value.",
+                evaluated=len(valued),
+                declarations_tested=str(len(valued)),
+                adjustments="0",
+            )
+
+        positives = {
+            (line.declaration_number or "").strip().upper()
+            for line in valued
+            if line.customs_value > ZERO and (line.declaration_number or "").strip()
+        }
+        unlinked = [
+            line
+            for line in negative
+            if (line.declaration_number or "").strip().upper() not in positives
+        ]
+        value = quantise(sum((line.customs_value or ZERO for line in negative), ZERO))
+        unlinked_value = quantise(sum((line.customs_value or ZERO for line in unlinked), ZERO))
+        metrics = {
+            "declarations_tested": str(len(valued)),
+            "adjustments": str(len(negative)),
+            "value_of_adjustments": str(value),
+            "without_an_original_on_this_file": str(len(unlinked)),
+            "value_without_an_original": str(unlinked_value),
+        }
+        return RuleOutcome(
+            RuleStatus.WARNING,
+            f"{len(negative)} declaration(s) carry a negative value totalling SAR {value:,}, of "
+            f"which {len(unlinked)} name no declaration that is also on this file. Netted into the "
+            "total these lower the figure put beside a return box; left out they raise it.",
+            records_evaluated=len(valued),
+            exceptions=[
+                ExceptionRecord(
+                    reference=line.reference,
+                    computed={
+                        "customs_value": str(line.customs_value),
+                        "original_on_this_file": (
+                            "no"
+                            if line in unlinked
+                            else "yes, under the same declaration number"
+                        ),
+                    },
+                    amount=line.customs_value,
+                    vat_impact=line.import_vat,
+                    row_id=line.row_id,
+                    dataset_id=view.dataset_id,
+                )
+                for line in negative
+            ],
+            amount_affected=abs(value) or None,
+            metrics=metrics,
+        )
+
+    return check
+
+
+# ------------------------------------------------------------------- the currency
+@lru_cache(maxsize=1)
+def _local_currency() -> str:
+    """The currency the jurisdiction's figures are stated in.
+
+    Read from the spec rather than typed here, so the one place that declares
+    what jurisdiction this engine audits stays the one place that declares it.
+    """
+    return str(spec_document().get("currency") or "").upper()
+
+
+def _currency(direction: Direction) -> Callable[[RuleContext], RuleOutcome]:
+    """How much of this register was invoiced in something other than riyals.
+
+    The value column is stated in riyals - it is what the column is headed - so
+    this changes no arithmetic. What it changes is what a difference against a
+    return box means: a register a third of which was invoiced abroad carries
+    whatever rate the declarant used on the day, and a variance of that size has
+    an explanation before it has a finding.
+    """
+
+    def check(ctx: RuleContext) -> RuleOutcome:
+        view, declined = _view(ctx, direction)
+        if declined is not None:
+            return declined
+        stated = [line for line in view.lines if (line.invoice_currency or "").strip()]
+        if not stated:
+            return not_run(
+                f"No declaration on this {direction.noun} register names the currency it was "
+                "invoiced in."
+            )
+
+        local = _local_currency()
+        foreign = [line for line in stated if (line.invoice_currency or "").strip().upper() != local]
+        value = quantise(sum((line.customs_value or ZERO for line in foreign), ZERO))
+        total = quantise(sum((line.customs_value or ZERO for line in view.lines), ZERO))
+        metrics = {
+            "declarations": str(len(view.lines)),
+            "naming_a_currency": str(len(stated)),
+            "invoiced_abroad": str(len(foreign)),
+            "value_invoiced_abroad": str(value),
+            "currencies": ", ".join(view.currencies) or "",
+        }
+        if not foreign:
+            return passed(
+                f"Every one of {len(stated)} declaration(s) naming a currency names {local}.",
+                evaluated=len(stated),
+                **metrics,
+            )
+        share = quantise(value / total * 100) if total else ZERO
+        return RuleOutcome(
+            RuleStatus.WARNING,
+            f"{len(foreign)} of {len(stated)} declaration(s) were invoiced in a currency other than "
+            f"{local}, carrying SAR {value:,} - {share}% of the value on this register. The value "
+            "column is in riyals whatever the invoice was, so a difference against a return box of "
+            "about this size has a conversion behind it before it has a finding.",
+            records_evaluated=len(stated),
+            exceptions=[
+                ExceptionRecord(
+                    reference=line.reference,
+                    computed={
+                        "invoice_currency": (line.invoice_currency or "").strip(),
+                        "customs_value": str(line.customs_value),
+                    },
+                    amount=line.customs_value,
+                    row_id=line.row_id,
+                    dataset_id=view.dataset_id,
+                )
+                for line in foreign
+            ],
+            metrics=metrics,
+        )
+
+    return check
+
+
+# ---------------------------------------------------------------- the boundary
+#: How close to the start or end of the period a declaration has to fall before
+#: it is worth reading against the return that claimed it. Days, because that is
+#: the unit a clearance and an accounting cut-off differ by.
+_BOUNDARY_DAYS = 7
+
+
+def _boundary(direction: Direction) -> Callable[[RuleContext], RuleOutcome]:
+    """Declarations sitting within days of the period's edge.
+
+    Never a finding, and the summary says so. Goods cross the border on one date
+    and are accounted for on another, and the two falling either side of a
+    quarter end is the ordinary case rather than the suspicious one - which is
+    exactly why the population is worth having in front of an auditor reading a
+    difference between this register and the return.
+    """
+
+    def check(ctx: RuleContext) -> RuleOutcome:
+        view, declined = _view(ctx, direction)
+        if declined is not None:
+            return declined
+        if ctx.period_from is None or ctx.period_to is None:
+            return not_run(
+                "This case states no audit period, so no declaration can be measured against its "
+                "boundary."
+            )
+        dated = [line for line in view.lines if line.declaration_date is not None]
+        if not dated:
+            return not_run(
+                f"No declaration on this {direction.noun} register carries a date that could be read."
+            )
+
+        near = [
+            line
+            for line in dated
+            if abs((line.declaration_date - ctx.period_from).days) <= _BOUNDARY_DAYS
+            or abs((line.declaration_date - ctx.period_to).days) <= _BOUNDARY_DAYS
+        ]
+        value = quantise(sum((line.customs_value or ZERO for line in near), ZERO))
+        metrics = {
+            "declarations_dated": str(len(dated)),
+            "within_days": str(_BOUNDARY_DAYS),
+            "near_a_boundary": str(len(near)),
+            "value_near_a_boundary": str(value),
+            "audit_period": f"{ctx.period_from.isoformat()} to {ctx.period_to.isoformat()}",
+        }
+        if not near:
+            return passed(
+                f"No declaration falls within {_BOUNDARY_DAYS} day(s) of either end of the period "
+                "under audit.",
+                evaluated=len(dated),
+                **metrics,
+            )
+        return passed(
+            f"{len(near)} declaration(s) carrying SAR {value:,} fall within {_BOUNDARY_DAYS} day(s) "
+            "of an end of the period. Goods cross the border on one date and are accounted for on "
+            "another; this is the population where the two can differ, not a finding.",
+            evaluated=len(dated),
+            **metrics,
+        )
+
+    return check
+
+
+# ------------------------------------------------------------ the concentration
+def _concentration(direction: Direction) -> Callable[[RuleContext], RuleOutcome]:
+    """How much of the value moves through how few traders, and from where.
+
+    A measurement. What it is for is sampling: an auditor testing ten
+    declarations out of four hundred wants the ten that carry the money, and a
+    register where one counterparty holds most of it is a different sampling
+    problem from one spread evenly.
+    """
+
+    def check(ctx: RuleContext) -> RuleOutcome:
+        view, declined = _view(ctx, direction)
+        if declined is not None:
+            return declined
+        valued = [line for line in view.lines if line.customs_value is not None]
+        if not valued:
+            return not_run(
+                f"No declaration on this {direction.noun} register states a value to aggregate."
+            )
+
+        named = [line for line in valued if (line.trader_name or line.trader_vatin or "").strip()]
+        if not named:
+            return not_run(
+                f"No declaration on this {direction.noun} register names its trader, so the value "
+                "cannot be grouped by who moved it."
+            )
+
+        by_trader: dict[str, Decimal] = defaultdict(lambda: ZERO)
+        for line in named:
+            key = (line.trader_name or line.trader_vatin or "").strip()
+            by_trader[key] += line.customs_value or ZERO
+        ranked = sorted(by_trader.items(), key=lambda item: -item[1])
+        total = quantise(sum(by_trader.values(), start=ZERO))
+        top = ranked[:5]
+        top_value = quantise(sum((value for _, value in top), start=ZERO))
+        share = quantise(top_value / total * 100) if total else ZERO
+
+        countries = defaultdict(lambda: ZERO)
+        for line in valued:
+            place = (line.origin_country or line.destination_country or "").strip()
+            if place:
+                countries[place] += line.customs_value or ZERO
+
+        return passed(
+            f"{len(by_trader)} trader(s) account for SAR {total:,} of declared value; the largest "
+            f"{len(top)} carry {share}% of it.",
+            evaluated=len(named),
+            declarations_tested=str(len(named)),
+            declarations_without_a_trader=str(len(valued) - len(named)),
+            traders=str(len(by_trader)),
+            value_declared=str(total),
+            top_share_percent=str(share),
+            largest=", ".join(f"{name} SAR {quantise(value):,}" for name, value in top),
+            countries=", ".join(
+                f"{place} SAR {quantise(value):,}"
+                for place, value in sorted(countries.items(), key=lambda item: -item[1])[:5]
+            ),
+        )
+
+    return check
+
+
 # ------------------------------------------------------- imports only: the tax
 def _import_vat_floor(ctx: RuleContext) -> RuleOutcome:
     """Whether the tax stated at the border can be right at all.
@@ -480,9 +1119,82 @@ def _import_vat_floor(ctx: RuleContext) -> RuleOutcome:
     )
 
 
+# --------------------------------------------- imports only: what states no tax
+def _no_vat_stated(ctx: RuleContext) -> RuleOutcome:
+    """How much of an import register states no VAT at all.
+
+    Three different facts arrive at the same figure and this separates only the
+    two it can. A declaration may carry a zero because the goods were relieved,
+    exempt or zero rated; it may carry nothing because the export did not
+    include the column on that row; and a register with no VAT column anywhere
+    is a third thing again, reported by the structure check rather than here.
+
+    None of the three is a finding. What makes the population worth producing is
+    that input tax recovered on the return has to be supported by tax actually
+    charged at the border, and the part of the register stating none of it is
+    the part that supports nothing.
+    """
+    view, declined = _view(ctx, IMPORTS)
+    if declined is not None:
+        return declined
+    if "import_vat" in (view.missing_fields or ()):
+        return not_run(
+            "This import register carries no VAT column at all, so nothing on it states whether "
+            "tax was charged at the border."
+        )
+
+    zero_rated = [line for line in view.lines if line.import_vat is not None and line.import_vat == ZERO]
+    silent = [line for line in view.lines if line.import_vat is None]
+    value = quantise(sum((line.customs_value or ZERO for line in (*zero_rated, *silent)), ZERO))
+    total = quantise(sum((line.customs_value or ZERO for line in view.lines), ZERO))
+    metrics = {
+        "declarations": str(len(view.lines)),
+        "stating_zero_vat": str(len(zero_rated)),
+        "stating_no_vat_figure": str(len(silent)),
+        "value_carrying_no_tax": str(value),
+        "value_declared": str(total),
+    }
+    if not zero_rated and not silent:
+        return passed(
+            f"Every one of {len(view.lines)} declaration(s) states VAT charged at the border.",
+            evaluated=len(view.lines),
+            **metrics,
+        )
+    share = quantise(value / total * 100) if total else ZERO
+    return RuleOutcome(
+        RuleStatus.WARNING,
+        f"{len(zero_rated) + len(silent)} of {len(view.lines)} declaration(s) carry no import VAT - "
+        f"{len(zero_rated)} state zero and {len(silent)} state nothing at all - covering SAR "
+        f"{value:,}, {share}% of the value on this register. Goods can be relieved, exempt or zero "
+        "rated at the border; this is the part of the register that supports no input tax, not a "
+        "finding that any of it should have.",
+        records_evaluated=len(view.lines),
+        exceptions=[
+            ExceptionRecord(
+                reference=line.reference,
+                computed={
+                    "customs_value": str(line.customs_value),
+                    "import_vat": "0.00" if line.import_vat is not None else "not stated",
+                    "reading": (
+                        "The declaration states no tax was charged."
+                        if line.import_vat is not None
+                        else "The file gives no figure for this line."
+                    ),
+                },
+                amount=line.customs_value,
+                row_id=line.row_id,
+                dataset_id=view.dataset_id,
+            )
+            for line in (*zero_rated, *silent)
+        ],
+        amount_affected=value or None,
+        metrics=metrics,
+    )
+
+
 # ------------------------------------------------------------------ registration
 def _register(direction: Direction) -> None:
-    """The four checks both directions get, under this direction's codes."""
+    """Every check both directions get, under this direction's codes."""
     rule(
         RuleSpec(
             direction.code("STR-001"),
@@ -541,6 +1253,129 @@ def _register(direction: Direction) -> None:
         )
     )(_against_the_return(direction))
 
+    rule(
+        RuleSpec(
+            direction.code("PER-001"),
+            f"The {direction.noun} declarations belong to the period under audit",
+            direction.category,
+            direction.requires,
+            Severity.HIGH,
+            "Declaration dates against the period the case is auditing, with the declarations "
+            "carrying no readable date counted separately. Out of period is not out of order - a "
+            "clearance either side of a quarter end is ordinary - but included silently in a total "
+            "put beside a return box it is.",
+            evidence_hints=(direction.document,),
+            regulatory_tags=(direction.noun, "customs", "tax point"),
+        )
+    )(_period(direction))
+
+    rule(
+        RuleSpec(
+            direction.code("IDN-001"),
+            f"The {direction.noun} declarations are the taxpayer's own",
+            direction.category,
+            direction.requires,
+            Severity.HIGH,
+            "The trader identifier on each declaration against the taxpayer's registration. A "
+            "register of somebody else's declarations supports nothing on this case - and goods "
+            "are also legitimately cleared by agents and moved on a customer's account, so a "
+            "mismatch is where a question about the arrangement starts rather than ends.",
+            evidence_hints=(direction.document, DocumentKind.CONTRACT),
+            regulatory_tags=(direction.noun, "customs", "registration"),
+        )
+    )(_identity(direction))
+
+    rule(
+        RuleSpec(
+            direction.code("DSC-001"),
+            "Each declaration says what crossed the border",
+            direction.category,
+            direction.requires,
+            Severity.MEDIUM,
+            "Declarations carrying neither a description nor a commodity code, with the value "
+            "riding on them. Nothing here reads a description; what is measured is whether there "
+            "is one, because a line describing nothing cannot be matched to an invoice, tied to an "
+            "asset or classified by anybody.",
+            evidence_hints=(direction.document,),
+        )
+    )(_described(direction))
+
+    rule(
+        RuleSpec(
+            direction.code("HS-001"),
+            "Commodity codes are the shape a commodity code takes",
+            direction.category,
+            direction.requires,
+            Severity.LOW,
+            "The digit count and separators of each commodity code. Shape only: a code of the "
+            "right length is not thereby the right code, and what a code means - the rate it "
+            "attracts, the relief it qualifies for - needs a reference table this platform does "
+            "not hold.",
+            evidence_hints=(direction.document,),
+        )
+    )(_codes(direction))
+
+    rule(
+        RuleSpec(
+            direction.code("ADJ-001"),
+            "Adjustment declarations are identified and linked",
+            direction.category,
+            direction.requires,
+            Severity.MEDIUM,
+            "Declarations carrying a negative value, and whether the declaration they adjust is on "
+            "this file at all. Amendments and re-exports are ordinary; netted into a total they "
+            "lower the figure put beside a return box by an amount nobody traced, and left out "
+            "they raise it by the same.",
+            evidence_hints=(direction.document,),
+            regulatory_tags=(direction.noun, "customs", "adjustment"),
+        )
+    )(_adjustments(direction))
+
+    rule(
+        RuleSpec(
+            direction.code("FX-001"),
+            "How much of the register was invoiced abroad",
+            direction.category,
+            direction.requires,
+            Severity.LOW,
+            "The share of declarations, by count and by value, naming a currency other than the "
+            "one the jurisdiction states its figures in. The value column is in riyals whatever "
+            "the invoice was, so this changes no arithmetic - it changes what a difference against "
+            "a return box of about this size is likely to be.",
+            evidence_hints=(direction.document,),
+        )
+    )(_currency(direction))
+
+    rule(
+        RuleSpec(
+            direction.code("CUT-001"),
+            "Declarations at the edge of the period are identified",
+            direction.category,
+            direction.requires,
+            Severity.LOW,
+            "Declarations falling within a few days of either end of the period under audit. Goods "
+            "cross the border on one date and are accounted for on another, so this is the "
+            "population where the two can legitimately differ rather than a finding about any of "
+            "them.",
+            evidence_hints=(direction.document, DocumentKind.VAT_RETURN),
+            regulatory_tags=(direction.noun, "customs", "tax point"),
+        )
+    )(_boundary(direction))
+
+    rule(
+        RuleSpec(
+            direction.code("CON-001"),
+            "Declared value is aggregated by trader and by country",
+            direction.category,
+            direction.requires,
+            Severity.LOW,
+            "The value moving through each trader and each country, and the share carried by the "
+            "largest few. A measurement for sampling: an auditor testing ten declarations out of "
+            "four hundred wants the ten carrying the money.",
+            evidence_hints=(direction.document,),
+        )
+    )(_concentration(direction))
+
 
 for _direction in (IMPORTS, EXPORTS):
     _register(_direction)
@@ -560,3 +1395,20 @@ rule(
         regulatory_tags=("import", "input tax", "customs"),
     )
 )(_import_vat_floor)
+
+rule(
+    RuleSpec(
+        "IMP-ZRO-001",
+        "How much of the import register states no tax at the border",
+        RuleCategory.IMPORTS,
+        IMPORTS.requires,
+        Severity.MEDIUM,
+        "Declarations stating zero import VAT, and declarations stating no VAT figure at all, "
+        "separated because they are different facts - one says tax was not charged and the other "
+        "says the file did not say. Goods can be relieved, exempt or zero rated at the border, so "
+        "neither is a finding; together they are the part of the register that supports no input "
+        "tax recovered on the return.",
+        evidence_hints=(DocumentKind.CUSTOMS_IMPORT, DocumentKind.PAYMENT_EVIDENCE),
+        regulatory_tags=("import", "input tax", "exemption"),
+    )
+)(_no_vat_stated)

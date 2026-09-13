@@ -199,6 +199,15 @@ class Dataset(Base):
     total_amount: Mapped[Decimal | None] = _money(nullable=True)
     total_vat: Mapped[Decimal | None] = _money(nullable=True)
     total_gross: Mapped[Decimal | None] = _money(nullable=True)
+    #: What the file states its balance was at each end of the period, where it
+    #: states them. Bank statements only, and often absent - a great many
+    #: exports carry the movements and neither end. Held separately from the
+    #: totals above because they are the file's own assertion rather than
+    #: anything summed from it, which is exactly what makes them worth having:
+    #: a statement whose movements do not walk from one to the other is missing
+    #: lines, and every reconciliation built on it inherits that.
+    opening_balance: Mapped[Decimal | None] = _money(nullable=True)
+    closing_balance: Mapped[Decimal | None] = _money(nullable=True)
     is_current: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, index=True)
     created_at: Mapped[datetime] = _now()
 

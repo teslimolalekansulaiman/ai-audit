@@ -7,11 +7,13 @@ tested or cited in an audit file.
 
 from . import (  # noqa: F401
     analytical,
+    bank,
     customs,
     evidence,
     patterns,
     reconciliation,
     registers,
+    trial_balance,
     vat_return,
 )
 from .registry import (

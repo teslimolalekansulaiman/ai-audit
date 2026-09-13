@@ -126,6 +126,8 @@ export const RULE_CATEGORIES = [
   'PATTERN',
   'IMPORTS',
   'EXPORTS',
+  'BANK',
+  'LEDGER',
   'COMPLIANCE',
 ] as const
 
@@ -140,6 +142,8 @@ export const CATEGORY_LABELS: Record<string, string> = {
   COMPLIANCE: 'Compliance',
   IMPORTS: 'Imports',
   EXPORTS: 'Exports',
+  BANK: 'Bank statement',
+  LEDGER: 'Trial balance',
 }
 
 /** Said in the auditor's words rather than the enum's. */

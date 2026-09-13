@@ -82,6 +82,17 @@ class RuleCategory(StrEnum):
     #: whether a zero-rated sale actually left, which is not a question about
     #: the sales register it was invoiced on.
     EXPORTS = "EXPORTS"
+    #: The money as the bank recorded it. Its own category because a statement
+    #: is the one document on a case that the taxpayer did not write, and the
+    #: questions asked of it are about the file's own integrity - does it walk,
+    #: is a line on it twice - before any of them is about trading.
+    BANK = "BANK"
+    #: The accounts as the taxpayer's own books state them. Kept apart from the
+    #: registers because a trial balance is a summary rather than a population:
+    #: a register line is a transaction, and a trial balance line is a year of
+    #: them added up, so a finding about one does not read as a finding about
+    #: the other.
+    LEDGER = "LEDGER"
 
 
 class DatasetKind(StrEnum):

@@ -445,6 +445,8 @@ _SECTIONS = (
     ("purchase", "Purchase Register", RuleCategory.PURCHASE, DatasetKind.PURCHASE_REGISTER),
     ("imports", "Import Declarations", RuleCategory.IMPORTS, DatasetKind.CUSTOMS_IMPORT),
     ("exports", "Export Declarations", RuleCategory.EXPORTS, DatasetKind.CUSTOMS_EXPORT),
+    ("bank", "Bank Statement", RuleCategory.BANK, DatasetKind.BANK_STATEMENT),
+    ("ledger", "Trial Balance", RuleCategory.LEDGER, DatasetKind.TRIAL_BALANCE),
     ("analytical", "Analytical Review", RuleCategory.ANALYTICAL, None),
     ("pattern", "Pattern Review", RuleCategory.PATTERN, None),
     ("evidence", "Additional Evidence", RuleCategory.EVIDENCE, None),

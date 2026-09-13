@@ -439,12 +439,25 @@ class TestWhatTheExportChecksMayClaim:
 
     def test_nothing_asks_an_export_register_about_tax_it_never_carries(self):
         """No export check reads duty or import VAT: nothing is charged on the
-        way out, so a check for it would decline on every file forever."""
+        way out, so a check for it would decline on every file forever.
+
+        Stated as a property rather than as a list of codes. The list needed
+        editing every time an export check was added, which made it a test of
+        how many rules exist rather than of the one thing it was written for.
+        """
         from app.rules.registry import all_rules
 
-        codes = {r.spec.code for r in all_rules() if r.spec.category is RuleCategory.EXPORTS}
-        assert "EXP-VAT-001" not in codes
-        assert codes == {"EXP-STR-001", "EXP-DUP-001", "EXP-WGT-001", "EXP-REC-001"}
+        exports = [r for r in all_rules() if r.spec.category is RuleCategory.EXPORTS]
+        assert exports, "the export category has rules in it"
+        assert "EXP-VAT-001" not in {r.spec.code for r in exports}
+
+        ctx = case(exports=self._export_lines(), returned=self._returned())
+        for executed in execute(ctx, exports):
+            reason = (executed.outcome.skipped_reason or "").lower()
+            assert "vat" not in reason and "duty" not in reason, (
+                f"{executed.rule.spec.code} declined on an export register for want of a tax "
+                "column. Nothing is charged on the way out, so it would decline forever."
+            )
 
     def test_the_two_directions_are_separate_populations(self):
         """An import register on the case says nothing about exports, and the

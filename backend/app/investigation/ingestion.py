@@ -639,6 +639,8 @@ async def _ingest_bank_statement(
     withdrawals: list[Decimal] = []
     periods: list[tuple] = []
     missing: set[str] = set()
+    opening: Decimal | None = None
+    closing: Decimal | None = None
 
     for index, (sheet, document) in enumerate(sources):
         parsed = await _parse_with_profile(
@@ -687,6 +689,13 @@ async def _ingest_bank_statement(
         lines += len(parsed.lines)
         deposits.append(parsed.total_deposits)
         withdrawals.append(parsed.total_withdrawals)
+        # The period's opening is the first sheet's and its closing the last:
+        # the sheets arrive in the order they were attached, which is the order
+        # the auditor put them in, and that is the only ordering there is.
+        if parsed.opening_balance is not None and opening is None:
+            opening = parsed.opening_balance
+        if parsed.closing_balance is not None:
+            closing = parsed.closing_balance
         if any(parsed.period):
             periods.append(parsed.period)
 
@@ -699,6 +708,13 @@ async def _ingest_bank_statement(
     # pack card shows. Withdrawals are kept on the lines themselves.
     dataset.total_amount = total(deposits)
     dataset.total_gross = total(withdrawals)
+    # What the file says its balance was at each end, where it says so. Kept
+    # from the first sheet that states them, because several months of
+    # statements are one population and the period's opening is the first
+    # month's - and read at all because the roll-forward check has nothing to
+    # test without them.
+    dataset.opening_balance = opening
+    dataset.closing_balance = closing
     if periods:
         dataset.period_from = min(start for start, _ in periods if start)
         dataset.period_to = max(end for _, end in periods if end)

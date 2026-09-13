@@ -385,3 +385,128 @@ class TestTheReturnSlotSaysWhatItCouldNotRead:
         assert slot["parse_status"] == "FAILED"
         assert "Cover" in slot["parse_error"]
         assert "Revenue - trading" in slot["parse_error"]
+
+
+#: A statement as a bank publishes one: a title block above the headers, the
+#: money in and out in separate columns, and a running balance beside them.
+BANK_ROWS = [
+    ["كشف حساب", None, None, None, None],
+    [None, None, None, None, None],
+    ["التاريخ", "البيان", "المرجع", "مدين", "دائن"],
+    ["2025-01-05", "تحويل وارد", "CP-001", None, 11500.00],
+    ["2025-01-19", "تحويل وارد", "CP-002", None, 23000.00],
+    ["2025-02-02", "رسوم", "CP-003", 500.00, None],
+]
+
+
+class TestTheBankAndLedgerChecksReachTheScreen:
+    """The wiring, end to end: a file is attached, a round runs, and the checks
+    that read it report under a heading of their own.
+
+    Both documents were parsed, totalled and shown on the pack for a long time
+    while almost nothing read them - the statement had no check of its own at
+    all. What this asserts is that they now do, and that their results are not
+    filed under a document they are not about.
+    """
+
+    async def test_the_bank_checks_report_under_their_own_heading(self, client, case_id):
+        await _attach(client, case_id, _sheet("Statement", BANK_ROWS), "BANK_STATEMENT")
+        created = await client.post(
+            f"/api/cases/{case_id}/investigation/rounds", json={"trigger": "INITIAL"}
+        )
+        assert created.status_code == 201, created.text
+
+        body = (await client.get(f"/api/cases/{case_id}/investigation/validation")).json()
+        section = next(s for s in body["sections"] if s["key"] == "bank")
+        assert section["label"] == "Bank Statement"
+        codes = {result["rule_code"] for result in section["results"]}
+        assert {"BNK-STR-001", "BNK-PER-001", "BNK-BAL-001", "BNK-DUP-001"} <= codes
+
+    async def test_a_statement_stating_no_balances_declines_rather_than_passing(
+        self, client, case_id
+    ):
+        """A green tick against a file that never stated a balance would be the
+        false pass the engine exists to prevent."""
+        await _attach(client, case_id, _sheet("Statement", BANK_ROWS), "BANK_STATEMENT")
+        await client.post(f"/api/cases/{case_id}/investigation/rounds", json={"trigger": "INITIAL"})
+
+        body = (await client.get(f"/api/cases/{case_id}/investigation/validation")).json()
+        section = next(s for s in body["sections"] if s["key"] == "bank")
+        walk = next(r for r in section["results"] if r["rule_code"] == "BNK-BAL-001")
+        assert walk["status"] == "NOT_RUN"
+        assert walk["skipped_reason"]
+
+    async def test_the_trial_balance_checks_report_under_their_own_heading(
+        self, client, case_id, trial_balance_workbook
+    ):
+        await _attach(client, case_id, trial_balance_workbook, "TRIAL_BALANCE")
+        created = await client.post(
+            f"/api/cases/{case_id}/investigation/rounds", json={"trigger": "INITIAL"}
+        )
+        assert created.status_code == 201, created.text
+
+        body = (await client.get(f"/api/cases/{case_id}/investigation/validation")).json()
+        section = next(s for s in body["sections"] if s["key"] == "ledger")
+        assert section["label"] == "Trial Balance"
+        codes = {result["rule_code"] for result in section["results"]}
+        assert {"TB-STR-001", "TB-BAL-001", "TB-BAL-002", "TB-ACC-001"} <= codes
+
+    async def test_the_accounts_walk_on_a_real_export(self, client, case_id, trial_balance_workbook):
+        """Opening plus movement reaching closing, on the file as published."""
+        await _attach(client, case_id, trial_balance_workbook, "TRIAL_BALANCE")
+        await client.post(f"/api/cases/{case_id}/investigation/rounds", json={"trigger": "INITIAL"})
+
+        body = (await client.get(f"/api/cases/{case_id}/investigation/validation")).json()
+        section = next(s for s in body["sections"] if s["key"] == "ledger")
+        walk = next(r for r in section["results"] if r["rule_code"] == "TB-BAL-001")
+        assert walk["status"] in ("PASSED", "EXCEPTION"), walk["skipped_reason"]
+        assert walk["records_evaluated"] == 3, "the footer total was read as an account"
+
+    async def test_the_customs_checks_added_today_report_beside_the_ones_before(
+        self, client, case_id, imports_workbook
+    ):
+        await _attach(client, case_id, imports_workbook)
+        await client.post(f"/api/cases/{case_id}/investigation/rounds", json={"trigger": "INITIAL"})
+
+        body = (await client.get(f"/api/cases/{case_id}/investigation/validation")).json()
+        section = next(s for s in body["sections"] if s["key"] == "imports")
+        codes = {result["rule_code"] for result in section["results"]}
+        assert {"IMP-PER-001", "IMP-IDN-001", "IMP-DSC-001", "IMP-ZRO-001"} <= codes
+
+    async def test_an_exception_about_a_line_that_is_not_a_register_row_is_stored(
+        self, client, case_id, trial_balance_workbook
+    ):
+        """The column is a foreign key into the register rows and means it.
+
+        A rule may name any row it read - a bank transaction, a trial balance
+        account, a customs declaration - and writing one of those into that
+        column fails the constraint and takes the whole round down. It was
+        latent for as long as only the registers had rules that named a row;
+        the first trial balance or customs exception to fire hit it.
+        """
+        from sqlalchemy import select
+
+        from app.db import SessionLocal
+        from app.investigation.models import RuleException, RuleResult
+
+        await _attach(client, case_id, trial_balance_workbook, "TRIAL_BALANCE")
+        created = await client.post(
+            f"/api/cases/{case_id}/investigation/rounds", json={"trigger": "INITIAL"}
+        )
+        assert created.status_code == 201, created.text
+
+        async with SessionLocal() as session:
+            rows = (
+                await session.execute(
+                    select(RuleException)
+                    .join(RuleResult, RuleResult.id == RuleException.rule_result_id)
+                    .where(RuleResult.rule_code.startswith("TB-"))
+                )
+            ).scalars().all()
+            assert rows, "the trial balance checks recorded no exception to test this on"
+            assert all(row.register_row_id is None for row in rows), (
+                "an exception about a trial balance account claimed a register row behind it"
+            )
+            assert all(row.reference for row in rows), (
+                "the account is still identified - by its reference, not by a foreign key"
+            )

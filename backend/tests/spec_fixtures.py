@@ -122,13 +122,23 @@ def bank_line(**kwargs) -> BankLineView:
     return BankLineView(**defaults)
 
 
-def bank(lines) -> BankView:
+def bank(lines, *, opening=None, closing=None, missing=(), unmapped=()) -> BankView:
+    """A statement. It states its two balances only when a test says it does.
+
+    Absent by default because that is what most exports carry, and because a
+    default that stated them would mean the roll-forward check was tested
+    against a file shape it rarely meets.
+    """
     lines = list(lines)
     return BankView(
         dataset_id=None,
         lines=lines,
+        missing_fields=list(missing),
+        unmapped_columns=list(unmapped),
         total_deposits=sum((line.deposit_amount or Decimal("0.00") for line in lines), Decimal("0.00")),
         total_withdrawals=sum((line.withdrawal_amount or Decimal("0.00") for line in lines), Decimal("0.00")),
+        opening_balance=opening,
+        closing_balance=closing,
     )
 
 
@@ -151,8 +161,16 @@ def account(code="4000", name="Sales revenue", *, debit=None, credit=None, **kwa
     return LedgerAccountView(**defaults)
 
 
-def ledger(accounts) -> LedgerView:
-    return LedgerView(dataset_id=None, accounts=list(accounts))
+def ledger(accounts, *, missing=(), unmapped=()) -> LedgerView:
+    accounts = list(accounts)
+    return LedgerView(
+        dataset_id=None,
+        accounts=accounts,
+        missing_fields=list(missing),
+        unmapped_columns=list(unmapped),
+        total_debits=_total(a.period_debit for a in accounts),
+        total_credits=_total(a.period_credit for a in accounts),
+    )
 
 
 def declaration(number="BAY-0001", **kwargs) -> CustomsLineView:
@@ -212,7 +230,17 @@ def export_register(lines, **kwargs) -> CustomsView:
     return customs_register(lines, DatasetKind.CUSTOMS_EXPORT, **kwargs)
 
 
-def context(*, period=PERIOD, materiality=None, **datasets) -> RuleContext:
+#: The taxpayer these fixtures are about. The same number the fixture
+#: declaration names as its trader, so a case built from them is a case whose
+#: documents are the taxpayer's own - and a test about a declaration filed by
+#: somebody else says so by passing a different one.
+TIN = "3000000000"
+VAT_NUMBER = "300000000000003"
+
+
+def context(
+    *, period=PERIOD, materiality=None, tin=TIN, vat_number=VAT_NUMBER, **datasets
+) -> RuleContext:
     return RuleContext(
         datasets=datasets,
         tolerance=TolerancePolicy(),
@@ -220,6 +248,8 @@ def context(*, period=PERIOD, materiality=None, **datasets) -> RuleContext:
         round_number=1,
         period_from=period[0],
         period_to=period[1],
+        taxpayer_tin=tin,
+        taxpayer_vat_number=vat_number,
     )
 
 
@@ -234,6 +264,8 @@ def case(
     exports=None,
     period=PERIOD,
     materiality=None,
+    tin=TIN,
+    vat_number=VAT_NUMBER,
 ) -> RuleContext:
     """A case holding whichever documents the test names, and no others.
 
@@ -248,9 +280,13 @@ def case(
     if returned is not None:
         datasets[DatasetKind.VAT_RETURN] = returned
     if statement is not None:
-        datasets[DatasetKind.BANK_STATEMENT] = bank(statement)
+        datasets[DatasetKind.BANK_STATEMENT] = (
+            statement if isinstance(statement, BankView) else bank(statement)
+        )
     if books is not None:
-        datasets[DatasetKind.TRIAL_BALANCE] = ledger(books)
+        datasets[DatasetKind.TRIAL_BALANCE] = (
+            books if isinstance(books, LedgerView) else ledger(books)
+        )
     if declarations is not None:
         datasets[DatasetKind.CUSTOMS_IMPORT] = (
             declarations if isinstance(declarations, CustomsView) else import_register(declarations)
@@ -259,7 +295,9 @@ def case(
         datasets[DatasetKind.CUSTOMS_EXPORT] = (
             exports if isinstance(exports, CustomsView) else export_register(exports)
         )
-    return context(period=period, materiality=materiality, **datasets)
+    return context(
+        period=period, materiality=materiality, tin=tin, vat_number=vat_number, **datasets
+    )
 
 
 # ------------------------------------------------------------------ assertions

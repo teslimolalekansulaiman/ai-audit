@@ -135,6 +135,12 @@ class BankView:
     unmapped_columns: list[str] = field(default_factory=list)
     total_deposits: Decimal = Decimal("0.00")
     total_withdrawals: Decimal = Decimal("0.00")
+    #: What the statement itself says its balance was at each end of the
+    #: period. Absent on most exports, and absent is not zero: a statement that
+    #: states neither cannot be walked, which is a limit on what can be said
+    #: about it rather than a fault in it.
+    opening_balance: Decimal | None = None
+    closing_balance: Decimal | None = None
 
     def deposits(self) -> list[BankLineView]:
         return [line for line in self.lines if line.is_deposit]
@@ -257,6 +263,14 @@ class RuleContext:
     round_number: int
     period_from: date | None = None
     period_to: date | None = None
+    #: Who is being audited, as the registration states it. Read by the checks
+    #: that ask whether a document is about this taxpayer at all - a customs
+    #: declaration names its trader, and a register of declarations filed by
+    #: somebody else supports nothing on this case. Absent on a context built
+    #: without a case behind it, and a check that needs it says so rather than
+    #: comparing against nothing.
+    taxpayer_tin: str | None = None
+    taxpayer_vat_number: str | None = None
 
     def has(self, *kinds: DatasetKind) -> bool:
         return all(kind in self.datasets for kind in kinds)

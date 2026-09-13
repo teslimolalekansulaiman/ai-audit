@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..domain.documents import DocumentKind
 from ..domain.money import MaterialityPolicy, TolerancePolicy, quantise
-from ..models import AuditCase
+from ..models import AuditCase, Taxpayer
 from ..probes import catalogue
 from ..probes import execute as run_probe
 from ..probes.spec import Probe, SpecError
@@ -210,6 +210,8 @@ async def _build_views(session: AsyncSession, datasets: list[Dataset]) -> dict[D
                 unmapped_columns=list(dataset.unmapped_columns or []),
                 total_deposits=dataset.total_amount or Decimal("0.00"),
                 total_withdrawals=dataset.total_gross or Decimal("0.00"),
+                opening_balance=dataset.opening_balance,
+                closing_balance=dataset.closing_balance,
             )
 
         elif dataset.kind is DatasetKind.TRIAL_BALANCE:
@@ -351,6 +353,51 @@ async def _audit_period(
     return getattr(vat_return, "period_from", None), getattr(vat_return, "period_to", None)
 
 
+async def _taxpayer(session: AsyncSession, case_id: uuid.UUID) -> tuple[str | None, str | None]:
+    """Who the case is against, as the registration states it.
+
+    From the case rather than from any document, for the reason the period is:
+    a document is what is being tested, and testing it against a figure read
+    out of itself tests nothing. A customs register naming a different trader
+    is the case this exists for, and it can only be noticed against an
+    identifier that did not come from that register.
+    """
+    case = await session.get(AuditCase, case_id)
+    if case is None:
+        return None, None
+    taxpayer = await session.get(Taxpayer, case.taxpayer_id)
+    if taxpayer is None:
+        return None, None
+    return taxpayer.tin, taxpayer.vat_number
+
+
+async def _register_rows(session: AsyncSession, executed: list[ExecutedRule]) -> set[uuid.UUID]:
+    """Which of the rows these exceptions point at are register lines.
+
+    ``rule_exceptions.register_row_id`` is a foreign key into ``register_rows``
+    and means what it says, but a rule may attach any row it read - a bank
+    transaction, a trial balance account, a customs declaration - and writing
+    one of those into that column fails the constraint and takes the whole round
+    down with it. It was latent for as long as only the registers had rules that
+    named a row; the first customs or bank exception to fire would have hit it.
+
+    So the ids are resolved rather than assumed, once per round and only for the
+    ids that actually appear. An exception about a line that is not a register
+    row keeps its reference and its computed figures, which is what the drill-
+    down shows; what it does not do is claim a register row behind it.
+    """
+    wanted = {
+        exception.row_id
+        for item in executed
+        for exception in item.outcome.exceptions
+        if isinstance(exception.row_id, uuid.UUID)
+    }
+    if not wanted:
+        return set()
+    found = await session.execute(select(RegisterRow.id).where(RegisterRow.id.in_(wanted)))
+    return set(found.scalars())
+
+
 async def build_rule_context(
     session: AsyncSession,
     case_id: uuid.UUID,
@@ -370,6 +417,7 @@ async def build_rule_context(
     views = await _build_views(session, datasets)
     vat_return = views.get(DatasetKind.VAT_RETURN)
     period_from, period_to = await _audit_period(session, case_id, vat_return)
+    tin, vat_number = await _taxpayer(session, case_id)
     return RuleContext(
         datasets=views,
         tolerance=tolerance or TolerancePolicy(),
@@ -377,6 +425,8 @@ async def build_rule_context(
         round_number=round_number,
         period_from=period_from,
         period_to=period_to,
+        taxpayer_tin=tin,
+        taxpayer_vat_number=vat_number,
     )
 
 
@@ -447,6 +497,7 @@ async def run_round(
 
     vat_return = views.get(DatasetKind.VAT_RETURN)
     period_from, period_to = await _audit_period(session, case_id, vat_return)
+    tin, vat_number = await _taxpayer(session, case_id)
     ctx = RuleContext(
         datasets=views,
         tolerance=tolerance,
@@ -454,10 +505,13 @@ async def run_round(
         round_number=round_number,
         period_from=period_from,
         period_to=period_to,
+        taxpayer_tin=tin,
+        taxpayer_vat_number=vat_number,
     )
 
     # 2 - execute
     executed = execute(ctx)
+    register_rows = await _register_rows(session, executed)
     result_ids: dict[str, uuid.UUID] = {}
     exception_ids: dict[str, list[uuid.UUID]] = {}
     for item in executed:
@@ -485,7 +539,9 @@ async def run_round(
             entry = RuleException(
                 rule_result_id=record.id,
                 dataset_id=exception.dataset_id if isinstance(exception.dataset_id, uuid.UUID) else None,
-                register_row_id=exception.row_id if isinstance(exception.row_id, uuid.UUID) else None,
+                register_row_id=(
+                    exception.row_id if exception.row_id in register_rows else None
+                ),
                 reference=exception.reference[:160],
                 computed=exception.computed,
                 amount=exception.amount,
