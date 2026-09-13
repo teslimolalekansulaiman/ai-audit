@@ -538,15 +538,110 @@ class ReconciliationSide(StrEnum):
     OVERVIEW = "OVERVIEW"
     SALES = "SALES"
     PURCHASES = "PURCHASES"
+    #: What the taxpayer's own books say, put beside what they declared. Its own
+    #: heading because a trial balance is independent evidence rather than
+    #: another view of the return - the interesting case is the two disagreeing.
+    BOOKS = "BOOKS"
+    #: Goods across the border, either direction. Kept apart from purchases and
+    #: sales because a declaration is not an invoice: its value is assessed
+    #: rather than charged, and reading an import difference under "purchases"
+    #: files a verdict about one population under the heading of another.
+    BORDER = "BORDER"
+    #: Money as the bank recorded it. Apart from everything else because a bank
+    #: total compared directly with declared sales is the single most common way
+    #: to manufacture a finding out of nothing.
+    CASH = "CASH"
 
 
 class ReconciliationKind(StrEnum):
+    """One reconciliation. The identity an auditor cites and a round stores.
+
+    Five of these existed when the only comparison the platform drew was the
+    return against the registers it should have been compiled from. The rest
+    came from the reconciliation catalogue, which asks a wider question: not
+    "does the return match its own working papers" but "do the independent
+    pieces of evidence on this case tell a coherent story".
+    """
+
     SALES = "SALES"
     PURCHASE = "PURCHASE"
     OUTPUT_VAT = "OUTPUT_VAT"
     INPUT_VAT = "INPUT_VAT"
     #: Output less input - the figure the taxpayer pays or reclaims.
     NET_VAT = "NET_VAT"
+
+    # --- the books, once an auditor has said what the accounts are for
+    BOOKS_REVENUE = "BOOKS_REVENUE"
+    BOOKS_OUTPUT_VAT = "BOOKS_OUTPUT_VAT"
+    BOOKS_INPUT_VAT = "BOOKS_INPUT_VAT"
+    BOOKS_NET_VAT = "BOOKS_NET_VAT"
+    BOOKS_FIXED_ASSETS = "BOOKS_FIXED_ASSETS"
+    BOOKS_INVENTORY = "BOOKS_INVENTORY"
+    BOOKS_OTHER_INCOME = "BOOKS_OTHER_INCOME"
+
+    # --- goods across the border
+    EXPORTS_VS_RETURN = "EXPORTS_VS_RETURN"
+    EXPORTS_VS_SALES = "EXPORTS_VS_SALES"
+    IMPORT_VAT_VS_RETURN = "IMPORT_VAT_VS_RETURN"
+    IMPORTS_VS_PURCHASES = "IMPORTS_VS_PURCHASES"
+
+    # --- the money
+    BANK_RECEIPTS_VS_SALES = "BANK_RECEIPTS_VS_SALES"
+    BANK_PAYMENTS_VS_PURCHASES = "BANK_PAYMENTS_VS_PURCHASES"
+
+    # --- populations the registers themselves single out
+    REVERSE_CHARGE_VS_RETURN = "REVERSE_CHARGE_VS_RETURN"
+    RESTRICTED_INPUT_VS_RETURN = "RESTRICTED_INPUT_VS_RETURN"
+    OUT_OF_PERIOD_PURCHASES = "OUT_OF_PERIOD_PURCHASES"
+    CREDIT_NOTES_VS_SALES = "CREDIT_NOTES_VS_SALES"
+
+
+class ReconciliationStatus(StrEnum):
+    """What a reconciliation concluded. Five, and the last two are not failures.
+
+    The distinction that matters most is between a difference and an inability
+    to compare. A screen that reports SAR 4m unexplained when the truth is that
+    the two populations measure different things has not found anything; it has
+    invented something, and an auditor who acts on it wastes a round.
+    """
+
+    #: The comparable populations agree within tolerance.
+    MATCHED = "MATCHED"
+    #: They differ, and evidence already on the case accounts for the whole of
+    #: it - timing, credit notes, exports, an import that carries no VAT on its
+    #: invoice line.
+    EXPLAINED = "EXPLAINED"
+    #: A residual survives every explanation the case can offer. This opens a
+    #: question, never a finding: what it proves is that the story does not yet
+    #: tie, and why is the investigation's to establish.
+    UNEXPLAINED = "UNEXPLAINED"
+    #: The two sides do not measure the same economic event, or cannot be
+    #: aligned yet. Zero-rated sales against customs exports before the goods
+    #: and the services have been separated is the standing example.
+    NOT_COMPARABLE = "NOT_COMPARABLE"
+    #: Evidence, a confirmed mapping or an analytical capability is missing.
+    #: Says which, because the auditor's next action depends on it.
+    NOT_RUN = "NOT_RUN"
+
+
+class ReconciliationAvailability(StrEnum):
+    """Whether this comparison can be drawn from the evidence this phase holds.
+
+    The catalogue is deliberately wider than what runs. A reconciliation
+    declared and never executed is an honest statement of what the platform
+    would test given the document; one quietly absent from the catalogue is a
+    coverage claim nobody can check.
+    """
+
+    #: Runs today on the documents an auditor can attach.
+    READY = "READY"
+    #: Runs today in part. The full bridge needs evidence not yet supported -
+    #: a fixed asset register, an inventory ledger - and what runs now is the
+    #: half of it the current documents can support.
+    PARTIAL = "PARTIAL"
+    #: Declared, not executed. Waiting on a document kind the platform does not
+    #: read yet.
+    FUTURE = "FUTURE"
 
 
 #: Which side each reconciliation belongs under.
@@ -556,6 +651,23 @@ RECONCILIATION_SIDES: dict[ReconciliationKind, ReconciliationSide] = {
     ReconciliationKind.OUTPUT_VAT: ReconciliationSide.SALES,
     ReconciliationKind.PURCHASE: ReconciliationSide.PURCHASES,
     ReconciliationKind.INPUT_VAT: ReconciliationSide.PURCHASES,
+    ReconciliationKind.CREDIT_NOTES_VS_SALES: ReconciliationSide.SALES,
+    ReconciliationKind.REVERSE_CHARGE_VS_RETURN: ReconciliationSide.PURCHASES,
+    ReconciliationKind.RESTRICTED_INPUT_VS_RETURN: ReconciliationSide.PURCHASES,
+    ReconciliationKind.OUT_OF_PERIOD_PURCHASES: ReconciliationSide.PURCHASES,
+    ReconciliationKind.BOOKS_REVENUE: ReconciliationSide.BOOKS,
+    ReconciliationKind.BOOKS_OUTPUT_VAT: ReconciliationSide.BOOKS,
+    ReconciliationKind.BOOKS_INPUT_VAT: ReconciliationSide.BOOKS,
+    ReconciliationKind.BOOKS_NET_VAT: ReconciliationSide.BOOKS,
+    ReconciliationKind.BOOKS_FIXED_ASSETS: ReconciliationSide.BOOKS,
+    ReconciliationKind.BOOKS_INVENTORY: ReconciliationSide.BOOKS,
+    ReconciliationKind.BOOKS_OTHER_INCOME: ReconciliationSide.BOOKS,
+    ReconciliationKind.EXPORTS_VS_RETURN: ReconciliationSide.BORDER,
+    ReconciliationKind.EXPORTS_VS_SALES: ReconciliationSide.BORDER,
+    ReconciliationKind.IMPORT_VAT_VS_RETURN: ReconciliationSide.BORDER,
+    ReconciliationKind.IMPORTS_VS_PURCHASES: ReconciliationSide.BORDER,
+    ReconciliationKind.BANK_RECEIPTS_VS_SALES: ReconciliationSide.CASH,
+    ReconciliationKind.BANK_PAYMENTS_VS_PURCHASES: ReconciliationSide.CASH,
 }
 
 

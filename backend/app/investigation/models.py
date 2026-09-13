@@ -67,6 +67,7 @@ from .enums import (
     RecommendationOrigin,
     RecommendationStatus,
     ReconciliationKind,
+    ReconciliationStatus,
     ReportStatus,
     RequestItemStatus,
     RequestStatus,
@@ -455,6 +456,20 @@ class Reconciliation(Base):
     kind: Mapped[ReconciliationKind] = mapped_column(
         SAEnum(ReconciliationKind, name="reconciliation_kind"), nullable=False
     )
+    #: What this comparison concluded, as distinct from what its two figures
+    #: were. The distinction that matters is between a difference and an
+    #: inability to compare: the same residual means opposite things depending
+    #: on whether the two sides measure the same supplies at all.
+    status: Mapped[ReconciliationStatus] = mapped_column(
+        SAEnum(ReconciliationStatus, name="reconciliation_status"),
+        nullable=False,
+        default=ReconciliationStatus.NOT_RUN,
+    )
+    #: What is in the way, where nothing ran. Three kinds of obstacle need three
+    #: different actions - a document the taxpayer has, a mapping the auditor
+    #: has not settled, or an analysis this platform cannot perform - and the
+    #: last must never turn into a letter to the taxpayer.
+    blocked_by: Mapped[str | None] = mapped_column(Text, nullable=True)
     label: Mapped[str] = mapped_column(String(160), nullable=False)
     declared: Mapped[Decimal | None] = _money(nullable=True)
     reconstructed: Mapped[Decimal | None] = _money(nullable=True)

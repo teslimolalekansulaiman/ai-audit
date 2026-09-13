@@ -112,7 +112,7 @@ BRIDGE_SOURCES: dict[ReconciliationKind, BridgeSource] = {
         "vat_charged",
         ("standard_rated_purchases", "imports_vat_at_customs", "imports_reverse_charge"),
     ),
-    ReconciliationKind.NET_VAT: BridgeSource(None, "", ("net_vat_payable",)),
+    ReconciliationKind.NET_VAT: BridgeSource(None, "", ("net_vat_due",)),
 }
 
 
@@ -228,7 +228,14 @@ def net_vat_bridge(ctx: RuleContext) -> Bridge | None:
     if vat_return is None or sales is None or purchases is None:
         return None
 
-    declared = vat_return.vat("net_vat_payable")
+    # Box 16, as the return's own schema keys it. This read `net_vat_payable`
+    # for a long time, which is the canonical name of a *column* a file may
+    # carry and never a box key - so the lookup returned nothing on every
+    # return ever parsed and the fallback below did all the work. The two
+    # answers are close enough that nothing caught it: the fallback reaches the
+    # same figure by subtraction wherever the return's own arithmetic holds,
+    # and differs precisely where it does not, which is the case worth seeing.
+    declared = vat_return.vat("net_vat_due")
     if declared is None:
         # The return states the two halves even where it does not state the
         # net, and the subtraction is ours to do rather than the taxpayer's to

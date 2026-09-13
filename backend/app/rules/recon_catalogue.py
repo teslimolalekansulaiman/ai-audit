@@ -1,0 +1,761 @@
+"""Every reconciliation the platform knows how to draw, and what each one means.
+
+A reconciliation is not a finding. It is a test of whether two pieces of
+evidence that should describe the same economic activity tell a coherent story,
+and the purpose is never to force every source to equal every other source. It
+is to define the comparable population, compute the relationship, name the
+reconciling items that are legitimate, and isolate what is left.
+
+That last step is where the value is and where the damage is. A residual of
+SAR 4m means one thing when the two sides genuinely measure the same supplies
+and nothing at all when they do not - and a screen that prints the number
+without saying which case it is in has manufactured a finding out of an
+incomparability. So every entry here carries, beside its inputs, the sentences
+an auditor needs to read the answer: why the comparison is worth drawing, what
+ordinarily explains a difference in it, what a clean result does and does not
+prove, and what to do with a residual.
+
+Those sentences are fixed. They are the same on every case, so they can be cited
+in a report and argued with, which a sentence generated afresh each time could
+not be. What varies per case is the figures, and the figures are Python's.
+
+Three things gate a reconciliation, and they are not interchangeable:
+
+    evidence     a document the case does not hold. The auditor can ask the
+                 taxpayer for it, and the screen says which one
+    mapping      something on the case nobody has settled yet - most often what
+                 the trial balance accounts are for. Asking the taxpayer would
+                 be absurd; the auditor settles it themselves
+    capability   the platform cannot perform the analysis at all yet. Neither a
+                 request nor a confirmation helps, and saying so plainly is the
+                 only honest answer. The guide is explicit that this must not
+                 turn into a document request
+
+The catalogue is deliberately wider than what executes. A comparison declared
+and reported as waiting on a fixed asset register is an honest statement of what
+this platform would test given one; a comparison quietly absent is a coverage
+claim nobody can check.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import StrEnum
+
+from ..domain.documents import DocumentKind
+from ..investigation.enums import (
+    DatasetKind,
+    ReconciliationAvailability,
+    ReconciliationKind,
+)
+
+
+class Blocker(StrEnum):
+    """What kind of thing is in the way, which decides what to do about it."""
+
+    #: A document the taxpayer has and the case does not.
+    EVIDENCE = "EVIDENCE"
+    #: Something on the case for the auditor to settle.
+    MAPPING = "MAPPING"
+    #: An analysis this platform cannot perform. Not a reason to write to
+    #: anybody: the guide says so in terms, and a request sent because the
+    #: engine is short of a feature wastes the taxpayer's time and the round.
+    CAPABILITY = "CAPABILITY"
+
+
+@dataclass(frozen=True, slots=True)
+class Precondition:
+    """Something that must be true before a comparison means anything."""
+
+    key: str
+    blocker: Blocker
+    #: What is missing, in the auditor's words. Shown on the blocked list.
+    says: str
+
+
+#: Nothing reads a trial balance account until somebody has said what it is for.
+#: The guide puts this first among its interpretation rules, and it is the one
+#: precondition an auditor can clear without writing to anybody.
+ROLES_CONFIRMED = Precondition(
+    key="ROLES_CONFIRMED",
+    blocker=Blocker.MAPPING,
+    says="The trial balance accounts have not been classified. Settle what each account is for.",
+)
+
+#: A bank total put straight against declared sales is the commonest way to
+#: manufacture a finding from nothing: the credit side holds customer receipts,
+#: transfers between the taxpayer's own accounts, loans, refunds and owner
+#: funding, and only the first of those is consideration for a supply.
+RECEIPTS_CLASSIFIED = Precondition(
+    key="RECEIPTS_CLASSIFIED",
+    blocker=Blocker.CAPABILITY,
+    says=(
+        "Bank transactions have not been classified into customer receipts, transfers, financing "
+        "and the rest. Comparing the whole credit side with declared sales would treat every loan "
+        "and internal transfer as turnover."
+    ),
+)
+
+#: Zero-rated sales cover exported goods and a good deal else - exported
+#: services, international transport, qualifying supplies. Customs evidence
+#: speaks for the goods only, and comparing it to the whole box measures two
+#: different populations.
+GOODS_EXPORTS_ISOLATED = Precondition(
+    key="GOODS_EXPORTS_ISOLATED",
+    blocker=Blocker.CAPABILITY,
+    says=(
+        "Zero-rated sales have not been separated into exported goods and everything else. Customs "
+        "evidence speaks for goods; the rest of the box is supported another way."
+    ),
+)
+
+#: A register's own treatment column is the taxpayer's word in the taxpayer's
+#: language. Reading `RC` or `عكسي` as the reverse charge needs a vocabulary,
+#: and a vocabulary works for the registers it was written against.
+TREATMENTS_CONFIRMED = Precondition(
+    key="TREATMENTS_CONFIRMED",
+    blocker=Blocker.CAPABILITY,
+    says=(
+        "Purchase lines have not been classified by VAT treatment. The register states a "
+        "treatment in its own words, and nothing here reads those words into the return's boxes."
+    ),
+)
+
+#: Whether a cost falls outside the business's economic activity is a judgement
+#: about what was bought, which is the investigator's and not a keyword list's.
+RESTRICTED_IDENTIFIED = Precondition(
+    key="RESTRICTED_IDENTIFIED",
+    blocker=Blocker.CAPABILITY,
+    says=(
+        "No population of purchases has been identified as possibly falling outside the "
+        "business's economic activity. That reading is the investigation's to make; this "
+        "quantifies it once it exists."
+    ),
+)
+
+#: Machinery, raw materials and goods for resale are the same column on a
+#: customs register and three different questions afterwards.
+GOODS_CLASSIFIED = Precondition(
+    key="GOODS_CLASSIFIED",
+    blocker=Blocker.CAPABILITY,
+    says=(
+        "Imported goods have not been classified into capital equipment, raw materials and goods "
+        "for resale. Each belongs against a different part of the books."
+    ),
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ReconSpec:
+    """One reconciliation: what it compares, what it needs, and what it means."""
+
+    kind: ReconciliationKind
+    title: str
+    availability: ReconciliationAvailability
+    #: Datasets without which there is nothing to compare.
+    requires: frozenset[DatasetKind]
+    #: Why an auditor draws this comparison at all.
+    why: str
+    #: What a clean result proves, and - the half that gets forgotten - what it
+    #: does not. The guide's "audit meaning".
+    means: str
+    #: What ordinarily accounts for a difference here. Read before a residual is
+    #: treated as anything: most differences on most cases are one of these.
+    explains: tuple[str, ...] = ()
+    #: What to do with a residual that survives them.
+    next_step: str = ""
+    #: The evidence worth asking for, and only if the residual is still open.
+    request_if_unresolved: str = ""
+    #: Conditions beyond the datasets.
+    needs: tuple[Precondition, ...] = ()
+    #: Document kinds that would let this run. Drives the blocked list, so an
+    #: absence reads as "one upload buys you these three comparisons".
+    unlocked_by: tuple[DocumentKind, ...] = ()
+    #: Provisions the result may engage, for the regulatory layer to retrieve
+    #: and verify. Never a citation on a finding by itself: the law does not say
+    #: "reconcile document A to document B", and an article attached to a
+    #: numerical difference would be a fabricated basis.
+    legal: tuple[str, ...] = ()
+
+
+#: The two registers against the return. The oldest comparisons on the platform
+#: and still the ones that run on almost every case.
+_CORE: tuple[ReconSpec, ...] = (
+    ReconSpec(
+        kind=ReconciliationKind.SALES,
+        title="Sales register against the return's taxable sales",
+        availability=ReconciliationAvailability.READY,
+        requires=frozenset({DatasetKind.VAT_RETURN, DatasetKind.SALES_REGISTER}),
+        why=(
+            "Core declaration completeness: does the transaction population in the register "
+            "support the taxable sales the return declares?"
+        ),
+        means=(
+            "A match shows the register supports the filed sales population. It does not prove "
+            "the register itself is complete - both could be short of the same supplies, and "
+            "nothing here is independent of the taxpayer's own records."
+        ),
+        explains=(
+            "Timing between invoice date and return period",
+            "Credit notes reducing the declared figure",
+            "Corrections made after the register was drawn",
+            "Supplies under a treatment the register and the return classify differently",
+        ),
+        next_step=(
+            "Register above return: investigate omitted or misclassified sales. Return above "
+            "register: investigate a missing register population or a return-side adjustment."
+        ),
+        request_if_unresolved="The unmatched sales lines, or the return working paper.",
+        unlocked_by=(DocumentKind.VAT_RETURN, DocumentKind.SALES_REGISTER),
+        legal=("Art. 14",),
+    ),
+    ReconSpec(
+        kind=ReconciliationKind.OUTPUT_VAT,
+        title="Output tax charged against the return's output boxes",
+        availability=ReconciliationAvailability.READY,
+        requires=frozenset({DatasetKind.VAT_RETURN, DatasetKind.SALES_REGISTER}),
+        why="Whether the tax on the register's supplies reaches the tax the return declares.",
+        means=(
+            "Read beside the sales comparison rather than alone. A base that differs with a tax "
+            "that does not is a classification question; a tax that differs with a base that does "
+            "not is a rate question."
+        ),
+        explains=(
+            "Zero-rated and exempt supplies carrying no tax",
+            "Credit notes",
+            "Rounding across a large population",
+        ),
+        next_step="Compare against the sales base before concluding which side is wrong.",
+        request_if_unresolved="The return working paper for the output boxes.",
+        unlocked_by=(DocumentKind.VAT_RETURN, DocumentKind.SALES_REGISTER),
+        legal=("Art. 14", "Art. 45"),
+    ),
+    ReconSpec(
+        kind=ReconciliationKind.PURCHASE,
+        title="Purchase register against the return's taxable purchases",
+        availability=ReconciliationAvailability.READY,
+        requires=frozenset({DatasetKind.VAT_RETURN, DatasetKind.PURCHASE_REGISTER}),
+        why="Core consistency of the purchase population behind the input tax claimed.",
+        means=(
+            "A difference here is often legitimate: the return carries only the amounts that are "
+            "tax-relevant, and the register carries everything bought. The comparison is worth "
+            "reading as a bridge by treatment rather than as an equality."
+        ),
+        explains=(
+            "Purchases carrying no recoverable tax",
+            "Imports cleared at customs, which the register records without VAT",
+            "Supplies accounted for under the reverse charge",
+            "Timing and post-period adjustments",
+        ),
+        next_step="Bridge the difference by treatment before treating any of it as a residual.",
+        request_if_unresolved="The return working paper, or the affected purchase population.",
+        unlocked_by=(DocumentKind.VAT_RETURN, DocumentKind.PURCHASE_REGISTER),
+        legal=("Art. 49",),
+    ),
+    ReconSpec(
+        kind=ReconciliationKind.INPUT_VAT,
+        title="Input tax claimed against the return's input boxes",
+        availability=ReconciliationAvailability.READY,
+        requires=frozenset({DatasetKind.VAT_RETURN, DatasetKind.PURCHASE_REGISTER}),
+        why="Whether the tax the register records is the tax the return reclaims.",
+        means=(
+            "Import and reverse-charge VAT appear on the return and not on the invoice line, so "
+            "they are added as reconciling items before anything is called a difference. Without "
+            "that every compliant importer would show a shortfall."
+        ),
+        explains=(
+            "Import VAT paid at the border",
+            "VAT accounted for under the reverse charge",
+            "Input tax the taxpayer chose not to claim",
+            "Blocked or restricted input tax",
+        ),
+        next_step="Establish which treatment the residual sits in before testing deductibility.",
+        request_if_unresolved="The affected invoices, or the return working paper.",
+        unlocked_by=(DocumentKind.VAT_RETURN, DocumentKind.PURCHASE_REGISTER),
+        legal=("Art. 49", "Art. 50"),
+    ),
+    ReconSpec(
+        kind=ReconciliationKind.NET_VAT,
+        title="Net tax due against both registers",
+        availability=ReconciliationAvailability.READY,
+        requires=frozenset(
+            {DatasetKind.VAT_RETURN, DatasetKind.SALES_REGISTER, DatasetKind.PURCHASE_REGISTER}
+        ),
+        why=(
+            "The only figure on this screen that is money rather than a subtotal, and the reason "
+            "the two sides are worth reconciling at all."
+        ),
+        means=(
+            "Direction and scale. Output overstated and input overstated by the same amount is "
+            "two large differences and no tax effect; output understated and input overstated is "
+            "two differences pointing the same way, and that is an assessment."
+        ),
+        explains=("Everything explaining either side above",),
+        next_step="Read the sides before the net: the net says how much, the sides say where.",
+        request_if_unresolved="Nothing on its own. Resolve the sides.",
+        unlocked_by=(
+            DocumentKind.VAT_RETURN,
+            DocumentKind.SALES_REGISTER,
+            DocumentKind.PURCHASE_REGISTER,
+        ),
+        legal=("Art. 45",),
+    ),
+)
+
+
+#: Goods across the border. Independent evidence, in the strong sense: nobody in
+#: the taxpayer's business wrote a customs declaration.
+_BORDER: tuple[ReconSpec, ...] = (
+    ReconSpec(
+        kind=ReconciliationKind.IMPORT_VAT_VS_RETURN,
+        title="Import VAT at the border against the return",
+        availability=ReconciliationAvailability.READY,
+        requires=frozenset({DatasetKind.VAT_RETURN, DatasetKind.CUSTOMS_IMPORT}),
+        why=(
+            "Whether the import tax the return reclaims is supported by tax actually assessed at "
+            "the border. Nothing in the purchase register carries it, so the customs register is "
+            "often the only thing on the case that can support the figure."
+        ),
+        means=(
+            "A return above the customs support needs investigating. A return below it may simply "
+            "be timing or tax the taxpayer chose not to claim, and is the weaker signal of the "
+            "two."
+        ),
+        explains=(
+            "Import VAT deferred and accounted for through the return rather than paid at customs",
+            "Declarations cleared in one period and claimed in the next",
+            "Import tax that is not recoverable",
+        ),
+        next_step="Separate the treatments before reading the residual as a claim without support.",
+        request_if_unresolved="The affected declarations, or the return working paper.",
+        unlocked_by=(DocumentKind.CUSTOMS_IMPORT, DocumentKind.VAT_RETURN),
+        legal=("Art. 41", "Art. 42", "Art. 43", "Art. 44", "Art. 49"),
+    ),
+    ReconSpec(
+        kind=ReconciliationKind.IMPORTS_VS_PURCHASES,
+        title="Import declarations against the purchase register",
+        availability=ReconciliationAvailability.READY,
+        requires=frozenset({DatasetKind.CUSTOMS_IMPORT, DatasetKind.PURCHASE_REGISTER}),
+        why="Whether goods that crossed the border reached the taxpayer's purchase records.",
+        means=(
+            "Value differences are expected here and are not the point. Customs assesses a value "
+            "that includes freight and insurance to the border; an invoice states what the "
+            "supplier charged. What is worth reading is a declaration with no purchase behind it "
+            "at all."
+        ),
+        explains=(
+            "Customs value against invoice value: freight, insurance and duty",
+            "Foreign currency converted on different dates",
+            "Goods cleared in one period and invoiced in another",
+        ),
+        next_step=(
+            "Work from unmatched declarations rather than from the value difference. A declaration "
+            "with no purchase record is a question; a value gap usually is not."
+        ),
+        request_if_unresolved="The supplier invoices for the unmatched declarations.",
+        unlocked_by=(DocumentKind.CUSTOMS_IMPORT, DocumentKind.PURCHASE_REGISTER),
+        legal=("Art. 49",),
+    ),
+    ReconSpec(
+        kind=ReconciliationKind.EXPORTS_VS_RETURN,
+        title="Export declarations against the return's zero-rated sales",
+        availability=ReconciliationAvailability.PARTIAL,
+        requires=frozenset({DatasetKind.VAT_RETURN, DatasetKind.CUSTOMS_EXPORT}),
+        why=(
+            "Zero rating means nothing was charged. The export declaration is the evidence that "
+            "the goods actually left, and without it a zero-rated sale is an ordinary standard-"
+            "rated one."
+        ),
+        means=(
+            "Exact equality is not expected until exported goods have been separated from the "
+            "rest of the zero-rated box. Until then the comparison bounds the question rather "
+            "than answering it."
+        ),
+        explains=(
+            "Zero-rated services and other zero-rated supplies inside the same box",
+            "Goods shipped in one period and invoiced in another",
+            "Customs value against commercial value",
+        ),
+        next_step=(
+            "Isolate the goods exports, then test the unsupported remainder against the evidence "
+            "conditions for zero rating."
+        ),
+        request_if_unresolved="The customs, commercial and transport evidence for the affected supplies.",
+        needs=(GOODS_EXPORTS_ISOLATED,),
+        unlocked_by=(DocumentKind.CUSTOMS_EXPORT, DocumentKind.VAT_RETURN),
+        legal=("Art. 32", "Art. 33"),
+    ),
+    ReconSpec(
+        kind=ReconciliationKind.EXPORTS_VS_SALES,
+        title="Export declarations against the sales register",
+        availability=ReconciliationAvailability.READY,
+        requires=frozenset({DatasetKind.CUSTOMS_EXPORT, DatasetKind.SALES_REGISTER}),
+        why="Whether goods exported through customs are represented in the taxpayer's sales records.",
+        means=(
+            "An unmatched export may be a missing sale, and may equally be a structural or timing "
+            "difference. It opens an export-completeness question rather than settling one."
+        ),
+        explains=(
+            "Shipment and invoice falling in different periods",
+            "Customs valuation against commercial valuation",
+            "Goods exported on a customer's account or through an agent",
+            "References that do not carry across between the two systems",
+        ),
+        next_step="Work the unmatched declarations; the totals will differ for valuation reasons alone.",
+        request_if_unresolved="The commercial invoice or sales detail for the unmatched exports.",
+        unlocked_by=(DocumentKind.CUSTOMS_EXPORT, DocumentKind.SALES_REGISTER),
+        legal=("Art. 32", "Art. 33"),
+    ),
+)
+
+
+#: The taxpayer's own books. Independent of the registers, and useless until an
+#: auditor has said what the accounts are for.
+_BOOKS: tuple[ReconSpec, ...] = (
+    ReconSpec(
+        kind=ReconciliationKind.BOOKS_REVENUE,
+        title="Revenue in the books against sales, exports and other income",
+        availability=ReconciliationAvailability.READY,
+        requires=frozenset({DatasetKind.TRIAL_BALANCE, DatasetKind.SALES_REGISTER}),
+        why=(
+            "An independent completeness check over revenue: can what the books recorded be "
+            "explained by domestic sales, exports and identified other income?"
+        ),
+        means=(
+            "Revenue in the books above the VAT populations is a completeness question, not "
+            "undeclared sales. Exports, other income, timing and accounting-only entries all sit "
+            "in the gap before anything unexplained does."
+        ),
+        explains=(
+            "Zero-rated, exempt and out-of-scope revenue",
+            "Other income that is not a taxable supply",
+            "Accounting entries with no supply behind them",
+            "Revenue recognised in a period the register bills in another",
+        ),
+        next_step=(
+            "Explain exports and other income first. Only the residual after those moves to a "
+            "revenue-completeness hypothesis."
+        ),
+        request_if_unresolved="The mapped revenue accounts from the general ledger.",
+        needs=(ROLES_CONFIRMED,),
+        unlocked_by=(DocumentKind.TRIAL_BALANCE, DocumentKind.SALES_REGISTER),
+        legal=("Art. 14", "Art. 32", "Art. 33"),
+    ),
+    ReconSpec(
+        kind=ReconciliationKind.BOOKS_OUTPUT_VAT,
+        title="The output VAT control account against the return",
+        availability=ReconciliationAvailability.READY,
+        requires=frozenset({DatasetKind.TRIAL_BALANCE, DatasetKind.VAT_RETURN}),
+        why="An accounting-side control over the output tax declared.",
+        means=(
+            "The control account holds more than tax on sales. Separating the non-sales entries "
+            "is part of the comparison, not something to do after it."
+        ),
+        explains=(
+            "Manual journals",
+            "Credit notes posted to the control account",
+            "Reverse-charge and import entries",
+            "Prior-period liabilities still sitting in the account",
+        ),
+        next_step="Build the movement before reading a balance difference as an error.",
+        request_if_unresolved="The output VAT control account detail from the ledger.",
+        needs=(ROLES_CONFIRMED,),
+        unlocked_by=(DocumentKind.TRIAL_BALANCE, DocumentKind.VAT_RETURN),
+        legal=("Art. 45", "Art. 14"),
+    ),
+    ReconSpec(
+        kind=ReconciliationKind.BOOKS_INPUT_VAT,
+        title="The input VAT control account against the return",
+        availability=ReconciliationAvailability.READY,
+        requires=frozenset({DatasetKind.TRIAL_BALANCE, DatasetKind.VAT_RETURN}),
+        why="An accounting-side control over the input tax claimed.",
+        means=(
+            "An unexplained residual may be a posting issue, a classification issue or a claim "
+            "issue, and the account mapping has to be settled before any of the three can be told "
+            "apart."
+        ),
+        explains=(
+            "Import and reverse-charge VAT",
+            "Non-deductible tax posted to the same account",
+            "Corrections and journals",
+            "Prior periods",
+        ),
+        next_step="Separate the non-claim entries, then test what remains against the return.",
+        request_if_unresolved="The input VAT control account detail from the ledger.",
+        needs=(ROLES_CONFIRMED,),
+        unlocked_by=(DocumentKind.TRIAL_BALANCE, DocumentKind.VAT_RETURN),
+        legal=("Art. 49", "Art. 50"),
+    ),
+    ReconSpec(
+        kind=ReconciliationKind.BOOKS_NET_VAT,
+        title="The net VAT position in the books against the return",
+        availability=ReconciliationAvailability.READY,
+        requires=frozenset({DatasetKind.TRIAL_BALANCE, DatasetKind.VAT_RETURN}),
+        why="Ties the accounting VAT position to the net position that was filed.",
+        means=(
+            "A closing liability is not the same thing as a period's return liability. This "
+            "comparison needs a roll-forward before a difference means anything at all."
+        ),
+        explains=(
+            "The opening balance carried in",
+            "Payments made and refunds received during the period",
+            "Prior-period liabilities",
+            "Journals and corrections",
+        ),
+        next_step=(
+            "Build the roll-forward. A raw balance difference here is almost always the opening position."
+        ),
+        request_if_unresolved="The VAT control account history, with payments and refunds.",
+        needs=(ROLES_CONFIRMED,),
+        unlocked_by=(DocumentKind.TRIAL_BALANCE, DocumentKind.VAT_RETURN),
+        legal=("Art. 45",),
+    ),
+    ReconSpec(
+        kind=ReconciliationKind.BOOKS_FIXED_ASSETS,
+        title="Capital imports against fixed-asset movement in the books",
+        availability=ReconciliationAvailability.PARTIAL,
+        requires=frozenset({DatasetKind.CUSTOMS_IMPORT, DatasetKind.TRIAL_BALANCE}),
+        why="Whether imported capital equipment reached the asset records.",
+        means=(
+            "A gap can be an entirely legitimate capitalisation difference. It becomes meaningful "
+            "only when the asset cannot be bridged at all. The full bridge runs through a fixed "
+            "asset register, which this platform does not read yet - what runs now is the outer "
+            "two legs."
+        ),
+        explains=(
+            "Freight, installation and other costs capitalised with the asset",
+            "Locally bought additions in the same accounts",
+            "Assets still in capital work in progress",
+            "Disposals and depreciation inside the same movement",
+        ),
+        next_step=(
+            "Reconcile the period's movement by asset class rather than additions against a closing balance."
+        ),
+        request_if_unresolved="The fixed asset register or additions schedule.",
+        needs=(GOODS_CLASSIFIED, ROLES_CONFIRMED),
+        unlocked_by=(DocumentKind.CUSTOMS_IMPORT, DocumentKind.TRIAL_BALANCE),
+        legal=("Art. 41", "Art. 42", "Art. 43", "Art. 44", "Art. 49"),
+    ),
+    ReconSpec(
+        kind=ReconciliationKind.BOOKS_INVENTORY,
+        title="Purchases and inventory movement against cost of sales",
+        availability=ReconciliationAvailability.PARTIAL,
+        requires=frozenset({DatasetKind.PURCHASE_REGISTER, DatasetKind.TRIAL_BALANCE}),
+        why=(
+            "Explains a purchase-to-sales imbalance: were the goods bought consumed, sold, or "
+            "still held? High purchases against low sales is entirely legitimate if stock built."
+        ),
+        means=(
+            "This tests the taxpayer's likeliest explanation rather than looking for an error. A "
+            "stock build that reconciles closes the question; one that does not keeps it open."
+        ),
+        explains=(
+            "Stock built during the period",
+            "Write-offs and scrap",
+            "Goods in production or work in progress",
+            "Landed cost differences between the register and the books",
+        ),
+        next_step="Where the roll-forward does not close, the inventory ledger is the next evidence.",
+        request_if_unresolved="The inventory ledger, or the cost of sales account detail.",
+        needs=(ROLES_CONFIRMED,),
+        unlocked_by=(DocumentKind.PURCHASE_REGISTER, DocumentKind.TRIAL_BALANCE),
+        legal=("Art. 49",),
+    ),
+    ReconSpec(
+        kind=ReconciliationKind.BOOKS_OTHER_INCOME,
+        title="Other income in the books against its VAT treatment",
+        availability=ReconciliationAvailability.PARTIAL,
+        requires=frozenset({DatasetKind.TRIAL_BALANCE, DatasetKind.VAT_RETURN}),
+        why=(
+            "Other income is where a revenue residual usually turns out to live, and it is the "
+            "account whose label says least about what is in it."
+        ),
+        means=(
+            "Other income is not automatically taxable and not automatically outside scope. What "
+            "this produces is the population and its size; the nature of the underlying "
+            "transactions decides the treatment, and no account label decides it."
+        ),
+        explains=(
+            "Rebates and supplier credits",
+            "Scrap and disposal proceeds",
+            "Recharges between group entities",
+            "Foreign exchange and other accounting income",
+        ),
+        next_step="Establish what the underlying transactions are before testing any treatment.",
+        request_if_unresolved="The entries behind the material other-income accounts.",
+        needs=(ROLES_CONFIRMED,),
+        unlocked_by=(DocumentKind.TRIAL_BALANCE, DocumentKind.VAT_RETURN),
+        legal=(),
+    ),
+)
+
+
+#: The money. Every entry here carries the same warning, because it is the same
+#: mistake: a bank total is not a sales figure.
+_CASH: tuple[ReconSpec, ...] = (
+    ReconSpec(
+        kind=ReconciliationKind.BANK_RECEIPTS_VS_SALES,
+        title="Customer receipts against recorded revenue",
+        availability=ReconciliationAvailability.PARTIAL,
+        requires=frozenset({DatasetKind.BANK_STATEMENT, DatasetKind.SALES_REGISTER}),
+        why=(
+            "Cash actually received is an independent completeness signal for revenue, and the "
+            "bank is the one document on the case the taxpayer did not write."
+        ),
+        means=(
+            "Bank credits above recorded revenue are not undeclared sales. The credit side holds "
+            "transfers between the taxpayer's own accounts, loans, owner funding, refunds and "
+            "collections for other periods, and only the customer-receipt population is "
+            "comparable with revenue at all."
+        ),
+        explains=(
+            "Collections for supplies invoiced in an earlier or later period",
+            "Advances received before the supply",
+            "Financing and owner funding",
+            "Transfers between the taxpayer's own accounts",
+            "Amounts settled net of fees or offsets",
+        ),
+        next_step="Classify the receipts first. Only the customer-receipt residual is worth investigating.",
+        request_if_unresolved="The customer ledger or revenue account detail for the unmatched receipts.",
+        needs=(RECEIPTS_CLASSIFIED,),
+        unlocked_by=(DocumentKind.BANK_STATEMENT, DocumentKind.SALES_REGISTER),
+        legal=("Art. 14",),
+    ),
+    ReconSpec(
+        kind=ReconciliationKind.BANK_PAYMENTS_VS_PURCHASES,
+        title="Supplier payments against purchases",
+        availability=ReconciliationAvailability.PARTIAL,
+        requires=frozenset({DatasetKind.BANK_STATEMENT, DatasetKind.PURCHASE_REGISTER}),
+        why="A cash-side support test for purchases, useful against a specific supplier hypothesis.",
+        means=(
+            "Total bank debits must never be compared with total purchases. The debit side holds "
+            "payroll, capital expenditure, financing, tax and transfers, and the comparison is "
+            "only meaningful once supplier payments have been identified."
+        ),
+        explains=(
+            "Payments for purchases invoiced in another period",
+            "Advances to suppliers",
+            "Payroll, capital expenditure, tax and financing",
+            "Amounts settled by netting rather than payment",
+        ),
+        next_step="Identify supplier payments and link them to liabilities before reading any difference.",
+        request_if_unresolved="The supplier ledger or payment evidence for the unmatched population.",
+        needs=(RECEIPTS_CLASSIFIED,),
+        unlocked_by=(DocumentKind.BANK_STATEMENT, DocumentKind.PURCHASE_REGISTER),
+        legal=("Art. 49",),
+    ),
+)
+
+
+#: Populations the registers single out themselves. No second document needed -
+#: what makes these reconciliations rather than rules is that each one puts a
+#: subset of a register beside what the return says about that subset.
+_POPULATIONS: tuple[ReconSpec, ...] = (
+    ReconSpec(
+        kind=ReconciliationKind.REVERSE_CHARGE_VS_RETURN,
+        title="Reverse-charge purchases against the return",
+        availability=ReconciliationAvailability.PARTIAL,
+        requires=frozenset({DatasetKind.PURCHASE_REGISTER, DatasetKind.VAT_RETURN}),
+        why="Whether purchases the register marks as reverse charge reached the right return box.",
+        means=(
+            "This tests only the lines already identified as reverse charge. Whether the "
+            "population itself is complete is a different question and a harder one - it turns on "
+            "where each supplier belongs and what was supplied."
+        ),
+        explains=(
+            "Lines classified differently by the register and the return",
+            "Timing across the period boundary",
+            "Tax accounted for and only partly deductible",
+        ),
+        next_step=(
+            "Work the identified lines first; completeness of the population is a separate "
+            "hypothesis."
+        ),
+        request_if_unresolved="The affected lines and their supplier evidence.",
+        needs=(TREATMENTS_CONFIRMED,),
+        unlocked_by=(DocumentKind.PURCHASE_REGISTER, DocumentKind.VAT_RETURN),
+        legal=("Art. 49",),
+    ),
+    ReconSpec(
+        kind=ReconciliationKind.RESTRICTED_INPUT_VS_RETURN,
+        title="Purchases with restricted input tax against the tax claimed",
+        availability=ReconciliationAvailability.PARTIAL,
+        requires=frozenset({DatasetKind.PURCHASE_REGISTER, DatasetKind.VAT_RETURN}),
+        why=(
+            "Quantifies the tax at stake once a population of purchases has been identified as "
+            "possibly falling outside the business's economic activity."
+        ),
+        means=(
+            "A description is a signal and never a conclusion. What runs here is arithmetic over "
+            "a candidate population; whether the restriction actually applies is a legal test "
+            "against the facts of each purchase."
+        ),
+        explains=(
+            "A genuine business purpose",
+            "A statutory obligation to incur the cost",
+            "Onward supply of the same goods",
+            "Mixed use, apportioned",
+        ),
+        next_step="Establish the population, then put the legal test to the regulatory layer.",
+        request_if_unresolved="The underlying invoices and evidence of business purpose.",
+        needs=(RESTRICTED_IDENTIFIED,),
+        unlocked_by=(DocumentKind.PURCHASE_REGISTER, DocumentKind.VAT_RETURN),
+        legal=("Art. 49", "Art. 50"),
+    ),
+    ReconSpec(
+        kind=ReconciliationKind.OUT_OF_PERIOD_PURCHASES,
+        title="Purchases dated outside the period against the tax claimed",
+        availability=ReconciliationAvailability.PARTIAL,
+        requires=frozenset({DatasetKind.PURCHASE_REGISTER, DatasetKind.VAT_RETURN}),
+        why="Separates a deduction taken late from a deduction taken twice.",
+        means=(
+            "An out-of-period date is a signal, not an error. Deduction in a later period is "
+            "permitted in circumstances the law sets out, and the question is whether the tax was "
+            "already claimed once."
+        ),
+        explains=(
+            "Deduction permitted in a later period",
+            "An invoice received after the period closed",
+            "A correction to an earlier return",
+        ),
+        next_step="Establish whether the same tax was claimed in the earlier period.",
+        request_if_unresolved="The earlier period's return and claim detail.",
+        unlocked_by=(DocumentKind.PURCHASE_REGISTER, DocumentKind.VAT_RETURN),
+        legal=("Art. 49",),
+    ),
+    ReconSpec(
+        kind=ReconciliationKind.CREDIT_NOTES_VS_SALES,
+        title="Credit notes against the sales they reduce",
+        availability=ReconciliationAvailability.PARTIAL,
+        requires=frozenset(
+            {
+                DatasetKind.SALES_REGISTER,
+            }
+        ),
+        why="Whether each reduction in declared sales is traceable to the supply it adjusts.",
+        means=(
+            "An unmatched credit note may mean the adjustment was never reflected, and may mean "
+            "the original supply is simply outside the population on the case. The full test needs "
+            "the notes themselves, which this platform reads only as register lines."
+        ),
+        explains=(
+            "A note adjusting part of a supply",
+            "One note covering several invoices",
+            "A note issued after the original was reissued",
+            "The original supply falling in an earlier period",
+        ),
+        next_step="Work from notes with no original rather than from the total of the notes.",
+        request_if_unresolved="The credit notes and the invoices they adjust.",
+        unlocked_by=(DocumentKind.SALES_REGISTER,),
+        legal=("Art. 40",),
+    ),
+)
+
+
+CATALOGUE: tuple[ReconSpec, ...] = (*_CORE, *_BORDER, *_BOOKS, *_CASH, *_POPULATIONS)
+
+_BY_KIND: dict[ReconciliationKind, ReconSpec] = {spec.kind: spec for spec in CATALOGUE}
+
+
+def spec_for(kind: ReconciliationKind) -> ReconSpec | None:
+    return _BY_KIND.get(kind)

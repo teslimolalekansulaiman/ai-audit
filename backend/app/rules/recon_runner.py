@@ -1,0 +1,306 @@
+"""Running the catalogue against one case, and saying what each one concluded.
+
+The catalogue says what every reconciliation compares and what it means. This
+decides, for a particular case, which of them could be drawn at all and what
+each of those that could concluded.
+
+Three questions in order, and the order is the whole design:
+
+    is the evidence here      a comparison whose documents are not on the case
+                              is not a failure. It is a comparison waiting on an
+                              upload, and the auditor wants to know which upload
+                              buys them what
+    can the two sides be
+    compared at all           the harder gate. The documents can be present and
+                              the populations still not measure the same thing -
+                              a bank's whole credit side against declared sales,
+                              customs exports against a zero-rated box holding
+                              services. Reporting a residual there manufactures
+                              a finding out of an incomparability
+    what do the figures say   only now, and only in tolerance terms
+
+The second gate is the one that earns this module. Without it every case with a
+bank statement would show several million unexplained against sales, every time,
+and an auditor would learn to ignore the screen - which costs more than the
+screen was ever worth.
+
+Nothing here is a finding and nothing here writes to a taxpayer. An unexplained
+residual opens a question; a missing capability says so and asks nobody for
+anything, which the reconciliation guide is explicit about.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+from ..domain.documents import DOCUMENT_KIND_LABELS, DocumentKind
+from ..investigation.enums import (
+    DatasetKind,
+    ReconciliationAvailability,
+    ReconciliationKind,
+    ReconciliationStatus,
+)
+from .recon_catalogue import CATALOGUE, Blocker, Precondition, ReconSpec
+from .reconciliation import Bridge
+from .registry import RuleContext
+
+#: A builder takes the case and returns the two sides, or nothing where it
+#: cannot. Returning nothing is not an error - it is how a builder says the
+#: populations it needed were not both there.
+Builder = Callable[[RuleContext], Bridge | None]
+
+#: Every builder, by the reconciliation it draws. Registered rather than listed
+#: in a tuple so the catalogue stays the single statement of what exists: a
+#: kind in the catalogue with no builder is reported as unbuilt rather than
+#: silently absent, which is the same property the rule spec has.
+_BUILDERS: dict[ReconciliationKind, Builder] = {}
+
+
+def builds(kind: ReconciliationKind) -> Callable[[Builder], Builder]:
+    """Registers the builder for one reconciliation."""
+
+    def decorator(fn: Builder) -> Builder:
+        if kind in _BUILDERS:
+            raise ValueError(f"Two builders registered for {kind.value}")
+        _BUILDERS[kind] = fn
+        return fn
+
+    return decorator
+
+
+def builder_for(kind: ReconciliationKind) -> Builder | None:
+    return _BUILDERS.get(kind)
+
+
+@dataclass(slots=True)
+class Blocked:
+    """Why one reconciliation could not run, and what would clear it."""
+
+    blocker: Blocker
+    says: str
+    #: The documents that would unlock it. Empty for a mapping or a capability,
+    #: because neither is bought with an upload.
+    documents: tuple[DocumentKind, ...] = ()
+
+    @property
+    def can_be_requested(self) -> bool:
+        """Whether asking the taxpayer for something would actually help.
+
+        False for a capability, and the guide says why: a request sent because
+        the engine is short of a feature wastes the taxpayer's time and the
+        round, and arrives as a question they cannot answer.
+        """
+        return self.blocker is Blocker.EVIDENCE and bool(self.documents)
+
+
+@dataclass(slots=True)
+class Result:
+    """One reconciliation, run or not, on one case."""
+
+    spec: ReconSpec
+    status: ReconciliationStatus
+    bridge: Bridge | None = None
+    blocked: Blocked | None = None
+    #: Standing caveats about this result, beyond the catalogue's fixed text.
+    notes: list[str] = field(default_factory=list)
+
+    @property
+    def kind(self) -> ReconciliationKind:
+        return self.spec.kind
+
+    @property
+    def ran(self) -> bool:
+        return self.status in _CONCLUDED
+
+
+#: The three statuses that mean figures were actually computed.
+_CONCLUDED = frozenset(
+    {
+        ReconciliationStatus.MATCHED,
+        ReconciliationStatus.EXPLAINED,
+        ReconciliationStatus.UNEXPLAINED,
+    }
+)
+
+
+def _missing_documents(ctx: RuleContext, spec: ReconSpec) -> tuple[DocumentKind, ...]:
+    """Which of the documents this needs are not on the case.
+
+    Mapped back from datasets to document kinds, because an auditor attaches a
+    document and the screen has to name one. A dataset is what the engine calls
+    it afterwards.
+    """
+    absent = {kind for kind in spec.requires if kind not in ctx.datasets}
+    if not absent:
+        return ()
+    wanted = {_DOCUMENT_FOR.get(kind) for kind in absent} - {None}
+    # Ordered by the spec's own list so the sentence reads the way the
+    # catalogue names them rather than in set order.
+    return tuple(kind for kind in spec.unlocked_by if kind in wanted)
+
+
+#: Which document produces which dataset. The inverse of the ingestion map, and
+#: only for the kinds a reconciliation can name.
+_DOCUMENT_FOR: dict[DatasetKind, DocumentKind] = {
+    DatasetKind.VAT_RETURN: DocumentKind.VAT_RETURN,
+    DatasetKind.SALES_REGISTER: DocumentKind.SALES_REGISTER,
+    DatasetKind.PURCHASE_REGISTER: DocumentKind.PURCHASE_REGISTER,
+    DatasetKind.TRIAL_BALANCE: DocumentKind.TRIAL_BALANCE,
+    DatasetKind.BANK_STATEMENT: DocumentKind.BANK_STATEMENT,
+    DatasetKind.CUSTOMS_IMPORT: DocumentKind.CUSTOMS_IMPORT,
+    DatasetKind.CUSTOMS_EXPORT: DocumentKind.CUSTOMS_EXPORT,
+    DatasetKind.GENERAL_LEDGER: DocumentKind.GENERAL_LEDGER,
+}
+
+
+def _unmet(ctx: RuleContext, spec: ReconSpec) -> Precondition | None:
+    """The first precondition this case does not satisfy.
+
+    First rather than all: an auditor clears one thing at a time, and a list of
+    four blockers reads as a wall rather than as a next step.
+    """
+    for condition in spec.needs:
+        if not _met(ctx, condition):
+            return condition
+    return None
+
+
+def _met(ctx: RuleContext, condition: Precondition) -> bool:
+    """Whether one precondition holds on this case.
+
+    A capability nobody has built never holds, and says so through the
+    catalogue's own wording rather than through a special case here.
+    """
+    if condition.key == "ROLES_CONFIRMED":
+        ledger = ctx.ledger()
+        return ledger is not None and ledger.roles_confirmed
+    # RECEIPTS_CLASSIFIED, GOODS_EXPORTS_ISOLATED, GOODS_CLASSIFIED. Each needs
+    # a semantic classification this platform does not perform yet. They are
+    # declared rather than omitted so the screen can say which analysis is
+    # missing, and they must never become a document request.
+    return False
+
+
+def _status_of(ctx: RuleContext, bridge: Bridge) -> ReconciliationStatus:
+    """Matched, explained or unexplained, from the figures alone."""
+    unexplained = bridge.unexplained
+    if unexplained is None:
+        return ReconciliationStatus.NOT_RUN
+    if ctx.tolerance.within_aggregate(unexplained):
+        # Within tolerance either way. Whether anything had to be explained to
+        # get there is the difference between the two: a bridge that needed an
+        # import VAT item to close is a different statement from one that
+        # closed on its own, and an auditor reads them differently.
+        return ReconciliationStatus.EXPLAINED if bridge.items else ReconciliationStatus.MATCHED
+    return ReconciliationStatus.UNEXPLAINED
+
+
+def run(ctx: RuleContext, specs: tuple[ReconSpec, ...] = CATALOGUE) -> list[Result]:
+    """Every reconciliation in the catalogue, against one case.
+
+    Everything is returned, including what could not run. A screen that shows
+    only what ran cannot tell an auditor that one more upload would buy them
+    three more comparisons, and that is the most actionable thing this produces
+    on a thin case.
+    """
+    results: list[Result] = []
+    for spec in specs:
+        if spec.availability is ReconciliationAvailability.FUTURE:
+            results.append(
+                Result(
+                    spec=spec,
+                    status=ReconciliationStatus.NOT_RUN,
+                    blocked=Blocked(
+                        blocker=Blocker.CAPABILITY,
+                        says="This comparison is declared but not executed in this phase.",
+                    ),
+                )
+            )
+            continue
+
+        absent = _missing_documents(ctx, spec)
+        if absent:
+            names = ", ".join(DOCUMENT_KIND_LABELS.get(kind, kind.value) for kind in absent)
+            results.append(
+                Result(
+                    spec=spec,
+                    status=ReconciliationStatus.NOT_RUN,
+                    blocked=Blocked(
+                        blocker=Blocker.EVIDENCE,
+                        says=f"Not on this case: {names}.",
+                        documents=absent,
+                    ),
+                )
+            )
+            continue
+
+        unmet = _unmet(ctx, spec)
+        if unmet is not None:
+            # The evidence is here and the comparison still cannot be drawn.
+            # NOT_COMPARABLE rather than NOT_RUN, because the two ask different
+            # things of the auditor: one is an upload, this is not.
+            results.append(
+                Result(
+                    spec=spec,
+                    status=ReconciliationStatus.NOT_COMPARABLE,
+                    blocked=Blocked(blocker=unmet.blocker, says=unmet.says),
+                )
+            )
+            continue
+
+        builder = _BUILDERS.get(spec.kind)
+        if builder is None:
+            results.append(
+                Result(
+                    spec=spec,
+                    status=ReconciliationStatus.NOT_RUN,
+                    blocked=Blocked(
+                        blocker=Blocker.CAPABILITY,
+                        says="This comparison is in the catalogue and has no implementation yet.",
+                    ),
+                )
+            )
+            continue
+
+        bridge = builder(ctx)
+        if bridge is None or bridge.declared is None or bridge.reconstructed is None:
+            # The documents are here and one side of the comparison is still not
+            # stated - a return that leaves the box empty, a register with no
+            # rows of the kind this reads. Not a difference: an absence.
+            results.append(
+                Result(
+                    spec=spec,
+                    status=ReconciliationStatus.NOT_RUN,
+                    bridge=bridge,
+                    blocked=Blocked(
+                        blocker=Blocker.EVIDENCE,
+                        says=(
+                            "One side of this comparison is not stated on the documents held, so "
+                            "there is nothing to put against the other."
+                        ),
+                    ),
+                )
+            )
+            continue
+
+        results.append(Result(spec=spec, status=_status_of(ctx, bridge), bridge=bridge))
+    return results
+
+
+def unlocks(results: list[Result]) -> dict[DocumentKind, list[Result]]:
+    """Which document would unlock which comparisons.
+
+    The most useful thing on a thin case: not "eight comparisons did not run"
+    but "the purchase register buys you three of them". Only evidence blockers
+    appear - a mapping and a missing capability are not bought with an upload,
+    and putting them here would produce a request nobody can answer.
+    """
+    grouped: dict[DocumentKind, list[Result]] = {}
+    for result in results:
+        blocked = result.blocked
+        if blocked is None or not blocked.can_be_requested:
+            continue
+        for document in blocked.documents:
+            grouped.setdefault(document, []).append(result)
+    return grouped

@@ -1,0 +1,476 @@
+"""The two sides of each reconciliation in the catalogue.
+
+One function per comparison, and each does exactly one thing: state what each
+side of it is worth on this case, and name the reconciling items it can prove.
+Nothing here decides a status, nothing here decides whether the comparison was
+worth drawing at all, and nothing here reports. Those belong to the runner,
+which has already established that the evidence is present and the populations
+are comparable before any of this is called.
+
+Which means a builder can be read as the arithmetic alone, and that is the
+point. The judgement lives in the catalogue, where it is prose an auditor can
+argue with, and the runner, where it is a gate. Here there is only the sum.
+
+The builders for the five original bridges stay in ``reconciliation.py``, where
+the rules that report them also live; they are registered from here so the
+catalogue remains the one statement of what exists.
+"""
+
+from __future__ import annotations
+
+from decimal import Decimal
+
+from ..domain.accounts import AccountRole
+from ..domain.money import ZERO, quantise
+from ..investigation.enums import DatasetKind, ExplanationCategory, ReconciliationKind
+from .recon_runner import builds
+from .reconciliation import (
+    Bridge,
+    BridgeItem,
+    input_vat_bridge,
+    net_vat_bridge,
+    output_vat_bridge,
+    purchase_bridge,
+    sales_bridge,
+)
+from .registry import LedgerAccountView, LedgerView, RuleContext
+
+# The five that existed before the catalogue. Registered rather than rewritten.
+builds(ReconciliationKind.SALES)(sales_bridge)
+builds(ReconciliationKind.OUTPUT_VAT)(output_vat_bridge)
+builds(ReconciliationKind.PURCHASE)(purchase_bridge)
+builds(ReconciliationKind.INPUT_VAT)(input_vat_bridge)
+builds(ReconciliationKind.NET_VAT)(net_vat_bridge)
+
+
+def _movement(accounts: list[LedgerAccountView]) -> Decimal | None:
+    """What a group of accounts moved by, credits less debits.
+
+    On the period's own movement where the file states one, and on the
+    difference between the two balances where it does not. Returns None where
+    it states neither, because a group of accounts that said nothing has not
+    moved by zero.
+    """
+    if not accounts:
+        return None
+    stated = [a for a in accounts if a.period_debit is not None or a.period_credit is not None]
+    if stated:
+        return quantise(
+            sum(((a.period_credit or ZERO) - (a.period_debit or ZERO) for a in stated), ZERO)
+        )
+    balanced = [
+        a
+        for a in accounts
+        if (a.closing_debit is not None or a.closing_credit is not None)
+        and (a.opening_debit is not None or a.opening_credit is not None)
+    ]
+    if not balanced:
+        return None
+    return quantise(
+        sum(
+            (
+                ((a.closing_credit or ZERO) - (a.closing_debit or ZERO))
+                - ((a.opening_credit or ZERO) - (a.opening_debit or ZERO))
+                for a in balanced
+            ),
+            ZERO,
+        )
+    )
+
+
+def _basis(ledger: LedgerView, accounts: list[LedgerAccountView]) -> str:
+    """Which columns the books figure came from. Said, never assumed.
+
+    A trial balance stating the period's movement and one stating only balances
+    answer a slightly different question, and an auditor reading a difference
+    has to know which was available.
+    """
+    if any(a.period_debit is not None or a.period_credit is not None for a in accounts):
+        return "the period's movement, as the trial balance states it"
+    return "the difference between opening and closing balances"
+
+
+# ------------------------------------------------------------ goods at the border
+@builds(ReconciliationKind.IMPORT_VAT_VS_RETURN)
+def import_vat_vs_return(ctx: RuleContext) -> Bridge | None:
+    """Import tax reclaimed against import tax assessed at the border."""
+    vat_return, imports = ctx.vat_return(), ctx.imports()
+    if vat_return is None or imports is None:
+        return None
+    declared = vat_return.vat("imports_vat_at_customs")
+    bridge = Bridge(
+        kind=ReconciliationKind.IMPORT_VAT_VS_RETURN,
+        label="Import VAT paid at customs",
+        declared=declared,
+        reconstructed=imports.total_vat,
+        declared_source="VAT return, imports subject to VAT paid at customs",
+        reconstructed_source="Import register, sum of VAT stated at the border",
+    )
+    if "import_vat" in (imports.missing_fields or ()):
+        # The register carries no VAT column at all. Its total is zero because
+        # nothing stated a figure, which is not evidence that nothing was paid.
+        bridge.reconstructed = None
+    return bridge
+
+
+@builds(ReconciliationKind.IMPORTS_VS_PURCHASES)
+def imports_vs_purchases(ctx: RuleContext) -> Bridge | None:
+    """Goods that crossed the border against the purchases that recorded them."""
+    imports = ctx.imports()
+    purchases = ctx.register(DatasetKind.PURCHASE_REGISTER)
+    if imports is None or purchases is None:
+        return None
+
+    bridge = Bridge(
+        kind=ReconciliationKind.IMPORTS_VS_PURCHASES,
+        label="Imported goods against recorded purchases",
+        declared=purchases.total_amount,
+        reconstructed=imports.total_value,
+        declared_source="Purchase register, sum of amounts excluding VAT",
+        reconstructed_source="Import register, sum of the value customs assessed",
+    )
+    duty = imports.total_duty
+    if duty:
+        # Customs assesses a value that the supplier never invoiced. Naming it
+        # is the difference between a bridge and a bare subtraction.
+        bridge.items.append(
+            BridgeItem(
+                ExplanationCategory.CLASSIFICATION,
+                "Duty assessed at the border, which no supplier invoice carries",
+                -duty,
+                "Import register, duty column",
+            )
+        )
+    return bridge
+
+
+@builds(ReconciliationKind.EXPORTS_VS_RETURN)
+def exports_vs_return(ctx: RuleContext) -> Bridge | None:
+    """Customs exports against the return's zero-rated box.
+
+    Reached only once exported goods have been separated from the rest of the
+    zero-rated population; the runner holds it until then. Written now so that
+    separation is the only thing this waits on.
+    """
+    vat_return, exports = ctx.vat_return(), ctx.exports()
+    if vat_return is None or exports is None:
+        return None
+    return Bridge(
+        kind=ReconciliationKind.EXPORTS_VS_RETURN,
+        label="Exports declared against exports cleared",
+        declared=vat_return.amount("exports"),
+        reconstructed=exports.total_value,
+        declared_source="VAT return, exports",
+        reconstructed_source="Export register, sum of the value customs assessed",
+    )
+
+
+@builds(ReconciliationKind.EXPORTS_VS_SALES)
+def exports_vs_sales(ctx: RuleContext) -> Bridge | None:
+    """Customs exports against the sales that carry no tax.
+
+    The comparable population on the sales side is the lines charging no VAT.
+    That is arithmetic rather than a reading of a treatment column: a line that
+    charged tax is not an export whatever the file calls it, and a line that
+    charged none is the population an export could be in. It is wider than
+    exported goods - it holds exempt and out-of-scope supplies too - and the
+    comparison is stated as a bound rather than an equality because of it.
+    """
+    exports = ctx.exports()
+    sales = ctx.register(DatasetKind.SALES_REGISTER)
+    if exports is None or sales is None:
+        return None
+
+    untaxed = [row for row in sales.rows if (row.vat_charged or ZERO) == ZERO]
+    if not untaxed:
+        return None
+    return Bridge(
+        kind=ReconciliationKind.EXPORTS_VS_SALES,
+        label="Exports cleared against sales charging no tax",
+        declared=quantise(
+            sum((row.contributes(row.amount_excl_vat) or ZERO for row in untaxed), ZERO)
+        ),
+        reconstructed=exports.total_value,
+        declared_source=f"Sales register, {len(untaxed)} line(s) charging no VAT",
+        reconstructed_source="Export register, sum of the value customs assessed",
+    )
+
+
+# ------------------------------------------------------------------- the books
+@builds(ReconciliationKind.BOOKS_REVENUE)
+def books_revenue(ctx: RuleContext) -> Bridge | None:
+    """Revenue in the books against the sales and exports that should explain it."""
+    ledger = ctx.ledger()
+    sales = ctx.register(DatasetKind.SALES_REGISTER)
+    if ledger is None or sales is None:
+        return None
+
+    revenue = ledger.by_role(AccountRole.REVENUE_TRADING, AccountRole.REVENUE_OTHER)
+    booked = _movement(revenue)
+    if booked is None:
+        return None
+
+    bridge = Bridge(
+        kind=ReconciliationKind.BOOKS_REVENUE,
+        label="Revenue recorded against revenue declared",
+        declared=booked,
+        reconstructed=sales.total_amount,
+        declared_source=f"Trial balance, {len(revenue)} revenue account(s), {_basis(ledger, revenue)}",
+        reconstructed_source="Sales register, sum of amounts excluding VAT",
+    )
+    exports = ctx.exports()
+    if exports is not None and exports.total_value:
+        # Exports are revenue in the books and are not in the domestic sales
+        # register. Naming them is what stops the whole export population
+        # reading as a revenue gap.
+        bridge.items.append(
+            BridgeItem(
+                ExplanationCategory.CLASSIFICATION,
+                "Exports, which the books record as revenue and the sales register does not carry",
+                exports.total_value,
+                "Export register",
+            )
+        )
+    other = ledger.by_role(AccountRole.REVENUE_OTHER)
+    other_income = _movement(other)
+    if other and other_income:
+        bridge.items.append(
+            BridgeItem(
+                ExplanationCategory.CLASSIFICATION,
+                f"Other income across {len(other)} account(s), which may not be a taxable supply",
+                other_income,
+                "Trial balance, accounts confirmed as other income",
+            )
+        )
+    return bridge
+
+
+def _vat_books_bridge(
+    ctx: RuleContext,
+    *,
+    kind: ReconciliationKind,
+    label: str,
+    roles: tuple[AccountRole, ...],
+    boxes: tuple[str, ...],
+    declared_source: str,
+    noun: str,
+) -> Bridge | None:
+    """One VAT control account group against the return boxes it should carry.
+
+    Shared because the three of them differ in nothing but which accounts and
+    which boxes - and writing them out three times would be three behaviours
+    drifting apart.
+    """
+    ledger, vat_return = ctx.ledger(), ctx.vat_return()
+    if ledger is None or vat_return is None:
+        return None
+
+    accounts = ledger.by_role(*roles)
+    booked = _movement(accounts)
+    if booked is None:
+        return None
+
+    stated = [vat_return.vat(box) for box in boxes]
+    if all(value is None for value in stated):
+        return None
+
+    return Bridge(
+        kind=kind,
+        label=label,
+        declared=quantise(sum((value for value in stated if value is not None), ZERO)),
+        reconstructed=abs(booked),
+        declared_source=declared_source,
+        reconstructed_source=(
+            f"Trial balance, {len(accounts)} {noun} account(s), {_basis(ledger, accounts)}"
+        ),
+    )
+
+
+@builds(ReconciliationKind.BOOKS_OUTPUT_VAT)
+def books_output_vat(ctx: RuleContext) -> Bridge | None:
+    return _vat_books_bridge(
+        ctx,
+        kind=ReconciliationKind.BOOKS_OUTPUT_VAT,
+        label="Output tax in the books against the return",
+        roles=(AccountRole.VAT_OUTPUT,),
+        boxes=("standard_rated_sales", "citizen_healthcare_education"),
+        declared_source="VAT return, output VAT boxes",
+        noun="output VAT control",
+    )
+
+
+@builds(ReconciliationKind.BOOKS_INPUT_VAT)
+def books_input_vat(ctx: RuleContext) -> Bridge | None:
+    return _vat_books_bridge(
+        ctx,
+        kind=ReconciliationKind.BOOKS_INPUT_VAT,
+        label="Input tax in the books against the return",
+        roles=(AccountRole.VAT_INPUT,),
+        boxes=("standard_rated_purchases", "imports_vat_at_customs", "imports_reverse_charge"),
+        declared_source="VAT return, input VAT boxes",
+        noun="input VAT control",
+    )
+
+
+@builds(ReconciliationKind.BOOKS_NET_VAT)
+def books_net_vat(ctx: RuleContext) -> Bridge | None:
+    return _vat_books_bridge(
+        ctx,
+        kind=ReconciliationKind.BOOKS_NET_VAT,
+        label="The net VAT position in the books against the return",
+        roles=(AccountRole.VAT_PAYABLE, AccountRole.VAT_RECEIVABLE),
+        boxes=("net_vat_due",),
+        declared_source="VAT return, net VAT payable",
+        noun="VAT payable or receivable",
+    )
+
+
+@builds(ReconciliationKind.BOOKS_INVENTORY)
+def books_inventory(ctx: RuleContext) -> Bridge | None:
+    """Purchases plus the stock movement against what the books charged to cost.
+
+    The taxpayer's likeliest explanation for heavy purchases and light sales,
+    tested rather than assumed: goods bought either sold, were consumed, or are
+    still on the shelf, and a stock build that reconciles closes the question.
+    """
+    ledger = ctx.ledger()
+    purchases = ctx.register(DatasetKind.PURCHASE_REGISTER)
+    if ledger is None or purchases is None:
+        return None
+
+    cost = ledger.by_role(AccountRole.COST_OF_SALES)
+    charged = _movement(cost)
+    if charged is None:
+        return None
+
+    inventory = ledger.by_role(AccountRole.INVENTORY)
+    # Stock credits when it leaves, so a build is a debit and _movement returns
+    # it negative. The sign is turned here rather than in _movement, which owes
+    # the same answer to every caller.
+    built = _movement(inventory)
+    bridge = Bridge(
+        kind=ReconciliationKind.BOOKS_INVENTORY,
+        label="Purchases and stock movement against cost of sales",
+        declared=abs(charged),
+        reconstructed=purchases.total_amount,
+        declared_source=(
+            f"Trial balance, {len(cost)} cost of sales account(s), {_basis(ledger, cost)}"
+        ),
+        reconstructed_source="Purchase register, sum of amounts excluding VAT",
+    )
+    if inventory and built:
+        bridge.items.append(
+            BridgeItem(
+                ExplanationCategory.TIMING,
+                f"Movement on {len(inventory)} inventory account(s): stock bought and not yet sold",
+                built,
+                "Trial balance, accounts confirmed as inventory",
+            )
+        )
+    return bridge
+
+
+@builds(ReconciliationKind.BOOKS_OTHER_INCOME)
+def books_other_income(ctx: RuleContext) -> Bridge | None:
+    """Other income in the books, put beside the return's non-standard supplies.
+
+    One-sided by nature: what this produces is the size of a population whose
+    treatment nobody has established, which is exactly what makes it worth
+    seeing beside a revenue residual of about the same size.
+    """
+    ledger, vat_return = ctx.ledger(), ctx.vat_return()
+    if ledger is None or vat_return is None:
+        return None
+
+    other = ledger.by_role(AccountRole.REVENUE_OTHER)
+    booked = _movement(other)
+    if booked is None:
+        return None
+
+    exempt = vat_return.amount("exempt_sales") or ZERO
+    zero_rated = vat_return.amount("zero_rated_domestic_sales") or ZERO
+    return Bridge(
+        kind=ReconciliationKind.BOOKS_OTHER_INCOME,
+        label="Other income against supplies declared at no tax",
+        declared=abs(booked),
+        reconstructed=quantise(exempt + zero_rated),
+        declared_source=(
+            f"Trial balance, {len(other)} other income account(s), {_basis(ledger, other)}"
+        ),
+        reconstructed_source="VAT return, zero-rated and exempt sales",
+    )
+
+
+# ------------------------------------------- populations a register singles out
+@builds(ReconciliationKind.OUT_OF_PERIOD_PURCHASES)
+def out_of_period_purchases(ctx: RuleContext) -> Bridge | None:
+    """Tax claimed on invoices dated outside the period under audit.
+
+    Deterministic throughout: a date is either inside the period or it is not,
+    and that is the whole of what this measures. Whether a later deduction was
+    permitted is the law's question and not this one's.
+    """
+    purchases = ctx.register(DatasetKind.PURCHASE_REGISTER)
+    if purchases is None or ctx.period_from is None or ctx.period_to is None:
+        return None
+
+    dated = [row for row in purchases.rows if row.invoice_date is not None]
+    if not dated:
+        return None
+    outside = [
+        row for row in dated if not (ctx.period_from <= row.invoice_date <= ctx.period_to)
+    ]
+    return Bridge(
+        kind=ReconciliationKind.OUT_OF_PERIOD_PURCHASES,
+        label="Input tax on invoices dated outside the period",
+        declared=quantise(sum((row.vat_charged or ZERO for row in outside), ZERO)),
+        reconstructed=ZERO,
+        declared_source=(
+            f"Purchase register, {len(outside)} of {len(dated)} line(s) dated outside "
+            f"{ctx.period_from.isoformat()} to {ctx.period_to.isoformat()}"
+        ),
+        reconstructed_source="Nothing on the return identifies tax claimed late",
+    )
+
+
+@builds(ReconciliationKind.CREDIT_NOTES_VS_SALES)
+def credit_notes_vs_sales(ctx: RuleContext) -> Bridge | None:
+    """Credit notes against the invoices they adjust.
+
+    A note is identified by referencing an earlier document, never by its sign:
+    both conventions for writing one are in use, and a register that writes them
+    positive would otherwise show none at all.
+    """
+    sales = ctx.register(DatasetKind.SALES_REGISTER)
+    if sales is None:
+        return None
+
+    notes = [row for row in sales.rows if row.is_credit_note]
+    if not notes:
+        return None
+
+    invoices = {
+        (row.invoice_number or "").strip().upper()
+        for row in sales.rows
+        if not row.is_credit_note and (row.invoice_number or "").strip()
+    }
+    orphaned = [
+        row
+        for row in notes
+        if (row.original_invoice_number or "").strip().upper() not in invoices
+    ]
+    return Bridge(
+        kind=ReconciliationKind.CREDIT_NOTES_VS_SALES,
+        label="Credit notes against the invoices they adjust",
+        declared=quantise(sum((abs(row.amount_excl_vat or ZERO) for row in notes), ZERO)),
+        reconstructed=quantise(
+            sum(
+                (abs(row.amount_excl_vat or ZERO) for row in notes if row not in orphaned),
+                ZERO,
+            )
+        ),
+        declared_source=f"Sales register, {len(notes)} credit note(s)",
+        reconstructed_source=(
+            f"{len(notes) - len(orphaned)} of them naming an invoice that is also on this register"
+        ),
+    )
