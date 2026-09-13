@@ -334,3 +334,54 @@ class TestTheTrialBalanceSlot:
         assert states["period_debit"] == "COMPLETE"
         assert states["closing_debit"] == "COMPLETE"
         assert coverage["extra_columns"] == []
+
+
+#: A return as a preparer's own system writes it: the ZATCA numbering, and one
+#: line of that system's own that the box vocabulary has no name for.
+RETURN_ROWS = [
+    ["إقرار ضريبة القيمة المضافة", None, None, None],
+    ["Line", "Description", "Amount", "VAT"],
+    ["1", "Standard rate sales %15", 1565217.40, 234782.61],
+    ["3", "Zero rated sales", 0, None],
+    ["6", "Total sales", 1565217.40, 234782.61],
+    ["7", "Standard rate Domestic Purchase %15", 3024997.04, 453749.56],
+    ["12", "Total purchases", 3024997.04, 453749.56],
+    [None, "Widget levy recovered from agents", 12000.00, 1800.00],
+]
+
+
+class TestTheReturnSlotSaysWhatItCouldNotRead:
+    """A return carries no column mapping, so nothing sends the auditor to a
+    screen to settle it. What the card says is the whole of what they get.
+    """
+
+    async def test_a_line_no_box_claimed_is_named_on_the_card(self, client, case_id):
+        """Its figure is in no box, so it is in no reconciliation either - and
+        the difference is then reported as the taxpayer's."""
+        await _attach(client, case_id, _sheet("Return", RETURN_ROWS), kind="VAT_RETURN")
+        slot = _slot(await _summary(client, case_id), "VAT_RETURN")
+        assert slot["parse_status"] == "PARSED", slot["parse_error"]
+        assert "Widget levy recovered from agents" in slot["unmapped_columns"]
+
+    async def test_a_sheet_that_is_not_a_return_says_which_sheet_and_what_was_on_it(
+        self, client, case_id
+    ):
+        """The wrong tab of a return workbook and a return the parser cannot
+        follow need opposite actions, and the message has to separate them."""
+        await _attach(
+            client,
+            case_id,
+            _sheet(
+                "Cover",
+                [
+                    ["Account", "Debit", "Credit"],
+                    ["Revenue - trading", 0, 1500000.00],
+                    ["Cost of sales", 890000.00, 0],
+                ],
+            ),
+            kind="VAT_RETURN",
+        )
+        slot = _slot(await _summary(client, case_id), "VAT_RETURN")
+        assert slot["parse_status"] == "FAILED"
+        assert "Cover" in slot["parse_error"]
+        assert "Revenue - trading" in slot["parse_error"]

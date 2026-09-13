@@ -26,7 +26,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..domain.documents import DocumentKind
-from ..ingest.mapper import Mapping, apply_confirmation
+from ..ingest.mapper import FieldBinding, Mapping, apply_confirmation
 from ..ingest.profiles import remember
 from ..models import CaseDocument
 from . import schemas as S
@@ -76,6 +76,7 @@ async def confirm(
 
     if settled.complete:
         await remember(session, settled, confirmed_by=payload.confirmed_by or "Auditor")
+        await _reread(session, case_id, sheet)
 
     from .enums import EventType
     from .service import record_event
@@ -100,6 +101,28 @@ async def confirm(
 
 
 # --------------------------------------------------------------------- helpers
+async def _reread(session: AsyncSession, case_id: uuid.UUID, sheet: PackSheet) -> None:
+    """Reads the file again, now that the binding is settled.
+
+    The half that was missing. A required column nobody could bind fails the
+    parse outright, so the dataset behind the answer holds nothing; storing the
+    auditor's choice and stopping there left them looking at the same Critical
+    they had just answered, with no way to discover that answering had worked.
+
+    Only a complete mapping triggers this - one with a required field still open
+    would parse to the same failure - and the re-read goes through the profile
+    the confirmation just stored, so every sheet sharing the layout is picked up
+    rather than only the one that was asked about.
+    """
+    kind = _kind(sheet)
+    if kind is None:
+        return
+    from .ingestion import rebuild_dataset
+
+    await session.flush()  # the profile has to be visible to the lookup
+    await rebuild_dataset(session, case_id, kind)
+
+
 async def _sheets(session: AsyncSession, case_id: uuid.UUID) -> list[tuple[PackSheet, str]]:
     rows = await session.execute(
         select(PackSheet, CaseDocument.filename)
@@ -143,11 +166,25 @@ def _out(sheet: PackSheet, filename: str, mapping: Mapping) -> S.SheetMappingOut
         complete=mapping.complete,
         failure=mapping.failure(),
         bindings=[S.FieldBindingOut.model_validate(b.as_dict()) for b in mapping.bindings],
-        needs_confirmation=[
-            S.FieldBindingOut.model_validate(b.as_dict())
-            for b in (*mapping.ambiguous, *mapping.unresolved_required)
-        ],
+        needs_confirmation=[S.FieldBindingOut.model_validate(b.as_dict()) for b in _open(mapping)],
     )
+
+
+def _open(mapping: Mapping) -> list[FieldBinding]:
+    """The fields still to be settled, each named once.
+
+    A required field the mapper found two candidates for is both ambiguous and
+    unbound, so it appeared in the list twice - asked about twice on the screen,
+    under the same identifier, with the second answer overwriting the first.
+    """
+    seen: set[str] = set()
+    fields: list[FieldBinding] = []
+    for binding in (*mapping.ambiguous, *mapping.unresolved_required):
+        if binding.field in seen:
+            continue
+        seen.add(binding.field)
+        fields.append(binding)
+    return fields
 
 
 def _kind(sheet: PackSheet) -> DocumentKind | None:

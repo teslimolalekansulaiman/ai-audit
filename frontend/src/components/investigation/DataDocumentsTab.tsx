@@ -811,7 +811,11 @@ function PackCard({
             ) : null}
             {slot.unmappedColumns.length > 0 ? (
               <div className="text-amber-700">
-                Columns no check reads: {slot.unmappedColumns.join(', ')}
+                {/* A return is a form, so what nothing reads is a line of it
+                    rather than a column - a box worded in a way the vocabulary
+                    does not cover, whose figure is then in no box at all. */}
+                {slot.documentKind === 'VAT_RETURN' ? 'Lines' : 'Columns'} no check reads:{' '}
+                {slot.unmappedColumns.join(', ')}
               </div>
             ) : null}
             {slot.parseError ? <div className="text-rose-600">{slot.parseError}</div> : null}

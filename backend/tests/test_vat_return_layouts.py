@@ -300,3 +300,88 @@ class TestTheSampleReturnOnFile:
 
         assert parsed.amount("standard_rated_sales") == parsed.amount("total_sales")
         assert parsed.vat("standard_rated_sales") == parsed.vat("total_sales")
+
+
+def sheet_of(rows, name="Return"):
+    """A workbook of raw cells, for the sheets that are not returns at all."""
+    workbook = Workbook()
+    workbook.remove(workbook.active)
+    worksheet = workbook.create_sheet(name)
+    for row in rows:
+        worksheet.append(row)
+    buffer = BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
+class TestWhenNothingIsRecognised:
+    """What the auditor is told when the sheet is not a return it can follow.
+
+    A return carries no column mapping - it is a form, not a table - so there
+    is no confirmation screen to send anybody to, and the failure message is
+    the whole of what they get. "No VAT return boxes were recognised in this
+    workbook" was true and useless: it did not say which worksheet had been
+    read or what was on it, so an auditor who assigned the wrong tab of a
+    return workbook could not tell that from a return the parser genuinely
+    could not follow. Those need opposite actions.
+    """
+
+    #: Not a return: a summary the preparer sent instead, or the wrong tab of
+    #: the right workbook. Deliberately not in any language the box vocabulary
+    #: covers - the point is what happens when nothing matches, not which
+    #: words do.
+    SUMMARY = [
+        ["Monthly summary", None, None],
+        ["Account", "Debit", "Credit"],
+        ["Revenue - trading", 0, 1500000.00],
+        ["Revenue - other", 0, 22000.00],
+        ["Cost of sales", 890000.00, 0],
+    ]
+
+    def test_the_worksheet_that_was_read_is_named(self):
+        """A return workbook has several tabs. Which one was read is the first
+        thing an auditor needs and the last thing the message said."""
+        parsed = parse_vat_return(sheet_of(self.SUMMARY, name="Cover"), "Cover")
+        assert parsed.error
+        assert "Cover" in parsed.error
+
+    def test_the_lines_it_could_not_place_are_quoted_back(self):
+        """Verbatim, and in whatever language they are written in. Which of the
+        two failures this is is the auditor's to decide, and quoting what was
+        actually on the sheet is what lets them decide it."""
+        parsed = parse_vat_return(sheet_of(self.SUMMARY), "Return")
+        assert parsed.error
+        for label in ("Revenue - trading", "Revenue - other", "Cost of sales"):
+            assert label in parsed.error
+
+    def test_a_sheet_carrying_no_figures_at_all_says_so(self):
+        """Different fact, different message: nothing was read, rather than
+        lines were read and none named a box."""
+        parsed = parse_vat_return(
+            sheet_of([["Instructions"], ["Complete every box before filing."]]), "Return"
+        )
+        assert parsed.error
+        assert "No line on it carried both a label and a figure" in parsed.error
+
+    def test_the_quote_does_not_become_the_sheet(self):
+        """A forty-line ledger assigned to the return slot must not put forty
+        labels in one error line."""
+        rows = [["Account", "Debit", "Credit"]]
+        rows += [[f"Account {index:02d}", index * 100, 0] for index in range(1, 41)]
+        parsed = parse_vat_return(sheet_of(rows), "Return")
+        assert parsed.error
+        assert parsed.error.count("Account ") <= 7
+        assert "and 34 more" in parsed.error
+
+
+class TestALineNoBoxClaimed:
+    def test_it_is_reported_rather_than_dropped(self):
+        """A return that parses can still carry a line the vocabulary does not
+        cover, and its figure then sits in no box - out of every reconciliation,
+        with the difference reported as the taxpayer's."""
+        rows = [*ENGLISH_ROWS, ("", "Widget levy recovered from agents", 12000.0, 1800.0)]
+        parsed = parse_vat_return(
+            build(rows, label_col=1, number_col=0, amount_col=2, vat_col=3)
+        )
+        assert parsed.error is None, "the return itself was read"
+        assert "Widget levy recovered from agents" in parsed.unmatched_rows

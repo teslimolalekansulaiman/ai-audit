@@ -396,8 +396,45 @@ def parse_vat_return(data: bytes, sheet_name: str | None = None) -> ParsedVatRet
         existing.component_rows.append(index)
 
     if not parsed.boxes:
-        parsed.error = "No VAT return boxes were recognised in this workbook."
+        parsed.error = _nothing_recognised(parsed)
     return parsed
+
+
+#: How many of the lines it could not place are quoted back. Enough to see what
+#: the sheet is; not so many that the message becomes the sheet.
+_QUOTED = 6
+
+
+def _nothing_recognised(parsed: ParsedVatReturn) -> str:
+    """The failure, said in terms of what was read.
+
+    "No VAT return boxes were recognised" is true and useless: it does not say
+    which worksheet was read, or what was on it, so an auditor who assigned the
+    wrong tab of a return workbook - the cover sheet, the annex, a summary the
+    preparer added - cannot tell that from a return the parser genuinely could
+    not follow. The lines are quoted back verbatim, in whatever language they
+    are written in, because which of the two it is is the auditor's to decide
+    and nothing here can decide it for them.
+    """
+    where = f" on '{parsed.sheet_name}'" if parsed.sheet_name else ""
+    if not parsed.unmatched_rows:
+        # Stated this way because it is what the absence actually proves: a row
+        # with a label and no figures is a heading, a row with figures and no
+        # label is not a box line, and neither was found. Saying "no figures"
+        # would be claiming something about the sheet that was never tested.
+        return (
+            f"No VAT return boxes were recognised{where}. No line on it carried both a label "
+            "and a figure. Check the right worksheet is assigned to this slot."
+        )
+    quoted = ", ".join(parsed.unmatched_rows[:_QUOTED])
+    more = len(parsed.unmatched_rows) - _QUOTED
+    tail = f", and {more} more" if more > 0 else ""
+    return (
+        f"No VAT return boxes were recognised{where}. "
+        f"{len(parsed.unmatched_rows)} line(s) carrying figures were read and none named a box: "
+        f"{quoted}{tail}. A return is identified by its box numbers or its box names, so check "
+        "the right worksheet is assigned to this slot."
+    )
 
 
 def _add(left: Decimal | None, right: Decimal | None) -> Decimal | None:

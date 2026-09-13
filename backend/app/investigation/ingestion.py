@@ -339,11 +339,11 @@ async def rebuild_dataset(session: AsyncSession, case_id: uuid.UUID, kind: Docum
     elif dataset_kind in (DatasetKind.SALES_REGISTER, DatasetKind.PURCHASE_REGISTER):
         await _ingest_registers(session, dataset, sources, kind)
     elif dataset_kind is DatasetKind.BANK_STATEMENT:
-        _ingest_bank_statement(session, dataset, sources)
+        await _ingest_bank_statement(session, dataset, sources)
     elif dataset_kind is DatasetKind.TRIAL_BALANCE:
-        _ingest_trial_balance(session, dataset, sources)
+        await _ingest_trial_balance(session, dataset, sources)
     elif dataset_kind in (DatasetKind.CUSTOMS_IMPORT, DatasetKind.CUSTOMS_EXPORT):
-        _ingest_customs_register(session, dataset, sources, kind)
+        await _ingest_customs_register(session, dataset, sources, kind)
     else:
         _ingest_evidence(session, dataset, sources, dataset_kind)
 
@@ -395,6 +395,12 @@ def _ingest_vat_return(
     dataset.period_from, dataset.period_to = parsed.period_from, parsed.period_to
     dataset.row_count = len(parsed.boxes)
     _note_rows(dataset, 0, len(parsed.boxes))
+    # Lines that carried a figure and named no box. The form's equivalent of a
+    # column nothing reads, and dropped in silence until now: a box worded in a
+    # way the vocabulary does not cover leaves its figure out of every
+    # reconciliation, and the reconciliation reports the difference as the
+    # taxpayer's.
+    dataset.unmapped_columns = list(parsed.unmatched_rows)
     if parsed.error:
         dataset.parse_status = ParseStatus.FAILED
         dataset.parse_error = parsed.error
@@ -423,8 +429,31 @@ def _ingest_vat_return(
         )
 
 
+#: How each tabular kind is read. One entry per kind whose file is a table with
+#: a header row, which is every kind the column mapper speaks for. The VAT
+#: return is deliberately absent: a return is a form, not a table, and has no
+#: columns to bind.
+_TABULAR: dict[DocumentKind, object] = {
+    DocumentKind.SALES_REGISTER: parse_register,
+    DocumentKind.PURCHASE_REGISTER: parse_register,
+    DocumentKind.BANK_STATEMENT: parse_bank_statement,
+    DocumentKind.TRIAL_BALANCE: parse_trial_balance,
+    DocumentKind.CUSTOMS_IMPORT: parse_customs_register,
+    DocumentKind.CUSTOMS_EXPORT: parse_customs_register,
+}
+
+
+def _parse_sheet(data: bytes, kind: DocumentKind, sheet_name: str, profile: dict | None = None):
+    """One sheet, read as its kind. The two customs parsers and the register
+    parser take the kind as well, because one function serves both directions."""
+    parser = _TABULAR[kind]
+    if parser is parse_register or parser is parse_customs_register:
+        return parser(data, kind, sheet_name, profile=profile)
+    return parser(data, sheet_name, profile=profile)
+
+
 async def _parse_with_profile(session: AsyncSession, data: bytes, kind: DocumentKind, sheet_name: str):
-    """Parses a register, applying a mapping an auditor settled for this layout.
+    """Parses a sheet, applying a mapping an auditor settled for this layout.
 
     Two passes, and only when the first one left something open. The mapper
     resolves most files on its own, and a stored profile is keyed on a hash of
@@ -432,10 +461,15 @@ async def _parse_with_profile(session: AsyncSession, data: bytes, kind: Document
     look up. A file that maps cleanly never touches the profile store at all,
     and one whose layout has changed misses the hash and comes back to be
     confirmed, which is exactly the moment a column has moved.
+
+    Every tabular kind goes through this, not only the two registers. A
+    statement, a trial balance and a customs register put the same question to
+    the auditor and stored the same answer; the answer just went nowhere,
+    because nothing on the way back in ever looked it up.
     """
     from ..ingest.profiles import lookup
 
-    parsed = parse_register(data, kind, sheet_name)
+    parsed = _parse_sheet(data, kind, sheet_name)
     mapping = parsed.mapping
     if mapping is None or mapping.complete or not mapping.fingerprint:
         return parsed
@@ -454,7 +488,7 @@ async def _parse_with_profile(session: AsyncSession, data: bytes, kind: Document
 
     stored.times_used += 1
     stored.last_used_at = datetime.now(UTC)
-    return parse_register(data, kind, sheet_name, profile=bindings)
+    return _parse_sheet(data, kind, sheet_name, profile=bindings)
 
 
 async def _ingest_registers(
@@ -488,6 +522,19 @@ async def _ingest_registers(
         # exception still points at a line the auditor can find.
         offset = index * _ROW_BLOCK
         names.append(sheet.sheet_name)
+
+        # Recorded before the parse is judged. A file that failed for want of a
+        # required column is precisely the file the confirmation screen exists
+        # for, and storing the mapping after the error check meant it was the
+        # one file that never reached it.
+        #
+        # A sheet that already carries a mapping keeps it unless this read
+        # succeeded: the stored one may be an auditor's answer, and a failed
+        # re-read must not overwrite the answer with the question.
+        if parsed.mapping is not None and (not sheet.mapping or not parsed.error):
+            sheet.mapping = parsed.mapping.as_dict()
+            sheet.mapping_fingerprint = parsed.mapping.fingerprint
+
         if parsed.error:
             errors.append(f"{label}: {parsed.error}")
             continue
@@ -498,12 +545,6 @@ async def _ingest_registers(
             if header not in unmapped:
                 unmapped.append(header)
         skipped.extend({"row": s.row_number, "reason": s.reason, "source": label} for s in parsed.skipped)
-
-        # The mapping describes the shape, and every sheet of a kind shares it,
-        # so it is recorded once - from the first sheet that actually parsed.
-        if parsed.mapping is not None:
-            sheet.mapping = parsed.mapping.as_dict()
-            sheet.mapping_fingerprint = parsed.mapping.fingerprint
 
         if not mapped:
             for match in parsed.matches:
@@ -579,7 +620,7 @@ async def _ingest_registers(
     # rather than that the file needs attention.
 
 
-def _ingest_bank_statement(
+async def _ingest_bank_statement(
     session: AsyncSession,
     dataset: Dataset,
     sources: Sequence[tuple[PackSheet, CaseDocument]],
@@ -600,18 +641,18 @@ def _ingest_bank_statement(
     missing: set[str] = set()
 
     for index, (sheet, document) in enumerate(sources):
-        parsed = parse_bank_statement(document.data, sheet.sheet_name)
+        parsed = await _parse_with_profile(
+            session, document.data, DocumentKind.BANK_STATEMENT, sheet.sheet_name
+        )
         label = f"{document.filename} / {sheet.sheet_name}"
         offset = index * _ROW_BLOCK
         names.append(sheet.sheet_name)
 
-        # The mapping describes the shape, and every sheet of a kind shares it,
-        # so it is recorded once - from the first sheet that reached a header
-        # row. Recorded even when the parse failed for want of a required
-        # column, because that is exactly the case the mapping screen exists to
-        # settle: the parser has already said which columns it could not bind,
-        # and an auditor told to confirm them needs somewhere to do it.
-        if parsed.mapping is not None and not sheet.mapping:
+        # As on the register above, and for the same reason: the case the
+        # confirmation screen exists for is the file that failed for want of a
+        # required column, so the mapping is recorded before the parse is
+        # judged.
+        if parsed.mapping is not None and (not sheet.mapping or not parsed.error):
             sheet.mapping = parsed.mapping.as_dict()
             sheet.mapping_fingerprint = parsed.mapping.fingerprint
         if parsed.error:
@@ -664,7 +705,7 @@ def _ingest_bank_statement(
     _finish(dataset, errors, missing, parsed_any=bool(lines))
 
 
-def _ingest_trial_balance(
+async def _ingest_trial_balance(
     session: AsyncSession,
     dataset: Dataset,
     sources: Sequence[tuple[PackSheet, CaseDocument]],
@@ -683,7 +724,9 @@ def _ingest_trial_balance(
     missing: set[str] = set()
 
     for index, (sheet, document) in enumerate(sources):
-        parsed = parse_trial_balance(document.data, sheet.sheet_name)
+        parsed = await _parse_with_profile(
+            session, document.data, DocumentKind.TRIAL_BALANCE, sheet.sheet_name
+        )
         label = f"{document.filename} / {sheet.sheet_name}"
         offset = index * _ROW_BLOCK
         names.append(sheet.sheet_name)
@@ -691,7 +734,7 @@ def _ingest_trial_balance(
         # As on the statement above, and for the same reason: the trial balance
         # is a pinned slot an auditor can reach today, and it sent them to a
         # confirmation screen that had nothing to confirm.
-        if parsed.mapping is not None and not sheet.mapping:
+        if parsed.mapping is not None and (not sheet.mapping or not parsed.error):
             sheet.mapping = parsed.mapping.as_dict()
             sheet.mapping_fingerprint = parsed.mapping.fingerprint
 
@@ -741,7 +784,7 @@ def _ingest_trial_balance(
     _finish(dataset, errors, missing, parsed_any=bool(accounts))
 
 
-def _ingest_customs_register(
+async def _ingest_customs_register(
     session: AsyncSession,
     dataset: Dataset,
     sources: Sequence[tuple[PackSheet, CaseDocument]],
@@ -772,10 +815,19 @@ def _ingest_customs_register(
     periods: list[tuple] = []
 
     for index, (sheet, document) in enumerate(sources):
-        parsed = parse_customs_register(document.data, kind, sheet.sheet_name)
+        parsed = await _parse_with_profile(session, document.data, kind, sheet.sheet_name)
         label = f"{document.filename} / {sheet.sheet_name}"
         offset = index * _ROW_BLOCK
         names.append(sheet.sheet_name)
+
+        # As on the statement and the trial balance above, and for the same
+        # reason: a customs register is a pinned slot, so a file whose columns
+        # the mapper could not settle is reachable today and was sent to a
+        # confirmation screen that had nothing on it.
+        if parsed.mapping is not None and (not sheet.mapping or not parsed.error):
+            sheet.mapping = parsed.mapping.as_dict()
+            sheet.mapping_fingerprint = parsed.mapping.fingerprint
+
         if parsed.error:
             errors.append(f"{label}: {parsed.error}")
             continue

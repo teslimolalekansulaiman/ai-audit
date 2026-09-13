@@ -262,3 +262,153 @@ class TestTheLoopClosing:
 
         second = await _mappings(client, later)
         assert second["sheets"], "a changed layout must come back rather than inherit the profile"
+
+
+#: One layout per kind, each leaving a *required* field genuinely open between
+#: two columns, with the column the answer is. Required is the case that
+#: matters: an optional field still parses, and the file the confirmation
+#: screen exists for is the one whose parse failed for want of a column nobody
+#: could bind.
+OPEN_REQUIRED: dict[str, tuple[list[list], str, int]] = {
+    "SALES_REGISTER": (
+        [
+            ["Invoice No.", "Invoice Date", "Customer", "Amount", "Value", "VAT", "Total"],
+            ["SI-0001", "2025-01-15", "Acme", "1000.00", "1000.00", "150.00", "1150.00"],
+            ["SI-0002", "2025-02-11", "Beta", "2000.00", "2000.00", "300.00", "2300.00"],
+        ],
+        "net_consideration",
+        3,
+    ),
+    "BANK_STATEMENT": (
+        [
+            ["Date", "Value Date", "Narrative", "Debit", "Credit", "Balance"],
+            ["2025-01-15", "2025-01-16", "Transfer from Acme", None, "1150.00", "1150.00"],
+            ["2025-02-11", "2025-02-12", "Transfer from Beta", None, "2300.00", "3450.00"],
+        ],
+        "transaction_date",
+        0,
+    ),
+    "TRIAL_BALANCE": (
+        [
+            ["Code", "Account", "Account Name", "Debit", "Credit"],
+            ["4000", "Revenue", "Trading revenue", "0.00", "1500000.00"],
+            ["5000", "Cost", "Cost of sales", "890000.00", "0.00"],
+        ],
+        "account_name",
+        2,
+    ),
+    "CUSTOMS_IMPORT": (
+        [
+            ["Bayan No", "Date", "Trader", "Value", "CIF Value", "Duty"],
+            ["I-0001", "2025-01-15", "Acme", "1000.00", "1100.00", "50.00"],
+            ["I-0002", "2025-02-11", "Beta", "2000.00", "2200.00", "100.00"],
+        ],
+        "customs_value",
+        3,
+    ),
+    "CUSTOMS_EXPORT": (
+        [
+            ["Bayan No", "Date", "Trader", "Value", "CIF Value", "Duty"],
+            ["E-0001", "2025-01-15", "Acme", "1000.00", "1100.00", "0.00"],
+            ["E-0002", "2025-02-11", "Beta", "2000.00", "2200.00", "0.00"],
+        ],
+        "customs_value",
+        3,
+    ),
+}
+
+
+async def _slot(client, case_id, kind: str) -> dict:
+    """The document's card as the auditor's screen reads it."""
+    response = await client.get(f"/api/cases/{case_id}/investigation/summary")
+    assert response.status_code == 200, response.text
+    return next(s for s in response.json()["pack"] if s["document_kind"] == kind)
+
+
+async def _open_sheet(client, case_id, kind: str) -> dict:
+    rows, _, _ = OPEN_REQUIRED[kind]
+    await _upload(client, case_id, kind, f"{kind.lower()}.xlsx", _book(rows))
+    await _confirm_sheets(client, case_id)
+    view = await _mappings(client, case_id)
+    return next((s for s in view["sheets"] if s["document_kind"] == kind), {})
+
+
+class TestEveryKindTheMapperSpeaksFor:
+    """The screen exists for all of them, not for the two registers.
+
+    A statement, a trial balance and a customs register put the same question
+    to the auditor and were told to answer it in the same words - and only the
+    registers ever recorded a mapping for it to be answered on. The other three
+    named a remedy that did not exist.
+    """
+
+    @pytest.mark.parametrize("kind", sorted(OPEN_REQUIRED))
+    async def test_a_file_that_could_not_be_read_is_put_on_the_screen(self, client, case_id, kind):
+        sheet = await _open_sheet(client, case_id, kind)
+        assert sheet, f"{kind} failed to parse and was offered no way to settle it"
+        _, field, _ = OPEN_REQUIRED[kind]
+        assert field in {b["field"] for b in sheet["needs_confirmation"]}
+
+    @pytest.mark.parametrize("kind", sorted(OPEN_REQUIRED))
+    async def test_every_open_field_is_named_once(self, client, case_id, kind):
+        """A required field with two candidates is both ambiguous and unbound,
+        so it was asked about twice under the same identifier - two rows on the
+        screen, and the second answer overwriting the first."""
+        sheet = await _open_sheet(client, case_id, kind)
+        fields = [b["field"] for b in sheet["needs_confirmation"]]
+        assert len(fields) == len(set(fields)), fields
+
+
+class TestTheAnswerReachesTheFile:
+    """The other half, and the one that made the screen worth reaching.
+
+    A required column nobody could bind fails the parse outright, so the
+    dataset behind the question holds nothing. Storing the answer and stopping
+    there left the auditor looking at the same Critical they had just settled,
+    with no way to find out that settling it had worked.
+    """
+
+    @pytest.mark.parametrize("kind", sorted(OPEN_REQUIRED))
+    async def test_confirming_the_column_makes_the_file_readable(self, client, case_id, kind):
+        sheet = await _open_sheet(client, case_id, kind)
+        assert sheet, f"{kind} was not put to the auditor"
+
+        before = await _slot(client, case_id, kind)
+        assert before["parse_status"] == "FAILED"
+        assert before["parse_error"]
+
+        _, field, column = OPEN_REQUIRED[kind]
+        response = await client.post(
+            f"/api/cases/{case_id}/investigation/documents/mappings/{sheet['sheet_id']}",
+            json={"choices": {field: column}, "confirmed_by": "Sara Al-Juhani"},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["complete"], "the layout was settled"
+
+        after = await _slot(client, case_id, kind)
+        assert after["parse_status"] == "PARSED", after["parse_error"]
+        assert not after["parse_error"]
+        assert after["sheets"], "the file is still on the case"
+
+    async def test_a_half_settled_mapping_is_kept_rather_than_re_asked_from_scratch(
+        self, client, case_id
+    ):
+        """Confirming one of two open fields does not make the file readable -
+        the other is still open - and must not throw away the answer given."""
+        kind = "TRIAL_BALANCE"
+        sheet = await _open_sheet(client, case_id, kind)
+        assert sheet
+
+        response = await client.post(
+            f"/api/cases/{case_id}/investigation/documents/mappings/{sheet['sheet_id']}",
+            json={"choices": {"account_name": 2}},
+        )
+        assert response.status_code == 200, response.text
+        settled = next(b for b in response.json()["bindings"] if b["field"] == "account_name")
+        assert settled["column_index"] == 2
+
+        again = await _mappings(client, case_id)
+        listed = next((s for s in again["sheets"] if s["document_kind"] == kind), None)
+        if listed is not None:
+            bound = next(b for b in listed["bindings"] if b["field"] == "account_name")
+            assert bound["column_index"] == 2, "the answer survived"

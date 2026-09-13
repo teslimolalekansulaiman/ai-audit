@@ -35,6 +35,7 @@ from decimal import Decimal
 
 from ..domain.documents import DocumentKind
 from ..domain.money import total
+from .mapper import Mapping
 from .tabular import ParsedTable, SkippedRow, parse_table
 
 #: The two directions this reads. Named once so a caller cannot ask for a kind
@@ -86,6 +87,12 @@ class ParsedCustomsRegister:
     #: Columns the file gave that the schema has no field for. The other
     #: direction, and the one nothing used to report.
     unmapped_columns: list[str] = field(default_factory=list)
+    #: How the columns were bound, carried so a binding the mapper could not
+    #: settle has a screen to be settled on. A parse that fails for want of a
+    #: required column tells the auditor to confirm which column holds it; the
+    #: confirmation screen reads this, and without it the instruction named a
+    #: remedy that did not exist.
+    mapping: Mapping | None = None
     error: str | None = None
 
     @property
@@ -166,6 +173,7 @@ def from_table(table: ParsedTable, kind: DocumentKind) -> ParsedCustomsRegister:
             kind=kind,
             sheet_name=table.sheet_name,
             header_row=table.mapping.header_row if table.mapping else None,
+            mapping=table.mapping,
             skipped=list(table.skipped),
             unmapped_columns=table.unmapped_columns,
             error=table.error,
@@ -200,6 +208,7 @@ def from_table(table: ParsedTable, kind: DocumentKind) -> ParsedCustomsRegister:
         kind=kind,
         sheet_name=table.sheet_name,
         header_row=table.mapping.header_row,
+        mapping=table.mapping,
         declarations=declarations,
         skipped=list(table.skipped),
         missing_fields=[b.field for b in table.mapping.bindings if b.column_index is None],
