@@ -124,7 +124,7 @@ _CONCLUDED = frozenset(
 )
 
 
-def _missing_documents(ctx: RuleContext, spec: ReconSpec) -> tuple[DocumentKind, ...]:
+def missing_documents(ctx: RuleContext, spec: ReconSpec) -> tuple[DocumentKind, ...]:
     """Which of the documents this needs are not on the case.
 
     Mapped back from datasets to document kinds, because an auditor attaches a
@@ -154,7 +154,7 @@ _DOCUMENT_FOR: dict[DatasetKind, DocumentKind] = {
 }
 
 
-def _unmet(ctx: RuleContext, spec: ReconSpec) -> Precondition | None:
+def unmet(ctx: RuleContext, spec: ReconSpec) -> Precondition | None:
     """The first precondition this case does not satisfy.
 
     First rather than all: an auditor clears one thing at a time, and a list of
@@ -219,7 +219,7 @@ def run(ctx: RuleContext, specs: tuple[ReconSpec, ...] = CATALOGUE) -> list[Resu
             )
             continue
 
-        absent = _missing_documents(ctx, spec)
+        absent = missing_documents(ctx, spec)
         if absent:
             names = ", ".join(DOCUMENT_KIND_LABELS.get(kind, kind.value) for kind in absent)
             results.append(
@@ -235,8 +235,8 @@ def run(ctx: RuleContext, specs: tuple[ReconSpec, ...] = CATALOGUE) -> list[Resu
             )
             continue
 
-        unmet = _unmet(ctx, spec)
-        if unmet is not None:
+        condition = unmet(ctx, spec)
+        if condition is not None:
             # The evidence is here and the comparison still cannot be drawn.
             # NOT_COMPARABLE rather than NOT_RUN, because the two ask different
             # things of the auditor: one is an upload, this is not.
@@ -244,7 +244,7 @@ def run(ctx: RuleContext, specs: tuple[ReconSpec, ...] = CATALOGUE) -> list[Resu
                 Result(
                     spec=spec,
                     status=ReconciliationStatus.NOT_COMPARABLE,
-                    blocked=Blocked(blocker=unmet.blocker, says=unmet.says),
+                    blocked=Blocked(blocker=condition.blocker, says=condition.says),
                 )
             )
             continue

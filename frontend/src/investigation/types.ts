@@ -513,12 +513,29 @@ export interface ReconciliationItem {
   category: string; label: string; amount: string; classifiedBy: string; source: string
 }
 
+export interface ReconGuidance {
+  why: string
+  means: string
+  explains: string[]
+  nextStep: string
+  requestIfUnresolved: string
+  legal: string[]
+}
 export interface Reconciliation {
   kind: string; label: string; declared: string | null; reconstructed: string | null
+  /** How much of the difference has a known cause — the third of the four. */
+  explained: string | null
   unexplained: string | null
   declaredSource: string; reconstructedSource: string; items: ReconciliationItem[]
-  /** "base" for the consideration, "tax" for the VAT on it. */
+  /** "base" for the consideration, "tax" for the VAT on it, "movement" for
+   *  a stock or asset movement, which has no tax on it to pair with. */
   measures: string
+  /** What this concluded, which is not the same question as what its figures
+   *  were: a residual and an inability to compare look identical on a screen
+   *  showing only numbers. */
+  status: string
+  blockedBy: string
+  guidance: ReconGuidance
 }
 
 /** One transaction contributing to a summed figure. */
@@ -571,6 +588,9 @@ export interface ReconciliationSource {
   lines: number
   /** Empty when present; otherwise why this source could not be read. */
   absent: string
+  /** Empty unless the source is attached and still cannot be used. Drawn
+   *  differently from absent because no upload would clear it. */
+  unusable: string
 }
 
 /** One edge of the triangle, drawn or explicitly not drawn. */
@@ -582,8 +602,15 @@ export interface ReconciliationLeg {
   meaning: string
   netDifference: string | null
   vatDifference: string | null
+  /** The one figure this edge turns on — the tax where it measures tax, the
+   *  consideration where it measures consideration. */
+  difference: string | null
   /** Empty when drawn; otherwise which source was missing. */
   blocked: string
+  /** Empty unless both sources are here and the comparison cannot be made.
+   *  An upload answers `blocked` and answers nothing here. */
+  held: string
+  kind: string | null
 }
 
 /**
@@ -620,6 +647,8 @@ export interface LineComparison {
 
 export interface Triangle {
   side: string
+  /** Which of the side's loops this is. The border makes two. */
+  key: string
   label: string
   reading: string
   /** The source the other two disagree with, where all three edges were drawn. */
@@ -676,11 +705,14 @@ export interface ReconciliationSide {
   verdict: SideVerdict
   /** What accounts for this side's difference, tested against the rows. */
   attribution: Attribution | null
-  /** What this side leaves unexplained at the tax level — the only level that is money. */
+  /** What this side leaves unexplained at the comparison that stands for it. */
   unexplainedVat: string | null
   entries: Reconciliation[]
-  /** The three sources for this side. Absent on the overview. */
-  triangle: Triangle | null
+  /** Every closed loop of sources this side makes. Empty on the net position
+   *  and on cash, which is a statement rather than an omission: nothing joins
+   *  the bank, the books and the registers in a third edge. The border makes
+   *  two — imports and exports — which are separate pictures. */
+  triangles: Triangle[]
 }
 
 /** What can be compared at all, before anything is compared. */
@@ -701,6 +733,24 @@ export interface ReconciliationView {
   readiness: ReconciliationReadiness
   /** The whole case in one line: which way the return is wrong, and by how much. */
   netReading: string
+  /** What one more document would open, checked against what is held now. */
+  unlocks: Unlock[]
+  /** Why comparisons were held back, one entry per cause. */
+  causes: HeldCause[]
+}
+export interface Unlock {
+  document: string
+  label: string
+  count: number
+  titles: string[]
+}
+export interface HeldCause {
+  /** MAPPING or CAPABILITY. Evidence never reaches here — it is an upload. */
+  blocker: string
+  says: string
+  titles: string[]
+  /** Whether the auditor can clear this themselves. True for a mapping. */
+  clearable: boolean
 }
 
 export interface FlagRow {

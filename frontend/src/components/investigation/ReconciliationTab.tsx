@@ -2,8 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import { humanise, sar } from '../../investigation/display'
 import type {
-  Breakdown, DocumentObservation, LineComparison, MatchState, Reconciliation,
-  ReconciliationSide, ReconciliationView,
+  Breakdown, DocumentObservation, HeldCause, LineComparison, MatchState, Reconciliation,
+  ReconciliationSide, ReconciliationView, Unlock,
 } from '../../investigation/types'
 import { ChevronIcon } from '../Icons'
 import { StateNotice } from '../StateNotice'
@@ -13,7 +13,7 @@ import { Chip, Figure, Notice } from './primitives'
 import { EffectiveRate, QuestionChip } from './ReconciliationFigures'
 import { Attribution, QuestionGrid, ThreeWay } from './ThreeWay'
 
-type FigureName = 'declared' | 'reconstructed' | 'unexplained'
+type FigureName = 'declared' | 'reconstructed' | 'explained' | 'unexplained'
 
 /**
  * Reconciliation: what the return declares, against what the documents support.
@@ -36,10 +36,14 @@ type FigureName = 'declared' | 'reconstructed' | 'unexplained'
  * The rule exceptions sit below all of it. They are how the engine found the
  * difference; the bridges are the difference.
  */
-export function ReconciliationTab({ caseId, round, view }: {
+export function ReconciliationTab({ caseId, round, view, onClassifyAccounts }: {
   caseId: string
   round: number | null
   view: ReconciliationView
+  /** Where to go to settle what the trial balance accounts are for. The one
+   *  blocker on this screen an auditor clears themselves, so it is the one
+   *  that gets a button rather than a sentence. */
+  onClassifyAccounts?: () => void
 }) {
   const sides = view.sides ?? []
 
@@ -77,7 +81,14 @@ export function ReconciliationTab({ caseId, round, view }: {
             <Side key={side.side} caseId={caseId} round={round} side={side} />
           ))}
 
-          {/* 4 - The caveats and the rules behind the figures, kept in full
+          {/* 4 - What one more document would open. Thin on purpose: the
+                 comparisons waiting on an upload never became rows above, and
+                 this is the whole of what the screen says about them. "Eight
+                 did not run" is not something an auditor can act on; "the
+                 trial balance buys you seven" is. */}
+          <Unlocks unlocks={view.unlocks} />
+
+          {/* 5 - The caveats and the rules behind the figures, kept in full
                  and folded away. */}
           <details className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50/70">
             <summary className="cursor-pointer px-5 py-3.5 text-sm transition hover:bg-slate-100/70">
@@ -90,6 +101,9 @@ export function ReconciliationTab({ caseId, round, view }: {
               </span>
             </summary>
             <div className="space-y-4 border-t border-slate-200 px-5 py-5">
+              {view.causes.map((cause) => (
+                <HeldBack key={cause.says} cause={cause} onClear={onClassifyAccounts} />
+              ))}
               {view.notices.map((notice) => (
                 <Notice key={notice} tone="warn">{notice}</Notice>
               ))}
@@ -119,6 +133,91 @@ export function ReconciliationTab({ caseId, round, view }: {
           emptyMessage="A reconciliation needs both sides. Attach the VAT return and a register to start, then the bank statement and trial balance for the rest."
         />
       ) : null}
+    </div>
+  )
+}
+
+/**
+ * What one more document would open, by document.
+ *
+ * The comparisons counted here have no row anywhere above: a comparison
+ * waiting on a document the case does not hold is not a failure and not a
+ * result, and giving it a row of dashes among the ones that ran is how a
+ * screen teaches an auditor to stop reading it.
+ */
+function Unlocks({ unlocks }: { unlocks: Unlock[] }) {
+  if (unlocks.length === 0) return null
+  return (
+    <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+      <p className="border-b border-slate-100 px-5 py-2.5 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
+        What one more document would open
+      </p>
+      <div className="divide-y divide-slate-100">
+        {unlocks.map((unlock) => (
+          <div
+            key={unlock.document}
+            className="flex flex-wrap items-center justify-between gap-3 px-5 py-2.5"
+          >
+            <p className="min-w-0 text-xs text-slate-600">
+              <span className="font-medium text-slate-800">{unlock.label}</span>
+              <span className="text-slate-400">
+                {' '}
+                — opens {unlock.count} comparison{unlock.count === 1 ? '' : 's'}:{' '}
+                {unlock.titles.join(' · ')}
+              </span>
+            </p>
+          </div>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+/**
+ * One reason several comparisons could not be drawn, stated once.
+ *
+ * Grouped by cause rather than listed per comparison, for the same reason the
+ * consolidation layer groups findings: six identical rows hide whatever is not
+ * identical, and the auditor has one thing to do about all six.
+ */
+function HeldBack({ cause, onClear }: { cause: HeldCause; onClear?: () => void }) {
+  return (
+    <div className="rounded-lg border border-violet-200 bg-violet-50/50 px-4 py-3">
+      <p className="text-xs font-semibold text-slate-900">
+        {cause.titles.length} comparison{cause.titles.length === 1 ? '' : 's'} could not be drawn,
+        for one reason
+      </p>
+      <p className="mt-0.5 text-xs leading-relaxed text-slate-700">{cause.says}</p>
+      <ul className="mt-2 space-y-0.5">
+        {cause.titles.map((title) => (
+          <li key={title} className="text-[11px] text-slate-500">
+            {title}
+          </li>
+        ))}
+      </ul>
+      {cause.clearable ? (
+        <div className="mt-2 flex flex-wrap items-center gap-3">
+          {onClear ? (
+            <button
+              type="button"
+              onClick={onClear}
+              className="rounded-lg px-3 py-1.5 text-xs font-semibold text-brand-700 ring-1 ring-brand-200 ring-inset transition hover:bg-brand-50"
+            >
+              Classify the accounts
+            </button>
+          ) : null}
+          <span className="text-[11px] text-violet-800">
+            The auditor settles this — nothing is asked of the taxpayer.
+          </span>
+        </div>
+      ) : (
+        // Never a button, and never a letter. A request sent because the
+        // engine is short of an analysis arrives as a question the taxpayer
+        // cannot answer, and it costs a round.
+        <p className="mt-2 text-[11px] text-violet-800">
+          Neither a request nor a confirmation clears this. It is ours to build.
+        </p>
+      )}
     </div>
   )
 }
@@ -165,11 +264,7 @@ function NetPosition({ side, reading, caseId, round }: {
         )}
       </header>
 
-      <div className="divide-y divide-slate-100 border-t border-slate-200">
-        {side.entries.map((entry) => (
-          <Level key={entry.kind} caseId={caseId} round={round} entry={entry} />
-        ))}
-      </div>
+      <Levels caseId={caseId} round={round} side={side} />
     </section>
   )
 }
@@ -211,7 +306,11 @@ function Side({ caseId, round, side }: {
                   : 'bg-rose-50 text-rose-700 ring-rose-200'
               }`}
             >
-              {settled ? 'Reconciles' : `SAR ${sar(side.unexplainedVat)} difference`}
+              {/* A magnitude, the way the net position states it. Which way
+                  it points is in the reading beside it and in the signed
+                  figure on the level below, and "SAR -27,000.00 difference"
+                  reads as a negative difference rather than as a direction. */}
+              {settled ? 'Reconciles' : `SAR ${sar(Math.abs(gap ?? 0))} difference`}
             </span>
           )}
         </div>
@@ -223,27 +322,32 @@ function Side({ caseId, round, side }: {
         <EffectiveRate side={side} />
       </div>
 
-      {/* The three sources drawn as the triangle they are, on both sides. A
-          missing source is a dashed point and a dashed edge, never an absence:
-          a comparison an auditor cannot see missing is a clean result they
-          have no reason to doubt. */}
-      {side.triangle ? (
-        <div className="border-t border-slate-100 px-5 py-4">
+      {/* Every closed loop of sources this side makes. A missing source is a
+          dashed point and a dashed edge, never an absence: a comparison an
+          auditor cannot see missing is a clean result they have no reason to
+          doubt. The border makes two loops, imports and exports, and they are
+          separate pictures rather than one picture drawn twice. */}
+      {side.triangles.map((shape, index) => (
+        <div key={shape.key} className="border-t border-slate-100 px-5 py-4">
+          {side.triangles.length > 1 ? (
+            <p className="mb-2 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
+              {shape.label}
+            </p>
+          ) : null}
           <div className="flex flex-wrap items-start justify-between gap-6">
-            <ThreeWay triangle={side.triangle} side={side} />
-            <QuestionGrid question={side.verdict.question} />
+            <ThreeWay triangle={shape} side={side} />
+            {index === 0 ? <QuestionGrid question={side.verdict.question} /> : null}
           </div>
+          {/* The register against the invoices, line by line. Drawn only where
+              both are attached, which is the same condition that lets the third
+              edge of that loop exist at all. */}
+          {shape.lines ? (
+            <div className="mt-2">
+              <LineComparisonPanel comparison={shape.lines} />
+            </div>
+          ) : null}
         </div>
-      ) : null}
-
-      {/* The register against the invoices, line by line. Drawn only where
-          both are attached, which is the same condition that lets the third
-          edge of the triangle exist at all. */}
-      {side.triangle?.lines ? (
-        <div className="px-5 pb-4">
-          <LineComparisonPanel comparison={side.triangle.lines} />
-        </div>
-      ) : null}
+      ))}
 
       {/* What accounts for the difference, tested against the rows rather than
           asserted: one invoice and four hundred variances are the same number
@@ -254,12 +358,50 @@ function Side({ caseId, round, side }: {
         </div>
       ) : null}
 
-      <div className="divide-y divide-slate-100 border-t border-slate-200">
-        {side.entries.map((entry) => (
-          <Level key={entry.kind} caseId={caseId} round={round} entry={entry} />
-        ))}
-      </div>
+      <Levels caseId={caseId} round={round} side={side} />
     </section>
+  )
+}
+
+/**
+ * A side's comparisons, with the ones that agree folded away when there are
+ * enough of them to bury the ones that do not.
+ *
+ * The books can carry seven. Seven rows of four figures is a wall, and the two
+ * that left a residual are somewhere inside it - which is the same failure the
+ * consolidation layer exists to prevent one screen along. Nothing is hidden
+ * that needs looking at: a residual, a held comparison and one that could not
+ * be drawn all stay open, and the count of what was folded is on the control
+ * that unfolds it.
+ */
+function Levels({ caseId, round, side }: {
+  caseId: string
+  round: number | null
+  side: ReconciliationSide
+}) {
+  const [showAll, setShowAll] = useState(false)
+
+  const quiet = side.entries.filter(
+    (entry) => entry.unexplained !== null && Math.abs(Number(entry.unexplained)) < 1,
+  )
+  const fold = !showAll && side.entries.length > 3 && quiet.length > 1
+  const shown = fold ? side.entries.filter((entry) => !quiet.includes(entry)) : side.entries
+
+  return (
+    <div className="divide-y divide-slate-100 border-t border-slate-200">
+      {shown.map((entry) => (
+        <Level key={entry.kind} caseId={caseId} round={round} entry={entry} />
+      ))}
+      {fold ? (
+        <button
+          type="button"
+          onClick={() => setShowAll(true)}
+          className="w-full px-5 py-2.5 text-left text-xs text-brand-700 transition hover:bg-slate-50"
+        >
+          Show the {quiet.length} comparisons on this side that agree
+        </button>
+      ) : null}
+    </div>
   )
 }
 
@@ -377,12 +519,24 @@ function LineComparisonPanel({ comparison }: { comparison: LineComparison | null
   )
 }
 
+/** What a level measures, above its four figures. */
+const MEASURE_LABELS: Record<string, string> = {
+  tax: 'Tax', base: 'Consideration', movement: 'Movement',
+}
+
 /**
- * One level of a side — the consideration, or the tax on it.
+ * One level of a side — the consideration, the tax on it, or a movement.
  *
  * Four figures across, in the order the reconciliation is argued: what was
  * declared, what the documents reconstruct, how much of the gap has a known
  * cause, and what is left. The last is the only one that is a question.
+ *
+ * The third of those was missing for a long time while the grid was already
+ * four columns wide, which meant the rose treatment written for the residual
+ * keyed off a column that did not exist and never fired. It matters more now
+ * than it did: input tax reading 484,568 declared against 480,750 rebuilt is a
+ * 3,818 difference until the 30,818 of import VAT is on the screen, and then
+ * it is a 27,000 question pointing the other way.
  */
 function Level({ caseId, round, entry }: {
   caseId: string
@@ -393,6 +547,11 @@ function Level({ caseId, round, entry }: {
   const unexplained = Number(entry.unexplained ?? 0)
   const reconciled = Math.abs(unexplained) < 1
 
+  // A comparison with no figures is not a level. It is a statement about why
+  // there are no figures, and four columns of dashes would dress an absence up
+  // as a result.
+  if (entry.unexplained === null) return <Undrawn entry={entry} />
+
   const steps: { name: FigureName; label: string; value: string | null; source: string }[] = [
     { name: 'declared', label: 'Declared', value: entry.declared, source: entry.declaredSource },
     {
@@ -402,18 +561,27 @@ function Level({ caseId, round, entry }: {
       source: entry.reconstructedSource,
     },
     {
+      name: 'explained',
+      label: 'Explained',
+      value: entry.explained,
+      source: entry.items.length
+        ? `${entry.items.length} item(s) with a known cause`
+        : 'Nothing structural accounts for it',
+    },
+    {
       name: 'unexplained',
       label: 'Unexplained',
       value: entry.unexplained,
       source: 'What is left to account for',
     },
   ]
+  const last = steps.length - 1
 
   return (
     <div>
-      <div className="flex items-center gap-2 px-5 pt-3">
+      <div className="flex flex-wrap items-center gap-2 px-5 pt-3">
         <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium tracking-wide text-slate-600 uppercase">
-          {entry.measures === 'tax' ? 'Tax' : 'Consideration'}
+          {MEASURE_LABELS[entry.measures] ?? 'Consideration'}
         </span>
         <span className="text-xs font-medium text-slate-700">{entry.label}</span>
       </div>
@@ -421,6 +589,7 @@ function Level({ caseId, round, entry }: {
       <div className="mt-2 grid gap-px bg-slate-100 sm:grid-cols-4">
         {steps.map((step, index) => {
           const isOpen = open === step.name
+          const residual = index === last && !reconciled
           return (
             <button
               key={step.label}
@@ -428,7 +597,7 @@ function Level({ caseId, round, entry }: {
               onClick={() => setOpen(isOpen ? null : step.name)}
               aria-expanded={isOpen}
               className={`px-5 py-3 text-left transition ${
-                index === 3 && !reconciled ? 'bg-rose-50/60 hover:bg-rose-50' : 'bg-white hover:bg-slate-50'
+                residual ? 'bg-rose-50/60 hover:bg-rose-50' : 'bg-white hover:bg-slate-50'
               } ${isOpen ? 'ring-brand-400 ring-2 ring-inset' : ''}`}
             >
               <p className="flex items-center gap-1 text-[11px] tracking-wide text-slate-500 uppercase">
@@ -440,11 +609,7 @@ function Level({ caseId, round, entry }: {
               <p className="mt-1">
                 <Figure
                   value={sar(step.value)}
-                  className={
-                    index === 3 && !reconciled
-                      ? 'text-base font-semibold text-rose-700'
-                      : 'text-base'
-                  }
+                  className={residual ? 'text-base font-semibold text-rose-700' : 'text-base'}
                 />
               </p>
               <p className="mt-1 text-[11px] leading-snug text-slate-400">{step.source}</p>
@@ -452,6 +617,12 @@ function Level({ caseId, round, entry }: {
           )
         })}
       </div>
+
+      {/* The catalogue's reading sits behind the one figure that is a question.
+          The other three are amounts; this one is the thing to do something
+          about, and the moment an auditor needs to know what it means is the
+          moment they are looking at it. */}
+      {open === 'unexplained' ? <Guidance entry={entry} /> : null}
 
       {open ? (
         // Keyed so a different figure mounts a fresh panel rather than clearing
@@ -493,6 +664,122 @@ function Level({ caseId, round, entry }: {
           </ul>
         </div>
       ) : null}
+    </div>
+  )
+}
+
+/**
+ * A comparison that has no figures, which is a different thing from a
+ * comparison whose figures are zero.
+ *
+ * It keeps its place inside the side it belongs to rather than being moved to
+ * a list of its own, because what it was going to say something about is the
+ * point. The reason is stated in full: a check that did not look must never
+ * read as a check that passed, and a card carrying four silent comparisons is
+ * exactly how that happens.
+ */
+function Undrawn({ entry }: { entry: Reconciliation }) {
+  const held = entry.status === 'NOT_COMPARABLE'
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-3 px-5 py-3">
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className={`rounded px-1.5 py-0.5 text-[10px] font-medium tracking-wide uppercase ${
+              held ? 'bg-violet-50 text-violet-700' : 'bg-slate-100 text-slate-500'
+            }`}
+          >
+            {held ? 'Held' : 'Not drawn'}
+          </span>
+          <span className="text-xs font-medium text-slate-600">{entry.label}</span>
+        </div>
+        <p className="mt-1 max-w-3xl text-[11px] leading-relaxed text-slate-500">
+          {entry.blockedBy || 'One side of this comparison is not stated on the documents held.'}
+        </p>
+      </div>
+      {/* Never a request. The guide is explicit: a letter sent because the
+          engine is short of an analysis arrives as a question the taxpayer
+          cannot answer, and it costs a round. */}
+      <span className="shrink-0 text-[11px] text-slate-400">
+        No document request follows from this
+      </span>
+    </div>
+  )
+}
+
+/**
+ * What the catalogue says this comparison means, opened beside the residual.
+ *
+ * Fixed text, the same on every case, so it can be cited in a report and
+ * argued with. It sits behind the one figure that is a question rather than in
+ * a reference screen of its own: the moment an auditor needs to know what a
+ * residual means is the moment they are looking at one.
+ */
+function Guidance({ entry }: { entry: Reconciliation }) {
+  const { guidance } = entry
+  const settled = Math.abs(Number(entry.unexplained ?? 0)) < 1
+  if (!guidance.why && !guidance.means) return null
+
+  return (
+    <div className="border-t border-slate-200 bg-slate-50/60 px-5 py-4">
+      <div className="grid gap-4 lg:grid-cols-2">
+        <div className="space-y-3">
+          <Prose title="Why this comparison exists" body={guidance.why} />
+          <Prose
+            title={settled ? 'What a match here proves' : 'What a difference here means'}
+            body={guidance.means}
+          />
+        </div>
+        {settled ? null : (
+          <div className="space-y-3">
+            {guidance.explains.length > 0 ? (
+              <div>
+                <p className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
+                  What could account for it
+                </p>
+                <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs text-slate-600">
+                  {guidance.explains.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+            <Prose title="Next step" body={guidance.nextStep} />
+            <Prose title="If it stays open, ask for" body={guidance.requestIfUnresolved} />
+          </div>
+        )}
+      </div>
+
+      {guidance.legal.length > 0 ? (
+        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-200 pt-3">
+          <span className="text-[10px] tracking-wide text-slate-500 uppercase">Basis</span>
+          {guidance.legal.map((article) => (
+            <span
+              key={article}
+              className="rounded px-1.5 py-0.5 text-[11px] text-slate-600 ring-1 ring-slate-200 ring-inset"
+            >
+              {article}
+            </span>
+          ))}
+          {/* The provisions a result may engage, never a citation on a finding
+              by itself: the law does not say "reconcile document A to document
+              B", and an article pinned to a numerical difference would be a
+              basis nobody wrote. */}
+          <span className="text-[11px] text-slate-400">
+            — provisions this may engage, not a basis for a finding
+          </span>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+function Prose({ title, body }: { title: string; body: string }) {
+  if (!body) return null
+  return (
+    <div>
+      <p className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">{title}</p>
+      <p className="mt-0.5 text-xs leading-relaxed text-slate-600">{body}</p>
     </div>
   )
 }

@@ -79,8 +79,15 @@ def drawn(found):
 
 class TestTheShapeOfIt:
     def test_a_side_has_three_sources(self):
+        """Its own three. The vocabulary of sources grew when the catalogue put
+        customs, the books and the bank on the case, and this loop is still the
+        register against the return against the cleared invoices."""
         found = triangle(sales_case(), ReconciliationSide.SALES)
-        assert {source.key for source in found.sources} == set(SourceKey)
+        assert {source.key for source in found.sources} == {
+            SourceKey.REGISTER,
+            SourceKey.RETURN,
+            SourceKey.E_INVOICE,
+        }
 
     def test_and_three_edges_between_them(self):
         found = triangle(sales_case(), ReconciliationSide.SALES)

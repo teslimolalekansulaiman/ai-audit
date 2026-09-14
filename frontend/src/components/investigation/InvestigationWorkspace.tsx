@@ -73,6 +73,19 @@ export function InvestigationWorkspace({ caseId, auditPeriod, tab, onSelectTab }
   /** null means "latest"; a number pins every tab to that round. */
   const [pinnedRound, setPinnedRound] = useState<number | null>(null)
 
+  /**
+   * Where an auditor goes to say what the trial balance accounts are for.
+   *
+   * The reconciliation screen is where they find out it matters - seven
+   * comparisons held on one unclassified chart - and the panel that settles it
+   * is two tabs away. A sentence saying "classify the accounts" that leaves
+   * them to find the panel is a sentence that gets ignored.
+   */
+  const goToAccountRoles = useCallback(() => {
+    onSelectTab('documents')
+    setDocumentSection('received')
+  }, [onSelectTab])
+
   const refresh = useCallback(() => setReload((value) => value + 1), [])
 
   /**
@@ -317,6 +330,7 @@ export function InvestigationWorkspace({ caseId, auditPeriod, tab, onSelectTab }
           onSelectSection={setSection}
           hasRounds={hasRounds}
           onRefresh={refresh}
+          onClassifyAccounts={goToAccountRoles}
         />
       ) : null}
 

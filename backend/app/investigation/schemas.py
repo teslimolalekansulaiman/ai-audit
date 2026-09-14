@@ -3,8 +3,9 @@
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, model_validator
 
 from ..domain.documents import DocumentKind, EvidenceSufficiency, ValidationStatus
 from .enums import (
@@ -31,6 +32,7 @@ from .enums import (
     RecommendedOutcome,
     ReconciliationKind,
     ReconciliationSide,
+    ReconciliationStatus,
     ReportStatus,
     RequestItemStatus,
     RequestStatus,
@@ -772,18 +774,54 @@ class ReconciliationItemOut(Model):
     source: str
 
 
+class ReconGuidanceOut(Model):
+    """What the catalogue says about a comparison, whatever this case's figures.
+
+    Fixed text, the same on every case, so it can be cited in a report and
+    argued with - which a sentence generated per case could not be. It travels
+    with the figures rather than sitting in a separate reference screen,
+    because the moment an auditor needs to know what a residual means is the
+    moment they are looking at one.
+    """
+
+    why: str = ""
+    means: str = ""
+    explains: list[str] = []
+    next_step: str = ""
+    request_if_unresolved: str = ""
+    #: Provisions the result may engage. Never a citation on a finding by
+    #: itself: the law does not say "reconcile document A to document B".
+    legal: list[str] = []
+
+
 class ReconciliationOut(Model):
     kind: ReconciliationKind
     label: str
     declared: Decimal | None
     reconstructed: Decimal | None
+    #: How much of the difference has a known cause. The third of the four
+    #: figures a bridge is argued in, and the one whose absence made a
+    #: SAR 30,818 import-VAT item read as if it were not there.
+    explained: Decimal = Decimal(0)
     unexplained: Decimal | None
     declared_source: str
     reconstructed_source: str
     items: list[ReconciliationItemOut]
-    #: Whether this is the consideration or the tax on it. The pair read
-    #: together says which of the two a difference is in.
+    #: Whether this is the consideration, the tax on it, or a movement in the
+    #: books. The first pair read together says which of the two a difference
+    #: is in.
     measures: str = ""
+    #: What this comparison concluded, which is not the same question as what
+    #: its figures were: a residual and an inability to compare are different
+    #: answers that look identical on a screen showing only numbers.
+    status: ReconciliationStatus = ReconciliationStatus.NOT_RUN
+    #: What is in the way, where nothing ran. Stored nullable, because "nothing
+    #: was in the way" is genuinely an absence - and served as a string, because
+    #: the screen renders it as one. Coerced here rather than left as `str |
+    #: None` so no caller has to decide what null means.
+    blocked_by: Annotated[str, BeforeValidator(lambda v: v or "")] = ""
+    #: The catalogue's fixed reading of this comparison.
+    guidance: ReconGuidanceOut = ReconGuidanceOut()
 
 
 class BreakdownLineOut(Model):
@@ -854,6 +892,9 @@ class SourceOut(Model):
     lines: int = 0
     #: Empty when present; otherwise why this source could not be read.
     absent: str = ""
+    #: Empty unless the source is attached and still cannot be used. Drawn
+    #: differently from absent because no upload would clear it.
+    unusable: str = ""
 
 
 class LegOut(Model):
@@ -867,8 +908,16 @@ class LegOut(Model):
     meaning: str
     net_difference: Decimal | None = None
     vat_difference: Decimal | None = None
+    #: The one figure this edge turns on - the tax where it measures tax, the
+    #: consideration where it measures consideration.
+    difference: Decimal | None = None
     #: Empty when drawn; otherwise which source was missing.
     blocked: str = ""
+    #: Empty unless both sources are here and the comparison cannot be made.
+    #: An upload answers `blocked` and answers nothing here.
+    held: str = ""
+    #: The comparison behind this edge, where it is one of the catalogue's.
+    kind: ReconciliationKind | None = None
 
 
 class LineDifferenceOut(Model):
@@ -924,6 +973,8 @@ class TriangleOut(Model):
     """
 
     side: ReconciliationSide
+    #: Which of the side's loops this is. The border makes two.
+    key: str = ""
     label: str
     #: What the triangle establishes, or why it could not be closed.
     reading: str
@@ -1021,13 +1072,52 @@ class ReconciliationSideOut(Model):
     #: way the tax points, and the rate each source implies. A sentence cannot
     #: be sorted, coloured or counted, and the screen does all three.
     verdict: SideVerdict = SideVerdict()
-    #: The three sources for this side and the comparisons between them. Absent
-    #: on the overview, which is a net position rather than a population.
-    triangle: TriangleOut | None = None
+    #: Every closed loop of sources this side makes. Empty on the net position
+    #: and on cash, and that is a statement rather than an omission: nothing in
+    #: the catalogue closes a third edge between the bank, the books and the
+    #: registers, and drawing one would invent a comparison the engine does not
+    #: make. The border makes two loops - imports and exports - which are
+    #: separate pictures, not one picture drawn twice.
+    triangles: list[TriangleOut] = []
     #: The net difference this side leaves unexplained, at the tax level, which
     #: is the only level that is money.
     unexplained_vat: Decimal | None = None
     entries: list[ReconciliationOut] = []
+
+
+class UnlockOut(Model):
+    """One document, and the comparisons attaching it would open.
+
+    The most useful thing there is to say on a thin case. Not "eight
+    comparisons did not run" - which an auditor cannot act on - but "the trial
+    balance buys you seven", which they can. Only evidence appears here: a
+    mapping and a missing capability are not bought with an upload, and a
+    request sent because the engine is short of a feature arrives as a question
+    the taxpayer cannot answer.
+    """
+
+    document: DocumentKind
+    label: str
+    count: int
+    #: Each comparison by name, so the auditor can judge whether it is worth
+    #: the ask rather than trusting a number.
+    titles: list[str] = []
+
+
+class HeldCauseOut(Model):
+    """One reason several comparisons could not be drawn, stated once.
+
+    Grouped by cause rather than listed per comparison, for the same reason the
+    consolidation layer groups findings: six identical rows hide whatever is
+    not identical, and the auditor has one thing to do about all six.
+    """
+
+    #: MAPPING or CAPABILITY. Evidence never reaches here - it is an upload.
+    blocker: str
+    says: str
+    titles: list[str] = []
+    #: Whether the auditor can clear this themselves. True for a mapping.
+    clearable: bool = False
 
 
 class ReconciliationView(Model):
@@ -1043,6 +1133,12 @@ class ReconciliationView(Model):
     #: The whole case in one line: which way the return is wrong, and by how
     #: much once both sides are taken together.
     net_reading: str = ""
+    #: What one more document would open. Checked against the documents held
+    #: now rather than against the round, because it is a live question: the
+    #: auditor is deciding what to ask for today.
+    unlocks: list[UnlockOut] = []
+    #: Why comparisons were held back, one entry per cause.
+    causes: list[HeldCauseOut] = []
 
 
 # ------------------------------------------------------- tab 4: audit flags

@@ -24,6 +24,9 @@ from ..domain.money import MaterialityPolicy, quantise
 from ..domain.spreadsheet import SpreadsheetError, checksum, inspect_workbook
 from ..models import AuditCase, CaseDocument, Taxpayer
 from ..rules.coverage import DocumentCoverage
+from ..rules.recon_catalogue import CATALOGUE, Blocker, spec_for
+from ..rules.recon_runner import missing_documents, unmet
+from ..rules.registry import RuleContext
 from ..rules.rulebook import Phase, rulebook
 from ..rules.transactions import Comparison
 from ..rules.triangle import Triangle, triangle
@@ -49,6 +52,7 @@ from .enums import (
     RecommendationStatus,
     ReconciliationKind,
     ReconciliationSide,
+    ReconciliationStatus,
     RequestItemStatus,
     RequestStatus,
     ResponseState,
@@ -86,6 +90,7 @@ from .models import (
     VatReturnBox,
 )
 from .orchestrator import build_rule_context
+from .shapes import Stored, shapes_for
 
 #: The document behind each parsed dataset, for reporting what is missing.
 _DATASET_DOCUMENTS = {dataset: kind for kind, dataset in DOCUMENT_TO_DATASET.items()}
@@ -860,18 +865,55 @@ async def reconciliation_view(
         # stored when the round ran, so wording alone would otherwise need a
         # re-run to reach a case that has already been analysed.
         entry.label = _BRIDGE_LABELS.get(entry.kind, entry.label)
+        entry.guidance = _guidance(entry.kind)
+
+    ctx = await build_rule_context(session, case_id)
+
+    # Split by what would fix it, which is the whole of how this screen decides
+    # what to show. A comparison waiting on a document the case does not hold
+    # never becomes a row: it is counted under the upload that would buy it,
+    # because "eight did not run" is not something an auditor can act on and
+    # "the trial balance buys you seven" is. Everything else keeps its place on
+    # the side it belongs to, including the ones that could not be drawn -
+    # silence there would be the false pass the engine exists to refuse.
+    waiting: dict[ReconciliationKind, tuple[DocumentKind, ...]] = {}
+    for entry in entries:
+        if entry.unexplained is not None:
+            continue
+        spec = spec_for(entry.kind)
+        absent = missing_documents(ctx, spec) if spec is not None else ()
+        if absent:
+            waiting[entry.kind] = absent
+
+    shown = [entry for entry in entries if entry.kind not in waiting]
 
     # The three-way sits beside the bridges rather than replacing them: a bridge
     # explains one difference in full - declared, reconstructed, explained, what
-    # is left - while the triangle says which of three sources to believe. Built
+    # is left - while the triangle says which of its sources to believe. Built
     # from the current documents, since it is a comparison of what is held.
-    ctx = await build_rule_context(session, case_id)
-    sides = _sides(entries)
+    stored = {
+        entry.kind: Stored(
+            kind=entry.kind,
+            status=entry.status,
+            unexplained=entry.unexplained,
+            blocked_by=entry.blocked_by or "",
+        )
+        for entry in entries
+    }
+    attached = set(ctx.datasets)
+
+    sides = _sides(shown)
     case = await session.get(AuditCase, case_id)
     for side in sides:
+        # Sales and purchases keep the e-invoice triangle, which computes its
+        # own figures because two of its three edges have no bridge behind
+        # them. Every other loop takes its figures from the round, so the
+        # picture and the tiles under it cannot disagree.
         found = triangle(ctx, side.side)
-        if found is not None:
-            side.triangle = _triangle_out(found)
+        side.triangles = [
+            *([_triangle_out(found)] if found is not None else []),
+            *(_triangle_out(shape) for shape in shapes_for(side.side, attached, stored)),
+        ]
 
         # What accounts for the difference, tested against the rows rather than
         # asserted. Taken from the tax bridge: the tax is the money, and the
@@ -897,7 +939,90 @@ async def reconciliation_view(
         notices=list(_NOTICES),
         readiness=_sources_readiness(sides),
         net_reading=_net_reading(sides),
+        unlocks=_unlocks(waiting),
+        causes=_causes(ctx, shown),
     )
+
+
+def _guidance(kind: ReconciliationKind) -> S.ReconGuidanceOut:
+    """The catalogue's fixed reading of one comparison.
+
+    Read from the catalogue at serve time rather than stored with the round,
+    for the same reason the label is: wording improved after a case was
+    analysed should reach that case without re-running it.
+    """
+    spec = spec_for(kind)
+    if spec is None:
+        return S.ReconGuidanceOut()
+    return S.ReconGuidanceOut(
+        why=spec.why,
+        means=spec.means,
+        explains=list(spec.explains),
+        next_step=spec.next_step,
+        request_if_unresolved=spec.request_if_unresolved,
+        legal=list(spec.legal),
+    )
+
+
+def _unlocks(waiting: dict[ReconciliationKind, tuple[DocumentKind, ...]]) -> list[S.UnlockOut]:
+    """What one more document would open, by document.
+
+    Ordered by how much each buys, because that is the order an auditor decides
+    in. A comparison waiting on two documents is counted under both: attaching
+    either one alone does not open it, and the screen says which by naming the
+    comparison under each.
+    """
+    grouped: dict[DocumentKind, list[str]] = {}
+    for kind, documents in waiting.items():
+        for document in documents:
+            grouped.setdefault(document, []).append(_BRIDGE_LABELS.get(kind, kind.value))
+
+    return [
+        S.UnlockOut(
+            document=document,
+            label=DOCUMENT_KIND_LABELS.get(document, document.value),
+            count=len(titles),
+            titles=sorted(titles),
+        )
+        for document, titles in sorted(
+            grouped.items(), key=lambda pair: (-len(pair[1]), pair[0].value)
+        )
+    ]
+
+
+def _causes(ctx: RuleContext, entries: list[S.ReconciliationOut]) -> list[S.HeldCauseOut]:
+    """Why comparisons were held back, one entry per cause rather than per row.
+
+    A mapping and a missing capability are the only two that reach here, and
+    the difference between them is the whole point: one is the auditor's to
+    settle in an afternoon, the other is ours to build and must never turn into
+    a letter asking the taxpayer for a document they already sent.
+    """
+    grouped: dict[str, tuple[Blocker, list[str]]] = {}
+    for entry in entries:
+        if entry.status is not ReconciliationStatus.NOT_COMPARABLE:
+            continue
+        spec = spec_for(entry.kind)
+        condition = unmet(ctx, spec) if spec is not None else None
+        blocker = condition.blocker if condition is not None else Blocker.CAPABILITY
+        says = (condition.says if condition is not None else entry.blocked_by) or ""
+        if not says:
+            continue
+        grouped.setdefault(says, (blocker, []))[1].append(
+            _BRIDGE_LABELS.get(entry.kind, entry.kind.value)
+        )
+
+    return [
+        S.HeldCauseOut(
+            blocker=blocker.value,
+            says=says,
+            titles=sorted(titles),
+            clearable=blocker is Blocker.MAPPING,
+        )
+        for says, (blocker, titles) in sorted(
+            grouped.items(), key=lambda pair: (pair[1][0] is not Blocker.MAPPING, -len(pair[1][1]))
+        )
+    ]
 
 
 def _sources_readiness(sides: list[S.ReconciliationSideOut]) -> S.ReconciliationReadiness:
@@ -908,12 +1033,15 @@ def _sources_readiness(sides: list[S.ReconciliationSideOut]) -> S.Reconciliation
     wrong, and a difference reported without saying which was not possible is a
     screen overstating what it knows.
     """
+    triangles = [shape for side in sides for shape in side.triangles]
+
     held: list[str] = []
     missing: list[str] = []
-    for side in sides:
-        if side.triangle is None:
-            continue
-        for source in side.triangle.sources:
+    for shape in triangles:
+        for source in shape.sources:
+            # Unusable counts as held, not missing: the document is attached,
+            # and listing it as not attached would send the auditor after a
+            # file they already have.
             bucket = missing if source.absent else held
             if source.label not in bucket:
                 bucket.append(source.label)
@@ -922,9 +1050,8 @@ def _sources_readiness(sides: list[S.ReconciliationSideOut]) -> S.Reconciliation
     # lacks it is the side that cannot draw its comparisons.
     held = [label for label in held if label not in missing]
 
-    triangles = [side.triangle for side in sides if side.triangle is not None]
     possible = sum(len(t.legs) for t in triangles)
-    drawn = sum(1 for t in triangles for leg in t.legs if not leg.blocked)
+    drawn = sum(1 for t in triangles for leg in t.legs if not leg.blocked and not leg.held)
 
     if not triangles:
         reading = "Nothing is attached to reconcile."
@@ -947,10 +1074,11 @@ def _sources_readiness(sides: list[S.ReconciliationSideOut]) -> S.Reconciliation
 
 
 def _triangle_out(found: Triangle) -> S.TriangleOut:
-    """One side's three sources and three edges, as the API states them."""
+    """One closed loop of sources and the edges between them, as the API states it."""
     odd = found.odd_one_out()
     return S.TriangleOut(
         side=found.side,
+        key=found.key,
         label=found.label,
         reading=found.reading(),
         odd_one_out=odd.value if odd is not None else None,
@@ -962,6 +1090,7 @@ def _triangle_out(found: Triangle) -> S.TriangleOut:
                 vat=source.vat,
                 lines=source.lines,
                 absent=source.absent,
+                unusable=source.unusable,
             )
             for source in found.sources
         ],
@@ -973,7 +1102,10 @@ def _triangle_out(found: Triangle) -> S.TriangleOut:
                 meaning=leg.meaning,
                 net_difference=leg.net_difference,
                 vat_difference=leg.vat_difference,
+                difference=leg.difference,
                 blocked=leg.blocked,
+                held=leg.held,
+                kind=leg.kind,
             )
             for leg in found.legs
         ],
@@ -1030,13 +1162,50 @@ def _lines_out(found: Comparison | None) -> S.LineComparisonOut | None:
     )
 
 
-#: Whether a bridge reconciles the consideration or the tax charged on it.
+#: Whether a bridge reconciles the consideration, the tax charged on it, or a
+#: movement in the books. The first two read as a pair - a base that differs
+#: with a tax that does not is a classification question - and the third is
+#: neither: a stock or asset movement has no tax on it to compare.
 _MEASURES: dict[ReconciliationKind, str] = {
     ReconciliationKind.SALES: "base",
     ReconciliationKind.PURCHASE: "base",
     ReconciliationKind.OUTPUT_VAT: "tax",
     ReconciliationKind.INPUT_VAT: "tax",
     ReconciliationKind.NET_VAT: "tax",
+    ReconciliationKind.IMPORTS_VS_PURCHASES: "base",
+    ReconciliationKind.IMPORT_VAT_VS_RETURN: "tax",
+    ReconciliationKind.EXPORTS_VS_RETURN: "base",
+    ReconciliationKind.EXPORTS_VS_SALES: "base",
+    ReconciliationKind.BOOKS_REVENUE: "base",
+    ReconciliationKind.BOOKS_OTHER_INCOME: "base",
+    ReconciliationKind.BOOKS_OUTPUT_VAT: "tax",
+    ReconciliationKind.BOOKS_INPUT_VAT: "tax",
+    ReconciliationKind.BOOKS_NET_VAT: "tax",
+    ReconciliationKind.BOOKS_FIXED_ASSETS: "movement",
+    ReconciliationKind.BOOKS_INVENTORY: "movement",
+    ReconciliationKind.BANK_RECEIPTS_VS_SALES: "base",
+    ReconciliationKind.BANK_PAYMENTS_VS_PURCHASES: "base",
+    ReconciliationKind.REVERSE_CHARGE_VS_RETURN: "tax",
+    ReconciliationKind.RESTRICTED_INPUT_VS_RETURN: "tax",
+    ReconciliationKind.OUT_OF_PERIOD_PURCHASES: "tax",
+    ReconciliationKind.CREDIT_NOTES_VS_SALES: "base",
+}
+
+#: The comparison whose residual is the side's headline figure. Named rather
+#: than guessed, because a side with three tax-level comparisons has no obvious
+#: "the tax one" and picking the first would make the pill depend on ordering.
+_HEADLINE: dict[ReconciliationSide, ReconciliationKind] = {
+    ReconciliationSide.OVERVIEW: ReconciliationKind.NET_VAT,
+    ReconciliationSide.SALES: ReconciliationKind.OUTPUT_VAT,
+    ReconciliationSide.PURCHASES: ReconciliationKind.INPUT_VAT,
+    ReconciliationSide.BORDER: ReconciliationKind.IMPORT_VAT_VS_RETURN,
+    ReconciliationSide.BOOKS: ReconciliationKind.BOOKS_NET_VAT,
+}
+
+#: Where each comparison sits in the catalogue, so a side reads in the order the
+#: catalogue declares rather than in the order the round happened to store.
+_CATALOGUE_ORDER: dict[ReconciliationKind, int] = {
+    spec.kind: index for index, spec in enumerate(CATALOGUE)
 }
 
 #: Named as the return names them. "Output tax" and "input tax" are the terms
@@ -1046,6 +1215,9 @@ _SIDE_LABELS: dict[ReconciliationSide, str] = {
     ReconciliationSide.OVERVIEW: "Net tax position",
     ReconciliationSide.SALES: "Taxable supplies and the output tax on them",
     ReconciliationSide.PURCHASES: "Taxable purchases and the input tax on them",
+    ReconciliationSide.BORDER: "Goods across the border",
+    ReconciliationSide.BOOKS: "The books against the declaration",
+    ReconciliationSide.CASH: "The money as the bank recorded it",
 }
 
 #: What each bridge is called, in the words the return and the law use.
@@ -1055,6 +1227,23 @@ _BRIDGE_LABELS: dict[ReconciliationKind, str] = {
     ReconciliationKind.OUTPUT_VAT: "Output tax",
     ReconciliationKind.PURCHASE: "Value of taxable purchases",
     ReconciliationKind.INPUT_VAT: "Deductible input tax",
+    ReconciliationKind.IMPORT_VAT_VS_RETURN: "Import VAT at the border",
+    ReconciliationKind.IMPORTS_VS_PURCHASES: "Imports against the purchase register",
+    ReconciliationKind.EXPORTS_VS_RETURN: "Exports against zero-rated sales",
+    ReconciliationKind.EXPORTS_VS_SALES: "Exports against the sales register",
+    ReconciliationKind.BOOKS_REVENUE: "Revenue in the books",
+    ReconciliationKind.BOOKS_OUTPUT_VAT: "The output VAT control account",
+    ReconciliationKind.BOOKS_INPUT_VAT: "The input VAT control account",
+    ReconciliationKind.BOOKS_NET_VAT: "The net VAT position in the books",
+    ReconciliationKind.BOOKS_FIXED_ASSETS: "Capital imports and fixed assets",
+    ReconciliationKind.BOOKS_INVENTORY: "Purchases, inventory and cost of sales",
+    ReconciliationKind.BOOKS_OTHER_INCOME: "Other income and its treatment",
+    ReconciliationKind.BANK_RECEIPTS_VS_SALES: "Customer receipts against revenue",
+    ReconciliationKind.BANK_PAYMENTS_VS_PURCHASES: "Supplier payments against purchases",
+    ReconciliationKind.REVERSE_CHARGE_VS_RETURN: "Reverse-charge purchases",
+    ReconciliationKind.RESTRICTED_INPUT_VS_RETURN: "Purchases with restricted input tax",
+    ReconciliationKind.OUT_OF_PERIOD_PURCHASES: "Purchases dated outside the period",
+    ReconciliationKind.CREDIT_NOTES_VS_SALES: "Credit notes against the sales they reduce",
 }
 
 #: An amount below which a difference is rounding rather than a discrepancy.
@@ -1075,26 +1264,59 @@ def _sides(entries: list[S.ReconciliationOut]) -> list[S.ReconciliationSideOut]:
         if side is not None:
             grouped.setdefault(side, []).append(entry)
 
-    order = (ReconciliationSide.OVERVIEW, ReconciliationSide.SALES, ReconciliationSide.PURCHASES)
     built = []
-    for side in order:
+    for side in _SIDE_ORDER:
         found = grouped.get(side)
         if not found:
             continue
-        # Base before tax, so the pair reads the way the return is written.
-        found.sort(key=lambda e: 0 if e.measures == "base" else 1)
-        tax = next((e for e in found if e.measures == "tax"), None)
+        # The catalogue's order, which puts the consideration before the tax on
+        # it the way the return is written, and keeps the three books
+        # comparisons in the sequence an auditor works them.
+        found.sort(key=lambda e: _CATALOGUE_ORDER.get(e.kind, len(_CATALOGUE_ORDER)))
         built.append(
             S.ReconciliationSideOut(
                 side=side,
                 label=_SIDE_LABELS[side],
                 reading=_reading(side, found),
                 verdict=_verdict(side, found),
-                unexplained_vat=None if tax is None else tax.unexplained,
+                unexplained_vat=_headline(side, found),
                 entries=found,
             )
         )
     return built
+
+
+#: The money first. The net position is the only figure on the screen that is
+#: tax rather than a subtotal, and reading it before the workings is the
+#: difference between "four numbers disagree" and "the return understates by
+#: this much". After it, the return's own two halves, then the independent
+#: evidence in the order it usually arrives.
+_SIDE_ORDER: tuple[ReconciliationSide, ...] = (
+    ReconciliationSide.OVERVIEW,
+    ReconciliationSide.SALES,
+    ReconciliationSide.PURCHASES,
+    ReconciliationSide.BORDER,
+    ReconciliationSide.BOOKS,
+    ReconciliationSide.CASH,
+)
+
+
+def _headline(side: ReconciliationSide, entries: list[S.ReconciliationOut]) -> Decimal | None:
+    """The residual that stands for this side, where one of them does.
+
+    The side's named comparison, or - on a side with no named one, which is cash
+    - the largest residual it carries. Never a sum: adding a bank difference to
+    a purchase difference would produce a figure that is not a quantity of
+    anything.
+    """
+    named = _HEADLINE.get(side)
+    if named is not None:
+        chosen = next((e for e in entries if e.kind is named), None)
+        if chosen is not None:
+            return chosen.unexplained
+
+    open_figures = [e.unexplained for e in entries if e.unexplained is not None]
+    return max(open_figures, key=abs) if open_figures else None
 
 
 def _rate(tax: Decimal | None, base: Decimal | None) -> Decimal | None:
@@ -1104,6 +1326,15 @@ def _rate(tax: Decimal | None, base: Decimal | None) -> Decimal | None:
     return (tax / base * 100).quantize(Decimal("0.01"))
 
 
+#: The two sides where a consideration and the tax on it are two levels of one
+#: supply, and the 2x2 means something. Everywhere else a base-measure and a
+#: tax-measure comparison are simply two comparisons: import VAT against the
+#: return and the declarations against the purchase register both sit on the
+#: border, and neither is the tax on the other. Reading them as a pair would
+#: answer "classification question" for a case where nothing was classified.
+_PAIRED_SIDES = frozenset({ReconciliationSide.SALES, ReconciliationSide.PURCHASES})
+
+
 def _verdict(side: ReconciliationSide, entries: list[S.ReconciliationOut]) -> S.SideVerdict:
     """Which question this side is, and which way its tax points.
 
@@ -1111,10 +1342,18 @@ def _verdict(side: ReconciliationSide, entries: list[S.ReconciliationOut]) -> S.
     as data as well, because a sentence cannot be sorted, coloured or counted,
     and the screen needs to do all three.
     """
-    base = next((e for e in entries if e.measures == "base"), None)
-    tax = next((e for e in entries if e.measures == "tax"), None)
+    paired = side in _PAIRED_SIDES
+    base = (
+        next((e for e in entries if e.measures == "base" and e.unexplained is not None), None)
+        if paired
+        else None
+    )
+    tax = next((e for e in entries if e.measures == "tax" and e.unexplained is not None), None)
     if tax is None or tax.unexplained is None:
-        return S.SideVerdict()
+        # No tax level with a figure. The four questions are about how a base
+        # and the tax on it relate, and answering one from a single level would
+        # be a verdict the figures do not support - so none is offered.
+        return S.SideVerdict(question="")
 
     gap = tax.unexplained
     tax_differs = abs(gap) >= _NOISE
@@ -1126,6 +1365,17 @@ def _verdict(side: ReconciliationSide, entries: list[S.ReconciliationOut]) -> S.
         # them here would answer "rate" for every net difference there is.
         return S.SideVerdict(
             question="NET",
+            tax_gap=gap,
+            direction="AGREES" if not tax_differs else ("UNDERSTATED" if gap < 0 else "OVERSTATED"),
+        )
+
+    if base is None:
+        # A tax comparison standing alone says how much and not what kind. The
+        # difference and its direction are real and are reported; the 2x2 is
+        # not, because there is no consideration of the same supply to read it
+        # against.
+        return S.SideVerdict(
+            question="",
             tax_gap=gap,
             direction="AGREES" if not tax_differs else ("UNDERSTATED" if gap < 0 else "OVERSTATED"),
         )
@@ -1234,30 +1484,106 @@ def _reading(side: ReconciliationSide, entries: list[S.ReconciliationOut]) -> st
             f"support. Read the two sides below to see which of them carries it."
         )
 
+    if side not in _PAIRED_SIDES:
+        return _one_level_reading(entries)
+
     if base is None or tax is None or base.unexplained is None or tax.unexplained is None:
-        return "Only one of the two levels could be reconciled, so neither explains the other."
+        # A side that is a consideration and the tax on it, missing one of the
+        # two. Not the same as a side that was never a pair: here the reader is
+        # owed the fact that the diagnosis they usually get is unavailable.
+        return (
+            "Only one of the two levels could be reconciled, so neither explains the other."
+            + _undrawn_tail(entries)
+        )
 
     base_differs = abs(base.unexplained) >= _NOISE
     tax_differs = abs(tax.unexplained) >= _NOISE
 
     if not base_differs and not tax_differs:
-        return "The consideration and the tax on it both agree with the return."
-    if base_differs and not tax_differs:
-        return (
+        diagnosis = "The consideration and the tax on it both agree with the return."
+    elif base_differs and not tax_differs:
+        diagnosis = (
             "The consideration differs while the tax on it agrees, which is what a "
             "classification difference looks like: the same money declared under different "
             "boxes rather than money missing."
         )
-    if tax_differs and not base_differs:
-        return (
+    elif tax_differs and not base_differs:
+        diagnosis = (
             "The tax differs while the consideration agrees, which points at the rate applied "
             "rather than at the population - the same supplies, taxed differently."
         )
-    return (
-        "Both the consideration and the tax on it differ, which points at the population "
-        "rather than at how it was treated: lines the return counts and the register does "
-        "not, or the reverse."
-    )
+    else:
+        diagnosis = (
+            "Both the consideration and the tax on it differ, which points at the population "
+            "rather than at how it was treated: lines the return counts and the register does "
+            "not, or the reverse."
+        )
+
+    # The diagnosis speaks for two comparisons. A side now carries up to five,
+    # and the ones that could not be drawn have to be counted somewhere or the
+    # sentence describes the side while omitting most of it.
+    return diagnosis + _undrawn_tail(entries)
+
+
+def _one_level_reading(entries: list[S.ReconciliationOut]) -> str:
+    """What a side says when it is not a consideration-and-tax pair.
+
+    The border, the books and cash each compare several things that are not two
+    levels of one supply, so the four questions do not apply to them. What an
+    auditor needs instead is plainer: how many of this side's comparisons could
+    be drawn, how many of those left a residual, and - the part that must never
+    be silent - how many could not be drawn and why.
+    """
+    drawn = [e for e in entries if e.unexplained is not None]
+    held = [e for e in entries if e.status is ReconciliationStatus.NOT_COMPARABLE]
+
+    if not drawn:
+        if held:
+            return (
+                f"Every document this side needs is attached and none of its "
+                f"{len(entries)} comparisons could be drawn. What is in the way is below each "
+                f"of them, and no upload would clear it."
+            )
+        return (
+            "Nothing on this side could be compared. Each comparison says below it which side "
+            "of it was not stated."
+        )
+
+    open_ones = [e for e in drawn if e.unexplained is not None and abs(e.unexplained) >= _NOISE]
+    if not open_ones:
+        lead = (
+            f"All {len(drawn)} comparisons drawn on this side meet within tolerance."
+            if len(drawn) > 1
+            else "The one comparison drawn on this side meets within tolerance."
+        )
+    else:
+        lead = (
+            f"{len(open_ones)} of the {len(drawn)} comparisons drawn on this side leave a "
+            f"residual."
+        )
+
+    return lead + _undrawn_tail(entries)
+
+
+def _undrawn_tail(entries: list[S.ReconciliationOut]) -> str:
+    """What else on this side could not be drawn, counted rather than omitted.
+
+    A sentence that diagnoses two comparisons on a side carrying five has
+    described the side while leaving most of it out, and an auditor reading
+    "the consideration and the tax both agree" has no way to know that three
+    further comparisons on the same evidence never ran.
+    """
+    held = [e for e in entries if e.status is ReconciliationStatus.NOT_COMPARABLE]
+    stalled = [
+        e
+        for e in entries
+        if e.unexplained is None and e.status is not ReconciliationStatus.NOT_COMPARABLE
+    ]
+    if held:
+        return f" {len(held)} more could not be drawn at all, for the reason stated on each."
+    if stalled:
+        return f" {len(stalled)} more had nothing on one side to compare against."
+    return ""
 
 
 # ------------------------------------------------------- tab 4: audit flags

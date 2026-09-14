@@ -1,19 +1,28 @@
 import { sar } from '../../investigation/display'
-import type { ReconciliationSide, Triangle } from '../../investigation/types'
+import type { ReconciliationLeg, ReconciliationSide, Triangle } from '../../investigation/types'
 
 /**
- * One side's three sources, drawn as the triangle they are.
+ * One closed loop of sources, drawn as the triangle it is.
  *
  * Two sources can say the figures differ. Three can say which of them is wrong,
  * because when two agree and one does not, the odd one out is where the error
  * is. The shape carries that at a glance in a way a list of comparisons does
- * not: a solid edge is a comparison that was drawn, a dashed one is a
- * comparison waiting on a document, and a triangle with two dashed sides is a
- * screen that can report a difference but not place it.
+ * not.
+ *
+ * Three edge states, and the third is the one the picture could not express
+ * when the only loop it drew was the register against the return against the
+ * cleared invoices. An edge is drawn; or it is waiting on a document the case
+ * does not hold; or it is *held* — both documents are here and the comparison
+ * still cannot be made, because an account has not been classified or the
+ * analysis does not exist yet. A dashed edge is answered with an upload and a
+ * held one never is, and a screen that drew them the same way would have the
+ * auditor write to the taxpayer for a file they already sent.
  *
  * A missing source is drawn, never omitted. An absent third point that simply
  * is not there reads as a two-source reconciliation being all there is - and an
- * auditor has no reason to doubt a comparison they cannot see is missing.
+ * auditor has no reason to doubt a comparison they cannot see is missing. A
+ * source that is attached and unusable is drawn differently again, for the
+ * same reason the edges are.
  */
 
 /** Where each source sits. The two that pair against each other are the base. */
@@ -23,20 +32,49 @@ const POINTS = {
   apex: { x: 130, y: 30 },
 }
 
+/** What each edge state is drawn in. Held borrows the violet that already
+ *  means "ambiguous" on the transaction pairings, rather than inventing a
+ *  sixth colour for the same idea. */
+const STROKE = {
+  settled: 'var(--color-brand-500, #12805c)',
+  gap: 'var(--color-rose-500, #f43f5e)',
+  blocked: 'var(--color-slate-300, #cbd5e1)',
+  held: 'var(--color-violet-500, #8b5cf6)',
+}
+const DASH: Record<string, string | undefined> = {
+  settled: undefined, gap: undefined, blocked: '5 4', held: '2 4',
+}
+
+type EdgeTone = keyof typeof STROKE
+
+function toneOf(leg: ReconciliationLeg): EdgeTone {
+  if (leg.held) return 'held'
+  if (leg.blocked) return 'blocked'
+  const gap = leg.difference === null ? null : Number(leg.difference)
+  return gap !== null && Math.abs(gap) < 1 ? 'settled' : 'gap'
+}
+
 interface Placed {
   key: string
   label: string
   absent: string
+  unusable: string
   at: { x: number; y: number }
 }
+
+/** The sources that take the apex, being the third one to arrive on their
+ *  loop. Everything else sits on the base. */
+const APEX = new Set(['E_INVOICE', 'CUSTOMS_IMPORT', 'CUSTOMS_EXPORT', 'LEDGER', 'BANK'])
 
 export function ThreeWay({ triangle, side }: { triangle: Triangle; side: ReconciliationSide }) {
   const sources = triangle.sources
   if (sources.length < 2) return null
 
-  // The register and the return are the pair that can almost always be drawn,
-  // so they take the base and the third source takes the apex.
-  const apexKey = sources.find((s) => s.key === 'E_INVOICE')?.key ?? sources[2]?.key
+  // The apex is the source that arrived last — the e-invoice extract on the
+  // return's own two sides, the customs register or the trial balance on the
+  // loops the catalogue added. The base is the pair that can almost always be
+  // drawn, which keeps the same shape recognisable across all of them.
+  const apexKey = sources.find((s) => APEX.has(s.key))?.key ?? sources[2]?.key
   const base = sources.filter((s) => s.key !== apexKey).slice(0, 2)
   const apex = sources.find((s) => s.key === apexKey)
 
@@ -45,9 +83,12 @@ export function ThreeWay({ triangle, side }: { triangle: Triangle; side: Reconci
       key: s.key,
       label: s.label,
       absent: s.absent,
+      unusable: s.unusable,
       at: index === 0 ? POINTS.left : POINTS.right,
     })),
-    ...(apex ? [{ key: apex.key, label: apex.label, absent: apex.absent, at: POINTS.apex }] : []),
+    ...(apex
+      ? [{ key: apex.key, label: apex.label, absent: apex.absent, unusable: apex.unusable, at: POINTS.apex }]
+      : []),
   ]
   const at = (key: string) => placed.find((p) => p.key === key)?.at
 
@@ -63,25 +104,20 @@ export function ThreeWay({ triangle, side }: { triangle: Triangle; side: Reconci
           const from = at(leg.left)
           const to = at(leg.right)
           if (!from || !to) return null
-          const blocked = Boolean(leg.blocked)
-          const gap = leg.vatDifference === null ? null : Number(leg.vatDifference)
-          const settled = gap !== null && Math.abs(gap) < 1
-          const stroke = blocked
-            ? 'var(--color-slate-300, #cbd5e1)'
-            : settled
-              ? 'var(--color-brand-500, #16a34a)'
-              : 'var(--color-rose-500, #f43f5e)'
+          const tone = toneOf(leg)
+          const drawn = tone === 'settled' || tone === 'gap'
+          const gap = leg.difference === null ? null : Number(leg.difference)
           return (
             <g key={`${leg.left}-${leg.right}`}>
               <line
                 x1={from.x} y1={from.y} x2={to.x} y2={to.y}
-                stroke={stroke}
-                strokeWidth={blocked ? 2 : 2.5}
-                strokeDasharray={blocked ? '5 4' : undefined}
+                stroke={STROKE[tone]}
+                strokeWidth={drawn ? 2.5 : 2}
+                strokeDasharray={DASH[tone]}
               />
               {/* The difference sits on the edge it belongs to, so which pair
                   disagrees is read from the picture rather than a legend. */}
-              {!blocked && gap !== null && !settled ? (
+              {tone === 'gap' && gap !== null ? (
                 <text
                   x={(from.x + to.x) / 2}
                   y={(from.y + to.y) / 2 - 6}
@@ -97,28 +133,37 @@ export function ThreeWay({ triangle, side }: { triangle: Triangle; side: Reconci
 
         {placed.map((point) => {
           const odd = triangle.oddOneOut === point.key
+          const here = !point.absent && !point.unusable
           return (
             <g key={point.key}>
               <circle
                 cx={point.at.x}
                 cy={point.at.y}
                 r={odd ? 9 : 7}
-                fill={point.absent ? 'var(--color-white, #fff)' : 'var(--color-brand-600, #16a34a)'}
+                fill={here ? 'var(--color-brand-600, #006c35)' : 'var(--color-white, #fff)'}
                 stroke={
                   point.absent
                     ? 'var(--color-amber-400, #fbbf24)'
-                    : odd
-                      ? 'var(--color-rose-600, #e11d48)'
-                      : 'transparent'
+                    : point.unusable
+                      ? 'var(--color-violet-500, #8b5cf6)'
+                      : odd
+                        ? 'var(--color-rose-600, #e11d48)'
+                        : 'transparent'
                 }
                 strokeWidth="2"
-                strokeDasharray={point.absent ? '3 3' : undefined}
+                strokeDasharray={here ? undefined : '3 3'}
               />
               <text
                 x={point.at.x}
                 y={point.at.y === POINTS.apex.y ? point.at.y - 14 : point.at.y + 20}
                 textAnchor="middle"
-                className={point.absent ? 'fill-amber-700 text-[10px]' : 'fill-slate-500 text-[10px]'}
+                className={
+                  point.absent
+                    ? 'fill-amber-700 text-[10px]'
+                    : point.unusable
+                      ? 'fill-violet-700 text-[10px]'
+                      : 'fill-slate-500 text-[10px]'
+                }
               >
                 {short(point.label)}
               </text>
@@ -131,11 +176,16 @@ export function ThreeWay({ triangle, side }: { triangle: Triangle; side: Reconci
         <p className="text-xs leading-relaxed text-slate-600">{triangle.reading}</p>
         {triangle.legs.map((leg) => (
           <p key={`${leg.left}-${leg.right}`} className="text-[11px] text-slate-500">
-            <span className={leg.blocked ? 'text-slate-400' : 'font-medium text-slate-700'}>
+            <span className={leg.blocked || leg.held ? 'text-slate-400' : 'font-medium text-slate-700'}>
               {leg.label}
             </span>
             {leg.blocked ? (
               <span className="text-amber-700"> — not drawn: {leg.blocked}</span>
+            ) : leg.held ? (
+              // Said differently from a blocked edge on purpose. An auditor who
+              // reads this as a missing document writes to the taxpayer for a
+              // file they already sent.
+              <span className="text-violet-700"> — held: {leg.held}</span>
             ) : (
               <span> — {leg.meaning}</span>
             )}
@@ -143,7 +193,7 @@ export function ThreeWay({ triangle, side }: { triangle: Triangle; side: Reconci
         ))}
         {side.verdict.direction !== 'AGREES' && triangle.oddOneOut === null ? (
           <p className="text-[11px] text-amber-800">
-            With all three sources the odd one out could be named. On two, the difference is
+            With every source the odd one out could be named. Short of that, the difference is
             reported but not placed.
           </p>
         ) : null}
@@ -154,9 +204,12 @@ export function ThreeWay({ triangle, side }: { triangle: Triangle; side: Reconci
 
 /** "The taxpayer's register" is a sentence; a node needs a word. */
 function short(label: string): string {
+  if (/declaration/i.test(label)) return 'Customs'
   if (/register/i.test(label)) return 'Register'
   if (/return/i.test(label)) return 'Return'
   if (/invoice/i.test(label)) return 'e-Invoices'
+  if (/books|ledger|trial/i.test(label)) return 'Books'
+  if (/bank/i.test(label)) return 'Bank'
   return label
 }
 
@@ -219,6 +272,9 @@ export function Attribution({ side }: { side: ReconciliationSide }) {
  * conversation with the taxpayer.
  */
 export function QuestionGrid({ question }: { question: string }) {
+  // Empty where the side is not a consideration and the tax on it. Most of the
+  // comparisons the catalogue added are one level only, and lighting a cell of
+  // this grid from a single figure would claim a diagnosis nothing supports.
   if (question === 'NET' || !question) return null
   const cells = [
     { key: 'RECONCILED', label: 'reconciled', row: 0, col: 0 },

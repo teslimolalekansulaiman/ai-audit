@@ -46,7 +46,7 @@ from decimal import Decimal
 from enum import StrEnum
 
 from ..domain.money import money, quantise
-from ..investigation.enums import DatasetKind, ReconciliationSide
+from ..investigation.enums import DatasetKind, ReconciliationKind, ReconciliationSide
 from .registry import RegisterView, RuleContext
 from .transactions import Comparison, Line, compare
 
@@ -55,17 +55,40 @@ NOISE = Decimal("1.00")
 
 
 class SourceKey(StrEnum):
-    """Who is asserting the figure."""
+    """Who is asserting the figure.
 
+    Three of these were the whole vocabulary when the register against the
+    return against the cleared invoices was the only three-cornered comparison
+    the platform could draw. The rest arrived with the documents: a customs
+    declaration, a trial balance and a bank statement each assert figures about
+    the same period, and each closes a loop the first three could not.
+    """
+
+    #: Whichever register the side in question is about. Kept for the sales and
+    #: purchase triangles, which are each about one of them.
     REGISTER = "REGISTER"
     RETURN = "RETURN"
     E_INVOICE = "E_INVOICE"
+    SALES_REGISTER = "SALES_REGISTER"
+    PURCHASE_REGISTER = "PURCHASE_REGISTER"
+    CUSTOMS_IMPORT = "CUSTOMS_IMPORT"
+    CUSTOMS_EXPORT = "CUSTOMS_EXPORT"
+    #: The trial balance. Named for what it is rather than for the file, since
+    #: a general ledger would assert the same figures.
+    LEDGER = "LEDGER"
+    BANK = "BANK"
 
 
 SOURCE_LABELS: dict[SourceKey, str] = {
     SourceKey.REGISTER: "The taxpayer's register",
     SourceKey.RETURN: "The VAT return",
     SourceKey.E_INVOICE: "Cleared e-invoices",
+    SourceKey.SALES_REGISTER: "The sales register",
+    SourceKey.PURCHASE_REGISTER: "The purchase register",
+    SourceKey.CUSTOMS_IMPORT: "The import declarations",
+    SourceKey.CUSTOMS_EXPORT: "The export declarations",
+    SourceKey.LEDGER: "The books",
+    SourceKey.BANK: "The bank statement",
 }
 
 #: The three edges, in the order an auditor reads them: own books against the
@@ -106,10 +129,15 @@ class Source:
     lines: int = 0
     #: Empty when present. Otherwise why this source could not be read.
     absent: str = ""
+    #: Empty unless the source is attached and still cannot be used - a trial
+    #: balance nobody has classified, a register whose treatments are its own
+    #: words. Distinct from absent because the auditor's next move is different:
+    #: one is an upload to ask for, the other is never.
+    unusable: str = ""
 
     @property
     def available(self) -> bool:
-        return not self.absent
+        return not self.absent and not self.unusable
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,17 +152,35 @@ class Leg:
     vat_difference: Decimal | None = None
     #: Empty when the leg was drawn. Otherwise which source was missing.
     blocked: str = ""
+    #: Empty unless both sources are here and the comparison still cannot be
+    #: made. The third state, and the reason for it: an upload answers a blocked
+    #: edge and answers nothing here, so an auditor who cannot tell them apart
+    #: writes to the taxpayer for a document they already sent.
+    held: str = ""
+    #: The comparison this edge is, where it is one of the catalogue's. The
+    #: sales and purchase triangles predate the catalogue and leave it unset.
+    kind: ReconciliationKind | None = None
 
     @property
     def drawn(self) -> bool:
-        return not self.blocked
+        return not self.blocked and not self.held
+
+    @property
+    def difference(self) -> Decimal | None:
+        """The figure this edge turns on.
+
+        The tax where the comparison measures tax, the consideration where it
+        measures consideration. One number, because an edge carries one label
+        and drawing two on it would say nothing either says.
+        """
+        return self.vat_difference if self.vat_difference is not None else self.net_difference
 
     @property
     def agrees(self) -> bool | None:
         """Whether the two sources agree, or None where the leg was not drawn."""
-        if not self.drawn or self.vat_difference is None:
+        if not self.drawn or self.difference is None:
             return None
-        return abs(self.vat_difference) < NOISE
+        return abs(self.difference) < NOISE
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,6 +191,9 @@ class Triangle:
     label: str
     sources: tuple[Source, ...]
     legs: tuple[Leg, ...]
+    #: Which of the side's loops this is. The border makes two - imports and
+    #: exports - and they are separate pictures, not one picture drawn twice.
+    key: str = ""
     #: The register against the invoices, transaction by transaction. Present
     #: only where both sources are, because a comparison needs two populations.
     lines: Comparison | None = None
@@ -162,7 +211,7 @@ class Triangle:
         more than one of them.
         """
         drawn = [leg for leg in self.legs if leg.drawn]
-        if len(drawn) != len(EDGES):
+        if len(drawn) != len(self.legs):
             return None
 
         disagreeing = [leg for leg in drawn if leg.agrees is False]
@@ -175,12 +224,33 @@ class Triangle:
         return next(iter(shared)) if len(shared) == 1 else None
 
     def reading(self) -> str:
-        """What the triangle establishes, in the auditor's terms."""
-        missing = [source for source in self.sources if not source.available]
+        """What the triangle establishes, in the auditor's terms.
+
+        Written against whatever sources this particular loop has, because the
+        loops differ: one of them is missing an e-invoice extract, another a
+        customs register, and a third has every document it needs and a trial
+        balance nobody has classified. Counting rather than asserting "two of
+        the three" is what lets the same sentence serve all of them.
+        """
+        unusable = [source for source in self.sources if source.unusable]
+        if unusable:
+            names = ", ".join(source.label.lower() for source in unusable)
+            drawn = sum(1 for leg in self.legs if leg.drawn)
+            return (
+                f"Every source this needs is attached. {names.capitalize()} cannot be read yet, "
+                f"so {drawn} of {len(self.legs)} comparisons could be drawn. No document would "
+                f"change that."
+            )
+
+        missing = [source for source in self.sources if source.absent]
         if missing:
             names = ", ".join(source.label.lower() for source in missing)
+            here = len(self.sources) - len(missing)
+            drawn = sum(1 for leg in self.legs if leg.drawn)
             return (
-                f"Two of the three sources are here; {names} is not, so only one of the three "
+                f"{here} of the {len(self.sources)} sources {'is' if here == 1 else 'are'} "
+                f"here; {names} "
+                f"{'is' if len(missing) == 1 else 'are'} not, so {drawn} of {len(self.legs)} "
                 f"comparisons could be drawn. What is drawn stands on its own - it simply cannot "
                 f"say which of the two figures is the wrong one."
             )
@@ -223,6 +293,7 @@ def triangle(ctx: RuleContext, side: ReconciliationSide) -> Triangle | None:
     by_key = {source.key: source for source in sources}
     return Triangle(
         side=side,
+        key=side.value,
         label=label,
         sources=sources,
         legs=tuple(_leg(by_key[left], by_key[right]) for left, right in EDGES),

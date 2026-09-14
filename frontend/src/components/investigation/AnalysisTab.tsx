@@ -27,6 +27,7 @@ export function AnalysisTab({
   onSelectSection,
   hasRounds,
   onRefresh,
+  onClassifyAccounts,
 }: {
   caseId: string
   round: number | null
@@ -34,6 +35,9 @@ export function AnalysisTab({
   onSelectSection: (section: AnalysisSectionKey) => void
   hasRounds: boolean
   onRefresh: () => void
+  /** Where to send an auditor whose comparisons are held on an unclassified
+   *  chart of accounts. Optional so the tab renders without it. */
+  onClassifyAccounts?: () => void
 }) {
   const [validation, setValidation] = useState<ValidationView | null>(null)
   const [reconciliation, setReconciliation] = useState<ReconciliationView | null>(null)
@@ -119,7 +123,14 @@ export function AnalysisTab({
 
       {section === 'reconciliation' ? (
         reconciliation
-          ? <ReconciliationTab caseId={caseId} round={round} view={reconciliation} />
+          ? (
+            <ReconciliationTab
+              caseId={caseId}
+              round={round}
+              view={reconciliation}
+              onClassifyAccounts={onClassifyAccounts}
+            />
+          )
           : <StateNotice tone="loading" title="Loading" message="Fetching the reconciliations." />
       ) : null}
 
