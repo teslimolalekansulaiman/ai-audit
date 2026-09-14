@@ -332,7 +332,16 @@ class TestTheShapesASideMakes:
         assert shapes_for(Side.OVERVIEW, set(DatasetKind), {}) == []
 
     def test_the_border_makes_two_separate_pictures(self):
-        found = shapes_for(Side.BORDER, set(DatasetKind), {})
+        """Imports and exports are separate loops, not one drawn twice. Each
+        needs something of its own drawn on it to appear at all."""
+        found = shapes_for(
+            Side.BORDER,
+            set(DatasetKind),
+            {
+                K.INPUT_VAT: Stored(K.INPUT_VAT, St.MATCHED, D("0")),
+                K.SALES: Stored(K.SALES, St.MATCHED, D("0")),
+            },
+        )
         assert {shape.key for shape in found} == {"BORDER_IMPORTS", "BORDER_EXPORTS"}
 
 
@@ -355,12 +364,19 @@ class TestAnEdgeIsDrawnWaitingOrHeld:
         assert leg.difference == D("-5000")
 
     def test_a_missing_document_blocks_an_edge_and_says_which(self):
+        """The dashed edge that says where the missing document would sit."""
         shape = next(
-            s for s in shapes_for(Side.BORDER, {DatasetKind.VAT_RETURN}, {}) if s.key == "BORDER_IMPORTS"
+            s
+            for s in shapes_for(
+                Side.BORDER,
+                {DatasetKind.VAT_RETURN, DatasetKind.PURCHASE_REGISTER},
+                {K.INPUT_VAT: Stored(K.INPUT_VAT, St.UNEXPLAINED, D("-27000"))},
+            )
+            if s.key == "BORDER_IMPORTS"
         )
         leg = next(x for x in shape.legs if x.kind is K.IMPORTS_VS_PURCHASES)
         assert leg.blocked and not leg.held
-        assert "purchase register" in leg.blocked
+        assert "import declarations" in leg.blocked
 
     def test_a_comparison_that_cannot_be_made_holds_the_edge_instead(self):
         """The state the old picture could not express. Both documents are
