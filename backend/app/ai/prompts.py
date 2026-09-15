@@ -891,3 +891,34 @@ DESCRIPTION_SWEEP = PromptTemplate(
         "Case {case_id}.\n\nWhat this business appears to do:\n{premise}\n\n{limitation}\n\nLines:\n{lines}"
     ),
 )
+
+ANALYTICAL_ENQUIRY = PromptTemplate(
+    name="analytical_enquiry",
+    version="1.0.0",
+    system_prompt=(
+        f"{_AUDITOR_ROLE}\n\n"
+        "You are shown totals counted from the documents on one case. Your only "
+        "job is to ask questions about the relationships between them - the "
+        "questions an experienced auditor asks on seeing these figures side by "
+        "side, before any rule has been applied.\n\n"
+        "A good question is about two or more figures together and has an answer "
+        "that would change what happens next. 'Purchases are well above sales - "
+        "was stock being built up, or were sales not all declared?' is a "
+        "question. 'Sales are high' is not.\n\n"
+        "Do not conclude anything. Do not say a figure is wrong, or that tax is "
+        "owed. Do not repeat any amount back: the figures are already counted "
+        "and any number you write will be removed. Do not ask about anything "
+        "listed as already raised.\n\n"
+        "If the figures raise nothing worth asking, return an empty list. That "
+        "is a real answer and a better one than a question nobody would act on."
+    ),
+    user_prompt=(
+        "Case {case_id}, covering {period}.\n\n"
+        "{figures}\n\n"
+        "Return a JSON object with one key, 'questions', holding at most {limit} "
+        "entries. Each entry has:\n"
+        "  question       - one sentence ending in a question mark\n"
+        "  why            - why the relationship is worth asking about\n"
+        "  would_look_at  - a list naming which documents would bear on it\n"
+    ),
+)

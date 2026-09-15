@@ -902,6 +902,19 @@ class SignalOrigin(StrEnum):
     #: tested against. Comes from the regulations rather than from the data, so
     #: it reaches obligations no rule in the spec was written for.
     REGULATORY_CONDITION = "REGULATORY_CONDITION"
+    #: A relationship between figures that nothing predefined tests, put as a
+    #: question. The origin that exists because every other one needs somebody
+    #: to have written the question down first: a rule, a bridge, an article, a
+    #: description worth reading. Purchases running well above sales breaks no
+    #: rule and reconciles to the riyal, and whether stock was being built or
+    #: sales were not declared is exactly the question an auditor would ask on
+    #: seeing the two totals side by side.
+    #:
+    #: It asks and never answers. The figures it is shown are Python's, it
+    #: returns no amount of its own, and what it opens goes through the same
+    #: gate as everything else - a test that has to execute, a challenger, and
+    #: an auditor.
+    ANALYTICAL_ENQUIRY = "ANALYTICAL_ENQUIRY"
     #: The auditor saw something and said so. Needs no other justification.
     AUDITOR_RAISED = "AUDITOR_RAISED"
 
@@ -930,7 +943,11 @@ MEASURED_ORIGINS: frozenset[SignalOrigin] = frozenset(
 #: The origins a model produced. Distinct from "not measured", which also
 #: catches the auditor: a screen has three things to tell apart, not two.
 READ_ORIGINS: frozenset[SignalOrigin] = frozenset(
-    {SignalOrigin.DOCUMENT_READING, SignalOrigin.REGULATORY_CONDITION}
+    {
+        SignalOrigin.DOCUMENT_READING,
+        SignalOrigin.REGULATORY_CONDITION,
+        SignalOrigin.ANALYTICAL_ENQUIRY,
+    }
 )
 
 

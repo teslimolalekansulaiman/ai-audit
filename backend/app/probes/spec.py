@@ -18,6 +18,7 @@ re-execute it later, with or without a model reachable.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
@@ -27,28 +28,206 @@ from ..investigation.enums import DatasetKind
 
 
 class ProbeField(StrEnum):
-    """Columns a probe may read. Nothing outside this list is reachable."""
+    """Columns a probe may read. Nothing outside this list is reachable.
 
+    Nine of these were the whole vocabulary for a long time, and all nine were
+    register columns. That was the ceiling on what the investigation could test
+    rather than merely reason about: an investigator that had concluded the
+    revenue in the books might be explained by exports could not build the test,
+    because no probe could read a trial balance or a customs declaration. It
+    could only pick from the comparisons somebody had written in advance.
+
+    So the vocabulary now covers every document the platform parses. A probe
+    still reaches nothing outside this list, and :data:`DATASET_FIELDS` still
+    refuses a field the named document does not carry - what changed is that the
+    list describes the case rather than one file in it.
+    """
+
+    # --- a register line
     INVOICE_NUMBER = "invoice_number"
+    ORIGINAL_INVOICE_NUMBER = "original_invoice_number"
     INVOICE_DATE = "invoice_date"
     COUNTERPARTY_TAX_ID = "counterparty_tax_id"
     COUNTERPARTY_NAME = "counterparty_name"
-    DESCRIPTION = "description"
     AMOUNT_EXCL_VAT = "amount_excl_vat"
     VAT_CHARGED = "vat_charged"
     TOTAL_INCL_VAT = "total_incl_vat"
     IMPLIED_VAT_RATE = "implied_vat_rate"
+    #: The treatment the file states, in the taxpayer's own words. Distinct from
+    #: the rate the arithmetic implies.
+    SUPPLY_CATEGORY = "supply_category"
+    VAT_RATE = "vat_rate"
+    PAYMENT_STATUS = "payment_status"
+    NON_RECOVERABLE_AMOUNT = "non_recoverable_amount"
+    GL_ACCOUNT = "gl_account"
+
+    #: Shared: a register line, a bank narrative and a customs declaration all
+    #: carry one, and a question about what something *is* reads the same column
+    #: whichever file it is in.
+    DESCRIPTION = "description"
+
+    # --- a bank transaction
+    TRANSACTION_DATE = "transaction_date"
+    COUNTERPARTY_REF = "counterparty_ref"
+    DEPOSIT_AMOUNT = "deposit_amount"
+    WITHDRAWAL_AMOUNT = "withdrawal_amount"
+    RUNNING_BALANCE = "running_balance"
+
+    # --- a trial balance account
+    GL_ACCOUNT_CODE = "gl_account_code"
+    ACCOUNT_NAME = "account_name"
+    ACCOUNT_TYPE = "account_type"
+    #: What an auditor confirmed the account is for. Reads the confirmed role
+    #: only - an account whose role a model proposed and nobody settled answers
+    #: as absent, which is the state the confirm gate exists for.
+    ACCOUNT_ROLE = "account_role"
+    OPENING_DEBIT = "opening_debit"
+    OPENING_CREDIT = "opening_credit"
+    PERIOD_DEBIT = "period_debit"
+    PERIOD_CREDIT = "period_credit"
+    CLOSING_DEBIT = "closing_debit"
+    CLOSING_CREDIT = "closing_credit"
+
+    # --- a customs declaration
+    DECLARATION_NUMBER = "declaration_number"
+    DECLARATION_DATE = "declaration_date"
+    TRADER_NAME = "trader_name"
+    TRADER_VATIN = "trader_vatin"
+    ORIGIN_COUNTRY = "origin_country"
+    DESTINATION_COUNTRY = "destination_country"
+    HS_CODE = "hs_code"
+    INVOICE_CURRENCY = "invoice_currency"
+    INVOICE_QUANTITY = "invoice_quantity"
+    GROSS_WEIGHT = "gross_weight"
+    NET_WEIGHT = "net_weight"
+    CUSTOMS_VALUE = "customs_value"
+    CUSTOMS_DUTY = "customs_duty"
+    IMPORT_VAT = "import_vat"
 
 
-#: Fields that carry money or a rate, and so may be summed or compared.
+#: Where a field's name and the view's attribute differ. Kept to the one case
+#: that needs it: `role` alone would be an opaque thing to read in a stored
+#: spec, and every other field is named on the view as it is named here.
+_ATTRIBUTE: dict[ProbeField, str] = {ProbeField.ACCOUNT_ROLE: "role"}
+
+
+def attribute_for(probe_field: ProbeField) -> str:
+    """The attribute on a row view that holds this field."""
+    return _ATTRIBUTE.get(probe_field, probe_field.value)
+
+
+#: Fields that carry money, a rate, a weight or a quantity, and so may be summed
+#: or compared as numbers.
 NUMERIC_FIELDS: frozenset[ProbeField] = frozenset(
     {
         ProbeField.AMOUNT_EXCL_VAT,
         ProbeField.VAT_CHARGED,
         ProbeField.TOTAL_INCL_VAT,
         ProbeField.IMPLIED_VAT_RATE,
+        ProbeField.VAT_RATE,
+        ProbeField.NON_RECOVERABLE_AMOUNT,
+        ProbeField.DEPOSIT_AMOUNT,
+        ProbeField.WITHDRAWAL_AMOUNT,
+        ProbeField.RUNNING_BALANCE,
+        ProbeField.OPENING_DEBIT,
+        ProbeField.OPENING_CREDIT,
+        ProbeField.PERIOD_DEBIT,
+        ProbeField.PERIOD_CREDIT,
+        ProbeField.CLOSING_DEBIT,
+        ProbeField.CLOSING_CREDIT,
+        ProbeField.INVOICE_QUANTITY,
+        ProbeField.GROSS_WEIGHT,
+        ProbeField.NET_WEIGHT,
+        ProbeField.CUSTOMS_VALUE,
+        ProbeField.CUSTOMS_DUTY,
+        ProbeField.IMPORT_VAT,
     }
 )
+
+_REGISTER_FIELDS: frozenset[ProbeField] = frozenset(
+    {
+        ProbeField.INVOICE_NUMBER,
+        ProbeField.ORIGINAL_INVOICE_NUMBER,
+        ProbeField.INVOICE_DATE,
+        ProbeField.COUNTERPARTY_TAX_ID,
+        ProbeField.COUNTERPARTY_NAME,
+        ProbeField.DESCRIPTION,
+        ProbeField.AMOUNT_EXCL_VAT,
+        ProbeField.VAT_CHARGED,
+        ProbeField.TOTAL_INCL_VAT,
+        ProbeField.IMPLIED_VAT_RATE,
+        ProbeField.SUPPLY_CATEGORY,
+        ProbeField.VAT_RATE,
+        ProbeField.PAYMENT_STATUS,
+        ProbeField.NON_RECOVERABLE_AMOUNT,
+        ProbeField.GL_ACCOUNT,
+    }
+)
+
+_BANK_FIELDS: frozenset[ProbeField] = frozenset(
+    {
+        ProbeField.TRANSACTION_DATE,
+        ProbeField.DESCRIPTION,
+        ProbeField.COUNTERPARTY_REF,
+        ProbeField.DEPOSIT_AMOUNT,
+        ProbeField.WITHDRAWAL_AMOUNT,
+        ProbeField.RUNNING_BALANCE,
+    }
+)
+
+_LEDGER_FIELDS: frozenset[ProbeField] = frozenset(
+    {
+        ProbeField.GL_ACCOUNT_CODE,
+        ProbeField.ACCOUNT_NAME,
+        ProbeField.ACCOUNT_TYPE,
+        ProbeField.ACCOUNT_ROLE,
+        ProbeField.OPENING_DEBIT,
+        ProbeField.OPENING_CREDIT,
+        ProbeField.PERIOD_DEBIT,
+        ProbeField.PERIOD_CREDIT,
+        ProbeField.CLOSING_DEBIT,
+        ProbeField.CLOSING_CREDIT,
+    }
+)
+
+_CUSTOMS_FIELDS: frozenset[ProbeField] = frozenset(
+    {
+        ProbeField.DECLARATION_NUMBER,
+        ProbeField.DECLARATION_DATE,
+        ProbeField.TRADER_NAME,
+        ProbeField.TRADER_VATIN,
+        ProbeField.ORIGIN_COUNTRY,
+        ProbeField.DESTINATION_COUNTRY,
+        ProbeField.DESCRIPTION,
+        ProbeField.HS_CODE,
+        ProbeField.INVOICE_CURRENCY,
+        ProbeField.INVOICE_QUANTITY,
+        ProbeField.GROSS_WEIGHT,
+        ProbeField.NET_WEIGHT,
+        ProbeField.CUSTOMS_VALUE,
+        ProbeField.CUSTOMS_DUTY,
+        ProbeField.IMPORT_VAT,
+    }
+)
+
+#: Which columns each document actually carries. The parser checks a probe
+#: against this, so asking a bank statement for an invoice number is refused
+#: when the spec is read rather than answered with nothing when it is run - the
+#: difference between a question nobody could ask and a question that looks
+#: answered and found none.
+DATASET_FIELDS: dict[DatasetKind, frozenset[ProbeField]] = {
+    DatasetKind.SALES_REGISTER: _REGISTER_FIELDS,
+    DatasetKind.PURCHASE_REGISTER: _REGISTER_FIELDS,
+    DatasetKind.BANK_STATEMENT: _BANK_FIELDS,
+    DatasetKind.TRIAL_BALANCE: _LEDGER_FIELDS,
+    DatasetKind.CUSTOMS_IMPORT: _CUSTOMS_FIELDS,
+    DatasetKind.CUSTOMS_EXPORT: _CUSTOMS_FIELDS,
+}
+
+
+def fields_for(dataset: DatasetKind) -> frozenset[ProbeField]:
+    """The columns this document carries. Empty for one a probe cannot read."""
+    return DATASET_FIELDS.get(dataset, frozenset())
 
 
 class CompareOp(StrEnum):
@@ -78,6 +257,14 @@ class ProbeShape(StrEnum):
     CONCENTRATION = "CONCENTRATION"
     #: How many distinct values of the grouping field the matching rows carry.
     DISTINCT = "DISTINCT"
+    #: Two populations put against each other, and what is left between them.
+    #: The shape that lets the investigation test its own cross-document
+    #: reasoning rather than pick from comparisons written in advance: imported
+    #: machinery against fixed-asset additions in the books, the sales register
+    #: against revenue as the ledger keeps it. Both sides are summed here and
+    #: the difference is arithmetic, so a model proposing one still never
+    #: supplies a figure.
+    COMPARE = "COMPARE"
 
 
 class ThresholdOp(StrEnum):
@@ -187,6 +374,69 @@ class Condition:
 
 
 @dataclass(frozen=True, slots=True)
+class Side:
+    """The other population in a comparison.
+
+    Its own document, its own filter and its own column, because the whole
+    point is that the two sides are not the same file. What it deliberately has
+    no room for is a second threshold or a second question: a comparison asks
+    one thing, and the answer is the difference.
+    """
+
+    dataset: DatasetKind
+    measure: ProbeField
+    where: tuple[Condition, ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.measure not in NUMERIC_FIELDS:
+            raise SpecError(f"{self.measure.value} cannot be summed")
+        _check_fields(self.dataset, (self.measure, *(c.field for c in self.where)))
+
+    def describe(self) -> str:
+        subject = self.dataset.value.replace("_", " ").lower()
+        where = " where " + ", and ".join(c.describe() for c in self.where) if self.where else ""
+        return f"{self.measure.value.replace('_', ' ')} of {subject}{where}"
+
+    def to_json(self) -> dict:
+        return {
+            "dataset": self.dataset.value,
+            "measure": self.measure.value,
+            "where": [c.to_json() for c in self.where],
+        }
+
+    @classmethod
+    def from_json(cls, data: dict) -> Side:
+        try:
+            dataset = DatasetKind(data["dataset"])
+            measure = ProbeField(data["measure"])
+        except (KeyError, ValueError) as error:
+            raise SpecError(f"Unusable comparison side: {error}") from error
+        return cls(
+            dataset=dataset,
+            measure=measure,
+            where=tuple(Condition.from_json(entry) for entry in data.get("where", ())),
+        )
+
+
+def _check_fields(dataset: DatasetKind, wanted: Iterable[ProbeField]) -> None:
+    """Refuses a column the named document does not carry.
+
+    Checked when the spec is read rather than when it is run. A bank statement
+    asked for an invoice number would otherwise match nothing and report a
+    clean zero, which reads exactly like a question that was asked and found
+    nothing - and it is the other thing entirely.
+    """
+    available = fields_for(dataset)
+    if not available:
+        raise SpecError(f"A probe cannot read {dataset.value.replace('_', ' ').lower()}")
+    for probe_field in wanted:
+        if probe_field is not None and probe_field not in available:
+            raise SpecError(
+                f"{dataset.value.replace('_', ' ').lower()} does not carry {probe_field.value}"
+            )
+
+
+@dataclass(frozen=True, slots=True)
 class Threshold:
     """What makes the measure worth putting to the auditor."""
 
@@ -245,6 +495,9 @@ class Probe:
     #: The column grouped by, for CONCENTRATION and DISTINCT.
     group_by: ProbeField | None = None
     threshold: Threshold | None = None
+    #: The population this one is put against, for a comparison. None for every
+    #: other shape, because they ask about one population.
+    against: Side | None = None
     #: Documents that would settle the question, if the answer needs settling.
     needs: tuple[DocumentKind, ...] = ()
     #: Why the question is worth asking. A model's rationale lives here.
@@ -262,6 +515,20 @@ class Probe:
                 raise SpecError(f"{self.measure.value} cannot be summed")
         if self.shape in (ProbeShape.CONCENTRATION, ProbeShape.DISTINCT) and self.group_by is None:
             raise SpecError(f"{self.shape.value} needs a grouping field")
+        if self.shape is ProbeShape.COMPARE:
+            if self.against is None:
+                raise SpecError("A comparison needs a second population to compare against")
+            if self.measure is None:
+                raise SpecError("A comparison needs a measure on its own side")
+            if self.measure not in NUMERIC_FIELDS:
+                raise SpecError(f"{self.measure.value} cannot be summed")
+        elif self.against is not None:
+            raise SpecError(f"{self.shape.value} compares nothing, so it takes no second side")
+        _check_fields(
+            self.dataset,
+            [f for f in (self.measure, self.group_by) if f is not None]
+            + [c.field for c in self.where],
+        )
 
     @property
     def unit(self) -> str:
@@ -271,6 +538,10 @@ class Probe:
         if self.shape in (ProbeShape.COUNT, ProbeShape.DISTINCT):
             return "count"
         return "amount"
+
+    @property
+    def compares(self) -> bool:
+        return self.shape is ProbeShape.COMPARE
 
     def describe(self) -> str:
         """The spec read back as a sentence, so it can be checked by eye."""
@@ -290,6 +561,11 @@ class Probe:
                 f"The largest {self.group_by.value.replace('_', ' ')}'s share of "
                 f"{self.measure.value.replace('_', ' ')} across {subject} rows{where}"
             )
+        elif self.shape is ProbeShape.COMPARE:
+            body = (
+                f"{self.measure.value.replace('_', ' ')} of {subject}{where}, "
+                f"against {self.against.describe()}"
+            )
         else:
             body = f"How many distinct {self.group_by.value.replace('_', ' ')} values{where}"
         if self.threshold is None:
@@ -307,6 +583,7 @@ class Probe:
             "measure": self.measure.value if self.measure else None,
             "group_by": self.group_by.value if self.group_by else None,
             "threshold": self.threshold.to_json() if self.threshold else None,
+            "against": self.against.to_json() if self.against else None,
             "needs": [kind.value for kind in self.needs],
             "rationale": self.rationale,
             "origin": self.origin.value,
@@ -340,6 +617,7 @@ class Probe:
             measure=measure,
             group_by=group_by,
             threshold=Threshold.from_json(data["threshold"]) if data.get("threshold") else None,
+            against=Side.from_json(data["against"]) if data.get("against") else None,
             needs=needs,
             rationale=str(data.get("rationale", "")),
             origin=origin,

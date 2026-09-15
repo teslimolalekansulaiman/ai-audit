@@ -55,6 +55,7 @@ const ORIGIN_LABEL: Record<string, string> = {
   RECONCILIATION_DIFFERENCE: 'A reconciliation would not close',
   DOCUMENT_READING: 'Read in the documents',
   REGULATORY_CONDITION: 'A regulation applies',
+  ANALYTICAL_ENQUIRY: 'The figures raise it',
   AUDITOR_RAISED: 'Raised by the auditor',
 }
 
@@ -73,6 +74,14 @@ function provenance(origin: string, measured: boolean): string {
   if (measured) return 'Computed. This question stands up with no model configured.'
   if (MODEL_READ.includes(origin)) {
     return 'Read by a model from the documents or the regulations, and quoted back against them. A reading, not a measurement.'
+  }
+  if (origin === 'ANALYTICAL_ENQUIRY') {
+    // Said apart from the readings because what is behind it is different. A
+    // reading has a quotation under it; this has only the figures the platform
+    // counted and a question somebody would ask on seeing them together. It
+    // carries no amount of its own, and saying so is what stops it being read
+    // beside the measured ones as though it had been tested.
+    return 'Asked by a model looking at the figures this platform counted, with no rule or reconciliation behind it. A question, carrying no amount until something measures one.'
   }
   return 'Raised by a person, and does not claim to be anything else.'
 }

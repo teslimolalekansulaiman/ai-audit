@@ -28,7 +28,7 @@ from ..ai.regulation import RegulationSource, null_source
 from ..domain.documents import DocumentKind
 from ..llm import LLMService
 from ..rules.triangle import triangle
-from . import business_service, coordinator, discovery, regulatory_signals
+from . import business_service, coordinator, discovery, enquiry, regulatory_signals
 from . import schemas as S
 from .enums import (
     MEASURED_ORIGINS,
@@ -239,6 +239,29 @@ def _move(entry: dict) -> S.HypothesisMove:
     )
 
 
+async def _enquire(
+    session: AsyncSession,
+    case_id: uuid.UUID,
+    round_number: int | None,
+    case_ref: str,
+    raised: list[Signal],
+    llm: LLMService,
+) -> list[Signal]:
+    """Questions the figures raise, minus anything already raised another way.
+
+    Silent on a case whose documents cannot be read into a rule context - the
+    same degradation every model-facing path here takes, because a question
+    drawn from figures nobody could count is not a question about this case.
+    """
+    try:
+        ctx = await build_rule_context(session, case_id, round_number=round_number or 0)
+    except Exception:  # noqa: BLE001 - a case with nothing parsed has no figures
+        return []
+
+    found = enquiry.picture(ctx, already_asked=tuple(signal.statement for signal in raised))
+    return enquiry.to_signals(await enquiry.ask(llm, case_ref=case_ref, found=found))
+
+
 # ------------------------------------------------------------------ the work
 async def investigate(
     session: AsyncSession,
@@ -277,6 +300,19 @@ async def investigate(
 
     signals = await signals_for(session, case_id, round_number)
     signals.extend(discovery.to_signals(found))
+
+    # And the figures themselves. Every source above needs somebody to have
+    # written the question first - a rule, a bridge, an article, a description
+    # worth reading. This is the investigation looking at what the documents add
+    # up to and asking why one total sits where it does against another, which
+    # is the first thing an auditor does and the last thing the platform could.
+    #
+    # It runs last and is told what has already been raised, so a question about
+    # a difference a bridge computed does not arrive a second time under a
+    # vaguer name.
+    asked = await _enquire(session, case_id, round_number, snapshot.case.case_number, signals, llm)
+    signals.extend(asked)
+
     outcome = await coordinator.run(
         session,
         case_id=case_id,

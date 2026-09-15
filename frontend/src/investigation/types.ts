@@ -1396,6 +1396,7 @@ export type SignalOrigin =
   | 'RECONCILIATION_DIFFERENCE'
   | 'DOCUMENT_READING'
   | 'REGULATORY_CONDITION'
+  | 'ANALYTICAL_ENQUIRY'
   | 'AUDITOR_RAISED'
 
 /** How far a question has got. The last two are an auditor's alone. */

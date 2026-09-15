@@ -13,9 +13,11 @@ behind it, for an auditor to decide about.
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
+from enum import StrEnum
 
 from ..domain.money import ZERO, quantise, total
-from ..rules.registry import RegisterView, RowView, RuleContext
+from ..investigation.enums import DatasetKind
+from ..rules.registry import RuleContext
 from .spec import (
     NUMERIC_FIELDS,
     CompareOp,
@@ -24,6 +26,7 @@ from .spec import (
     ProbeField,
     ProbeShape,
     ProbeStatus,
+    attribute_for,
 )
 
 #: Rows kept against a result, so a measure can be traced to its lines. A probe
@@ -58,11 +61,42 @@ class ProbeResult:
         return self.status is ProbeStatus.FLAGGED
 
 
-def _value(row: RowView, probe_field: ProbeField) -> object:
-    return getattr(row, probe_field.value, None)
+def population(ctx: RuleContext, dataset: DatasetKind) -> list[object] | None:
+    """The rows of one document, whatever kind of document it is.
+
+    None where the case does not hold it, which is not the same as holding an
+    empty one: a question asked of a file nobody supplied has not been answered,
+    and the caller reports it as not run rather than as zero.
+    """
+    if dataset in (DatasetKind.SALES_REGISTER, DatasetKind.PURCHASE_REGISTER):
+        register = ctx.register(dataset)
+        return None if register is None else list(register.rows)
+    if dataset is DatasetKind.BANK_STATEMENT:
+        bank = ctx.bank()
+        return None if bank is None else list(bank.lines)
+    if dataset is DatasetKind.TRIAL_BALANCE:
+        ledger = ctx.ledger()
+        return None if ledger is None else list(ledger.accounts)
+    if dataset in (DatasetKind.CUSTOMS_IMPORT, DatasetKind.CUSTOMS_EXPORT):
+        customs = ctx.customs(dataset)
+        return None if customs is None else list(customs.lines)
+    return None
 
 
-def _matches(row: RowView, condition: Condition) -> bool:
+def _value(row: object, probe_field: ProbeField) -> object:
+    """One column of one row.
+
+    Read through :func:`attribute_for` because a confirmed account role is
+    called `role` on the view and `account_role` in a spec - the spec's name
+    has to say which role it means when somebody reads it back in two years.
+    """
+    held = getattr(row, attribute_for(probe_field), None)
+    # An enum answers as its value, so a condition can be written against the
+    # word an auditor would use rather than against a Python repr.
+    return held.value if isinstance(held, StrEnum) else held
+
+
+def _matches(row: object, condition: Condition) -> bool:
     held = _value(row, condition.field)
     if condition.op is CompareOp.IS_NULL:
         return held is None or (isinstance(held, str) and not held.strip())
@@ -102,7 +136,7 @@ def _matches(row: RowView, condition: Condition) -> bool:
     }[condition.op]
 
 
-def _group_key(row: RowView, probe_field: ProbeField) -> str:
+def _group_key(row: object, probe_field: ProbeField) -> str:
     held = _value(row, probe_field)
     if held is None:
         return "(not stated)"
@@ -120,28 +154,93 @@ def execute(probe: Probe, ctx: RuleContext) -> ProbeResult:
     it wanted - the same treatment a rule gets, and for the same reason: an
     unanswered question must never read as a clean answer.
     """
-    register = ctx.register(probe.dataset)
-    if register is None:
-        wanted = probe.dataset.value.replace("_", " ").title()
+    rows = population(ctx, probe.dataset)
+    if rows is None:
+        wanted = _name(probe.dataset)
         return ProbeResult(
             probe=probe,
             status=ProbeStatus.NOT_RUN,
             summary=f"Needs the {wanted}, which is not on the case.",
             skipped_reason=f"Requires {wanted}, which has not been provided.",
         )
-    return _measure(probe, register)
+
+    if probe.compares:
+        other = population(ctx, probe.against.dataset)
+        if other is None:
+            wanted = _name(probe.against.dataset)
+            return ProbeResult(
+                probe=probe,
+                status=ProbeStatus.NOT_RUN,
+                summary=f"Needs the {wanted} to compare against, which is not on the case.",
+                skipped_reason=f"Requires {wanted}, which has not been provided.",
+            )
+        return _compare(probe, rows, other)
+
+    return _measure(probe, rows)
 
 
-def _measure(probe: Probe, register: RegisterView) -> ProbeResult:
-    rows = register.rows
+def _name(dataset: DatasetKind) -> str:
+    return dataset.value.replace("_", " ").title()
+
+
+def _compare(probe: Probe, rows: list[object], other: list[object]) -> ProbeResult:
+    """Two populations, and what is left between them.
+
+    Both sides are summed here. The investigator may have reasoned its way to
+    this comparison, and it still never states either figure or the difference -
+    which is the same split every other probe keeps, held at the one shape where
+    a model is most likely to want to do the arithmetic itself.
+    """
+    side = probe.against
+    mine = [row for row in rows if all(_matches(row, c) for c in probe.where)]
+    theirs = [row for row in other if all(_matches(row, c) for c in side.where)]
+
+    left = total(_value(row, probe.measure) for row in mine)
+    right = total(_value(row, side.measure) for row in theirs)
+    difference = quantise(left - right)
+
+    metrics = {
+        "population": str(len(rows)),
+        "matched": str(len(mine)),
+        "filter": ", and ".join(c.describe() for c in probe.where) or "(the whole document)",
+        "left": str(left),
+        "left_rows": str(len(mine)),
+        "right": str(right),
+        "right_rows": str(len(theirs)),
+        "against": side.describe(),
+        "against_population": str(len(other)),
+    }
+
+    status = ProbeStatus.MEASURED
+    if probe.threshold is not None:
+        metrics["threshold"] = probe.threshold.describe()
+        status = ProbeStatus.FLAGGED if probe.threshold.breached(difference) else ProbeStatus.WITHIN
+
+    return ProbeResult(
+        probe=probe,
+        status=status,
+        summary=(
+            f"{left:,.2f} against {right:,.2f}, leaving {difference:,.2f}"
+            + ("." if status is ProbeStatus.MEASURED else f" - {status.value.lower()}.")
+        ),
+        measured=difference,
+        rows_matched=len(mine),
+        rows_evaluated=len(rows),
+        amount_matched=left,
+        detail=_rows(mine, probe),
+        metrics=metrics,
+    )
+
+
+def _measure(probe: Probe, rows: list[object]) -> ProbeResult:
     matched = [row for row in rows if all(_matches(row, condition) for condition in probe.where)]
     metrics: dict[str, str] = {
         "population": str(len(rows)),
         "matched": str(len(matched)),
-        "filter": ", and ".join(c.describe() for c in probe.where) or "(the whole register)",
+        "filter": ", and ".join(c.describe() for c in probe.where) or "(the whole document)",
     }
 
-    measured, detail, amount_matched = _apply(probe, register, matched, metrics)
+    measured, detail, amount_matched = _apply(probe, rows, matched, metrics)
     if probe.threshold is not None:
         metrics["threshold"] = probe.threshold.describe(as_share=probe.unit == "share")
 
@@ -163,7 +262,7 @@ def _measure(probe: Probe, register: RegisterView) -> ProbeResult:
 
 
 def _apply(
-    probe: Probe, register: RegisterView, matched: list[RowView], metrics: dict[str, str]
+    probe: Probe, rows: list[object], matched: list[object], metrics: dict[str, str]
 ) -> tuple[Decimal | None, list[ProbeRow], Decimal | None]:
     """The arithmetic for one shape, and the rows worth keeping behind it."""
     if probe.shape is ProbeShape.COUNT:
@@ -180,10 +279,10 @@ def _apply(
         return measured_total, _rows(matched, probe), measured_total
 
     if probe.shape is ProbeShape.SHARE:
-        population = total(_value(row, probe.measure) for row in register.rows)
-        metrics["population_value"] = str(population)
+        whole = total(_value(row, probe.measure) for row in rows)
+        metrics["population_value"] = str(whole)
         metrics["matched_value"] = str(measured_total)
-        return _share(measured_total, population), _rows(matched, probe), measured_total
+        return _share(measured_total, whole), _rows(matched, probe), measured_total
 
     # CONCENTRATION: the largest group's share of what matched.
     groups = _grouped(matched, probe.group_by)
@@ -198,12 +297,12 @@ def _apply(
     return _share(largest, measured_total), _group_rows(dict(ranked), probe), measured_total
 
 
-def _sum_rows(rows: list[RowView], measure: ProbeField | None) -> Decimal:
+def _sum_rows(rows: list[object], measure: ProbeField | None) -> Decimal:
     return total(_value(row, measure) for row in rows) if measure else ZERO
 
 
-def _grouped(rows: list[RowView], probe_field: ProbeField | None) -> dict[str, list[RowView]]:
-    groups: dict[str, list[RowView]] = {}
+def _grouped(rows: list[object], probe_field: ProbeField | None) -> dict[str, list[object]]:
+    groups: dict[str, list[object]] = {}
     if probe_field is None:
         return groups
     for row in rows:
@@ -211,31 +310,52 @@ def _grouped(rows: list[RowView], probe_field: ProbeField | None) -> dict[str, l
     return groups
 
 
-def _rows(matched: list[RowView], probe: Probe) -> list[ProbeRow]:
+def _detail_fields(probe: Probe) -> tuple[ProbeField, ...]:
+    """Which columns to show behind a measure.
+
+    The ones the question itself named - what was summed, what was grouped on,
+    what was filtered - rather than a fixed set. A fixed set was four register
+    columns, which was fine while a probe could only read a register and is a
+    crash on a bank line. Showing the question's own fields also answers the
+    thing an auditor actually asks of a detail row, which is *why is this one
+    here*.
+    """
+    seen: list[ProbeField] = []
+    for probe_field in (probe.measure, probe.group_by, *(c.field for c in probe.where)):
+        if probe_field is not None and probe_field not in seen:
+            seen.append(probe_field)
+    return tuple(seen[:6])
+
+
+def _rows(matched: list[object], probe: Probe) -> list[ProbeRow]:
     """The largest matching lines, so the biggest numbers are the ones on show."""
     if probe.measure is not None:
         matched = sorted(matched, key=lambda row: _value(row, probe.measure) or ZERO, reverse=True)
+    shown = _detail_fields(probe)
     return [
         ProbeRow(
-            reference=row.reference,
+            reference=str(getattr(row, "reference", "") or ""),
             values={
-                "invoice_date": row.invoice_date.isoformat() if row.invoice_date else "",
-                "counterparty": row.counterparty_name or row.counterparty_tax_id or "",
-                "amount_excl_vat": str(row.amount_excl_vat) if row.amount_excl_vat is not None else "",
-                "vat_charged": str(row.vat_charged) if row.vat_charged is not None else "",
+                probe_field.value: _text(_value(row, probe_field)) for probe_field in shown
             },
-            amount=row.amount_excl_vat,
+            amount=_value(row, probe.measure) if probe.measure is not None else None,
         )
         for row in matched[:DETAIL_LIMIT]
     ]
 
 
-def _group_rows(groups: dict[str, list[RowView]], probe: Probe) -> list[ProbeRow]:
+def _text(held: object) -> str:
+    if held is None:
+        return ""
+    return held.isoformat() if isinstance(held, date) else str(held)
+
+
+def _group_rows(groups: dict[str, list[object]], probe: Probe) -> list[ProbeRow]:
     entries = [
         ProbeRow(
             reference=key,
             values={
-                "invoices": str(len(rows)),
+                "rows": str(len(rows)),
                 "value": str(quantise(_sum_rows(rows, probe.measure))) if probe.measure else "",
             },
             amount=_sum_rows(rows, probe.measure) if probe.measure else None,

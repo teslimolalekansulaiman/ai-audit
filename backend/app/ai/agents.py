@@ -382,3 +382,29 @@ class DescriptionSweepAgent(Agent):
 
     async def run(self, *, case_id: str, premise: str, limitation: str, lines: str) -> str:
         return await self._complete(case_id=case_id, premise=premise, limitation=limitation, lines=lines)
+
+class AnalyticalEnquiryAgent(Agent):
+    """Asks what the figures themselves raise, with no rule in hand.
+
+    The counterpart to the evidence reviewer. That one reads what documents say;
+    this one looks at what they add up to, and asks about the relationships
+    between the totals - which is the other half of what an auditor does before
+    any check has run.
+
+    It is the only agent shown the case's figures and asked to reason about
+    them, so it is also the one most likely to want to do arithmetic in prose.
+    It cannot: every number it writes is stripped from the reply, and what it
+    opens carries no amount until a probe measures one.
+    """
+
+    spec = AgentSpec(
+        name="analytical_enquiry",
+        role=ModelRole.AUDIT_REASONING,
+        prompt=prompts.ANALYTICAL_ENQUIRY,
+        requires=requires(Capability.JSON_OUTPUT),
+    )
+
+    async def run(self, *, case_id: str, figures: str, period: str, limit: str) -> str:
+        return await self._complete(
+            case_id=case_id, figures=figures, period=period, limit=limit
+        )
