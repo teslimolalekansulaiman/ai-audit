@@ -124,7 +124,11 @@ def parse_rows(
     # "debit / credit / debit / credit / debit / credit" say nothing about which
     # is the opening balance and which the movement.
     mapping = map_headers(
-        header_at(rows, header_index, kind), kind, header_row=header_index, profile=profile
+        header_at(rows, header_index, kind),
+        kind,
+        header_row=header_index,
+        profile=profile,
+        filled=_filled_columns(rows[header_index + 1 :]),
     )
     failure = mapping.failure()
     if failure is not None:
@@ -308,6 +312,22 @@ def to_flag(cell: object) -> bool | None:
 # --------------------------------------------------------------------- helpers
 def _cell(row: list[object], index: int) -> object:
     return row[index] if 0 <= index < len(row) else None
+
+
+def _filled_columns(body: list[list[object]]) -> frozenset[int]:
+    """Which columns the sheet puts anything at all in, below its header.
+
+    Cheap and deliberately blunt: one non-blank cell anywhere counts. It is
+    read as a tie-break on the mapping and nothing else, so what matters is
+    only the difference between a column the file uses and one it declared and
+    left entirely empty.
+    """
+    found: set[int] = set()
+    for row in body:
+        for index, cell in enumerate(row):
+            if index not in found and cell is not None and str(cell).strip():
+                found.add(index)
+    return frozenset(found)
 
 
 def _identity_fields(kind: DocumentKind) -> tuple[str, ...]:

@@ -170,6 +170,30 @@ _NAME_WORDS: tuple[str, ...] = ("name", "")
 def _party_aliases(side: str, words: tuple[str, ...]) -> tuple[str, ...]:
     """Every way a system might write "<party> <identifier>"."""
     return tuple(f"{party} {word}".strip() for party in _PARTY_WORDS[side] for word in words)
+#: What an Arabic column heading is *of*. A statement heads its date column
+#: تاريخها - "its date", the row being the thing it belongs to - and its
+#: description column وصف العملية, "description of the transaction". Neither is
+#: an unusual way to write it; the schema simply knew one spelling of each and
+#: a file using another had no date and no description at all.
+#:
+#: Generated for the reason the counterparty vocabulary is generated: it is a
+#: head noun against the handful of words for the thing a row represents, and
+#: hand-listing that product means the combination nobody thought of is the one
+#: that fails. The suffix forms are the same construction with the possessive
+#: instead of a following noun.
+_AR_SUBJECTS = ("العملية", "الحركة", "القيد", "المعاملة", "السند")
+_AR_SUFFIXES = ("ها", "ه")
+
+
+def _ar_of(*heads: str) -> tuple[str, ...]:
+    """"<head>", "<head> <subject>" and "<head>ها", for each head given."""
+    found: list[str] = []
+    for head in heads:
+        found.append(head)
+        found.append(f"ال{head}")
+        found.extend(f"{head} {subject}" for subject in _AR_SUBJECTS)
+        found.extend(f"{head}{suffix}" for suffix in _AR_SUFFIXES)
+    return tuple(found)
 
 
 # --------------------------------------------------------------- sales register
@@ -183,7 +207,7 @@ _SHARED_DATE = (
     "tax point",
     "posting date",
     "تاريخ الفاتورة",
-    "التاريخ",
+    *_ar_of("تاريخ"),
 )
 #: Arabic writes "total excluding tax" and "total including tax" as a phrase,
 #: and the phrase is spelled several ways: the hamza on الإجمالي is often
@@ -197,7 +221,7 @@ _SHARED_DATE = (
 #: it is a small cross-product, and hand-enumerating it means the combination
 #: nobody thought of falls through to a confirmation nobody should have been
 #: asked for.
-_AR_TOTAL = ("الإجمالي", "الاجمالي", "المبلغ")
+_AR_TOTAL = ("الإجمالي", "المبلغ")
 _AR_TAX = ("الضريبة", "للضريبة")
 
 
@@ -405,8 +429,7 @@ SALES_FIELDS: tuple[CanonicalField, ...] = (
         "item",
         "narrative",
         "particulars",
-        "البيان",
-        "الوصف",
+        *_ar_of("بيان", "وصف", "تفاصيل", "شرح", "معلومات"),
     ),
     # In the e-invoice, never in an export of one.
     _f("qr_code", FieldType.TEXT, "qr code", "qr", availability=Availability.NOT_IN_REGISTER),
@@ -542,8 +565,7 @@ PURCHASE_FIELDS: tuple[CanonicalField, ...] = (
         "item",
         "narrative",
         "particulars",
-        "البيان",
-        "الوصف",
+        *_ar_of("بيان", "وصف", "تفاصيل", "شرح", "معلومات"),
     ),
     *_trade_fields(),
 )
@@ -558,7 +580,7 @@ BANK_FIELDS: tuple[CanonicalField, ...] = (
         "date",
         "posting date",
         "booking date",
-        "تاريخ العملية",
+        *_ar_of("تاريخ"),
         need=Need.REQUIRED,
     ),
     _f(
@@ -570,7 +592,7 @@ BANK_FIELDS: tuple[CanonicalField, ...] = (
         "details",
         "transaction details",
         "reference",
-        "البيان",
+        *_ar_of("بيان", "وصف", "تفاصيل", "شرح", "معلومات"),
         need=Need.REQUIRED,
     ),
     _f(
@@ -600,6 +622,8 @@ BANK_FIELDS: tuple[CanonicalField, ...] = (
         "transaction amount",
         "value",
         "دائن",
+        "الدائن",
+        "مبلغ الإيداع",
     ),
     _f(
         "withdrawal_amount",
@@ -612,6 +636,8 @@ BANK_FIELDS: tuple[CanonicalField, ...] = (
         "paid out",
         "payments",
         "مدين",
+        "المدين",
+        "مبلغ السحب",
     ),
     # Beyond the spec's list, and load-bearing. Plenty of banks export one
     # amount column with the direction beside it; without reading that column,

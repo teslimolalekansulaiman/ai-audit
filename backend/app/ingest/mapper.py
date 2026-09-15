@@ -240,6 +240,35 @@ class Mapping:
 
 
 # ------------------------------------------------------------------- normalising
+#: Marks that carry no distinction in a column heading: short vowels, the
+#: sukun and shadda, the superscript alif, and the tatweel used to stretch a
+#: word for typesetting.
+_ARABIC_MARKS = re.compile(r"[\u0610-\u061a\u064b-\u065f\u0670\u06d6-\u06ed\u0640]")
+
+#: Letters Arabic writes more than one way, folded to one. Every pair here is
+#: the same word in the same column of the same kind of file: a bank writes
+#: فتره and the schema says فترة, one export writes الإجمالي with the hamza and
+#: the next writes الاجمالي without it. Latin text has been getting this since
+#: the first line of this function - "strip accents" is exactly this operation
+#: for é and e - and Arabic was getting none of it, so two spellings of one
+#: heading compared as two different headings and the second went unmapped.
+_ARABIC_FOLD = str.maketrans(
+    {
+        "أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا",
+        "ة": "ه",
+        "ى": "ي", "ئ": "ي",
+        "ؤ": "و",
+        # Persian letter forms, which some regional exports emit for Arabic.
+        "ک": "ك", "ی": "ي",
+    }
+)
+
+
+def fold(text: str) -> str:
+    """Arabic orthography reduced to what a heading actually distinguishes."""
+    return _ARABIC_MARKS.sub("", text).translate(_ARABIC_FOLD)
+
+
 def normalise_header(value: object) -> str:
     """Lowercase, strip accents and punctuation, collapse whitespace.
 
@@ -254,7 +283,7 @@ def normalise_header(value: object) -> str:
     text = re.sub(r"\((?:sar|usd|eur|ر\.س)\)", " ", text)
     text = re.sub(r"[._/\\|\-()\[\]:*#,]+", " ", text)
     text = re.sub(r"\s+", " ", text)
-    return text.strip()
+    return fold(text.strip())
 
 
 def fingerprint(headers: list[object]) -> str:
@@ -304,8 +333,26 @@ def negates(text: str) -> bool:
     return any(token in _NEGATORS for token in text.split())
 
 
+#: How short the shorter of two strings may be before one containing the other
+#: stops being evidence. A serial column headed "م" is inside "مدين", inside
+#: "العملية", and inside most of the Arabic vocabulary - it scored 0.88 for the
+#: transaction date and 0.88 for the debit column, tied with the real debit
+#: column, and left both unbound. One or two characters shared with a longer
+#: word is a coincidence in any language; the real containments this branch
+#: exists for - "مدين" inside "المدين", "total" inside "total amount" - are all
+#: well clear of it.
+SHORTEST_CONTAINMENT = 3
+
+
 def score(header: str, alias: str) -> float:
-    """How strongly a header reads as a given alias."""
+    """How strongly a header reads as a given alias.
+
+    The alias is folded here rather than at the point it is written down: the
+    schemas are literals an author types in ordinary orthography, and the
+    header has already been through :func:`normalise_header`. Folding one side
+    and not the other is what made the two spellings of a heading miss.
+    """
+    alias = fold(alias)
     if not header or not alias:
         return 0.0
     if header == alias:
@@ -325,12 +372,35 @@ def score(header: str, alias: str) -> float:
         # this way are stronger evidence: "customer vat number" inside
         # "customer vat number (trn)" says more than "vat" inside anything.
         return min(0.98, 0.86 + 0.04 * len(alias_tokens))
-    if alias in header or header in alias:
+    if (alias in header or header in alias) and min(len(alias), len(header)) >= SHORTEST_CONTAINMENT:
         return 0.88
     return SequenceMatcher(None, header, alias).ratio()
 
 
-def _candidates(headers: list[str], canonical: CanonicalField) -> list[Candidate]:
+def _prefer_filled(found: list[Candidate], filled: frozenset[int]) -> list[Candidate]:
+    """A column the file never fills loses a tie to one it does.
+
+    A tie, and nothing more. The mapper sees headings and never values, which
+    is usually right - a register may carry a supply-category column that is
+    legitimately blank all the way down, and some unrelated column that reads
+    faintly as one, and the heading is the better evidence there.
+
+    What the heading cannot settle is two columns that read equally well when
+    the file has only ever put anything in one of them. A statement headed
+    "وصف العملية" - description of the transaction - and "معلومات العملية" -
+    information about it - fills the second on every row and the first on none,
+    and binding the first is a population of 188 blank narratives that every
+    semantic check then reads and finds nothing in.
+    """
+    best_filled = max((c.confidence for c in found if c.column_index in filled), default=None)
+    if best_filled is None:
+        return found
+    return [c for c in found if c.column_index in filled or c.confidence > best_filled]
+
+
+def _candidates(
+    headers: list[str], canonical: CanonicalField, filled: frozenset[int] | None = None
+) -> list[Candidate]:
     found = []
     for index, header in enumerate(headers):
         if not header:
@@ -338,6 +408,8 @@ def _candidates(headers: list[str], canonical: CanonicalField) -> list[Candidate
         best = max(score(header, alias) for alias in canonical.aliases) if canonical.aliases else 0.0
         if best >= PLAUSIBLE:
             found.append(Candidate(index, header, best))
+    if filled is not None:
+        found = _prefer_filled(found, filled)
     found.sort(key=lambda c: -c.confidence)
     return found
 
@@ -349,6 +421,7 @@ def map_headers(
     *,
     header_row: int | None = 0,
     profile: dict[str, int] | None = None,
+    filled: frozenset[int] | None = None,
 ) -> Mapping:
     """Binds one header row to the canonical schema for a document type.
 
@@ -356,6 +429,11 @@ def map_headers(
     header row. It is applied first and taken at its word: a person already
     settled it, and re-deriving it would mean a scoring change could silently
     move a column they had pinned down.
+
+    ``filled`` is which column indices the body of the sheet actually puts
+    anything in, where the caller has the body to hand. It only ever breaks a
+    tie between candidates that read equally well - see :func:`_prefer_filled`.
+    Left out, the mapping is decided on the headings alone, as it always was.
     """
     normalised = [normalise_header(header) for header in headers]
     raw = [str(header).strip() if header is not None else "" for header in headers]
@@ -381,7 +459,7 @@ def map_headers(
     # Everything the profile did not settle, scored and allocated best-first so
     # a strong match takes its column before a weaker claim on the same one.
     pending = [f for f in schema if f.name not in bindings]
-    scored = {f.name: _candidates(normalised, f) for f in pending}
+    scored = {f.name: _candidates(normalised, f, filled) for f in pending}
     ranked = sorted(
         ((c.confidence, f.name, c) for f in pending for c in scored[f.name]),
         key=lambda item: -item[0],

@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from difflib import SequenceMatcher
 
 from ..domain.documents import DocumentKind
-from .mapper import negates
+from .mapper import SHORTEST_CONTAINMENT, fold, negates
 
 #: Canonical register fields. Sales and purchase registers share a shape; the
 #: counterparty is a customer in one and a supplier in the other.
@@ -134,7 +134,7 @@ def normalise_header(value: object) -> str:
     text = unicodedata.normalize("NFKC", str(value)).strip().lower()
     text = re.sub(r"[._/\\|\-()\[\]:*#]+", " ", text)
     text = re.sub(r"\s+", " ", text)
-    return text.strip()
+    return fold(text.strip())
 
 
 def aliases_for(kind: DocumentKind) -> dict[str, tuple[str, ...]]:
@@ -157,6 +157,7 @@ class ColumnMatch:
 
 
 def _score(header: str, alias: str) -> float:
+    alias = fold(alias)
     if not header:
         return 0.0
     if header == alias:
@@ -165,8 +166,9 @@ def _score(header: str, alias: str) -> float:
     # same trap: a header that negates its alias overlaps it almost entirely.
     if negates(header) != negates(alias):
         return 0.0
-    # A header containing the alias as a whole phrase is a strong signal.
-    if alias in header or header in alias:
+    # A header containing the alias as a whole phrase is a strong signal - as
+    # long as there is enough of it for the overlap to mean anything.
+    if (alias in header or header in alias) and min(len(alias), len(header)) >= SHORTEST_CONTAINMENT:
         return 0.9
     header_tokens, alias_tokens = set(header.split()), set(alias.split())
     if alias_tokens and alias_tokens <= header_tokens:
