@@ -36,6 +36,14 @@ class DocumentKind(StrEnum):
     #: export documentation below - that is a certificate for one supply, this
     #: is the register of every declaration in the period.
     CUSTOMS_EXPORT = "CUSTOMS_EXPORT"
+    #: The taxpayer's own listing of what it imported, and of what it exported.
+    #: Not the customs registers above and not a substitute for them: those are
+    #: the declarations the customs system holds, and these are what the
+    #: taxpayer's books say about the same movements. Keeping them apart is the
+    #: whole point - a listing that agrees with the declarations is evidence,
+    #: and one that does not is the finding.
+    TAXPAYER_IMPORTS = "TAXPAYER_IMPORTS"
+    TAXPAYER_EXPORTS = "TAXPAYER_EXPORTS"
     EXPORT_DOCUMENTATION = "EXPORT_DOCUMENTATION"
     CONTRACT = "CONTRACT"
     PAYMENT_EVIDENCE = "PAYMENT_EVIDENCE"
@@ -59,6 +67,8 @@ DOCUMENT_KIND_LABELS: dict[DocumentKind, str] = {
     DocumentKind.POS_REPORT: "POS report",
     DocumentKind.CUSTOMS_IMPORT: "Import Declarations",
     DocumentKind.CUSTOMS_EXPORT: "Export Declarations",
+    DocumentKind.TAXPAYER_IMPORTS: "Imports (from taxpayer)",
+    DocumentKind.TAXPAYER_EXPORTS: "Exports (from taxpayer)",
     DocumentKind.EXPORT_DOCUMENTATION: "Export documentation",
     DocumentKind.CONTRACT: "Contracts",
     DocumentKind.PAYMENT_EVIDENCE: "Payment evidence",
@@ -96,6 +106,8 @@ PINNED_SLOTS: tuple[DocumentKind, ...] = (
     *CORE_PACK,
     DocumentKind.CUSTOMS_IMPORT,
     DocumentKind.CUSTOMS_EXPORT,
+    DocumentKind.TAXPAYER_IMPORTS,
+    DocumentKind.TAXPAYER_EXPORTS,
     DocumentKind.TRIAL_BALANCE,
     DocumentKind.BANK_STATEMENT,
 )
@@ -106,6 +118,8 @@ ATTACHABLE_KINDS: tuple[DocumentKind, ...] = (
     *CORE_PACK,
     DocumentKind.CUSTOMS_IMPORT,
     DocumentKind.CUSTOMS_EXPORT,
+    DocumentKind.TAXPAYER_IMPORTS,
+    DocumentKind.TAXPAYER_EXPORTS,
     DocumentKind.TRIAL_BALANCE,
     DocumentKind.GENERAL_LEDGER,
     DocumentKind.BANK_STATEMENT,

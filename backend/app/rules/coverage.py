@@ -70,6 +70,8 @@ _SOURCES: dict[DocumentKind, tuple[DatasetKind, str]] = {
     DocumentKind.TRIAL_BALANCE: (DatasetKind.TRIAL_BALANCE, "accounts"),
     DocumentKind.CUSTOMS_IMPORT: (DatasetKind.CUSTOMS_IMPORT, "lines"),
     DocumentKind.CUSTOMS_EXPORT: (DatasetKind.CUSTOMS_EXPORT, "lines"),
+    DocumentKind.TAXPAYER_IMPORTS: (DatasetKind.TAXPAYER_IMPORTS, "rows"),
+    DocumentKind.TAXPAYER_EXPORTS: (DatasetKind.TAXPAYER_EXPORTS, "rows"),
 }
 
 

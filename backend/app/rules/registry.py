@@ -57,6 +57,14 @@ class RowView:
     non_recoverable_amount: Decimal | None = None
     gl_account: str | None = None
 
+    #: How much was supplied, in what unit, and what the file calls the line.
+    #: Read where a file carries them and absent where it does not, which is
+    #: most files - a rule that wants a unit price says it could not run rather
+    #: than dividing by nothing.
+    quantity: Decimal | None = None
+    unit_of_measure: str | None = None
+    line_type: str | None = None
+
     @property
     def reference(self) -> str:
         return self.invoice_number or f"row {self.row_number}"

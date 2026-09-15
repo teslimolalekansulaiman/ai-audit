@@ -39,6 +39,7 @@ from ..rules.registry import (
 from .account_roles import confirmed_roles
 from .enums import (
     CLEAN_STATUSES,
+    REGISTER_DATASETS,
     DatasetKind,
     EventType,
     EvidenceStatus,
@@ -90,8 +91,11 @@ class RoundLimitReached(Exception):
     """Raised when a case asks for a round beyond the two that are defined."""
 
 
-#: Dataset kinds that are registers, and so become a RegisterView.
-_REGISTER_KINDS = (DatasetKind.SALES_REGISTER, DatasetKind.PURCHASE_REGISTER)
+#: Dataset kinds that are registers, and so become a RegisterView. Imported
+#: rather than restated: the ingestion side decides what is read as a register,
+#: and a list here that disagreed with it would parse a file into rows no view
+#: ever presented.
+_REGISTER_KINDS = REGISTER_DATASETS
 
 #: Dataset kinds that are customs declarations. Both directions read the same
 #: way; which box their total belongs beside is the view's own kind.
@@ -177,6 +181,9 @@ async def _build_views(session: AsyncSession, datasets: list[Dataset]) -> dict[D
                         r.recoverable_flag,
                         r.non_recoverable_amount,
                         r.gl_account,
+                        r.quantity,
+                        r.unit_of_measure,
+                        r.line_type,
                     )
                     for r in rows
                 ],

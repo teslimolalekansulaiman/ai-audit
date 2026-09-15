@@ -48,7 +48,7 @@ from dataclasses import dataclass, field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .enums import DatasetKind
+from .enums import REGISTER_DATASETS, DatasetKind
 from .models import (
     BankLine,
     CustomsDeclarationLine,
@@ -216,7 +216,7 @@ async def _from_dataset(
     """
     prefix = dataset.kind.value.lower().replace("_", "-")
 
-    if dataset.kind in (DatasetKind.SALES_REGISTER, DatasetKind.PURCHASE_REGISTER):
+    if dataset.kind in REGISTER_DATASETS:
         return await _rows(
             session,
             dataset,

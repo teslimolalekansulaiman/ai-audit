@@ -130,8 +130,27 @@ class DatasetKind(StrEnum):
     POS_REPORT = "POS_REPORT"
     CUSTOMS_IMPORT = "CUSTOMS_IMPORT"
     CUSTOMS_EXPORT = "CUSTOMS_EXPORT"
+    #: The taxpayer's own import and export listings. Register-shaped, and kept
+    #: as populations of their own rather than folded into the two registers:
+    #: an export listing added to the sales register would count every export
+    #: twice against the return, and a check reading the merged total would
+    #: report a difference the taxpayer never made.
+    TAXPAYER_IMPORTS = "TAXPAYER_IMPORTS"
+    TAXPAYER_EXPORTS = "TAXPAYER_EXPORTS"
     SALES_INVOICE = "SALES_INVOICE"
     PURCHASE_INVOICE = "PURCHASE_INVOICE"
+
+
+#: Datasets read as a register: a row per invoice line, bound to the register
+#: schema, presented as a RegisterView. Four rather than two, and named once so
+#: the parser, the views and the probe engine cannot disagree about it - a list
+#: restated in three places is a file parsed into rows no view ever presents.
+REGISTER_DATASETS: tuple[DatasetKind, ...] = (
+    DatasetKind.SALES_REGISTER,
+    DatasetKind.PURCHASE_REGISTER,
+    DatasetKind.TAXPAYER_IMPORTS,
+    DatasetKind.TAXPAYER_EXPORTS,
+)
 
 
 class ParseStatus(StrEnum):

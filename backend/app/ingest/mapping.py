@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from difflib import SequenceMatcher
 
 from ..domain.documents import DocumentKind
+from .mapper import negates
 
 #: Canonical register fields. Sales and purchase registers share a shape; the
 #: counterparty is a customer in one and a supplier in the other.
@@ -160,6 +161,10 @@ def _score(header: str, alias: str) -> float:
         return 0.0
     if header == alias:
         return 1.0
+    # Classification reads the same headers the mapper does, and inherits the
+    # same trap: a header that negates its alias overlaps it almost entirely.
+    if negates(header) != negates(alias):
+        return 0.0
     # A header containing the alias as a whole phrase is a strong signal.
     if alias in header or header in alias:
         return 0.9

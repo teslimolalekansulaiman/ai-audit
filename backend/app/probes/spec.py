@@ -60,6 +60,15 @@ class ProbeField(StrEnum):
     PAYMENT_STATUS = "payment_status"
     NON_RECOVERABLE_AMOUNT = "non_recoverable_amount"
     GL_ACCOUNT = "gl_account"
+    #: How much was supplied and in what unit, where the file states them. A
+    #: unit price is the quotient of two columns a probe can already sum, and
+    #: without these it could not be asked for at all.
+    QUANTITY = "quantity"
+    UNIT_OF_MEASURE = "unit_of_measure"
+    #: Whatever a column headed "type" said, under its own name. Readable, and
+    #: deliberately not the same field as the stated treatment: the header does
+    #: not say which of the two it means.
+    LINE_TYPE = "line_type"
 
     #: Shared: a register line, a bank narrative and a customs declaration all
     #: carry one, and a question about what something *is* reads the same column
@@ -135,6 +144,7 @@ NUMERIC_FIELDS: frozenset[ProbeField] = frozenset(
         ProbeField.PERIOD_CREDIT,
         ProbeField.CLOSING_DEBIT,
         ProbeField.CLOSING_CREDIT,
+        ProbeField.QUANTITY,
         ProbeField.INVOICE_QUANTITY,
         ProbeField.GROSS_WEIGHT,
         ProbeField.NET_WEIGHT,
@@ -161,6 +171,9 @@ _REGISTER_FIELDS: frozenset[ProbeField] = frozenset(
         ProbeField.PAYMENT_STATUS,
         ProbeField.NON_RECOVERABLE_AMOUNT,
         ProbeField.GL_ACCOUNT,
+        ProbeField.QUANTITY,
+        ProbeField.UNIT_OF_MEASURE,
+        ProbeField.LINE_TYPE,
     }
 )
 
@@ -222,6 +235,8 @@ DATASET_FIELDS: dict[DatasetKind, frozenset[ProbeField]] = {
     DatasetKind.TRIAL_BALANCE: _LEDGER_FIELDS,
     DatasetKind.CUSTOMS_IMPORT: _CUSTOMS_FIELDS,
     DatasetKind.CUSTOMS_EXPORT: _CUSTOMS_FIELDS,
+    DatasetKind.TAXPAYER_IMPORTS: _REGISTER_FIELDS,
+    DatasetKind.TAXPAYER_EXPORTS: _REGISTER_FIELDS,
 }
 
 

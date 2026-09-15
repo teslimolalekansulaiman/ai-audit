@@ -71,7 +71,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..domain.money import quantise
-from ..investigation.enums import DatasetKind
+from ..investigation.enums import REGISTER_DATASETS, DatasetKind
 from ..investigation.models import (
     BankLine,
     BusinessProfile,
@@ -511,12 +511,15 @@ async def holdings(session: AsyncSession, case_id: uuid.UUID) -> Holdings:  # no
         "vat_rate",
         "recoverable_flag",
         "gl_account",
+        "quantity",
+        "unit_of_measure",
+        "line_type",
     )
     for dataset in datasets:
         name = dataset.kind.value
         names.append(name)
         counts[name] = dataset.row_count
-        if dataset.kind not in (DatasetKind.SALES_REGISTER, DatasetKind.PURCHASE_REGISTER):
+        if dataset.kind not in REGISTER_DATASETS:
             continue
         rows = (
             (await session.execute(select(RegisterRow).where(RegisterRow.dataset_id == dataset.id)))
@@ -884,6 +887,8 @@ def _from_ledger(row: LedgerAccount) -> Line:
 _READABLE = {
     DatasetKind.SALES_REGISTER: (RegisterRow, _from_register),
     DatasetKind.PURCHASE_REGISTER: (RegisterRow, _from_register),
+    DatasetKind.TAXPAYER_IMPORTS: (RegisterRow, _from_register),
+    DatasetKind.TAXPAYER_EXPORTS: (RegisterRow, _from_register),
     DatasetKind.BANK_STATEMENT: (BankLine, _from_bank),
     DatasetKind.CUSTOMS_IMPORT: (CustomsDeclarationLine, _from_customs),
     DatasetKind.CUSTOMS_EXPORT: (CustomsDeclarationLine, _from_customs),

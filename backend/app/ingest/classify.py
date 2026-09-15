@@ -64,6 +64,26 @@ _TITLE_WORDS: dict[DocumentKind, tuple[str, ...]] = {
     ),
     DocumentKind.SALES_INVOICE: ("sales invoice", "invoice sample", "invoice listing"),
     DocumentKind.PURCHASE_INVOICE: ("purchase invoice", "supplier invoice"),
+    # The same direction words as the customs registers above, because they are
+    # the same direction. What separates the two is the columns, not the word:
+    # a declaration register carries declaration numbers and customs values, a
+    # taxpayer's listing carries invoices and VAT.
+    DocumentKind.TAXPAYER_IMPORTS: (
+        "import listing",
+        "imports",
+        "import",
+        "استيراد",
+        "الواردات",
+        "وارد",
+    ),
+    DocumentKind.TAXPAYER_EXPORTS: (
+        "export listing",
+        "exports",
+        "export",
+        "تصدير",
+        "الصادرات",
+        "صادر",
+    ),
 }
 
 #: What any customs declaration carries, whichever way the goods went. Shared
@@ -162,6 +182,43 @@ _DIRECTION_WORDS: dict[DocumentKind, tuple[str, ...]] = {
 }
 
 _REGISTERS = (DocumentKind.SALES_REGISTER, DocumentKind.PURCHASE_REGISTER)
+
+#: The taxpayer's own trade listings, and the register each one is a filtered
+#: copy of. They carry the register's columns and nothing that distinguishes
+#: them from it, so scoring them like a register would tie with it on every
+#: plain sales or purchase file - and two kinds at an identical score is an
+#: ambiguity handed back to an auditor who had nothing to decide. They are
+#: scored only where the sheet itself says which direction it runs.
+_TRADE_LISTINGS: dict[DocumentKind, DocumentKind] = {
+    DocumentKind.TAXPAYER_IMPORTS: DocumentKind.PURCHASE_REGISTER,
+    DocumentKind.TAXPAYER_EXPORTS: DocumentKind.SALES_REGISTER,
+}
+
+#: Pairs where one kind is the other filtered to one direction, so a reading of
+#: either is a reading of both.
+_SAME_SHAPE: frozenset[frozenset[DocumentKind]] = frozenset(
+    frozenset({listing, base}) for listing, base in _TRADE_LISTINGS.items()
+)
+
+
+def compatible(stated: DocumentKind, detected: DocumentKind | None) -> bool:
+    """Whether a confident reading actually argues against what was stated.
+
+    Usually it does: a sheet naming the supplier throughout is evidence against
+    somebody having filed it as sales, and holding it for a person is the whole
+    point of checking.
+
+    The taxpayer's own trade listings are the exception, because they are the
+    registers filtered to one direction - same columns, same counterparty
+    words, nothing in the sheet that could ever say which. A detection reading
+    one as the register it copies is not a second opinion, it is the only
+    opinion the columns support, and holding the file so somebody can choose
+    between the slot they dropped it on and the shape it was always going to
+    have is a question with no evidence behind it.
+    """
+    if detected is None or detected is stated:
+        return True
+    return frozenset({stated, detected}) in _SAME_SHAPE
 
 
 @dataclass(frozen=True, slots=True)
@@ -295,6 +352,15 @@ def _score_sheet(name: str, rows: list[list[object]]) -> dict[DocumentKind, tupl
         score, reason, _ = _register_score(rows, kind, title)
         if score:
             scores[kind] = (score, reason)
+
+    for kind, base in _TRADE_LISTINGS.items():
+        if not any(word in title for word in _TITLE_WORDS[kind]):
+            continue
+        # Scored against the register it copies: the schema is that register's,
+        # and reading it under its own kind would only lose the aliases.
+        score, reason, _ = _register_score(rows, base, title)
+        if score:
+            scores[kind] = (score, f"{reason}, on a sheet the taxpayer named by direction")
 
     for kind, concepts in _HEADER_CONCEPTS.items():
         score, reason = _concept_score(rows, concepts)

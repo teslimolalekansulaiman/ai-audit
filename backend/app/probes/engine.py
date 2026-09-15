@@ -16,7 +16,7 @@ from decimal import Decimal
 from enum import StrEnum
 
 from ..domain.money import ZERO, quantise, total
-from ..investigation.enums import DatasetKind
+from ..investigation.enums import REGISTER_DATASETS, DatasetKind
 from ..rules.registry import RuleContext
 from .spec import (
     NUMERIC_FIELDS,
@@ -68,7 +68,7 @@ def population(ctx: RuleContext, dataset: DatasetKind) -> list[object] | None:
     empty one: a question asked of a file nobody supplied has not been answered,
     and the caller reports it as not run rather than as zero.
     """
-    if dataset in (DatasetKind.SALES_REGISTER, DatasetKind.PURCHASE_REGISTER):
+    if dataset in REGISTER_DATASETS:
         register = ctx.register(dataset)
         return None if register is None else list(register.rows)
     if dataset is DatasetKind.BANK_STATEMENT:

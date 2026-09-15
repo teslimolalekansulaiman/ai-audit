@@ -357,6 +357,15 @@ class RegisterRow(Base):
     non_recoverable_amount: Mapped[Decimal | None] = _money(nullable=True)
     gl_account: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
+    #: How much was supplied and in what unit. Not money, so not quantised to
+    #: the halala: a weight rounded to two places is a weight the file did not
+    #: state.
+    quantity: Mapped[Decimal | None] = mapped_column(Numeric(20, 6), nullable=True)
+    unit_of_measure: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    #: A column headed "type", stored under its own name because the header
+    #: does not say whether it means the VAT treatment or what was supplied.
+    line_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
     raw: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
 
 

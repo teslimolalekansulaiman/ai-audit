@@ -24,11 +24,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..domain.documents import DocumentKind, ValidationStatus
 from ..domain.money import money, total
-from ..ingest import classify_workbook, parse_customs_register, parse_register, parse_vat_return
+from ..ingest import (
+    classify_workbook,
+    compatible,
+    parse_customs_register,
+    parse_register,
+    parse_vat_return,
+)
 from ..ingest.statements import parse_bank_statement, parse_trial_balance
 from ..ingest.workbook import read_sheet
 from ..models import CaseDocument
-from .enums import ClassifiedBy, DatasetKind, ParseStatus
+from .enums import REGISTER_DATASETS, ClassifiedBy, DatasetKind, ParseStatus
 from .models import (
     BankLine,
     ColumnMapping,
@@ -55,7 +61,10 @@ DOCUMENT_TO_DATASET: dict[DocumentKind, DatasetKind] = {
     DocumentKind.POS_REPORT: DatasetKind.POS_REPORT,
     DocumentKind.CUSTOMS_IMPORT: DatasetKind.CUSTOMS_IMPORT,
     DocumentKind.CUSTOMS_EXPORT: DatasetKind.CUSTOMS_EXPORT,
+    DocumentKind.TAXPAYER_IMPORTS: DatasetKind.TAXPAYER_IMPORTS,
+    DocumentKind.TAXPAYER_EXPORTS: DatasetKind.TAXPAYER_EXPORTS,
 }
+
 
 #: Row numbers are offset by this per source sheet, so a line in the fourth
 #: workbook never collides with a line in the first.
@@ -241,7 +250,7 @@ async def attach_document(
         assigned: DocumentKind | None
         reason = found.reason
         if stated_kind is not None:
-            contradicted = found.confident and found.kind is not stated_kind
+            contradicted = found.confident and not compatible(stated_kind, found.kind)
             assigned = None if contradicted else (stated_kind if found.data_rows else None)
             if contradicted:
                 reason = (
@@ -336,7 +345,7 @@ async def rebuild_dataset(session: AsyncSession, case_id: uuid.UUID, kind: Docum
 
     if dataset_kind is DatasetKind.VAT_RETURN:
         _ingest_vat_return(session, dataset, sources)
-    elif dataset_kind in (DatasetKind.SALES_REGISTER, DatasetKind.PURCHASE_REGISTER):
+    elif dataset_kind in REGISTER_DATASETS:
         await _ingest_registers(session, dataset, sources, kind)
     elif dataset_kind is DatasetKind.BANK_STATEMENT:
         await _ingest_bank_statement(session, dataset, sources)
@@ -440,6 +449,8 @@ _TABULAR: dict[DocumentKind, object] = {
     DocumentKind.TRIAL_BALANCE: parse_trial_balance,
     DocumentKind.CUSTOMS_IMPORT: parse_customs_register,
     DocumentKind.CUSTOMS_EXPORT: parse_customs_register,
+    DocumentKind.TAXPAYER_IMPORTS: parse_register,
+    DocumentKind.TAXPAYER_EXPORTS: parse_register,
 }
 
 
@@ -583,6 +594,9 @@ async def _ingest_registers(
                     recoverable_flag=row.recoverable_flag,
                     non_recoverable_amount=row.non_recoverable_amount,
                     gl_account=row.gl_account,
+                    quantity=row.quantity,
+                    unit_of_measure=row.unit_of_measure,
+                    line_type=row.line_type,
                     raw=raw,
                 )
             )

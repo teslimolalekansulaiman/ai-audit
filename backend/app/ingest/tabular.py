@@ -313,9 +313,14 @@ def _cell(row: list[object], index: int) -> object:
 def _identity_fields(kind: DocumentKind) -> tuple[str, ...]:
     """The fields that say a row is a record rather than a summary."""
     match kind:
-        case DocumentKind.SALES_REGISTER:
+        # The taxpayer's own trade listings are the registers filtered to one
+        # direction, and are identified the same way. Without this they fell to
+        # the empty default below, where every priced row is "amounts and
+        # nothing identifying the record" - a file that mapped perfectly and
+        # parsed to nothing.
+        case DocumentKind.SALES_REGISTER | DocumentKind.TAXPAYER_EXPORTS:
             return ("invoice_number",)
-        case DocumentKind.PURCHASE_REGISTER:
+        case DocumentKind.PURCHASE_REGISTER | DocumentKind.TAXPAYER_IMPORTS:
             return ("vendor_invoice_number",)
         case DocumentKind.BANK_STATEMENT:
             return ("transaction_date", "description")

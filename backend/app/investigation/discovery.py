@@ -50,7 +50,7 @@ from ..ai.parsing import parse_object
 from ..ai.quoting import flatten, verify
 from ..llm import LLMService
 from . import narrative
-from .enums import DatasetKind, Severity, SignalOrigin
+from .enums import REGISTER_DATASETS, DatasetKind, Severity, SignalOrigin
 from .models import BusinessProfile, Dataset, RegisterRow
 from .signals import Signal
 
@@ -77,9 +77,13 @@ MAX_OBSERVATIONS = 6
 #: an account called "entertainment" is exactly the kind of thing this sweep
 #: exists to notice - and :func:`_quantify` has always left the money absent
 #: on a locator it cannot price rather than estimating one.
+#:
+#: Built from the register datasets rather than listed, so a register the
+#: platform learns to read is priceable the day it is readable. The prefix is
+#: the one :func:`_passages` writes, and a locator whose prefix is absent from
+#: here leaves the money absent rather than estimating one.
 _QUANTIFIABLE: dict[str, DatasetKind] = {
-    "sales-register": DatasetKind.SALES_REGISTER,
-    "purchase-register": DatasetKind.PURCHASE_REGISTER,
+    kind.value.lower().replace("_", "-"): kind for kind in REGISTER_DATASETS
 }
 
 _LOCATOR = re.compile(r"^([a-z-]+)#row-(\d+)$")

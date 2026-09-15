@@ -35,7 +35,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..domain.vat_return import BOXES_BY_CODE, BOXES_BY_KEY
-from ..investigation.enums import DatasetKind, ProbeOrigin, ProbeState, RequestItemStatus
+from ..investigation.enums import (
+    REGISTER_DATASETS,
+    DatasetKind,
+    ProbeOrigin,
+    ProbeState,
+    RequestItemStatus,
+)
 from ..investigation.models import (
     CaseProbe,
     Dataset,
@@ -595,7 +601,7 @@ _TOOLS: tuple[Tool, ...] = (
             "properties": {
                 "dataset": {
                     "type": "string",
-                    "enum": [DatasetKind.SALES_REGISTER.value, DatasetKind.PURCHASE_REGISTER.value],
+                    "enum": [kind.value for kind in REGISTER_DATASETS],
                 },
                 "limit": {"type": "integer", "maximum": SAMPLE_LIMIT},
                 "min_amount": {"type": "string", "description": "Only lines at or above this value."},

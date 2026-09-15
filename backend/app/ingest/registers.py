@@ -46,6 +46,17 @@ class RegisterRow:
     non_recoverable_amount: Decimal | None = None
     gl_account: str | None = None
 
+    #: How much was supplied and in what unit, where the file says. A line of
+    #: ten units at a hundred each and a line of one at a thousand are the same
+    #: money and different transactions, and without these they are one row.
+    quantity: Decimal | None = None
+    unit_of_measure: str | None = None
+    #: Whatever a column headed "type" said, kept under its own name. It may be
+    #: the VAT treatment and it may be what kind of thing was supplied; reading
+    #: it as the first when it is the second would feed a product class into
+    #: every rate check, so nothing reads it until somebody says what it is.
+    line_type: str | None = None
+
     raw: dict[str, str] = field(default_factory=dict)
 
     @property
@@ -176,6 +187,9 @@ def from_table(table: ParsedTable) -> ParsedRegister:
                 recoverable_flag=record.get("recoverable_flag"),
                 non_recoverable_amount=record.get("non_recoverable_amount"),
                 gl_account=record.get("gl_account"),
+                quantity=record.get("quantity"),
+                unit_of_measure=record.get("unit_of_measure"),
+                line_type=record.get("line_type"),
                 raw=dict(record.raw),
             )
         )

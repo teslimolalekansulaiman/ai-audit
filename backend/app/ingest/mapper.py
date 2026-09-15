@@ -269,12 +269,55 @@ def fingerprint(headers: list[object]) -> str:
 
 
 # ---------------------------------------------------------------------- scoring
+#: Words that reverse what the rest of the header says. Both of the strong
+#: signals below - the alias appearing whole inside the header, and either
+#: string containing the other - are signals about *overlap*, and overlap is
+#: exactly what a negated header has with its opposite: "total excluding VAT"
+#: contains "total", and "non recoverable VAT" contains "recoverable".
+#:
+#: This is not a vocabulary of meanings, which no list could close. It is the
+#: handful of tokens that invert one, and a header carrying one that its alias
+#: does not is not that alias however much text they share.
+_NEGATORS: frozenset[str] = frozenset(
+    {
+        "excluding",
+        "excludes",
+        "exclusive",
+        "excl",
+        "without",
+        "before",
+        "less",
+        "minus",
+        "not",
+        "non",
+        "غير",
+        "بدون",
+        "قبل",
+        "دون",
+        "ناقص",
+    }
+)
+
+
+def negates(text: str) -> bool:
+    """Whether a normalised header or alias carries a reversing word."""
+    return any(token in _NEGATORS for token in text.split())
+
+
 def score(header: str, alias: str) -> float:
     """How strongly a header reads as a given alias."""
     if not header or not alias:
         return 0.0
     if header == alias:
         return 1.0
+    if negates(header) != negates(alias):
+        # One says "not" and the other does not. A register headed
+        # "الإجمالي غير شامل للضريبة" - the total *excluding* tax - used to be
+        # claimed by the gross column at 0.9, because the word الإجمالي sits
+        # inside it; the real gross column was then left unmapped and the net
+        # column reported missing. The two name opposite figures, so whatever
+        # text they share is not evidence.
+        return 0.0
 
     header_tokens, alias_tokens = header.split(), alias.split()
     if alias_tokens and set(alias_tokens) <= set(header_tokens):

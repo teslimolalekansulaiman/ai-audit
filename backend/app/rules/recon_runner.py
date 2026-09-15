@@ -150,6 +150,8 @@ _DOCUMENT_FOR: dict[DatasetKind, DocumentKind] = {
     DatasetKind.BANK_STATEMENT: DocumentKind.BANK_STATEMENT,
     DatasetKind.CUSTOMS_IMPORT: DocumentKind.CUSTOMS_IMPORT,
     DatasetKind.CUSTOMS_EXPORT: DocumentKind.CUSTOMS_EXPORT,
+    DatasetKind.TAXPAYER_IMPORTS: DocumentKind.TAXPAYER_IMPORTS,
+    DatasetKind.TAXPAYER_EXPORTS: DocumentKind.TAXPAYER_EXPORTS,
     DatasetKind.GENERAL_LEDGER: DocumentKind.GENERAL_LEDGER,
 }
 

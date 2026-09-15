@@ -1,6 +1,12 @@
 """Turning uploaded workbooks into typed, exact, auditable data."""
 
-from .classify import CONFIDENT, SheetClassification, classify_sheet, classify_workbook
+from .classify import (
+    CONFIDENT,
+    SheetClassification,
+    classify_sheet,
+    classify_workbook,
+    compatible,
+)
 from .customs import (
     CustomsDeclaration,
     ParsedCustomsRegister,
@@ -27,6 +33,7 @@ __all__ = [
     "RegisterRow",
     "classify_sheet",
     "classify_workbook",
+    "compatible",
     "match_columns",
     "parse_customs_register",
     "parse_export_register",

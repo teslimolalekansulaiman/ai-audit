@@ -48,7 +48,13 @@ from ..domain.documents import (
     EvidenceSufficiency,
 )
 from ..models import CaseDocument
-from .enums import DatasetKind, ParseStatus, RequestItemStatus, ResponseState, ValidationState
+from .enums import (
+    REGISTER_DATASETS,
+    ParseStatus,
+    RequestItemStatus,
+    ResponseState,
+    ValidationState,
+)
 from .models import (
     Dataset,
     EvidenceRow,
@@ -426,9 +432,7 @@ async def _references(
     by_dataset = {dataset.id: dataset.document_id for dataset in datasets}
     found: dict[uuid.UUID, set[str]] = {}
 
-    register_ids = [
-        d.id for d in datasets if d.kind in (DatasetKind.SALES_REGISTER, DatasetKind.PURCHASE_REGISTER)
-    ]
+    register_ids = [d.id for d in datasets if d.kind in REGISTER_DATASETS]
     if register_ids:
         rows = await session.execute(
             select(RegisterRow.dataset_id, RegisterRow.invoice_number).where(

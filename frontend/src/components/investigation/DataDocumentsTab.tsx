@@ -374,6 +374,9 @@ function figuresFor(slot: PackSlot): { label: string; value: string }[] {
 /** What one row of this kind is, so a count reads as what it counts. */
 function rowNoun(documentKind: string): string {
   if (documentKind.endsWith('REGISTER')) return 'invoices'
+  // The taxpayer's own trade listings are registers filtered to one direction,
+  // so a line of one is an invoice, not a declaration.
+  if (documentKind === 'TAXPAYER_IMPORTS' || documentKind === 'TAXPAYER_EXPORTS') return 'invoices'
   if (documentKind === 'CUSTOMS_IMPORT' || documentKind === 'CUSTOMS_EXPORT') return 'declarations'
   if (documentKind === 'TRIAL_BALANCE') return 'accounts'
   return 'rows'

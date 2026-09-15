@@ -185,12 +185,39 @@ _SHARED_DATE = (
     "تاريخ الفاتورة",
     "التاريخ",
 )
+#: Arabic writes "total excluding tax" and "total including tax" as a phrase,
+#: and the phrase is spelled several ways: the hamza on الإجمالي is often
+#: dropped, and الضريبة takes a lam after a preposition. The English vocabulary
+#: has carried the excluding/including distinction from the start and the
+#: Arabic one did not - so a register headed الإجمالي غير شامل للضريبة had no
+#: net column the mapper could find, and its gross column was claimed by the
+#: word الإجمالي sitting inside the net one.
+#:
+#: Generated rather than listed for the reason the counterparty vocabulary is:
+#: it is a small cross-product, and hand-enumerating it means the combination
+#: nobody thought of falls through to a confirmation nobody should have been
+#: asked for.
+_AR_TOTAL = ("الإجمالي", "الاجمالي", "المبلغ")
+_AR_TAX = ("الضريبة", "للضريبة")
+
+
+def _ar_amounts(*qualifiers: str) -> tuple[str, ...]:
+    """Every way a file might write "<total> <qualifier> <tax>"."""
+    return tuple(
+        f"{total} {qualifier} {tax}" for total in _AR_TOTAL for qualifier in qualifiers for tax in _AR_TAX
+    ) + tuple(f"{qualifier} {tax}" for qualifier in qualifiers for tax in _AR_TAX)
+
+
 _SHARED_NET = (
     "net consideration",
     "net",
     "net amount",
     "amount excl vat",
     "amount excluding vat",
+    "total excluding vat",
+    "total excl vat",
+    "total before vat",
+    "value excluding vat",
     "taxable amount",
     "taxable value",
     "amount before vat",
@@ -199,6 +226,7 @@ _SHARED_NET = (
     "subtotal",
     "المبلغ قبل الضريبة",
     "الوعاء الضريبي",
+    *_ar_amounts("غير شامل", "بدون", "قبل"),
 )
 _SHARED_GROSS = (
     "gross amount",
@@ -211,6 +239,7 @@ _SHARED_GROSS = (
     "invoice total",
     "الإجمالي",
     "المبلغ الإجمالي",
+    *_ar_amounts("شامل", "شاملة"),
 )
 _SHARED_RATE = ("vat rate", "tax rate", "rate", "vat %", "vat percent", "نسبة الضريبة")
 _SHARED_CATEGORY = (
@@ -224,6 +253,63 @@ _SHARED_CATEGORY = (
     "category",
     "نوع التوريد",
 )
+#: How much was supplied, in what unit, and what the file calls the line.
+#:
+#: Three columns a register has always been able to carry and none of the
+#: schemas declared, so every file that had them threw them away: a register
+#: exported with a quantity column parsed into rows whose quantity did not
+#: exist, and a rule that wanted a unit price had nothing to divide by. They
+#: are not expected - most register templates carry only the invoice, the
+#: parties and the figures - and they are read whenever a file supplies them.
+#: Deliberately short of the obvious words. The fuzzy arm of the scorer rates
+#: two short strings by how many characters they share, so "count" reads as
+#: "account" at 0.88 and "amount" at 0.73, "volume" reads as "value", and a
+#: bare "unit" reads as "amount" - each one enough to put a spurious candidate
+#: on a field, and an optional field with a spurious candidate is a
+#: confirmation screen raised on a register that mapped perfectly. A header
+#: these do not cover comes back to the auditor once; a header these mis-cover
+#: interrupts every file.
+_SHARED_QUANTITY = (
+    "quantity",
+    "qty",
+    "number of units",
+    "no of units",
+    "الكمية",
+    "العدد",
+)
+_SHARED_UNIT = (
+    "unit of measure",
+    "unit of measurement",
+    "uom",
+    "unit type",
+    "measure",
+    "الوحدة",
+    "وحدة القياس",
+)
+#: Deliberately not bound to :data:`_SHARED_CATEGORY`. A column headed "type"
+#: may be the VAT treatment, or it may be what kind of thing was supplied -
+#: goods against services, or a product class - and the two drive different
+#: rules. Reading it as the treatment when it is the second would put a
+#: product class into every rate check on the file. So it is stored under its
+#: own name, shown on the mapping screen like any other column, and an auditor
+#: who knows it is the treatment remaps it there.
+_SHARED_LINE_TYPE = (
+    "line type",
+    "item type",
+    "type",
+    "kind",
+    "النوع",
+    "نوع الصنف",
+)
+
+
+def _trade_fields() -> tuple[CanonicalField, ...]:
+    """The three above, as fields. One definition, both registers."""
+    return (
+        _f("quantity", FieldType.QUANTITY, *_SHARED_QUANTITY, expected=False),
+        _f("unit_of_measure", FieldType.TEXT, *_SHARED_UNIT, expected=False),
+        _f("line_type", FieldType.TEXT, *_SHARED_LINE_TYPE, expected=False),
+    )
 
 SALES_FIELDS: tuple[CanonicalField, ...] = (
     _f(
@@ -334,6 +420,7 @@ SALES_FIELDS: tuple[CanonicalField, ...] = (
         "pih",
         availability=Availability.NOT_IN_REGISTER,
     ),
+    *_trade_fields(),
 )
 
 # ------------------------------------------------------------ purchase register
@@ -458,6 +545,7 @@ PURCHASE_FIELDS: tuple[CanonicalField, ...] = (
         "البيان",
         "الوصف",
     ),
+    *_trade_fields(),
 )
 
 # --------------------------------------------------------------- bank statement
@@ -958,6 +1046,16 @@ VAT_RETURN_FIELDS: tuple[CanonicalField, ...] = (
 )
 
 
+#: The taxpayer's own trade listings, which are registers restricted to one
+#: direction. The same schema on purpose, and not a copy of it: whatever
+#: vocabulary the sales register learns, an export listing gets, because they
+#: are the same document with a filter applied. The direction only decides
+#: which party the counterparty is - a customer on the way out, a supplier on
+#: the way in - and that is what picks the schema rather than a third one.
+TAXPAYER_EXPORT_FIELDS: tuple[CanonicalField, ...] = SALES_FIELDS
+TAXPAYER_IMPORT_FIELDS: tuple[CanonicalField, ...] = PURCHASE_FIELDS
+
+
 SCHEMAS: dict[DocumentKind, tuple[CanonicalField, ...]] = {
     DocumentKind.SALES_REGISTER: SALES_FIELDS,
     DocumentKind.PURCHASE_REGISTER: PURCHASE_FIELDS,
@@ -965,6 +1063,8 @@ SCHEMAS: dict[DocumentKind, tuple[CanonicalField, ...]] = {
     DocumentKind.TRIAL_BALANCE: TRIAL_BALANCE_FIELDS,
     DocumentKind.CUSTOMS_IMPORT: IMPORT_FIELDS,
     DocumentKind.CUSTOMS_EXPORT: EXPORT_FIELDS,
+    DocumentKind.TAXPAYER_IMPORTS: TAXPAYER_IMPORT_FIELDS,
+    DocumentKind.TAXPAYER_EXPORTS: TAXPAYER_EXPORT_FIELDS,
     DocumentKind.VAT_RETURN: VAT_RETURN_FIELDS,
 }
 
@@ -977,6 +1077,8 @@ TABULAR_KINDS: tuple[DocumentKind, ...] = (
     DocumentKind.TRIAL_BALANCE,
     DocumentKind.CUSTOMS_IMPORT,
     DocumentKind.CUSTOMS_EXPORT,
+    DocumentKind.TAXPAYER_IMPORTS,
+    DocumentKind.TAXPAYER_EXPORTS,
 )
 
 
