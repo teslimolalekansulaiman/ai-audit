@@ -2131,6 +2131,19 @@ class ArticleCoverage(Base):
     #: True where the article's text was cut for the screening call, so the
     #: record never implies more was read than was.
     text_truncated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    #: A digest of exactly what the screener was shown when it reached this
+    #: verdict - the documents, the columns carrying data, the row counts, the
+    #: file checksums and what the business appears to do. A later round that
+    #: would show it the same thing does not ask again.
+    #:
+    #: Hashing the input rather than listing what the verdict depends on is what
+    #: keeps this honest: there is no list to forget to update when the screener
+    #: is told something new.
+    evidence_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False, server_default="")
+    #: True where this verdict was carried forward rather than re-asked. Shown,
+    #: because "we decided this again today" and "we decided this in round one
+    #: and nothing has changed since" are different claims.
+    carried_forward: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
 
     sweep: Mapped[RegulatorySweep] = relationship(back_populates="coverage")
 
@@ -2177,6 +2190,15 @@ class RegulatoryCandidate(Base):
     #: becomes a finding. An article applied without them produces wrong answers.
     disqualifying_facts: Mapped[list] = mapped_column(ARRAY(Text), nullable=False, default=list)
     what_would_settle_it: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: Where the rule turned on a quantity rather than on what things are: the
+    #: question as the engine executed it, and what came back. Computed by the
+    #: probe engine from parsed rows - the model proposed the question and was
+    #: never shown a figure.
+    measurement: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    measured: Mapped[Decimal | None] = _money(nullable=True)
+    #: The probe that produced it, so the same question can be re-run and
+    #: compared against the last time it was asked.
+    probe_key: Mapped[str] = mapped_column(String(64), nullable=False, server_default="")
 
     #: The rows themselves, each with the reason the classifier gave. An
     #: auditor cannot open a statistic.

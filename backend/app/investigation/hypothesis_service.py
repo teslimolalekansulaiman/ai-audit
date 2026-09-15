@@ -24,11 +24,12 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..ai import context as case_context
+from ..ai.investigator import StandInError
 from ..ai.regulation import RegulationSource, null_source
 from ..domain.documents import DocumentKind
 from ..llm import LLMService
 from ..rules.triangle import triangle
-from . import business_service, coordinator, discovery, enquiry, regulatory_signals
+from . import business_service, coordinator, discovery, enquiry, regulatory_signals, sweep_service
 from . import schemas as S
 from .enums import (
     MEASURED_ORIGINS,
@@ -117,9 +118,11 @@ async def signals_for(session: AsyncSession, case_id: uuid.UUID, round_number: i
     if divergence is not None:
         raised.append(divergence)
 
-    # What the corpus found when it was last swept over this file. Read rather
-    # than re-swept: a sweep is the whole corpus against the whole register, and
-    # running one on every pass would be minutes of model calls per button press.
+    # What the corpus has to say about this file. The sweep runs in the round
+    # now rather than waiting behind an endpoint nobody called: screening is a
+    # handful of calls, every verdict that still stands is carried forward
+    # rather than paid for again, and the work inside each stage runs at the
+    # same time. What used to be minutes is the reason it was never automatic.
     raised.extend(await regulatory_signals.signals_from_sweep(session, case_id))
 
     return collect(observations=snapshot.observations, triangles=triangles, raised=raised)
@@ -239,6 +242,25 @@ def _move(entry: dict) -> S.HypothesisMove:
     )
 
 
+async def _regulatory_pass(session: AsyncSession, case_id: uuid.UUID, llm: LLMService) -> None:
+    """The corpus against the file, inside the round.
+
+    Failure here is deliberately quiet. Everything above it - the deterministic
+    checks, the reconciliations, the readings - stands on its own, and an
+    investigation that refused to run because a regulatory pass could not would
+    be worse on every case than one that runs and says the corpus had nothing to
+    add. What it could not do is on the sweep's own record, which is where an
+    auditor asking "what else did you look at" goes.
+    """
+    try:
+        await sweep_service.run(session, llm, case_id)
+    except (LookupError, StandInError):
+        # No case, or no model. Both are already recorded by the service.
+        return
+    except Exception:  # noqa: BLE001 - see the docstring
+        return
+
+
 async def _enquire(
     session: AsyncSession,
     case_id: uuid.UUID,
@@ -286,6 +308,12 @@ async def investigate(
     # it first is what lets the same pass both raise those observations and
     # show the auditor what they were drawn against.
     profile = await business_service.build(session, case_id=case_id, context=snapshot, llm=llm)
+
+    # Work the corpus against the file before anything reads the signals, so a
+    # provision that reaches this case is raised in the same pass as everything
+    # else. It is given the profile above, which is what lets it tell an article
+    # about financial services from one that bears on this taxpayer.
+    await _regulatory_pass(session, case_id, llm)
 
     # Then read the registers against it. This is the only source that can
     # raise a question on a file where every deterministic check passes, and it

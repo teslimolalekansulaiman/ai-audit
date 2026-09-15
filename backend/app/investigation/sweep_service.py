@@ -89,6 +89,10 @@ async def run(
             case_ref=case.case_number,
             document_codes=document_codes,
             only_articles=only_articles,
+            # What the last sweep concluded. An article whose verdict still
+            # stands is carried forward rather than paid for again, which is
+            # what makes this affordable on every round.
+            previous=await sweep_store.last_verdicts(session, case_id),
         )
     except StandInError as refusal:
         # The same shape as the no-corpus refusal above, and for the same

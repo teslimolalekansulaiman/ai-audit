@@ -74,6 +74,8 @@ async def store(
                 lines_unclear=item.lines_unclear,
                 produced_candidate=item.candidate,
                 text_truncated=item.truncated,
+                evidence_fingerprint=item.fingerprint,
+                carried_forward=item.carried_forward,
             )
         )
 
@@ -92,6 +94,9 @@ async def store(
                 dataset=candidate.dataset,
                 disqualifying_facts=list(candidate.disqualifying_facts),
                 what_would_settle_it=candidate.what_would_settle_it,
+                measurement=candidate.measurement,
+                measured=candidate.measured,
+                probe_key=candidate.probe_key,
                 engaged_rows=_rows(candidate.engaged),
                 excluded_rows=_rows(candidate.excluded),
                 unclear_rows=_rows(candidate.unclear),
@@ -104,6 +109,47 @@ async def store(
 
     await session.flush()
     return record
+
+
+async def last_verdicts(session: AsyncSession, case_id: uuid.UUID) -> dict[str, engine.Coverage]:
+    """What the last sweep concluded about each article, to be reused or not.
+
+    The decision about whether a verdict still stands is the sweep's - see
+    `engine.reusable` - so this reads without judging. What it does refuse to
+    hand back is a verdict that was itself carried forward *and* never had a
+    fingerprint: those are pre-migration rows, and a verdict cannot be carried
+    forward when what it rested on was never recorded.
+    """
+    sweep = await latest(session, case_id)
+    if sweep is None:
+        return {}
+    rows = (
+        (await session.execute(select(ArticleCoverage).where(ArticleCoverage.sweep_id == sweep.id)))
+        .scalars()
+        .all()
+    )
+    out: dict[str, engine.Coverage] = {}
+    for row in rows:
+        try:
+            verdict = engine.Verdict(row.verdict)
+        except ValueError:
+            continue
+        found = engine.Coverage(
+            citation_id=row.citation_id,
+            article_number=row.article_number,
+            article_title=row.article_title,
+            document_code=row.document_code,
+        )
+        found.verdict = verdict
+        found.obligation = row.obligation
+        found.reason = row.reason
+        found.lines_examined = row.lines_examined
+        found.lines_unclear = row.lines_unclear
+        found.candidate = row.produced_candidate
+        found.truncated = row.text_truncated
+        found.fingerprint = row.evidence_fingerprint
+        out[row.citation_id] = found
+    return out
 
 
 async def latest(session: AsyncSession, case_id: uuid.UUID) -> RegulatorySweep | None:

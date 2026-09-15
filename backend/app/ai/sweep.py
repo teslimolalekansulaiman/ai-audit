@@ -57,9 +57,11 @@ only one of them means it was considered.
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import uuid
-from collections.abc import Sequence
-from dataclasses import dataclass, field
+from collections.abc import Awaitable, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
 from enum import StrEnum
@@ -70,9 +72,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..domain.money import quantise
 from ..investigation.enums import DatasetKind
-from ..investigation.models import Dataset, RegisterRow
+from ..investigation.models import (
+    BankLine,
+    BusinessProfile,
+    CustomsDeclarationLine,
+    Dataset,
+    LedgerAccount,
+    RegisterRow,
+)
+from ..investigation.orchestrator import build_rule_context
 from ..llm import CallContext, Capability, LLMService, ModelRole, requires
 from ..models import AuditCase, Taxpayer
+from ..probes import engine as probe_engine
+from ..probes.spec import Probe, ProbeField, ProbeStatus, SpecError
 from ..rag import indexing, versioning
 from ..rag.models import RegulatoryChunk
 from . import prompts
@@ -97,7 +109,40 @@ MAX_PROVISIONS = 4
 #: article where it fits; a screening decision does not usually need the last
 #: sub-paragraph, and a truncated tail is marked so the record does not claim
 #: the article was read entire.
-SCREEN_CHARS = 2600
+#: How many model calls may be in flight at once. Bounded rather than
+#: unbounded: the work is embarrassingly parallel and a platform is not, and
+#: seventy simultaneous requests is how a sweep turns into a rate-limit error
+#: that looks like an article finding nothing.
+CONCURRENCY = 6
+
+
+async def _in_parallel(jobs: Sequence[Awaitable[Any]], limit: int = CONCURRENCY) -> list[Any]:
+    """Runs independent work at the same time, a few at a time.
+
+    The sweep's three stages are ordered - screen, then work out how, then read
+    - and the work *within* each stage is not. Ten screening batches do not
+    depend on one another, and neither do the examinations of two different
+    articles. Running them one after another made a sweep minutes long, which
+    is the whole reason it sat behind a button nobody pressed.
+
+    Call count is unchanged. This is the same work, waited on once instead of
+    seventy times.
+    """
+    if not jobs:
+        return []
+    gate = asyncio.Semaphore(limit)
+
+    async def guarded(job: Awaitable[Any]) -> Any:
+        async with gate:
+            return await job
+
+    return await asyncio.gather(*(guarded(job) for job in jobs))
+
+
+#: The whole of an article reaches the screener. This is the one length no
+#: article is expected to reach - a guard against a corpus entry that turned out
+#: to be a whole chapter, not a budget for reading the law.
+ARTICLE_CEILING = 40_000
 
 #: Ceiling on lines read for one article. Above it the pass is reported as
 #: partial with the count, which is a limitation; silently reading the first
@@ -153,15 +198,71 @@ class Holdings:
     period_start: date | None
     period_end: date | None
     activities: tuple[str, ...]
+    #: What the registers appear to show this business does, read from the
+    #: file itself. Empty where nothing could be read, which is a real state -
+    #: a case with no premise is screened on its documents alone and says so.
+    trades_in: str = ""
+    #: The checksums of the files behind the documents. Not shown to anybody:
+    #: it is here so the fingerprint changes when a file is replaced by a
+    #: different one with the same number of rows.
+    checksums: tuple[str, ...] = ()
+
+    def fingerprint(self) -> str:
+        """A digest of everything a screening verdict rests on.
+
+        Hashing what the screener is actually shown, rather than naming the
+        things a verdict depends on, is what keeps this from rotting. There is
+        no list to forget to update: the day the screener is told something
+        new, the fingerprint changes because `describe` changed.
+        """
+        material = self.describe() + "\n" + "\n".join(sorted(self.checksums))
+        return hashlib.sha256(material.encode()).hexdigest()[:32]
 
     def describe(self) -> str:
+        """The case as the screener is told it: what it does, then what it holds.
+
+        What it does comes first because it is what most article verdicts turn
+        on. Screening was told only which columns carried data, so a provision
+        about financial services was weighed against a construction company's
+        file on the strength of the columns alone - and the two facts that
+        would settle it, the registered activity and what the registers show
+        the business selling, were both already on this object and shown to
+        nobody.
+        """
+        about = []
+        if self.activities:
+            about.append(f"Registered activity: {', '.join(self.activities)}.")
+        if self.trades_in:
+            about.append(f"What the registers appear to show: {self.trades_in}")
+        if not self.activities and not self.trades_in:
+            about.append("What this business does is not established on this case.")
+
         if not self.datasets:
-            return "Nothing has been uploaded to this case."
-        lines = []
+            return "\n".join([*about, "Nothing has been uploaded to this case."])
+
+        lines = [*about, "", "Documents held:"]
         for name in self.datasets:
             populated = ", ".join(self.fields_with_data.get(name, ())) or "no populated columns"
             lines.append(f"- {name}: {self.row_counts.get(name, 0)} rows; columns carrying data: {populated}")
         return "\n".join(lines)
+
+
+async def _trades_in(session: AsyncSession, case_id: uuid.UUID) -> str:
+    """What the registers appear to show, where a profile was read.
+
+    Read rather than re-derived: the investigation builds this from the sales
+    register earlier in the same round, and deriving it twice would be two
+    readings of one file that can disagree.
+    """
+    profile = await session.scalar(select(BusinessProfile).where(BusinessProfile.case_id == case_id))
+    if profile is None or not profile.read:
+        return ""
+    parts = [profile.activity.strip()]
+    if profile.sells:
+        parts.append("Sells: " + ", ".join(str(item) for item in profile.sells[:8]))
+    if profile.customers:
+        parts.append("Customers: " + ", ".join(str(item) for item in profile.customers[:6]))
+    return " ".join(part for part in parts if part)
 
 
 @dataclass(slots=True)
@@ -204,6 +305,10 @@ class Examination:
     criteria: str = ""
     disqualifying_facts: tuple[str, ...] = ()
     what_would_settle_it: str = ""
+    #: For MEASURE: the probe spec the platform executes. A proposal, and
+    #: nothing more - it is parsed against the documents actually held, and one
+    #: that names a column the file does not carry is refused rather than run.
+    measure: dict = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -233,6 +338,13 @@ class Candidate:
     amount: Decimal = Decimal("0.00")
     vat_at_risk: Decimal = Decimal("0.00")
     what_would_settle_it: str = ""
+    #: Where the rule turned on a quantity rather than on what things are: the
+    #: question as the engine executed it, and what it came back with. Computed
+    #: by the probe engine from parsed rows, never stated by the model that
+    #: proposed the question.
+    measurement: str = ""
+    measured: Decimal | None = None
+    probe_key: str = ""
     #: Facts the article itself states would take a line back out of scope.
     disqualifying_facts: tuple[str, ...] = ()
 
@@ -294,6 +406,12 @@ class Coverage:
     #: because "article 50 was examined" means something different when it
     #: carries four requirements and one of them was untestable.
     provisions: int = 0
+    #: What this verdict was reached against, so a later round can tell whether
+    #: it still stands. Empty on a verdict reached before this was recorded,
+    #: which is re-screened rather than assumed to hold.
+    fingerprint: str = ""
+    #: True where the verdict was carried forward rather than asked again.
+    carried_forward: bool = False
     lines_examined: int = 0
     lines_unclear: int = 0
     candidate: bool = False
@@ -352,7 +470,7 @@ class SweepResult:
 # ----------------------------------------------------------------- holdings
 
 
-async def holdings(session: AsyncSession, case_id: uuid.UUID) -> Holdings:
+async def holdings(session: AsyncSession, case_id: uuid.UUID) -> Holdings:  # noqa: C901
     """What the case holds, by counting. No judgement, no vocabulary.
 
     The screener is told which columns carry data rather than which columns
@@ -418,6 +536,8 @@ async def holdings(session: AsyncSession, case_id: uuid.UUID) -> Holdings:
         period_start=case.tax_period_from if case else None,
         period_end=case.tax_period_to if case else None,
         activities=activities,
+        trades_in=await _trades_in(session, case_id),
+        checksums=tuple(dataset.checksum for dataset in datasets if dataset.checksum),
     )
 
 
@@ -462,17 +582,53 @@ async def _complete(
 
 
 def _article_text(chunk: RegulatoryChunk) -> tuple[str, bool]:
-    """One article as the screener sees it, and whether it was cut."""
+    """One article as the screener sees it, whole, and whether it was cut.
+
+    It used to be cut at 2,600 characters, and the implementing regulations
+    average well above that - so relevance was routinely being decided from
+    about two thirds of a provision. An article whose conditions sit in the part
+    that was dropped gets screened on its opening recitals, and the verdict is
+    recorded as though the article had been read.
+
+    The cut that remains is a guard against a pathological outlier rather than a
+    budget: at these sizes the cost of a whole article is a fraction of a penny,
+    and the thing being bought is whether an obligation is noticed at all.
+    """
     heading = f"{chunk.article_label or chunk.article_number}"
     title = f" - {chunk.article_title}" if chunk.article_title else ""
     body = chunk.text or ""
-    truncated = len(body) > SCREEN_CHARS
+    truncated = len(body) > ARTICLE_CEILING
     if truncated:
-        body = body[:SCREEN_CHARS]
+        body = body[:ARTICLE_CEILING]
     return (
         f"[{chunk.citation_id}] {chunk.document_code} Article {heading}{title}\n{body}",
         truncated,
     )
+
+
+def reusable(stored: Coverage | None, fingerprint: str) -> bool:
+    """Whether a verdict stands without being asked again.
+
+    Two kinds of answer, and they depend on different things.
+
+    An article that imposes no testable obligation on a taxpayer - a definition,
+    a power conferred on the Authority, procedure between other parties - was
+    judged on the article alone. No document anybody uploads later makes it
+    testable, so it never needs re-screening.
+
+    Everything else was judged against the file. "Imposes something and nothing
+    held can test it" is exactly the verdict a new document flips, so it stands
+    only while the file is the one it was judged against.
+
+    A verdict with no fingerprint was reached before any of this was recorded.
+    It is re-screened, because a verdict cannot be carried forward when what it
+    rested on is unknown.
+    """
+    if stored is None or stored.verdict is Verdict.NOT_SCREENED:
+        return False
+    if stored.verdict is Verdict.NO_OBLIGATION:
+        return True
+    return bool(stored.fingerprint) and stored.fingerprint == fingerprint
 
 
 async def screen(
@@ -480,41 +636,65 @@ async def screen(
     case_ref: str,
     articles: Sequence[RegulatoryChunk],
     held: Holdings,
+    previous: dict[str, Coverage] | None = None,
 ) -> dict[str, Coverage]:
     """Every article, judged against what the file contains.
 
     Batched, and each batch's verdicts are matched back by citation identifier
     rather than by position: a model that returns nine verdicts for eight
     articles must not shift the tenth article's answer onto the ninth.
+
+    An article whose last verdict still stands is not asked about again. On a
+    second round where nothing was uploaded that is the whole corpus, and the
+    pass costs nothing - which is what lets this run on every round instead of
+    waiting behind a button.
     """
     period = _period(held)
+    fingerprint = held.fingerprint()
+    carried = previous or {}
+
     out: dict[str, Coverage] = {}
+    pending: list[RegulatoryChunk] = []
     for chunk in articles:
+        stored = carried.get(chunk.citation_id)
+        if reusable(stored, fingerprint):
+            kept = replace(stored, carried_forward=True)
+            out[chunk.citation_id] = kept
+            continue
         out[chunk.citation_id] = Coverage(
             citation_id=chunk.citation_id,
             article_number=chunk.article_number,
             article_title=chunk.article_title,
             document_code=chunk.document_code,
+            fingerprint=fingerprint,
         )
+        pending.append(chunk)
 
-    for start in range(0, len(articles), SCREEN_BATCH):
-        batch = articles[start : start + SCREEN_BATCH]
+    articles = pending
+    batches = [articles[start : start + SCREEN_BATCH] for start in range(0, len(articles), SCREEN_BATCH)]
+    jobs = []
+    for batch in batches:
         rendered = []
         for chunk in batch:
             text, truncated = _article_text(chunk)
             rendered.append(text)
             out[chunk.citation_id].truncated = truncated
-        payload = await _complete(
-            llm,
-            prompts.ARTICLE_SCREENING,
-            case_ref=case_ref,
-            agent="sweep-screening",
-            fields={
-                "period": period,
-                "holdings": held.describe(),
-                "articles": "\n\n".join(rendered),
-            },
+        jobs.append(
+            _complete(
+                llm,
+                prompts.ARTICLE_SCREENING,
+                case_ref=case_ref,
+                agent="sweep-screening",
+                fields={
+                    "period": period,
+                    "holdings": held.describe(),
+                    "articles": "\n\n".join(rendered),
+                },
+            )
         )
+
+    # No batch's verdicts depend on another's, so they are waited on together.
+    for batch, payload in zip(batches, await _in_parallel(jobs), strict=True):
         known = {chunk.citation_id for chunk in batch}
         for entry in payload.get("articles", []):
             if not isinstance(entry, dict):
@@ -628,32 +808,159 @@ async def _lines(
     if dataset is None:
         return [], 0
 
+    model, read = _READABLE[dataset_kind]
     rows = (
         (
             await session.execute(
-                select(RegisterRow)
-                .where(RegisterRow.dataset_id == dataset.id)
-                .order_by(RegisterRow.row_number)
+                select(model).where(model.dataset_id == dataset.id).order_by(model.row_number)
             )
         )
         .scalars()
         .all()
     )
     population = len(rows)
-    lines = [
-        Line(
-            row_id=row.id,
-            ref=row.invoice_number or f"row {row.row_number}",
-            counterparty=row.counterparty_name or "",
-            description=(row.description or "").strip(),
-        )
-        for row in rows
-        # A line with no description says nothing a classifier could read. It
+    lines = []
+    for row in rows:
+        built = read(row)
+        # A line with nothing to read says nothing a classifier could judge. It
         # is left out of the pass and counted in the population, so the share
         # that could not be assessed includes it rather than hiding it.
-        if (row.description or "").strip()
-    ]
+        if built.description:
+            lines.append(built)
     return lines[:MAX_LINES], population
+
+
+def _from_register(row: RegisterRow) -> Line:
+    return Line(
+        row_id=row.id,
+        ref=row.invoice_number or f"row {row.row_number}",
+        counterparty=row.counterparty_name or "",
+        description=(row.description or "").strip(),
+    )
+
+
+def _from_bank(row: BankLine) -> Line:
+    """A bank narrative is a description, and nothing was reading it.
+
+    The line the statement carries is what an auditor reads to tell a customer
+    receipt from a transfer between the taxpayer's own accounts, and a
+    provision about either could never reach it while this only read registers.
+    """
+    return Line(
+        row_id=row.id,
+        ref=f"row {row.row_number}",
+        counterparty=(row.counterparty_ref or "").strip(),
+        description=(row.description or "").strip(),
+    )
+
+
+def _from_customs(row: CustomsDeclarationLine) -> Line:
+    return Line(
+        row_id=row.id,
+        ref=row.declaration_number or row.provisional_number or f"row {row.row_number}",
+        counterparty=(row.trader_name or "").strip(),
+        description=(row.description or "").strip(),
+    )
+
+
+def _from_ledger(row: LedgerAccount) -> Line:
+    """An account's name is the only description a trial balance carries.
+
+    The code travels as the reference so a reading can be pointed at an
+    account, and the name is what the criteria are applied to.
+    """
+    return Line(
+        row_id=row.id,
+        ref=row.gl_account_code or f"row {row.row_number}",
+        counterparty="",
+        description=(row.account_name or "").strip(),
+    )
+
+
+#: Which table holds a document's rows, and how one of them reads as a line.
+#: Registers were the whole of this for a long time, which meant a provision
+#: about what money moved or what crossed the border had nothing to be applied
+#: to however clearly the article described it.
+_READABLE = {
+    DatasetKind.SALES_REGISTER: (RegisterRow, _from_register),
+    DatasetKind.PURCHASE_REGISTER: (RegisterRow, _from_register),
+    DatasetKind.BANK_STATEMENT: (BankLine, _from_bank),
+    DatasetKind.CUSTOMS_IMPORT: (CustomsDeclarationLine, _from_customs),
+    DatasetKind.CUSTOMS_EXPORT: (CustomsDeclarationLine, _from_customs),
+    DatasetKind.TRIAL_BALANCE: (LedgerAccount, _from_ledger),
+}
+
+
+#: Columns whose total is tax rather than consideration. Where a measurable
+#: rule sums one of these, what it measured *is* the tax at stake and is
+#: reported as such; where it sums anything else, the tax effect is not known
+#: from the measurement alone and is left at zero rather than guessed.
+_TAX_COLUMNS = frozenset(
+    {ProbeField.VAT_CHARGED, ProbeField.IMPORT_VAT, ProbeField.NON_RECOVERABLE_AMOUNT}
+)
+
+
+async def _measure_rule(
+    session: AsyncSession,
+    case_id: uuid.UUID,
+    chunk: RegulatoryChunk,
+    record: Coverage,
+    plan: Examination,
+) -> Candidate | str:
+    """A rule that turns on a quantity, answered by the engine.
+
+    Returns the candidate, or a sentence saying why nothing was measured. The
+    sentence matters as much as the candidate: a rule that could not be tested
+    and a rule that was tested and found nothing must never look the same, and
+    this is the only place that distinction is made for the measurable half.
+
+    Three ways it declines, and each is a different thing to tell an auditor:
+
+        no spec        the examiner said the rule was measurable and did not
+                       say how. Nothing to run
+        bad spec       the spec names a column the document does not carry, or
+                       is malformed. Refused by the parser before anything runs
+        no document    the spec is sound and the case does not hold the file.
+                       This is the one an auditor can act on, by asking for it
+    """
+    if not plan.measure:
+        return "the rule was called measurable and no measurement was given."
+
+    payload = {**plan.measure, "key": f"art-{chunk.article_number or 'x'}-{abs(hash(plan.rule)) % 9973}"}
+    payload.setdefault("title", plan.rule or chunk.article_title or "Regulatory measurement")
+    payload.setdefault("question", plan.criteria)
+    payload.setdefault("rationale", record.obligation)
+    try:
+        probe = Probe.from_json(payload)
+    except SpecError as error:
+        return f"the measurement proposed could not be run against this case ({error})."
+
+    ctx = await build_rule_context(session, case_id)
+    result = probe_engine.execute(probe, ctx)
+    if result.status is ProbeStatus.NOT_RUN:
+        return result.skipped_reason or "the document this measurement needs is not on the case."
+
+    candidate = Candidate(
+        citation_id=chunk.citation_id,
+        article_number=chunk.article_number,
+        article_title=chunk.article_title,
+        document_code=chunk.document_code,
+        obligation=record.obligation,
+        rule=plan.rule,
+        criteria=plan.criteria,
+        dataset=probe.dataset.value,
+        population=result.rows_evaluated,
+        lines_examined=result.rows_evaluated,
+        what_would_settle_it=plan.what_would_settle_it,
+        disqualifying_facts=plan.disqualifying_facts,
+        measurement=f"{probe.describe()} - {result.summary}",
+        measured=result.measured,
+        probe_key=probe.key,
+        amount=result.amount_matched or Decimal("0.00"),
+    )
+    if probe.measure in _TAX_COLUMNS and result.amount_matched is not None:
+        candidate.vat_at_risk = result.amount_matched
+    return candidate
 
 
 async def classify(
@@ -676,24 +983,33 @@ async def classify(
     by_ref = {line.ref: line for line in lines}
     activities = ", ".join(held.activities) if held.activities else "not recorded on this case"
 
-    for start in range(0, len(lines), LINE_BATCH):
-        batch = lines[start : start + LINE_BATCH]
-        payload = await _complete(
-            llm,
-            prompts.LINE_CLASSIFICATION,
-            case_ref=case_ref,
-            agent="sweep-classification",
-            fields={
-                "citation": chunk.citation_id,
-                "obligation": record.obligation or "(not stated)",
-                "criteria": plan.criteria,
-                "disqualifying": "\n".join(f"- {f}" for f in plan.disqualifying_facts) or "(none stated)",
-                "activities": activities,
-                "lines": "\n".join(
-                    f"{line.ref} | {line.counterparty} | {line.description}" for line in batch
-                ),
-            },
-        )
+    batches = [lines[start : start + LINE_BATCH] for start in range(0, len(lines), LINE_BATCH)]
+    payloads = await _in_parallel(
+        [
+            _complete(
+                llm,
+                prompts.LINE_CLASSIFICATION,
+                case_ref=case_ref,
+                agent="sweep-classification",
+                fields={
+                    "citation": chunk.citation_id,
+                    "obligation": record.obligation or "(not stated)",
+                    "criteria": plan.criteria,
+                    "disqualifying": "\n".join(f"- {f}" for f in plan.disqualifying_facts)
+                    or "(none stated)",
+                    "activities": activities,
+                    "lines": "\n".join(
+                        f"{line.ref} | {line.counterparty} | {line.description}" for line in batch
+                    ),
+                },
+            )
+            for batch in batches
+        ]
+    )
+
+    # One batch's labels never depend on another's - a line is read against the
+    # article's criteria, not against its neighbours.
+    for batch, payload in zip(batches, payloads, strict=True):
         seen: set[str] = set()
         for entry in payload.get("lines", []):
             if not isinstance(entry, dict):
@@ -762,10 +1078,10 @@ async def quantify(session: AsyncSession, candidate: Candidate, verdicts: Sequen
 # ------------------------------------------------------------------- sweep
 
 
-_DATASETS = {
-    "SALES_REGISTER": DatasetKind.SALES_REGISTER,
-    "PURCHASE_REGISTER": DatasetKind.PURCHASE_REGISTER,
-}
+#: The documents a line-reading plan may name. Every one the platform parses
+#: into rows carrying text: a provision about bank narratives or about what
+#: crossed the border is as readable as one about an invoice line.
+_DATASETS = {kind.value: kind for kind in _READABLE}
 
 
 async def run(
@@ -776,6 +1092,7 @@ async def run(
     case_ref: str,
     document_codes: tuple[str, ...] = (),
     only_articles: tuple[int, ...] = (),
+    previous: dict[str, Coverage] | None = None,
 ) -> SweepResult:
     """Work the corpus against one case's file, article by article.
 
@@ -804,15 +1121,28 @@ async def run(
         result.notes.append("The resolved versions contain no articles to screen.")
         return result
 
-    records = await screen(llm, case_ref, articles, held)
+    records = await screen(llm, case_ref, articles, held, previous=previous)
     result.coverage = [records[a.citation_id] for a in articles]
 
     by_citation = {a.citation_id: a for a in articles}
-    for record in result.coverage:
-        if record.verdict is not Verdict.TESTABLE:
-            continue
+
+    # How to test one article never depends on how another is tested, so every
+    # testable article is worked out at the same time. The reading that follows
+    # stays in order, because it is the stage that touches the database.
+    # A verdict carried forward brings its deep analysis with it: re-reading
+    # the same lines against the same article to reach the same answer is the
+    # cost this exists to avoid. What re-runs is what the evidence changed.
+    testable = [
+        record
+        for record in result.coverage
+        if record.verdict is Verdict.TESTABLE and not record.carried_forward
+    ]
+    derived = await _in_parallel(
+        [examine(llm, case_ref, by_citation[record.citation_id], record, held) for record in testable]
+    )
+
+    for record, plans in zip(testable, derived, strict=True):
         chunk = by_citation[record.citation_id]
-        plans = await examine(llm, case_ref, chunk, record, held)
         if not plans:
             record.reason = (record.reason or "") + " No examination could be derived, so nothing was tested."
             record.verdict = Verdict.NOT_TESTABLE
@@ -827,10 +1157,18 @@ async def run(
             record.method = plan.method
             named = f"{chunk.citation_id} ({plan.rule})" if plan.rule else chunk.citation_id
 
-            # MEASURE rules are handed to the deterministic layer rather than
-            # answered here. A quantity, a date or a threshold is Python's, and
-            # a model asked for one produces a figure nobody can check.
+            # A rule that turns on a quantity is Python's to answer, and for a
+            # long time the comment here said exactly that while the next line
+            # dropped it. The model proposes the question; the engine computes
+            # it; a spec naming a column this case does not hold is refused and
+            # recorded as awaiting evidence rather than answered wrongly.
             if plan.method is not Method.READ_LINES:
+                measured = await _measure_rule(session, case_id, chunk, record, plan)
+                if isinstance(measured, str):
+                    record.reason = f"{record.reason} {named}: {measured}".strip()
+                    continue
+                record.candidate = True
+                result.candidates.append(measured)
                 continue
 
             kind = _DATASETS.get(plan.dataset)

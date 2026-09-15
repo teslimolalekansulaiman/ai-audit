@@ -442,9 +442,29 @@ ARTICLE_SCREENING = PromptTemplate(
     ),
 )
 
+def _probe_vocabulary() -> tuple[str, str]:
+    """Which documents a probe may read and what each carries.
+
+    Read off the parser rather than written beside it. The two drift otherwise,
+    and the drift is silent in the direction that costs most: a model told a
+    document is unreadable does not ask about it, and nothing reports a
+    question that was never put.
+    """
+    from ..probes.spec import DATASET_FIELDS
+
+    names = ", ".join(dataset.value for dataset in DATASET_FIELDS)
+    columns = "\n".join(
+        f"  {dataset.value}: " + ", ".join(sorted(f.value for f in fields))
+        for dataset, fields in DATASET_FIELDS.items()
+    )
+    return names, columns
+
+
+_PROBE_DATASETS, _PROBE_COLUMNS = _probe_vocabulary()
+
 ARTICLE_EXAMINATION = PromptTemplate(
     name="article_examination",
-    version="2.0.0",
+    version="3.0.0",
     system_prompt=(
         f"{_AUDITOR_ROLE}\n\n{_SWEEP_DISCIPLINE}\n\n"
         "One article has been judged testable against this file. Say how it "
@@ -472,7 +492,22 @@ ARTICLE_EXAMINATION = PromptTemplate(
         "or dates.\n"
         "  MEASURE     - the rule turns on a quantity, a date, a rate or a "
         "threshold, which the platform can compute without reading meaning.\n\n"
-        "dataset is one of SALES_REGISTER, PURCHASE_REGISTER, VAT_RETURN.\n\n"
+        "Choose the method the rule actually has. Do not reach for MEASURE "
+        "because a number appears in the article, and do not reach for "
+        "READ_LINES because the rule is hard to express. A rule that needs a "
+        "fact no document on this case carries is neither: say so in "
+        "what_would_settle_it and the platform will record it as awaiting "
+        "evidence rather than test it badly.\n\n"
+        f"dataset is one of: {_PROBE_DATASETS}.\n\n"
+        "For MEASURE only, also return `measure`: a probe spec the platform "
+        "executes. Keys: dataset, shape (COUNT|SUM|SHARE|CONCENTRATION|"
+        "DISTINCT|COMPARE), where, measure, group_by, threshold, and for "
+        "COMPARE an `against` of {dataset, measure, where}. Each document "
+        "carries only its own columns:\n"
+        f"{_PROBE_COLUMNS}\n"
+        "The spec is validated before it runs. A column the named document "
+        "does not carry is refused, and the rule is recorded as awaiting "
+        "evidence rather than answered wrongly.\n\n"
         "criteria states what would mark a line as engaging this rule, in the "
         "article's own terms and without examples of your own. Write it so "
         "that someone reading a transaction description could apply it.\n\n"
