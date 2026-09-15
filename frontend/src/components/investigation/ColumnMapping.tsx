@@ -189,7 +189,14 @@ function FieldRow({
           }
         />
       </div>
-      {binding.note ? <p className="mt-0.5 text-xs text-slate-500">{binding.note}</p> : null}
+      {/* An English sentence with the file's own headings quoted inside it.
+          Stated left-to-right so the sentence keeps its shape whichever way
+          the headings run. */}
+      {binding.note ? (
+        <p dir="ltr" className="mt-0.5 text-xs text-slate-500">
+          {binding.note}
+        </p>
+      ) : null}
 
       <div className="mt-2 flex flex-wrap gap-1.5">
         {binding.candidates.map((candidate) => (
@@ -241,8 +248,17 @@ function ColumnButton({
           : 'bg-white text-slate-600 ring-slate-200 hover:bg-slate-50'
       }`}
     >
-      {label}
-      {hint && !selected ? <span className="ml-1 text-[10px] text-slate-400">{hint}</span> : null}
+      {/* A column heading comes from the taxpayer's file and may run right to
+          left, while the score beside it is Latin digits. Without an isolate
+          the browser reorders the two against each other and an Arabic column
+          at 88% renders as "88م% match". <bdi> keeps each side's direction to
+          itself. */}
+      <bdi>{label}</bdi>
+      {hint && !selected ? (
+        <span className="ml-1 text-[10px] text-slate-400">
+          <bdi>{hint}</bdi>
+        </span>
+      ) : null}
     </button>
   )
 }
