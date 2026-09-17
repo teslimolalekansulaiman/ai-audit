@@ -257,3 +257,39 @@ class TestTheAccountTheWordingNames:
         await receipts.record(session, taxpayer.id, QUESTION, wording, Verdict(Label.ENGAGES))
         read = (await receipts.held_for(session, taxpayer.id, QUESTION)).of(wording.text)
         assert read.account_reference == ""
+
+
+class TestTheReadingsReachTheRulesTheSameWayTheAccountsDo:
+    """A comparison is built from a context, not from a session.
+
+    So a confirmed reading has to arrive on the context the way the taxpayer's
+    tax numbers and bank accounts do - as a fact about the case, established
+    before anything reads it.
+    """
+
+    def test_a_context_with_no_readings_answers_nothing_rather_than_raising(self):
+        from app.domain.money import MaterialityPolicy, TolerancePolicy
+        from app.rules.registry import RuleContext
+
+        ctx = RuleContext(
+            datasets={},
+            tolerance=TolerancePolicy(),
+            materiality=MaterialityPolicy(),
+            round_number=1,
+        )
+        assert ctx.reading(QUESTION, "transfer from ABC") is None
+
+    def test_a_reading_is_found_by_the_wording_however_it_is_spaced(self):
+        from app.domain.money import MaterialityPolicy, TolerancePolicy
+        from app.rules.registry import RuleContext
+
+        read = receipts.Reading("Transfer From ABC", "transfer from abc", Label.ENGAGES, "x", confirmed=True)
+        ctx = RuleContext(
+            datasets={},
+            tolerance=TolerancePolicy(),
+            materiality=MaterialityPolicy(),
+            round_number=1,
+            receipt_readings={QUESTION: {"transfer from abc": read}},
+        )
+        assert ctx.reading(QUESTION, "Transfer  From   ABC") is read
+        assert ctx.reading("RULE-OTHER", "Transfer From ABC") is None

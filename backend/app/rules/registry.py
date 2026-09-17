@@ -336,6 +336,17 @@ class RuleContext:
     #: a transfer from one of them is a transfer, and the same credit described
     #: the same way from an account nobody has established is a claim.
     taxpayer_accounts: frozenset[str] = frozenset()
+    #: What each distinct bank wording was read as, for the questions that have
+    #: been asked of them, keyed question then wording fingerprint. Confirmed
+    #: readings only: an unconfirmed one is a proposal, and a comparison built
+    #: on proposals would report a figure nobody has stood behind.
+    receipt_readings: dict[str, dict[str, object]] = field(default_factory=dict)
+
+    def reading(self, question: str, wording: str | None) -> object | None:
+        """What one wording was read as, for one question."""
+        from ..investigation.receipts import fingerprint
+
+        return self.receipt_readings.get(question, {}).get(fingerprint(wording))
 
     def has(self, *kinds: DatasetKind) -> bool:
         return all(kind in self.datasets for kind in kinds)

@@ -47,7 +47,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..ai.sweep import Criteria, Label, Line
+from ..ai.criteria import Criteria, Label, Line
 from .models import ReceiptReading
 
 #: The question rule 22 puts to the credit side, in the rule's own terms.

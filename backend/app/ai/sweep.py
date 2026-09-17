@@ -90,6 +90,12 @@ from ..probes.spec import Probe, ProbeField, ProbeStatus, SpecError
 from ..rag import indexing, versioning
 from ..rag.models import RegulatoryChunk
 from . import prompts
+from .criteria import (  # noqa: F401 - the sweep is still where callers import these from
+    Criteria,
+    Label,
+    Line,
+    LineVerdict,
+)
 from .parsing import parse_object
 
 #: Articles per screening call. Small enough that each is read rather than
@@ -175,17 +181,6 @@ class Method(StrEnum):
     MEASURE = "MEASURE"
 
 
-class Label(StrEnum):
-    """What one line was taken to be, against one article's criteria."""
-
-    ENGAGES = "ENGAGES"
-    #: Reached by the criteria, but an exception the article states applies.
-    EXCLUDED = "EXCLUDED"
-    NOT_ENGAGED = "NOT_ENGAGED"
-    #: The description does not say enough. Reported, never guessed.
-    UNCLEAR = "UNCLEAR"
-
-
 @dataclass(frozen=True, slots=True)
 class Holdings:
     """What this case's file contains, as the screener is told it.
@@ -265,62 +260,6 @@ async def _trades_in(session: AsyncSession, case_id: uuid.UUID) -> str:
     if profile.customers:
         parts.append("Customers: " + ", ".join(str(item) for item in profile.customers[:6]))
     return " ".join(part for part in parts if part)
-
-
-@dataclass(slots=True)
-class Line:
-    """One register line, as the classifier receives it - without its money."""
-
-    row_id: uuid.UUID
-    ref: str
-    counterparty: str
-    description: str
-
-    def as_prompt(self) -> dict:
-        return {"ref": self.ref, "counterparty": self.counterparty, "description": self.description}
-
-
-@dataclass(slots=True)
-class LineVerdict:
-    row_id: uuid.UUID
-    ref: str
-    label: Label
-    reason: str
-    #: The account, card or ledger reference the description names, copied from
-    #: it. Empty where it names none, which is most lines on most documents.
-    #:
-    #: Read rather than computed, and that is the whole of its use: nothing in
-    #: Python looks for "an account number" in a narrative, because a pattern
-    #: for one would be a pattern for one banking system's numbers and for
-    #: whichever language the line happens to be written in. The model copies
-    #: what is there and Python checks it against what is already known, which
-    #: is membership rather than parsing.
-    account_reference: str = ""
-
-
-@dataclass(slots=True)
-class Examination:
-    """How one *rule* within an article would be tested against this file.
-
-    One article commonly states several requirements, each turning on different
-    facts and each carrying its own exceptions. They are examined separately
-    because collapsing them is how a requirement an article also imposes goes
-    unexamined while the article is recorded as read - and because an entry
-    applied with another rule\'s exceptions produces findings that are wrong.
-    """
-
-    method: Method
-    #: Which of the article\'s requirements this is, in the article\'s terms.
-    #: Empty on an article that really does state only one.
-    rule: str = ""
-    dataset: str = ""
-    criteria: str = ""
-    disqualifying_facts: tuple[str, ...] = ()
-    what_would_settle_it: str = ""
-    #: For MEASURE: the probe spec the platform executes. A proposal, and
-    #: nothing more - it is parsed against the documents actually held, and one
-    #: that names a column the file does not carry is refused rather than run.
-    measure: dict = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -1085,27 +1024,29 @@ async def _measure_rule(
     return candidate
 
 
-@dataclass(frozen=True, slots=True)
-class Criteria:
-    """What a question asks of a line, in the words of whatever is asking.
+@dataclass(slots=True)
+class Examination:
+    """How one *rule* within an article would be tested against this file.
 
-    An article supplies these from its own text. A rule supplies them from its
-    own statement. Nothing below knows which, and that is the whole point: the
-    only vocabulary anywhere is the four verdicts, which are about *engagement*
-    rather than about what a line is. No list of what a purchase may be, or a
-    deposit, exists for either caller to be limited by - which is why the same
-    code works on a document it has never seen and on a question nobody wrote
-    in advance.
+    One article commonly states several requirements, each turning on different
+    facts and each carrying its own exceptions. They are examined separately
+    because collapsing them is how a requirement an article also imposes goes
+    unexamined while the article is recorded as read - and because an entry
+    applied with another rule's exceptions produces findings that are wrong.
     """
 
-    #: What is being applied, for the record. An article's citation, a rule's code.
-    label: str
-    #: The obligation or objective the criteria serve, in its own words.
-    obligation: str
-    #: What would mark a line as engaging. Supplied, never held here.
-    criteria: str
-    #: The facts that take a line back out again.
-    disqualifying: tuple[str, ...] = ()
+    method: Method
+    #: Which of the article's requirements this is, in the article's terms.
+    #: Empty on an article that really does state only one.
+    rule: str = ""
+    dataset: str = ""
+    criteria: str = ""
+    disqualifying_facts: tuple[str, ...] = ()
+    what_would_settle_it: str = ""
+    #: For MEASURE: the probe spec the platform executes. A proposal, and
+    #: nothing more - it is parsed against the documents actually held, and one
+    #: that names a column the file does not carry is refused rather than run.
+    measure: dict = field(default_factory=dict)
 
 
 async def classify(

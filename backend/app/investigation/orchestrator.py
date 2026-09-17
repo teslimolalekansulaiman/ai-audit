@@ -36,7 +36,7 @@ from ..rules.registry import (
     LedgerAccountView,
     LedgerView,
 )
-from . import bank_accounts
+from . import bank_accounts, receipts
 from .account_roles import confirmed_roles
 from .enums import (
     CLEAN_STATUSES,
@@ -443,7 +443,26 @@ async def build_rule_context(
         taxpayer_tin=tin,
         taxpayer_vat_number=vat_number,
         taxpayer_accounts=await _taxpayer_accounts(session, case_id),
+        receipt_readings=await _receipt_readings(session, case_id),
     )
+
+
+async def _receipt_readings(session: AsyncSession, case_id: uuid.UUID) -> dict[str, dict]:
+    """The bank wordings an auditor has agreed a reading for, by question.
+
+    Confirmed only. A reading the model produced and nobody checked is a
+    proposal, and a comparison built on proposals would put a figure on the
+    screen that nobody has stood behind - which is the whole reason the gate
+    is there.
+    """
+    case = await session.get(AuditCase, case_id)
+    if case is None:
+        return {}
+    found: dict[str, dict] = {}
+    for question in (receipts.RECEIPT_QUESTION.label,):
+        held = await receipts.held_for(session, case.taxpayer_id, question)
+        found[question] = held.confirmed
+    return found
 
 
 async def _taxpayer_accounts(session: AsyncSession, case_id: uuid.UUID) -> frozenset[str]:
@@ -546,6 +565,7 @@ async def run_round(
         taxpayer_tin=tin,
         taxpayer_vat_number=vat_number,
         taxpayer_accounts=await _taxpayer_accounts(session, case_id),
+        receipt_readings=await _receipt_readings(session, case_id),
     )
 
     # 2 - execute
