@@ -661,6 +661,20 @@ class ReconciliationKind(StrEnum):
     EXPORTS_VS_SALES = "EXPORTS_VS_SALES"
     IMPORT_VAT_VS_RETURN = "IMPORT_VAT_VS_RETURN"
     IMPORTS_VS_PURCHASES = "IMPORTS_VS_PURCHASES"
+    #: The two import regimes, each against the box that declares it.
+    #:
+    #: They are two comparisons and not one because the return holds two boxes
+    #: and the tax moves differently through each: VAT collected at the border
+    #: is paid and then reclaimed, VAT deferred is declared and reclaimed in
+    #: the same return and never leaves the taxpayer's hands. A single
+    #: comparison against both boxes together would net one regime's shortfall
+    #: against the other's excess and report a case that ties.
+    #:
+    #: Which regime a declaration is under is read from whether the border
+    #: collected tax on it, which is a figure in the file rather than a
+    #: judgement about it.
+    IMPORTS_PAID_VS_RETURN = "IMPORTS_PAID_VS_RETURN"
+    IMPORTS_DEFERRED_VS_RETURN = "IMPORTS_DEFERRED_VS_RETURN"
 
     # --- the money
     BANK_RECEIPTS_VS_SALES = "BANK_RECEIPTS_VS_SALES"
@@ -745,6 +759,8 @@ RECONCILIATION_SIDES: dict[ReconciliationKind, ReconciliationSide] = {
     ReconciliationKind.EXPORTS_VS_SALES: ReconciliationSide.BORDER,
     ReconciliationKind.IMPORT_VAT_VS_RETURN: ReconciliationSide.BORDER,
     ReconciliationKind.IMPORTS_VS_PURCHASES: ReconciliationSide.BORDER,
+    ReconciliationKind.IMPORTS_PAID_VS_RETURN: ReconciliationSide.BORDER,
+    ReconciliationKind.IMPORTS_DEFERRED_VS_RETURN: ReconciliationSide.BORDER,
     ReconciliationKind.BANK_RECEIPTS_VS_SALES: ReconciliationSide.CASH,
     ReconciliationKind.BANK_PAYMENTS_VS_PURCHASES: ReconciliationSide.CASH,
 }

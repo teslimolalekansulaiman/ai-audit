@@ -363,6 +363,71 @@ _BORDER: tuple[ReconSpec, ...] = (
         legal=("Art. 49",),
     ),
     ReconSpec(
+        kind=ReconciliationKind.IMPORTS_PAID_VS_RETURN,
+        title="Imports cleared with VAT paid at the border, against the box that declares them",
+        availability=ReconciliationAvailability.READY,
+        requires=frozenset({DatasetKind.VAT_RETURN, DatasetKind.CUSTOMS_IMPORT}),
+        why=(
+            "Input tax on an import is deductible against the value the border assessed. The "
+            "declaration is the authority's own record of that value, so a box standing above it "
+            "is a deduction resting on something customs did not see."
+        ),
+        means=(
+            "The two directions are not the same statement. The box above the declarations is "
+            "value deducted that no clearance supports - the direction worth asking about, and "
+            "the one this rule exists for. The declarations above the box are imports that "
+            "cleared and were not deducted, which costs the taxpayer rather than the authority "
+            "and is ordinarily a timing or eligibility matter."
+        ),
+        explains=(
+            "Duty and other charges assessed at the border, which the invoice never carried",
+            "Goods cleared in one period and deducted in another",
+            "Imports not deducted at all, because the input tax was not recoverable",
+        ),
+        next_step=(
+            "Where the box stands above the declarations, work the excess: it is value claimed "
+            "with no clearance behind it, not a valuation difference."
+        ),
+        request_if_unresolved=(
+            "The customs clearance documents for the period, and the supplier invoices behind them."
+        ),
+        unlocked_by=(DocumentKind.CUSTOMS_IMPORT, DocumentKind.VAT_RETURN),
+        legal=("Art. 49",),
+    ),
+    ReconSpec(
+        kind=ReconciliationKind.IMPORTS_DEFERRED_VS_RETURN,
+        title="Imports cleared with VAT deferred, against the box that declares them",
+        availability=ReconciliationAvailability.READY,
+        requires=frozenset({DatasetKind.VAT_RETURN, DatasetKind.CUSTOMS_IMPORT}),
+        why=(
+            "Where the border collected no tax, the taxpayer accounts for it on the return "
+            "instead. Nothing was paid at clearance, so the return is the only record that the "
+            "tax was ever accounted for at all - and the declarations are the only independent "
+            "measure of how much should have been."
+        ),
+        means=(
+            "Kept apart from the paid regime rather than added to it. The tax moves differently "
+            "through each - collected and reclaimed against declared and reclaimed in the same "
+            "return - and one comparison against both boxes together would net a shortfall in "
+            "one against an excess in the other and report a case that ties."
+        ),
+        explains=(
+            "Duty and other charges assessed at the border, which the invoice never carried",
+            "Goods cleared in one period and accounted for in another",
+            "A declaration on which the border collected nothing for a reason other than "
+            "deferral, such as an exemption or a suspended regime",
+        ),
+        next_step=(
+            "Where the declarations stand above the box, the excess is import value on which "
+            "nothing was collected at the border and nothing was accounted for on the return."
+        ),
+        request_if_unresolved=(
+            "The customs clearance documents for the period, and the deferral authorisation."
+        ),
+        unlocked_by=(DocumentKind.CUSTOMS_IMPORT, DocumentKind.VAT_RETURN),
+        legal=("Art. 49",),
+    ),
+    ReconSpec(
         kind=ReconciliationKind.EXPORTS_VS_RETURN,
         title="Export declarations against the return's export sales",
         availability=ReconciliationAvailability.PARTIAL,
@@ -751,8 +816,7 @@ _POPULATIONS: tuple[ReconSpec, ...] = (
             "Tax accounted for and only partly deductible",
         ),
         next_step=(
-            "Work the identified lines first; completeness of the population is a separate "
-            "hypothesis."
+            "Work the identified lines first; completeness of the population is a separate hypothesis."
         ),
         request_if_unresolved="The affected lines and their supplier evidence.",
         needs=(TREATMENTS_CONFIRMED,),

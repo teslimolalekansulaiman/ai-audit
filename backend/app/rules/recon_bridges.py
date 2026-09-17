@@ -18,6 +18,7 @@ catalogue remains the one statement of what exists.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from decimal import Decimal
 
 from ..domain.accounts import AccountRole
@@ -34,7 +35,7 @@ from .reconciliation import (
     purchase_bridge,
     sales_bridge,
 )
-from .registry import LedgerAccountView, LedgerView, RuleContext
+from .registry import CustomsView, LedgerAccountView, LedgerView, RuleContext
 
 # The five that existed before the catalogue. Registered rather than rewritten.
 builds(ReconciliationKind.SALES)(sales_bridge)
@@ -153,6 +154,132 @@ def import_vat_vs_return(ctx: RuleContext) -> Bridge | None:
         # nothing stated a figure, which is not evidence that nothing was paid.
         bridge.reconstructed = None
     return bridge
+
+
+@dataclass(frozen=True, slots=True)
+class _Regime:
+    """One import regime's declarations, and what could not be assigned to either.
+
+    Which regime a declaration is under is read from whether the border
+    collected tax on it: a figure the file states, not a judgement about what
+    the goods were. A line stating nothing at all is neither - the file has not
+    said - and it is counted apart rather than folded into the larger group,
+    because a blank silently read as a nil would move value into the deferred
+    regime and report a deduction the taxpayer never claimed.
+    """
+
+    value: Decimal
+    duty: Decimal
+    lines: int
+    #: Declarations that state no VAT figure, so neither regime can claim them.
+    unstated: int
+    unstated_value: Decimal
+
+
+def _regimes(imports: CustomsView) -> tuple[_Regime, _Regime] | None:
+    """The declarations split by whether the border collected tax.
+
+    Returns nothing where the register carries no VAT column at all. Every line
+    would then look like a deferral, which would put the whole population
+    against the wrong box and report the paid box as entirely unsupported -
+    a confident finding drawn from a column the export happened not to include.
+    """
+    if "import_vat" in (imports.missing_fields or ()):
+        return None
+
+    paid = [line for line in imports.lines if (line.import_vat or ZERO) > ZERO]
+    deferred = [line for line in imports.lines if line.import_vat == ZERO]
+    unstated = [line for line in imports.lines if line.import_vat is None]
+    unstated_value = _sum(line.customs_value for line in unstated)
+
+    def regime(lines: list) -> _Regime:
+        return _Regime(
+            value=_sum(line.customs_value for line in lines),
+            duty=_sum(line.customs_duty for line in lines),
+            lines=len(lines),
+            unstated=len(unstated),
+            unstated_value=unstated_value,
+        )
+
+    return regime(paid), regime(deferred)
+
+
+def _sum(values) -> Decimal:
+    return quantise(sum((value or ZERO for value in values), ZERO))
+
+
+def _regime_bridge(
+    kind: ReconciliationKind, label: str, declared: Decimal | None, regime: _Regime, box: str
+) -> Bridge:
+    """One regime against the box that declares it.
+
+    Duty is named rather than summed into the reconstructed side. The border
+    assesses it on top of the value and the tax base includes it, but whether
+    the taxpayer put the bare value or the assessed base in the box is a
+    property of how they complete the form - and deciding that for them would
+    be inventing an accounting convention. Named, it is visible and the auditor
+    reads the bridge either way.
+    """
+    bridge = Bridge(
+        kind=kind,
+        label=label,
+        declared=declared,
+        reconstructed=regime.value,
+        declared_source=f"VAT return, {box}",
+        reconstructed_source=(
+            f"Import register, {regime.lines} declaration line(s) on which the border "
+            f"{'collected' if kind is ReconciliationKind.IMPORTS_PAID_VS_RETURN else 'collected no'} "
+            f"tax, sum of the value customs assessed"
+        ),
+    )
+    if regime.duty:
+        bridge.items.append(
+            BridgeItem(
+                ExplanationCategory.CLASSIFICATION,
+                "Duty assessed at the border, which the tax base includes and no invoice carries",
+                regime.duty,
+                "Import register, duty column",
+            )
+        )
+    return bridge
+
+
+@builds(ReconciliationKind.IMPORTS_PAID_VS_RETURN)
+def imports_paid_vs_return(ctx: RuleContext) -> Bridge | None:
+    """Imports cleared with tax collected, against the box that declares them."""
+    vat_return, imports = ctx.vat_return(), ctx.imports()
+    if vat_return is None or imports is None:
+        return None
+    split = _regimes(imports)
+    if split is None:
+        return None
+    paid, _ = split
+    return _regime_bridge(
+        ReconciliationKind.IMPORTS_PAID_VS_RETURN,
+        "Imports with VAT paid at customs",
+        vat_return.amount("imports_vat_at_customs"),
+        paid,
+        "imports subject to VAT paid at customs",
+    )
+
+
+@builds(ReconciliationKind.IMPORTS_DEFERRED_VS_RETURN)
+def imports_deferred_vs_return(ctx: RuleContext) -> Bridge | None:
+    """Imports cleared with nothing collected, against the box that declares them."""
+    vat_return, imports = ctx.vat_return(), ctx.imports()
+    if vat_return is None or imports is None:
+        return None
+    split = _regimes(imports)
+    if split is None:
+        return None
+    _, deferred = split
+    return _regime_bridge(
+        ReconciliationKind.IMPORTS_DEFERRED_VS_RETURN,
+        "Imports with VAT deferred to the return",
+        vat_return.amount("imports_reverse_charge"),
+        deferred,
+        "imports subject to VAT accounted for through reverse charge",
+    )
 
 
 @builds(ReconciliationKind.IMPORTS_VS_PURCHASES)
