@@ -180,10 +180,17 @@ def _met(ctx: RuleContext, condition: Precondition) -> bool:
     if condition.key == "MOVEMENT_STATED":
         ledger = ctx.ledger()
         return ledger is not None and ledger.states_movement
-    # RECEIPTS_CLASSIFIED, GOODS_EXPORTS_ISOLATED, GOODS_CLASSIFIED. Each needs
-    # a semantic classification this platform does not perform yet. They are
-    # declared rather than omitted so the screen can say which analysis is
-    # missing, and they must never become a document request.
+    # RECEIPTS_CLASSIFIED, TREATMENTS_CONFIRMED, RESTRICTED_IDENTIFIED,
+    # GOODS_CLASSIFIED. Each needs a semantic classification this platform does
+    # not perform yet. They are declared rather than omitted so the screen can
+    # say which analysis is missing, and they must never become a document
+    # request.
+    #
+    # The bar for one of these is that no useful test survives without it, not
+    # that the comparison would be sharper with it. A fifth sat here holding
+    # the export comparison on every case for a separation the return already
+    # makes, and a comparison held for something it did not need reported
+    # nothing at all for as long as it stood.
     return False
 
 

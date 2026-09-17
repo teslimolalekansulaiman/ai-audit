@@ -115,19 +115,6 @@ RECEIPTS_CLASSIFIED = Precondition(
     ),
 )
 
-#: Zero-rated sales cover exported goods and a good deal else - exported
-#: services, international transport, qualifying supplies. Customs evidence
-#: speaks for the goods only, and comparing it to the whole box measures two
-#: different populations.
-GOODS_EXPORTS_ISOLATED = Precondition(
-    key="GOODS_EXPORTS_ISOLATED",
-    blocker=Blocker.CAPABILITY,
-    says=(
-        "Zero-rated sales have not been separated into exported goods and everything else. Customs "
-        "evidence speaks for goods; the rest of the box is supported another way."
-    ),
-)
-
 #: A register's own treatment column is the taxpayer's word in the taxpayer's
 #: language. Reading `RC` or `عكسي` as the reverse charge needs a vocabulary,
 #: and a vocabulary works for the registers it was written against.
@@ -377,7 +364,7 @@ _BORDER: tuple[ReconSpec, ...] = (
     ),
     ReconSpec(
         kind=ReconciliationKind.EXPORTS_VS_RETURN,
-        title="Export declarations against the return's zero-rated sales",
+        title="Export declarations against the return's export sales",
         availability=ReconciliationAvailability.PARTIAL,
         requires=frozenset({DatasetKind.VAT_RETURN, DatasetKind.CUSTOMS_EXPORT}),
         why=(
@@ -386,21 +373,26 @@ _BORDER: tuple[ReconSpec, ...] = (
             "rated one."
         ),
         means=(
-            "Exact equality is not expected until exported goods have been separated from the "
-            "rest of the zero-rated box. Until then the comparison bounds the question rather "
-            "than answering it."
+            "Not an equality, and the two directions do not mean the same thing. Customs above "
+            "the box is goods that left the country and appear nowhere in what the taxpayer "
+            "declared as exports. The box above customs is the part of the export claim no "
+            "declaration supports - which is ordinary where services were exported and is the "
+            "evidence question where they were not. Either way the residual bounds a population "
+            "rather than measuring an error, and nothing here says which of its causes applies."
         ),
         explains=(
-            "Zero-rated services and other zero-rated supplies inside the same box",
+            "Exported services and international transport, declared in the same box and never "
+            "crossing a border on a declaration",
             "Goods shipped in one period and invoiced in another",
             "Customs value against commercial value",
+            "Goods exported through an agent or on a customer's own declaration",
         ),
         next_step=(
-            "Isolate the goods exports, then test the unsupported remainder against the evidence "
-            "conditions for zero rating."
+            "Take the residual as the population to work, not as a figure to assess. Where the "
+            "box exceeds customs, establish what part of it is services before testing the rest "
+            "against the evidence conditions for zero rating."
         ),
         request_if_unresolved="The customs, commercial and transport evidence for the affected supplies.",
-        needs=(GOODS_EXPORTS_ISOLATED,),
         unlocked_by=(DocumentKind.CUSTOMS_EXPORT, DocumentKind.VAT_RETURN),
         legal=("Art. 32", "Art. 33"),
     ),

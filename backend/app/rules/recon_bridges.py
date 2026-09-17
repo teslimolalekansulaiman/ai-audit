@@ -188,22 +188,40 @@ def imports_vs_purchases(ctx: RuleContext) -> Bridge | None:
 
 @builds(ReconciliationKind.EXPORTS_VS_RETURN)
 def exports_vs_return(ctx: RuleContext) -> Bridge | None:
-    """Customs exports against the return's zero-rated box.
+    """Customs exports against the return's export box.
 
-    Reached only once exported goods have been separated from the rest of the
-    zero-rated population; the runner holds it until then. Written now so that
-    separation is the only thing this waits on.
+    This was held on every case until now, by a precondition asking for zero-
+    rated sales to be separated into exported goods and everything else. The
+    return already separates them: exports are their own box, apart from
+    zero-rated domestic sales, so the population this reads was never the
+    undivided one the precondition described.
+
+    What the box does hold besides goods is exported services and international
+    transport, which leave no declaration behind because nothing crossed a
+    border to be declared. That is narrow enough to name, and naming it is the
+    difference between a comparison that bounds a question and one that
+    declines to ask it. So the comparison runs, and what it can conclude is
+    stated per direction in the catalogue rather than asserted here.
+
+    Deliberately no explanatory item. The services component is real and its
+    size is unknown, and an item carrying the whole residual would close the
+    bridge and report a match - turning the one question this exists to raise
+    into a clean screen.
     """
     vat_return, exports = ctx.vat_return(), ctx.exports()
     if vat_return is None or exports is None:
         return None
+    declared = vat_return.amount("exports")
+    lines = len(exports.lines)
     return Bridge(
         kind=ReconciliationKind.EXPORTS_VS_RETURN,
         label="Exports declared against exports cleared",
-        declared=vat_return.amount("exports"),
+        declared=declared,
         reconstructed=exports.total_value,
-        declared_source="VAT return, exports",
-        reconstructed_source="Export register, sum of the value customs assessed",
+        declared_source="VAT return, exports box",
+        reconstructed_source=(
+            f"Export register, {lines} declaration line(s), sum of the value customs assessed"
+        ),
     )
 
 
