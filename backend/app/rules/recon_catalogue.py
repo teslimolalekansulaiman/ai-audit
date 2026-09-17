@@ -514,13 +514,18 @@ _BOOKS: tuple[ReconSpec, ...] = (
         why="Ties the accounting VAT position to the net position that was filed.",
         means=(
             "A closing liability is not the same thing as a period's return liability. This "
-            "comparison needs a roll-forward before a difference means anything at all."
+            "comparison needs a roll-forward before a difference means anything at all. Read the "
+            "basis before the figure: where the books keep a net VAT account this is what the "
+            "taxpayer stated, and where they do not it is the output and input control accounts "
+            "set against each other, which is the comparison assembling a figure the books never "
+            "posted."
         ),
         explains=(
             "The opening balance carried in",
             "Payments made and refunds received during the period",
             "Prior-period liabilities",
             "Journals and corrections",
+            "A net position the books never posted, worked out at period end",
         ),
         next_step=(
             "Build the roll-forward. A raw balance difference here is almost always the opening position."

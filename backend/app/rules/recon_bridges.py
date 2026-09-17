@@ -374,14 +374,64 @@ def books_input_vat(ctx: RuleContext) -> Bridge | None:
 
 @builds(ReconciliationKind.BOOKS_NET_VAT)
 def books_net_vat(ctx: RuleContext) -> Bridge | None:
-    return _vat_books_bridge(
-        ctx,
+    """The net position the books carry, against the net the return declares.
+
+    Written out rather than sharing the control-account helper, for two reasons
+    that both matter only here.
+
+    **Two bases, and the stronger one first.** Where the books keep a net VAT
+    account, the movement on it is the position the taxpayer stated. Where they
+    do not - and many charts do not, because the net is worked out at period end
+    rather than posted anywhere - it is the output control less the input
+    control, which is the same figure arrived at the way the books arrive at it.
+    Declining because the first is absent would have declined on a charting
+    convention. Which basis was used is said, because they are not equally
+    strong evidence: one is the taxpayer's own statement of the figure and the
+    other is this comparison assembling it.
+
+    **The sign is information here and nowhere else.** Output tax and input tax
+    are magnitudes put against boxes that state magnitudes. The net is a
+    direction: positive is owed to the authority and negative is reclaimable,
+    on the return and in the books alike. Taking its magnitude would report a
+    taxpayer reclaiming a million as differing from the books by two million.
+    """
+    ledger, vat_return = ctx.ledger(), ctx.vat_return()
+    if ledger is None or vat_return is None:
+        return None
+
+    declared = vat_return.vat("net_vat_due")
+    if declared is None:
+        return None
+
+    stated = ledger.by_role(AccountRole.VAT_PAYABLE, AccountRole.VAT_RECEIVABLE)
+    booked = _movement(stated)
+    if booked is not None:
+        source = (
+            f"Trial balance, {len(stated)} VAT payable or receivable account(s), "
+            f"{_basis(ledger, stated)}"
+        )
+    else:
+        charged = ledger.by_role(AccountRole.VAT_OUTPUT)
+        deducted = ledger.by_role(AccountRole.VAT_INPUT)
+        output, inputs = _movement(charged), _movement(deducted)
+        if output is None and inputs is None:
+            return None
+        # Credits less debits, from _movement, on both. Output stands in credit
+        # so it arrives positive and input stands in debit so it arrives
+        # negative, which makes the net their sum rather than their difference.
+        booked = quantise((output or ZERO) + (inputs or ZERO))
+        source = (
+            f"Trial balance, no net VAT account: {len(charged)} output and {len(deducted)} input "
+            f"control account(s) set against each other, {_basis(ledger, charged + deducted)}"
+        )
+
+    return Bridge(
         kind=ReconciliationKind.BOOKS_NET_VAT,
         label="The net VAT position in the books against the return",
-        roles=(AccountRole.VAT_PAYABLE, AccountRole.VAT_RECEIVABLE),
-        boxes=("net_vat_due",),
-        declared_source="VAT return, net VAT payable",
-        noun="VAT payable or receivable",
+        declared=declared,
+        reconstructed=booked,
+        declared_source="VAT return, net VAT due or reclaimable",
+        reconstructed_source=source,
     )
 
 

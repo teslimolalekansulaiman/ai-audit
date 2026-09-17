@@ -339,6 +339,14 @@ class Candidate:
     population: int = 0
     amount: Decimal = Decimal("0.00")
     vat_at_risk: Decimal = Decimal("0.00")
+    #: Which columns the two figures were summed from, in the words the
+    #: population states them in. Carried because the populations are no longer
+    #: all registers: an amount summed from a register line, from the value
+    #: customs assessed and from a movement on an account are three different
+    #: claims, and a bare figure presents them as one. It also says where the
+    #: population carries no VAT of its own, so a zero there reads as a column
+    #: the file does not have rather than as tax measured at nothing.
+    valued_on: str = ""
     what_would_settle_it: str = ""
     #: Where the rule turned on a quantity rather than on what things are: the
     #: question as the engine executed it, and what it came back with. Computed
@@ -381,6 +389,7 @@ class Candidate:
             "unassessed_percent": str(self.unassessed_share),
             "amount": str(self.amount),
             "vat_at_risk": str(self.vat_at_risk),
+            "valued_on": self.valued_on,
             "disqualifying_facts": list(self.disqualifying_facts),
             "what_would_settle_it": self.what_would_settle_it,
             "examples": [{"ref": v.ref, "reason": v.reason} for v in self.engaged[:5]],
@@ -1148,13 +1157,103 @@ async def classify(
     return verdicts
 
 
+def _register_money(rows: Sequence[object]) -> tuple[Decimal, Decimal, str]:
+    return (
+        quantise(sum((row.amount_excl_vat or Decimal(0) for row in rows), start=Decimal(0))),
+        quantise(sum((row.vat_charged or Decimal(0) for row in rows), start=Decimal(0))),
+        "amounts excluding VAT, with the VAT the register states beside them",
+    )
+
+
+def _customs_money(rows: Sequence[object]) -> tuple[Decimal, Decimal, str]:
+    return (
+        quantise(sum((row.customs_value or Decimal(0) for row in rows), start=Decimal(0))),
+        quantise(sum((row.import_vat or Decimal(0) for row in rows), start=Decimal(0))),
+        "the value customs assessed, with the VAT paid at the border beside it",
+    )
+
+
+def _bank_money(rows: Sequence[object]) -> tuple[Decimal, Decimal, str]:
+    return (
+        quantise(
+            sum(
+                (
+                    abs((row.deposit_amount or Decimal(0)) - (row.withdrawal_amount or Decimal(0)))
+                    for row in rows
+                ),
+                start=Decimal(0),
+            )
+        ),
+        Decimal("0.00"),
+        "the money that moved on each line. A bank statement states no VAT, so nothing here "
+        "measures tax and the tax figure is not a measurement",
+    )
+
+
+def _account_money(rows: Sequence[object]) -> tuple[Decimal, Decimal, str]:
+    """What a group of accounts moved by, each magnitude counted once.
+
+    Magnitudes rather than a signed sum, because the accounts an article
+    engages need not stand on the same side: a revenue credit and an expense
+    debit both hold money, and adding them would net one against the other and
+    report a population smaller than either.
+    """
+    total = Decimal(0)
+    stated = False
+    for row in rows:
+        if row.period_debit is not None or row.period_credit is not None:
+            stated = True
+            total += abs((row.period_debit or Decimal(0)) - (row.period_credit or Decimal(0)))
+            continue
+        closing = (row.closing_debit or Decimal(0)) - (row.closing_credit or Decimal(0))
+        opening = (row.opening_debit or Decimal(0)) - (row.opening_credit or Decimal(0))
+        total += abs(closing - opening)
+    basis = (
+        "the period's movement on each account"
+        if stated
+        else "the change in each account's balance across the period"
+    )
+    return (
+        quantise(total),
+        Decimal("0.00"),
+        f"{basis}. An account carries no VAT of its own, so nothing here measures tax and the "
+        "tax figure is not a measurement",
+    )
+
+
+#: How each readable population states its money. Registers were the whole of
+#: this, which meant a provision engaged against the books, the bank or the
+#: border was valued by a query that matched none of its rows and reported its
+#: exposure as zero - an answer indistinguishable from a population worth
+#: nothing, on every article that reached past the two registers.
+_VALUED: dict[DatasetKind, tuple[type, object]] = {
+    DatasetKind.SALES_REGISTER: (RegisterRow, _register_money),
+    DatasetKind.PURCHASE_REGISTER: (RegisterRow, _register_money),
+    DatasetKind.TAXPAYER_IMPORTS: (RegisterRow, _register_money),
+    DatasetKind.TAXPAYER_EXPORTS: (RegisterRow, _register_money),
+    DatasetKind.BANK_STATEMENT: (BankLine, _bank_money),
+    DatasetKind.CUSTOMS_IMPORT: (CustomsDeclarationLine, _customs_money),
+    DatasetKind.CUSTOMS_EXPORT: (CustomsDeclarationLine, _customs_money),
+    DatasetKind.TRIAL_BALANCE: (LedgerAccount, _account_money),
+}
+
+
 async def quantify(session: AsyncSession, candidate: Candidate, verdicts: Sequence[LineVerdict]) -> Candidate:
     """The money, computed here, from the rows the classifier named.
+
+    Read from whichever table the population came out of. The candidate already
+    carries the dataset its plan named, so the rows are fetched from the model
+    that holds them and summed by the columns that model states - never from
+    anything the classifier returned, which saw descriptions with the amounts
+    taken out.
 
     ``vat_at_risk`` is the VAT *recorded on the engaged lines*, not an
     assessment: one line may aggregate two supplies, and whether the deduction
     actually falls away turns on facts the register does not carry. Naming it
-    for what it is keeps the claim no wider than what was tested.
+    for what it is keeps the claim no wider than what was tested. Where the
+    population states no VAT at all - a bank statement, a trial balance - the
+    figure is zero and ``valued_on`` says it was never measured, because a
+    silent zero there reads as tax that was looked for and found to be nil.
     """
     candidate.engaged = [v for v in verdicts if v.label is Label.ENGAGES]
     candidate.excluded = [v for v in verdicts if v.label is Label.EXCLUDED]
@@ -1164,17 +1263,25 @@ async def quantify(session: AsyncSession, candidate: Candidate, verdicts: Sequen
     if not candidate.engaged:
         return candidate
 
+    valued = _VALUED.get(_DATASETS.get(candidate.dataset))
+    if valued is None:
+        candidate.valued_on = (
+            f"{candidate.dataset or 'the population'} was read for its descriptions and this "
+            "engine holds no way to value its rows, so no amount is claimed."
+        )
+        return candidate
+
+    model, money = valued
     rows = (
         (
             await session.execute(
-                select(RegisterRow).where(RegisterRow.id.in_([v.row_id for v in candidate.engaged]))
+                select(model).where(model.id.in_([v.row_id for v in candidate.engaged]))
             )
         )
         .scalars()
         .all()
     )
-    candidate.amount = quantise(sum((row.amount_excl_vat or Decimal(0) for row in rows), start=Decimal(0)))
-    candidate.vat_at_risk = quantise(sum((row.vat_charged or Decimal(0) for row in rows), start=Decimal(0)))
+    candidate.amount, candidate.vat_at_risk, candidate.valued_on = money(rows)
     return candidate
 
 

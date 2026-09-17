@@ -104,6 +104,7 @@ async def store(
                 population=candidate.population,
                 amount=candidate.amount,
                 vat_at_risk=candidate.vat_at_risk,
+                valued_on=candidate.valued_on,
             )
         )
 

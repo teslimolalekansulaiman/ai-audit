@@ -2223,6 +2223,14 @@ class RegulatoryCandidate(Base):
     #: aggregate two supplies, and whether the deduction falls away turns on
     #: evidence the register does not hold.
     vat_at_risk: Mapped[Decimal] = _money(nullable=False, default=Decimal("0.00"))
+    #: Which columns the two figures above were summed from, in the words the
+    #: population states them in. The populations are not all registers: a
+    #: provision can engage the books, the bank or a customs declaration, and
+    #: an amount from an account's movement is a different claim from an amount
+    #: from an invoice line. It also says where the population carries no VAT
+    #: column, so the zero above reads as a column the file does not have
+    #: rather than as tax that was measured and came to nothing.
+    valued_on: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
 
     created_at: Mapped[datetime] = _now()
 

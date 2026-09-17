@@ -388,6 +388,19 @@ function QuestionRow({
             </Field>
           ) : null}
 
+          {/* Which columns the amount and the tax figure were summed from. A
+              provision can engage the books, the bank or a customs declaration
+              as readily as an invoice line, and those state their money in
+              different columns - so the figure beside the question means
+              something different depending on where it came from. It also says
+              where the population carries no VAT column at all, which is the
+              case a bare 0.00 would otherwise read as tax measured at nothing. */}
+          {detail(hypothesis, 'figures_summed_from') ? (
+            <Field label="Figures summed from">
+              {detail(hypothesis, 'figures_summed_from')}
+            </Field>
+          ) : null}
+
           {detail(hypothesis, 'would_settle_it') ? (
             <Field label="What would settle it">{detail(hypothesis, 'would_settle_it')}</Field>
           ) : null}

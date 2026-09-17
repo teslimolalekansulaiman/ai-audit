@@ -284,10 +284,19 @@ class TestQuantificationIsPython:
     def test_quantify_reads_amounts_from_the_database_not_the_payload(self):
         source = SWEEP.read_text(encoding="utf-8")
         body = source.split("async def quantify")[1]
-        assert "select(RegisterRow)" in body, (
+        assert "await session.execute(" in body and "select(model)" in body, (
             "quantify no longer reads the rows it is summing. An amount that came from a "
             "model's output is a figure nobody can check."
         )
+
+    def test_every_population_the_sweep_can_read_is_one_it_can_value(self):
+        """The defect this guards is silent. A provision engaged against the
+        books or the bank was valued by a query written for the register table,
+        matched none of its rows, and reported its exposure as zero - which on
+        a list ordered by tax at stake is indistinguishable from a population
+        worth nothing."""
+        unvalued = [kind.value for kind in sweep._READABLE if kind not in sweep._VALUED]
+        assert not unvalued, unvalued
 
 
 class TestTheSweepDegradesRatherThanPretends:

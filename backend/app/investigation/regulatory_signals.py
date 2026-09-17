@@ -138,6 +138,12 @@ def _statement(candidate: RegulatoryCandidate) -> str:
         parts.append(
             f". A further {unclear} line(s) could not be decided either way from their descriptions"
         )
+    if candidate.valued_on and not candidate.vat_at_risk:
+        # A population with no VAT column of its own. Said in the statement
+        # rather than only in the detail, because the question sits in a list
+        # ordered by tax at stake and a reader seeing it at the bottom would
+        # otherwise conclude the tax had been measured and found to be nil.
+        parts.append(f". The figures on it are {candidate.valued_on}")
     return "".join(parts).strip() + "."
 
 
@@ -163,6 +169,13 @@ def to_signal(candidate: RegulatoryCandidate) -> Signal | None:
         # evidence the register does not hold.
         "vat_impact": f"{candidate.vat_at_risk:.2f}",
     }
+    if candidate.valued_on:
+        # Which columns the two figures came from. Shown beside them rather
+        # than left to the reader, because the populations are not all
+        # registers: an amount from an account's movement and an amount from an
+        # invoice line are different claims, and on a population carrying no
+        # VAT column at all the tax figure is not a measurement.
+        detail["figures_summed_from"] = candidate.valued_on
     if candidate.rule:
         detail["rule"] = candidate.rule
     if candidate.disqualifying_facts:
