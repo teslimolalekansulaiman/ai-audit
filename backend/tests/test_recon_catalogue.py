@@ -277,26 +277,47 @@ class TestTheComparisonsTheGuideAddedToday:
         assert notes.bridge.reconstructed == D("200.00"), "only one names an invoice on the file"
 
 
-class TestTheMigrationAndTheCodeAgree:
-    def test_every_kind_and_status_is_in_the_migration(self):
-        import importlib.util
-        from pathlib import Path
+def _migrations_touching(enum_name: str):
+    """Every migration module that adds a value to one Postgres enum.
 
-        path = (
-            Path(__file__).resolve().parents[1]
-            / "alembic"
-            / "versions"
-            / "0047_reconciliation_says_what_it_concluded.py"
-        )
-        spec = importlib.util.spec_from_file_location("migration_0047", path)
+    Across all of them rather than the one that created the type, because a
+    kind added later is added by a later migration and a test pinned to the
+    first would report the second as missing from a deployment that has it.
+    """
+    import importlib.util
+    from pathlib import Path
+
+    versions = Path(__file__).resolve().parents[1] / "alembic" / "versions"
+    for path in sorted(versions.glob("*.py")):
+        if enum_name not in path.read_text():
+            continue
+        spec = importlib.util.spec_from_file_location(f"migration_{path.stem}", path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
+        yield module
+
+
+class TestTheMigrationAndTheCodeAgree:
+    def test_every_kind_and_status_is_in_the_migration(self):
+        """A kind in Python and not in the enum raises on the first round that
+        stores it, on a deployment, long after the tests were green."""
+        declared: set[str] = set()
+        statuses: set[str] = set()
+        for module in _migrations_touching("reconciliation_kind"):
+            # The migration that created the type lists its members; the ones
+            # that widen it list (enum, value) pairs. Both shapes, because both
+            # exist and neither is going to be rewritten as the other.
+            declared |= set(getattr(module, "_KINDS", ()))
+            statuses |= set(getattr(module, "_STATUSES", ()))
+            for enum_name, value in getattr(module, "_VALUES", ()):
+                if enum_name == "reconciliation_kind":
+                    declared.add(value)
 
         original = {"SALES", "PURCHASE", "OUTPUT_VAT", "INPUT_VAT", "NET_VAT"}
-        assert set(module._KINDS) | original == {k.value for k in ReconciliationKind}, (
+        assert declared | original == {k.value for k in ReconciliationKind}, (
             "a reconciliation kind exists in the code and not in the enum a deployment will have"
         )
-        assert set(module._STATUSES) == {s.value for s in ReconciliationStatus}
+        assert statuses == {s.value for s in ReconciliationStatus}
 
 
 @pytest.mark.parametrize("kind", [k for k in ReconciliationKind if builder_for(k)])

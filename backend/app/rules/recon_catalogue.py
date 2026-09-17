@@ -82,6 +82,25 @@ ROLES_CONFIRMED = Precondition(
     says="The trial balance accounts have not been classified. Settle what each account is for.",
 )
 
+#: A balance that moved from 400 to 600 moved by 200 net, and that is all a
+#: two-column trial balance can ever say. Two of the comparisons below need one
+#: side of the movement on its own - what customers were billed, what stock went
+#: out - and a net figure cannot answer either: a receivable that was billed a
+#: million and collected a million moved by nothing.
+#:
+#: EVIDENCE rather than CAPABILITY, because the analysis is written and it is the
+#: file that is short. No document is attached to it, so it never turns into a
+#: request on its own: which trial balance to ask for is a judgement about the
+#: taxpayer's system, and the sentence says what to ask for rather than assuming.
+MOVEMENT_STATED = Precondition(
+    key="MOVEMENT_STATED",
+    blocker=Blocker.EVIDENCE,
+    says=(
+        "The trial balance states balances only. Debits and credits for the period are needed "
+        "separately here, and a change in balance nets them against each other."
+    ),
+)
+
 #: A bank total put straight against declared sales is the commonest way to
 #: manufacture a finding from nothing: the credit side holds customer receipts,
 #: transfers between the taxpayer's own accounts, loans, refunds and owner
@@ -414,21 +433,22 @@ _BORDER: tuple[ReconSpec, ...] = (
 _BOOKS: tuple[ReconSpec, ...] = (
     ReconSpec(
         kind=ReconciliationKind.BOOKS_REVENUE,
-        title="Revenue in the books against sales, exports and other income",
+        title="Revenue, advances and other income in the books against sales",
         availability=ReconciliationAvailability.READY,
         requires=frozenset({DatasetKind.TRIAL_BALANCE, DatasetKind.SALES_REGISTER}),
         why=(
             "An independent completeness check over revenue: can what the books recorded be "
-            "explained by domestic sales, exports and identified other income?"
+            "explained by domestic sales, exports, advances taken and identified other income?"
         ),
         means=(
             "Revenue in the books above the VAT populations is a completeness question, not "
-            "undeclared sales. Exports, other income, timing and accounting-only entries all sit "
-            "in the gap before anything unexplained does."
+            "undeclared sales. Exports, other income, advances, timing and accounting-only "
+            "entries all sit in the gap before anything unexplained does."
         ),
         explains=(
             "Zero-rated, exempt and out-of-scope revenue",
             "Other income that is not a taxable supply",
+            "Money taken before the supply, which is billed before it is earned",
             "Accounting entries with no supply behind them",
             "Revenue recognised in a period the register bills in another",
         ),
@@ -560,6 +580,72 @@ _BOOKS: tuple[ReconSpec, ...] = (
         needs=(ROLES_CONFIRMED,),
         unlocked_by=(DocumentKind.PURCHASE_REGISTER, DocumentKind.TRIAL_BALANCE),
         legal=("Art. 49",),
+    ),
+    ReconSpec(
+        kind=ReconciliationKind.BOOKS_RECEIVABLES,
+        title="What customers were billed against sales declared, tax included",
+        availability=ReconciliationAvailability.READY,
+        requires=frozenset({DatasetKind.TRIAL_BALANCE, DatasetKind.VAT_RETURN}),
+        why=(
+            "The receivables account is where a credit sale lands whatever the register says, so "
+            "the period's debits on it are an independent count of what was billed - drawn from "
+            "the books rather than from the population the return was compiled from."
+        ),
+        means=(
+            "Billings, not revenue: the debit side of a receivable is the gross invoiced amount "
+            "including tax, which is why it goes against sales including VAT and not against the "
+            "net boxes. It is also not every sale. A business that takes cash never debits a "
+            "receivable for it, so the books side reads low by exactly the cash trade and that "
+            "shortfall is the expected shape rather than a finding."
+        ),
+        explains=(
+            "Cash and card sales that never pass through a receivable",
+            "Non-trade debtors posted to the same account group",
+            "Invoices raised in the period for supplies declared in another",
+            "Bad debts and write-offs posted against the debit side",
+        ),
+        next_step=(
+            "Establish the cash-sale proportion before reading the difference. Only a receivables "
+            "side above declared sales points the other way, and that is the one worth pursuing."
+        ),
+        request_if_unresolved="The receivables ledger showing the period's invoicing.",
+        needs=(ROLES_CONFIRMED, MOVEMENT_STATED),
+        unlocked_by=(DocumentKind.TRIAL_BALANCE, DocumentKind.VAT_RETURN),
+        legal=("Art. 20", "Art. 45"),
+    ),
+    ReconSpec(
+        kind=ReconciliationKind.BOOKS_INVENTORY_VS_SALES,
+        title="Stock that left the warehouse against supplies declared",
+        availability=ReconciliationAvailability.READY,
+        requires=frozenset({DatasetKind.TRIAL_BALANCE, DatasetKind.VAT_RETURN}),
+        why=(
+            "Goods leaving stock and no supply declared for them is the shape of an unrecorded "
+            "sale. Inventory credits count what went out of the door from the books' own side, "
+            "independently of anything the sales register was compiled from."
+        ),
+        means=(
+            "The two sides are on different bases and the comparison is a bound, not an equality: "
+            "stock is credited at cost and a supply is declared at its selling price, so a trading "
+            "business is expected to show sales above stock released and the gap between them is "
+            "gross margin. This can therefore only fail in one direction. Stock released above "
+            "declared sales is what it tests; anything else it reads as the margin, and it proves "
+            "nothing at all about a business whose margin is wide."
+        ),
+        explains=(
+            "Gross margin between cost and selling price",
+            "Stock written off, scrapped or lost rather than sold",
+            "Goods issued to production rather than to a customer",
+            "Samples, gifts and internal consumption",
+            "Stock released in the period for a supply declared in another",
+        ),
+        next_step=(
+            "Where stock released exceeds declared sales, the inventory movement report is the "
+            "next evidence: the question is what the goods were issued for."
+        ),
+        request_if_unresolved="The inventory movement report for the period.",
+        needs=(ROLES_CONFIRMED, MOVEMENT_STATED),
+        unlocked_by=(DocumentKind.TRIAL_BALANCE, DocumentKind.VAT_RETURN),
+        legal=("Art. 14", "Art. 15"),
     ),
     ReconSpec(
         kind=ReconciliationKind.BOOKS_OTHER_INCOME,

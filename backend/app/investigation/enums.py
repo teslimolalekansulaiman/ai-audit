@@ -597,6 +597,15 @@ class ReconciliationKind(StrEnum):
     BOOKS_FIXED_ASSETS = "BOOKS_FIXED_ASSETS"
     BOOKS_INVENTORY = "BOOKS_INVENTORY"
     BOOKS_OTHER_INCOME = "BOOKS_OTHER_INCOME"
+    #: What customers were billed, read off the receivables account rather than
+    #: off any register. The one comparison here that needs the period's debits
+    #: on their own: a receivable's net movement is billings less collections,
+    #: and collections have nothing to do with what was declared.
+    BOOKS_RECEIVABLES = "BOOKS_RECEIVABLES"
+    #: Stock that left, against supplies declared. Distinct from BOOKS_INVENTORY,
+    #: which asks whether purchases became cost of sales; this asks whether the
+    #: goods that went out the door were sold to somebody the return knows about.
+    BOOKS_INVENTORY_VS_SALES = "BOOKS_INVENTORY_VS_SALES"
 
     # --- goods across the border
     EXPORTS_VS_RETURN = "EXPORTS_VS_RETURN"
@@ -680,7 +689,9 @@ RECONCILIATION_SIDES: dict[ReconciliationKind, ReconciliationSide] = {
     ReconciliationKind.BOOKS_NET_VAT: ReconciliationSide.BOOKS,
     ReconciliationKind.BOOKS_FIXED_ASSETS: ReconciliationSide.BOOKS,
     ReconciliationKind.BOOKS_INVENTORY: ReconciliationSide.BOOKS,
+    ReconciliationKind.BOOKS_INVENTORY_VS_SALES: ReconciliationSide.BOOKS,
     ReconciliationKind.BOOKS_OTHER_INCOME: ReconciliationSide.BOOKS,
+    ReconciliationKind.BOOKS_RECEIVABLES: ReconciliationSide.BOOKS,
     ReconciliationKind.EXPORTS_VS_RETURN: ReconciliationSide.BORDER,
     ReconciliationKind.EXPORTS_VS_SALES: ReconciliationSide.BORDER,
     ReconciliationKind.IMPORT_VAT_VS_RETURN: ReconciliationSide.BORDER,

@@ -1183,6 +1183,12 @@ _MEASURES: dict[ReconciliationKind, str] = {
     ReconciliationKind.BOOKS_NET_VAT: "tax",
     ReconciliationKind.BOOKS_FIXED_ASSETS: "movement",
     ReconciliationKind.BOOKS_INVENTORY: "movement",
+    # Both read one side of an account's movement against the return. Not a
+    # base and not a tax: what customers were billed carries its tax inside it,
+    # and stock released is stated at cost, so neither pairs with a tax-level
+    # comparison the way a base does.
+    ReconciliationKind.BOOKS_RECEIVABLES: "movement",
+    ReconciliationKind.BOOKS_INVENTORY_VS_SALES: "movement",
     ReconciliationKind.BANK_RECEIPTS_VS_SALES: "base",
     ReconciliationKind.BANK_PAYMENTS_VS_PURCHASES: "base",
     ReconciliationKind.REVERSE_CHARGE_VS_RETURN: "tax",
@@ -1237,6 +1243,8 @@ _BRIDGE_LABELS: dict[ReconciliationKind, str] = {
     ReconciliationKind.BOOKS_NET_VAT: "The net VAT position in the books",
     ReconciliationKind.BOOKS_FIXED_ASSETS: "Capital imports and fixed assets",
     ReconciliationKind.BOOKS_INVENTORY: "Purchases, inventory and cost of sales",
+    ReconciliationKind.BOOKS_INVENTORY_VS_SALES: "Stock released against supplies declared",
+    ReconciliationKind.BOOKS_RECEIVABLES: "Customers billed against supplies declared",
     ReconciliationKind.BOOKS_OTHER_INCOME: "Other income and its treatment",
     ReconciliationKind.BANK_RECEIPTS_VS_SALES: "Customer receipts against revenue",
     ReconciliationKind.BANK_PAYMENTS_VS_PURCHASES: "Supplier payments against purchases",

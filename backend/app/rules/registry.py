@@ -239,6 +239,21 @@ class LedgerView:
         """Whether every account on this trial balance has been settled."""
         return bool(self.accounts) and not self.awaiting_a_role
 
+    @property
+    def states_movement(self) -> bool:
+        """Whether the file states the period's debits and credits, not only balances.
+
+        The difference between two balances is a net figure, and a comparison
+        that needs one side of the movement on its own cannot be drawn from it:
+        a receivable billed a million and collected a million moved by nothing.
+        Asked of the file rather than of any one account, because a trial
+        balance carries these columns or it does not.
+        """
+        return any(
+            account.period_debit is not None or account.period_credit is not None
+            for account in self.accounts
+        )
+
 
 @dataclass(slots=True)
 class CustomsLineView:

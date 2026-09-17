@@ -22,6 +22,7 @@ from decimal import Decimal
 
 from ..domain.accounts import AccountRole
 from ..domain.money import ZERO, quantise
+from ..domain.vat_return import OUTPUT_VAT_BOXES, TOTAL_COMPONENTS
 from ..investigation.enums import DatasetKind, ExplanationCategory, ReconciliationKind
 from .recon_runner import builds
 from .reconciliation import (
@@ -76,6 +77,47 @@ def _movement(accounts: list[LedgerAccountView]) -> Decimal | None:
             ZERO,
         )
     )
+
+
+def _one_side(accounts: list[LedgerAccountView], *, debit: bool) -> Decimal | None:
+    """The period's debits, or its credits, on their own.
+
+    Read from the movement columns and from nothing else. A change in balance is
+    the two sides already netted against each other and cannot be separated back
+    out - an account billed a million and settled a million moved by nothing -
+    so an account stating no movement contributes nothing here rather than a
+    figure inferred from its balances. Returns None where no account in the
+    group stated any movement at all, which is the difference between a group
+    that moved by zero and a group that said nothing.
+    """
+    stated = [a for a in accounts if a.period_debit is not None or a.period_credit is not None]
+    if not stated:
+        return None
+    return quantise(
+        sum(((a.period_debit if debit else a.period_credit) or ZERO for a in stated), ZERO)
+    )
+
+
+def _declared_sales(vat_return: object) -> Decimal | None:
+    """Every supply the return declares, before tax.
+
+    From the total the form states where it states one, and from the boxes that
+    make it up where it does not. Returns None where neither is stated, because
+    a return that declared nothing and a return whose sales section was never
+    filled in are not the same document.
+    """
+    stated = vat_return.amount("total_sales")
+    if stated is not None:
+        return stated
+    parts = [vat_return.amount(box) for box in TOTAL_COMPONENTS["total_sales"]]
+    if all(part is None for part in parts):
+        return None
+    return quantise(sum((part for part in parts if part is not None), ZERO))
+
+
+def _declared_output_vat(vat_return: object) -> Decimal:
+    """Tax on the supplies declared. Only the boxes that carry any."""
+    return quantise(sum(((vat_return.vat(box) or ZERO) for box in OUTPUT_VAT_BOXES), ZERO))
 
 
 def _basis(ledger: LedgerView, accounts: list[LedgerAccountView]) -> str:
@@ -242,6 +284,24 @@ def books_revenue(ctx: RuleContext) -> Bridge | None:
                 "Trial balance, accounts confirmed as other income",
             )
         )
+    advances = ledger.by_role(AccountRole.ADVANCES_RECEIVED)
+    taken = _movement(advances)
+    if advances and taken:
+        # Money taken before the supply sits in a liability and not in revenue,
+        # while the tax point can fall on the payment - so it is billed in a
+        # period the books have not recognised it in. Negative because it lands
+        # on the register's side of this comparison and not on the books'. The
+        # net movement rather than the credits alone, so an advance released
+        # into revenue this period moves the item back the other way, which is
+        # the direction that case genuinely runs in.
+        bridge.items.append(
+            BridgeItem(
+                ExplanationCategory.TIMING,
+                f"Net movement on {len(advances)} advance account(s): money taken before the supply",
+                -taken,
+                "Trial balance, accounts confirmed as advances received",
+            )
+        )
     return bridge
 
 
@@ -365,6 +425,112 @@ def books_inventory(ctx: RuleContext) -> Bridge | None:
                 f"Movement on {len(inventory)} inventory account(s): stock bought and not yet sold",
                 built,
                 "Trial balance, accounts confirmed as inventory",
+            )
+        )
+    return bridge
+
+
+@builds(ReconciliationKind.BOOKS_RECEIVABLES)
+def books_receivables(ctx: RuleContext) -> Bridge | None:
+    """What customers were billed in the period, against what the return declares.
+
+    The debits alone, never the net movement: a receivable rises by what was
+    invoiced and falls by what was collected, and collections say nothing about
+    what was declared. The runner has already established the file states its
+    movement columns, so this reads them without a fallback - there is no
+    honest one, because the two sides are indistinguishable inside a balance.
+
+    Gross on both sides. A receivable is debited with the invoice total, tax
+    included, so the return side is its sales plus the output tax on them.
+    """
+    ledger, vat_return = ctx.ledger(), ctx.vat_return()
+    if ledger is None or vat_return is None:
+        return None
+
+    receivables = ledger.by_role(AccountRole.RECEIVABLES)
+    billed = _one_side(receivables, debit=True)
+    if billed is None:
+        return None
+
+    net = _declared_sales(vat_return)
+    if net is None:
+        return None
+
+    return Bridge(
+        kind=ReconciliationKind.BOOKS_RECEIVABLES,
+        label="Customers billed against supplies declared",
+        declared=billed,
+        reconstructed=quantise(net + _declared_output_vat(vat_return)),
+        declared_source=(
+            f"Trial balance, {len(receivables)} receivable account(s), debits for the period"
+        ),
+        reconstructed_source="VAT return, total sales with the output tax on them",
+    )
+
+
+@builds(ReconciliationKind.BOOKS_INVENTORY_VS_SALES)
+def books_inventory_vs_sales(ctx: RuleContext) -> Bridge | None:
+    """Stock that left against supplies declared: a bound, not an equality.
+
+    Inventory is credited when goods go out, so the period's credits count what
+    left the warehouse - at cost, which is what makes this a bound. A business
+    selling at a margin declares more than its stock cost, so the gap between
+    the two sides is that margin and it is named as such. What the comparison
+    actually tests is the other direction: stock released above everything the
+    return declares is stock that went out with no supply behind it.
+
+    Two things are put on the same basis first. Goods coming back debit stock
+    rather than reversing the credit, so the credits are gross of returns while
+    the return's boxes are net of them - and sales returns are added back so
+    the two sides count the same movements.
+    """
+    ledger, vat_return = ctx.ledger(), ctx.vat_return()
+    if ledger is None or vat_return is None:
+        return None
+
+    inventory = ledger.by_role(AccountRole.INVENTORY)
+    released = _one_side(inventory, debit=False)
+    if released is None:
+        return None
+
+    declared = _declared_sales(vat_return)
+    if declared is None:
+        return None
+
+    bridge = Bridge(
+        kind=ReconciliationKind.BOOKS_INVENTORY_VS_SALES,
+        label="Stock released against supplies declared",
+        declared=released,
+        reconstructed=declared,
+        declared_source=(
+            f"Trial balance, {len(inventory)} inventory account(s), credits for the period"
+        ),
+        reconstructed_source="VAT return, total sales",
+    )
+
+    contra = ledger.by_role(AccountRole.REVENUE_CONTRA)
+    returned = _one_side(contra, debit=True) or ZERO
+    if returned:
+        bridge.items.append(
+            BridgeItem(
+                ExplanationCategory.CREDIT_NOTE,
+                f"Sales returns across {len(contra)} account(s), added back so both sides count "
+                "the goods that went out",
+                returned,
+                "Trial balance, accounts confirmed as sales returns and discounts",
+            )
+        )
+
+    comparable = quantise(declared + returned)
+    margin = quantise(comparable - released)
+    if margin > ZERO:
+        share = f", {(margin / comparable * 100):.1f}% of the supplies declared" if comparable else ""
+        bridge.items.append(
+            BridgeItem(
+                ExplanationCategory.CLASSIFICATION,
+                f"Gross margin between stock at cost and supplies at selling price{share}",
+                -margin,
+                "Derived: the supplies declared, less the cost of the stock released for them",
             )
         )
     return bridge

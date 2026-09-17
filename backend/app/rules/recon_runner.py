@@ -177,6 +177,9 @@ def _met(ctx: RuleContext, condition: Precondition) -> bool:
     if condition.key == "ROLES_CONFIRMED":
         ledger = ctx.ledger()
         return ledger is not None and ledger.roles_confirmed
+    if condition.key == "MOVEMENT_STATED":
+        ledger = ctx.ledger()
+        return ledger is not None and ledger.states_movement
     # RECEIPTS_CLASSIFIED, GOODS_EXPORTS_ISOLATED, GOODS_CLASSIFIED. Each needs
     # a semantic classification this platform does not perform yet. They are
     # declared rather than omitted so the screen can say which analysis is
