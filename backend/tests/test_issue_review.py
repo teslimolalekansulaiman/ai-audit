@@ -214,3 +214,81 @@ class TestTheRecommendationReachesTheScreen:
         for item in reassessments:
             if item["recommended_document_kind"]:
                 assert item["recommended_action"] == "ASK_FOR_DOCUMENT", item["flag_code"]
+
+
+class TestAnAskThatBelongsToNoIssue:
+    """What the checks and the reading between them did not cover.
+
+    Before this, an auditor who noticed something outside every rule had two
+    options: attach the ask to the nearest issue that half fits, which leaves an
+    evidence request filed against a rule that was never the point, or write the
+    taxpayer their own email, which the case never sees.
+    """
+
+    async def test_it_joins_the_same_request_as_every_other_ask(self, client, investigated):
+        flags = (await client.get(f"/api/cases/{investigated}/investigation/flags")).json()["flags"]
+        from_issue = (
+            await client.post(
+                f"/api/cases/{investigated}/investigation/flags/{flags[0]['flag_id']}/ask",
+                json={"ask_kind": "INFORMATION", "question": "About this issue?"},
+            )
+        ).json()
+        on_the_case = (
+            await client.post(
+                f"/api/cases/{investigated}/investigation/ask",
+                json={"ask_kind": "INFORMATION", "question": "About nothing any check raised?"},
+            )
+        ).json()
+        assert on_the_case["request_number"] == from_issue["request_number"]
+        assert on_the_case["pending_items"] == 2
+
+    async def test_it_settles_no_issue_because_it_is_about_none(self, client, investigated):
+        """Nothing is decided by it. An ask that quietly marked an unrelated
+        issue as answered would be worse than no ask at all."""
+        before = (
+            await client.get(f"/api/cases/{investigated}/investigation/review-status")
+        ).json()
+        await client.post(
+            f"/api/cases/{investigated}/investigation/ask",
+            json={"ask_kind": "INFORMATION", "question": "Something nobody checked."},
+        )
+        after = (await client.get(f"/api/cases/{investigated}/investigation/review-status")).json()
+        assert after["decided"] == before["decided"]
+        assert after["pending_questions"] == before["pending_questions"] + 1
+
+    async def test_the_same_two_shapes_are_refused_the_same_way(self, client, investigated):
+        missing_kind = await client.post(
+            f"/api/cases/{investigated}/investigation/ask",
+            json={"ask_kind": "DOCUMENT", "question": "The statements."},
+        )
+        assert missing_kind.status_code == 422
+
+        both = await client.post(
+            f"/api/cases/{investigated}/investigation/ask",
+            json={
+                "ask_kind": "INFORMATION",
+                "question": "Why?",
+                "document_kind": "BANK_STATEMENT",
+            },
+        )
+        assert both.status_code == 422
+
+    async def test_it_reaches_the_letter_the_review_drafts(self, client, investigated):
+        await client.post(
+            f"/api/cases/{investigated}/investigation/ask",
+            json={"ask_kind": "INFORMATION", "question": "Who are the three largest suppliers?"},
+        )
+        await _decide_all(client, investigated)
+        body = (
+            await client.post(
+                f"/api/cases/{investigated}/investigation/review-complete", json={}
+            )
+        ).json()
+        assert body["items_drafted"] == 1
+        letters = (
+            await client.get(f"/api/cases/{investigated}/investigation/correspondence")
+        ).json()
+        drafted = next(
+            letter for letter in letters["items"] if letter["id"] == body["correspondence_id"]
+        )
+        assert "Who are the three largest suppliers?" in drafted["body"]

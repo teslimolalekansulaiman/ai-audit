@@ -158,6 +158,7 @@ export function AnalysisTab({
                 caseId={caseId}
                 round={round}
                 view={questions}
+                kindOptions={kindOptions}
                 onRefresh={() => { setDecided((n) => n + 1); onRefresh() }}
               />
             ) : null}

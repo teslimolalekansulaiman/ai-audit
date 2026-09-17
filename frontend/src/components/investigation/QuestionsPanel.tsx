@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import { PRIORITY_STYLES, documentLabel, humanise, sar } from '../../investigation/display'
-import type { Hypothesis, HypothesisState, InvestigationView } from '../../investigation/types'
+import type {
+  AskKind, DocumentKindOption, Hypothesis, HypothesisState, InvestigationView,
+} from '../../investigation/types'
 import { Chip, EmptyState, Notice, Panel } from './primitives'
 
 /**
@@ -112,11 +114,15 @@ export function QuestionsPanel({
   caseId,
   round,
   view,
+  kindOptions = [],
   onRefresh,
 }: {
   caseId: string
   round: number | null
   view: InvestigationView
+  //: For the picker behind "ask for a document". Passed down rather than
+  //  fetched: the workspace already holds this fixed list.
+  kindOptions?: DocumentKindOption[]
   onRefresh: () => void
 }) {
   const [busy, setBusy] = useState(false)
@@ -250,9 +256,11 @@ export function QuestionsPanel({
                 key={item.id}
                 caseId={caseId}
                 hypothesis={item}
+                kindOptions={kindOptions}
                 isOpen={item.id === openId}
                 onToggle={() => setOpenId(item.id === openId ? null : item.id)}
                 onDecided={onRefresh}
+                onRefresh={onRefresh}
               />
             ))}
           </ul>
@@ -270,19 +278,27 @@ export function QuestionsPanel({
 function QuestionRow({
   caseId,
   hypothesis,
+  kindOptions,
   isOpen,
   onToggle,
   onDecided,
+  onRefresh,
 }: {
   caseId: string
   hypothesis: Hypothesis
+  kindOptions: DocumentKindOption[]
   isOpen: boolean
   onToggle: () => void
   onDecided: () => void
+  onRefresh: () => void
 }) {
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  //: Which ask composer is open, and what the last one became. Without the
+  //  second, pressing the button looks like it did nothing.
+  const [asking, setAsking] = useState<AskKind | null>(null)
+  const [asked, setAsked] = useState<string | null>(null)
 
   async function decide(state: HypothesisState) {
     if (!reason.trim()) {
@@ -498,15 +514,13 @@ function QuestionRow({
                 placeholder="Confirmed against the contract file."
               />
               {error ? <p className="mt-1 text-xs text-rose-600">{error}</p> : null}
-              <div className="mt-2 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => decide('DISMISSED')}
-                  disabled={busy}
-                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-white disabled:opacity-50"
-                >
-                  Not an issue
-                </button>
+              {/* The same four actions an issue carries. Where an observation
+                  came from says nothing about what can be done with it, and a
+                  panel that only offered "confirm" or "dismiss" sent an auditor
+                  who wanted to ask the taxpayer something to another screen to
+                  do it — which is how the ask lost its link to the thing that
+                  prompted it. */}
+              <div className="mt-2 flex flex-wrap justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => decide('CONFIRMED')}
@@ -515,7 +529,45 @@ function QuestionRow({
                 >
                   Confirm as a finding
                 </button>
+                <button
+                  type="button"
+                  onClick={() => decide('DISMISSED')}
+                  disabled={busy}
+                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-white disabled:opacity-50"
+                >
+                  Not a finding
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAsking(asking === 'INFORMATION' ? null : 'INFORMATION')}
+                  disabled={busy}
+                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-white disabled:opacity-50"
+                >
+                  Ask for information
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAsking(asking === 'DOCUMENT' ? null : 'DOCUMENT')}
+                  disabled={busy}
+                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-white disabled:opacity-50"
+                >
+                  Ask for a document
+                </button>
               </div>
+
+              {asking ? (
+                <ObservationAsk
+                  caseId={caseId}
+                  askKind={asking}
+                  kindOptions={kindOptions}
+                  subject={hypothesis.statement}
+                  onCancel={() => setAsking(null)}
+                  onAsked={(message) => { setAsking(null); setAsked(message); onRefresh() }}
+                  onError={setError}
+                />
+              ) : null}
+
+              {asked ? <p className="mt-2 text-xs text-emerald-700">{asked}</p> : null}
             </div>
           )}
         </div>
@@ -541,6 +593,109 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
     <div>
       <p className="text-xs font-medium text-slate-700">{label}</p>
       <p className="mt-0.5 text-xs text-slate-600">{children}</p>
+    </div>
+  )
+}
+
+
+/**
+ * Asking the taxpayer something about one observation.
+ *
+ * It joins the case's pending request like every other ask and leaves in the
+ * same letter. An observation is not a flag, so there is nothing to attach the
+ * item to - which is exactly why the case-level ask exists: the alternative is
+ * filing it against the nearest issue that half fits.
+ */
+function ObservationAsk({
+  caseId, askKind, kindOptions, subject, onCancel, onAsked, onError,
+}: {
+  caseId: string
+  askKind: AskKind
+  kindOptions: DocumentKindOption[]
+  subject: string
+  onCancel: () => void
+  onAsked: (message: string) => void
+  onError: (message: string | null) => void
+}) {
+  const [question, setQuestion] = useState('')
+  const [documentKind, setDocumentKind] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function send() {
+    onError(null)
+    if (!question.trim()) { onError('Say what is being asked for.'); return }
+    if (askKind === 'DOCUMENT' && !documentKind) { onError('Name the document.'); return }
+    setBusy(true)
+    try {
+      const result = await investigationApi.askOnTheCase(caseId, {
+        askKind,
+        question: question.trim(),
+        documentKind: askKind === 'DOCUMENT' ? documentKind : null,
+        // The observation's own sentence, so the record says what prompted it.
+        rationale: `Asked about: ${subject}`,
+      })
+      onAsked(
+        `Added to ${result.requestNumber}. ${result.pendingItems} item(s) waiting — nothing is sent `
+        + 'until you finish the review.',
+      )
+    } catch (cause) {
+      onError(cause instanceof Error ? cause.message : 'The ask was not recorded.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="mt-2 rounded-lg border border-slate-200 bg-white p-3">
+      {askKind === 'DOCUMENT' ? (
+        <label className="block">
+          <span className="text-[11px] font-medium text-slate-600">Which document</span>
+          <select
+            value={documentKind}
+            onChange={(event) => setDocumentKind(event.target.value)}
+            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+          >
+            <option value="">Choose a document…</option>
+            {kindOptions.map((option) => (
+              <option key={option.value} value={option.value}>{option.label}</option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+
+      <label className="mt-2 block">
+        <span className="text-[11px] font-medium text-slate-600">
+          {askKind === 'DOCUMENT' ? 'What is wanted, and for what period' : 'The question'}
+        </span>
+        <textarea
+          value={question}
+          onChange={(event) => setQuestion(event.target.value)}
+          rows={2}
+          placeholder={askKind === 'DOCUMENT'
+            ? 'The purchase invoices for the seven lines.'
+            : 'What were these purchases for?'}
+          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+        />
+      </label>
+
+      <div className="mt-2 flex justify-end gap-2">
+        <button
+          type="button"
+          onClick={onCancel}
+          disabled={busy}
+          className="rounded-lg px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-100 disabled:opacity-50"
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          onClick={() => void send()}
+          disabled={busy}
+          className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+        >
+          {busy ? 'Adding…' : 'Add to the request'}
+        </button>
+      </div>
     </div>
   )
 }
