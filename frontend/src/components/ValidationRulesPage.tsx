@@ -8,6 +8,8 @@ import type {
   ValidationRuleGroup,
 } from '../types'
 import { ChevronIcon } from './Icons'
+import { NewRuleModal } from './NewRuleModal'
+import { EMPTY_DRAFT, type RuleDraft } from './newRuleDraft'
 import { StateNotice } from './StateNotice'
 
 /**
@@ -32,6 +34,10 @@ export function ValidationRulesPage() {
   const [families, setFamilies] = useState<RuleFamily[] | null>(null)
   const [active, setActive] = useState<CheckFamily>('VALIDATION')
   const [error, setError] = useState<string | null>(null)
+  const [writing, setWriting] = useState(false)
+  // Held at the page rather than in the dialog, so closing it to go and look at
+  // an existing check does not throw away what the auditor had written.
+  const [draft, setDraft] = useState<RuleDraft>(EMPTY_DRAFT)
   // Which sections the reader has opened or closed. An override map rather
   // than the open set itself, so the sensible default - the first group with
   // checks in it, per tab - is derived while rendering instead of written back
@@ -63,18 +69,29 @@ export function ValidationRulesPage() {
   // Opened by default, so a tab shows a table rather than a row of closed
   // headings. Keyed by family so switching tabs does not carry one tab's open
   // sections onto another's.
+  // Every document any family groups by, named once. The empty group - the one
+  // for checks that read no single document - is not a document and is left out.
+  const documentChoices = (families?.[0]?.groups ?? [])
+    .filter((group) => group.documentKind)
+    .map((group) => ({ value: group.documentKind, label: group.label }))
+
   const firstWithChecks = shown?.groups.find((group) => group.rules.length > 0)?.documentKind
   const isOpen = (group: ValidationRuleGroup) =>
     open.get(`${active}:${group.documentKind}`) ?? group.documentKind === firstWithChecks
 
   return (
     <div className="mx-auto w-full max-w-[1200px] px-6 py-8 lg:px-8">
-      <header>
-        <h1 className="text-2xl font-semibold tracking-tight text-slate-900">All rules</h1>
-        <p className="mt-1 text-sm text-slate-500">
-          Every check the platform can run, by the kind of question it asks and then by the
-          document it reads.
-        </p>
+      <header className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">All rules</h1>
+          <p className="mt-1 text-sm text-slate-500">
+            Every check the platform can run, by the kind of question it asks and then by the
+            document it reads.
+          </p>
+        </div>
+        <button type="button" onClick={() => setWriting(true)} className="btn-primary shrink-0">
+          Create a new rule
+        </button>
       </header>
 
       <p className="mt-5 rounded-xl border border-slate-200 bg-white px-5 py-4 text-sm leading-relaxed text-slate-700">
@@ -153,6 +170,17 @@ export function ValidationRulesPage() {
             examines it, which is not the same as it having passed one.
           </p>
         </>
+      ) : null}
+
+      {writing ? (
+        <NewRuleModal
+          /* The documents on offer come from the catalogue this page already
+             rendered, so the form cannot offer one the platform does not read. */
+          documents={documentChoices}
+          draft={draft}
+          onChange={setDraft}
+          onClose={() => setWriting(false)}
+        />
       ) : null}
     </div>
   )
