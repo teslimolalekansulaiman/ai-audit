@@ -21,6 +21,7 @@ from .spec import (
     ProbeField,
     ProbeOrigin,
     ProbeShape,
+    Side,
     Threshold,
     ThresholdOp,
 )
@@ -112,6 +113,34 @@ CATALOGUE: tuple[Probe, ...] = (
             "Credit notes reduce output VAT, so their share is the size of the adjustment "
             "the return depends on. A rule counts the negative lines; the share is what "
             "says whether they matter."
+        ),
+    ),
+    Probe(
+        key="imports-against-sales",
+        title="Imported value against what was sold",
+        question=(
+            "How does the value of goods brought across the border compare with the value "
+            "sold in the same period?"
+        ),
+        dataset=DatasetKind.CUSTOMS_IMPORT,
+        shape=ProbeShape.COMPARE,
+        measure=ProbeField.CUSTOMS_VALUE,
+        against=Side(dataset=DatasetKind.SALES_REGISTER, measure=ProbeField.AMOUNT_EXCL_VAT),
+        # Deliberately none. An import deduction is questionable where the goods
+        # are not proportionate to what the business sells, and no authority
+        # states the proportion - it turns on the trade, the period and what was
+        # bought. A number written here to make the probe conclusive would be a
+        # rule nobody wrote, so this measures and the auditor judges.
+        threshold=None,
+        needs=(DocumentKind.PURCHASE_INVOICE, DocumentKind.CONTRACT),
+        rationale=(
+            "Input tax on an import is deductible against the business's own activity, and "
+            "the first thing that puts that in doubt is scale: goods arriving far in excess "
+            "of anything sold are stock, capital equipment, or somebody else's. Each is a "
+            "different answer and only one of them is a problem, so this measures the "
+            "relationship and leaves the reading to the investigation. What the goods "
+            "actually are is read from the declarations themselves, against the articles "
+            "that restrict deduction - a question no arithmetic settles."
         ),
     ),
     Probe(
