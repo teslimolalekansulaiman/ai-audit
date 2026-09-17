@@ -171,9 +171,10 @@ class TestTheClassifierNeverSeesMoney:
             for k in keys.replace(" and ", ",").split(",")
             if re.sub(r"\(.*", "", k).strip()
         }
-        assert named == {"ref", "label", "reason"}, (
-            f"the classifier is asked to return {sorted(named)}. It may return what a line is "
-            "and why; every figure is the platform's to compute from the rows it names."
+        assert named == {"ref", "label", "reason", "names_account"}, (
+            f"the classifier is asked to return {sorted(named)}. It may return what a line is, "
+            "why, and a reference the line names - all of which are reading. Every figure is "
+            "the platform's to compute from the rows it names."
         )
         assert "carry no amounts" in system.lower()
 

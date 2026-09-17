@@ -109,9 +109,7 @@ class TestReadingIsTheModelsAndMembershipIsPythons:
             def __init__(self, reference):
                 self.account_reference = reference
 
-        found = accounts.references_in(
-            [Verdict("800008"), Verdict(""), Verdict(None), Verdict(" 900009 ")]
-        )
+        found = accounts.references_in([Verdict("800008"), Verdict(""), Verdict(None), Verdict(" 900009 ")])
         assert found == ("800008", "900009")
 
     def test_a_verdict_that_named_none_contributes_nothing(self):
@@ -144,9 +142,7 @@ class TestRememberingAnAccount:
 
     async def test_a_second_spelling_is_not_a_second_account(self, session, taxpayer):
         await accounts.remember(session, taxpayer.id, "800008", source=AccountSource.STATEMENT)
-        again = await accounts.remember(
-            session, taxpayer.id, "800 008", source=AccountSource.AUDITOR
-        )
+        again = await accounts.remember(session, taxpayer.id, "800 008", source=AccountSource.AUDITOR)
         assert again is None
         assert len((await accounts.known(session, taxpayer.id)).accounts) == 1
 
@@ -164,9 +160,7 @@ class TestRememberingAnAccount:
     async def test_the_auditors_word_is_recorded_as_the_auditors_word(self, session, taxpayer):
         """Accepted without a statement, and the screen has to be able to say
         so: the exclusion rests on their judgement rather than on a file."""
-        await accounts.remember(
-            session, taxpayer.id, "900009", source=AccountSource.AUDITOR, by="A. Auditor"
-        )
+        await accounts.remember(session, taxpayer.id, "900009", source=AccountSource.AUDITOR, by="A. Auditor")
         held = await accounts.known(session, taxpayer.id)
         assert held.basis("900009") is AccountSource.AUDITOR
         assert held.evidenced == ()

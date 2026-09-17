@@ -286,6 +286,16 @@ class LineVerdict:
     ref: str
     label: Label
     reason: str
+    #: The account, card or ledger reference the description names, copied from
+    #: it. Empty where it names none, which is most lines on most documents.
+    #:
+    #: Read rather than computed, and that is the whole of its use: nothing in
+    #: Python looks for "an account number" in a narrative, because a pattern
+    #: for one would be a pattern for one banking system's numbers and for
+    #: whichever language the line happens to be written in. The model copies
+    #: what is there and Python checks it against what is already known, which
+    #: is membership rather than parsing.
+    account_reference: str = ""
 
 
 @dataclass(slots=True)
@@ -1191,6 +1201,7 @@ async def apply_criteria(
                     ref=ref,
                     label=label,
                     reason=str(entry.get("reason", "")).strip(),
+                    account_reference=str(entry.get("names_account", "") or "").strip(),
                 )
             )
         # Lines the batch did not come back with are unassessed, not clean.

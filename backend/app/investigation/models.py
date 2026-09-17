@@ -1940,6 +1940,66 @@ class TaxpayerBankAccount(Base):
     created_at: Mapped[datetime] = _now()
 
 
+class ReceiptReading(Base):
+    """One distinct wording on a bank statement, read against one question.
+
+    Keyed on the wording rather than on the row. A statement repeats itself -
+    thirty-six lines carrying three wordings is an ordinary month - and reading
+    each row separately would ask a model the same question hundreds of times
+    and risk answering it differently each time. One reading per wording is
+    cheaper and, more importantly, consistent: two identical descriptions
+    cannot end up on opposite sides of the comparison.
+
+    Keyed on the question as well, because the same wording answers differently
+    depending on what is being asked. "Is this consideration for a supply" and
+    "does this relate to imported services" are different questions of the same
+    text, and a reading stored without the question would answer the second
+    with the first's verdict.
+
+    Keyed on the taxpayer, so the next period reviews only what is new.
+
+    The fingerprint deliberately keeps digits. Masking them would merge a
+    transfer from an account the taxpayer holds with one from an account nobody
+    has established - which is precisely the distinction the accounts list
+    exists to draw, and the one worth paying for.
+    """
+
+    __tablename__ = "receipt_readings"
+    __table_args__ = (
+        UniqueConstraint("taxpayer_id", "question", "fingerprint", name="uq_receipt_reading"),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    taxpayer_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("taxpayers.id", ondelete="CASCADE"), index=True
+    )
+    #: What was asked. A rule's code, so a second rule asking its own question
+    #: of the same wording gets its own reading rather than inheriting this one.
+    question: Mapped[str] = mapped_column(String(64), nullable=False)
+    #: The wording in its comparable form: whitespace collapsed, case folded,
+    #: and nothing else removed.
+    fingerprint: Mapped[str] = mapped_column(String(512), nullable=False)
+    #: The wording as the file writes it, in whatever language it writes it.
+    wording: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: What the classification said. Not a category - the answer to the question.
+    label: Mapped[str] = mapped_column(String(16), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: The account the wording names, copied from it. Checked against the
+    #: taxpayer's accounts; never parsed out by Python.
+    account_reference: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    model: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    prompt_version: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    trace_id: Mapped[uuid.UUID | None] = mapped_column(PgUUID(as_uuid=True), nullable=True)
+    #: Nothing counts until an auditor has said the reading is right. The
+    #: comparison this feeds is a Critical-level one, and a model's reading of
+    #: four thousand narratives driving it unreviewed is the thing every other
+    #: confirm gate on this platform exists to prevent.
+    confirmed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True)
+    confirmed_by: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = _now()
+
+
 class BankLine(Base):
     """One line of a bank statement.
 

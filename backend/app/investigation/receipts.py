@@ -1,0 +1,353 @@
+"""What a deposit is, asked once per wording and settled by an auditor.
+
+Rule 22 compares bank deposits against the sales the return declares, and it
+cannot be drawn until the credit side has been read: the deposits hold
+transfers between the taxpayer's own accounts, owner funding, loans, refunds,
+insurance proceeds and a good deal else, and only consideration for a supply is
+comparable with declared sales at all.
+
+Three things about how that reading is done, and each exists because the
+obvious alternative fails:
+
+**The question is asked positively.** Not "is this one of these exclusions" but
+*is this consideration for a supply the taxpayer made*. Asked the other way, an
+insurance payout correctly comes back "no, it is not a transfer, an owner
+deposit or a loan" and is counted as a sales receipt - and the comparison
+manufactures a difference out of a payout. Asked this way it comes back "not
+consideration - insurance proceeds", in the model's own words, and the three
+categories the rule names turn out to be how the answers usually group rather
+than the only answers allowed.
+
+**It is asked once per wording.** A statement repeats itself, and reading each
+row separately would ask the same question hundreds of times and risk answering
+it differently each time. Two identical descriptions cannot end up on opposite
+sides of the comparison.
+
+**Nothing counts until an auditor confirms it.** The comparison this feeds
+raises Criticals, and a model's reading of four thousand narratives driving it
+unreviewed is what every other confirm gate on this platform exists to prevent.
+An unconfirmed reading is held and shown and contributes nothing.
+
+And one thing it deliberately does not do: decide what to make of an undecided
+line. A wording the model could not read is neither included nor excluded here.
+Defaulted into the comparable population it would inflate the deposits and
+manufacture an excess; defaulted out of it, it would shrink them and
+manufacture a clean pass. Both are lies, so the arithmetic downstream reports a
+range instead and this module reports what it could not settle.
+"""
+
+from __future__ import annotations
+
+import re
+import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ..ai.sweep import Criteria, Label, Line
+from .models import ReceiptReading
+
+#: The question rule 22 puts to the credit side, in the rule's own terms.
+#:
+#: Written here rather than assembled from a taxonomy, because it *is* the
+#: rule: the criteria are what the classifier decides against, and a list of
+#: categories in their place would be a list of the answers we happened to
+#: think of.
+RECEIPT_QUESTION = Criteria(
+    label="RULE-22",
+    obligation=(
+        "Bank deposits are being compared with the sales the VAT return declares, including "
+        "the tax on them. Only money received as consideration for a supply the taxpayer made "
+        "is comparable with declared sales; everything else on the credit side has to come out "
+        "of the comparison, whatever it turns out to be."
+    ),
+    criteria=(
+        "The line describes money received as consideration for a supply of goods or services "
+        "the taxpayer made - a customer paying for what was sold to them, a collection against "
+        "a sales invoice, a settlement of a customer balance, an advance for a supply to come."
+    ),
+    disqualifying=(
+        "The line describes a movement between accounts the taxpayer itself holds.",
+        "The line describes money put in by an owner, a shareholder or a related party as "
+        "funding rather than as payment for a supply.",
+        "The line describes a loan, a facility drawdown, financing or any other borrowing.",
+        "The line describes money received for any other reason that is not payment for a "
+        "supply the taxpayer made - a refund, a rebate, insurance proceeds, a grant, interest, "
+        "the sale of an asset, or anything else. Say in the reason what it appears to be.",
+    ),
+)
+
+#: Runs of whitespace, which are the only thing a fingerprint removes besides
+#: case. Digits stay: masking them would merge a transfer from an account the
+#: taxpayer holds with one from an account nobody has established, and that
+#: distinction is the whole reason the accounts list exists.
+_SPACES = re.compile(r"\s+")
+
+
+def fingerprint(wording: str | None) -> str:
+    """One narrative in the form two of them are compared in."""
+    return _SPACES.sub(" ", (wording or "").strip()).casefold()
+
+
+@dataclass(frozen=True, slots=True)
+class Wording:
+    """One distinct narrative, and every row that carries it."""
+
+    text: str
+    key: str
+    rows: tuple[object, ...] = ()
+
+    @property
+    def count(self) -> int:
+        return len(self.rows)
+
+
+def distinct(lines: Sequence[object]) -> list[Wording]:
+    """The narratives a statement actually carries, each once.
+
+    Ordered by first appearance rather than by frequency, so a reviewer reads
+    them in the order the statement does and can find one on the page.
+    """
+    found: dict[str, list[object]] = {}
+    text: dict[str, str] = {}
+    for line in lines:
+        described = (getattr(line, "description", "") or "").strip()
+        key = fingerprint(described)
+        if not key:
+            continue
+        found.setdefault(key, []).append(line)
+        text.setdefault(key, described)
+    return [Wording(text=text[key], key=key, rows=tuple(rows)) for key, rows in found.items()]
+
+
+def as_lines(wordings: Sequence[Wording]) -> list[Line]:
+    """The wordings as the classifier takes them.
+
+    The reference is the fingerprint, not a row number: the answer is about the
+    wording and is applied back to every row carrying it.
+    """
+    return [
+        Line(row_id=None, ref=wording.key, counterparty="", description=wording.text) for wording in wordings
+    ]
+
+
+@dataclass(frozen=True, slots=True)
+class Reading:
+    """What one wording was read as, and whether anybody has agreed."""
+
+    wording: str
+    key: str
+    label: Label
+    reason: str
+    account_reference: str = ""
+    confirmed: bool = False
+
+    @property
+    def is_consideration(self) -> bool:
+        return self.label is Label.ENGAGES
+
+    @property
+    def is_excluded(self) -> bool:
+        """Read as something other than payment for a supply.
+
+        ``EXCLUDED`` and ``NOT_ENGAGED`` both land here. The question is asked
+        positively, so a line the criteria do not reach and one an exception
+        takes back out are the same answer to it - the difference matters to an
+        article and not to this.
+        """
+        return self.label in (Label.NOT_ENGAGED, Label.EXCLUDED)
+
+    @property
+    def is_unclear(self) -> bool:
+        return self.label is Label.UNCLEAR
+
+
+@dataclass(slots=True)
+class Held:
+    """Every reading this taxpayer has for one question."""
+
+    readings: dict[str, Reading] = field(default_factory=dict)
+
+    def of(self, wording: str | None) -> Reading | None:
+        return self.readings.get(fingerprint(wording))
+
+    @property
+    def confirmed(self) -> dict[str, Reading]:
+        return {key: read for key, read in self.readings.items() if read.confirmed}
+
+    @property
+    def awaiting(self) -> tuple[Reading, ...]:
+        """Read and not yet agreed. Shown, and counted in nothing."""
+        return tuple(read for read in self.readings.values() if not read.confirmed)
+
+
+async def held_for(session: AsyncSession, taxpayer_id: uuid.UUID, question: str) -> Held:
+    """Every reading recorded for this taxpayer against this question."""
+    rows = (
+        (
+            await session.execute(
+                select(ReceiptReading).where(
+                    ReceiptReading.taxpayer_id == taxpayer_id,
+                    ReceiptReading.question == question,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return Held(
+        {
+            row.fingerprint: Reading(
+                wording=row.wording,
+                key=row.fingerprint,
+                label=_label(row.label),
+                reason=row.reason,
+                account_reference=row.account_reference,
+                confirmed=row.confirmed,
+            )
+            for row in rows
+        }
+    )
+
+
+def _label(value: str) -> Label:
+    """A stored label read back.
+
+    An unreadable one becomes UNCLEAR rather than raising: a row written by a
+    version that knew a label this one does not is a reading nobody can act on,
+    and treating it as unassessed is true.
+    """
+    try:
+        return Label(value)
+    except ValueError:
+        return Label.UNCLEAR
+
+
+def unread(wordings: Sequence[Wording], held: Held) -> list[Wording]:
+    """The wordings this taxpayer has no reading for yet.
+
+    What makes the next period cheap: the same statement format arrives, and
+    only what the taxpayer has started writing since is put to a model.
+    """
+    return [wording for wording in wordings if wording.key not in held.readings]
+
+
+async def record(
+    session: AsyncSession,
+    taxpayer_id: uuid.UUID,
+    question: str,
+    wording: Wording,
+    verdict: object,
+    *,
+    model: str = "",
+    prompt_version: str = "",
+    trace_id: uuid.UUID | None = None,
+) -> ReceiptReading | None:
+    """Stores one reading, unconfirmed. Returns nothing if one is already held.
+
+    Never overwrites. A reading an auditor has agreed is their decision, and a
+    later round finding the same wording does not get to revise it on their
+    behalf - if it should change, they change it.
+    """
+    existing = await session.scalar(
+        select(ReceiptReading).where(
+            ReceiptReading.taxpayer_id == taxpayer_id,
+            ReceiptReading.question == question,
+            ReceiptReading.fingerprint == wording.key,
+        )
+    )
+    if existing is not None:
+        return None
+    row = ReceiptReading(
+        taxpayer_id=taxpayer_id,
+        question=question,
+        fingerprint=wording.key,
+        wording=wording.text,
+        label=getattr(verdict, "label", Label.UNCLEAR).value,
+        reason=getattr(verdict, "reason", ""),
+        account_reference=getattr(verdict, "account_reference", ""),
+        model=model,
+        prompt_version=prompt_version,
+        trace_id=trace_id,
+    )
+    session.add(row)
+    await session.flush()
+    return row
+
+
+async def confirm(
+    session: AsyncSession,
+    taxpayer_id: uuid.UUID,
+    question: str,
+    keys: Sequence[str],
+    *,
+    by: str,
+) -> int:
+    """Marks readings as agreed. Returns how many this changed.
+
+    The gate rule 22 waits on. Until an auditor has been through them, the
+    comparison reports that it has not been classified rather than reporting a
+    figure drawn from a reading nobody checked.
+    """
+    if not keys:
+        return 0
+    rows = (
+        (
+            await session.execute(
+                select(ReceiptReading).where(
+                    ReceiptReading.taxpayer_id == taxpayer_id,
+                    ReceiptReading.question == question,
+                    ReceiptReading.fingerprint.in_(list(keys)),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    changed = 0
+    for row in rows:
+        if row.confirmed:
+            continue
+        row.confirmed = True
+        row.confirmed_by = by
+        row.confirmed_at = datetime.now(UTC)
+        changed += 1
+    await session.flush()
+    return changed
+
+
+async def relabel(
+    session: AsyncSession,
+    taxpayer_id: uuid.UUID,
+    question: str,
+    key: str,
+    label: Label,
+    *,
+    by: str,
+    reason: str = "",
+) -> ReceiptReading | None:
+    """The auditor disagreeing with a reading, which is the point of showing it.
+
+    Recorded as confirmed by them, because a label they chose is theirs whether
+    or not it is the one the model proposed.
+    """
+    row = await session.scalar(
+        select(ReceiptReading).where(
+            ReceiptReading.taxpayer_id == taxpayer_id,
+            ReceiptReading.question == question,
+            ReceiptReading.fingerprint == key,
+        )
+    )
+    if row is None:
+        return None
+    row.label = label.value
+    if reason:
+        row.reason = reason
+    row.confirmed = True
+    row.confirmed_by = by
+    row.confirmed_at = datetime.now(UTC)
+    await session.flush()
+    return row

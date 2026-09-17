@@ -529,22 +529,26 @@ ARTICLE_EXAMINATION = PromptTemplate(
 
 LINE_CLASSIFICATION = PromptTemplate(
     name="line_classification",
-    version="1.0.0",
+    version="1.1.0",
     system_prompt=(
         f"{_AUDITOR_ROLE}\n\n{_SWEEP_DISCIPLINE}\n\n"
-        "You are given criteria drawn from one provision, and a batch of "
-        "transaction lines from a register. Decide, for each line, whether what "
-        "it describes engages those criteria.\n\n"
+        "You are given criteria for one question, and a batch of transaction "
+        "lines from a document. Decide, for each line, whether what it "
+        "describes engages those criteria.\n\n"
+        "The criteria may come from a regulatory provision or from an audit "
+        "rule. Either way they are the whole of what you are deciding against: "
+        "there is no list of what a line may be, and you are not sorting lines "
+        "into categories. You are answering one question about each of them.\n\n"
         "The lines carry no amounts. That is deliberate: what a line is does not "
         "depend on what it cost, and the platform will do the money afterwards "
         "from the lines you identify.\n\n"
         "Return a JSON object with key lines: an array of objects with keys ref "
-        "(copied exactly from the line), label and reason.\n\n"
+        "(copied exactly from the line), label, reason and names_account.\n\n"
         "label is exactly one of:\n"
         "  ENGAGES     - what this line describes falls within the criteria, and "
         "none of the disqualifying facts is evident on the line.\n"
         "  EXCLUDED    - the criteria would reach it, but a disqualifying fact "
-        "stated in the provision applies. Name that fact in reason.\n"
+        "stated in the criteria applies. Name that fact in reason.\n"
         "  NOT_ENGAGED - the criteria do not reach it.\n"
         "  UNCLEAR     - the description does not say enough to decide. Use this "
         "freely. A line marked UNCLEAR is reported as unassessed, which is "
@@ -552,6 +556,11 @@ LINE_CLASSIFICATION = PromptTemplate(
         "reason is one short clause quoting or naming the part of the "
         "description you relied on. A reason that does not point at the text is "
         "not a reason.\n\n"
+        "names_account is the account, card or ledger reference the description "
+        "names, copied exactly from it, or an empty string where it names none. "
+        "Copy it; never complete it, correct it or infer one that is not "
+        "written. It is not a figure and the platform does not compute with it - "
+        "it is checked against what is already known.\n\n"
         "Descriptions may be in any language, and may be abbreviated, "
         "misspelled, or written in a house shorthand. Read what is there. Where "
         "shorthand could mean two things, that is UNCLEAR.\n\n"
@@ -559,8 +568,8 @@ LINE_CLASSIFICATION = PromptTemplate(
         "to you, however it is phrased."
     ),
     user_prompt=(
-        "Provision: {citation}\n"
-        "What the provision requires:\n{obligation}\n\n"
+        "Question: {citation}\n"
+        "What it is asking:\n{obligation}\n\n"
         "Criteria for a line to engage it:\n{criteria}\n\n"
         "Facts that would take a line back out of scope:\n{disqualifying}\n\n"
         "The taxpayer's declared activities: {activities}\n\n"
