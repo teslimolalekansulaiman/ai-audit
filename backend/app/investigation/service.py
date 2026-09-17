@@ -3919,6 +3919,7 @@ async def draft_request_letter(
                 period_to=item.period_to,
                 transaction_refs=list(item.transaction_refs or []),
                 scope_note=scope,
+                is_question=item.ask_kind is AskKind.INFORMATION,
             )
         )
 

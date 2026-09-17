@@ -30,7 +30,7 @@ import pytest
 
 from app.demo.pack import SEED, _build_sales, generate_evidence
 from app.domain.documents import DocumentKind, DocumentPack
-from app.investigation.enums import RequestItemStatus, ResponseState, ValidationState
+from app.investigation.enums import AskKind, RequestItemStatus, ResponseState, ValidationState
 from app.investigation.matching import Arrival, item_status, match_item
 
 from .conftest import XLSX
@@ -43,17 +43,28 @@ class FakeItem:
     """Just the fields the matcher reads, so a match can be tested on its own."""
 
     id: uuid.UUID
-    document_kind: DocumentKind
+    document_kind: DocumentKind | None
     transaction_refs: list[str]
     status: RequestItemStatus = RequestItemStatus.OUTSTANDING
+    #: Which shape of ask this is. A fake that omits a field the matcher reads
+    #: is a fake that passes while the real object raises, so it is carried here
+    #: even though almost every test below is about the document case.
+    ask_kind: AskKind = AskKind.DOCUMENT
 
 
 def item(
-    kind: DocumentKind = DocumentKind.PURCHASE_INVOICE,
+    kind: DocumentKind | None = DocumentKind.PURCHASE_INVOICE,
     refs: tuple[str, ...] = ("PI-0001", "PI-0002", "PI-0003"),
     status: RequestItemStatus = RequestItemStatus.OUTSTANDING,
+    ask_kind: AskKind = AskKind.DOCUMENT,
 ) -> FakeItem:
-    return FakeItem(id=uuid.uuid4(), document_kind=kind, transaction_refs=list(refs), status=status)
+    return FakeItem(
+        id=uuid.uuid4(),
+        document_kind=kind,
+        transaction_refs=list(refs),
+        status=status,
+        ask_kind=ask_kind,
+    )
 
 
 def arrival(
@@ -94,6 +105,31 @@ class TestNothingCameBack:
 
     def test_an_item_nobody_answered_needs_no_review(self):
         assert match_item(item(), []).requires_auditor_review is False
+
+
+class TestAQuestionIsNotMatchedAgainstFiles:
+    """An information ask is closed by what the taxpayer says, not by a file.
+
+    Matched as though a document should arrive against it, a question would sit
+    outstanding for as long as the case ran while its answer sat in the
+    correspondence tab - so it is handed to the auditor, which is who decides
+    whether an explanation explains anything.
+    """
+
+    def test_a_question_is_put_to_the_auditor_rather_than_scored(self):
+        found = match_item(item(kind=None, refs=(), ask_kind=AskKind.INFORMATION), [])
+        assert found.requires_auditor_review
+        assert "explanation rather than a document" in found.reasoning
+
+    def test_files_arriving_do_not_answer_it_by_themselves(self):
+        """Not even the right kind of file. Whether the taxpayer's reply answers
+        the question is not something an arrival can settle."""
+        found = match_item(
+            item(kind=None, refs=(), ask_kind=AskKind.INFORMATION),
+            [arrival(refs=("PI-0001",))],
+        )
+        assert found.requires_auditor_review
+        assert found.response_state is ResponseState.NOT_RECEIVED
 
 
 class TestTheWrongDocument:

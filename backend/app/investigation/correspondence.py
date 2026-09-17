@@ -90,6 +90,11 @@ class RequestLine:
     period_to: date | None = None
     transaction_refs: list[str] = field(default_factory=list)
     scope_note: str = ""
+    #: Which heading this belongs under. Stated rather than inferred from a
+    #: missing document kind: a document line has always been allowed to carry
+    #: no kind and render from its label alone, and reading that absence as "a
+    #: question" would silently move every such line into the wrong section.
+    is_question: bool = False
 
 
 class ChaseReason(StrEnum):
@@ -252,8 +257,8 @@ def compose_information_request(
     # Two headings, one numbering. The headings because a file and a question
     # are different work for whoever answers this; the single sequence because
     # a taxpayer replying about "item 7" has to mean one thing.
-    documents = [line for line in lines if line.document_kind is not None]
-    questions = [line for line in lines if line.document_kind is None]
+    documents = [line for line in lines if not line.is_question]
+    questions = [line for line in lines if line.is_question]
 
     items: list[str] = []
     index = 0
