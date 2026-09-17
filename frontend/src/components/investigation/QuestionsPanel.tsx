@@ -61,13 +61,36 @@ const STATE_LABEL: Record<HypothesisState, string> = {
 }
 
 const ORIGIN_LABEL: Record<string, string> = {
-  DETERMINISTIC_EXCEPTION: 'A rule fired',
-  CROSS_DOCUMENT_OBSERVATION: 'Two sources disagree',
-  RECONCILIATION_DIFFERENCE: 'A reconciliation would not close',
-  DOCUMENT_READING: 'Read in the documents',
-  REGULATORY_CONDITION: 'A regulation applies',
-  ANALYTICAL_ENQUIRY: 'The figures raise it',
-  AUDITOR_RAISED: 'Raised by the auditor',
+  DETERMINISTIC_EXCEPTION: 'Rule',
+  CROSS_DOCUMENT_OBSERVATION: 'Cross-check',
+  RECONCILIATION_DIFFERENCE: 'Reconciliation',
+  DOCUMENT_READING: 'Read in the file',
+  REGULATORY_CONDITION: 'Regulation',
+  ANALYTICAL_ENQUIRY: 'Analytical',
+  AUDITOR_RAISED: 'You raised it',
+}
+
+/**
+ * The colour says how hard the thing behind the badge is, in one glance.
+ *
+ * Grey is arithmetic: it reproduces with no model configured at all, which is
+ * the property the whole engine is built to preserve. Violet is a model's
+ * reading — of the file, of the regulations, of a relationship nothing
+ * predefined tests — and every figure on it is still Python's. Amber is the
+ * auditor, which needs no other justification.
+ *
+ * That is the distinction an auditor defends a finding on, so it is the one
+ * the colour carries. A palette that separated the seven origins from each
+ * other would look more precise and say less.
+ */
+const ORIGIN_TONE: Record<string, string> = {
+  DETERMINISTIC_EXCEPTION: 'bg-slate-100 text-slate-700 ring-slate-300',
+  CROSS_DOCUMENT_OBSERVATION: 'bg-slate-100 text-slate-700 ring-slate-300',
+  RECONCILIATION_DIFFERENCE: 'bg-slate-100 text-slate-700 ring-slate-300',
+  DOCUMENT_READING: 'bg-violet-50 text-violet-700 ring-violet-200',
+  REGULATORY_CONDITION: 'bg-violet-50 text-violet-700 ring-violet-200',
+  ANALYTICAL_ENQUIRY: 'bg-violet-50 text-violet-700 ring-violet-200',
+  AUDITOR_RAISED: 'bg-amber-50 text-amber-800 ring-amber-200',
 }
 
 /**
@@ -241,6 +264,8 @@ export function QuestionsPanel({
           </div>
         ) : null}
 
+        {view.hypotheses.length > 0 ? <BadgeLegend /> : null}
+
         {view.hypotheses.length === 0 ? (
           <EmptyState
             title="Nothing outside the checks"
@@ -333,7 +358,7 @@ function QuestionRow({
             <Chip label={STATE_LABEL[hypothesis.state]} tone={STATE_TONE[hypothesis.state]} />
             <Chip
               label={ORIGIN_LABEL[hypothesis.origin] ?? humanise(hypothesis.origin)}
-              tone="bg-slate-50 text-slate-600 ring-slate-200"
+              tone={ORIGIN_TONE[hypothesis.origin] ?? 'bg-slate-100 text-slate-700 ring-slate-300'}
               title={provenance(hypothesis.origin, hypothesis.measured)}
             />
             {hypothesis.priority ? (
@@ -695,6 +720,51 @@ function ObservationAsk({
         >
           {busy ? 'Adding…' : 'Add to the request'}
         </button>
+      </div>
+    </div>
+  )
+}
+
+
+/**
+ * What the badge colours mean, said once at the foot of the list.
+ *
+ * Three groups, not seven. What an auditor needs from a badge is how hard the
+ * thing behind it is — arithmetic that reproduces with no model, a model's
+ * reading, or their own judgement — and a legend naming all seven origins
+ * would be more precise and less useful.
+ */
+function BadgeLegend() {
+  return (
+    <div className="rounded-lg border border-slate-200 bg-white px-4 py-3">
+      <p className="text-[11px] font-semibold tracking-wide text-slate-600 uppercase">
+        What the badges mean
+      </p>
+      <div className="mt-2 flex flex-wrap gap-x-7 gap-y-3">
+        <div>
+          <div className="flex flex-wrap gap-1">
+            {['Rule', 'Reconciliation', 'Cross-check'].map((label) => (
+              <Chip key={label} label={label} tone="bg-slate-100 text-slate-700 ring-slate-300" />
+            ))}
+          </div>
+          <p className="mt-1 text-[11px] text-slate-600">
+            Arithmetic. Reproduces with no model configured.
+          </p>
+        </div>
+        <div>
+          <div className="flex flex-wrap gap-1">
+            {['Regulation', 'Read in the file', 'Analytical'].map((label) => (
+              <Chip key={label} label={label} tone="bg-violet-50 text-violet-700 ring-violet-200" />
+            ))}
+          </div>
+          <p className="mt-1 text-[11px] text-slate-600">
+            A model&rsquo;s reading. Every figure on it is still Python&rsquo;s.
+          </p>
+        </div>
+        <div>
+          <Chip label="You raised it" tone="bg-amber-50 text-amber-800 ring-amber-200" />
+          <p className="mt-1 text-[11px] text-slate-600">Needs no other justification.</p>
+        </div>
       </div>
     </div>
   )

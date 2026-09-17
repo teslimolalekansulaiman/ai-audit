@@ -760,6 +760,8 @@ export interface FlagRow {
   explainedAmount: string | null; firstRaisedRound: number; roundNumber: number; supportingRules: number
   /** What was detected, in one sentence. Stated without opening the card. */
   observation: string; recommendedStep: string
+  /** Which kinds of check reached this issue: Rule, Reconciliation, and so on. */
+  foundBy: string[]
 }
 
 export interface Narrative {

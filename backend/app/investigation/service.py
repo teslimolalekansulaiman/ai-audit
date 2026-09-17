@@ -60,6 +60,7 @@ from .enums import (
     RuleCategory,
     RuleStatus,
 )
+from .flags import DEFINITIONS_BY_CODE
 from .ingestion import DOCUMENT_TO_DATASET
 from .models import (
     AuditFlag,
@@ -1628,7 +1629,25 @@ def _to_row(state: FlagState, flag: AuditFlag) -> S.FlagRow:
         supporting_rules=len(state.rule_links),
         observation=state.observation,
         recommended_step=state.recommended_step,
+        found_by=_found_by(flag.flag_code, bool(state.rule_links)),
     )
+
+
+def _found_by(flag_code: str, has_rules: bool) -> list[str]:
+    """Which kinds of check reached one issue, from what the registry declares.
+
+    Conservative on purpose. A rule is claimed only where rule results are
+    actually linked, and a reconciliation only where the flag declares it covers
+    that side - which is a statement the registry makes about itself rather than
+    a guess about what ran. The triangle is left off here: whether it drew turns
+    on the case holding three sources, which the row does not know, and a badge
+    that is right most of the time is a badge an auditor cannot rely on.
+    """
+    found = ["Rule"] if has_rules else []
+    definition = DEFINITIONS_BY_CODE.get(flag_code)
+    if definition is not None and definition.covers_sides:
+        found.append("Reconciliation")
+    return found
 
 
 async def flags_view(session: AsyncSession, case_id: uuid.UUID, round_number: int | None) -> S.FlagsView:

@@ -1166,6 +1166,11 @@ class FlagRow(Model):
     #: which one is worth opening.
     observation: str = ""
     recommended_step: str = ""
+    #: Which kinds of check reached this issue. Carried on the row because three
+    #: of them against one issue is the visible form of the collapse: the same
+    #: gap used to arrive as three separate questions beside it, and an auditor
+    #: who cannot see they were one thing reads the row as a quarter of a story.
+    found_by: list[str] = []
 
 
 class EvidenceSeenOut(Model):

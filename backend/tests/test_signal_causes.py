@@ -153,3 +153,40 @@ class TestTheDeclarationIsWhole:
         """These are the two the triangle is drawn for. A side the triangle
         reaches and no flag covers is a question that cannot collapse."""
         assert side in FLAG_OF_SIDE
+
+
+class TestTheRowSaysWhatFoundIt:
+    """The badge an auditor reads without opening anything.
+
+    Several against one issue is the visible form of the collapse: the same gap
+    used to arrive as three separate questions beside it, and a row that cannot
+    say they were one thing reads as a quarter of the story.
+    """
+
+    def test_a_reconciliation_flag_names_both_kinds_of_check(self):
+        from app.investigation.service import _found_by
+
+        code = FLAG_OF_SIDE[ReconciliationSide.PURCHASES]
+        assert _found_by(code, has_rules=True) == ["Rule", "Reconciliation"]
+
+    def test_a_flag_covering_no_side_claims_only_the_rule(self):
+        """Conservative on purpose. A badge that is right most of the time is
+        one an auditor cannot rely on."""
+        from app.investigation.service import _found_by
+
+        covered = set(FLAG_OF_SIDE.values())
+        other = next(d.code for d in FLAG_DEFINITIONS if d.code not in covered)
+        assert _found_by(other, has_rules=True) == ["Rule"]
+
+    def test_an_issue_with_no_rule_results_claims_nothing(self):
+        from app.investigation.service import _found_by
+
+        assert _found_by(FLAG_OF_SIDE[ReconciliationSide.SALES], has_rules=False) == [
+            "Reconciliation"
+        ]
+
+    def test_an_unknown_code_claims_only_what_it_can_see(self):
+        from app.investigation.service import _found_by
+
+        assert _found_by("NOT-A-FLAG", has_rules=True) == ["Rule"]
+        assert _found_by("NOT-A-FLAG", has_rules=False) == []

@@ -19,6 +19,14 @@ import { Chip, Figure } from './primitives'
  * moment anyone uses it, and an auditor comparing two issues lost the second
  * one off the bottom of the screen while reading the first.
  */
+/** What each recommended action is called where it is named in a sentence. */
+const ACTION_LABELS: Record<string, string> = {
+  CONFIRM_FINDING: 'confirm as a finding',
+  NOT_A_FINDING: 'not a finding',
+  ASK_FOR_DOCUMENT: 'ask for a document',
+  ASK_FOR_INFORMATION: 'ask for information',
+}
+
 export function IssueCard({
   flag,
   reassessment,
@@ -91,6 +99,49 @@ export function IssueCard({
             <dd className="mt-1 text-[11px] text-slate-400">{count(flag.recordsAffected)} record(s)</dd>
           </dl>
         </div>
+
+        {/* Which kinds of check reached this. Several against one issue is the
+            visible form of the collapse: the same gap used to arrive as three
+            separate questions beside it, and a row that cannot say they were
+            one thing reads as a quarter of the story. */}
+        {flag.foundBy.length > 0 ? (
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] text-slate-500">Found by</span>
+            {flag.foundBy.map((label) => (
+              <span
+                key={label}
+                className="rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-700"
+              >
+                {label}
+              </span>
+            ))}
+            {flag.foundBy.length > 1 ? (
+              <span className="text-[11px] text-slate-500">
+                — {flag.foundBy.length} checks, one cause
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+
+        {/* Advice, and only advice. On the card rather than behind the panel so
+            an auditor working down a list can see which ones the engine would
+            treat differently without opening every one. */}
+        {reassessment && reassessment.recommendedAction !== 'AWAIT_REPLY'
+          && reassessment.recommendedBecause && !reassessment.settledByAuditor ? (
+          <p className="mt-2.5 rounded-md border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs text-sky-900">
+            <span className="font-medium">
+              Suggested: {ACTION_LABELS[reassessment.recommendedAction] ?? 'look at this'}.
+            </span>{' '}
+            {reassessment.recommendedBecause}
+          </p>
+        ) : null}
+
+        {reassessment && reassessment.recommendedAction === 'AWAIT_REPLY'
+          && reassessment.recommendedBecause && !reassessment.settledByAuditor ? (
+          <p className="mt-2.5 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900">
+            {reassessment.recommendedBecause}
+          </p>
+        ) : null}
 
         <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
           <button
