@@ -1075,6 +1075,29 @@ async def _measure_rule(
     return candidate
 
 
+@dataclass(frozen=True, slots=True)
+class Criteria:
+    """What a question asks of a line, in the words of whatever is asking.
+
+    An article supplies these from its own text. A rule supplies them from its
+    own statement. Nothing below knows which, and that is the whole point: the
+    only vocabulary anywhere is the four verdicts, which are about *engagement*
+    rather than about what a line is. No list of what a purchase may be, or a
+    deposit, exists for either caller to be limited by - which is why the same
+    code works on a document it has never seen and on a question nobody wrote
+    in advance.
+    """
+
+    #: What is being applied, for the record. An article's citation, a rule's code.
+    label: str
+    #: The obligation or objective the criteria serve, in its own words.
+    obligation: str
+    #: What would mark a line as engaging. Supplied, never held here.
+    criteria: str
+    #: The facts that take a line back out again.
+    disqualifying: tuple[str, ...] = ()
+
+
 async def classify(
     llm: LLMService,
     case_ref: str,
@@ -1084,7 +1107,34 @@ async def classify(
     lines: Sequence[Line],
     held: Holdings,
 ) -> list[LineVerdict]:
-    """One article's criteria, applied to the lines, in batches.
+    """One article's criteria, applied to the lines.
+
+    The regulatory entrance to :func:`apply_criteria`. It supplies the article's
+    citation, obligation and criteria; a rule supplies its own and reaches the
+    same code.
+    """
+    return await apply_criteria(
+        llm,
+        case_ref,
+        Criteria(
+            label=chunk.citation_id,
+            obligation=record.obligation or "",
+            criteria=plan.criteria,
+            disqualifying=plan.disqualifying_facts,
+        ),
+        lines,
+        held.activities,
+    )
+
+
+async def apply_criteria(
+    llm: LLMService,
+    case_ref: str,
+    asking: Criteria,
+    lines: Sequence[Line],
+    activities: Sequence[str] = (),
+) -> list[LineVerdict]:
+    """Criteria applied to the lines, in batches.
 
     Verdicts are matched back by the reference the line was sent with. A model
     that renames, reorders or invents a reference loses that line rather than
@@ -1093,7 +1143,7 @@ async def classify(
     """
     verdicts: list[LineVerdict] = []
     by_ref = {line.ref: line for line in lines}
-    activities = ", ".join(held.activities) if held.activities else "not recorded on this case"
+    trades = ", ".join(activities) if activities else "not recorded on this case"
 
     batches = [lines[start : start + LINE_BATCH] for start in range(0, len(lines), LINE_BATCH)]
     payloads = await _in_parallel(
@@ -1104,12 +1154,12 @@ async def classify(
                 case_ref=case_ref,
                 agent="sweep-classification",
                 fields={
-                    "citation": chunk.citation_id,
-                    "obligation": record.obligation or "(not stated)",
-                    "criteria": plan.criteria,
-                    "disqualifying": "\n".join(f"- {f}" for f in plan.disqualifying_facts)
+                    "citation": asking.label,
+                    "obligation": asking.obligation or "(not stated)",
+                    "criteria": asking.criteria,
+                    "disqualifying": "\n".join(f"- {f}" for f in asking.disqualifying)
                     or "(none stated)",
-                    "activities": activities,
+                    "activities": trades,
                     "lines": "\n".join(
                         f"{line.ref} | {line.counterparty} | {line.description}" for line in batch
                     ),
@@ -1120,7 +1170,7 @@ async def classify(
     )
 
     # One batch's labels never depend on another's - a line is read against the
-    # article's criteria, not against its neighbours.
+    # criteria it was sent with, not against its neighbours.
     for batch, payload in zip(batches, payloads, strict=True):
         seen: set[str] = set()
         for entry in payload.get("lines", []):

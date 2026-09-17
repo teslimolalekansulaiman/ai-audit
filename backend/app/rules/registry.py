@@ -139,6 +139,11 @@ class BankLineView:
 class BankView:
     dataset_id: object
     lines: list[BankLineView]
+    #: Which account this statement is for, where anybody has said. Absent on
+    #: most exports and absent is not "unknown bank": it is a limit on what can
+    #: be concluded from the file, and one the screen has to carry rather than
+    #: have guessed from a header row.
+    account_reference: str | None = None
     missing_fields: list[str] = field(default_factory=list)
     #: Columns the file carried that no canonical field was bound to.
     unmapped_columns: list[str] = field(default_factory=list)
@@ -325,6 +330,12 @@ class RuleContext:
     #: comparing against nothing.
     taxpayer_tin: str | None = None
     taxpayer_vat_number: str | None = None
+    #: Bank accounts established to be the taxpayer's, with their separators
+    #: taken out. A fact about the taxpayer rather than about any one document,
+    #: which is why it sits here beside the tax numbers: a credit described as
+    #: a transfer from one of them is a transfer, and the same credit described
+    #: the same way from an account nobody has established is a claim.
+    taxpayer_accounts: frozenset[str] = frozenset()
 
     def has(self, *kinds: DatasetKind) -> bool:
         return all(kind in self.datasets for kind in kinds)

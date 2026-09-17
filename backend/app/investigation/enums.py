@@ -766,6 +766,25 @@ RECONCILIATION_SIDES: dict[ReconciliationKind, ReconciliationSide] = {
 }
 
 
+class AccountSource(StrEnum):
+    """How the platform came to believe an account is the taxpayer's.
+
+    It matters because the whole weight of a transfer exclusion rests on it. A
+    credit described as an internal transfer is excluded from rule 22 only
+    because the account it came from is the taxpayer's own - and in an audit the
+    taxpayer wrote that description. Where the belief rests on a statement the
+    case holds, the exclusion is evidenced. Where it rests on somebody's word,
+    it is still a reasonable thing to accept and the screen has to say which.
+    """
+
+    #: A bank statement attached to a case is for this account.
+    STATEMENT = "STATEMENT"
+    #: The auditor said so, with no statement for it on the case.
+    AUDITOR = "AUDITOR"
+    #: The taxpayer said so, in a reply the auditor confirmed.
+    TAXPAYER = "TAXPAYER"
+
+
 class ExplanationCategory(StrEnum):
     """Why part of a difference is explained. Never assigned automatically."""
 

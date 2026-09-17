@@ -1,0 +1,135 @@
+"""A rule can ask the classifier a question, not only an article.
+
+The regulatory sweep had the shape rule 22 needs and kept it behind a door only
+an article could open: ``classify`` took a corpus chunk, a coverage record and
+an examination, and nothing else could call it.
+
+What it actually needs is smaller - something to call the question, the
+obligation it serves, the criteria, the facts that take a line back out, the
+lines, and what the taxpayer trades in. An article supplies those from its own
+text. A rule supplies them from its own statement. Neither is privileged, and
+the code between them holds no list of what a line may be: the only vocabulary
+anywhere is the four verdicts, and those are about *engagement* rather than
+about what something is. That is what lets the same code work on a document it
+has never seen and on a question nobody wrote in advance.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from app.ai import sweep
+from app.ai.sweep import Criteria, Label, Line, apply_criteria, classify
+
+
+@pytest.fixture
+def seen(monkeypatch):
+    """Every batch the classifier would have sent to a model."""
+    sent: list[dict] = []
+
+    async def _complete(llm, template, *, case_ref, agent, fields):
+        sent.append(fields)
+        return {
+            "lines": [
+                {"ref": ref, "label": "ENGAGES", "reason": "because"}
+                for ref in fields["lines"].splitlines()
+                for ref in [ref.split(" | ")[0]]
+            ]
+        }
+
+    monkeypatch.setattr(sweep, "_complete", _complete)
+    return sent
+
+
+def line(ref: str, description: str) -> Line:
+    return Line(row_id=None, ref=ref, counterparty="", description=description)
+
+
+ASKING = Criteria(
+    label="RULE-TEST",
+    obligation="Whatever the rule is for",
+    criteria="What would mark a line as engaging",
+    disqualifying=("A fact that takes it back out",),
+)
+
+
+class TestARuleReachesTheSameCode:
+    async def test_a_rule_can_classify_without_an_article(self, seen):
+        found = await apply_criteria(None, "CASE-1", ASKING, [line("A", "something")], ())
+        assert [v.label for v in found] == [Label.ENGAGES]
+
+    async def test_the_rules_own_words_are_what_the_model_is_given(self, seen):
+        await apply_criteria(None, "CASE-1", ASKING, [line("A", "something")], ())
+        assert seen[0]["citation"] == "RULE-TEST"
+        assert seen[0]["obligation"] == "Whatever the rule is for"
+        assert seen[0]["criteria"] == "What would mark a line as engaging"
+        assert "A fact that takes it back out" in seen[0]["disqualifying"]
+
+    async def test_the_article_entrance_renders_the_same_fields(self, seen):
+        """Same code, reached the other way, so the two cannot drift."""
+
+        class Chunk:
+            citation_id = "Art. 1"
+
+        class Record:
+            obligation = "The article's obligation"
+
+        class Plan:
+            criteria = "The article's criteria"
+            disqualifying_facts = ("The article's exception",)
+
+        class Held:
+            activities = ("46900",)
+
+        await classify(None, "CASE-1", Chunk(), Record(), Plan(), [line("A", "x")], Held())
+        assert set(seen[0]) == {
+            "citation",
+            "obligation",
+            "criteria",
+            "disqualifying",
+            "activities",
+            "lines",
+        }
+        assert seen[0]["citation"] == "Art. 1"
+        assert seen[0]["activities"] == "46900"
+
+
+class TestNothingBetweenThemKnowsWhatALineMayBe:
+    def test_the_only_vocabulary_is_the_four_verdicts(self):
+        """Not a taxonomy of what a purchase or a deposit can be.
+
+        A list of categories here would be the keyword-list failure one level
+        up: it would work for the rules it was written against and quietly
+        mislabel everything else.
+        """
+        assert {label.value for label in Label} == {
+            "ENGAGES",
+            "EXCLUDED",
+            "NOT_ENGAGED",
+            "UNCLEAR",
+        }
+
+    async def test_an_absent_activity_list_says_so_rather_than_being_empty(self, seen):
+        """A model told nothing about the trade would invent one."""
+        await apply_criteria(None, "CASE-1", ASKING, [line("A", "x")], ())
+        assert seen[0]["activities"] == "not recorded on this case"
+
+    async def test_a_line_the_model_did_not_answer_for_is_unclear(self, monkeypatch):
+        """Rule 2 at row granularity, and it must survive the new entrance."""
+
+        async def _complete(llm, template, *, case_ref, agent, fields):
+            return {"lines": []}
+
+        monkeypatch.setattr(sweep, "_complete", _complete)
+        found = await apply_criteria(None, "CASE-1", ASKING, [line("A", "x")], ())
+        assert [v.label for v in found] == [Label.UNCLEAR]
+        assert found[0].reason
+
+    async def test_a_verdict_for_a_line_that_was_never_sent_is_dropped(self, monkeypatch):
+        async def _complete(llm, template, *, case_ref, agent, fields):
+            return {"lines": [{"ref": "GHOST", "label": "ENGAGES", "reason": "invented"}]}
+
+        monkeypatch.setattr(sweep, "_complete", _complete)
+        found = await apply_criteria(None, "CASE-1", ASKING, [line("A", "x")], ())
+        assert [v.ref for v in found] == ["A"]
+        assert found[0].label is Label.UNCLEAR

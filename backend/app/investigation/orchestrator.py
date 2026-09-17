@@ -36,6 +36,7 @@ from ..rules.registry import (
     LedgerAccountView,
     LedgerView,
 )
+from . import bank_accounts
 from .account_roles import confirmed_roles
 from .enums import (
     CLEAN_STATUSES,
@@ -220,6 +221,7 @@ async def _build_views(session: AsyncSession, datasets: list[Dataset]) -> dict[D
                 total_withdrawals=dataset.total_gross or Decimal("0.00"),
                 opening_balance=dataset.opening_balance,
                 closing_balance=dataset.closing_balance,
+                account_reference=dataset.account_reference,
             )
 
         elif dataset.kind is DatasetKind.TRIAL_BALANCE:
@@ -440,7 +442,23 @@ async def build_rule_context(
         period_to=period_to,
         taxpayer_tin=tin,
         taxpayer_vat_number=vat_number,
+        taxpayer_accounts=await _taxpayer_accounts(session, case_id),
     )
+
+
+async def _taxpayer_accounts(session: AsyncSession, case_id: uuid.UUID) -> frozenset[str]:
+    """The bank accounts established to be this taxpayer's.
+
+    Reads only. Adoption of the accounts a case's statements declare happens
+    where writes belong - at the start of a round - because this builder is
+    also how a probe proposed after the fact gets its context, and a context
+    builder that quietly wrote rows would make two callers of one function do
+    different things.
+    """
+    case = await session.get(AuditCase, case_id)
+    if case is None:
+        return frozenset()
+    return frozenset((await bank_accounts.known(session, case.taxpayer_id)).accounts)
 
 
 async def run_round(
@@ -508,6 +526,13 @@ async def run_round(
         )
     views = await _build_views(session, datasets)
 
+    # A bank statement the auditor obtained under the audit establishes the
+    # account it is for without anybody confirming it again, so the round takes
+    # the case's statements onto the taxpayer's list before anything reads it.
+    case = await session.get(AuditCase, case_id)
+    if case is not None:
+        await bank_accounts.adopt_from_statements(session, case_id, case.taxpayer_id)
+
     vat_return = views.get(DatasetKind.VAT_RETURN)
     period_from, period_to = await _audit_period(session, case_id, vat_return)
     tin, vat_number = await _taxpayer(session, case_id)
@@ -520,6 +545,7 @@ async def run_round(
         period_to=period_to,
         taxpayer_tin=tin,
         taxpayer_vat_number=vat_number,
+        taxpayer_accounts=await _taxpayer_accounts(session, case_id),
     )
 
     # 2 - execute

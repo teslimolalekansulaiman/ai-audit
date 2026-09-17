@@ -178,9 +178,14 @@ class TestTheClassifierNeverSeesMoney:
         assert "carry no amounts" in system.lower()
 
     def test_the_classifier_is_sent_no_amount_even_when_one_exists(self):
-        """The prompt field is built from the line, and the line has no money."""
+        """The prompt field is built from the line, and the line has no money.
+
+        Read from ``apply_criteria`` rather than from ``classify``: the article
+        path is one entrance to it and a rule is another, so the guarantee has
+        to hold where the batch is actually rendered.
+        """
         source = SWEEP.read_text(encoding="utf-8")
-        body = source.split("async def classify")[1].split("async def ")[0]
+        body = source.split("async def apply_criteria")[1].split("\ndef ")[0]
         rendered = body.split('"lines":')[1].split("},")[0]
         for banned in ("amount", "vat", "total"):
             assert banned not in rendered.lower(), (

@@ -40,6 +40,7 @@ from ..db import Base
 from ..domain.accounts import AccountRole
 from ..domain.documents import DocumentKind
 from .enums import (
+    AccountSource,
     AgentRunStatus,
     Applicability,
     AskKind,
@@ -212,6 +213,13 @@ class Dataset(Base):
     #: lines, and every reconciliation built on it inherits that.
     opening_balance: Mapped[Decimal | None] = _money(nullable=True)
     closing_balance: Mapped[Decimal | None] = _money(nullable=True)
+    #: Which account this statement is for. Bank statements only, and absent
+    #: until somebody says - a great many exports do not state it, and guessing
+    #: would put every transfer exclusion on a parse of a header row. Absent is
+    #: reported rather than filled in: a case whose statements have no account
+    #: between them cannot say whether it holds all of the taxpayer's accounts
+    #: or one of four.
+    account_reference: Mapped[str | None] = mapped_column(String(64), nullable=True)
     is_current: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, index=True)
     created_at: Mapped[datetime] = _now()
 
@@ -1877,6 +1885,58 @@ class TaxpayerAccountRole(Base):
     confirmed_at: Mapped[datetime] = _now()
     times_used: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = _now()
+
+
+class TaxpayerBankAccount(Base):
+    """An account somebody has established belongs to this taxpayer.
+
+    Keyed on the taxpayer for the same reason a chart of accounts is: a bank
+    account belongs to the business, not to a case, and the next period's audit
+    asks the same question about the same accounts.
+
+    It exists because "transfer between the taxpayer's own accounts" is
+    otherwise unanswerable. A statement says a credit came from account 800008;
+    whether that is the taxpayer's own account or a customer's is the whole
+    difference between an exclusion and a sale, and the statement cannot say -
+    in an audit, the taxpayer wrote the description. With this, the check is a
+    set membership: on the list, evidenced exclusion; not on the list, a
+    description claiming internal that nothing supports, which is worth a
+    question rather than a quiet exclusion.
+
+    ``source`` carries how it came to be believed, because an account confirmed
+    from a statement the case holds and one an auditor typed in are different
+    evidence for the same fact, and a reader comparing a clean result against
+    the exclusions that produced it needs to know which.
+    """
+
+    __tablename__ = "taxpayer_bank_accounts"
+    __table_args__ = (
+        UniqueConstraint("taxpayer_id", "normalised", name="uq_taxpayer_bank_account"),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    taxpayer_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("taxpayers.id", ondelete="CASCADE"), index=True
+    )
+    #: The account as it is written - a number, an IBAN, whatever the file or
+    #: the auditor states. Compared as text, never parsed into parts: an IBAN's
+    #: structure is a standard and an internal account number is not, and a
+    #: platform that assumed either would be assuming a banking system.
+    reference: Mapped[str] = mapped_column(String(64), nullable=False)
+    #: The same reference with its separators taken out, which is the form two
+    #: of them are compared in and the form the constraint is on: "SA03 8000
+    #: 0000" and "SA0380000000" are one account, and holding them as two rows
+    #: would let a transfer be excluded against one spelling and questioned
+    #: against the other.
+    normalised: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    #: What to call it on screen, where anybody said.
+    label: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    source: Mapped[AccountSource] = mapped_column(
+        SAEnum(AccountSource, name="account_source"), nullable=False
+    )
+    confirmed_by: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    confirmed_at: Mapped[datetime] = _now()
     created_at: Mapped[datetime] = _now()
 
 
