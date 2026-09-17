@@ -16,10 +16,11 @@ there all along:
                 as the ledger keeps it against the registers, and the output
                 tax control account against the return
 
-Cash is deliberately not one. The bank speaks to recorded revenue and to the
-purchase register, and nothing in the catalogue closes the third edge between
-those two. Drawing a triangle there would be inventing a comparison the engine
-does not make, so cash keeps its comparisons and draws no shape.
+    cash        the return, the sales register and the bank. The third edge
+                was missing for as long as the only bank comparison ran against
+                the register; the receipts against the return closed it, and
+                this is the strongest loop on the platform because the bank is
+                the one document the taxpayer did not write
 
 **Nothing here computes a figure.** Every edge takes its difference from the
 reconciliation the round already stored, so the picture and the tiles beneath
@@ -59,6 +60,7 @@ POINT_DATASET: dict[SourceKey, DatasetKind] = {
     SourceKey.CUSTOMS_IMPORT: DatasetKind.CUSTOMS_IMPORT,
     SourceKey.CUSTOMS_EXPORT: DatasetKind.CUSTOMS_EXPORT,
     SourceKey.LEDGER: DatasetKind.TRIAL_BALANCE,
+    SourceKey.BANK: DatasetKind.BANK_STATEMENT,
 }
 
 
@@ -105,6 +107,21 @@ SHAPES: tuple[Shape, ...] = (
                 ReconciliationKind.EXPORTS_VS_SALES,
             ),
             (SourceKey.RETURN, SourceKey.CUSTOMS_EXPORT, ReconciliationKind.EXPORTS_VS_RETURN),
+        ),
+    ),
+    Shape(
+        side=ReconciliationSide.CASH,
+        key="CASH",
+        label="Money in against what was declared",
+        points=(SourceKey.RETURN, SourceKey.SALES_REGISTER, SourceKey.BANK),
+        edges=(
+            (SourceKey.RETURN, SourceKey.SALES_REGISTER, ReconciliationKind.SALES),
+            (
+                SourceKey.SALES_REGISTER,
+                SourceKey.BANK,
+                ReconciliationKind.BANK_RECEIPTS_VS_SALES,
+            ),
+            (SourceKey.RETURN, SourceKey.BANK, ReconciliationKind.BANK_RECEIPTS_VS_RETURN),
         ),
     ),
     Shape(

@@ -26,11 +26,18 @@ from decimal import Decimal
 import pytest
 
 from app.ai.criteria import Label
-from app.investigation.enums import ReconciliationKind, ReconciliationStatus
+from app.investigation.enums import (
+    DatasetKind,
+    ReconciliationKind,
+    ReconciliationSide,
+    ReconciliationStatus,
+)
 from app.investigation.receipts import RECEIPT_QUESTION_KEY as QUESTION
 from app.investigation.receipts import Reading, fingerprint
+from app.investigation.shapes import Stored, shapes_for
 from app.rules.recon_catalogue import CATALOGUE
 from app.rules.recon_runner import run
+from app.rules.triangle import SourceKey
 from tests.spec_fixtures import bank, bank_line, case, vat_return
 
 SPECS = tuple(
@@ -311,3 +318,81 @@ class TestWhatItSaysAboutItself:
         prose = " ".join((spec.why, spec.means, spec.next_step, *spec.explains)).lower()
         for word in ("school", "hospital", "retail", "restaurant", "acme"):
             assert word not in prose
+
+
+class TestCashBecomesThreeCornered:
+    """The shapes module said cash drew no triangle, and was right at the time.
+
+    The bank spoke to the register and nothing closed the third edge, so
+    drawing one would have been inventing a comparison the engine does not
+    make. The receipts against the return is that edge.
+
+    It is the strongest loop on the platform for a reason that has nothing to
+    do with arithmetic: the other two sources are both the taxpayer's, and the
+    bank is the one document on the case they did not write.
+    """
+
+    HELD = {
+        DatasetKind.VAT_RETURN,
+        DatasetKind.SALES_REGISTER,
+        DatasetKind.BANK_STATEMENT,
+    }
+
+    @staticmethod
+    def agreed(kind, unexplained="0.00"):
+        return Stored(kind, ReconciliationStatus.MATCHED, Decimal(unexplained))
+
+    @property
+    def all_agreed(self):
+        return {
+            kind: self.agreed(kind)
+            for kind in (
+                ReconciliationKind.SALES,
+                ReconciliationKind.BANK_RECEIPTS_VS_SALES,
+                ReconciliationKind.BANK_RECEIPTS_VS_RETURN,
+            )
+        }
+
+    def shape(self, stored):
+        found = shapes_for(ReconciliationSide.CASH, self.HELD, stored)
+        assert len(found) == 1
+        return found[0]
+
+    def test_it_draws_at_all(self):
+        assert [leg.drawn for leg in self.shape(self.all_agreed).legs] == [True, True, True]
+
+    def test_every_edge_names_a_comparison_the_catalogue_declares(self):
+        declared = {spec.kind for spec in CATALOGUE}
+        assert all(leg.kind in declared for leg in self.shape(self.all_agreed).legs)
+
+    def test_the_bank_is_a_point_on_it(self):
+        sources = {source.key for source in self.shape(self.all_agreed).sources}
+        assert SourceKey.BANK in sources
+
+    def test_two_agreeing_and_one_not_names_the_odd_source_out(self):
+        """The register agrees with the return and the bank agrees with
+        neither: the books and the declaration tell one story and the money
+        tells another, which is the case worth the whole triangle."""
+        shape = self.shape(
+            {
+                ReconciliationKind.SALES: self.agreed(ReconciliationKind.SALES),
+                ReconciliationKind.BANK_RECEIPTS_VS_SALES: Stored(
+                    ReconciliationKind.BANK_RECEIPTS_VS_SALES,
+                    ReconciliationStatus.UNEXPLAINED,
+                    Decimal("-90000.00"),
+                ),
+                ReconciliationKind.BANK_RECEIPTS_VS_RETURN: Stored(
+                    ReconciliationKind.BANK_RECEIPTS_VS_RETURN,
+                    ReconciliationStatus.UNEXPLAINED,
+                    Decimal("-90000.00"),
+                ),
+            }
+        )
+        disagreeing = [leg for leg in shape.legs if leg.agrees is False]
+        assert len(disagreeing) == 2
+        assert all(SourceKey.BANK in (leg.left, leg.right) for leg in disagreeing)
+
+    def test_a_case_with_no_statement_draws_no_cash_picture(self):
+        """Three dashed edges say only that a document is missing, which the
+        list of what one more upload would open already says in counts."""
+        assert shapes_for(ReconciliationSide.CASH, {DatasetKind.VAT_RETURN}, {}) == []
