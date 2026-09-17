@@ -746,7 +746,7 @@ class TestPatternReview:
 
     def test_every_pattern_rule_runs_on_a_full_register(self, outcomes):
         pattern = [rule for rule in all_rules() if rule.spec.category is RuleCategory.PATTERN]
-        assert len(pattern) == 12, "expected six checks on each register"
+        assert len(pattern) == 14, "expected seven checks on each register"
         for rule in pattern:
             assert outcomes[rule.spec.code].status is not RuleStatus.NOT_RUN, rule.spec.code
 
