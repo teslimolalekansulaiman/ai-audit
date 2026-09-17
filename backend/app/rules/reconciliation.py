@@ -50,6 +50,49 @@ class Bridge:
     declared_source: str
     reconstructed_source: str
     items: list[BridgeItem] = field(default_factory=list)
+    #: Value whose side of the comparison is not settled, where any is.
+    #:
+    #: The credit side of a bank statement is the case that needs it. A line
+    #: nobody could read is neither a customer receipt nor an exclusion, and
+    #: putting it on either side is a lie in a different direction: counted in,
+    #: every unreadable narrative inflates the receipts and manufactures an
+    #: excess; taken out, every one of them shrinks the receipts and
+    #: manufactures a clean pass.
+    #:
+    #: So it is carried apart and the result is a band. Where the band lies
+    #: wholly on one side of zero the conclusion survives the uncertainty and is
+    #: worth acting on; where it straddles zero the answer genuinely depends on
+    #: lines nobody has read, and the honest report is that it cannot conclude
+    #: yet - which sends the auditor to the unread lines rather than the
+    #: taxpayer to a difference that may not exist.
+    uncertain: Decimal | None = None
+
+    @property
+    def band(self) -> tuple[Decimal, Decimal] | None:
+        """The residual's two ends, narrowest first. None where nothing is open.
+
+        The narrow end treats the unsettled value as belonging to the
+        reconstructed side - which is where the items have already left it -
+        and the wide end takes it out.
+        """
+        residual = self.unexplained
+        if residual is None or not self.uncertain:
+            return None
+        return (residual, quantise(residual + self.uncertain))
+
+    @property
+    def concludes(self) -> bool:
+        """Whether the band lies wholly on one side of zero.
+
+        False on a bridge whose residual is not computed at all, because a
+        comparison that produced no figure has not concluded either.
+        """
+        if self.unexplained is None:
+            return False
+        ends = self.band
+        if ends is None:
+            return True
+        return ends[0] > 0 and ends[1] > 0 or ends[0] < 0 and ends[1] < 0
 
     @property
     def source(self) -> "BridgeSource | None":

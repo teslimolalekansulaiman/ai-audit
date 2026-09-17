@@ -29,7 +29,15 @@ from ..ai.regulation import RegulationSource, null_source
 from ..domain.documents import DocumentKind
 from ..llm import LLMService
 from ..rules.triangle import triangle
-from . import business_service, coordinator, discovery, enquiry, regulatory_signals, sweep_service
+from . import (
+    business_service,
+    coordinator,
+    discovery,
+    enquiry,
+    receipts_service,
+    regulatory_signals,
+    sweep_service,
+)
 from . import schemas as S
 from .enums import (
     MEASURED_ORIGINS,
@@ -316,6 +324,22 @@ async def _regulatory_pass(session: AsyncSession, case_id: uuid.UUID, llm: LLMSe
         return
 
 
+async def _receipts_pass(session: AsyncSession, case_id: uuid.UUID, llm: LLMService) -> None:
+    """The bank's credit side read, inside the round, for the auditor to settle.
+
+    Quiet on failure for the same reason the regulatory pass is: the
+    comparisons that depend on it already report that the credit side has not
+    been read, so a pass that could not run leaves the case saying exactly what
+    is true rather than taking the round down.
+    """
+    try:
+        await receipts_service.run(session, llm, case_id)
+    except (LookupError, StandInError):
+        return
+    except Exception:  # noqa: BLE001 - see the docstring
+        return
+
+
 async def _enquire(
     session: AsyncSession,
     case_id: uuid.UUID,
@@ -369,6 +393,12 @@ async def investigate(
     # else. It is given the profile above, which is what lets it tell an article
     # about financial services from one that bears on this taxpayer.
     await _regulatory_pass(session, case_id, llm)
+
+    # And read the credit side of any bank statement, once per distinct wording.
+    # Nothing it produces counts yet - the comparisons that use it wait on an
+    # auditor agreeing the readings - so this is the pass that puts the review
+    # in front of them rather than one that changes a figure.
+    await _receipts_pass(session, case_id, llm)
 
     # Then read the registers against it. This is the only source that can
     # raise a question on a file where every deterministic check passes, and it

@@ -239,8 +239,25 @@ VAT_NUMBER = "300000000000003"
 
 
 def context(
-    *, period=PERIOD, materiality=None, tin=TIN, vat_number=VAT_NUMBER, **datasets
+    *,
+    period=PERIOD,
+    materiality=None,
+    tin=TIN,
+    vat_number=VAT_NUMBER,
+    accounts=(),
+    readings=None,
+    **datasets,
 ) -> RuleContext:
+    """A context over whichever documents the test names.
+
+    ``accounts`` and ``readings`` are the two facts about the taxpayer that are
+    established outside the documents - which bank accounts are theirs, and what
+    each distinct bank wording has been agreed to mean. Both default to nothing,
+    so a test that says neither is testing a case where nobody has settled
+    either, which is where every case starts.
+    """
+    from app.investigation.bank_accounts import normalise
+
     return RuleContext(
         datasets=datasets,
         tolerance=TolerancePolicy(),
@@ -250,11 +267,15 @@ def context(
         period_to=period[1],
         taxpayer_tin=tin,
         taxpayer_vat_number=vat_number,
+        taxpayer_accounts=frozenset(normalise(a) for a in accounts),
+        receipt_readings=readings or {},
     )
 
 
 def case(
     *,
+    accounts=(),
+    readings=None,
     sales=None,
     purchases=None,
     returned=None,
@@ -296,7 +317,13 @@ def case(
             exports if isinstance(exports, CustomsView) else export_register(exports)
         )
     return context(
-        period=period, materiality=materiality, tin=tin, vat_number=vat_number, **datasets
+        period=period,
+        materiality=materiality,
+        tin=tin,
+        vat_number=vat_number,
+        accounts=accounts,
+        readings=readings,
+        **datasets,
     )
 
 

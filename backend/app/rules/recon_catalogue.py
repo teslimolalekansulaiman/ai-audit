@@ -107,11 +107,11 @@ MOVEMENT_STATED = Precondition(
 #: funding, and only the first of those is consideration for a supply.
 RECEIPTS_CLASSIFIED = Precondition(
     key="RECEIPTS_CLASSIFIED",
-    blocker=Blocker.CAPABILITY,
+    blocker=Blocker.MAPPING,
     says=(
-        "Bank transactions have not been classified into customer receipts, transfers, financing "
-        "and the rest. Comparing the whole credit side with declared sales would treat every loan "
-        "and internal transfer as turnover."
+        "The credit side has not been read yet. Comparing it whole with declared sales would "
+        "treat every loan, owner deposit and internal transfer as turnover. Review the readings "
+        "on the bank statement and the comparison runs."
     ),
 )
 
@@ -763,10 +763,49 @@ _CASH: tuple[ReconSpec, ...] = (
             "Transfers between the taxpayer's own accounts",
             "Amounts settled net of fees or offsets",
         ),
-        next_step="Classify the receipts first. Only the customer-receipt residual is worth investigating.",
+        next_step=(
+            "Only the customer-receipt residual is worth investigating, and it is worth reading "
+            "beside the same receipts against the return: money that reached neither is a "
+            "different finding from money that reached the books and not the declaration."
+        ),
         request_if_unresolved="The customer ledger or revenue account detail for the unmatched receipts.",
         needs=(RECEIPTS_CLASSIFIED,),
         unlocked_by=(DocumentKind.BANK_STATEMENT, DocumentKind.SALES_REGISTER),
+        legal=("Art. 14",),
+    ),
+    ReconSpec(
+        kind=ReconciliationKind.BANK_RECEIPTS_VS_RETURN,
+        title="Customer receipts against the sales the return declares",
+        availability=ReconciliationAvailability.PARTIAL,
+        requires=frozenset({DatasetKind.BANK_STATEMENT, DatasetKind.VAT_RETURN}),
+        why=(
+            "Money actually received is an independent measure of turnover, and the bank is the "
+            "one document on the case the taxpayer did not write. Receipts standing above the "
+            "sales declared, once everything that is not payment for a supply has come out, is "
+            "turnover that reached the business and not the return."
+        ),
+        means=(
+            "Only one direction concludes. Receipts below declared sales is ordinary - credit "
+            "terms, collections falling in the next period, sales settled other than through the "
+            "bank - and says nothing. The residual is a band rather than a figure wherever the "
+            "credit side holds lines nobody could place, and a band straddling zero means the "
+            "answer depends on those lines: settle them before writing to anybody."
+        ),
+        explains=(
+            "Collections for supplies invoiced in an earlier or later period",
+            "Advances received before the supply",
+            "Sales settled in cash or by offset and never banked",
+            "Amounts received net of fees",
+        ),
+        next_step=(
+            "Where receipts stand above declared sales on the whole band, work the excess: it is "
+            "money received that no declared supply accounts for."
+        ),
+        request_if_unresolved=(
+            "The customer ledger or revenue detail for the period, and the bank statements for every account."
+        ),
+        needs=(RECEIPTS_CLASSIFIED,),
+        unlocked_by=(DocumentKind.BANK_STATEMENT, DocumentKind.VAT_RETURN),
         legal=("Art. 14",),
     ),
     ReconSpec(

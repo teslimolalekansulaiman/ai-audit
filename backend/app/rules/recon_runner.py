@@ -41,6 +41,7 @@ from ..investigation.enums import (
     ReconciliationKind,
     ReconciliationStatus,
 )
+from ..investigation.receipts import RECEIPT_QUESTION_KEY
 from .recon_catalogue import CATALOGUE, Blocker, Precondition, ReconSpec
 from .reconciliation import Bridge
 from .registry import RuleContext
@@ -180,9 +181,17 @@ def _met(ctx: RuleContext, condition: Precondition) -> bool:
     if condition.key == "MOVEMENT_STATED":
         ledger = ctx.ledger()
         return ledger is not None and ledger.states_movement
-    # RECEIPTS_CLASSIFIED, TREATMENTS_CONFIRMED, RESTRICTED_IDENTIFIED,
-    # GOODS_CLASSIFIED. Each needs a semantic classification this platform does
-    # not perform yet. They are declared rather than omitted so the screen can
+    if condition.key == "RECEIPTS_CLASSIFIED":
+        # Met once an auditor has agreed at least one reading of the credit
+        # side, not once every wording is agreed. Partial coverage is not a
+        # reason to report nothing: what has not been read lands on the
+        # unplaced side, widens the band, and is stated - which is a more
+        # useful answer than silence and a more honest one than a figure that
+        # quietly assumed what the unread lines were.
+        return bool(ctx.receipt_readings.get(RECEIPT_QUESTION_KEY))
+    # TREATMENTS_CONFIRMED, RESTRICTED_IDENTIFIED, GOODS_CLASSIFIED. Each needs
+    # a semantic classification this platform does not perform yet. They are
+    # declared rather than omitted so the screen can
     # say which analysis is missing, and they must never become a document
     # request.
     #
@@ -296,8 +305,51 @@ def run(ctx: RuleContext, specs: tuple[ReconSpec, ...] = CATALOGUE) -> list[Resu
             )
             continue
 
+        if not _concludes(ctx, bridge):
+            # The figures are here and the answer depends on lines nobody has
+            # placed. Reported with the bridge attached rather than as a blank:
+            # the auditor needs the exclusion chain in front of them, because
+            # what it points at is the unread lines rather than the taxpayer.
+            results.append(
+                Result(
+                    spec=spec,
+                    status=ReconciliationStatus.NOT_COMPARABLE,
+                    bridge=bridge,
+                    blocked=Blocked(
+                        blocker=Blocker.MAPPING,
+                        says=(
+                            "The answer turns on value nobody has placed on either side of this "
+                            "comparison. Settle those lines and it concludes either way."
+                        ),
+                    ),
+                )
+            )
+            continue
+
         results.append(Result(spec=spec, status=_status_of(ctx, bridge), bridge=bridge))
     return results
+
+
+def _verdict(ctx: RuleContext, value) -> int:
+    """Which of the three things one end of a band says: agrees, above, below."""
+    if ctx.tolerance.within_aggregate(value):
+        return 0
+    return 1 if value > 0 else -1
+
+
+def _concludes(ctx: RuleContext, bridge: Bridge) -> bool:
+    """Whether both ends of the residual say the same thing.
+
+    A bridge carrying no unsettled value has one end and always concludes. One
+    that does concludes only where the unsettled value cannot change the
+    answer - and the case that makes this worth writing is a residual of nil
+    beside half a million nobody could place, which reads as a clean match and
+    is not one.
+    """
+    ends = bridge.band
+    if ends is None:
+        return True
+    return _verdict(ctx, ends[0]) == _verdict(ctx, ends[1])
 
 
 def unlocks(results: list[Result]) -> dict[DocumentKind, list[Result]]:

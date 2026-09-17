@@ -679,6 +679,13 @@ class ReconciliationKind(StrEnum):
     # --- the money
     BANK_RECEIPTS_VS_SALES = "BANK_RECEIPTS_VS_SALES"
     BANK_PAYMENTS_VS_PURCHASES = "BANK_PAYMENTS_VS_PURCHASES"
+    #: Receipts against the return rather than against the register.
+    #:
+    #: Its own comparison because the two answer different questions. The
+    #: register is the taxpayer's working paper and the return is what they
+    #: filed, and money received that reaches neither is a different finding
+    #: from money received that reaches the books and not the declaration.
+    BANK_RECEIPTS_VS_RETURN = "BANK_RECEIPTS_VS_RETURN"
 
     # --- populations the registers themselves single out
     REVERSE_CHARGE_VS_RETURN = "REVERSE_CHARGE_VS_RETURN"
@@ -762,6 +769,7 @@ RECONCILIATION_SIDES: dict[ReconciliationKind, ReconciliationSide] = {
     ReconciliationKind.IMPORTS_PAID_VS_RETURN: ReconciliationSide.BORDER,
     ReconciliationKind.IMPORTS_DEFERRED_VS_RETURN: ReconciliationSide.BORDER,
     ReconciliationKind.BANK_RECEIPTS_VS_SALES: ReconciliationSide.CASH,
+    ReconciliationKind.BANK_RECEIPTS_VS_RETURN: ReconciliationSide.CASH,
     ReconciliationKind.BANK_PAYMENTS_VS_PURCHASES: ReconciliationSide.CASH,
 }
 

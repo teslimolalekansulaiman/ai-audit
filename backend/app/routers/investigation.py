@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import services
 from ..ai import AccountRoleAgent, AskedForAgent, TaxpayerReplyAgent
+from ..ai.criteria import Label
 from ..db import get_session
 from ..domain.documents import (
     DOCUMENT_KIND_LABELS,
@@ -26,6 +27,7 @@ from ..investigation import (
     account_roles,
     agent_service,
     ask_review,
+    bank_accounts,
     breakdown,
     chat_service,
     completeness,
@@ -33,6 +35,8 @@ from ..investigation import (
     hypothesis_service,
     mappings,
     progress,
+    receipts,
+    receipts_service,
     reply_review,
     reset,
     service,
@@ -43,6 +47,7 @@ from ..investigation import report as report_service
 from ..investigation import schemas as S
 from ..investigation.breakdown import Figure
 from ..investigation.enums import (
+    AccountSource,
     ClassifiedBy,
     CorrespondenceType,
     EventType,
@@ -981,9 +986,7 @@ async def confirm_account_roles(
     await _require_case(session, case_id)
     payload.confirmed_by = actor  # the caller's claim is not evidence
     try:
-        await account_roles.confirm(
-            session, case_id, choices=dict(payload.choices), confirmed_by=actor
-        )
+        await account_roles.confirm(session, case_id, choices=dict(payload.choices), confirmed_by=actor)
     except ValueError as error:
         raise HTTPException(
             status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(error)
@@ -1185,6 +1188,122 @@ async def run_regulatory_sweep(
         return await sweep_service.run(session, llm, case_id, document_codes=codes, only_articles=numbers)
     except LookupError as error:
         raise HTTPException(http_status.HTTP_404_NOT_FOUND, str(error)) from error
+
+
+class ReceiptLabelBody(S.Model):
+    """The auditor's own answer for one wording."""
+
+    label: str
+    reason: str = ""
+
+
+class ReceiptConfirmBody(S.Model):
+    """Which readings the auditor is agreeing to."""
+
+    keys: list[str]
+
+
+class BankAccountBody(S.Model):
+    """An account the auditor is establishing as the taxpayer's."""
+
+    reference: str
+    label: str = ""
+
+
+@router.get("/receipts")
+async def read_receipts(case_id: uuid.UUID, session: AsyncSession = Depends(get_session)):
+    """What each distinct bank wording was read as, for the auditor to settle.
+
+    The comparisons that use it wait on this, so it is the screen that unblocks
+    rule 22 rather than a report of something already decided.
+    """
+    await _require_case(session, case_id)
+    try:
+        return await receipts_service.view(session, case_id)
+    except LookupError as error:
+        raise HTTPException(http_status.HTTP_404_NOT_FOUND, str(error)) from error
+
+
+@router.post("/receipts/confirm")
+async def confirm_receipts(
+    case_id: uuid.UUID,
+    payload: ReceiptConfirmBody,
+    actor: Actor,
+    session: AsyncSession = Depends(get_session),
+):
+    """Agrees a set of readings. Nothing counts in a comparison until this."""
+    case = await _require_case(session, case_id)
+    changed = await receipts.confirm(
+        session,
+        case.taxpayer_id,
+        receipts.RECEIPT_QUESTION_KEY,
+        payload.keys,
+        by=actor,
+    )
+    await session.commit()
+    return {"confirmed": changed}
+
+
+@router.post("/receipts/{key}/label")
+async def relabel_receipt(
+    case_id: uuid.UUID,
+    key: str,
+    payload: ReceiptLabelBody,
+    actor: Actor,
+    session: AsyncSession = Depends(get_session),
+):
+    """The auditor disagreeing with a reading, which is why it is shown."""
+    case = await _require_case(session, case_id)
+    try:
+        label = Label(payload.label.strip().upper())
+    except ValueError as error:
+        raise HTTPException(
+            http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            f"{payload.label!r} is not one of {', '.join(item.value for item in Label)}.",
+        ) from error
+    row = await receipts.relabel(
+        session,
+        case.taxpayer_id,
+        receipts.RECEIPT_QUESTION_KEY,
+        key,
+        label,
+        by=actor,
+        reason=payload.reason.strip(),
+    )
+    if row is None:
+        raise HTTPException(http_status.HTTP_404_NOT_FOUND, "no reading for that wording")
+    await session.commit()
+    return {"key": key, "label": row.label, "confirmed": row.confirmed}
+
+
+@router.post("/bank-accounts")
+async def add_bank_account(
+    case_id: uuid.UUID,
+    payload: BankAccountBody,
+    actor: Actor,
+    session: AsyncSession = Depends(get_session),
+):
+    """The auditor establishing an account as the taxpayer's.
+
+    Recorded as their word rather than as the file's, because it is: the
+    screen has to be able to say that an exclusion rests on their judgement
+    rather than on a statement the case holds.
+    """
+    case = await _require_case(session, case_id)
+    record = await bank_accounts.remember(
+        session,
+        case.taxpayer_id,
+        payload.reference,
+        source=AccountSource.AUDITOR,
+        by=actor,
+        label=payload.label.strip(),
+    )
+    await session.commit()
+    return {
+        "reference": payload.reference.strip(),
+        "added": record is not None,
+        "already_held": record is None and bool(payload.reference.strip()),
+    }
 
 
 @router.get("/regulatory/sweep")

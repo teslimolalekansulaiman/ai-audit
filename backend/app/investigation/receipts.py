@@ -56,8 +56,13 @@ from .models import ReceiptReading
 #: rule: the criteria are what the classifier decides against, and a list of
 #: categories in their place would be a list of the answers we happened to
 #: think of.
+#: The handle a reading is stored and looked up under. Named apart from the
+#: criteria so a module that only needs to find a reading does not have to
+#: import the question's whole text - and so the two cannot drift.
+RECEIPT_QUESTION_KEY = "RULE-22"
+
 RECEIPT_QUESTION = Criteria(
-    label="RULE-22",
+    label=RECEIPT_QUESTION_KEY,
     obligation=(
         "Bank deposits are being compared with the sales the VAT return declares, including "
         "the tax on them. Only money received as consideration for a supply the taxpayer made "

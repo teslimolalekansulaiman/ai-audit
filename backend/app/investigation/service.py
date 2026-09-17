@@ -1214,6 +1214,10 @@ _MEASURES: dict[ReconciliationKind, str] = {
     ReconciliationKind.BOOKS_RECEIVABLES: "movement",
     ReconciliationKind.BOOKS_INVENTORY_VS_SALES: "movement",
     ReconciliationKind.BANK_RECEIPTS_VS_SALES: "base",
+    # Consideration, not tax. The receipts side is money in, which carries
+    # the tax inside it rather than beside it, so the declared side is the
+    # return's sales with their output tax added to match.
+    ReconciliationKind.BANK_RECEIPTS_VS_RETURN: "base",
     ReconciliationKind.BANK_PAYMENTS_VS_PURCHASES: "base",
     ReconciliationKind.REVERSE_CHARGE_VS_RETURN: "tax",
     ReconciliationKind.RESTRICTED_INPUT_VS_RETURN: "tax",
@@ -1273,6 +1277,7 @@ _BRIDGE_LABELS: dict[ReconciliationKind, str] = {
     ReconciliationKind.BOOKS_RECEIVABLES: "Customers billed against supplies declared",
     ReconciliationKind.BOOKS_OTHER_INCOME: "Other income and its treatment",
     ReconciliationKind.BANK_RECEIPTS_VS_SALES: "Customer receipts against revenue",
+    ReconciliationKind.BANK_RECEIPTS_VS_RETURN: "Customer receipts against declared sales",
     ReconciliationKind.BANK_PAYMENTS_VS_PURCHASES: "Supplier payments against purchases",
     ReconciliationKind.REVERSE_CHARGE_VS_RETURN: "Reverse-charge purchases",
     ReconciliationKind.RESTRICTED_INPUT_VS_RETURN: "Purchases with restricted input tax",

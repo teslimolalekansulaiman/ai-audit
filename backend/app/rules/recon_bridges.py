@@ -18,13 +18,15 @@ catalogue remains the one statement of what exists.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 
 from ..domain.accounts import AccountRole
 from ..domain.money import ZERO, quantise
 from ..domain.vat_return import OUTPUT_VAT_BOXES, TOTAL_COMPONENTS
+from ..investigation.bank_accounts import normalise as normalise_account
 from ..investigation.enums import DatasetKind, ExplanationCategory, ReconciliationKind
+from ..investigation.receipts import RECEIPT_QUESTION_KEY as RECEIPT_QUESTION
 from .recon_runner import builds
 from .reconciliation import (
     Bridge,
@@ -35,7 +37,7 @@ from .reconciliation import (
     purchase_bridge,
     sales_bridge,
 )
-from .registry import CustomsView, LedgerAccountView, LedgerView, RuleContext
+from .registry import BankView, CustomsView, LedgerAccountView, LedgerView, RuleContext
 
 # The five that existed before the catalogue. Registered rather than rewritten.
 builds(ReconciliationKind.SALES)(sales_bridge)
@@ -57,9 +59,7 @@ def _movement(accounts: list[LedgerAccountView]) -> Decimal | None:
         return None
     stated = [a for a in accounts if a.period_debit is not None or a.period_credit is not None]
     if stated:
-        return quantise(
-            sum(((a.period_credit or ZERO) - (a.period_debit or ZERO) for a in stated), ZERO)
-        )
+        return quantise(sum(((a.period_credit or ZERO) - (a.period_debit or ZERO) for a in stated), ZERO))
     balanced = [
         a
         for a in accounts
@@ -94,9 +94,7 @@ def _one_side(accounts: list[LedgerAccountView], *, debit: bool) -> Decimal | No
     stated = [a for a in accounts if a.period_debit is not None or a.period_credit is not None]
     if not stated:
         return None
-    return quantise(
-        sum(((a.period_debit if debit else a.period_credit) or ZERO for a in stated), ZERO)
-    )
+    return quantise(sum(((a.period_debit if debit else a.period_credit) or ZERO for a in stated), ZERO))
 
 
 def _declared_sales(vat_return: object) -> Decimal | None:
@@ -313,6 +311,160 @@ def imports_vs_purchases(ctx: RuleContext) -> Bridge | None:
     return bridge
 
 
+# --------------------------------------------------------------- the money in
+#: What the transfers group is called when the accounts themselves establish it.
+#: Named here rather than taken from a model's wording, because this group is
+#: the one the file proves and it should read the same on every case.
+_OWN_ACCOUNTS = "Movements between accounts the taxpayer holds"
+
+
+@dataclass(slots=True)
+class Receipts:
+    """The credit side of a statement, sorted by what each line was read as.
+
+    Three destinations and the third is the one that earns the class. A line
+    read as consideration is comparable with declared sales; a line read as
+    something else comes out and is named; and a line nobody could place is
+    neither, because putting it on either side is a lie in a different
+    direction. Carried apart, it becomes the width of a band rather than a
+    silent contribution to a figure.
+    """
+
+    #: Read as money received for a supply the taxpayer made.
+    comparable: Decimal = ZERO
+    comparable_lines: int = 0
+    #: Taken out, by what it was taken out as. Grouped on the reason given
+    #: rather than on a list of categories: the groups are whatever the
+    #: readings actually said, so a statement full of insurance proceeds
+    #: reports insurance proceeds instead of "other".
+    excluded: dict[str, tuple[Decimal, int]] = field(default_factory=dict)
+    #: Neither placed nor placeable: unread, unclear, or claiming a transfer
+    #: from an account nobody has established.
+    unplaced: Decimal = ZERO
+    unplaced_lines: int = 0
+    total: Decimal = ZERO
+    lines: int = 0
+
+    @property
+    def excluded_total(self) -> Decimal:
+        return quantise(sum((amount for amount, _ in self.excluded.values()), ZERO))
+
+    def take(self, group: str, amount: Decimal) -> None:
+        held, count = self.excluded.get(group, (ZERO, 0))
+        self.excluded[group] = (quantise(held + amount), count + 1)
+
+
+def _receipts(ctx: RuleContext, statement: BankView, question: str) -> Receipts:
+    """Every credit on the statement, put where its reading says.
+
+    A line whose wording claims a movement from an account nobody has
+    established is deliberately *not* excluded. The description is the
+    taxpayer's own word and the account is what would corroborate it; without
+    that, taking the line out would let anyone drop a deposit out of the
+    comparison by naming an account. It goes to the unplaced side, where it
+    widens the band and shows up in the question, which is where a claim
+    nothing supports belongs.
+    """
+    found = Receipts()
+    for line in statement.lines:
+        if not line.is_deposit:
+            continue
+        amount = line.deposit_amount or ZERO
+        found.total = quantise(found.total + amount)
+        found.lines += 1
+
+        read = ctx.reading(question, line.description)
+        if read is None or getattr(read, "is_unclear", False):
+            found.unplaced = quantise(found.unplaced + amount)
+            found.unplaced_lines += 1
+        elif getattr(read, "is_consideration", False):
+            found.comparable = quantise(found.comparable + amount)
+            found.comparable_lines += 1
+        else:
+            named = (getattr(read, "account_reference", "") or "").strip()
+            if named and normalise_account(named) in ctx.taxpayer_accounts:
+                found.take(_OWN_ACCOUNTS, amount)
+            elif named:
+                found.unplaced = quantise(found.unplaced + amount)
+                found.unplaced_lines += 1
+            else:
+                found.take(getattr(read, "reason", "") or "Not consideration for a supply", amount)
+    return found
+
+
+def _receipts_bridge(
+    kind: ReconciliationKind, label: str, declared: Decimal | None, found: Receipts, source: str
+) -> Bridge:
+    """One side's declared figure against the credit side, exclusion by exclusion.
+
+    Every exclusion is a named item carrying its amount and how many lines it
+    came from, so an auditor reading a clean result can see what was taken out
+    to reach it. That is not presentation: a comparison that closed because
+    four fifths of the credit side was excluded is a statement about the
+    classification rather than about the taxpayer, and the figure alone says
+    the opposite.
+    """
+    bridge = Bridge(
+        kind=kind,
+        label=label,
+        declared=declared,
+        reconstructed=found.total,
+        declared_source=source,
+        reconstructed_source=f"Bank statement, {found.lines} credit(s)",
+        uncertain=found.unplaced or None,
+    )
+    for group, (amount, count) in found.excluded.items():
+        bridge.items.append(
+            BridgeItem(
+                ExplanationCategory.CLASSIFICATION,
+                f"{group} ({count} line(s))",
+                -amount,
+                "Bank statement, credits read as not consideration for a supply",
+            )
+        )
+    return bridge
+
+
+@builds(ReconciliationKind.BANK_RECEIPTS_VS_RETURN)
+def bank_receipts_vs_return(ctx: RuleContext) -> Bridge | None:
+    """Money in, against the sales the return declares with the tax on them."""
+    statement, vat_return = ctx.bank(), ctx.vat_return()
+    if statement is None or vat_return is None:
+        return None
+    sales = _declared_sales(vat_return)
+    if sales is None:
+        return None
+    return _receipts_bridge(
+        ReconciliationKind.BANK_RECEIPTS_VS_RETURN,
+        "Customer receipts against declared sales including VAT",
+        quantise(sales + _declared_output_vat(vat_return)),
+        _receipts(ctx, statement, RECEIPT_QUESTION),
+        "VAT return, total sales plus the output tax on them",
+    )
+
+
+@builds(ReconciliationKind.BANK_RECEIPTS_VS_SALES)
+def bank_receipts_vs_sales(ctx: RuleContext) -> Bridge | None:
+    """Money in, against what the register says was sold.
+
+    The same credit side read the same way, put against the taxpayer's own
+    working paper rather than against what they filed. Money that reaches
+    neither is a different finding from money that reaches the books and not
+    the declaration, which is why these are two comparisons.
+    """
+    statement = ctx.bank()
+    sales = ctx.register(DatasetKind.SALES_REGISTER)
+    if statement is None or sales is None:
+        return None
+    return _receipts_bridge(
+        ReconciliationKind.BANK_RECEIPTS_VS_SALES,
+        "Customer receipts against the sales register",
+        quantise(sales.total_amount + sales.total_vat),
+        _receipts(ctx, statement, RECEIPT_QUESTION),
+        "Sales register, amounts plus the VAT charged on them",
+    )
+
+
 @builds(ReconciliationKind.EXPORTS_VS_RETURN)
 def exports_vs_return(ctx: RuleContext) -> Bridge | None:
     """Customs exports against the return's export box.
@@ -374,9 +526,7 @@ def exports_vs_sales(ctx: RuleContext) -> Bridge | None:
     return Bridge(
         kind=ReconciliationKind.EXPORTS_VS_SALES,
         label="Exports cleared against sales charging no tax",
-        declared=quantise(
-            sum((row.contributes(row.amount_excl_vat) or ZERO for row in untaxed), ZERO)
-        ),
+        declared=quantise(sum((row.contributes(row.amount_excl_vat) or ZERO for row in untaxed), ZERO)),
         reconstructed=exports.total_value,
         declared_source=f"Sales register, {len(untaxed)} line(s) charging no VAT",
         reconstructed_source="Export register, sum of the value customs assessed",
@@ -552,8 +702,7 @@ def books_net_vat(ctx: RuleContext) -> Bridge | None:
     booked = _movement(stated)
     if booked is not None:
         source = (
-            f"Trial balance, {len(stated)} VAT payable or receivable account(s), "
-            f"{_basis(ledger, stated)}"
+            f"Trial balance, {len(stated)} VAT payable or receivable account(s), {_basis(ledger, stated)}"
         )
     else:
         charged = ledger.by_role(AccountRole.VAT_OUTPUT)
@@ -608,9 +757,7 @@ def books_inventory(ctx: RuleContext) -> Bridge | None:
         label="Purchases and stock movement against cost of sales",
         declared=abs(charged),
         reconstructed=purchases.total_amount,
-        declared_source=(
-            f"Trial balance, {len(cost)} cost of sales account(s), {_basis(ledger, cost)}"
-        ),
+        declared_source=(f"Trial balance, {len(cost)} cost of sales account(s), {_basis(ledger, cost)}"),
         reconstructed_source="Purchase register, sum of amounts excluding VAT",
     )
     if inventory and built:
@@ -656,9 +803,7 @@ def books_receivables(ctx: RuleContext) -> Bridge | None:
         label="Customers billed against supplies declared",
         declared=billed,
         reconstructed=quantise(net + _declared_output_vat(vat_return)),
-        declared_source=(
-            f"Trial balance, {len(receivables)} receivable account(s), debits for the period"
-        ),
+        declared_source=(f"Trial balance, {len(receivables)} receivable account(s), debits for the period"),
         reconstructed_source="VAT return, total sales with the output tax on them",
     )
 
@@ -697,9 +842,7 @@ def books_inventory_vs_sales(ctx: RuleContext) -> Bridge | None:
         label="Stock released against supplies declared",
         declared=released,
         reconstructed=declared,
-        declared_source=(
-            f"Trial balance, {len(inventory)} inventory account(s), credits for the period"
-        ),
+        declared_source=(f"Trial balance, {len(inventory)} inventory account(s), credits for the period"),
         reconstructed_source="VAT return, total sales",
     )
 
@@ -755,9 +898,7 @@ def books_other_income(ctx: RuleContext) -> Bridge | None:
         label="Other income against supplies declared at no tax",
         declared=abs(booked),
         reconstructed=quantise(exempt + zero_rated),
-        declared_source=(
-            f"Trial balance, {len(other)} other income account(s), {_basis(ledger, other)}"
-        ),
+        declared_source=(f"Trial balance, {len(other)} other income account(s), {_basis(ledger, other)}"),
         reconstructed_source="VAT return, zero-rated and exempt sales",
     )
 
@@ -778,9 +919,7 @@ def out_of_period_purchases(ctx: RuleContext) -> Bridge | None:
     dated = [row for row in purchases.rows if row.invoice_date is not None]
     if not dated:
         return None
-    outside = [
-        row for row in dated if not (ctx.period_from <= row.invoice_date <= ctx.period_to)
-    ]
+    outside = [row for row in dated if not (ctx.period_from <= row.invoice_date <= ctx.period_to)]
     return Bridge(
         kind=ReconciliationKind.OUT_OF_PERIOD_PURCHASES,
         label="Input tax on invoices dated outside the period",
@@ -815,11 +954,7 @@ def credit_notes_vs_sales(ctx: RuleContext) -> Bridge | None:
         for row in sales.rows
         if not row.is_credit_note and (row.invoice_number or "").strip()
     }
-    orphaned = [
-        row
-        for row in notes
-        if (row.original_invoice_number or "").strip().upper() not in invoices
-    ]
+    orphaned = [row for row in notes if (row.original_invoice_number or "").strip().upper() not in invoices]
     return Bridge(
         kind=ReconciliationKind.CREDIT_NOTES_VS_SALES,
         label="Credit notes against the invoices they adjust",
