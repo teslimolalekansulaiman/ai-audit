@@ -1,6 +1,12 @@
 import { useEffect, useState } from 'react'
 import { api } from '../lib/api'
-import type { ValidationRule, ValidationRuleGroup } from '../types'
+import type {
+  CheckFamily,
+  Execution,
+  RuleFamily,
+  ValidationRule,
+  ValidationRuleGroup,
+} from '../types'
 import { ChevronIcon } from './Icons'
 import { StateNotice } from './StateNotice'
 
@@ -9,62 +15,73 @@ import { StateNotice } from './StateNotice'
  *
  * A reference page, not a workflow. It answers one question - "what does this
  * thing actually examine on a purchase register" - and it answers it from the
- * registries the engine runs from, so it cannot drift into describing a rule
+ * registries the engine runs from, so it cannot drift into describing a check
  * that was removed or missing one that was added.
  *
- * Documents with no rule are listed and marked. That is the whole point of a
+ * Four tabs, because there are four kinds of question and an auditor reads the
+ * answers differently: is this row right in itself, is anything missing, do two
+ * sources agree, and what is being asked that nobody wrote down in advance. The
+ * comparisons used to sit on the validation list, where a difference read as a
+ * failure with nothing beside it to say what ordinarily explains one.
+ *
+ * Documents with no check are listed and marked. That is the whole point of a
  * transparency page: a reader can only calibrate what a green screen means if
  * they can see where nothing is looking.
  */
 export function ValidationRulesPage() {
-  const [groups, setGroups] = useState<ValidationRuleGroup[] | null>(null)
+  const [families, setFamilies] = useState<RuleFamily[] | null>(null)
+  const [active, setActive] = useState<CheckFamily>('VALIDATION')
   const [error, setError] = useState<string | null>(null)
-  const [open, setOpen] = useState<Set<string>>(new Set())
+  // Which sections the reader has opened or closed. An override map rather
+  // than the open set itself, so the sensible default - the first group with
+  // checks in it, per tab - is derived while rendering instead of written back
+  // into state by an effect that would render twice to say the same thing.
+  const [open, setOpen] = useState<Map<string, boolean>>(new Map())
 
   useEffect(() => {
     let cancelled = false
-    api.getValidationRules()
+    api.getRuleCatalogue()
       .then((value) => {
         if (cancelled) return
-        setGroups(value)
-        // The first document with rules opens, so the page shows a table
-        // rather than a row of closed headings.
-        const first = value.find((group) => group.rules.length > 0)
-        if (first) setOpen(new Set([first.documentKind]))
+        setFamilies(value)
       })
       .catch((cause: unknown) => {
         if (!cancelled) {
-          setError(cause instanceof Error ? cause.message : 'Could not load the validation rules.')
+          setError(cause instanceof Error ? cause.message : 'Could not load the rule catalogue.')
         }
       })
     return () => { cancelled = true }
   }, [])
 
-  function toggle(key: string) {
-    setOpen((current) => {
-      const next = new Set(current)
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
-      return next
-    })
+  function toggle(key: string, wasOpen: boolean) {
+    setOpen((current) => new Map(current).set(key, !wasOpen))
   }
 
-  const total = groups?.reduce((sum, group) => sum + group.rules.length, 0) ?? 0
+  const shown = families?.find((family) => family.family === active) ?? null
+  const total = families?.reduce((sum, family) => sum + family.total, 0) ?? 0
+
+  // Opened by default, so a tab shows a table rather than a row of closed
+  // headings. Keyed by family so switching tabs does not carry one tab's open
+  // sections onto another's.
+  const firstWithChecks = shown?.groups.find((group) => group.rules.length > 0)?.documentKind
+  const isOpen = (group: ValidationRuleGroup) =>
+    open.get(`${active}:${group.documentKind}`) ?? group.documentKind === firstWithChecks
 
   return (
     <div className="mx-auto w-full max-w-[1200px] px-6 py-8 lg:px-8">
       <header>
-        <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Validation rules</h1>
+        <h1 className="text-2xl font-semibold tracking-tight text-slate-900">All rules</h1>
         <p className="mt-1 text-sm text-slate-500">
-          The deterministic checks the platform runs, grouped by the document each one reads.
+          Every check the platform can run, by the kind of question it asks and then by the
+          document it reads.
         </p>
       </header>
 
       <p className="mt-5 rounded-xl border border-slate-200 bg-white px-5 py-4 text-sm leading-relaxed text-slate-700">
-        These are deterministic validation rules used to identify data, calculation and consistency
-        issues. They do not represent audit findings. The AI Investigation uses validation results
-        together with reconciliation, available evidence and applicable regulations to investigate
-        potential issues and support the auditor.
+        None of these are audit findings. They identify data, calculation, completeness and
+        consistency problems, and the AI Investigation uses their results together with the
+        available evidence and the applicable regulations to investigate potential issues and
+        support the auditor.
       </p>
 
       {error ? (
@@ -73,40 +90,92 @@ export function ValidationRulesPage() {
         </div>
       ) : null}
 
-      {!groups && !error ? (
+      {!families && !error ? (
         <div className="mt-5">
           <StateNotice tone="loading" title="Loading" message="Fetching the rule catalogue." />
         </div>
       ) : null}
 
-      {groups ? (
+      {families && shown ? (
         <>
-          <p className="mt-5 mb-3 text-xs leading-relaxed text-slate-500">
-            {total} check(s) across {groups.filter((group) => group.rules.length > 0).length} document
-            type(s). A rule comparing two documents is listed under both, and names the other.
-            {' '}Rules the rulebook states carry a condition and the difference they tolerate; the
-            further checks the platform runs state what they examine, and several of those measure
-            something an auditor judges rather than test a threshold.
-          </p>
-
-          <div className="space-y-3">
-            {groups.map((group) => (
-              <DocumentGroup
-                key={group.documentKind}
-                group={group}
-                isOpen={open.has(group.documentKind)}
-                onToggle={() => toggle(group.documentKind)}
-              />
+          <div
+            role="tablist"
+            aria-label="Kinds of check"
+            className="mt-6 flex flex-wrap gap-1 border-b border-slate-200"
+          >
+            {families.map((family) => (
+              <button
+                key={family.family}
+                id={`tab-${family.family}`}
+                type="button"
+                role="tab"
+                aria-selected={family.family === active}
+                aria-controls={`panel-${family.family}`}
+                onClick={() => setActive(family.family)}
+                className={`-mb-px border-b-2 px-4 py-2 text-sm font-medium transition ${
+                  family.family === active
+                    ? 'border-slate-900 text-slate-900'
+                    : 'border-transparent text-slate-500 hover:text-slate-700'
+                }`}
+              >
+                {family.label}
+                <span className="ml-1.5 text-xs font-normal text-slate-400">{family.total}</span>
+              </button>
             ))}
           </div>
 
+          <div id={`panel-${active}`} role="tabpanel" aria-labelledby={`tab-${active}`}>
+            <p className="mt-4 text-xs leading-relaxed text-slate-500">{shown.note}</p>
+
+            <p className="mt-2 mb-3 text-xs leading-relaxed text-slate-400">
+              {shown.total} listing(s) here, of {total} across the four tabs. A check reading two
+              documents is listed under both and names the other, so neither listing implies it
+              runs alone.
+            </p>
+
+            <BadgeLegend />
+
+            <div className="mt-3 space-y-3">
+              {shown.groups.map((group) => (
+                <DocumentGroup
+                  key={group.documentKind}
+                  group={group}
+                  isOpen={isOpen(group)}
+                  onToggle={() => toggle(`${active}:${group.documentKind}`, isOpen(group))}
+                />
+              ))}
+            </div>
+          </div>
+
           <p className="mt-5 text-xs leading-relaxed text-slate-500">
-            Anything else an auditor attaches — contracts, export documentation, payment evidence and
-            the rest — is held against the case and read by a person. No deterministic rule examines
-            it, which is not the same as it having passed one.
+            Anything else an auditor attaches — contracts, export documentation, payment evidence
+            and the rest — is held against the case and read by a person. No deterministic check
+            examines it, which is not the same as it having passed one.
           </p>
         </>
       ) : null}
+    </div>
+  )
+}
+
+/**
+ * What the two badges on every row mean.
+ *
+ * Without it the badges are decoration. The distinction between a figure that
+ * was computed and a judgement that was made is the first thing an auditor
+ * defending a finding needs, and it should not have to be inferred from a
+ * colour.
+ */
+function BadgeLegend() {
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-lg border border-slate-200 bg-slate-50 px-4 py-2.5 text-[11px] text-slate-500">
+      <span className="font-medium text-slate-600">How it runs:</span>
+      {(['ARITHMETIC', 'MATCHING', 'REASONING'] as Execution[]).map((execution) => (
+        <span key={execution} className="inline-flex items-center gap-1.5">
+          <ExecutionChip execution={execution} />
+          {EXECUTION_MEANS[execution]}
+        </span>
+      ))}
     </div>
   )
 }
@@ -115,7 +184,6 @@ function DocumentGroup({
   group, isOpen, onToggle,
 }: { group: ValidationRuleGroup; isOpen: boolean; onToggle: () => void }) {
   const empty = group.rules.length === 0
-  const stated = group.rules.filter((rule) => rule.expectedCondition).length
 
   // A group with nothing to open is not a control. Rendering it as a disabled
   // button put the one sentence that matters - that nothing checks this
@@ -126,11 +194,14 @@ function DocumentGroup({
       <section className="rounded-xl border border-slate-200 bg-white px-5 py-3.5 pl-12">
         <h2 className="text-sm font-semibold text-slate-900">{group.label}</h2>
         <p className="text-xs text-slate-500">
-          The platform reads this document, and no deterministic rule examines it.
+          The platform reads this document, and nothing in this family examines it.
         </p>
       </section>
     )
   }
+
+  const waiting = group.rules.filter((rule) => rule.availability && rule.availability !== 'Runs today')
+  const off = group.rules.filter((rule) => !rule.active)
 
   return (
     <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
@@ -146,7 +217,9 @@ function DocumentGroup({
         <span className="min-w-0 flex-1">
           <span className="block text-sm font-semibold text-slate-900">{group.label}</span>
           <span className="block text-xs text-slate-500">
-            {group.rules.length} check(s) · {stated} state a condition to meet
+            {group.rules.length} check(s)
+            {waiting.length > 0 ? ` · ${waiting.length} waiting on evidence or a decision` : ''}
+            {off.length > 0 ? ` · ${off.length} switched off` : ''}
           </span>
         </span>
       </button>
@@ -159,73 +232,169 @@ function DocumentGroup({
 function RuleTable({ rules }: { rules: ValidationRule[] }) {
   return (
     <div className="overflow-x-auto border-t border-slate-200">
-      <table className="w-full min-w-[860px] text-left text-xs">
+      <table className="w-full min-w-[980px] text-left text-xs">
         <thead className="bg-slate-50 text-[10px] tracking-wide text-slate-500 uppercase">
           <tr>
-            <th className="px-5 py-2 font-medium">Rule</th>
+            <th className="px-5 py-2 font-medium">Check</th>
             <th className="px-3 py-2 font-medium">What is checked</th>
             <th className="px-3 py-2 font-medium">Expected condition</th>
+            <th className="px-3 py-2 font-medium">Evidence that settles it</th>
             <th className="px-3 py-2 font-medium">Severity / type</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100">
-          {rules.map((rule) => (
-            <tr key={rule.code} className="align-top">
-              <td className="px-5 py-2.5">
-                <span className="block font-mono text-[11px] font-semibold text-slate-700">
-                  {rule.code}
-                </span>
-                {rule.name ? (
-                  <span className="mt-0.5 block text-slate-700">{rule.name}</span>
-                ) : null}
-                {rule.alsoRequires.length > 0 ? (
-                  /* "Needs" and "applies to" are different claims. A
-                     reconciliation waits for both sides; a rule that merely
-                     covers several documents runs over whichever are there, and
-                     calling the others required would describe a check that is
-                     running as one that is blocked. */
-                  <span className="mt-0.5 block text-[11px] text-slate-400">
-                    {rule.requiresAll ? 'also needs ' : 'also applies to '}
-                    {rule.alsoRequires.join(', ')}
-                  </span>
-                ) : null}
-              </td>
-              <td className="px-3 py-2.5 text-slate-600">{rule.whatIsChecked}</td>
-              <td className="px-3 py-2.5">
-                {rule.expectedCondition ? (
-                  <>
-                    <span className="font-mono text-[11px] break-words text-slate-700">
-                      {rule.expectedCondition}
-                    </span>
-                    {rule.tolerance ? (
-                      <span className="mt-0.5 block text-[11px] text-slate-500">
-                        tolerance {rule.tolerance}
-                      </span>
-                    ) : null}
-                  </>
-                ) : (
-                  /* Not every check reduces to a threshold. A share of zero-VAT
-                     sales worth a question has none, and writing one in to fill
-                     the column would state a rule nobody wrote. */
-                  <span className="text-slate-400">
-                    No single threshold — the check reports what it measured
-                  </span>
-                )}
-              </td>
-              <td className="px-3 py-2.5">
-                <SeverityChip severity={rule.severity} />
-                {/* The rulebook's rules are categorised by the same word that
-                    describes what they check, and printing it in both columns
-                    made every reconciliation row say "Reconciliation" twice. */}
-                {rule.category === rule.whatIsChecked ? null : (
-                  <span className="mt-0.5 block text-[11px] text-slate-500">{rule.category}</span>
-                )}
-              </td>
-            </tr>
-          ))}
+          {rules.map((rule) => <RuleRow key={rule.code} rule={rule} />)}
         </tbody>
       </table>
     </div>
+  )
+}
+
+function RuleRow({ rule }: { rule: ValidationRule }) {
+  return (
+    <tr className={`align-top ${rule.active ? '' : 'bg-amber-50/40'}`}>
+      <td className="px-5 py-2.5">
+        <span className="block font-mono text-[11px] font-semibold text-slate-700">
+          {rule.code}
+        </span>
+        {rule.name ? <span className="mt-0.5 block text-slate-700">{rule.name}</span> : null}
+        <span className="mt-1 flex flex-wrap items-center gap-1">
+          <ExecutionChip execution={rule.execution} />
+          <SourceChip source={rule.source} />
+        </span>
+        {rule.alsoRequires.length > 0 ? (
+          /* "Needs" and "applies to" are different claims. A reconciliation
+             waits for both sides; a check that merely covers several documents
+             runs over whichever are there, and calling the others required
+             would describe a check that is running as one that is blocked. */
+          <span className="mt-1 block text-[11px] text-slate-400">
+            {rule.requiresAll ? 'also needs ' : 'also applies to '}
+            {rule.alsoRequires.join(', ')}
+          </span>
+        ) : null}
+      </td>
+
+      <td className="px-3 py-2.5 text-slate-600">
+        {rule.whatIsChecked}
+        {rule.detail.length > 0 ? (
+          <dl className="mt-1.5 space-y-1">
+            {rule.detail.map(([label, text]) => (
+              <div key={label}>
+                <dt className="text-[10px] tracking-wide text-slate-400 uppercase">{label}</dt>
+                <dd className="text-[11px] leading-relaxed text-slate-500">{text}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : null}
+        {rule.switchedOff ? (
+          <span className="mt-1.5 block rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-800">
+            {rule.switchedOff.says}
+          </span>
+        ) : null}
+      </td>
+
+      <td className="px-3 py-2.5">
+        {rule.expectedCondition ? (
+          <>
+            <span className="font-mono text-[11px] break-words text-slate-700">
+              {rule.expectedCondition}
+            </span>
+            {rule.tolerance ? (
+              <span className="mt-0.5 block text-[11px] text-slate-500">
+                tolerance {rule.tolerance}
+              </span>
+            ) : null}
+          </>
+        ) : (
+          /* Not every check reduces to a threshold. A share of zero-VAT sales
+             worth a question has none, and writing one in to fill the column
+             would state a rule nobody wrote. */
+          <span className="text-slate-400">
+            No single threshold — the check reports what it measured
+          </span>
+        )}
+      </td>
+
+      <td className="px-3 py-2.5">
+        {rule.settledBy.length > 0 ? (
+          <span className="text-[11px] text-slate-600">{rule.settledBy.join(', ')}</span>
+        ) : (
+          /* Taken from what the check declares, never guessed from the subject
+             matter. A document named here because it sounded relevant is a
+             request the taxpayer is asked for on our authority, not theirs. */
+          <span className="text-slate-400">Not stated</span>
+        )}
+        {rule.regulatoryTags.length > 0 ? (
+          <span className="mt-1 block text-[10px] text-slate-400">
+            retrieves on {rule.regulatoryTags.join(', ')}
+          </span>
+        ) : null}
+      </td>
+
+      <td className="px-3 py-2.5">
+        {rule.severity ? (
+          <SeverityChip severity={rule.severity} />
+        ) : (
+          /* A bridge and a probe both decline to grade their own result. What a
+             residual means is decided when there is one, against what explains
+             it - and a severity printed here would decide it in advance. */
+          <span className="text-[11px] text-slate-400">Judged on the result</span>
+        )}
+        {/* The rulebook's rules are categorised by the same word that describes
+            what they check, and printing it in both columns made every
+            reconciliation row say "Reconciliation" twice. */}
+        {rule.category === rule.whatIsChecked ? null : (
+          <span className="mt-0.5 block text-[11px] text-slate-500">{rule.category}</span>
+        )}
+        {rule.availability ? (
+          <span className="mt-0.5 block text-[11px] text-slate-500">{rule.availability}</span>
+        ) : null}
+      </td>
+    </tr>
+  )
+}
+
+const EXECUTION_LABELS: Record<Execution, string> = {
+  ARITHMETIC: 'Computed',
+  MATCHING: 'Matched',
+  REASONING: 'Reasoned',
+}
+
+const EXECUTION_MEANS: Record<Execution, string> = {
+  ARITHMETIC: 'Python, over parsed rows',
+  MATCHING: 'two populations put against each other',
+  REASONING: 'a judgement; the figures under it are still Python’s',
+}
+
+const EXECUTION_TONES: Record<Execution, string> = {
+  ARITHMETIC: 'bg-slate-100 text-slate-600 ring-slate-200',
+  MATCHING: 'bg-sky-50 text-sky-700 ring-sky-200',
+  REASONING: 'bg-violet-50 text-violet-700 ring-violet-200',
+}
+
+function ExecutionChip({ execution }: { execution: Execution }) {
+  return (
+    <span
+      className={`inline-flex rounded px-1.5 py-0.5 text-[10px] font-medium ring-1 ${EXECUTION_TONES[execution]}`}
+    >
+      {EXECUTION_LABELS[execution]}
+    </span>
+  )
+}
+
+const SOURCE_LABELS: Record<ValidationRule['source'], string> = {
+  rulebook: 'Rulebook',
+  platform: 'Platform',
+  reconciliation: 'Bridge',
+  investigation: 'Investigation',
+  module: 'File check',
+}
+
+function SourceChip({ source }: { source: ValidationRule['source'] }) {
+  return (
+    <span className="inline-flex rounded px-1.5 py-0.5 text-[10px] font-medium text-slate-500 ring-1 ring-slate-200">
+      {SOURCE_LABELS[source]}
+    </span>
   )
 }
 

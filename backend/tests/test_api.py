@@ -49,24 +49,52 @@ class TestReferenceEndpoints:
     async def test_validation_rule_catalogue(self, client):
         """The reference page's data, over the wire.
 
-        Asserted as "every rule the engines declare" rather than as a count, so
-        adding a rule does not fail this and removing one from the page does.
+        Asserted as "every check the engines declare" rather than as a count, so
+        adding one does not fail this and removing one from the page does.
         """
+        from app.investigation.flags import FLAG_DEFINITIONS
+        from app.probes.catalogue import catalogue as probe_catalogue
         from app.rules import spec_rules  # noqa: F401 - registers implementations
+        from app.rules.recon_catalogue import CATALOGUE as RECONCILIATIONS
         from app.rules.registry import all_rules
         from app.rules.rulebook import rulebook
 
         response = await client.get("/api/validation-rules")
         assert response.status_code == 200
-        groups = response.json()["groups"]
+        body = response.json()
 
-        listed = {rule["code"] for group in groups for rule in group["rules"]}
-        declared = set(rulebook().by_id()) | {rule.spec.code for rule in all_rules()}
+        listed = {
+            rule["code"]
+            for family in body["families"]
+            for group in family["groups"]
+            for rule in group["rules"]
+        }
+        declared = (
+            set(rulebook().by_id())
+            | {rule.spec.code for rule in all_rules()}
+            | {spec.kind.value for spec in RECONCILIATIONS}
+            | {probe.key for probe in probe_catalogue()}
+            | {flag.code for flag in FLAG_DEFINITIONS}
+        )
         assert declared - listed == set()
+
+        # The four tabs, each saying what kind of question it holds.
+        assert [family["family"] for family in body["families"]] == [
+            "VALIDATION",
+            "COMPLETENESS",
+            "RECONCILIATION",
+            "INVESTIGATION",
+        ]
+        assert all(family["note"] for family in body["families"])
 
         # A document the platform reads and checks nothing on is still a group,
         # because that is the answer the page exists to give.
-        assert any(group["rules"] == [] for group in groups)
+        assert any(group["rules"] == [] for group in body["groups"])
+
+        # And every row says how it is reached and whether it is running.
+        rows = [rule for family in body["families"] for group in family["groups"] for rule in group["rules"]]
+        assert all(rule["execution"] in {"ARITHMETIC", "MATCHING", "REASONING"} for rule in rows)
+        assert all(rule["active"] and rule["switched_off"] is None for rule in rows)
 
     async def test_taxpayer_sizes(self, client):
         response = await client.get("/api/taxpayer-sizes")

@@ -25,6 +25,11 @@ import type {
   StatusOption,
   Taxpayer,
   TeamRoster,
+  CheckFamily,
+  CheckSource,
+  Execution,
+  RuleFamily,
+  SwitchedOff,
   ValidationRuleGroup,
 } from '../types'
 
@@ -316,26 +321,45 @@ export const api = {
     return request<AuditTeam>(`/team/auto-assign${size ? `?size=${size}` : ''}`)
   },
 
-  /** The deterministic checks the engine can run, grouped by document. */
-  async getValidationRules(): Promise<ValidationRuleGroup[]> {
-    const wire = await request<{ groups: WireRuleGroup[] }>('/validation-rules')
-    return wire.groups.map((group) => ({
-      documentKind: group.document_kind,
-      label: group.label,
-      rules: group.rules.map((rule) => ({
-        code: rule.code,
-        name: rule.name,
-        whatIsChecked: rule.what_is_checked,
-        expectedCondition: rule.expected_condition,
-        tolerance: rule.tolerance,
-        severity: rule.severity,
-        category: rule.category,
-        source: rule.source,
-        alsoRequires: rule.also_requires,
-        requiresAll: rule.requires_all,
-      })),
+  /** Every check the engine can run, by family and then by document. */
+  async getRuleCatalogue(): Promise<RuleFamily[]> {
+    const wire = await request<{ families: WireRuleFamily[] }>('/validation-rules')
+    return wire.families.map((family) => ({
+      family: family.family,
+      label: family.label,
+      note: family.note,
+      total: family.total,
+      groups: family.groups.map(toRuleGroup),
     }))
   },
+}
+
+function toRuleGroup(group: WireRuleGroup): ValidationRuleGroup {
+  return {
+    documentKind: group.document_kind,
+    label: group.label,
+    rules: group.rules.map((rule) => ({
+      code: rule.code,
+      name: rule.name,
+      family: rule.family,
+      whatIsChecked: rule.what_is_checked,
+      expectedCondition: rule.expected_condition,
+      tolerance: rule.tolerance,
+      severity: rule.severity,
+      category: rule.category,
+      source: rule.source,
+      execution: rule.execution,
+      alsoRequires: rule.also_requires,
+      requiresAll: rule.requires_all,
+      settledBy: rule.settled_by,
+      regulatoryTags: rule.regulatory_tags,
+      availability: rule.availability,
+      detail: rule.detail,
+      active: rule.active,
+      switchable: rule.switchable,
+      switchedOff: rule.switched_off,
+    })),
+  }
 }
 
 interface WireAuditor {
@@ -354,21 +378,40 @@ function toAuditor(wire: WireAuditor): Auditor {
   }
 }
 
+interface WireRule {
+  code: string
+  name: string
+  family: CheckFamily
+  what_is_checked: string
+  expected_condition: string
+  tolerance: string
+  severity: string
+  category: string
+  source: CheckSource
+  execution: Execution
+  also_requires: string[]
+  requires_all: boolean
+  settled_by: string[]
+  regulatory_tags: string[]
+  availability: string
+  detail: [string, string][]
+  active: boolean
+  switchable: boolean
+  switched_off: SwitchedOff | null
+}
+
 interface WireRuleGroup {
   document_kind: string
   label: string
-  rules: {
-    code: string
-    name: string
-    what_is_checked: string
-    expected_condition: string
-    tolerance: string
-    severity: string
-    category: string
-    source: 'rulebook' | 'platform'
-    also_requires: string[]
-    requires_all: boolean
-  }[]
+  rules: WireRule[]
+}
+
+interface WireRuleFamily {
+  family: CheckFamily
+  label: string
+  note: string
+  total: number
+  groups: WireRuleGroup[]
 }
 
 

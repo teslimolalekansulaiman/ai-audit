@@ -272,16 +272,37 @@ export interface LlmTrace {
  * formula, while the platform's own checks carry a name and state what they
  * examine in prose. Filling either gap would mean writing a rule nobody wrote.
  */
+/** Which of the four kinds of question a check asks. */
+export type CheckFamily = 'VALIDATION' | 'COMPLETENESS' | 'RECONCILIATION' | 'INVESTIGATION'
+
+/** How the answer is arrived at, which is the first thing to know about it. */
+export type Execution = 'ARITHMETIC' | 'MATCHING' | 'REASONING'
+
+/** Which registry declares the check. */
+export type CheckSource = 'rulebook' | 'platform' | 'reconciliation' | 'investigation' | 'module'
+
+/** Why a check is not running, who decided, and when. */
+export interface SwitchedOff {
+  reason: string
+  by: string
+  at: string
+  /** The three above as one sentence, composed server-side. */
+  says: string
+}
+
 export interface ValidationRule {
   code: string
   name: string
+  family: CheckFamily
   whatIsChecked: string
   expectedCondition: string
   tolerance: string
+  /** Empty where the check declines to grade its own result in advance. */
   severity: string
   category: string
-  source: 'rulebook' | 'platform'
-  /** The rule's other documents. */
+  source: CheckSource
+  execution: Execution
+  /** The check's other documents. */
   alsoRequires: string[]
   /**
    * Whether those others are needed before the rule runs at all.
@@ -291,6 +312,27 @@ export interface ValidationRule {
    * the rest "needed" would describe a running check as blocked.
    */
   requiresAll: boolean
+  /** Documents whose arrival would settle an exception, where any would. */
+  settledBy: string[]
+  /** Retrieval tags. Never citations — see the platform's third working rule. */
+  regulatoryTags: string[]
+  /** Reconciliation only: whether the bridge runs today, in part, or waits. */
+  availability: string
+  /** Prose the check declares that has no column of its own. */
+  detail: [string, string][]
+  active: boolean
+  switchable: boolean
+  switchedOff: SwitchedOff | null
+}
+
+/** One of the four kinds of question, and the documents it is asked of. */
+export interface RuleFamily {
+  family: CheckFamily
+  label: string
+  /** What to know before reading the rows beneath. The page's own voice. */
+  note: string
+  total: number
+  groups: ValidationRuleGroup[]
 }
 
 /** Every check that reads one document type. May legitimately be empty. */

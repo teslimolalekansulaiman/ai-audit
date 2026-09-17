@@ -58,6 +58,7 @@ from enum import StrEnum
 from ..domain.documents import DocumentKind
 from ..ingest.canonical import CanonicalField, schema_for
 from ..investigation.enums import DatasetKind
+from .declared import DeclaredCheck
 from .engine import Outcome
 from .registry import BankView, CustomsView, LedgerView, RegisterView, RuleContext
 
@@ -82,6 +83,40 @@ class FieldState(StrEnum):
     ABSENT = "ABSENT"
     SUPPLIED = "SUPPLIED"
     NOT_IN_REGISTER = "NOT_IN_REGISTER"
+
+
+#: What this module reports, declared beside the code that reports it so the
+#: catalogue can name it without a sentence being typed into the catalogue.
+#: See :mod:`app.rules.declared`.
+DECLARES: tuple[DeclaredCheck, ...] = (
+    DeclaredCheck(
+        code="COV-FIELD-001",
+        name="How much of each declared field the file actually supplied",
+        what_is_checked=(
+            "Every field the canonical schema declares for the document type, placed in one of "
+            "six states by counting the rows that carry a value."
+        ),
+        means=(
+            "This is what a pass is read against. A register carrying nine of its fourteen "
+            "fields passes a great many checks, and every one of those passes is a statement "
+            "about a narrower file than the auditor thinks they are reading. Where a rule "
+            "declined and named the field that stopped it, the absence carries that cost."
+        ),
+        settled_by=("The same register with the missing columns populated",),
+    ),
+    DeclaredCheck(
+        code="COV-FIELD-002",
+        name="Columns the file supplied that no check reads",
+        what_is_checked=(
+            "Headers in the file that could not be bound to any field the canonical schema declares."
+        ),
+        means=(
+            "The report run the other way. A field the schema expected and the file did not "
+            "supply and a column the file supplied and no check reads both mean the file is "
+            "not the shape the engine assumes, and they mean different things."
+        ),
+    ),
+)
 
 
 #: The states in which a field gave the rules nothing to read.
@@ -197,11 +232,7 @@ def coverage(
     fact about the file, not about what happened to be run over it.
     """
     blocked = _blocked_by_field(outcomes or {})
-    return [
-        found
-        for document in documents
-        if (found := _for_document(ctx, document, blocked)) is not None
-    ]
+    return [found for document in documents if (found := _for_document(ctx, document, blocked)) is not None]
 
 
 def _for_document(

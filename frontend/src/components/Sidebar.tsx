@@ -88,7 +88,7 @@ export function Sidebar({
           }`}
         >
           <RulebookIcon className="h-5 w-5 shrink-0" />
-          <span className="flex-1 text-left">Validation Rules</span>
+          <span className="flex-1 text-left">All Rules</span>
         </button>
 
         {/* The corpus the rules are checked against. Reference in the same

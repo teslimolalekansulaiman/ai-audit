@@ -69,6 +69,7 @@ from ..domain.documents import DOCUMENT_KIND_LABELS, DocumentKind, DocumentPack
 from ..ingest.mapper import find_header_row, header_at, normalise_header
 from ..ingest.workbook import read_sheet
 from ..models import CaseDocument
+from ..rules.declared import DeclaredCheck
 from .enums import REQUEST_KINDS, CorrespondenceStatus, CorrespondenceType, RequestStatus
 from .matching import Arrival, arrivals_for
 from .models import (
@@ -154,6 +155,49 @@ class GapCode(StrEnum):
     COLUMNS_REORDERED = "COLUMNS_REORDERED"
     SHEET_RENAMED = "SHEET_RENAMED"
     ARRIVED_UNASKED = "ARRIVED_UNASKED"
+
+
+#: The three comparisons this module draws, declared beside the code that draws
+#: them so the catalogue can report them without a sentence being typed into it.
+#: See :mod:`app.rules.declared`.
+DECLARES: tuple[DeclaredCheck, ...] = (
+    DeclaredCheck(
+        code="COMP-ASKED-001",
+        name="Asked for and never arrived",
+        what_is_checked=(
+            "Every item a confirmed reading of the outbound correspondence identified as "
+            "requested, against what is attached to the case."
+        ),
+        means=(
+            "A shortfall is a fact about the exchange, not about the taxpayer. A schedule may "
+            "be in the post, refused for a reason they have given, or genuinely not held."
+        ),
+        settled_by=("The document itself, or the taxpayer's answer saying why it is not held",),
+    ),
+    DeclaredCheck(
+        code="COMP-SHAPE-001",
+        name="Returned in a different shape from the one sent",
+        what_is_checked=(
+            "Sheets and column headers of a returned workbook against the blank template that "
+            "went out with the request."
+        ),
+        means=(
+            "Columns removed or a sheet missing mean the schedule came back narrower than it "
+            "was asked for. A renamed tab, a reordered column or an added column are reported "
+            "and are not shortfalls: the schedule came back whole."
+        ),
+        settled_by=("The schedule again, on the template that was sent",),
+    ),
+    DeclaredCheck(
+        code="COMP-UNASKED-001",
+        name="Arrived without being asked for",
+        what_is_checked="Documents attached to the case that answer none of the open requests.",
+        means=(
+            "Not a criticism and not a gap. A taxpayer sending more than was asked for is "
+            "ordinary, and the auditor decides whether it bears on anything."
+        ),
+    ),
+)
 
 
 #: Differences that mean a file arrived but is not the file that was asked for.

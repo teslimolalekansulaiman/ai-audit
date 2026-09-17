@@ -350,36 +350,83 @@ class LLMTraceOut(BaseModel):
 
 
 # ------------------------------------------------- the validation rule catalogue
+class SwitchedOffOut(BaseModel):
+    """Why a check is not running, who decided, and when."""
+
+    reason: str
+    by: str
+    at: date
+    says: str
+
+
 class ValidationRuleOut(BaseModel):
-    """One deterministic check, as the platform declares it."""
+    """One check, as the platform declares it."""
 
     code: str
     #: Empty where the rule's code is its name, which is how the rulebook
     #: identifies its own rules.
     name: str
+    #: VALIDATION, COMPLETENESS, RECONCILIATION or INVESTIGATION.
+    family: str
     what_is_checked: str
     #: Empty for a check that states no formula. Rendered as an absence rather
     #: than filled in, because a threshold nobody wrote is an invented rule.
     expected_condition: str
     tolerance: str
+    #: Empty where the check declares none - a reconciliation bridge and a probe
+    #: both decline to grade their own result in advance.
     severity: str
     category: str
     #: "rulebook" for a rule the ZATCA spec states, "platform" for a check this
-    #: platform adds on top of it.
+    #: platform adds on top of it, "reconciliation" for a bridge,
+    #: "investigation" for a probe or flag, "module" for a check a module
+    #: performs and declares.
     source: str
+    #: ARITHMETIC, MATCHING or REASONING.
+    execution: str
     also_requires: list[str]
     #: True where the rule waits for those documents, false where it merely also
     #: applies to them and runs over whichever are present.
     requires_all: bool
+    #: Documents whose arrival would settle an exception. Taken from what the
+    #: check declares; empty where it declares none.
+    settled_by: list[str] = []
+    #: Retrieval tags, never citations.
+    regulatory_tags: list[str] = []
+    #: Reconciliation only: whether the bridge runs today, in part, or waits.
+    availability: str = ""
+    #: Prose the check declares that has no column of its own, as label and text.
+    detail: list[tuple[str, str]] = []
+    active: bool = True
+    switchable: bool = False
+    switched_off: SwitchedOffOut | None = None
 
 
 class ValidationRuleGroupOut(BaseModel):
-    """Every check that reads one document type."""
+    """Every check in one family that reads one document type."""
 
     document_kind: str
     label: str
     rules: list[ValidationRuleOut]
 
 
-class ValidationRuleCatalogueOut(BaseModel):
+class RuleFamilyOut(BaseModel):
+    """One of the four kinds of question the platform asks."""
+
+    family: str
+    label: str
+    #: What the reader should know before reading the rows beneath.
+    note: str
+    total: int
     groups: list[ValidationRuleGroupOut]
+
+
+class ValidationRuleCatalogueOut(BaseModel):
+    """The whole catalogue.
+
+    ``groups`` is the validation family alone, kept because it is the question
+    the page was built to answer; ``families`` is all four.
+    """
+
+    groups: list[ValidationRuleGroupOut]
+    families: list[RuleFamilyOut] = []

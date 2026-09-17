@@ -10,7 +10,7 @@ outcomes and the caller persists them. That is what keeps rule logic out of the
 UI, where it could not be tested.
 """
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
@@ -250,8 +250,7 @@ class LedgerView:
         balance carries these columns or it does not.
         """
         return any(
-            account.period_debit is not None or account.period_credit is not None
-            for account in self.accounts
+            account.period_debit is not None or account.period_credit is not None for account in self.accounts
         )
 
 
@@ -399,6 +398,25 @@ def not_run(reason: str) -> RuleOutcome:
     return RuleOutcome(RuleStatus.NOT_RUN, summary=reason, skipped_reason=reason)
 
 
+@dataclass(frozen=True, slots=True)
+class SwitchedOff:
+    """A check somebody turned off, and the record of who and why.
+
+    Not a boolean, because the interesting half of "this rule is off" is never
+    the bit - it is the sentence beside it. An auditor reading a clean case a
+    year later needs to know that the duplicate check was off and that it was
+    off because the taxpayer's system reissues numbers per branch, and a flag
+    with no reason tells them the first half of that and hides the second.
+    """
+
+    reason: str
+    by: str
+    at: date
+
+    def says(self) -> str:
+        return f"Switched off by {self.by} on {self.at.isoformat()} - {self.reason}"
+
+
 # -------------------------------------------------------------------- specs
 @dataclass(frozen=True, slots=True)
 class RuleSpec:
@@ -455,10 +473,26 @@ class ExecutedRule:
     outcome: RuleOutcome
 
 
-def execute(ctx: RuleContext, rules: Iterable[Rule] | None = None) -> list[ExecutedRule]:
-    """Runs every rule whose inputs are present; records the others as not run."""
+def execute(
+    ctx: RuleContext,
+    rules: Iterable[Rule] | None = None,
+    switched_off: Mapping[str, SwitchedOff] | None = None,
+) -> list[ExecutedRule]:
+    """Runs every rule whose inputs are present; records the others as not run.
+
+    A switched-off rule is one of the "others". It is executed as ``NOT_RUN``
+    carrying who switched it off and why, and is never dropped from the list -
+    dropping it is the failure the second working rule exists to prevent. A
+    check that vanishes leaves a screen that looks exactly like a clean file,
+    and the auditor signing it has no way to tell the two apart.
+    """
     results: list[ExecutedRule] = []
+    off = switched_off or {}
     for candidate in rules if rules is not None else all_rules():
+        switch = off.get(candidate.spec.code)
+        if switch is not None:
+            results.append(ExecutedRule(candidate, not_run(switch.says())))
+            continue
         missing = [kind for kind in candidate.spec.requires if kind not in ctx.datasets]
         if missing:
             names = ", ".join(sorted(kind.value.replace("_", " ").title() for kind in missing))

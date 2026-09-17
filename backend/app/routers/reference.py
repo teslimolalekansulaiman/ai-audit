@@ -13,14 +13,16 @@ from ..domain.team import (
     auto_assign,
 )
 from ..rules import spec_rules  # noqa: F401 - registers every implementation
-from ..rules.catalogue import catalogue
+from ..rules.catalogue import CatalogueCheck, CatalogueGroup, catalogue, families
 from ..schemas import (
     ActivityCatalogueOut,
     ActivityOut,
     AuditorOut,
     AuditTeam,
+    RuleFamilyOut,
     SectionOut,
     StatusOut,
+    SwitchedOffOut,
     TaxpayerSizeOut,
     TeamRosterOut,
     ValidationRuleCatalogueOut,
@@ -98,35 +100,65 @@ async def get_auto_assigned_team(size: TaxpayerSize | None = None) -> AuditTeam:
     return AuditTeam(**auto_assign(size))
 
 
+def _check(rule: CatalogueCheck) -> ValidationRuleOut:
+    return ValidationRuleOut(
+        code=rule.code,
+        name=rule.name,
+        family=rule.family.value,
+        what_is_checked=rule.what_is_checked,
+        expected_condition=rule.expected_condition,
+        tolerance=rule.tolerance,
+        severity=rule.severity,
+        category=rule.category,
+        source=rule.source,
+        execution=rule.execution.value,
+        also_requires=list(rule.also_requires),
+        requires_all=rule.requires_all,
+        settled_by=list(rule.settled_by),
+        regulatory_tags=list(rule.regulatory_tags),
+        availability=rule.availability,
+        detail=list(rule.detail),
+        active=rule.active,
+        switchable=rule.switchable,
+        switched_off=(
+            None
+            if rule.switched_off is None
+            else SwitchedOffOut(
+                reason=rule.switched_off.reason,
+                by=rule.switched_off.by,
+                at=rule.switched_off.at,
+                says=rule.switched_off.says(),
+            )
+        ),
+    )
+
+
+def _group(group: CatalogueGroup) -> ValidationRuleGroupOut:
+    return ValidationRuleGroupOut(
+        document_kind=group.document_kind,
+        label=group.label,
+        rules=[_check(rule) for rule in group.rules],
+    )
+
+
 @router.get("/validation-rules", response_model=ValidationRuleCatalogueOut)
 async def get_validation_rules() -> ValidationRuleCatalogueOut:
-    """Every deterministic check the platform can run, by the document it reads.
+    """Every check the platform can run, by family and then by document.
 
     Assembled from the registries the engine executes rather than from a list
-    maintained beside them, so the page cannot describe a rule the engine no
+    maintained beside them, so the page cannot describe a check the engine no
     longer runs, or miss one it gained.
     """
     return ValidationRuleCatalogueOut(
-        groups=[
-            ValidationRuleGroupOut(
-                document_kind=group.document_kind,
-                label=group.label,
-                rules=[
-                    ValidationRuleOut(
-                        code=rule.code,
-                        name=rule.name,
-                        what_is_checked=rule.what_is_checked,
-                        expected_condition=rule.expected_condition,
-                        tolerance=rule.tolerance,
-                        severity=rule.severity,
-                        category=rule.category,
-                        source=rule.source,
-                        also_requires=list(rule.also_requires),
-                        requires_all=rule.requires_all,
-                    )
-                    for rule in group.rules
-                ],
+        groups=[_group(group) for group in catalogue()],
+        families=[
+            RuleFamilyOut(
+                family=family.family.value,
+                label=family.label,
+                note=family.note,
+                total=family.total,
+                groups=[_group(group) for group in family.groups],
             )
-            for group in catalogue()
-        ]
+            for family in families()
+        ],
     )
