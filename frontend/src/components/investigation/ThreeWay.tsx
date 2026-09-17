@@ -1,5 +1,6 @@
 import { sar } from '../../investigation/display'
-import type { ReconciliationLeg, ReconciliationSide, Triangle } from '../../investigation/types'
+import { DASH, STROKE, toneOf } from './edgeTone'
+import type { ReconciliationSide, Triangle } from '../../investigation/types'
 
 /**
  * One closed loop of sources, drawn as the triangle it is.
@@ -30,28 +31,6 @@ const POINTS = {
   left: { x: 46, y: 118 },
   right: { x: 214, y: 118 },
   apex: { x: 130, y: 30 },
-}
-
-/** What each edge state is drawn in. Held borrows the violet that already
- *  means "ambiguous" on the transaction pairings, rather than inventing a
- *  sixth colour for the same idea. */
-const STROKE = {
-  settled: 'var(--color-brand-500, #12805c)',
-  gap: 'var(--color-rose-500, #f43f5e)',
-  blocked: 'var(--color-slate-300, #cbd5e1)',
-  held: 'var(--color-violet-500, #8b5cf6)',
-}
-const DASH: Record<string, string | undefined> = {
-  settled: undefined, gap: undefined, blocked: '5 4', held: '2 4',
-}
-
-type EdgeTone = keyof typeof STROKE
-
-function toneOf(leg: ReconciliationLeg): EdgeTone {
-  if (leg.held) return 'held'
-  if (leg.blocked) return 'blocked'
-  const gap = leg.difference === null ? null : Number(leg.difference)
-  return gap !== null && Math.abs(gap) < 1 ? 'settled' : 'gap'
 }
 
 interface Placed {

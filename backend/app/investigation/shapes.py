@@ -122,6 +122,101 @@ SHAPES: tuple[Shape, ...] = (
 
 
 @dataclass(frozen=True, slots=True)
+class Split:
+    """One population divided into parts, each answering to its own counterpart.
+
+    Not every relationship between two documents is a triangle, and not every
+    one is a single pair. Where one document divides into parts that each
+    answer to a different part of another, the picture is a fork - and drawing
+    it as two unrelated two-way comparisons loses the fact that the parts add
+    up, which is the most useful thing about it.
+
+    The import regimes are the standing case. The return holds two boxes for
+    imports and the register holds one population, and which box a declaration
+    belongs to is settled by whether the border collected tax on it. Read as
+    two separate comparisons, a shortfall on one box and an excess on the other
+    are two unrelated differences. Read as a fork, they are one movement of
+    value between two boxes that sum to the same total - which is a different
+    question, and usually the right one.
+
+    The parts are never summed here. Each edge carries the residual the round
+    computed for it, and whether they offset is the auditor's reading of the
+    picture rather than a figure this module produces.
+    """
+
+    side: ReconciliationSide
+    key: str
+    label: str
+    #: The source that divides. Drawn once, on its own.
+    whole: SourceKey
+    #: The source whose parts each division answers to.
+    counterpart: SourceKey
+    #: Each part: what to call it, and the comparison that draws it.
+    parts: tuple[tuple[str, ReconciliationKind], ...]
+    #: What the parts add up to, said once. Never computed - a sentence about
+    #: the arithmetic, not the arithmetic.
+    sums_to: str = ""
+
+
+SPLITS: tuple[Split, ...] = (
+    Split(
+        side=ReconciliationSide.BORDER,
+        key="BORDER_IMPORT_REGIMES",
+        label="Imports by regime",
+        whole=SourceKey.CUSTOMS_IMPORT,
+        counterpart=SourceKey.RETURN,
+        parts=(
+            ("VAT paid at the border", ReconciliationKind.IMPORTS_PAID_VS_RETURN),
+            ("VAT deferred to the return", ReconciliationKind.IMPORTS_DEFERRED_VS_RETURN),
+        ),
+        sums_to=(
+            "The two parts are the whole import population, and the two boxes are everything the "
+            "return declares for it. A shortfall on one beside an excess on the other is value in "
+            "the wrong box rather than two separate differences."
+        ),
+    ),
+)
+
+
+@dataclass(frozen=True, slots=True)
+class DrawnSplit:
+    """One fork, in the state the evidence and the round leave it in."""
+
+    side: ReconciliationSide
+    key: str
+    label: str
+    whole: Source
+    counterpart: Source
+    sums_to: str
+    #: Each part, as its name and the edge that draws it.
+    parts: tuple[tuple[str, Leg], ...]
+
+    @property
+    def legs(self) -> tuple[Leg, ...]:
+        return tuple(leg for _, leg in self.parts)
+
+    def reading(self) -> str:
+        """What the pattern of the parts points at, in words.
+
+        Three readings, and the middle one is why the fork is drawn at all: two
+        residuals of opposite sign on parts that sum to a fixed total are one
+        movement between the boxes, not two unrelated gaps.
+        """
+        drawn = [leg for leg in self.legs if leg.drawn and leg.difference is not None]
+        if len(drawn) < len(self.parts):
+            return "Not every part could be drawn, so the parts cannot be read against each other."
+        if all(leg.agrees for leg in drawn):
+            return "Each part agrees with the box that declares it."
+        opposed = any(leg.difference > 0 for leg in drawn) and any(leg.difference < 0 for leg in drawn)
+        if opposed:
+            return (
+                "The parts differ in opposite directions, which is what value declared under the "
+                "wrong regime looks like. Read them together before treating either as a shortfall."
+            )
+        return "The parts differ in the same direction, so the whole population is out, not its split."
+
+
+@dataclass(frozen=True, slots=True)
 class Stored:
     """What the round concluded about one comparison, as this module needs it.
 
@@ -157,6 +252,37 @@ def shapes_for(
     """
     drawn = (_draw(shape, held_datasets, stored) for shape in SHAPES if shape.side is side)
     return [shape for shape in drawn if any(leg.drawn or leg.held for leg in shape.legs)]
+
+
+def splits_for(
+    side: ReconciliationSide, held_datasets: set[DatasetKind], stored: dict[ReconciliationKind, Stored]
+) -> list[DrawnSplit]:
+    """Every fork this side makes, drawn from what the round concluded.
+
+    Dropped where no part could be drawn at all, for the same reason an empty
+    triangle is: a picture whose every edge is dashed says only that a document
+    is missing, and the list of what one more upload would open already says
+    that in counts.
+    """
+    drawn = [_fork(split, held_datasets, stored) for split in SPLITS if split.side is side]
+    return [fork for fork in drawn if any(leg.drawn or leg.held for leg in fork.legs)]
+
+
+def _fork(split: Split, held: set[DatasetKind], stored: dict[ReconciliationKind, Stored]) -> DrawnSplit:
+    parts = tuple(
+        (name, _edge(split.whole, split.counterpart, kind, held, stored))
+        for name, kind in split.parts
+    )
+    legs = tuple(leg for _, leg in parts)
+    return DrawnSplit(
+        side=split.side,
+        key=split.key,
+        label=split.label,
+        whole=_point(split.whole, legs, held),
+        counterpart=_point(split.counterpart, legs, held),
+        sums_to=split.sums_to,
+        parts=parts,
+    )
 
 
 def _draw(shape: Shape, held: set[DatasetKind], stored: dict[ReconciliationKind, Stored]) -> Triangle:

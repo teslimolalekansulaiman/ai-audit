@@ -645,6 +645,34 @@ export interface LineComparison {
   pairs: Pairing[]
 }
 
+/** One part of a divided population, and the edge that draws it. */
+export interface SplitPart {
+  name: string
+  leg: ReconciliationLeg
+}
+
+/**
+ * One population divided into parts, each answering to its own counterpart.
+ *
+ * Not a triangle and not a single pair. Where one document divides into parts
+ * that each answer to a different part of another — the import register split
+ * by regime, against the two boxes the return holds for it — drawing two
+ * unrelated two-way comparisons loses the fact that the parts add up, which is
+ * the most useful thing about the picture.
+ */
+export interface Split {
+  side: string
+  key: string
+  label: string
+  /** What the pattern of the parts points at, in words. */
+  reading: string
+  /** What the parts add up to. A sentence about the arithmetic, never a figure. */
+  sumsTo: string
+  whole: ReconciliationSource
+  counterpart: ReconciliationSource
+  parts: SplitPart[]
+}
+
 export interface Triangle {
   side: string
   /** Which of the side's loops this is. The border makes two. */
@@ -713,6 +741,9 @@ export interface ReconciliationSide {
    *  the bank, the books and the registers in a third edge. The border makes
    *  two — imports and exports — which are separate pictures. */
   triangles: Triangle[]
+  /** Forks: one population divided into parts that each answer to their own
+   *  counterpart. Empty for a side that divides nothing. */
+  splits: Split[]
 }
 
 /** What can be compared at all, before anything is compared. */

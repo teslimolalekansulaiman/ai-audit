@@ -92,7 +92,7 @@ from .models import (
     VatReturnBox,
 )
 from .orchestrator import build_rule_context
-from .shapes import Stored, shapes_for
+from .shapes import DrawnSplit, Stored, shapes_for, splits_for
 
 #: The document behind each parsed dataset, for reporting what is missing.
 _DATASET_DOCUMENTS = {dataset: kind for kind, dataset in DOCUMENT_TO_DATASET.items()}
@@ -916,6 +916,7 @@ async def reconciliation_view(
             *([_triangle_out(found)] if found is not None else []),
             *(_triangle_out(shape) for shape in shapes_for(side.side, attached, stored)),
         ]
+        side.splits = [_split_out(fork) for fork in splits_for(side.side, attached, stored)]
 
         # What accounts for the difference, tested against the rows rather than
         # asserted. Taken from the tax bridge: the tax is the money, and the
@@ -1075,6 +1076,47 @@ def _sources_readiness(sides: list[S.ReconciliationSideOut]) -> S.Reconciliation
     )
 
 
+def _source_out(source) -> S.SourceOut:
+    return S.SourceOut(
+        key=source.key.value,
+        label=source.label,
+        net=source.net,
+        vat=source.vat,
+        lines=source.lines,
+        absent=source.absent,
+        unusable=source.unusable,
+    )
+
+
+def _leg_out(leg) -> S.LegOut:
+    return S.LegOut(
+        left=leg.left.value,
+        right=leg.right.value,
+        label=leg.label,
+        meaning=leg.meaning,
+        net_difference=leg.net_difference,
+        vat_difference=leg.vat_difference,
+        difference=leg.difference,
+        blocked=leg.blocked,
+        held=leg.held,
+        kind=leg.kind,
+    )
+
+
+def _split_out(fork: DrawnSplit) -> S.SplitOut:
+    """One fork of a divided population, as the API states it."""
+    return S.SplitOut(
+        side=fork.side,
+        key=fork.key,
+        label=fork.label,
+        reading=fork.reading(),
+        sums_to=fork.sums_to,
+        whole=_source_out(fork.whole),
+        counterpart=_source_out(fork.counterpart),
+        parts=[S.SplitPartOut(name=name, leg=_leg_out(leg)) for name, leg in fork.parts],
+    )
+
+
 def _triangle_out(found: Triangle) -> S.TriangleOut:
     """One closed loop of sources and the edges between them, as the API states it."""
     odd = found.odd_one_out()
@@ -1084,33 +1126,8 @@ def _triangle_out(found: Triangle) -> S.TriangleOut:
         label=found.label,
         reading=found.reading(),
         odd_one_out=odd.value if odd is not None else None,
-        sources=[
-            S.SourceOut(
-                key=source.key.value,
-                label=source.label,
-                net=source.net,
-                vat=source.vat,
-                lines=source.lines,
-                absent=source.absent,
-                unusable=source.unusable,
-            )
-            for source in found.sources
-        ],
-        legs=[
-            S.LegOut(
-                left=leg.left.value,
-                right=leg.right.value,
-                label=leg.label,
-                meaning=leg.meaning,
-                net_difference=leg.net_difference,
-                vat_difference=leg.vat_difference,
-                difference=leg.difference,
-                blocked=leg.blocked,
-                held=leg.held,
-                kind=leg.kind,
-            )
-            for leg in found.legs
-        ],
+        sources=[_source_out(source) for source in found.sources],
+        legs=[_leg_out(leg) for leg in found.legs],
         lines=_lines_out(found.lines),
     )
 
@@ -1176,6 +1193,11 @@ _MEASURES: dict[ReconciliationKind, str] = {
     ReconciliationKind.NET_VAT: "tax",
     ReconciliationKind.IMPORTS_VS_PURCHASES: "base",
     ReconciliationKind.IMPORT_VAT_VS_RETURN: "tax",
+    # Value, not tax. The import VAT comparison above already measures the tax;
+    # these two measure what it was charged on, which is where an excess
+    # deduction shows up and where the VAT comparison cannot see it.
+    ReconciliationKind.IMPORTS_PAID_VS_RETURN: "base",
+    ReconciliationKind.IMPORTS_DEFERRED_VS_RETURN: "base",
     ReconciliationKind.EXPORTS_VS_RETURN: "base",
     ReconciliationKind.EXPORTS_VS_SALES: "base",
     ReconciliationKind.BOOKS_REVENUE: "base",
@@ -1236,8 +1258,10 @@ _BRIDGE_LABELS: dict[ReconciliationKind, str] = {
     ReconciliationKind.PURCHASE: "Value of taxable purchases",
     ReconciliationKind.INPUT_VAT: "Deductible input tax",
     ReconciliationKind.IMPORT_VAT_VS_RETURN: "Import VAT at the border",
+    ReconciliationKind.IMPORTS_PAID_VS_RETURN: "Imports with VAT paid at customs",
+    ReconciliationKind.IMPORTS_DEFERRED_VS_RETURN: "Imports with VAT deferred to the return",
     ReconciliationKind.IMPORTS_VS_PURCHASES: "Imports against the purchase register",
-    ReconciliationKind.EXPORTS_VS_RETURN: "Exports against zero-rated sales",
+    ReconciliationKind.EXPORTS_VS_RETURN: "Exports against the return's export box",
     ReconciliationKind.EXPORTS_VS_SALES: "Exports against the sales register",
     ReconciliationKind.BOOKS_REVENUE: "Revenue in the books",
     ReconciliationKind.BOOKS_OUTPUT_VAT: "The output VAT control account",

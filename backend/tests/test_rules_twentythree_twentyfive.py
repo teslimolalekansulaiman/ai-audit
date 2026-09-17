@@ -29,9 +29,16 @@ from decimal import Decimal
 
 import pytest
 
-from app.investigation.enums import ReconciliationKind, ReconciliationStatus
+from app.investigation.enums import (
+    DatasetKind,
+    ReconciliationKind,
+    ReconciliationSide,
+    ReconciliationStatus,
+)
+from app.investigation.shapes import Stored, splits_for
 from app.rules.recon_catalogue import CATALOGUE
 from app.rules.recon_runner import run
+from app.rules.triangle import SourceKey
 from tests.spec_fixtures import case, declaration, import_register, vat_return
 
 PAID = ReconciliationKind.IMPORTS_PAID_VS_RETURN
@@ -153,9 +160,7 @@ class TestDutyIsNamedRatherThanAssumed:
     def test_duty_appears_as_its_own_item(self):
         found = results(
             box8="11000.00",
-            register=import_register(
-                [cleared("IMP-1", "10000.00", vat="1650.00", duty="1000.00")]
-            ),
+            register=import_register([cleared("IMP-1", "10000.00", vat="1650.00", duty="1000.00")]),
         )
         bridge = found[PAID].bridge
         assert [item.amount for item in bridge.items] == [Decimal("1000.00")]
@@ -164,9 +169,7 @@ class TestDutyIsNamedRatherThanAssumed:
     def test_a_box_stating_the_assessed_base_closes_on_the_duty(self):
         found = results(
             box8="11000.00",
-            register=import_register(
-                [cleared("IMP-1", "10000.00", vat="1650.00", duty="1000.00")]
-            ),
+            register=import_register([cleared("IMP-1", "10000.00", vat="1650.00", duty="1000.00")]),
         )
         assert found[PAID].status is ReconciliationStatus.EXPLAINED
         assert found[PAID].bridge.unexplained == Decimal("0.00")
@@ -175,9 +178,7 @@ class TestDutyIsNamedRatherThanAssumed:
         """Read as a difference, which is what it is: the auditor decides."""
         found = results(
             box8="10000.00",
-            register=import_register(
-                [cleared("IMP-1", "10000.00", vat="1650.00", duty="1000.00")]
-            ),
+            register=import_register([cleared("IMP-1", "10000.00", vat="1650.00", duty="1000.00")]),
         )
         assert found[PAID].bridge.unexplained == Decimal("-1000.00")
 
@@ -197,9 +198,7 @@ class TestAColumnTheFileDoesNotCarry:
         the paid box as entirely unsupported - a confident finding drawn from
         a column the export happened not to include.
         """
-        register = import_register(
-            [cleared("IMP-1", "10000.00", vat=None)], missing=("import_vat",)
-        )
+        register = import_register([cleared("IMP-1", "10000.00", vat=None)], missing=("import_vat",))
         found = results(box8="10000.00", box9="0.00", register=register)
         for kind in (PAID, DEFERRED):
             assert found[kind].status is ReconciliationStatus.NOT_RUN
@@ -238,9 +237,7 @@ class TestAColumnTheFileDoesNotCarry:
 
 class TestAnAbsenceIsNotADifference:
     def test_a_return_stating_no_import_box_is_not_a_shortfall(self):
-        found = results(
-            register=import_register([cleared("IMP-1", "10000.00", vat="1500.00")])
-        )
+        found = results(register=import_register([cleared("IMP-1", "10000.00", vat="1500.00")]))
         assert found[PAID].status is ReconciliationStatus.NOT_RUN
         assert "not stated" in found[PAID].blocked.says
 
@@ -280,3 +277,86 @@ class TestWhatTheySayAboutThemselves:
         prose = " ".join((spec.why, spec.means, spec.next_step, *spec.explains)).lower()
         for word in ("school", "hospital", "retail", "restaurant", "acme"):
             assert word not in prose
+
+
+class TestTheGraphIsTheShapeTheyMake:
+    """Two comparisons sharing both endpoints are a fork, not a triangle.
+
+    The reconciliation tab drew closed loops of three sources and nothing else,
+    so a pair like this had no picture at all. Drawn as two unrelated two-way
+    comparisons it loses the property that makes it worth reading: the parts
+    add to a fixed whole, so a shortfall on one box beside an excess on the
+    other is one movement of value between them rather than two differences.
+    """
+
+    HELD = {DatasetKind.VAT_RETURN, DatasetKind.CUSTOMS_IMPORT}
+
+    @staticmethod
+    def stored(paid: str, deferred: str):
+        return {
+            PAID: Stored(PAID, ReconciliationStatus.UNEXPLAINED, Decimal(paid)),
+            DEFERRED: Stored(DEFERRED, ReconciliationStatus.UNEXPLAINED, Decimal(deferred)),
+        }
+
+    def fork(self, paid: str, deferred: str, held=None):
+        found = splits_for(
+            ReconciliationSide.BORDER,
+            self.HELD if held is None else held,
+            self.stored(paid, deferred),
+        )
+        assert len(found) == 1
+        return found[0]
+
+    def test_it_is_drawn_from_one_source_to_another_with_a_part_on_each_edge(self):
+        fork = self.fork("0.00", "0.00")
+        assert fork.whole.key is SourceKey.CUSTOMS_IMPORT
+        assert fork.counterpart.key is SourceKey.RETURN
+        assert [name for name, _ in fork.parts] == [
+            "VAT paid at the border",
+            "VAT deferred to the return",
+        ]
+
+    def test_every_edge_names_a_comparison_the_catalogue_declares(self):
+        """An edge with nothing behind it is a line drawn to fill a picture."""
+        declared = {spec.kind for spec in CATALOGUE}
+        assert all(leg.kind in declared for leg in self.fork("0.00", "0.00").legs)
+
+    def test_opposite_directions_read_as_value_in_the_wrong_box(self):
+        reading = self.fork("10000.00", "-10000.00").reading()
+        assert "opposite directions" in reading
+        assert "wrong regime" in reading
+
+    def test_the_same_direction_reads_as_the_whole_population(self):
+        reading = self.fork("5000.00", "3000.00").reading()
+        assert "same direction" in reading
+
+    def test_agreement_reads_as_agreement(self):
+        assert "agrees" in self.fork("0.00", "0.00").reading()
+
+    def test_a_part_that_could_not_be_drawn_stops_the_parts_being_read_together(self):
+        """Two residuals only offset if both of them exist."""
+        fork = splits_for(
+            ReconciliationSide.BORDER,
+            self.HELD,
+            {PAID: Stored(PAID, ReconciliationStatus.UNEXPLAINED, Decimal("10000.00"))},
+        )[0]
+        assert "cannot be read against each other" in fork.reading()
+
+    def test_nothing_here_adds_the_parts_up(self):
+        """The residuals are the round's. Whether they offset is the auditor's
+        reading of the picture, not a figure this layer produces."""
+        fork = self.fork("10000.00", "-10000.00")
+        assert [leg.difference for leg in fork.legs] == [Decimal("10000.00"), Decimal("-10000.00")]
+        assert "sum" not in fork.reading().lower()
+
+    def test_what_the_parts_add_to_is_said_once(self):
+        assert "the whole import population" in self.fork("0.00", "0.00").sums_to
+
+    def test_a_missing_document_drops_the_picture_rather_than_drawing_it_empty(self):
+        """A fork whose every edge is dashed says only that a document is
+        missing, which the list of what one more upload would open already
+        says in counts."""
+        assert splits_for(ReconciliationSide.BORDER, set(), self.stored("1.00", "1.00")) == []
+
+    def test_a_side_that_divides_nothing_draws_no_fork(self):
+        assert splits_for(ReconciliationSide.SALES, self.HELD, self.stored("1.00", "1.00")) == []

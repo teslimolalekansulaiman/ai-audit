@@ -11,6 +11,7 @@ import { ExceptionLog } from './ExceptionLog'
 import { LooseObservations } from './DocumentObservations'
 import { Chip, Figure, Notice } from './primitives'
 import { EffectiveRate, QuestionChip } from './ReconciliationFigures'
+import { SplitShape } from './SplitShape'
 import { Attribution, QuestionGrid, ThreeWay } from './ThreeWay'
 
 type FigureName = 'declared' | 'reconstructed' | 'explained' | 'unexplained'
@@ -346,6 +347,20 @@ function Side({ caseId, round, side }: {
               <LineComparisonPanel comparison={shape.lines} />
             </div>
           ) : null}
+        </div>
+      ))}
+
+      {/* Forks, where one document divides into parts that each answer to a
+          different part of another. Drawn apart from the loops above because
+          the question is not "which of three sources is wrong" but "is this
+          value in the right box" — and the parts adding to a fixed whole is
+          what makes that question askable at all. */}
+      {side.splits.map((fork) => (
+        <div key={fork.key} className="border-t border-slate-100 px-5 py-4">
+          <p className="mb-2 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
+            {fork.label}
+          </p>
+          <SplitShape split={fork} />
         </div>
       ))}
 

@@ -988,6 +988,35 @@ class TriangleOut(Model):
     lines: LineComparisonOut | None = None
 
 
+class SplitPartOut(Model):
+    """One part of a divided population, and the edge that draws it."""
+
+    name: str
+    leg: LegOut
+
+
+class SplitOut(Model):
+    """One population divided into parts, each answering to its own counterpart.
+
+    Not a triangle and not a single pair. Where one document divides into parts
+    that each answer to a different part of another - the import register split
+    by regime, against the two boxes the return holds for it - drawing two
+    unrelated two-way comparisons loses the fact that the parts add up, which
+    is the most useful thing about the picture.
+    """
+
+    side: ReconciliationSide
+    key: str
+    label: str
+    #: What the pattern of the parts points at, in words.
+    reading: str
+    #: What the parts add up to. A sentence about the arithmetic, never a figure.
+    sums_to: str = ""
+    whole: SourceOut
+    counterpart: SourceOut
+    parts: list[SplitPartOut] = []
+
+
 class ContributorOut(Model):
     """One transaction behind a difference."""
 
@@ -1081,6 +1110,9 @@ class ReconciliationSideOut(Model):
     #: make. The border makes two loops - imports and exports - which are
     #: separate pictures, not one picture drawn twice.
     triangles: list[TriangleOut] = []
+    #: Forks: one population divided into parts that each answer to their own
+    #: counterpart. Empty for a side that divides nothing.
+    splits: list[SplitOut] = []
     #: The net difference this side leaves unexplained, at the tax level, which
     #: is the only level that is money.
     unexplained_vat: Decimal | None = None
