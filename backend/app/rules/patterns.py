@@ -31,6 +31,13 @@ from .registry import (
 )
 from .series import absent_runs, missing_count, spans_a_sequence
 
+#: How far past this register's own median gap a quiet stretch has to reach
+#: before it is reported, and how many dated lines are needed before a median
+#: means anything. Both mirror the bank statement's quiet-stretch rule, which
+#: asks the same question of a different file.
+QUIET_STRETCH_MULTIPLE = 6
+QUIET_STRETCH_MINIMUM_ROWS = 12
+
 #: Expected share of each leading digit under Benford's law, to four places.
 #: log10(1 + 1/d), computed once and written out so the rule does no floating
 #: point of its own.
@@ -93,6 +100,110 @@ def _pattern_rules(kind: DatasetKind, prefix: str, side: str, counterparty: str)
     ledger looks the same as a constructed sales ledger - so they are written
     once and instantiated twice.
     """
+
+    # --------------------------------------------- trading days without a break
+    @rule(
+        RuleSpec(
+            f"{prefix}-DAY-001",
+            f"{side} run continuously, against this register's own rhythm",
+            RuleCategory.PATTERN,
+            frozenset({kind}),
+            Severity.MEDIUM,
+            "Runs of days carrying no invoice, measured against the median gap in this register "
+            "rather than a fixed number of days. A business that invoices monthly has a "
+            "twenty-nine day gap by design and one that invoices daily does not, so an absolute "
+            "threshold describes the trading pattern instead of testing it. Reported beside how "
+            f"much of the population names no {counterparty} tax identifier, because a stretch "
+            "with no sales means most where the sales are to consumers.",
+            evidence_hints=(DocumentKind.SALES_INVOICE, DocumentKind.POS_REPORT),
+            regulatory_tags=("taxable supplies", "record keeping"),
+        )
+    )
+    def trading_days(ctx: RuleContext) -> RuleOutcome:
+        """Stretches with no invoice at all, against what this register calls normal.
+
+        Never a conclusion. A business closes for a holiday, bills one customer
+        a month, or shuts for a fortnight in August, and none of that is a
+        finding. What the rule can say is that the file went quiet for far
+        longer than it usually does, and how much of the surrounding population
+        is sold to people who would never appear in anyone else's records.
+        """
+        register = ctx.register(kind)
+        dated = sorted(r.invoice_date for r in register.rows if r.invoice_date)
+        if len(dated) < QUIET_STRETCH_MINIMUM_ROWS:
+            return not_run(
+                f"{len(dated)} dated line(s) is too few to say what a normal gap between "
+                f"{side.lower()} looks like in this register; "
+                f"at least {QUIET_STRETCH_MINIMUM_ROWS} are needed."
+            )
+
+        days = sorted(set(dated))
+        if len(days) < 2:
+            return not_run(
+                f"Every dated line falls on {days[0].isoformat()}, so this register describes no "
+                "interval between one day and the next."
+            )
+
+        intervals = [(later - earlier).days for earlier, later in zip(days, days[1:], strict=False)]
+        typical = sorted(intervals)[len(intervals) // 2] or 1
+        threshold = typical * QUIET_STRETCH_MULTIPLE
+        found = [
+            (earlier, later)
+            for earlier, later in zip(days, days[1:], strict=False)
+            if (later - earlier).days > threshold
+        ]
+
+        # Read from the file, not from a sector list. A register selling to
+        # unregistered consumers carries no tax identifier on most of its lines,
+        # and that is the population a break in trading matters most for. Where
+        # the column is absent altogether this says so instead, because a column
+        # nobody supplied is not evidence about who the customers are.
+        identified = sum(1 for r in register.rows if (r.counterparty_tax_id or "").strip())
+        has_column = "customer_vatin" not in (register.missing_fields or ()) and (
+            "vendor_vatin" not in (register.missing_fields or ())
+        )
+        metrics = {
+            "dated_lines": str(len(dated)),
+            "trading_days": str(len(days)),
+            "typical_gap_days": str(typical),
+            "reported_above_days": str(threshold),
+            "quiet_stretches": str(len(found)),
+            "first_day": days[0].isoformat(),
+            "last_day": days[-1].isoformat(),
+        }
+        if has_column:
+            metrics["lines_naming_no_tax_identifier"] = str(len(register.rows) - identified)
+        else:
+            metrics["counterparty_tax_identifier"] = "not a column of this register"
+
+        if not found:
+            return passed(
+                f"No stretch of this register is quiet for more than {threshold} day(s), against "
+                f"a typical gap of {typical} between one invoiced day and the next.",
+                evaluated=len(dated),
+                **metrics,
+            )
+        return RuleOutcome(
+            RuleStatus.WARNING,
+            f"{len(found)} stretch(es) carry no {side.lower()} for more than {threshold} day(s), "
+            f"against a typical gap of {typical}. A closure explains a break; so does an "
+            "incomplete register, and the file alone cannot separate them.",
+            records_evaluated=len(dated),
+            exceptions=[
+                ExceptionRecord(
+                    reference=f"{earlier.isoformat()} to {later.isoformat()}",
+                    computed={
+                        "quiet_days": str((later - earlier).days - 1),
+                        "last_line_before": earlier.isoformat(),
+                        "next_line_after": later.isoformat(),
+                        "typical_gap_days": str(typical),
+                    },
+                    dataset_id=register.dataset_id,
+                )
+                for earlier, later in found
+            ],
+            metrics=metrics,
+        )
 
     # ------------------------------------------------------------- Benford
     @rule(

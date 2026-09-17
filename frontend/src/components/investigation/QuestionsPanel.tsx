@@ -376,6 +376,22 @@ function QuestionRow({
             </Field>
           ) : null}
 
+          {/* The taxpayer's own references for the lines the provision reaches.
+              A question that names them can be put to the taxpayer as it
+              stands; one that only counts them sends the auditor back to the
+              register to work out which rows were meant. */}
+          {detail(hypothesis, 'lines') ? (
+            <Field label="Lines engaged">
+              <span className="font-mono text-[11px] leading-relaxed">
+                {detail(hypothesis, 'lines')}
+              </span>
+            </Field>
+          ) : null}
+
+          {detail(hypothesis, 'would_settle_it') ? (
+            <Field label="What would settle it">{detail(hypothesis, 'would_settle_it')}</Field>
+          ) : null}
+
           {hypothesis.observations.length > 0 ? (
             <div>
               <p className="text-xs font-medium text-slate-700">

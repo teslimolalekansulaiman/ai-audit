@@ -56,20 +56,79 @@ def _key(candidate: RegulatoryCandidate) -> str:
     return f"law:{candidate.citation_id}" + (f":{rule}" if rule else "")
 
 
+#: How many of the engaged references the sentence itself names. Beyond this the
+#: sentence says how many more there are and the detail carries them, because a
+#: question that opens with forty invoice numbers is one nobody reads.
+NAMED_IN_THE_SENTENCE = 6
+
+#: How many reach the detail panel, where an auditor is looking for them.
+NAMED_IN_THE_DETAIL = 40
+
+
+def cite(candidate: RegulatoryCandidate) -> str:
+    """The provision, as an auditor would write it at the front of a sentence.
+
+    Composed only from what the corpus returned. Where the sweep recorded no
+    article number the citation is the document alone rather than a number
+    invented to fill the slot.
+    """
+    document = (candidate.document_code or "").strip()
+    # Stored as a number, written as text. Composed here rather than formatted
+    # at the call site so a missing number stays missing instead of becoming
+    # "Article 0" or "Article None".
+    article = str(candidate.article_number).strip() if candidate.article_number else ""
+    if document and article:
+        return f"{document} Article {article}"
+    if article:
+        return f"Article {article}"
+    return document or "A provision of the corpus"
+
+
+def _references(candidate: RegulatoryCandidate, limit: int) -> list[str]:
+    """The taxpayer's own reference for each engaged line, in file order."""
+    found: list[str] = []
+    for row in candidate.engaged_rows or []:
+        if not isinstance(row, dict):
+            continue
+        ref = str(row.get("ref") or "").strip()
+        if ref and ref not in found:
+            found.append(ref)
+        if len(found) >= limit:
+            break
+    return found
+
+
 def _statement(candidate: RegulatoryCandidate) -> str:
     """What the candidate says, in the article's terms and the sweep's figures.
 
     Written here rather than by a model. Every part of it is either quoted from
     what the examination recorded or counted from the rows it named, so the
     sentence an auditor reads is one that can be checked against the file.
+
+    It opens with the provision because that is the order the question is
+    actually asked in - an auditor reads "under Article 50, these invoices" and
+    not "these invoices, and by the way Article 50". The references follow for
+    the same reason: a question naming the lines it is about can be taken
+    straight to the taxpayer, and one that only counts them cannot.
     """
     where = candidate.dataset.replace("_", " ").lower() or "the register"
     engaged = len(candidate.engaged_rows or [])
-    lead = candidate.rule or candidate.obligation or "A provision of the corpus"
+    obligation = (candidate.rule or candidate.obligation or "").rstrip(".").strip()
 
-    parts = [f"{lead.rstrip('.')}. {engaged} line(s) in the {where} appear to engage it"]
+    opening = f"Under {cite(candidate)}"
+    if obligation:
+        opening += f" — {obligation}"
+    parts = [f"{opening}. {engaged} line(s) in the {where} appear to engage it"]
+
     if candidate.criteria:
-        parts.append(f"on the criteria: {candidate.criteria.rstrip('.')}")
+        parts.append(f" on the criteria: {candidate.criteria.rstrip('.')}")
+
+    named = _references(candidate, NAMED_IN_THE_SENTENCE)
+    if named:
+        more = engaged - len(named)
+        listed = ", ".join(named) + (f" and {more} more" if more > 0 else "")
+        parts.append(f". The lines are {listed}")
+
     unclear = len(candidate.unclear_rows or [])
     if unclear:
         # Said in the statement rather than only in the detail. A classification
@@ -77,9 +136,9 @@ def _statement(candidate: RegulatoryCandidate) -> str:
         # from one that decided all of it, and the count of engaged lines hides
         # the difference completely.
         parts.append(
-            f", and {unclear} further line(s) could not be decided either way from their descriptions"
+            f". A further {unclear} line(s) could not be decided either way from their descriptions"
         )
-    return "".join([parts[0], " ", *parts[1:]]).strip() + "."
+    return "".join(parts).strip() + "."
 
 
 def to_signal(candidate: RegulatoryCandidate) -> Signal | None:
@@ -113,14 +172,10 @@ def to_signal(candidate: RegulatoryCandidate) -> Signal | None:
         detail["exceptions_the_provision_states"] = "; ".join(candidate.disqualifying_facts)
     if candidate.what_would_settle_it:
         detail["would_settle_it"] = candidate.what_would_settle_it
-    if candidate.engaged_rows:
-        refs = [
-            str(row.get("ref") or "")
-            for row in candidate.engaged_rows[:20]
-            if isinstance(row, dict) and row.get("ref")
-        ]
-        if refs:
-            detail["lines"] = ", ".join(refs)
+    refs = _references(candidate, NAMED_IN_THE_DETAIL)
+    if refs:
+        remaining = len(candidate.engaged_rows or []) - len(refs)
+        detail["lines"] = ", ".join(refs) + (f", and {remaining} more" if remaining > 0 else "")
 
     return Signal(
         origin=SignalOrigin.REGULATORY_CONDITION,

@@ -420,6 +420,127 @@ def _register_rules(kind: DatasetKind, prefix: str, side: str, tax_id_severity: 
 
     @rule(
         spec(
+            "NEG-002",
+            f"A negative line is offset by a supply to the same {counterparty}",
+            Severity.MEDIUM,
+            f"Negative value on each {counterparty}, against the positive value billed to that "
+            f"same {counterparty}. A credit note reduces a supply that was made, so the "
+            f"{counterparty} it reduces should have been supplied more than it was credited. "
+            "Where they have not, the reduction points at a supply this register cannot show.",
+            evidence_hints=(DocumentKind.CREDIT_NOTE, invoice_evidence),
+            regulatory_tags=("credit note", "adjustment"),
+        )
+    )
+    def offset_by_counterparty(ctx: RuleContext) -> RuleOutcome:
+        """Negative value per counterparty, against what that counterparty was billed.
+
+        Compared as totals rather than note by note. Pairing each negative with
+        a particular positive is a choice with several right answers and no way
+        to tell them apart from the register, and picking one would present an
+        arbitrary match as a fact. What is not arbitrary is whether the
+        """ + counterparty + """ was billed at least as much as they were credited: below
+        that, some part of the reduction has no supply behind it here.
+
+        Lines naming nobody are reported separately and never counted as
+        unmatched. A register that does not carry the counterparty cannot
+        answer this question, and saying it failed would be a finding about the
+        file dressed as one about the taxpayer.
+        """
+        view = _view(ctx, kind)
+        negative = [r for r in view.rows if r.amount_excl_vat is not None and r.amount_excl_vat < 0]
+        if not negative:
+            return passed(f"No negative {side} lines to offset.", evaluated=len(view.rows))
+
+        def who(row) -> str:
+            return (row.counterparty_name or "").strip().upper()
+
+        anonymous = [r for r in negative if not who(r)]
+        named = [r for r in negative if who(r)]
+
+        billed: dict[str, Decimal] = defaultdict(Decimal)
+        credited: dict[str, Decimal] = defaultdict(Decimal)
+        for row in view.rows:
+            value = row.amount_excl_vat
+            name = who(row)
+            if value is None or not name:
+                continue
+            if value < 0:
+                credited[name] += -value
+            else:
+                billed[name] += value
+
+        short = sorted(
+            (name for name, amount in credited.items() if amount > billed.get(name, Decimal("0"))),
+        )
+        metrics = {
+            "negative_lines": str(len(negative)),
+            "counterparties_credited": str(len(credited)),
+            "counterparties_short": str(len(short)),
+        }
+        if anonymous:
+            # A limitation of the file, stated beside the result rather than
+            # folded into it.
+            metrics["negative_lines_naming_nobody"] = str(len(anonymous))
+
+        if not credited:
+            # Every negative line names nobody, so the question cannot be put at
+            # all. Reporting a pass would be a clean answer to a test that never
+            # ran on a single line.
+            return not_run(
+                f"{len(anonymous)} negative line(s) name no {counterparty}, so none could be read "
+                f"against what that {counterparty} was billed."
+            )
+        if not short:
+            summary = (
+                f"Every {counterparty} credited was billed at least as much, across "
+                f"{len(credited)} {counterparty}(s)."
+            )
+            if anonymous:
+                summary += (
+                    f" A further {len(anonymous)} negative line(s) name no {counterparty} and "
+                    "could not be tested."
+                )
+            return passed(summary, evaluated=len(named), **metrics)
+
+        exceptions = []
+        for name in short:
+            uncovered = credited[name] - billed.get(name, Decimal("0"))
+            rows = [r for r in named if who(r) == name]
+            worst = min(rows, key=lambda r: r.amount_excl_vat)
+            exceptions.append(
+                _exception(
+                    worst,
+                    {
+                        counterparty: rows[0].counterparty_name or "",
+                        "credited": str(quantise(credited[name])),
+                        "billed": str(quantise(billed.get(name, Decimal("0")))),
+                        "not_offset": str(quantise(uncovered)),
+                        "negative_lines": str(len(rows)),
+                        "references": ", ".join(r.reference for r in rows[:10]),
+                    },
+                    view,
+                    amount=-uncovered,
+                    vat=sum_money(r.vat_charged for r in rows),
+                )
+            )
+        summary = (
+            f"{len(short)} {counterparty}(s) were credited more than they were billed. "
+            "The uncovered part reduces a supply this register does not contain."
+        )
+        if anonymous:
+            summary += f" A further {len(anonymous)} negative line(s) name no {counterparty}."
+        return RuleOutcome(
+            RuleStatus.WARNING,
+            summary,
+            records_evaluated=len(named),
+            exceptions=exceptions,
+            amount_affected=sum_money(e.amount for e in exceptions),
+            vat_impact=sum_money(e.vat_impact for e in exceptions),
+            metrics=metrics,
+        )
+
+    @rule(
+        spec(
             "CRN-001",
             f"{side.title()} credit notes adjust an invoice in the population",
             Severity.MEDIUM,

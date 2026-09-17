@@ -59,6 +59,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import re
 import uuid
 from collections.abc import Awaitable, Sequence
 from dataclasses import dataclass, field, replace
@@ -71,6 +72,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..domain.money import quantise
+from ..ingest.mapper import fold
 from ..investigation.enums import REGISTER_DATASETS, DatasetKind
 from ..investigation.models import (
     BankLine,
@@ -789,6 +791,100 @@ def _period(held: Holdings) -> str:
 
 # ------------------------------------------------------------- reading rows
 
+#: Words that carry grammar rather than subject, in the two languages a KSA
+#: register arrives in. Kept out of the match because a criteria phrase and
+#: every line in the file share them, so including them would rank the whole
+#: register equally and the selection would be the file order again.
+#:
+#: This is a list about syntax, not about meaning. Nothing here decides what a
+#: purchase *is* - that is the classifier's, over the lines this function
+#: chooses to show it.
+_GRAMMAR = frozenset(
+    """
+    the a an and or of for to in on at by with from that this those these is are was were be been
+    any all other such which where when whether not no nor than then them they it its as into per
+    """.split()
+    + """
+    في من على الى إلى عن مع او أو و ال هذا هذه ذلك التي الذي كل اي أي غير ما لا
+    """.split()
+)
+
+#: The share of the reading budget kept for lines the criteria did not match.
+#: Without it the pass would only ever confirm what a word match already found,
+#: and a provision reaches lines whose description never uses the provision's
+#: own words - which is the whole reason a model reads them rather than a
+#: regular expression. CLAUDE.md rule 1: a closed vocabulary must leave room
+#: for what it cannot close over.
+UNMATCHED_SHARE = Decimal("0.35")
+
+
+def _terms(*phrases: str) -> frozenset[str]:
+    """Content words from the provision's own criteria, folded for matching."""
+    found: set[str] = set()
+    for phrase in phrases:
+        for word in re.split(r"[^\w\u0600-\u06ff]+", fold((phrase or "").lower())):
+            if len(word) >= 3 and word not in _GRAMMAR and not word.isdigit():
+                found.add(word)
+    return frozenset(found)
+
+
+def _spread(rows: list, budget: int) -> list:
+    """An even slice across the whole population, rather than its first rows.
+
+    Systematic rather than random so the same file reads the same way twice,
+    and even rather than value-weighted because what a provision reaches is not
+    a function of what it cost: an entertainment invoice is usually small, and
+    ranking by value would read past it every time.
+    """
+    if budget <= 0 or not rows:
+        return []
+    if len(rows) <= budget:
+        return list(rows)
+    step = len(rows) / budget
+    return [rows[int(i * step)] for i in range(budget)]
+
+
+def choose(lines: list[Line], criteria: str, rule: str, budget: int = MAX_LINES) -> tuple[list[Line], int]:
+    """Which lines the classifier sees, and how many of them the criteria named.
+
+    Reading the first six hundred rows of a register tests the front of a file
+    rather than the taxpayer: a provision about hospitality finds nothing when
+    the hospitality is invoiced in November and the ceiling stops in March.
+
+    So the budget is spent on the lines most likely to engage the provision -
+    ranked by how much of the provision's own criteria their description
+    carries - and a third of it is deliberately kept for lines the criteria did
+    not match, spread evenly across the file. The first half finds what the
+    words predict; the second is what lets the classifier find what they did
+    not.
+    """
+    if len(lines) <= budget:
+        return list(lines), 0
+
+    wanted = _terms(criteria, rule)
+    if not wanted:
+        return _spread(lines, budget), 0
+
+    scored: list[tuple[int, int, Line]] = []
+    for position, line in enumerate(lines):
+        words = _terms(line.description, line.counterparty)
+        hits = len(words & wanted)
+        if hits:
+            # Position breaks ties, so the same file always reads the same way.
+            scored.append((-hits, position, line))
+    scored.sort()
+
+    keep_unmatched = int(Decimal(budget) * UNMATCHED_SHARE)
+    matched = [entry[2] for entry in scored[: budget - keep_unmatched]]
+    chosen = {id(line) for line in matched}
+    rest = [line for line in lines if id(line) not in chosen]
+    picked = matched + _spread(rest, budget - len(matched))
+    # Back into file order, because an auditor reading the verdicts alongside
+    # the register should not have to reorder them.
+    order = {id(line): position for position, line in enumerate(lines)}
+    picked.sort(key=lambda line: order[id(line)])
+    return picked, len(scored)
+
 
 async def _lines(
     session: AsyncSession, case_id: uuid.UUID, dataset_kind: DatasetKind
@@ -830,7 +926,9 @@ async def _lines(
         # that could not be assessed includes it rather than hiding it.
         if built.description:
             lines.append(built)
-    return lines[:MAX_LINES], population
+    # Every described line, not the first MAX_LINES of them. Which ones a given
+    # provision reads is that provision's question, and select() answers it.
+    return lines, population
 
 
 def _from_register(row: RegisterRow) -> Line:
@@ -1181,14 +1279,18 @@ async def run(
                 record.reason = f"{record.reason} {named}: no readable register was named.".strip()
                 continue
 
-            lines, population = await _lines(session, case_id, kind)
-            if not lines:
+            described, population = await _lines(session, case_id, kind)
+            if not described:
                 record.reason = (
                     f"{record.reason} {named}: {plan.dataset} holds no line descriptions, "
                     "so the criteria could not be applied."
                 ).strip()
                 continue
 
+            # Which lines this provision reads is this provision's question.
+            # Chosen rather than truncated: the first six hundred rows of a
+            # register are an accident of how the file was sorted.
+            lines, matched = choose(described, plan.criteria or "", plan.rule or "")
             verdicts = await classify(llm, case_ref, chunk, record, plan, lines, held)
             candidate = Candidate(
                 citation_id=chunk.citation_id,
@@ -1210,10 +1312,21 @@ async def run(
             record.lines_examined += candidate.lines_examined
             record.lines_unclear += len(candidate.unclear)
 
-            if population > len(lines):
+            if len(described) > len(lines):
+                # What was read, how it was chosen, and what is therefore not
+                # covered. A partial pass that does not say it is partial reads
+                # as a clean article.
+                note = (
+                    f"{named}: {len(lines)} of {len(described)} described line(s) were read "
+                    f"(ceiling {MAX_LINES}), chosen against the provision's own criteria"
+                )
+                if matched:
+                    note += f", which {matched} line(s) matched"
+                result.notes.append(f"{note}. The remainder is unassessed, not clean.")
+            if population > len(described):
                 result.notes.append(
-                    f"{named}: {len(lines)} of {population} lines were read "
-                    f"(ceiling {MAX_LINES}). The remainder is unassessed, not clean."
+                    f"{named}: {population - len(described)} line(s) of {population} carry no "
+                    "description and could not be classified either way."
                 )
             if candidate.engaged:
                 record.candidate = True

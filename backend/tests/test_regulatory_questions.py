@@ -127,7 +127,7 @@ class TestWhatTheStatementSays:
         different claim from one that decided all of it, and the count of
         engaged lines hides the difference completely."""
         signal = to_signal(_candidate(unclear_rows=[{"ref": f"row-{n}"} for n in range(60)]))
-        assert "60 further line(s) could not be decided" in signal.statement
+        assert "A further 60 line(s) could not be decided" in signal.statement
 
     def test_a_clean_classification_claims_no_uncertainty(self):
         assert "could not be decided" not in to_signal(_candidate()).statement
