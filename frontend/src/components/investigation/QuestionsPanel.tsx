@@ -292,8 +292,8 @@ export function QuestionsPanel({
         )}
 
         <Notice>
-          A question is a reason to look, not a finding. Most turn out to be nothing — that is the
-          normal result of asking. Only an auditor can confirm or dismiss one.
+          An observation is a reason to look, not a finding. Most turn out to be nothing — that is
+          the normal result of asking. Only an auditor can confirm or dismiss one.
         </Notice>
       </div>
     </Panel>

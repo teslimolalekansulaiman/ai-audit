@@ -49,7 +49,7 @@ from .models import (
     InvestigationRound,
 )
 from .orchestrator import build_rule_context
-from .signals import Signal, collect, raised_by_auditor
+from .signals import Signal, cause_for_key, collect, raised_by_auditor
 
 
 async def _hypotheses(session: AsyncSession, case_id: uuid.UUID) -> list[Hypothesis]:
@@ -130,6 +130,38 @@ async def signals_for(session: AsyncSession, case_id: uuid.UUID, round_number: i
     return [signal for signal in found if signal.cause not in await _already_an_issue(session, case_id)]
 
 
+def _only_outside_the_checks(records: list[Hypothesis], issues: frozenset[str]) -> list[Hypothesis]:
+    """What belongs on this panel, read against the causes the case now carries.
+
+    Applied here rather than only where questions are opened, because a case
+    that ran before causes existed already holds the duplicates: one purchase
+    gap as a rule, as a bridge and as a triangle, beside the single issue about
+    all three. Filtering only new signals would leave that screen wrong for as
+    long as the case lives, and an auditor is not going to re-run a round to
+    fix a list.
+
+    Two things survive whatever their cause. A question the auditor has already
+    settled stays, because it is the record of a decision and hiding it would
+    lose what they concluded and why. And where two unsettled questions share a
+    cause the first is kept rather than both, which is the same collapse
+    :func:`collect` does, applied to what was stored before it did.
+    """
+    kept: list[Hypothesis] = []
+    seen: set[str] = set()
+    for record in records:
+        if record.state in (HypothesisState.CONFIRMED, HypothesisState.DISMISSED):
+            kept.append(record)
+            continue
+        cause = cause_for_key(record.signal_key or "")
+        if cause in issues:
+            continue
+        if cause in seen:
+            continue
+        seen.add(cause)
+        kept.append(record)
+    return kept
+
+
 async def _already_an_issue(session: AsyncSession, case_id: uuid.UUID) -> frozenset[str]:
     """The causes this case already carries as a consolidated issue.
 
@@ -150,8 +182,10 @@ async def _already_an_issue(session: AsyncSession, case_id: uuid.UUID) -> frozen
 
 
 async def view(session: AsyncSession, case_id: uuid.UUID, round_number: int | None) -> S.InvestigationView:
-    """The panel: every question on the case, worst first."""
-    records = await _hypotheses(session, case_id)
+    """The panel: everything no check covers, worst first."""
+    records = _only_outside_the_checks(
+        await _hypotheses(session, case_id), await _already_an_issue(session, case_id)
+    )
     observations = await _observations(session, case_id)
 
     counts: dict[str, int] = {}

@@ -170,6 +170,33 @@ def _cause_of(observation: Observation) -> str:
     return f"{observation.ref.kind.value.lower()}:{observation.ref.key}"
 
 
+def cause_for_key(key: str) -> str:
+    """The cause behind a signal key, for a question that was stored before causes.
+
+    Read at serve time rather than backfilled. A hypothesis carries the key it
+    was opened from and nothing else, so a panel built only from what
+    :func:`collect` returns today would keep showing every duplicate opened
+    under the old rules until somebody ran a fresh round - which on a live case
+    is the screen staying wrong for as long as the case does.
+
+    The mapping is the same one the sources use. It has to be: two answers to
+    "what is this about" would put one question in both lists.
+    """
+    head, _, rest = key.partition(":")
+    if head == "rule":
+        owner = FLAG_OF_RULE.get(rest)
+        return f"flag:{owner}" if owner else key
+    if head == "recon":
+        return _side_cause(rest) or key
+    if head == "xdoc":
+        side, _, _ = rest.partition(":")
+        try:
+            return _triangle_cause(ReconciliationSide(side))
+        except ValueError:
+            return key
+    return key
+
+
 def _side_cause(kind: str) -> str:
     """The flag covering the side one reconciliation belongs to, or nothing."""
     try:
@@ -365,4 +392,11 @@ def _worst_first(signal: Signal) -> tuple[int, Decimal, str]:
     return (rank, amount, signal.key)
 
 
-__all__ = ["Signal", "collect", "from_observations", "from_triangles", "raised_by_auditor"]
+__all__ = [
+    "Signal",
+    "cause_for_key",
+    "collect",
+    "from_observations",
+    "from_triangles",
+    "raised_by_auditor",
+]

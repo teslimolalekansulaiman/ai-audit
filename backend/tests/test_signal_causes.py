@@ -17,6 +17,7 @@ the issue it belongs to.
 """
 
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 
@@ -190,3 +191,60 @@ class TestTheRowSaysWhatFoundIt:
 
         assert _found_by("NOT-A-FLAG", has_rules=True) == ["Rule"]
         assert _found_by("NOT-A-FLAG", has_rules=False) == []
+
+
+class TestWhatWasStoredBeforeCausesExisted:
+    """A case that ran under the old rules already holds the duplicates.
+
+    Filtering only new signals would leave that screen wrong for as long as the
+    case lives, and an auditor is not going to re-run a round to fix a list.
+    """
+
+    def _stored(self, key: str, state=None):
+        from app.investigation.enums import HypothesisState
+
+        return SimpleNamespace(
+            signal_key=key,
+            state=state or HypothesisState.PROPOSED,
+        )
+
+    def test_a_question_the_rules_now_consolidate_is_taken_off_the_panel(self):
+        from app.investigation.hypothesis_service import _only_outside_the_checks
+
+        issues = frozenset({f"flag:{FLAG_OF_SIDE[ReconciliationSide.PURCHASES]}"})
+        records = [
+            self._stored("rule:RC-PUR-001"),
+            self._stored("recon:PURCHASE"),
+            self._stored("xdoc:PURCHASES:odd-VAT_RETURN"),
+        ]
+        assert _only_outside_the_checks(records, issues) == []
+
+    def test_what_no_check_covers_stays(self):
+        from app.investigation.hypothesis_service import _only_outside_the_checks
+
+        issues = frozenset({f"flag:{FLAG_OF_SIDE[ReconciliationSide.PURCHASES]}"})
+        law = self._stored("law:VAT_IR_ART50_AR_V1")
+        mine = self._stored("auditor:suppliers-share-an-account")
+        kept = _only_outside_the_checks([law, mine, self._stored("recon:PURCHASE")], issues)
+        assert kept == [law, mine]
+
+    def test_two_unsettled_questions_about_one_cause_become_one(self):
+        """The same collapse collect() does, applied to what was stored before
+        it did — for a cause no flag covers, so nothing absorbs them."""
+        from app.investigation.hypothesis_service import _only_outside_the_checks
+
+        first = self._stored("rule:ZZ-UNMAPPED")
+        second = self._stored("rule:ZZ-UNMAPPED")
+        assert _only_outside_the_checks([first, second], frozenset()) == [first]
+
+    def test_a_settled_question_is_never_hidden(self):
+        """It is the record of a decision. Hiding it would lose what the
+        auditor concluded and why, which is the one thing the panel holds that
+        cannot be recomputed."""
+        from app.investigation.enums import HypothesisState
+        from app.investigation.hypothesis_service import _only_outside_the_checks
+
+        issues = frozenset({f"flag:{FLAG_OF_SIDE[ReconciliationSide.PURCHASES]}"})
+        decided = self._stored("recon:PURCHASE", HypothesisState.CONFIRMED)
+        dismissed = self._stored("rule:RC-PUR-001", HypothesisState.DISMISSED)
+        assert _only_outside_the_checks([decided, dismissed], issues) == [decided, dismissed]
