@@ -3,6 +3,7 @@
 import { ApiError } from '../lib/api'
 import type {
   AccountRoleWorkView,
+  ReceiptsView,
   AgentFinding, AgentRun, AskKind, AssessmentView, AuditReport, AuditorDecisionKind,
   ConfirmationResult, IssueAsk, ReviewCompleted, ReviewStatus,
   AskReading, ChatView, CompletenessView, Correspondence, ReplyReading,
@@ -347,6 +348,56 @@ export const investigationApi = {
     return request(`/cases/${caseId}/investigation/documents/account-roles`, {
       method: 'POST',
       body: JSON.stringify({ choices, confirmed_by: confirmedBy }),
+    })
+  },
+
+  /**
+   * Every distinct wording on the bank's credit side, and what it was read as.
+   *
+   * The comparisons that use it wait on an auditor agreeing the readings, so
+   * this is the screen that unblocks them rather than a report of something
+   * already decided.
+   */
+  receipts(caseId: string): Promise<ReceiptsView> {
+    return request(`/cases/${caseId}/investigation/receipts`)
+  },
+
+  /** Agrees a set of readings. Nothing counts in a comparison until this. */
+  confirmReceipts(caseId: string, keys: string[]): Promise<{ confirmed: number }> {
+    return request(`/cases/${caseId}/investigation/receipts/confirm`, {
+      method: 'POST',
+      body: JSON.stringify({ keys }),
+    })
+  },
+
+  /** The auditor disagreeing with a reading, which is why it is shown. */
+  labelReceipt(
+    caseId: string,
+    key: string,
+    label: string,
+    reason = '',
+  ): Promise<{ key: string; label: string; confirmed: boolean }> {
+    return request(`/cases/${caseId}/investigation/receipts/${encodeURIComponent(key)}/label`, {
+      method: 'POST',
+      body: JSON.stringify({ label, reason }),
+    })
+  },
+
+  /**
+   * Establishing an account as the taxpayer's on the auditor's own word.
+   *
+   * Recorded as their judgement rather than as the file's, because it is — and
+   * a transfer excluded on this basis reads differently from one excluded
+   * because the case holds that account's statement.
+   */
+  addBankAccount(
+    caseId: string,
+    reference: string,
+    label = '',
+  ): Promise<{ reference: string; added: boolean }> {
+    return request(`/cases/${caseId}/investigation/bank-accounts`, {
+      method: 'POST',
+      body: JSON.stringify({ reference, label }),
     })
   },
 

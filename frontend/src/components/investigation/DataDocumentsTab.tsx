@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import { AccountRoles } from './AccountRoles'
+import { ReceiptsReview } from './ReceiptsReview'
 import { ColumnMapping } from './ColumnMapping'
 import { DocumentPreviewModal } from './DocumentPreviewModal'
 import { humanise, sar } from '../../investigation/display'
@@ -229,12 +230,14 @@ export function DataDocumentsTab({
 
       {/*
         Which document a sheet is, then which column is which, then what each
-        account in the books is for. Three questions the file cannot answer for
-        itself, in the order they have to be answered, and none of them guessed
-        at. The third only appears once a trial balance is on the case.
+        account in the books is for, then what the money coming in actually is.
+        Four questions the file cannot answer for itself, in the order they
+        have to be answered, and none of them guessed at. The last two only
+        appear once a trial balance and a bank statement are on the case.
       */}
       <ColumnMapping caseId={caseId} onSettled={onRefresh} />
       <AccountRoles caseId={caseId} onSettled={onRefresh} />
+      <ReceiptsReview caseId={caseId} onSettled={onRefresh} />
 
       {challenged ? (
         <OverrideRequired

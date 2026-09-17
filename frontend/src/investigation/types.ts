@@ -1580,3 +1580,44 @@ export interface InvestigationView {
   unavailableReason: string | null
   note: string
 }
+
+
+/** One distinct bank wording, and what it was read as. */
+export interface ReceiptWording {
+  key: string
+  wording: string
+  /** How many credits carry this wording. */
+  lines: number
+  /** What those credits come to. Python's, never the model's. */
+  amount: string
+  /** ENGAGES / NOT_ENGAGED / EXCLUDED / UNCLEAR, or empty where unread. */
+  label: string
+  reason: string
+  confirmed: boolean
+  /** The account the wording names, copied from it. Empty where it names none. */
+  namesAccount: string
+  /** Whether that account is one somebody has established as the taxpayer's.
+   *  False on a named account nobody has: the claim of an internal transfer
+   *  then rests on the description alone, which the taxpayer wrote. */
+  accountEstablished: boolean
+}
+
+/** An account established as the taxpayer's, and on what basis. */
+export interface TaxpayerBankAccount {
+  reference: string
+  /** STATEMENT (a statement on a case), AUDITOR (their word), TAXPAYER (a reply). */
+  source: string
+  label: string
+}
+
+/** The credit side of the bank, as the screen that settles it needs. */
+export interface ReceiptsView {
+  wordings: ReceiptWording[]
+  /** Read and not yet agreed. These are what the comparisons wait on. */
+  awaitingReview: number
+  /** Not read at all. Neither included nor excluded — they widen the band. */
+  unread: number
+  accounts: TaxpayerBankAccount[]
+  /** Accounts a reading named that nobody has established. One question. */
+  unknownAccounts: string[]
+}

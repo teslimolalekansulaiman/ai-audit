@@ -1,0 +1,287 @@
+/**
+ * Settling what the money coming in actually is.
+ *
+ * The credit side of a bank statement holds transfers between the taxpayer's
+ * own accounts, owner funding, loans, refunds, insurance proceeds and a good
+ * deal else, and only payment for a supply is comparable with declared sales.
+ * Until somebody has said which is which, comparing the two would treat every
+ * loan as turnover — so the comparisons decline, and this is the screen that
+ * lets them run.
+ *
+ * Three things make it a review rather than a chore. The reading is done once
+ * per distinct wording, not per row, so a statement of four thousand lines is
+ * usually a dozen decisions. Wordings settled on an earlier case for the same
+ * taxpayer come back already agreed. And the whole page can be accepted in one
+ * action, because the usual case is a reading that is right.
+ *
+ * What it will not do is decide anything by itself. A wording nobody has
+ * agreed contributes to neither side of the comparison: it is carried as
+ * unplaced, and the result becomes a range rather than a figure. That is why
+ * the counts at the top are worth reading — they are the width of the answer.
+ */
+
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { investigationApi } from '../../investigation/api'
+import { sar } from '../../investigation/display'
+import type { ReceiptsView, ReceiptWording } from '../../investigation/types'
+import { Chip, Notice, Panel } from './primitives'
+
+/** What each answer means here, in the auditor's terms rather than the enum's. */
+const LABELS: Record<string, string> = {
+  ENGAGES: 'Payment for a supply',
+  NOT_ENGAGED: 'Not a supply',
+  EXCLUDED: 'Not a supply',
+  UNCLEAR: 'Could not tell',
+  '': 'Not read',
+}
+
+const TONES: Record<string, string> = {
+  ENGAGES: 'bg-brand-50 text-brand-700 ring-brand-200',
+  NOT_ENGAGED: 'bg-slate-100 text-slate-600 ring-slate-200',
+  EXCLUDED: 'bg-slate-100 text-slate-600 ring-slate-200',
+  UNCLEAR: 'bg-violet-50 text-violet-700 ring-violet-200',
+  '': 'bg-amber-50 text-amber-800 ring-amber-200',
+}
+
+/** The two answers an auditor gives. "Could not tell" is what they leave. */
+const CHOICES: { value: string; label: string }[] = [
+  { value: 'ENGAGES', label: 'Payment for a supply' },
+  { value: 'NOT_ENGAGED', label: 'Not a supply' },
+  { value: 'UNCLEAR', label: 'Could not tell' },
+]
+
+export function ReceiptsReview({ caseId, onSettled }: { caseId: string; onSettled?: () => void }) {
+  const [view, setView] = useState<ReceiptsView | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const load = useCallback(() => {
+    investigationApi.receipts(caseId)
+      .then(setView)
+      .catch((cause: unknown) =>
+        setError(cause instanceof Error ? cause.message : 'Could not load the bank readings.'),
+      )
+  }, [caseId])
+
+  useEffect(load, [load])
+
+  const pending = useMemo(
+    () => (view?.wordings ?? []).filter((row) => row.label && !row.confirmed),
+    [view],
+  )
+
+  async function run(work: () => Promise<unknown>) {
+    setBusy(true)
+    setError(null)
+    try {
+      await work()
+      load()
+      onSettled?.()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'That did not save.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!view) {
+    return (
+      <Panel title="Money in" subtitle="What each deposit is, before it is compared with anything">
+        {error ? <Notice tone="warn">{error}</Notice> : <Notice>Loading the readings.</Notice>}
+      </Panel>
+    )
+  }
+
+  if (view.wordings.length === 0) {
+    return (
+      <Panel title="Money in" subtitle="What each deposit is, before it is compared with anything">
+        <Notice>
+          No bank statement is attached to this case, so there is nothing to read. The comparisons
+          that use it say so rather than reporting a clean result.
+        </Notice>
+      </Panel>
+    )
+  }
+
+  return (
+    <Panel
+      title="Money in"
+      subtitle="What each deposit is, before it is compared with anything"
+      action={
+        pending.length > 0 ? (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => run(() => investigationApi.confirmReceipts(caseId, pending.map((r) => r.key)))}
+            className="btn-primary"
+          >
+            Agree all {pending.length}
+          </button>
+        ) : null
+      }
+    >
+      {error ? <Notice tone="warn">{error}</Notice> : null}
+
+      {/* The width of the answer, said before the rows. A wording nobody has
+          settled is on neither side, so these two counts are what turns the
+          comparison's result from a figure into a range. */}
+      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+        <span>{view.wordings.length} distinct wording(s)</span>
+        {view.awaitingReview > 0 ? (
+          <Chip label={`${view.awaitingReview} awaiting you`} tone={TONES.UNCLEAR} />
+        ) : null}
+        {view.unread > 0 ? <Chip label={`${view.unread} not read`} tone={TONES['']} /> : null}
+        {view.awaitingReview === 0 && view.unread === 0 ? (
+          <Chip label="All settled" tone={TONES.ENGAGES} />
+        ) : null}
+      </div>
+
+      {view.unknownAccounts.length > 0 ? (
+        <UnknownAccounts
+          caseId={caseId}
+          references={view.unknownAccounts}
+          busy={busy}
+          onAdded={() => run(async () => undefined)}
+        />
+      ) : null}
+
+      <ul className="divide-y divide-slate-100">
+        {view.wordings.map((row) => (
+          <Wording
+            key={row.key}
+            row={row}
+            busy={busy}
+            onLabel={(label) => run(() => investigationApi.labelReceipt(caseId, row.key, label))}
+            onAgree={() => run(() => investigationApi.confirmReceipts(caseId, [row.key]))}
+          />
+        ))}
+      </ul>
+    </Panel>
+  )
+}
+
+function Wording({
+  row, busy, onLabel, onAgree,
+}: {
+  row: ReceiptWording
+  busy: boolean
+  onLabel: (label: string) => void
+  onAgree: () => void
+}) {
+  return (
+    <li className="py-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          {/* Quoted as the file writes it, in whatever language it writes it. */}
+          <p className="text-sm break-words text-slate-800" dir="auto">{row.wording}</p>
+          <p className="mt-0.5 text-[11px] text-slate-500">
+            {row.lines} credit(s) · {sar(row.amount)}
+          </p>
+          {row.reason ? (
+            <p className="mt-1 text-[11px] leading-relaxed text-slate-500">{row.reason}</p>
+          ) : null}
+          {row.namesAccount ? (
+            <p className="mt-1 text-[11px] leading-relaxed">
+              {row.accountEstablished ? (
+                <span className="text-slate-500">
+                  Names account {row.namesAccount}, which is the taxpayer&rsquo;s.
+                </span>
+              ) : (
+                /* The distinction the accounts list exists to draw. Excluding
+                   this on the description alone would let anyone drop a deposit
+                   out of the comparison by naming an account. */
+                <span className="text-amber-800">
+                  Names account {row.namesAccount}, which nobody has established as the
+                  taxpayer&rsquo;s — so it is not excluded.
+                </span>
+              )}
+            </p>
+          ) : null}
+        </div>
+
+        <div className="flex shrink-0 flex-col items-end gap-1.5">
+          <Chip label={LABELS[row.label] ?? row.label} tone={TONES[row.label] ?? TONES['']} />
+          {row.confirmed ? (
+            <span className="text-[11px] text-slate-400">Agreed</span>
+          ) : (
+            <button type="button" disabled={busy} onClick={onAgree} className="btn-ghost">
+              Agree
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        {CHOICES.map((choice) => (
+          <button
+            key={choice.value}
+            type="button"
+            disabled={busy || row.label === choice.value}
+            onClick={() => onLabel(choice.value)}
+            className={`rounded-md border px-2 py-1 text-[11px] font-medium transition disabled:opacity-40 ${
+              row.label === choice.value
+                ? 'border-slate-300 bg-slate-100 text-slate-500'
+                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            {choice.label}
+          </button>
+        ))}
+      </div>
+    </li>
+  )
+}
+
+/**
+ * The accounts a reading named that nobody has established.
+ *
+ * One question listing all of them rather than one per account: they are one
+ * cause, and the taxpayer answers them together. The auditor can also settle
+ * any of them here, which records it as their word rather than as the file's.
+ */
+function UnknownAccounts({
+  caseId, references, busy, onAdded,
+}: {
+  caseId: string
+  references: string[]
+  busy: boolean
+  onAdded: () => void
+}) {
+  const [working, setWorking] = useState('')
+
+  async function accept(reference: string) {
+    setWorking(reference)
+    try {
+      await investigationApi.addBankAccount(caseId, reference)
+      onAdded()
+    } finally {
+      setWorking('')
+    }
+  }
+
+  return (
+    <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3">
+      <h4 className="text-xs font-semibold text-amber-900">
+        {references.length} account(s) named as internal that nobody has established
+      </h4>
+      <p className="mt-1 text-[11px] leading-relaxed text-amber-800">
+        A deposit is only an internal transfer if it came from an account the taxpayer holds. These
+        were named in the descriptions and are not on the list, so they stay in the comparison. Ask
+        the taxpayer, or confirm one here if you already know it is theirs.
+      </p>
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        {references.map((reference) => (
+          <button
+            key={reference}
+            type="button"
+            disabled={busy || working === reference}
+            onClick={() => accept(reference)}
+            className="rounded-md border border-amber-300 bg-white px-2.5 py-1 font-mono text-[11px] text-amber-900 transition hover:bg-amber-100 disabled:opacity-40"
+          >
+            {reference} — confirm as theirs
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
