@@ -3,7 +3,8 @@
 import { ApiError } from '../lib/api'
 import type {
   AccountRoleWorkView,
-  AgentFinding, AgentRun, AssessmentView, AuditReport, AuditorDecisionKind, ConfirmationResult,
+  AgentFinding, AgentRun, AskKind, AssessmentView, AuditReport, AuditorDecisionKind,
+  ConfirmationResult, IssueAsk, ReviewCompleted, ReviewStatus,
   AskReading, ChatView, CompletenessView, Correspondence, ReplyReading,
   CorrespondenceView,
   EvidenceView, ExceptionLogView, ExceptionStatus, Finding, FindingDraft, FlagDetail, FlagsView,
@@ -475,6 +476,49 @@ export const investigationApi = {
     return request(`/cases/${caseId}/investigation/flags/${flagId}/decision`, {
       method: 'POST',
       body: JSON.stringify({ decision, rationale }),
+    })
+  },
+
+  /**
+   * Asks the taxpayer something about one issue. Nothing is sent: the ask joins
+   * the case's pending request and waits there with the others until the
+   * auditor says the review is finished.
+   */
+  askAboutFlag(
+    caseId: string,
+    flagId: string,
+    ask: { askKind: AskKind; question: string; documentKind?: string | null; rationale?: string },
+  ): Promise<IssueAsk> {
+    return request(`/cases/${caseId}/investigation/flags/${flagId}/ask`, {
+      method: 'POST',
+      body: JSON.stringify({
+        ask_kind: ask.askKind,
+        question: ask.question,
+        document_kind: ask.documentKind ?? null,
+        rationale: ask.rationale ?? '',
+      }),
+    })
+  },
+
+  /** How far the auditor has got through the issues, and what is waiting. */
+  reviewStatus(caseId: string): Promise<ReviewStatus> {
+    return request(`/cases/${caseId}/investigation/review-status`)
+  },
+
+  /**
+   * Finishes the review and drafts one letter from every ask accumulated.
+   * Refuses while any issue has no decision, and the error names what is left.
+   */
+  completeReview(
+    caseId: string,
+    payload: { dueAt?: string | null; auditorNote?: string } = {},
+  ): Promise<ReviewCompleted> {
+    return request(`/cases/${caseId}/investigation/review-complete`, {
+      method: 'POST',
+      body: JSON.stringify({
+        due_at: payload.dueAt ?? null,
+        auditor_note: payload.auditorNote ?? '',
+      }),
     })
   },
 

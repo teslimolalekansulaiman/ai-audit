@@ -344,7 +344,15 @@ async def _evidence_by_flag(
             continue
         found.setdefault(item.flag_id, []).append(
             EvidenceSeen(
-                kind_label=DOCUMENT_KIND_LABELS.get(item.document_kind, item.document_kind.value),
+                # A question names no document kind, and there is no file to
+                # fall back to naming. What the auditor sees is what was asked
+                # for, so an information ask reads as one rather than borrowing
+                # the label of a document nobody requested.
+                kind_label=(
+                    "Information requested"
+                    if item.document_kind is None
+                    else DOCUMENT_KIND_LABELS.get(item.document_kind, item.document_kind.value)
+                ),
                 response_state=ResponseState(item.response_state),
                 status=item.status,
                 missing=tuple(item.missing_components or ()),

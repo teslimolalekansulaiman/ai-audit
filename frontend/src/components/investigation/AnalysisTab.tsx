@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import { ANALYSIS_SECTIONS, type AnalysisSectionKey } from '../../navigation'
 import type {
-  EvidenceView, ExceptionLogView, FlagsView, InvestigationView, ReconciliationView, ValidationView,
+  DocumentKindOption, EvidenceView, ExceptionLogView, FlagsView, InvestigationView,
+  ReconciliationView, ValidationView,
 } from '../../investigation/types'
 import { StateNotice } from '../StateNotice'
 import { AnalysisOverview } from './AnalysisOverview'
@@ -26,6 +27,7 @@ export function AnalysisTab({
   section,
   onSelectSection,
   hasRounds,
+  kindOptions = [],
   onRefresh,
   onClassifyAccounts,
 }: {
@@ -34,6 +36,10 @@ export function AnalysisTab({
   section: AnalysisSectionKey
   onSelectSection: (section: AnalysisSectionKey) => void
   hasRounds: boolean
+  //: For the document picker behind "ask for a document" on an issue. The
+  //  workspace already holds this fixed list, so it is passed down rather than
+  //  fetched again here.
+  kindOptions?: DocumentKindOption[]
   onRefresh: () => void
   /** Where to send an auditor whose comparisons are held on an unclassified
    *  chart of accounts. Optional so the tab renders without it. */
@@ -156,6 +162,7 @@ export function AnalysisTab({
               round={round}
               flags={flags}
               evidence={evidence}
+              kindOptions={kindOptions}
               onRefresh={onRefresh}
               />
           </div>

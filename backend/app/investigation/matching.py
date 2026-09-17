@@ -50,6 +50,7 @@ from ..domain.documents import (
 from ..models import CaseDocument
 from .enums import (
     REGISTER_DATASETS,
+    AskKind,
     ParseStatus,
     RequestItemStatus,
     ResponseState,
@@ -182,11 +183,26 @@ def match_item(item: RequestItem, arrivals: Sequence[Arrival]) -> Match:
     however clean the arithmetic comes out.
     """
     built = Match(request_item_id=item.id)
-    wanted = DOCUMENT_KIND_LABELS.get(item.document_kind, item.document_kind.value)
 
     if item.status is RequestItemStatus.WITHDRAWN:
         built.reasoning = "The auditor withdrew this item, so nothing is expected against it."
         return built
+
+    if item.ask_kind is AskKind.INFORMATION or item.document_kind is None:
+        # A question is answered in the taxpayer's own words, and those arrive
+        # as prose rather than as a file. Matched here as though a document
+        # should have come against it, an information ask would sit outstanding
+        # for as long as the case ran while its answer sat in the
+        # correspondence tab - so it is handed to the auditor instead, which is
+        # who decides whether an explanation explains anything.
+        built.requires_auditor_review = True
+        built.reasoning = (
+            "This item asks for an explanation rather than a document. Whether the taxpayer's "
+            "reply answers it is not something a file arriving can settle."
+        )
+        return built
+
+    wanted = DOCUMENT_KIND_LABELS.get(item.document_kind, item.document_kind.value)
 
     if not arrivals:
         built.reasoning = f"Nothing has been received against this request for {wanted.lower()}."

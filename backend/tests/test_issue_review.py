@@ -1,0 +1,216 @@
+"""Four actions on an issue, and the letter the finished review produces.
+
+The gap this closes was a split between two screens. The auditor decided
+"finding" or "not a finding" on the issue panel and asked for evidence on a
+different tab, so the ask was never connected to the decision it was meant to
+unblock - and REQUEST_MORE_EVIDENCE, which the API has always accepted, had no
+button anywhere.
+
+Three properties are what the tests are actually about.
+
+An ask is *held*, not sent. An auditor working down twenty issues would
+otherwise send twenty letters and the taxpayer would answer none of them.
+
+An asked-about issue is neither confirmed nor dismissed. It is waiting on
+somebody else, and EVIDENCE_REQUIRED is the state that says so.
+
+And the review-complete step refuses on a partial review. That refusal is the
+whole feature: a letter drafted after seventeen of twenty-one decisions carries
+whatever asks happen to exist and reads to the taxpayer exactly like one written
+after a full pass.
+"""
+
+
+async def _first_flag(client, case_id: str) -> dict:
+    response = await client.get(f"/api/cases/{case_id}/investigation/flags")
+    assert response.status_code == 200, response.text
+    flags = response.json()["flags"]
+    assert flags, "the pack is meant to raise issues"
+    return flags[0]
+
+
+async def _decide_all(client, case_id: str, *, skip: int = 0) -> list[dict]:
+    """Records "not a finding" on every issue but the first `skip` of them."""
+    flags = (await client.get(f"/api/cases/{case_id}/investigation/flags")).json()["flags"]
+    for flag in flags[skip:]:
+        response = await client.post(
+            f"/api/cases/{case_id}/investigation/flags/{flag['flag_id']}/decision",
+            json={"decision": "ACCEPT_EXPLANATION", "rationale": "Reviewed and accepted."},
+        )
+        assert response.status_code == 201, response.text
+    return flags
+
+
+class TestAskingAboutOneIssue:
+    async def test_a_question_is_recorded_without_naming_a_document(self, client, investigated):
+        flag = await _first_flag(client, investigated)
+        response = await client.post(
+            f"/api/cases/{investigated}/investigation/flags/{flag['flag_id']}/ask",
+            json={
+                "ask_kind": "INFORMATION",
+                "question": "What were the six credit notes issued in March for?",
+            },
+        )
+        assert response.status_code == 201, response.text
+        body = response.json()
+        assert body["ask_kind"] == "INFORMATION"
+        assert body["document_kind"] is None
+        assert body["pending_items"] == 1
+
+    async def test_a_document_ask_has_to_name_the_document(self, client, investigated):
+        """Refused rather than defaulted. A document kind guessed here is a file
+        put into the matching pass that nobody asked the taxpayer for."""
+        flag = await _first_flag(client, investigated)
+        response = await client.post(
+            f"/api/cases/{investigated}/investigation/flags/{flag['flag_id']}/ask",
+            json={"ask_kind": "DOCUMENT", "question": "The statements for July to September."},
+        )
+        assert response.status_code == 422
+        assert "which document" in response.json()["detail"]
+
+    async def test_a_question_carrying_a_document_kind_is_refused(self, client, investigated):
+        flag = await _first_flag(client, investigated)
+        response = await client.post(
+            f"/api/cases/{investigated}/investigation/flags/{flag['flag_id']}/ask",
+            json={
+                "ask_kind": "INFORMATION",
+                "question": "Why does the register stop in July?",
+                "document_kind": "BANK_STATEMENT",
+            },
+        )
+        assert response.status_code == 422
+
+    async def test_an_empty_ask_is_refused(self, client, investigated):
+        """It would reach the taxpayer as a blank numbered line."""
+        flag = await _first_flag(client, investigated)
+        response = await client.post(
+            f"/api/cases/{investigated}/investigation/flags/{flag['flag_id']}/ask",
+            json={"ask_kind": "INFORMATION", "question": "   "},
+        )
+        assert response.status_code == 422
+
+    async def test_asking_parks_the_issue_rather_than_settling_it(self, client, investigated):
+        """Neither confirmed nor dismissed: waiting on somebody else."""
+        flag = await _first_flag(client, investigated)
+        await client.post(
+            f"/api/cases/{investigated}/investigation/flags/{flag['flag_id']}/ask",
+            json={"ask_kind": "INFORMATION", "question": "What explains the July gap?"},
+        )
+        flags = (await client.get(f"/api/cases/{investigated}/investigation/flags")).json()["flags"]
+        asked = next(row for row in flags if row["flag_id"] == flag["flag_id"])
+        assert asked["status"] == "EVIDENCE_REQUIRED"
+
+    async def test_two_asks_accumulate_on_one_request(self, client, investigated):
+        """The whole point of holding them. Two letters for one review is the
+        thing the consolidation pass exists to prevent."""
+        flags = (await client.get(f"/api/cases/{investigated}/investigation/flags")).json()["flags"]
+        assert len(flags) >= 2, "this case needs two issues to say anything"
+        numbers = set()
+        for index, flag in enumerate(flags[:2]):
+            response = await client.post(
+                f"/api/cases/{investigated}/investigation/flags/{flag['flag_id']}/ask",
+                json={"ask_kind": "INFORMATION", "question": f"Question {index}?"},
+            )
+            assert response.status_code == 201, response.text
+            numbers.add(response.json()["request_number"])
+        assert len(numbers) == 1, "both asks belong to one request"
+        assert response.json()["pending_items"] == 2
+
+
+class TestFinishingTheReview:
+    async def test_it_refuses_while_anything_is_undecided_and_names_what(self, client, investigated):
+        await _decide_all(client, investigated, skip=1)
+        response = await client.post(f"/api/cases/{investigated}/investigation/review-complete", json={})
+        assert response.status_code == 409
+        detail = response.json()["detail"]
+        assert "no decision" in detail
+        assert "finished review" in detail
+
+    async def test_the_status_names_the_undecided_rather_than_counting_them(self, client, investigated):
+        """Four are undecided sends an auditor back through twenty-one cards."""
+        await _decide_all(client, investigated, skip=2)
+        status = (await client.get(f"/api/cases/{investigated}/investigation/review-status")).json()
+        assert len(status["undecided"]) == 2
+        assert all(item["flag_code"] for item in status["undecided"])
+        assert status["can_complete"] is False
+
+    async def test_a_review_that_asked_for_nothing_completes_and_drafts_no_letter(self, client, investigated):
+        """Not a failure. There is no letter because there is nothing to ask,
+        which is the best outcome a round can have."""
+        await _decide_all(client, investigated)
+        response = await client.post(f"/api/cases/{investigated}/investigation/review-complete", json={})
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["correspondence_id"] is None
+        assert body["items_drafted"] == 0
+        assert body["status"]["can_complete"] is True
+
+    async def test_the_asks_leave_as_one_letter_with_two_sections(self, client, investigated):
+        flags = (await client.get(f"/api/cases/{investigated}/investigation/flags")).json()["flags"]
+        await client.post(
+            f"/api/cases/{investigated}/investigation/flags/{flags[0]['flag_id']}/ask",
+            json={
+                "ask_kind": "DOCUMENT",
+                "question": "The statements for July to September 2025.",
+                "document_kind": "BANK_STATEMENT",
+            },
+        )
+        await client.post(
+            f"/api/cases/{investigated}/investigation/flags/{flags[1]['flag_id']}/ask",
+            json={"ask_kind": "INFORMATION", "question": "What were the March credit notes for?"},
+        )
+        await _decide_all(client, investigated, skip=2)
+
+        response = await client.post(f"/api/cases/{investigated}/investigation/review-complete", json={})
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["items_drafted"] == 2
+        assert body["correspondence_id"]
+        assert body["status"]["awaiting_taxpayer"] == 2
+
+        letters = (await client.get(f"/api/cases/{investigated}/investigation/correspondence")).json()
+        drafted = next(letter for letter in letters["items"] if letter["id"] == body["correspondence_id"])
+        assert "Documents requested" in drafted["body"]
+        assert "Information requested" in drafted["body"]
+        assert "What were the March credit notes for?" in drafted["body"], (
+            "the question reaches the taxpayer in the auditor's own words"
+        )
+
+    async def test_a_second_review_does_not_add_to_a_batch_already_sent(self, client, investigated):
+        flags = (await client.get(f"/api/cases/{investigated}/investigation/flags")).json()["flags"]
+        first = (
+            await client.post(
+                f"/api/cases/{investigated}/investigation/flags/{flags[0]['flag_id']}/ask",
+                json={"ask_kind": "INFORMATION", "question": "First question?"},
+            )
+        ).json()
+        await _decide_all(client, investigated, skip=1)
+        await client.post(f"/api/cases/{investigated}/investigation/review-complete", json={})
+
+        second = (
+            await client.post(
+                f"/api/cases/{investigated}/investigation/flags/{flags[1]['flag_id']}/ask",
+                json={"ask_kind": "INFORMATION", "question": "Second question?"},
+            )
+        ).json()
+        assert second["request_number"] != first["request_number"]
+        assert second["pending_items"] == 1, "a fresh batch, not an addition to the sent one"
+
+
+class TestTheRecommendationReachesTheScreen:
+    async def test_every_issue_arrives_with_an_action_and_a_reason(self, client, investigated):
+        response = await client.get(f"/api/cases/{investigated}/investigation/flags")
+        assert response.status_code == 200
+        reassessments = response.json()["reassessments"]
+        assert reassessments, "a round should reassess the issues it raised"
+        for item in reassessments:
+            assert item["recommended_action"], item["flag_code"]
+            assert item["recommended_because"].strip(), item["flag_code"]
+
+    async def test_a_document_is_named_only_where_one_is_recommended(self, client, investigated):
+        reassessments = (await client.get(f"/api/cases/{investigated}/investigation/flags")).json()[
+            "reassessments"
+        ]
+        for item in reassessments:
+            if item["recommended_document_kind"]:
+                assert item["recommended_action"] == "ASK_FOR_DOCUMENT", item["flag_code"]

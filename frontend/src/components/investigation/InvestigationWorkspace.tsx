@@ -329,6 +329,7 @@ export function InvestigationWorkspace({ caseId, auditPeriod, tab, onSelectTab }
           section={section}
           onSelectSection={setSection}
           hasRounds={hasRounds}
+          kindOptions={summary.kindOptions}
           onRefresh={refresh}
           onClassifyAccounts={goToAccountRoles}
         />

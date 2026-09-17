@@ -6,7 +6,8 @@ import {
   SEVERITY_STYLES, count, groupDigits, humanise, sar,
 } from '../../investigation/display'
 import type {
-  AuditorDecisionKind, FlagDetail, FlagRow, Reassessment, Recommendation,
+  AskKind, AuditorDecisionKind, DocumentKindOption, FlagDetail, FlagRow, IssueAsk,
+  Reassessment, RecommendedAction, Recommendation,
 } from '../../investigation/types'
 import { CloseIcon } from '../Icons'
 import { StateNotice } from '../StateNotice'
@@ -32,6 +33,7 @@ export function IssueDetailPanel({
   flag,
   reassessment,
   requests,
+  kindOptions = [],
   onClose,
   onDecided,
 }: {
@@ -40,6 +42,7 @@ export function IssueDetailPanel({
   flag: FlagRow
   reassessment?: Reassessment
   requests: Recommendation[]
+  kindOptions?: DocumentKindOption[]
   onClose: () => void
   onDecided: () => void
 }) {
@@ -282,6 +285,7 @@ export function IssueDetailPanel({
           caseId={caseId}
           flag={flag}
           reassessment={reassessment}
+          kindOptions={kindOptions}
           onDecided={onDecided}
         />
       </aside>
@@ -298,16 +302,25 @@ export function IssueDetailPanel({
  * because a person said so.
  */
 function Decision({
-  caseId, flag, reassessment, onDecided,
+  caseId, flag, reassessment, kindOptions, onDecided,
 }: {
   caseId: string
   flag: FlagRow
   reassessment?: Reassessment
+  kindOptions: DocumentKindOption[]
   onDecided: () => void
 }) {
   const [busy, setBusy] = useState<AuditorDecisionKind | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [rationale, setRationale] = useState('')
+  //: Which ask composer is open, if either. Only one at a time: an auditor
+  //  filling in two and submitting one would lose the other silently.
+  const [asking, setAsking] = useState<AskKind | null>(null)
+  //: What the last ask became, so the panel can say where it went and how many
+  //  are now waiting. Without it the button looks like it did nothing.
+  const [asked, setAsked] = useState<IssueAsk | null>(null)
+
+  const advice = reassessment?.recommendedAction ?? null
 
   const settled = reassessment?.settledByAuditor ?? false
 
@@ -354,6 +367,29 @@ function Decision({
         </p>
       )}
 
+      {/* What the engine would do, and why. Advice: every action below stays
+          live whatever this says, and an auditor who ignores it is not making
+          an error. It is here because four buttons with nothing to choose
+          between them is a worse screen than two. */}
+      {advice && advice !== 'AWAIT_REPLY' ? (
+        <p className="mb-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900">
+          <span className="font-medium">Suggested: {ACTION_LABELS[advice]}.</span>{' '}
+          {reassessment?.recommendedBecause}
+        </p>
+      ) : null}
+      {advice === 'AWAIT_REPLY' ? (
+        <p className="mb-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          {reassessment?.recommendedBecause}
+        </p>
+      ) : null}
+
+      {asked ? (
+        <p className="mb-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+          Added to {asked.requestNumber}. {count(asked.pendingItems)} item(s) waiting to go out —
+          nothing is sent until you finish the review.
+        </p>
+      ) : null}
+
       <label className="block">
         <span className="sr-only">Why</span>
         <input
@@ -367,7 +403,7 @@ function Decision({
       <div className="mt-2.5 flex flex-wrap gap-2">
         <button
           type="button"
-          className="btn-primary py-1.5 text-xs"
+          className={advice === 'CONFIRM_FINDING' ? 'btn-primary py-1.5 text-xs' : 'btn-secondary py-1.5 text-xs'}
           disabled={busy !== null}
           onClick={() => void decide('CONFIRM_FINDING')}
         >
@@ -375,13 +411,143 @@ function Decision({
         </button>
         <button
           type="button"
-          className="btn-secondary py-1.5 text-xs"
+          className={advice === 'NOT_A_FINDING' ? 'btn-primary py-1.5 text-xs' : 'btn-secondary py-1.5 text-xs'}
           disabled={busy !== null}
           onClick={() => void decide('ACCEPT_EXPLANATION')}
         >
           {busy === 'ACCEPT_EXPLANATION' ? 'Recording…' : 'Not a finding'}
         </button>
+        <button
+          type="button"
+          className={advice === 'ASK_FOR_INFORMATION' ? 'btn-primary py-1.5 text-xs' : 'btn-secondary py-1.5 text-xs'}
+          disabled={busy !== null}
+          onClick={() => setAsking(asking === 'INFORMATION' ? null : 'INFORMATION')}
+        >
+          Ask for information
+        </button>
+        <button
+          type="button"
+          className={advice === 'ASK_FOR_DOCUMENT' ? 'btn-primary py-1.5 text-xs' : 'btn-secondary py-1.5 text-xs'}
+          disabled={busy !== null}
+          onClick={() => setAsking(asking === 'DOCUMENT' ? null : 'DOCUMENT')}
+        >
+          Ask for a document
+        </button>
       </div>
+
+      {asking ? (
+        <AskComposer
+          caseId={caseId}
+          flagId={flag.flagId}
+          askKind={asking}
+          kindOptions={kindOptions}
+          suggestedDocumentKind={reassessment?.recommendedDocumentKind ?? null}
+          rationale={rationale}
+          onCancel={() => setAsking(null)}
+          onAsked={(result) => { setAsked(result); setAsking(null); onDecided() }}
+          onError={setError}
+        />
+      ) : null}
+    </div>
+  )
+}
+
+/** What each recommended action is called where it is named in a sentence. */
+const ACTION_LABELS: Record<Exclude<RecommendedAction, 'AWAIT_REPLY'>, string> = {
+  CONFIRM_FINDING: 'confirm as a finding',
+  NOT_A_FINDING: 'not a finding',
+  ASK_FOR_DOCUMENT: 'ask for a document',
+  ASK_FOR_INFORMATION: 'ask for information',
+}
+
+/**
+ * The small form behind either ask.
+ *
+ * Deliberately small: what the taxpayer needs is the question, and where a
+ * document is wanted, which one. Everything else about the issue is already on
+ * the record and travels with the item, so re-typing it here would produce a
+ * letter that restates the case file back at the person who cannot see it.
+ */
+function AskComposer({
+  caseId, flagId, askKind, kindOptions, suggestedDocumentKind, rationale, onCancel, onAsked, onError,
+}: {
+  caseId: string
+  flagId: string
+  askKind: AskKind
+  kindOptions: DocumentKindOption[]
+  suggestedDocumentKind: string | null
+  rationale: string
+  onCancel: () => void
+  onAsked: (ask: IssueAsk) => void
+  onError: (message: string | null) => void
+}) {
+  const [question, setQuestion] = useState('')
+  const [documentKind, setDocumentKind] = useState(suggestedDocumentKind ?? '')
+  const [busy, setBusy] = useState(false)
+
+  async function send() {
+    onError(null)
+    if (!question.trim()) { onError('Say what is being asked for.'); return }
+    if (askKind === 'DOCUMENT' && !documentKind) { onError('Name the document.'); return }
+    setBusy(true)
+    try {
+      onAsked(await investigationApi.askAboutFlag(caseId, flagId, {
+        askKind,
+        question: question.trim(),
+        documentKind: askKind === 'DOCUMENT' ? documentKind : null,
+        rationale,
+      }))
+    } catch (cause) {
+      onError(cause instanceof Error ? cause.message : 'The ask was not recorded.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="mt-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3">
+      {askKind === 'DOCUMENT' ? (
+        <label className="block">
+          <span className="text-[11px] font-medium text-slate-600">Which document</span>
+          <select
+            value={documentKind}
+            onChange={(event) => setDocumentKind(event.target.value)}
+            className="field-input mt-1 text-sm"
+          >
+            <option value="">Choose a document…</option>
+            {kindOptions.map((option) => (
+              <option key={option.value} value={option.value}>{option.label}</option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+
+      <label className="mt-2 block">
+        <span className="text-[11px] font-medium text-slate-600">
+          {askKind === 'DOCUMENT' ? 'What is wanted, and for what period' : 'The question'}
+        </span>
+        <textarea
+          value={question}
+          onChange={(event) => setQuestion(event.target.value)}
+          rows={2}
+          placeholder={askKind === 'DOCUMENT'
+            ? 'The bank statements for July to September 2025.'
+            : 'What were the six credit notes issued in March for?'}
+          className="field-input mt-1 text-sm"
+        />
+      </label>
+
+      <div className="mt-2 flex gap-2">
+        <button type="button" className="btn-primary py-1.5 text-xs" disabled={busy} onClick={() => void send()}>
+          {busy ? 'Adding…' : 'Add to the request'}
+        </button>
+        <button type="button" className="btn-secondary py-1.5 text-xs" disabled={busy} onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+      <p className="mt-2 text-[11px] text-slate-500">
+        Nothing is sent now. This waits with the other asks until you finish the review.
+      </p>
     </div>
   )
 }

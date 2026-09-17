@@ -284,6 +284,31 @@ class RecommendedOutcome(StrEnum):
     MORE_EVIDENCE_REQUIRED = "MORE_EVIDENCE_REQUIRED"
 
 
+class RecommendedAction(StrEnum):
+    """Which of the auditor's four actions the engine would take, and advice only.
+
+    A narrower vocabulary than :class:`RecommendedOutcome`, which says where an
+    issue *stands*. This says what to *do* about it, which is what an auditor is
+    actually deciding when they look at the panel - and the two differ in the
+    place that matters: "more evidence required" is not an action until somebody
+    says whether the evidence is a file or an explanation, and those are two
+    different letters to write.
+
+    Derived in Python from what the round recorded. Never a model's, and never
+    carrying a confidence: what an auditor can argue with is the action and the
+    reason given for it, and a number attached to either is fake precision.
+    """
+
+    CONFIRM_FINDING = "CONFIRM_FINDING"
+    NOT_A_FINDING = "NOT_A_FINDING"
+    ASK_FOR_DOCUMENT = "ASK_FOR_DOCUMENT"
+    ASK_FOR_INFORMATION = "ASK_FOR_INFORMATION"
+    #: Already asked, and the answer has not come back. None of the four is
+    #: recommended, because the thing to do about this issue has been done and
+    #: recommending it again would have the auditor ask twice.
+    AWAIT_REPLY = "AWAIT_REPLY"
+
+
 class LifecycleTransition(StrEnum):
     """How a flag moved between one round and the next."""
 
@@ -330,6 +355,30 @@ class RequestStatus(StrEnum):
     PARTIALLY_RECEIVED = "PARTIALLY_RECEIVED"
     RECEIVED = "RECEIVED"
     CLOSED = "CLOSED"
+
+
+class AskKind(StrEnum):
+    """What one item on a request to the taxpayer is asking for.
+
+    Two shapes of the same ask, deliberately kept on one request rather than in
+    two flows. A taxpayer receiving two letters because the auditor pressed two
+    different buttons is the thing the consolidation pass exists to prevent, and
+    what settles an issue is often one of each - the bank statement *and* an
+    explanation of what the Q3 transfer was for.
+
+    They are separated here because what closes them is not the same. A document
+    ask is closed by a file arriving and being read as the kind that was asked
+    for; an information ask is closed by the taxpayer's own words, which arrive
+    as prose and are read by the reply reader. An information item matched as
+    though a file should have arrived against it would sit outstanding forever
+    while its answer sat in the correspondence tab.
+    """
+
+    #: A file: a register, a statement, an invoice, a schedule.
+    DOCUMENT = "DOCUMENT"
+    #: A question, answered in the taxpayer's own words. Carries no document
+    #: kind, which is why the column holding one had to become nullable.
+    INFORMATION = "INFORMATION"
 
 
 class RequestItemStatus(StrEnum):

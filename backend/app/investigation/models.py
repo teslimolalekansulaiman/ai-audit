@@ -42,6 +42,7 @@ from ..domain.documents import DocumentKind
 from .enums import (
     AgentRunStatus,
     Applicability,
+    AskKind,
     AuditorDecision,
     ClassifiedBy,
     CorrespondenceOrigin,
@@ -1231,8 +1232,17 @@ class RequestItem(Base):
     hypothesis_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("hypotheses.id", ondelete="SET NULL"), nullable=True, index=True
     )
-    document_kind: Mapped[DocumentKind] = mapped_column(
-        SAEnum(DocumentKind, name="document_kind", create_type=False), nullable=False
+    #: Which of the two shapes this item is. Both travel on one request and
+    #: reach the taxpayer in one letter; they are told apart because what closes
+    #: them differs - a file arriving, or the taxpayer's own words.
+    ask_kind: Mapped[AskKind] = mapped_column(
+        SAEnum(AskKind, name="ask_kind"), nullable=False, server_default=AskKind.DOCUMENT.value
+    )
+    #: Null on an information ask. A question about the Q3 transfer names no
+    #: document kind, and inventing one so the column could stay non-nullable
+    #: would put a file into the matching pass that nobody ever asked for.
+    document_kind: Mapped[DocumentKind | None] = mapped_column(
+        SAEnum(DocumentKind, name="document_kind", create_type=False), nullable=True
     )
     description: Mapped[str] = mapped_column(Text, nullable=False)
     period_from: Mapped[date | None] = mapped_column(Date, nullable=True)

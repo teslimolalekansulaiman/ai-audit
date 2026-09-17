@@ -1375,6 +1375,86 @@ async def record_flag_decision(
     }
 
 
+@router.post(
+    "/flags/{flag_id}/ask",
+    response_model=S.IssueAskOut,
+    status_code=http_status.HTTP_201_CREATED,
+)
+async def ask_the_taxpayer_about_a_flag(
+    case_id: uuid.UUID,
+    flag_id: uuid.UUID,
+    payload: S.IssueAskBody,
+    actor: Actor,
+    session: AsyncSession = Depends(get_session),
+) -> S.IssueAskOut:
+    """Records an ask about one issue and holds it with the others.
+
+    Nothing goes out here. The ask joins the case's pending request and waits
+    there until the auditor says the review is finished, which is what turns a
+    screen's worth of individual asks into one letter the taxpayer can answer.
+    """
+    payload.decided_by = actor  # the caller's claim is not evidence
+    await _require_case(session, case_id)
+
+    if not payload.question.strip():
+        raise HTTPException(
+            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Say what is being asked for. An empty item reaches the taxpayer as a blank line.",
+        )
+    # The two shapes are refused rather than reconciled. A document kind on a
+    # question would put a file into the matching pass nobody asked for, and a
+    # document ask with no kind cannot be matched against anything that arrives.
+    if payload.ask_kind is S.AskKind.DOCUMENT and payload.document_kind is None:
+        raise HTTPException(
+            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="A request for a document has to name which document.",
+        )
+    if payload.ask_kind is S.AskKind.INFORMATION and payload.document_kind is not None:
+        raise HTTPException(
+            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="A question names no document. Ask for the document separately if one is needed.",
+        )
+
+    latest = await service.resolve_round(session, case_id, None)
+    result = await service.ask_about_flag(
+        session, case_id, flag_id, payload, latest.round_number if latest else 1
+    )
+    if result is None:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Flag not found.")
+    return result
+
+
+@router.get("/review-status", response_model=S.ReviewStatusOut)
+async def read_review_status(
+    case_id: uuid.UUID, session: AsyncSession = Depends(get_session)
+) -> S.ReviewStatusOut:
+    """How far the auditor has got through the issues, and what is waiting to go out."""
+    await _require_case(session, case_id)
+    return await service.review_status(session, case_id)
+
+
+@router.post("/review-complete", response_model=S.ReviewCompletedOut)
+async def complete_issue_review(
+    case_id: uuid.UUID,
+    payload: S.CompleteReviewBody,
+    session: AsyncSession = Depends(get_session),
+) -> S.ReviewCompletedOut:
+    """Finishes the review and drafts one letter from every ask accumulated.
+
+    Refuses while any issue has no decision, and names what is left. Drafting
+    from a partial review would produce a letter indistinguishable from one
+    written after a full pass, carrying only the asks that happened to exist.
+    """
+    await _require_case(session, case_id)
+    result = await service.complete_review(session, case_id, payload)
+    if not result.status.can_complete:
+        raise HTTPException(
+            status_code=http_status.HTTP_409_CONFLICT,
+            detail=result.status.blocked_reason or "The review is not finished.",
+        )
+    return result
+
+
 # ------------------------------------------- taxpayer correspondence (tab 5)
 @router.get("/correspondence", response_model=S.CorrespondenceView)
 async def read_correspondence(case_id: uuid.UUID, session: AsyncSession = Depends(get_session)):

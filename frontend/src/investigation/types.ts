@@ -813,6 +813,55 @@ export interface Reassessment {
   alternativeExplanations: string[]
   recommended: RecommendedOutcome; outcome: IssueOutcome
   decidedBy: string; settledByAuditor: boolean
+  /**
+   * Which of the four actions the engine would take, and why. Advice: every
+   * action stays available whatever this says. AWAIT_REPLY marks none of them,
+   * which is the honest answer on an issue already asked about.
+   */
+  recommendedAction: RecommendedAction
+  recommendedBecause: string
+  /** Named only where the recommendation is to ask for a document. */
+  recommendedDocumentKind: string | null
+}
+
+/** What the engine would do about an issue. Advice, never a decision. */
+export type RecommendedAction =
+  | 'CONFIRM_FINDING' | 'NOT_A_FINDING'
+  | 'ASK_FOR_DOCUMENT' | 'ASK_FOR_INFORMATION'
+  | 'AWAIT_REPLY'
+
+/** The two shapes one item on a request to the taxpayer can take. */
+export type AskKind = 'DOCUMENT' | 'INFORMATION'
+
+/** One issue nobody has said anything about yet. */
+export interface UndecidedIssue {
+  flagId: string; flagCode: string; title: string; severity: Severity
+}
+
+/** How far the auditor has got, and what a letter would carry if sent now. */
+export interface ReviewStatus {
+  total: number; decided: number
+  confirmed: number; notFindings: number; awaitingTaxpayer: number
+  /** Named, not counted: "four are undecided" sends an auditor back through
+   *  twenty-one cards looking for them. */
+  undecided: UndecidedIssue[]
+  pendingDocuments: number; pendingQuestions: number
+  canComplete: boolean; blockedReason: string
+}
+
+/** What finishing the review produced. */
+export interface ReviewCompleted {
+  status: ReviewStatus
+  /** Null where the review asked for nothing, which is not a failure. */
+  correspondenceId: string | null
+  requestNumber: string; itemsDrafted: number
+}
+
+/** What an ask became, and how many are now waiting to go out together. */
+export interface IssueAsk {
+  requestItemId: string; requestNumber: string
+  askKind: AskKind; documentKind: string | null; question: string
+  pendingItems: number
 }
 
 export interface FlagsView {

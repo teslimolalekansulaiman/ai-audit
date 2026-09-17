@@ -10,6 +10,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, model_validator
 from ..domain.documents import DocumentKind, EvidenceSufficiency, ValidationStatus
 from .enums import (
     Applicability,
+    AskKind,
     AuditorDecision,
     CorrespondenceOrigin,
     CorrespondenceStatus,
@@ -29,6 +30,7 @@ from .enums import (
     Priority,
     ProbeState,
     RecommendationStatus,
+    RecommendedAction,
     RecommendedOutcome,
     ReconciliationKind,
     ReconciliationSide,
@@ -1210,6 +1212,19 @@ class ReassessmentOut(Model):
     decided_by: str = ""
     settled_by_auditor: bool = False
 
+    #: Which of the auditor's four actions the engine would take, and why.
+    #: Advice: every action stays available whatever this says, and a
+    #: recommendation that is ignored is not an error. AWAIT_REPLY marks none of
+    #: the four, which is the honest answer on an issue already asked about.
+    recommended_action: RecommendedAction = RecommendedAction.AWAIT_REPLY
+    #: The reason, in one sentence, composed from what the round recorded. Never
+    #: a model's, and never carrying a confidence - what an auditor argues with
+    #: is the reason, and a number attached to it is fake precision.
+    recommended_because: str = ""
+    #: Named only where the recommendation is to ask for a document, so the
+    #: button says which one rather than opening an empty picker.
+    recommended_document_kind: DocumentKind | None = None
+
 
 class NarrativeOut(Model):
     kind: str
@@ -1339,7 +1354,13 @@ class SubmissionOut(Model):
 
 class RequestItemOut(Model):
     id: uuid.UUID
-    document_kind: DocumentKind
+    #: DOCUMENT or INFORMATION. Both arrive in one letter; they are told apart
+    #: because a file closes one and the taxpayer's own words close the other.
+    ask_kind: AskKind = AskKind.DOCUMENT
+    #: Absent on a question. A screen showing "—" against an information ask is
+    #: correct; one showing a document kind would be naming a file nobody asked
+    #: the taxpayer for.
+    document_kind: DocumentKind | None = None
     kind_label: str
     description: str
     status: RequestItemStatus
@@ -1540,6 +1561,98 @@ class DecisionBody(BaseModel):
     decision: AuditorDecision
     rationale: str
     decided_by: str = "Auditor"
+
+
+class IssueAskBody(BaseModel):
+    """The auditor asking the taxpayer something about one issue.
+
+    Not sent here. It joins the case's pending request and waits there until the
+    auditor says the review is done, which is what turns a screen's worth of
+    individual asks into one letter.
+    """
+
+    ask_kind: AskKind
+    #: What is being asked, in the auditor's words. For a document ask this
+    #: narrows what is wanted - which period, which supplier - and for a
+    #: question it is the question.
+    question: str
+    #: Required for a document ask and refused on a question. The route rejects
+    #: the mismatch rather than guessing, because a document kind quietly
+    #: attached to a question puts a file into the matching pass that nobody
+    #: asked the taxpayer for.
+    document_kind: DocumentKind | None = None
+    #: Recorded with the decision. What the auditor thought, in their words.
+    rationale: str = ""
+    decided_by: str = "Auditor"
+
+
+class UndecidedIssueOut(Model):
+    """One issue nobody has said anything about yet."""
+
+    flag_id: uuid.UUID
+    flag_code: str
+    title: str
+    severity: Severity
+
+
+class ReviewStatusOut(Model):
+    """How far the auditor has got, and what a letter would carry if sent now.
+
+    The counts are the point. A review that is 17 of 21 done and one that is
+    finished produce identical letters from the items that exist, and only one
+    of them is a letter anybody should send.
+    """
+
+    total: int = 0
+    decided: int = 0
+    confirmed: int = 0
+    not_findings: int = 0
+    awaiting_taxpayer: int = 0
+    #: Named, not counted. "Four are undecided" sends an auditor back through
+    #: twenty-one cards looking for them.
+    undecided: list[UndecidedIssueOut] = []
+    #: Asks accumulated across every issue, waiting to leave together.
+    pending_documents: int = 0
+    pending_questions: int = 0
+    #: Whether the review-complete step would run. False while anything is
+    #: undecided, whatever the asks look like.
+    can_complete: bool = False
+    #: Why not, where it would not. Empty when it would.
+    blocked_reason: str = ""
+
+
+class CompleteReviewBody(BaseModel):
+    """Finishing the review, and sending the accumulated asks out as one letter."""
+
+    #: When the taxpayer's answer is wanted by. Carried onto the letter.
+    due_at: date | None = None
+    #: The auditor's own words, placed in the letter unedited.
+    auditor_note: str = ""
+
+
+class ReviewCompletedOut(Model):
+    """What finishing the review produced."""
+
+    status: ReviewStatusOut
+    #: The letter drafted from the accumulated asks, where there were any. A
+    #: review that confirmed everything and asked for nothing is complete and
+    #: drafts no letter, which is not a failure.
+    correspondence_id: uuid.UUID | None = None
+    request_number: str = ""
+    items_drafted: int = 0
+
+
+class IssueAskOut(Model):
+    """What the ask became, and what is now waiting to go out."""
+
+    request_item_id: uuid.UUID
+    request_number: str
+    ask_kind: AskKind
+    document_kind: DocumentKind | None = None
+    question: str
+    #: How many asks are now pending on this case, across every issue. The
+    #: number the auditor is accumulating towards one letter.
+    pending_items: int = 0
 
 
 # --------------------------------------------------------------- findings

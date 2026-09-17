@@ -75,9 +75,15 @@ def _period(from_: date | None, to: date | None) -> str | None:
 
 @dataclass(slots=True)
 class RequestLine:
-    """One thing being asked for, already approved by the auditor."""
+    """One thing being asked for, already approved by the auditor.
 
-    document_kind: DocumentKind
+    Either a document or a question. A question carries no document kind, and
+    the letter puts the two under separate headings - a taxpayer reading "3.
+    Bank statement" and "4. What were the six credit notes in March for?" in one
+    numbered list has to work out which of them is a file and which is a reply.
+    """
+
+    document_kind: DocumentKind | None
     kind_label: str
     description: str
     period_from: date | None = None
@@ -243,23 +249,47 @@ def compose_information_request(
             "documentation listed below."
         )
 
-    items = ["Documents / Information Requested", ""]
-    for index, line in enumerate(lines, start=1):
-        items.append(f"{index}. {line.kind_label}")
-        span = _period(line.period_from, line.period_to)
-        if span:
-            items.append(f"   - Period / transactions: {span}")
-        if line.transaction_refs:
-            shown = ", ".join(line.transaction_refs[:10])
-            more = len(line.transaction_refs) - 10
-            if more > 0:
-                shown += f", and {more} further reference(s) listed in the attached schedule"
-            items.append(f"   - Selected transactions: {shown}")
-        if line.description:
-            items.append(f"   - Details required: {line.description}")
-        if line.scope_note:
-            items.append(f"   - Scope: {line.scope_note}")
-        items.append("")
+    # Two headings, one numbering. The headings because a file and a question
+    # are different work for whoever answers this; the single sequence because
+    # a taxpayer replying about "item 7" has to mean one thing.
+    documents = [line for line in lines if line.document_kind is not None]
+    questions = [line for line in lines if line.document_kind is None]
+
+    items: list[str] = []
+    index = 0
+    if documents:
+        items.extend(["Documents requested", ""])
+        for line in documents:
+            index += 1
+            items.append(f"{index}. {line.kind_label}")
+            span = _period(line.period_from, line.period_to)
+            if span:
+                items.append(f"   - Period / transactions: {span}")
+            if line.transaction_refs:
+                shown = ", ".join(line.transaction_refs[:10])
+                more = len(line.transaction_refs) - 10
+                if more > 0:
+                    shown += f", and {more} further reference(s) listed in the attached schedule"
+                items.append(f"   - Selected transactions: {shown}")
+            if line.description:
+                items.append(f"   - Details required: {line.description}")
+            if line.scope_note:
+                items.append(f"   - Scope: {line.scope_note}")
+            items.append("")
+    if questions:
+        items.extend(["Information requested", ""])
+        for line in questions:
+            index += 1
+            # The question itself, in the auditor's words and unedited. A
+            # question rephrased is a different question, and a taxpayer
+            # answering the improved one has answered nothing.
+            items.append(f"{index}. {line.description}")
+            span = _period(line.period_from, line.period_to)
+            if span:
+                items.append(f"   - Period / transactions: {span}")
+            if line.transaction_refs:
+                items.append(f"   - Relates to: {', '.join(line.transaction_refs[:10])}")
+            items.append("")
 
     deadline = (
         f"Please provide the requested information and documentation by {due_at.isoformat()}."

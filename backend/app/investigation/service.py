@@ -30,7 +30,7 @@ from ..rules.registry import RuleContext
 from ..rules.rulebook import Phase, rulebook
 from ..rules.transactions import Comparison
 from ..rules.triangle import Triangle, triangle
-from . import completeness, matching, progress, reassessment
+from . import completeness, matching, next_action, progress, reassessment
 from . import correspondence as corr
 from . import exception_log as exception_log_service
 from . import schemas as S
@@ -39,6 +39,7 @@ from .consolidation import ConsolidatedIssue, consolidate
 from .enums import (
     CLEAN_STATUSES,
     RECONCILIATION_SIDES,
+    AskKind,
     AuditorDecision,
     CorrespondenceOrigin,
     CorrespondenceStatus,
@@ -1658,6 +1659,12 @@ async def _reassessments(
     round's issues rather than raising its own, so what an auditor gets is a
     delta against something they have already looked at.
     """
+    items = await reassessment.for_round(session, case_id, round_id)
+    proposed = await _proposed_documents(session, [item.flag_id for item in items])
+    advice = {
+        item.flag_id: next_action.recommend(item, proposed.get(item.flag_id, ()))
+        for item in items
+    }
     return [
         S.ReassessmentOut(
             flag_id=item.flag_id,
@@ -1688,9 +1695,42 @@ async def _reassessments(
             outcome=item.outcome,
             decided_by=item.decided_by,
             settled_by_auditor=item.settled_by_auditor,
+            recommended_action=advice[item.flag_id].action,
+            recommended_because=advice[item.flag_id].because,
+            recommended_document_kind=advice[item.flag_id].document_kind,
         )
-        for item in await reassessment.for_round(session, case_id, round_id)
+        for item in items
     ]
+
+
+async def _proposed_documents(
+    session: AsyncSession, flag_ids: Sequence[uuid.UUID]
+) -> dict[uuid.UUID, list[next_action.Proposed]]:
+    """Documents the evidence plan named for each issue, worst priority first.
+
+    Rejected proposals are left out: a document an auditor has already turned
+    down is not the shortest route to settling anything, and recommending it
+    back to them is the screen arguing with a decision they made.
+    """
+    found: dict[uuid.UUID, list[next_action.Proposed]] = {}
+    if not flag_ids:
+        return found
+    rows = (
+        await session.execute(
+            select(EvidenceRecommendation, FlagState.flag_id)
+            .join(FlagState, FlagState.id == EvidenceRecommendation.flag_state_id)
+            .where(
+                FlagState.flag_id.in_(flag_ids),
+                EvidenceRecommendation.status != RecommendationStatus.REJECTED,
+            )
+            .order_by(EvidenceRecommendation.priority, EvidenceRecommendation.id)
+        )
+    ).all()
+    for record, flag_id in rows:
+        found.setdefault(flag_id, []).append(
+            next_action.Proposed(document_kind=record.document_kind, proves=record.proves)
+        )
+    return found
 
 
 async def flag_detail(
@@ -2032,8 +2072,9 @@ async def update_request_item(
     submissions = await _submissions_for(session, item.id)
     return S.RequestItemOut(
         id=item.id,
+        ask_kind=item.ask_kind,
         document_kind=item.document_kind,
-        kind_label=DOCUMENT_KIND_LABELS.get(item.document_kind, item.document_kind.value),
+        kind_label=_item_label(item),
         description=item.description,
         status=item.status,
         transaction_refs=list(item.transaction_refs or []),
@@ -2046,6 +2087,19 @@ async def update_request_item(
         match_reason=item.match_reason,
         requires_auditor_review=item.requires_auditor_review,
     )
+
+
+def _item_label(item: RequestItem) -> str:
+    """What one request item is called on a screen.
+
+    A question names no document kind, so the label is what it is: a question.
+    Falling back to a document kind here would put a file on the screen the
+    taxpayer was never asked for, and an auditor chasing it would find nothing
+    was ever due.
+    """
+    if item.document_kind is None:
+        return "Information requested"
+    return DOCUMENT_KIND_LABELS.get(item.document_kind, item.document_kind.value)
 
 
 async def _requests_view(session: AsyncSession, case_id: uuid.UUID) -> list[S.TaxpayerRequestOut]:
@@ -2076,8 +2130,9 @@ async def _requests_view(session: AsyncSession, case_id: uuid.UUID) -> list[S.Ta
             items.append(
                 S.RequestItemOut(
                     id=item.id,
+                    ask_kind=item.ask_kind,
                     document_kind=item.document_kind,
-                    kind_label=DOCUMENT_KIND_LABELS.get(item.document_kind, item.document_kind.value),
+                    kind_label=_item_label(item),
                     description=item.description,
                     status=item.status,
                     transaction_refs=list(item.transaction_refs or []),
@@ -2688,6 +2743,10 @@ async def create_request(
                 request_id=request.id,
                 recommendation_id=record.id,
                 flag_id=state.flag_id if state else None,
+                # Everything the evidence plan proposes is a document: it works
+                # from document kinds the case does or does not hold. A question
+                # reaches a request the other way, from a decision on an issue.
+                ask_kind=AskKind.DOCUMENT,
                 document_kind=record.document_kind,
                 description=f"{DOCUMENT_KIND_LABELS.get(record.document_kind, record.document_kind.value)} — "
                 f"{record.proves}",
@@ -2838,6 +2897,288 @@ async def record_decision(
     )
     await session.flush()
     return decision
+
+
+#: Decisions that mean the auditor has finished with an issue for this pass.
+#: REQUEST_MORE_EVIDENCE is among them: asking the taxpayer *is* a decision, and
+#: the issue is settled for the auditor's purposes until an answer arrives.
+_REVIEWED = frozenset(
+    {
+        AuditorDecision.CONFIRM_FINDING,
+        AuditorDecision.ACCEPT_EXPLANATION,
+        AuditorDecision.RESOLVE,
+        AuditorDecision.NOT_APPLICABLE,
+        AuditorDecision.CLOSE_WITHOUT_FINDING,
+        AuditorDecision.REQUEST_MORE_EVIDENCE,
+    }
+)
+
+
+async def review_status(session: AsyncSession, case_id: uuid.UUID) -> S.ReviewStatusOut:
+    """How far the auditor has got through the issues, and what is waiting.
+
+    The reason this exists rather than a bare count: a letter drafted from a
+    review that is seventeen of twenty-one done looks exactly like one drafted
+    from a finished review. Both carry whatever asks happen to exist, both read
+    as complete to the taxpayer, and only one of them is a letter anybody should
+    send. So the undecided are named, not counted - "four are undecided" sends
+    an auditor back through twenty-one cards looking for them.
+    """
+    status = S.ReviewStatusOut()
+    round_ = await resolve_round(session, case_id, None)
+    if round_ is None:
+        status.blocked_reason = "No round has run, so there is nothing to review."
+        return status
+
+    rows = await _flag_rows(session, round_)
+    status.total = len(rows)
+
+    latest: dict[uuid.UUID, AuditorDecision] = {}
+    for decision in (
+        await session.execute(
+            select(FlagDecision)
+            .join(AuditFlag, AuditFlag.id == FlagDecision.flag_id)
+            .where(AuditFlag.case_id == case_id)
+            .order_by(FlagDecision.decided_at)
+        )
+    ).scalars():
+        # Last one wins. Deciding again replaces the decision rather than
+        # adding to it, which is what the panel tells the auditor it does.
+        latest[decision.flag_id] = decision.decision
+
+    for state, flag in rows:
+        decision = latest.get(flag.id)
+        if decision not in _REVIEWED:
+            status.undecided.append(
+                S.UndecidedIssueOut(
+                    flag_id=flag.id,
+                    flag_code=flag.flag_code,
+                    title=flag.title,
+                    severity=state.severity,
+                )
+            )
+            continue
+        status.decided += 1
+        if decision is AuditorDecision.CONFIRM_FINDING:
+            status.confirmed += 1
+        elif decision is AuditorDecision.REQUEST_MORE_EVIDENCE:
+            status.awaiting_taxpayer += 1
+        else:
+            status.not_findings += 1
+
+    request = await session.scalar(
+        select(TaxpayerRequest)
+        .where(TaxpayerRequest.case_id == case_id, TaxpayerRequest.status == RequestStatus.DRAFT)
+        .order_by(TaxpayerRequest.created_at.desc())
+        .limit(1)
+    )
+    if request is not None:
+        for item in request.items:
+            if item.ask_kind is AskKind.INFORMATION:
+                status.pending_questions += 1
+            else:
+                status.pending_documents += 1
+
+    status.can_complete = not status.undecided and status.total > 0
+    if status.total == 0:
+        status.blocked_reason = "This round raised no issues, so there is nothing to review."
+    elif status.undecided:
+        named = ", ".join(item.flag_code for item in status.undecided[:6])
+        more = len(status.undecided) - 6
+        status.blocked_reason = (
+            f"{len(status.undecided)} of {status.total} issue(s) have no decision: {named}"
+            + (f" and {more} more" if more > 0 else "")
+            + ". A letter drafted now would read as a finished review."
+        )
+    return status
+
+
+async def complete_review(
+    session: AsyncSession, case_id: uuid.UUID, payload: S.CompleteReviewBody
+) -> S.ReviewCompletedOut:
+    """Finishes the review and sends the accumulated asks out as one letter.
+
+    Refuses while anything is undecided, and the refusal is the feature. Every
+    other branch here is bookkeeping.
+
+    A review that confirmed everything and asked for nothing completes and
+    drafts no letter. That is not a failure and it must not read as one: there
+    is no letter because there is nothing to ask, which is the best outcome a
+    round can have.
+    """
+    status = await review_status(session, case_id)
+    if not status.can_complete:
+        return S.ReviewCompletedOut(status=status)
+
+    request = await session.scalar(
+        select(TaxpayerRequest)
+        .where(TaxpayerRequest.case_id == case_id, TaxpayerRequest.status == RequestStatus.DRAFT)
+        .order_by(TaxpayerRequest.created_at.desc())
+        .limit(1)
+    )
+    items = list(request.items) if request is not None else []
+    if request is None or not items:
+        session.add(
+            InvestigationEvent(
+                case_id=case_id,
+                round_number=None,
+                event_type=EventType.DECISION_RECORDED,
+                title="Issue review completed with nothing to ask",
+                detail={"issues": str(status.total), "confirmed": str(status.confirmed)},
+                actor="Auditor",
+            )
+        )
+        await session.flush()
+        return S.ReviewCompletedOut(status=status)
+
+    record = await draft_request_letter(
+        session,
+        case_id,
+        S.DraftRequestBody(
+            request_id=request.id,
+            due_at=payload.due_at,
+            auditor_note=payload.auditor_note,
+        ),
+    )
+    # The request leaves DRAFT whether or not the letter composed, because the
+    # auditor has finished with it either way and a second review must not add
+    # to a batch that has already been worked.
+    request.status = RequestStatus.APPROVED
+    session.add(
+        InvestigationEvent(
+            case_id=case_id,
+            round_number=None,
+            event_type=EventType.REQUEST_CREATED,
+            title=f"Issue review completed — {request.request_number} drafted",
+            detail={
+                "issues": str(status.total),
+                "documents": str(status.pending_documents),
+                "questions": str(status.pending_questions),
+            },
+            actor="Auditor",
+        )
+    )
+    await session.flush()
+    return S.ReviewCompletedOut(
+        status=status,
+        correspondence_id=record.id if record is not None else None,
+        request_number=request.request_number,
+        items_drafted=len(items),
+    )
+
+
+async def pending_request(session: AsyncSession, case_id: uuid.UUID) -> TaxpayerRequest:
+    """The case's open draft request, created on first use.
+
+    One per case at a time, because the point of holding asks back until the
+    review is finished is that they leave together. A second draft would be a
+    second letter, which is the thing this whole arrangement exists to avoid.
+    """
+    existing = await session.scalar(
+        select(TaxpayerRequest)
+        .where(TaxpayerRequest.case_id == case_id, TaxpayerRequest.status == RequestStatus.DRAFT)
+        .order_by(TaxpayerRequest.created_at.desc())
+        .limit(1)
+    )
+    if existing is not None:
+        return existing
+
+    count = await session.scalar(
+        select(func.count(TaxpayerRequest.id)).where(TaxpayerRequest.case_id == case_id)
+    )
+    request = TaxpayerRequest(
+        case_id=case_id,
+        request_number=f"REQ-{(count or 0) + 1:03d}",
+        status=RequestStatus.DRAFT,
+        notes="",
+    )
+    session.add(request)
+    await session.flush()
+    return request
+
+
+async def ask_about_flag(
+    session: AsyncSession,
+    case_id: uuid.UUID,
+    flag_id: uuid.UUID,
+    payload: S.IssueAskBody,
+    round_number: int,
+) -> S.IssueAskOut | None:
+    """The auditor asks the taxpayer something about one issue.
+
+    Three things happen together and they belong together. The decision is
+    recorded as REQUEST_MORE_EVIDENCE, so the issue's history says what the
+    auditor did rather than going quiet between "raised" and "confirmed". The
+    ask joins the case's pending request, where it waits with every other ask
+    until the review is finished. And the issue moves to EVIDENCE_REQUIRED,
+    which is the state it is actually in: neither confirmed nor dismissed, but
+    waiting on somebody else.
+
+    Nothing is sent. An auditor working down a list of twenty issues would
+    otherwise send twenty letters, and the taxpayer would answer none of them.
+    """
+    flag = await session.get(AuditFlag, flag_id)
+    if flag is None or flag.case_id != case_id:
+        return None
+
+    session.add(
+        FlagDecision(
+            flag_id=flag_id,
+            round_number=round_number,
+            decision=AuditorDecision.REQUEST_MORE_EVIDENCE,
+            rationale=payload.rationale
+            or f"The auditor asked the taxpayer: {payload.question.strip()}",
+            decided_by=payload.decided_by,
+        )
+    )
+
+    request = await pending_request(session, case_id)
+    item = RequestItem(
+        request_id=request.id,
+        flag_id=flag_id,
+        ask_kind=payload.ask_kind,
+        document_kind=payload.document_kind,
+        description=payload.question.strip(),
+        status=RequestItemStatus.OUTSTANDING,
+    )
+    session.add(item)
+
+    state = await session.scalar(
+        select(FlagState)
+        .where(FlagState.flag_id == flag_id)
+        .order_by(FlagState.round_number.desc())
+        .limit(1)
+    )
+    if state is not None:
+        state.status = FlagStatus.EVIDENCE_REQUIRED
+
+    session.add(
+        InvestigationEvent(
+            case_id=case_id,
+            round_number=round_number,
+            event_type=EventType.DECISION_RECORDED,
+            title=f"{flag.title} — asked the taxpayer",
+            detail={
+                "flag_code": flag.flag_code,
+                "decision": AuditorDecision.REQUEST_MORE_EVIDENCE.value,
+                "ask_kind": payload.ask_kind.value,
+            },
+            actor=payload.decided_by,
+        )
+    )
+    await session.flush()
+
+    pending = await session.scalar(
+        select(func.count(RequestItem.id)).where(RequestItem.request_id == request.id)
+    )
+    return S.IssueAskOut(
+        request_item_id=item.id,
+        request_number=request.request_number,
+        ask_kind=item.ask_kind,
+        document_kind=item.document_kind,
+        question=item.description,
+        pending_items=pending or 0,
+    )
 
 
 async def flag_status_counts(session: AsyncSession, case_id: uuid.UUID) -> dict[str, int]:
@@ -3565,7 +3906,14 @@ async def draft_request_letter(
         lines.append(
             corr.RequestLine(
                 document_kind=item.document_kind,
-                kind_label=DOCUMENT_KIND_LABELS.get(item.document_kind, item.document_kind.value),
+                # Empty on a question: the letter lists those under their own
+                # heading and the question itself is the line, so a label here
+                # would print a document name above a sentence asking for none.
+                kind_label=(
+                    ""
+                    if item.document_kind is None
+                    else DOCUMENT_KIND_LABELS.get(item.document_kind, item.document_kind.value)
+                ),
                 description=item.description,
                 period_from=item.period_from,
                 period_to=item.period_to,
