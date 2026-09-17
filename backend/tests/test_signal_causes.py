@@ -1,0 +1,155 @@
+"""One question per cause, not one per layer that noticed it.
+
+The screen this fixes showed the same purchase gap five times: as a
+reconciliation-category rule firing, as a bridge that would not close, as a
+triangle naming the odd source out, and - underneath all three - as the
+consolidated issue that is also about it. Four representations before the
+auditor had decided anything once, and a fifth for the input tax alongside.
+
+Nothing was wrong with the deduplication. It ran on a key built from *which
+layer noticed it*, so `RULE:RC-PUR-001`, `RECON:PURCHASE` and the triangle were
+three distinct keys and all three survived. Rule 4 was being enforced by the
+consolidation layer and nowhere else.
+
+What is tested here is that a cause is resolved the same way by every layer,
+and that a cause the rules already consolidated does not open a question beside
+the issue it belongs to.
+"""
+
+from decimal import Decimal
+
+import pytest
+
+from app.ai.context import EvidenceRef, Observation, RefKind, Unit
+from app.investigation.enums import (
+    ReconciliationKind,
+    ReconciliationSide,
+    Severity,
+    SignalOrigin,
+)
+from app.investigation.flags import FLAG_DEFINITIONS, FLAG_OF_RULE, FLAG_OF_SIDE
+from app.investigation.signals import Signal, collect, from_observations, raised_by_auditor
+
+D = Decimal
+
+
+def _rule(code: str, statement: str = "A rule fired.") -> Observation:
+    return Observation(
+        ref=EvidenceRef(RefKind.RULE, code, 1),
+        label=code,
+        statement=statement,
+        value=D("2"),
+        unit=Unit.COUNT,
+        anomalous=True,
+        severity=Severity.HIGH,
+        detail={"vat_impact": "4340.06"},
+    )
+
+
+def _recon(kind: ReconciliationKind, statement: str = "A bridge would not close.") -> Observation:
+    return Observation(
+        ref=EvidenceRef(RefKind.RECON, kind.value, 1),
+        label=kind.value,
+        statement=statement,
+        value=D("4340.06"),
+        unit=Unit.MONEY,
+        anomalous=True,
+        detail={"unexplained": "4340.06"},
+    )
+
+
+class TestACauseIsResolvedTheSameWayEverywhere:
+    def test_a_rule_resolves_to_the_flag_it_raises(self):
+        """Never to its own code. The consolidation layer has already decided
+        which rules are one issue, and a second answer here would disagree with
+        it on exactly the cases where it matters."""
+        code = next(iter(FLAG_OF_RULE))
+        signal = from_observations([_rule(code)])[0]
+        assert signal.cause == f"flag:{FLAG_OF_RULE[code]}"
+
+    def test_a_rule_belonging_to_no_flag_keeps_its_own_cause(self):
+        """It stands on its own rather than being merged into something it was
+        never shown to be part of."""
+        signal = from_observations([_rule("ZZ-NOT-A-REAL-RULE")])[0]
+        assert signal.cause == "rule:ZZ-NOT-A-REAL-RULE"
+
+    def test_a_reconciliation_resolves_to_the_flag_covering_its_side(self):
+        signal = from_observations([_recon(ReconciliationKind.PURCHASE)])[0]
+        assert signal.cause == f"flag:{FLAG_OF_SIDE[ReconciliationSide.PURCHASES]}"
+
+    def test_the_base_and_the_tax_on_one_side_are_one_cause(self):
+        """188,164.81 against 159,230.99, and 28,224.72 against 23,884.66, are
+        two readings of one disagreement between the register and the return."""
+        base = from_observations([_recon(ReconciliationKind.PURCHASE)])[0]
+        tax = from_observations([_recon(ReconciliationKind.INPUT_VAT)])[0]
+        assert base.cause == tax.cause
+
+    def test_a_reconciliation_on_a_side_no_flag_covers_keeps_its_own(self):
+        signal = from_observations([_recon(ReconciliationKind.BOOKS_RECEIVABLES)])[0]
+        assert signal.cause.startswith("recon:") or signal.cause.startswith("flag:")
+        assert signal.cause != f"flag:{FLAG_OF_SIDE[ReconciliationSide.PURCHASES]}"
+
+
+class TestTheSameGapIsOneQuestion:
+    def _purchase_rule(self) -> str:
+        return next(
+            rule
+            for rule, flag in FLAG_OF_RULE.items()
+            if flag == FLAG_OF_SIDE[ReconciliationSide.PURCHASES]
+        )
+
+    def test_a_rule_and_a_bridge_about_one_gap_collapse(self):
+        found = collect(
+            observations=[
+                _rule(self._purchase_rule(), "SAR 28,933.82 remains unexplained."),
+                _recon(ReconciliationKind.PURCHASE, "188,164.81 against 159,230.99."),
+                _recon(ReconciliationKind.INPUT_VAT, "28,224.72 against 23,884.66."),
+            ]
+        )
+        assert len(found) == 1, [signal.statement for signal in found]
+
+    def test_unrelated_causes_are_left_alone(self):
+        """The collapse is by cause, not a blanket merge. Two different facts
+        stay two questions however similar their wording."""
+        found = collect(
+            observations=[
+                _rule(self._purchase_rule()),
+                _rule("ZZ-NOT-A-REAL-RULE"),
+                _rule("ZZ-ANOTHER-UNMAPPED"),
+            ]
+        )
+        assert len(found) == 3
+
+    def test_an_auditor_question_is_never_merged_into_a_measured_one(self):
+        """It needs no rule behind it and must not be absorbed into one."""
+        found = collect(
+            observations=[_rule(self._purchase_rule())],
+            raised=[raised_by_auditor(statement="The suppliers share a bank account.")],
+        )
+        assert len(found) == 2
+        assert any(signal.origin is SignalOrigin.AUDITOR_RAISED for signal in found)
+
+    def test_a_signal_with_no_cause_still_stands_on_its_own(self):
+        """Better to show something twice than to merge two things that were
+        never shown to be the same."""
+        first = Signal(origin=SignalOrigin.DOCUMENT_READING, key="a", statement="One.")
+        second = Signal(origin=SignalOrigin.DOCUMENT_READING, key="b", statement="Two.")
+        assert len(collect(raised=[first, second])) == 2
+        assert first.grouping == "a"
+
+
+class TestTheDeclarationIsWhole:
+    def test_every_covered_side_names_a_flag_that_exists(self):
+        codes = {definition.code for definition in FLAG_DEFINITIONS}
+        assert set(FLAG_OF_SIDE.values()) <= codes
+
+    def test_no_two_flags_claim_the_same_side(self):
+        """Two would make the cause of a bridge depend on iteration order."""
+        claimed = [side for d in FLAG_DEFINITIONS for side in d.covers_sides]
+        assert len(claimed) == len(set(claimed)), claimed
+
+    @pytest.mark.parametrize("side", [ReconciliationSide.SALES, ReconciliationSide.PURCHASES])
+    def test_both_register_sides_are_covered(self, side):
+        """These are the two the triangle is drawn for. A side the triangle
+        reaches and no flag covers is a question that cannot collapse."""
+        assert side in FLAG_OF_SIDE

@@ -1375,6 +1375,28 @@ async def record_flag_decision(
     }
 
 
+def _check_ask(payload: S.IssueAskBody) -> None:
+    """What an ask has to say before it can join a letter to a taxpayer."""
+    if not payload.question.strip():
+        raise HTTPException(
+            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Say what is being asked for. An empty item reaches the taxpayer as a blank line.",
+        )
+    # The two shapes are refused rather than reconciled. A document kind on a
+    # question would put a file into the matching pass nobody asked for, and a
+    # document ask with no kind cannot be matched against anything that arrives.
+    if payload.ask_kind is S.AskKind.DOCUMENT and payload.document_kind is None:
+        raise HTTPException(
+            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="A request for a document has to name which document.",
+        )
+    if payload.ask_kind is S.AskKind.INFORMATION and payload.document_kind is not None:
+        raise HTTPException(
+            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="A question names no document. Ask for the document separately if one is needed.",
+        )
+
+
 @router.post(
     "/flags/{flag_id}/ask",
     response_model=S.IssueAskOut,
@@ -1395,25 +1417,7 @@ async def ask_the_taxpayer_about_a_flag(
     """
     payload.decided_by = actor  # the caller's claim is not evidence
     await _require_case(session, case_id)
-
-    if not payload.question.strip():
-        raise HTTPException(
-            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Say what is being asked for. An empty item reaches the taxpayer as a blank line.",
-        )
-    # The two shapes are refused rather than reconciled. A document kind on a
-    # question would put a file into the matching pass nobody asked for, and a
-    # document ask with no kind cannot be matched against anything that arrives.
-    if payload.ask_kind is S.AskKind.DOCUMENT and payload.document_kind is None:
-        raise HTTPException(
-            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="A request for a document has to name which document.",
-        )
-    if payload.ask_kind is S.AskKind.INFORMATION and payload.document_kind is not None:
-        raise HTTPException(
-            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="A question names no document. Ask for the document separately if one is needed.",
-        )
+    _check_ask(payload)
 
     latest = await service.resolve_round(session, case_id, None)
     result = await service.ask_about_flag(
@@ -1421,6 +1425,33 @@ async def ask_the_taxpayer_about_a_flag(
     )
     if result is None:
         raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Flag not found.")
+    return result
+
+
+@router.post("/ask", response_model=S.IssueAskOut, status_code=http_status.HTTP_201_CREATED)
+async def ask_the_taxpayer(
+    case_id: uuid.UUID,
+    payload: S.IssueAskBody,
+    actor: Actor,
+    session: AsyncSession = Depends(get_session),
+) -> S.IssueAskOut:
+    """An ask that belongs to no issue, because nothing raised it but the auditor.
+
+    The checks and the reading between them do not cover everything, and an
+    auditor who has to attach what they noticed to the nearest issue that half
+    fits leaves an evidence request filed against a rule that was never the
+    point. It joins the same pending request and leaves in the same letter.
+    """
+    payload.decided_by = actor
+    await _require_case(session, case_id)
+    _check_ask(payload)
+
+    latest = await service.resolve_round(session, case_id, None)
+    result = await service.ask_about_flag(
+        session, case_id, None, payload, latest.round_number if latest else 1
+    )
+    if result is None:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Audit case not found.")
     return result
 
 

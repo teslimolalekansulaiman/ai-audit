@@ -500,6 +500,25 @@ export const investigationApi = {
     })
   },
 
+  /**
+   * An ask that belongs to no issue. For what the checks and the reading both
+   * missed: it joins the same pending request and leaves in the same letter.
+   */
+  askOnTheCase(
+    caseId: string,
+    ask: { askKind: AskKind; question: string; documentKind?: string | null; rationale?: string },
+  ): Promise<IssueAsk> {
+    return request(`/cases/${caseId}/investigation/ask`, {
+      method: 'POST',
+      body: JSON.stringify({
+        ask_kind: ask.askKind,
+        question: ask.question,
+        document_kind: ask.documentKind ?? null,
+        rationale: ask.rationale ?? '',
+      }),
+    })
+  },
+
   /** How far the auditor has got through the issues, and what is waiting. */
   reviewStatus(caseId: string): Promise<ReviewStatus> {
     return request(`/cases/${caseId}/investigation/review-status`)

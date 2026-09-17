@@ -86,6 +86,18 @@ export function InvestigationWorkspace({ caseId, auditPeriod, tab, onSelectTab }
     setDocumentSection('received')
   }, [onSelectTab])
 
+  /**
+   * The way to the finding composer, from the screen the issues are worked on.
+   *
+   * There is one composer and it lives on the Findings tab. An auditor who has
+   * just read a screen of issues and wants to record something none of them
+   * cover should not have to go and find it, and a second composer beside the
+   * issues would be a second way to write the same record.
+   */
+  const goToRaiseFinding = useCallback(() => {
+    onSelectTab('findings')
+  }, [onSelectTab])
+
   const refresh = useCallback(() => setReload((value) => value + 1), [])
 
   /**
@@ -330,6 +342,7 @@ export function InvestigationWorkspace({ caseId, auditPeriod, tab, onSelectTab }
           onSelectSection={setSection}
           hasRounds={hasRounds}
           kindOptions={summary.kindOptions}
+          onRaiseFinding={goToRaiseFinding}
           onRefresh={refresh}
           onClassifyAccounts={goToAccountRoles}
         />

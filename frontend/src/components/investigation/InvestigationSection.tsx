@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import { count, sar } from '../../investigation/display'
 import type {
-  DocumentKindOption, EvidenceView, FlagsView, Recommendation, ReviewCompleted, ReviewStatus,
+  AskKind, DocumentKindOption, EvidenceView, FlagsView, Recommendation, ReviewCompleted,
+  ReviewStatus,
 } from '../../investigation/types'
 import { EmptyState, Notice } from './primitives'
 import { EvidencePlan } from './EvidencePlan'
@@ -28,6 +29,7 @@ export function InvestigationSection({
   flags,
   evidence,
   kindOptions = [],
+  onRaiseFinding,
   onRefresh,
 }: {
   caseId: string
@@ -38,6 +40,9 @@ export function InvestigationSection({
   //  than fetched here: the workspace already holds them and a second request
   //  for a fixed list is a request nobody needs to make.
   kindOptions?: DocumentKindOption[]
+  //: Opens the finding composer, which lives on the Findings tab. Optional so
+  //  the section still renders where nothing can route there.
+  onRaiseFinding?: () => void
   onRefresh: () => void
 }) {
   /** Requests indexed by the issue that raised them, so the ask sits with it. */
@@ -67,6 +72,8 @@ export function InvestigationSection({
       after a decision reopens it against the new data rather than the stale
       row the click captured. */
   const [openId, setOpenId] = useState<string | null>(null)
+  //: Which case-level ask composer is open, if either.
+  const [asking, setAsking] = useState<AskKind | null>(null)
   const opened = flags.flags.find((flag) => flag.flagId === openId) ?? null
 
   if (flags.flags.length === 0) {
@@ -90,11 +97,14 @@ export function InvestigationSection({
 
   return (
     <div className="space-y-4">
-      <header className="flex flex-wrap items-baseline justify-between gap-3">
+      <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-sm font-semibold text-slate-900">
-            {count(flags.flags.length)} issue(s) to work
+            {count(flags.flags.length)} issue(s) to decide
           </h2>
+          <p className="mt-0.5 text-xs text-slate-600">
+            A check failed on each. One row per cause, however many checks fired on it.
+          </p>
           <p className="mt-0.5 text-xs text-slate-500">
             {exposure > 0
               ? `SAR ${sar(String(exposure))} of VAT under review across them.`
@@ -104,7 +114,54 @@ export function InvestigationSection({
               : ''}
           </p>
         </div>
+
+        {/* What the checks and the reading between them did not cover. Placed
+            on the header rather than inside either list, because something the
+            auditor noticed themselves belongs to neither - and making them
+            attach it to the nearest issue that half fits is how a case ends up
+            with an evidence request filed against a rule that was never the
+            point. */}
+        <div className="flex flex-col items-end gap-1">
+          <div className="flex flex-wrap justify-end gap-2">
+            {onRaiseFinding ? (
+              <button
+                type="button"
+                onClick={onRaiseFinding}
+                className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Raise a finding
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => setAsking(asking === 'INFORMATION' ? null : 'INFORMATION')}
+              className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Request information
+            </button>
+            <button
+              type="button"
+              onClick={() => setAsking(asking === 'DOCUMENT' ? null : 'DOCUMENT')}
+              className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Request a document
+            </button>
+          </div>
+          <span className="text-[11px] text-slate-500">
+            For anything the checks and the reading both missed.
+          </span>
+        </div>
       </header>
+
+      {asking ? (
+        <CaseAsk
+          caseId={caseId}
+          askKind={asking}
+          kindOptions={kindOptions}
+          onCancel={() => setAsking(null)}
+          onAsked={() => { setAsking(null); onRefresh() }}
+        />
+      ) : null}
 
       <ReviewProgress caseId={caseId} reload={reload} onCompleted={onRefresh} />
 
@@ -247,6 +304,108 @@ function ReviewProgress({
           {error}
         </p>
       ) : null}
+    </div>
+  )
+}
+
+
+/**
+ * An ask that belongs to no issue.
+ *
+ * The same composer the issue panel uses, hung off the screen header instead.
+ * What it produces joins the same pending request and leaves in the same
+ * letter — an auditor who noticed something outside every check should not
+ * have to write the taxpayer their own separate email.
+ */
+function CaseAsk({
+  caseId, askKind, kindOptions, onCancel, onAsked,
+}: {
+  caseId: string
+  askKind: AskKind
+  kindOptions: DocumentKindOption[]
+  onCancel: () => void
+  onAsked: () => void
+}) {
+  const [question, setQuestion] = useState('')
+  const [documentKind, setDocumentKind] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function send() {
+    setError(null)
+    if (!question.trim()) { setError('Say what is being asked for.'); return }
+    if (askKind === 'DOCUMENT' && !documentKind) { setError('Name the document.'); return }
+    setBusy(true)
+    try {
+      await investigationApi.askOnTheCase(caseId, {
+        askKind,
+        question: question.trim(),
+        documentKind: askKind === 'DOCUMENT' ? documentKind : null,
+      })
+      onAsked()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'The ask was not recorded.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+      <p className="text-xs font-medium text-slate-700">
+        {askKind === 'DOCUMENT'
+          ? 'Ask the taxpayer for a document no check asked for'
+          : 'Ask the taxpayer a question no check asked'}
+      </p>
+
+      {askKind === 'DOCUMENT' ? (
+        <label className="mt-2 block">
+          <span className="text-[11px] font-medium text-slate-600">Which document</span>
+          <select
+            value={documentKind}
+            onChange={(event) => setDocumentKind(event.target.value)}
+            className="field-input mt-1 text-sm"
+          >
+            <option value="">Choose a document…</option>
+            {kindOptions.map((option) => (
+              <option key={option.value} value={option.value}>{option.label}</option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+
+      <label className="mt-2 block">
+        <span className="text-[11px] font-medium text-slate-600">
+          {askKind === 'DOCUMENT' ? 'What is wanted, and for what period' : 'The question'}
+        </span>
+        <textarea
+          value={question}
+          onChange={(event) => setQuestion(event.target.value)}
+          rows={2}
+          placeholder={askKind === 'DOCUMENT'
+            ? 'The bank statements for July to September 2025.'
+            : 'What were the six credit notes issued in March for?'}
+          className="field-input mt-1 text-sm"
+        />
+      </label>
+
+      {error ? (
+        <p className="mt-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+          {error}
+        </p>
+      ) : null}
+
+      <div className="mt-2.5 flex gap-2">
+        <button type="button" className="btn-primary py-1.5 text-xs" disabled={busy} onClick={() => void send()}>
+          {busy ? 'Adding…' : 'Add to the request'}
+        </button>
+        <button type="button" className="btn-secondary py-1.5 text-xs" disabled={busy} onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+      <p className="mt-2 text-[11px] text-slate-500">
+        Nothing is sent now. This waits with the other asks until you finish the review.
+      </p>
     </div>
   )
 }

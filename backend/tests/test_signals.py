@@ -10,6 +10,7 @@ from decimal import Decimal
 from app.ai.context import EvidenceRef, Observation, RefKind, Unit
 from app.domain.documents import DocumentKind
 from app.investigation.enums import ReconciliationSide, Severity, SignalOrigin
+from app.investigation.flags import FLAG_OF_SIDE
 from app.investigation.signals import (
     Signal,
     collect,
@@ -244,18 +245,25 @@ def test_the_cross_document_reading_supersedes_the_reconciliation_beneath_it():
 
     Both describe sales not agreeing; only one of them names which source is
     wrong, so showing both would be showing the weaker one for nothing.
+
+    Sameness is the *cause* rather than the key, and that is the whole of the
+    fix this test was rewritten for. Built on a matching key, this passed while
+    the real screen showed one purchase gap three times - because a rule, a
+    bridge and a triangle about one fact never shared a key and were never
+    going to.
     """
-    same_key = Signal(
+    same_cause = Signal(
         origin=SignalOrigin.RECONCILIATION_DIFFERENCE,
-        key="xdoc:SALES:odd-RETURN",
+        key="recon:SALES-something-else",
         statement="Sales did not reconcile.",
+        cause=f"flag:{FLAG_OF_SIDE[ReconciliationSide.SALES]}",
     )
     found = _triangle(
         _leg(SourceKey.REGISTER, SourceKey.RETURN, vat=Decimal("5000")),
         _leg(SourceKey.REGISTER, SourceKey.E_INVOICE, vat=Decimal("0")),
         _leg(SourceKey.E_INVOICE, SourceKey.RETURN, vat=Decimal("5000")),
     )
-    (signal,) = collect(triangles=[found], raised=[same_key])
+    (signal,) = collect(triangles=[found], raised=[same_cause])
     assert signal.origin is SignalOrigin.CROSS_DOCUMENT_OBSERVATION
 
 

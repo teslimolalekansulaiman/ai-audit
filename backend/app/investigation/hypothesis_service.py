@@ -41,6 +41,7 @@ from .enums import (
 )
 from .hypothesis import Move, advance
 from .models import (
+    AuditFlag,
     EvidenceObservation,
     Finding,
     Hypothesis,
@@ -125,7 +126,27 @@ async def signals_for(session: AsyncSession, case_id: uuid.UUID, round_number: i
     # same time. What used to be minutes is the reason it was never automatic.
     raised.extend(await regulatory_signals.signals_from_sweep(session, case_id))
 
-    return collect(observations=snapshot.observations, triangles=triangles, raised=raised)
+    found = collect(observations=snapshot.observations, triangles=triangles, raised=raised)
+    return [signal for signal in found if signal.cause not in await _already_an_issue(session, case_id)]
+
+
+async def _already_an_issue(session: AsyncSession, case_id: uuid.UUID) -> frozenset[str]:
+    """The causes this case already carries as a consolidated issue.
+
+    A signal resolving to one of these is not a separate question. It is what
+    the issue is made of, and it reaches the auditor there - with its own
+    sentence, beside the other checks that found the same thing.
+
+    Without this the two lists overlapped on exactly the cases that matter
+    most: the purchase gap was an issue *and* three questions, and an auditor
+    working down the screen met it four times before deciding anything once.
+    What is left here is the honest remainder - what no rule looks for, which
+    is the only thing the second list should ever have held.
+    """
+    codes = (
+        await session.execute(select(AuditFlag.flag_code).where(AuditFlag.case_id == case_id))
+    ).scalars()
+    return frozenset(f"flag:{code}" for code in codes)
 
 
 async def view(session: AsyncSession, case_id: uuid.UUID, round_number: int | None) -> S.InvestigationView:

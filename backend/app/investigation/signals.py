@@ -43,7 +43,15 @@ from decimal import Decimal
 from ..ai.context import Observation, RefKind
 from ..domain.documents import DocumentKind
 from ..rules.triangle import Leg, Triangle
-from .enums import MEASURED_ORIGINS, Severity, SignalOrigin
+from .enums import (
+    MEASURED_ORIGINS,
+    RECONCILIATION_SIDES,
+    ReconciliationKind,
+    ReconciliationSide,
+    Severity,
+    SignalOrigin,
+)
+from .flags import FLAG_OF_RULE, FLAG_OF_SIDE
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +80,26 @@ class Signal:
     #: The flag code this came from, where it came from one.
     flag_code: str = ""
     detail: dict[str, str] = field(default_factory=dict)
+    #: The economic fact this is about, as distinct from the layer that
+    #: noticed it. Two signals sharing a cause are one question.
+    #:
+    #: This exists because the key could not do the job. A purchase gap is
+    #: noticed by a reconciliation-category rule, by the bridge that would not
+    #: close, and by the triangle that names the odd source out - three keys,
+    #: so nothing collapsed, and an auditor read the same gap three times over
+    #: with the issue about it underneath. The key still identifies the signal
+    #: across rounds; the cause says what it is about.
+    cause: str = ""
+
+    @property
+    def grouping(self) -> str:
+        """What :func:`collect` deduplicates on. The cause, or the key alone.
+
+        A signal with no cause established falls back to its key, which is the
+        old behaviour: better to show it twice than to merge two things that
+        were never shown to be the same.
+        """
+        return self.cause or self.key
 
     @property
     def measured(self) -> bool:
@@ -119,9 +147,37 @@ def from_observations(observations: Iterable[Observation]) -> list[Signal]:
                 needs=observation.needs,
                 flag_code=observation.ref.key if observation.ref.kind is RefKind.RULE else "",
                 detail=dict(observation.detail),
+                cause=_cause_of(observation),
             )
         )
     return signals
+
+
+def _cause_of(observation: Observation) -> str:
+    """What this observation is about, named so two layers can agree.
+
+    A rule resolves to the flag it raises, because the consolidation layer has
+    already decided which rules are one issue and this must not disagree with
+    it. A reconciliation resolves to the flag that covers its side. Anything
+    that resolves to neither keeps its own reference, which leaves it standing
+    on its own rather than merged into something it was never shown to be.
+    """
+    if observation.ref.kind is RefKind.RULE:
+        owner = FLAG_OF_RULE.get(observation.ref.key)
+        return f"flag:{owner}" if owner else f"rule:{observation.ref.key}"
+    if observation.ref.kind is RefKind.RECON:
+        return _side_cause(observation.ref.key) or f"recon:{observation.ref.key}"
+    return f"{observation.ref.kind.value.lower()}:{observation.ref.key}"
+
+
+def _side_cause(kind: str) -> str:
+    """The flag covering the side one reconciliation belongs to, or nothing."""
+    try:
+        side = RECONCILIATION_SIDES.get(ReconciliationKind(kind))
+    except ValueError:
+        return ""
+    owner = FLAG_OF_SIDE.get(side) if side is not None else None
+    return f"flag:{owner}" if owner else ""
 
 
 def _origin_of(observation: Observation) -> SignalOrigin | None:
@@ -176,6 +232,7 @@ def from_triangles(triangles: Iterable[Triangle]) -> list[Signal]:
                 Signal(
                     origin=SignalOrigin.CROSS_DOCUMENT_OBSERVATION,
                     key=f"xdoc:{found.side.value}:odd-{odd.value}",
+                    cause=_triangle_cause(found.side),
                     statement=f"{found.label}: {found.reading()}",
                     refs=(f"recon:{found.side.value}",),
                     severity=Severity.HIGH,
@@ -194,6 +251,7 @@ def from_triangles(triangles: Iterable[Triangle]) -> list[Signal]:
                     Signal(
                         origin=SignalOrigin.CROSS_DOCUMENT_OBSERVATION,
                         key=f"xdoc:{found.side.value}:{leg.left.value}-{leg.right.value}",
+                        cause=_triangle_cause(found.side),
                         statement=(f"{found.label}, {leg.label}: {_leg_detail(leg)}. {leg.meaning}"),
                         refs=(f"recon:{found.side.value}",),
                         severity=Severity.MEDIUM,
@@ -202,6 +260,12 @@ def from_triangles(triangles: Iterable[Triangle]) -> list[Signal]:
                     )
                 )
     return signals
+
+
+def _triangle_cause(side: ReconciliationSide) -> str:
+    """The flag covering this side, so the triangle joins the rules on it."""
+    owner = FLAG_OF_SIDE.get(side)
+    return f"flag:{owner}" if owner else f"recon:{side.value}"
 
 
 def _leg_detail(leg: Leg) -> str:
@@ -263,15 +327,23 @@ def collect(
 ) -> list[Signal]:
     """Every signal on the case, deduplicated and ordered by what to look at first.
 
-    Deduplication is on the key, and first one wins. The order the sources are
-    read in therefore matters and is chosen: a cross-document observation
-    naming the odd source out is a stronger statement of the same disagreement
-    than the reconciliation difference underneath it, so it is read first and
-    the weaker one is dropped rather than shown beside it.
+    Deduplication is on the *cause* - the economic fact - and the first one
+    wins. The order the sources are read in therefore matters and is chosen: a
+    cross-document observation naming the odd source out is a stronger
+    statement of the same disagreement than the reconciliation difference
+    underneath it, which is in turn stronger than the rule that measured one
+    side of it. So triangles are read first and the weaker statements of the
+    same fact are dropped rather than shown beside it.
+
+    That ordering was always here and did nothing, because the keys never
+    collided: a rule, a bridge and a triangle about one purchase gap are three
+    keys, so all three survived and an auditor read the same gap three times.
+    Rule 4 - one issue per cause - stated at the layer that raises the
+    questions rather than only at the layer that consolidates them.
     """
     seen: dict[str, Signal] = {}
     for signal in [*from_triangles(triangles), *from_observations(observations), *raised]:
-        seen.setdefault(signal.key, signal)
+        seen.setdefault(signal.grouping, signal)
     return sorted(seen.values(), key=_worst_first)
 
 

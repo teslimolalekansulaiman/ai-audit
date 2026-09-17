@@ -20,6 +20,7 @@ from .enums import (
     EvidenceStatus,
     FlagStatus,
     LifecycleTransition,
+    ReconciliationSide,
     RuleCategory,
     RuleStatus,
     Severity,
@@ -71,6 +72,16 @@ class FlagDefinition:
     #: When False the flag reports no VAT impact rather than a misleading zero.
     vat_impact_calculable: bool = True
     regulatory_tags: tuple[str, ...] = ()
+    #: Which reconciliation sides this flag *is* the issue for.
+    #:
+    #: Declared rather than inferred, and it exists to stop one disagreement
+    #: reaching an auditor several times. A purchase gap is noticed by a rule,
+    #: by the bridge that would not close, and by the triangle that names which
+    #: of the three sources is the odd one out. Those are three keys for one
+    #: economic fact, so nothing collapsed them and the screen showed the same
+    #: gap as three separate questions beside the issue that is also about it.
+    #: Naming the side here is what lets all of them resolve to this flag.
+    covers_sides: tuple[ReconciliationSide, ...] = ()
 
 
 _CRITICAL = "CRITICAL"
@@ -81,6 +92,7 @@ _LOW = "LOW"
 FLAG_DEFINITIONS: tuple[FlagDefinition, ...] = (
     FlagDefinition(
         code="SALES-RECON",
+        covers_sides=(ReconciliationSide.SALES,),
         title="Sales register does not reconcile to VAT Return",
         base_severity=Severity.CRITICAL,
         contributing_rules=("RC-SAL-001", "RC-SAL-002", "EV-TB-001", "EV-TB-002"),
@@ -176,6 +188,7 @@ FLAG_DEFINITIONS: tuple[FlagDefinition, ...] = (
     ),
     FlagDefinition(
         code="PURCHASE-RECON",
+        covers_sides=(ReconciliationSide.PURCHASES,),
         title="Material purchase reconciliation difference",
         base_severity=Severity.HIGH,
         contributing_rules=("RC-PUR-001", "RC-PUR-002"),
@@ -408,6 +421,29 @@ FLAG_DEFINITIONS: tuple[FlagDefinition, ...] = (
 )
 
 DEFINITIONS_BY_CODE: dict[str, FlagDefinition] = {d.code: d for d in FLAG_DEFINITIONS}
+
+#: Which flag a rule belongs to. Every way a rule can reach a flag counts:
+#: contributing, corroborating from another angle, or superseding the base
+#: rules once evidence arrives. A rule in none of them raises no flag, and the
+#: signals layer leaves its question standing rather than attaching it to
+#: nothing.
+FLAG_OF_RULE: dict[str, str] = {
+    rule: definition.code
+    for definition in FLAG_DEFINITIONS
+    for rule in (
+        *definition.contributing_rules,
+        *definition.context_rules,
+        *definition.superseding_rules,
+    )
+}
+
+#: Which flag is the issue for one reconciliation side. The other half of the
+#: same collapse: a bridge that would not close and a triangle naming the odd
+#: source out are the same disagreement the rules raised, seen from two more
+#: angles.
+FLAG_OF_SIDE: dict[ReconciliationSide, str] = {
+    side: definition.code for definition in FLAG_DEFINITIONS for side in definition.covers_sides
+}
 
 
 # --------------------------------------------------------------- consolidation

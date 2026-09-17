@@ -3100,37 +3100,44 @@ async def pending_request(session: AsyncSession, case_id: uuid.UUID) -> Taxpayer
 async def ask_about_flag(
     session: AsyncSession,
     case_id: uuid.UUID,
-    flag_id: uuid.UUID,
+    flag_id: uuid.UUID | None,
     payload: S.IssueAskBody,
     round_number: int,
 ) -> S.IssueAskOut | None:
-    """The auditor asks the taxpayer something about one issue.
+    """The auditor asks the taxpayer something, about one issue or about none.
 
-    Three things happen together and they belong together. The decision is
-    recorded as REQUEST_MORE_EVIDENCE, so the issue's history says what the
-    auditor did rather than going quiet between "raised" and "confirmed". The
-    ask joins the case's pending request, where it waits with every other ask
-    until the review is finished. And the issue moves to EVIDENCE_REQUIRED,
-    which is the state it is actually in: neither confirmed nor dismissed, but
-    waiting on somebody else.
+    Where an issue is named, three things happen together and they belong
+    together. The decision is recorded as REQUEST_MORE_EVIDENCE, so the issue's
+    history says what the auditor did rather than going quiet between "raised"
+    and "confirmed". The ask joins the case's pending request, where it waits
+    with every other ask until the review is finished. And the issue moves to
+    EVIDENCE_REQUIRED, which is the state it is actually in: neither confirmed
+    nor dismissed, but waiting on somebody else.
 
-    Nothing is sent. An auditor working down a list of twenty issues would
-    otherwise send twenty letters, and the taxpayer would answer none of them.
+    Where none is named, only the middle step happens. An auditor who noticed
+    something the checks and the reading both missed has nowhere to hang the
+    ask, and forcing them to attach it to the nearest issue that half fits is
+    how a case ends up with an evidence request filed against a rule that was
+    never the point.
+
+    Nothing is sent either way. An auditor working down a list of twenty issues
+    would otherwise send twenty letters, and the taxpayer would answer none.
     """
-    flag = await session.get(AuditFlag, flag_id)
-    if flag is None or flag.case_id != case_id:
+    flag = await session.get(AuditFlag, flag_id) if flag_id is not None else None
+    if flag_id is not None and (flag is None or flag.case_id != case_id):
         return None
 
-    session.add(
-        FlagDecision(
-            flag_id=flag_id,
-            round_number=round_number,
-            decision=AuditorDecision.REQUEST_MORE_EVIDENCE,
-            rationale=payload.rationale
-            or f"The auditor asked the taxpayer: {payload.question.strip()}",
-            decided_by=payload.decided_by,
+    if flag is not None:
+        session.add(
+            FlagDecision(
+                flag_id=flag_id,
+                round_number=round_number,
+                decision=AuditorDecision.REQUEST_MORE_EVIDENCE,
+                rationale=payload.rationale
+                or f"The auditor asked the taxpayer: {payload.question.strip()}",
+                decided_by=payload.decided_by,
+            )
         )
-    )
 
     request = await pending_request(session, case_id)
     item = RequestItem(
@@ -3143,23 +3150,28 @@ async def ask_about_flag(
     )
     session.add(item)
 
-    state = await session.scalar(
-        select(FlagState)
-        .where(FlagState.flag_id == flag_id)
-        .order_by(FlagState.round_number.desc())
-        .limit(1)
-    )
-    if state is not None:
-        state.status = FlagStatus.EVIDENCE_REQUIRED
+    if flag is not None:
+        state = await session.scalar(
+            select(FlagState)
+            .where(FlagState.flag_id == flag_id)
+            .order_by(FlagState.round_number.desc())
+            .limit(1)
+        )
+        if state is not None:
+            state.status = FlagStatus.EVIDENCE_REQUIRED
 
     session.add(
         InvestigationEvent(
             case_id=case_id,
             round_number=round_number,
             event_type=EventType.DECISION_RECORDED,
-            title=f"{flag.title} — asked the taxpayer",
+            title=(
+                f"{flag.title} — asked the taxpayer"
+                if flag is not None
+                else "The auditor asked the taxpayer something no check raised"
+            ),
             detail={
-                "flag_code": flag.flag_code,
+                "flag_code": flag.flag_code if flag is not None else "",
                 "decision": AuditorDecision.REQUEST_MORE_EVIDENCE.value,
                 "ask_kind": payload.ask_kind.value,
             },

@@ -5,9 +5,18 @@ import type { Hypothesis, HypothesisState, InvestigationView } from '../../inves
 import { Chip, EmptyState, Notice, Panel } from './primitives'
 
 /**
- * The questions the investigation is working, and what has been done to each.
+ * What no check looks for, and what has been done about each.
  *
- * Deliberately not a list of findings. Most questions turn out to be nothing,
+ * Named "extra observations" rather than "questions" because the old heading
+ * said nothing about how this list differs from the issues above it, and the
+ * two overlapped badly: one purchase gap appeared here three times - as a rule
+ * firing, as a bridge that would not close, as a triangle - beside the single
+ * consolidated issue that was also about it. Signals now collapse by cause and
+ * anything the rules already consolidated stays with its issue, so what reaches
+ * this panel is the honest remainder: the regulations read against the file,
+ * relationships nothing predefined tests, and whatever the auditor noticed.
+ *
+ * Deliberately not a list of findings. Most observations turn out to be nothing,
  * which is the normal outcome of asking rather than a failure of the check that
  * raised one - so the screen is built to make an open question readable rather
  * than to make a count of issues look impressive.
@@ -154,13 +163,15 @@ export function QuestionsPanel({
 
   return (
     <Panel
-      title="Questions being worked"
+      title="Extra observations"
       subtitle={
         view.hypotheses.length === 0
-          ? 'Nothing has been asked of this case yet.'
-          : `${open.length} open, ${settled.length} settled.` +
+          ? 'Nothing here yet. This list holds what no check looks for.'
+          : `Nothing checks for these — they come from reading the file, from the regulations, ` +
+            `or from you. An observation is a reason to look, not a finding. ` +
+            `${open.length} open, ${settled.length} settled.` +
             (view.signalsOpen > 0
-              ? ` ${view.signalsOpen} signal(s) the arithmetic raised have no question open yet.`
+              ? ` ${view.signalsOpen} more have no observation open yet.`
               : '')
       }
       action={
@@ -170,7 +181,7 @@ export function QuestionsPanel({
             onClick={() => setRaising((was) => !was)}
             className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
           >
-            Raise a question
+            Raise an observation
           </button>
           <button
             type="button"
@@ -226,10 +237,10 @@ export function QuestionsPanel({
 
         {view.hypotheses.length === 0 ? (
           <EmptyState
-            title="No questions yet"
+            title="Nothing outside the checks"
             message={
               view.unavailableReason ??
-              'Run a pass to open a question for everything the checks found worth looking at.'
+              'Run a pass to read the file and the regulations for what no check covers.'
             }
           />
         ) : (

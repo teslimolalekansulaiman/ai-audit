@@ -28,6 +28,7 @@ export function AnalysisTab({
   onSelectSection,
   hasRounds,
   kindOptions = [],
+  onRaiseFinding,
   onRefresh,
   onClassifyAccounts,
 }: {
@@ -40,6 +41,9 @@ export function AnalysisTab({
   //  workspace already holds this fixed list, so it is passed down rather than
   //  fetched again here.
   kindOptions?: DocumentKindOption[]
+  //: Where "raise a finding" sends the auditor. The composer already exists on
+  //  the Findings tab; this is the route to it, not a second one.
+  onRaiseFinding?: () => void
   onRefresh: () => void
   /** Where to send an auditor whose comparisons are held on an unclassified
    *  chart of accounts. Optional so the tab renders without it. */
@@ -163,6 +167,7 @@ export function AnalysisTab({
               flags={flags}
               evidence={evidence}
               kindOptions={kindOptions}
+              onRaiseFinding={onRaiseFinding}
               onRefresh={onRefresh}
               />
           </div>
