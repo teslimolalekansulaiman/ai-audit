@@ -84,24 +84,15 @@ export function ReceiptsReview({ caseId, onSettled }: { caseId: string; onSettle
     }
   }
 
-  if (!view) {
-    return (
-      <Panel title="Money in" subtitle="What each deposit is, before it is compared with anything">
-        {error ? <Notice tone="warn">{error}</Notice> : <Notice>Loading the readings.</Notice>}
-      </Panel>
-    )
-  }
+  // An error is worth a line; a load in flight is not worth a heading that may
+  // turn out to have nothing under it.
+  if (!view) return error ? <Notice tone="warn">{error}</Notice> : null
 
-  if (view.wordings.length === 0) {
-    return (
-      <Panel title="Money in" subtitle="What each deposit is, before it is compared with anything">
-        <Notice>
-          No bank statement is attached to this case, so there is nothing to read. The comparisons
-          that use it say so rather than reporting a clean result.
-        </Notice>
-      </Panel>
-    )
-  }
+  // Nothing to settle, so nothing to show. Not a silence: the comparisons that
+  // need the credit side already say on their own screen that no statement is
+  // on the case, and repeating it here as an empty panel on every case without
+  // one is noise beside the questions that do need answering.
+  if (view.wordings.length === 0) return null
 
   return (
     <Panel
