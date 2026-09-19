@@ -329,15 +329,22 @@ def _outcome_for(ctx: RuleContext, bridge: Bridge | None, evidence: tuple[Docume
     if ctx.tolerance.within_aggregate(unexplained):
         return passed(f"{bridge.label} reconciles within tolerance.", evaluated=1, **metrics)
 
-    vat_impact = (
-        unexplained if bridge.kind in (ReconciliationKind.OUTPUT_VAT, ReconciliationKind.INPUT_VAT) else None
-    )
+    tax = bridge.kind in (ReconciliationKind.OUTPUT_VAT, ReconciliationKind.INPUT_VAT)
+    vat_impact = unexplained if tax else None
     return RuleOutcome(
         RuleStatus.EXCEPTION,
         f"{bridge.label}: SAR {abs(unexplained):,} remains unexplained after known reconciling items.",
         records_evaluated=1,
+        # The row keeps its own figure whichever kind it is, because that is
+        # what ranks it for sampling.
         exceptions=[ExceptionRecord(bridge.label, metrics, amount=unexplained, vat_impact=vat_impact)],
-        amount_affected=unexplained,
+        # The rule does not. A VAT bridge's unexplained figure is tax, and it is
+        # reported as tax one line down; reporting it here as well let the flag
+        # that reads both purchase bridges add them together. The screen said
+        # SAR 1,314,900.00 affected, which is 1,143,391.32 of unexplained
+        # purchase value plus 171,508.68 of unexplained input tax - a number of
+        # no kind at all, and larger than either thing it was made of.
+        amount_affected=None if tax else unexplained,
         vat_impact=vat_impact,
         metrics=metrics,
     )

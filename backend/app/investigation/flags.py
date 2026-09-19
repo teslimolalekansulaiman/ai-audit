@@ -493,7 +493,13 @@ def consolidate(results: list[ExecutedRule]) -> list[ConsolidatedFlag]:
         contributing = superseding or primary or supporting
 
         records = sum(r.outcome.records_affected for r in contributing)
-        amounts = [r.outcome.amount_affected for r in contributing if r.outcome.amount_affected is not None]
+        # Magnitude, not net, for the same reason the VAT below is: an
+        # understatement and an overstatement are two problems and not one
+        # smaller one, and on a register written on the credit side a signed sum
+        # of two differences cancels them towards nothing.
+        amounts = [
+            abs(r.outcome.amount_affected) for r in contributing if r.outcome.amount_affected is not None
+        ]
         amount = quantise(sum(amounts, start=Decimal(0))) if amounts else None
 
         if definition.vat_impact_calculable:

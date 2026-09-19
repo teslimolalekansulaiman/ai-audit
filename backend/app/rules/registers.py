@@ -55,6 +55,53 @@ def _and(verdict: str, limitation: str) -> str:
     return f"{verdict} {limitation}" if limitation else verdict
 
 
+def _a_different_quarter(view: RegisterView, dated: list, ctx: RuleContext, side: str) -> RuleOutcome:
+    """Every dated line outside the period is one fact, not one finding per row.
+
+    A register 133 of whose 133 lines fall outside is not a taxpayer who
+    mis-allocated a hundred and thirty-three transactions. It is a file and a
+    case that do not describe the same quarter - either the register attached is
+    not the one for the period under audit, or the case states the wrong period -
+    and there is exactly one question to ask about it.
+
+    Reported per row it buried that question under a screen of rows and then
+    priced it: SAR 96,201.15 of a school's own VAT, which is every riyal on both
+    its registers, arrived on a screen headed "at stake". So this carries no
+    amount and no VAT impact. Nothing here is tax at risk until somebody says
+    which of the two things is wrong, and the figures are in the metrics where an
+    auditor can read them without being told what they mean.
+    """
+    first = min(r.invoice_date for r in dated)
+    last = max(r.invoice_date for r in dated)
+    return RuleOutcome(
+        RuleStatus.WARNING,
+        f"Every one of the {len(dated)} dated line(s) on this {side} register falls outside "
+        f"{ctx.period_from} to {ctx.period_to}. The register runs {first} to {last} and does not "
+        "overlap the period at all, so what this says is which quarter the file covers rather "
+        "than anything about a line in it: either this is not the register for the period under "
+        "audit, or the case states the wrong period.",
+        records_evaluated=len(dated),
+        exceptions=[
+            ExceptionRecord(
+                reference=f"{first} to {last}",
+                computed={
+                    "register_runs": f"{first} to {last}",
+                    "period_under_audit": f"{ctx.period_from} to {ctx.period_to}",
+                    "dated_lines": str(len(dated)),
+                    "overlap_with_the_period": "none",
+                },
+                dataset_id=view.dataset_id,
+            )
+        ],
+        metrics={
+            "register_runs": f"{first} to {last}",
+            "period_under_audit": f"{ctx.period_from} to {ctx.period_to}",
+            "value_on_this_register": str(sum_money(r.amount_excl_vat for r in dated)),
+            "vat_on_this_register": str(sum_money(r.vat_charged for r in dated)),
+        },
+    )
+
+
 def _unclassified(unread: int, described: int) -> str:
     """What the check could not read, said only where there is some.
 
@@ -648,22 +695,31 @@ def _register_rules(kind: DatasetKind, prefix: str, side: str, tax_id_severity: 
     def period(ctx: RuleContext) -> RuleOutcome:
         view = _view(ctx, kind)
         if ctx.period_from is None or ctx.period_to is None:
-            return not_run("The period under audit could not be determined from the VAT return.")
-        outside = [
-            r
-            for r in view.rows
-            if r.invoice_date and not (ctx.period_from <= r.invoice_date <= ctx.period_to)
-        ]
+            # The case's period, not the return's. Reading it off a document
+            # that may be absent made every cut-off rule decline on a case with
+            # no return uploaded.
+            return not_run(
+                "This case states no audit period, so no invoice can be placed inside or outside one."
+            )
+        dated = [r for r in view.rows if r.invoice_date]
+        if not dated:
+            return not_run(
+                f"No line on this {side} register of {len(view.rows)} carries an invoice date, so "
+                "none of them can be placed against the period."
+            )
+        outside = [r for r in dated if not (ctx.period_from <= r.invoice_date <= ctx.period_to)]
         if not outside:
             return passed(
                 "All invoice dates fall within the period.",
-                evaluated=len(view.rows),
+                evaluated=len(dated),
                 period=f"{ctx.period_from} to {ctx.period_to}",
             )
+        if len(outside) == len(dated):
+            return _a_different_quarter(view, dated, ctx, side)
         return RuleOutcome(
             RuleStatus.WARNING,
             f"{len(outside)} invoice(s) dated outside {ctx.period_from} to {ctx.period_to}.",
-            records_evaluated=len(view.rows),
+            records_evaluated=len(dated),
             exceptions=[
                 _exception(
                     r,

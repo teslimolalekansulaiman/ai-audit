@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
+from decimal import Decimal
 
 from ...investigation.enums import DatasetKind
 from ..engine import Failure, Outcome, failures, not_run, passed
@@ -137,7 +138,7 @@ def dup_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
     view = ctx.register(DatasetKind.SALES_REGISTER)
     if view is None:
         return not_run("No sales register has been attached.")
-    return _duplicate_check(view, _sales_key, "sales invoice")
+    return _duplicate_check(view, _sales_key, _SALES_SINGULAR, "sales invoice")
 
 
 @implements("DUP-002")
@@ -151,7 +152,7 @@ def dup_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
     view = ctx.register(DatasetKind.PURCHASE_REGISTER)
     if view is None:
         return not_run("No purchase register has been attached.")
-    return _duplicate_check(view, _purchase_key, "supplier invoice")
+    return _duplicate_check(view, _purchase_key, _PURCHASE_SINGULAR, "supplier invoice")
 
 
 @implements("DUP-004")
@@ -538,47 +539,152 @@ def _ordering_check(view: RegisterView, *, by, inverted, value, subject: str, ag
     return failures(found, evaluated)
 
 
+def _party(row: RowView) -> str:
+    return (row.counterparty_tax_id or row.counterparty_name or "").strip().upper()
+
+
 def _sales_key(row: RowView) -> tuple:
-    return (row.invoice_number,)
+    """The taxpayer issues its own numbers, so the number identifies the invoice."""
+    return ((row.invoice_number or "").strip().upper(),)
 
 
 def _purchase_key(row: RowView) -> tuple:
+    """Two suppliers legitimately use the same number, so the supplier is part of
+    the identity. What is *on* the invoice is not: an invoice covering three
+    items is one invoice, and keying on its amount made each item a separate one.
+    """
+    return (_party(row), (row.invoice_number or "").strip().upper())
+
+
+#: What one invoice has exactly one of, and how a row states it. Rows sharing a
+#: reference and disagreeing about any of these are two invoices wearing one
+#: number, which is an error on a register of any shape.
+#:
+#: The counterparty is not on either list, and the reason is worth keeping. An
+#: invoice does have exactly one customer, so it belongs here on the face of it -
+#: but a register whose parties were substituted before it was sent states a
+#: different one on every row, and there the test would read the substitution as
+#: a conflict and report every multi-line invoice in the file. That is the
+#: finding this whole check was rewritten to stop making. The date is what a
+#: register states about an invoice that a substitution does not reach.
+_SALES_SINGULAR = (("date", lambda row: row.invoice_date),)
+_PURCHASE_SINGULAR = (("date", lambda row: row.invoice_date),)
+
+
+def _line_content(row: RowView) -> tuple:
+    """What a row says beyond its invoice's identity - the line's own content."""
     return (
-        row.counterparty_tax_id or row.counterparty_name,
-        row.invoice_number,
-        row.invoice_date,
+        (row.description or "").strip().casefold(),
+        row.amount_excl_vat,
+        row.vat_charged,
         row.total_incl_vat,
     )
 
 
-def _duplicate_check(view: RegisterView, key, label: str) -> Outcome:
+def _listed(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def _duplicate_check(view: RegisterView, key, singular, label: str) -> Outcome:
+    """A repeated reference, read against the grain the register turns out to have.
+
+    Four Criticals on a school's sales register said INV/2025/04/0003 appeared
+    three times. It is one invoice covering two pupils and a discount line, on a
+    file exported at line level - where a number recurring is the shape of the
+    export and not an error by anybody. Keying on the number alone cannot tell
+    that from an invoice issued twice, and reported the ordinary case as the
+    serious one, four times, at Critical.
+
+    The grain is not assumed; it is read off the file. Rows sharing a reference
+    and disagreeing about something an invoice has one of - its date, its
+    customer - are two invoices wearing one number, and that is a failure on any
+    register. Rows agreeing about all of it and differing in what a line may
+    differ in are lines of one invoice. And rows identical in every field are a
+    duplicate on an invoice-grained register and unsettleable on a line-grained
+    one, because two identical items on one invoice look exactly like one item
+    entered twice - so where the file has already shown itself to be
+    line-grained, those are reported as what could not be settled rather than as
+    a finding about the taxpayer.
+    """
     seen: dict[tuple, list[RowView]] = defaultdict(list)
     for row in view.rows:
         if not row.invoice_number:
             continue
         seen[key(row)].append(row)
 
-    found = []
+    conflicting: list[tuple[list[RowView], list[str]]] = []
+    identical: list[list[RowView]] = []
+    spread_over_lines = 0
     for rows in seen.values():
         if len(rows) < 2:
             continue
-        duplicated = money_or_zero(rows[0].total_incl_vat) * (len(rows) - 1)
-        found.append(
+        disagrees = [name for name, stated in singular if len({stated(r) for r in rows}) > 1]
+        if disagrees:
+            conflicting.append((rows, disagrees))
+        elif len({_line_content(r) for r in rows}) > 1:
+            spread_over_lines += 1
+        else:
+            identical.append(rows)
+
+    # One invoice legitimately spanning several rows is what a line-level export
+    # looks like, and nothing else in the file says so.
+    line_grained = spread_over_lines > 0
+    metrics = {
+        "references": str(len(seen)),
+        "references_on_several_rows": str(spread_over_lines + len(identical) + len(conflicting)),
+        "register_grain": "line" if line_grained else "invoice",
+    }
+
+    found = [
+        Failure(
+            description=(
+                f"{label.capitalize()} {rows[0].reference} appears on {len(rows)} rows that "
+                f"disagree about its {_listed(disagrees)}, so they are not lines of one {label}."
+            ),
+            evidence_ref=rows[0].reference,
+            amount_sar=_beyond_the_first(rows),
+            detail=described(
+                [
+                    ("rows", ", ".join(str(r.row_number) for r in rows)),
+                    ("disagree about", _listed(disagrees)),
+                    ("value beyond the first", _beyond_the_first(rows)),
+                ]
+            ),
+            row_id=rows[0].row_id,
+        )
+        for rows, disagrees in conflicting
+    ]
+
+    if identical and not line_grained:
+        found.extend(
             Failure(
                 description=(
-                    f"{label.capitalize()} {rows[0].reference} appears {len(rows)} times "
-                    f"(rows {', '.join(str(r.row_number) for r in rows)})."
+                    f"{label.capitalize()} {rows[0].reference} appears {len(rows)} times, "
+                    f"identical in every field (rows {', '.join(str(r.row_number) for r in rows)})."
                 ),
                 evidence_ref=rows[0].reference,
-                amount_sar=duplicated if duplicated else None,
+                amount_sar=_beyond_the_first(rows),
                 detail=described(
                     [
                         ("occurrences", len(rows)),
                         ("counterparty", rows[0].counterparty_name),
-                        ("duplicated value", duplicated),
+                        ("duplicated value", _beyond_the_first(rows)),
                     ]
                 ),
                 row_id=rows[0].row_id,
             )
+            for rows in identical
         )
-    return failures(found, len(view.rows))
+    elif identical:
+        metrics["identical_repeats"] = str(len(identical))
+        metrics["identical_repeats_not_settled"] = (
+            "two identical items on one invoice and one item entered twice look the same on a "
+            "register exported at line level, so these are reported and not concluded"
+        )
+
+    return failures(found, len(view.rows), **metrics)
+
+
+def _beyond_the_first(rows: list[RowView]) -> Decimal | None:
+    value = money_or_zero(rows[0].total_incl_vat) * (len(rows) - 1)
+    return value if value else None
