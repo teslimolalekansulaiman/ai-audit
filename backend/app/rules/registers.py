@@ -14,7 +14,17 @@ from ..domain.documents import DocumentKind
 from ..domain.money import quantise
 from ..domain.money import total as sum_money
 from ..investigation.enums import DatasetKind, RuleCategory, RuleStatus, Severity
-from .registry import ExceptionRecord, RegisterView, RuleContext, RuleOutcome, RuleSpec, not_run, passed, rule
+from .registry import (
+    ExceptionRecord,
+    RegisterView,
+    RuleContext,
+    RuleOutcome,
+    RuleSpec,
+    concentrated,
+    not_run,
+    passed,
+    rule,
+)
 
 #: Descriptions that suggest input VAT which may not be deductible. An
 #: indicator for the auditor, never a conclusion - the register has no
@@ -661,15 +671,30 @@ def _register_rules(kind: DatasetKind, prefix: str, side: str, tax_id_severity: 
                 totals[row.counterparty_name or "Unidentified"] += row.amount_excl_vat
         if not totals:
             return passed("No values to analyse.", evaluated=len(view.rows))
-        grand = sum(totals.values())
-        name, value = totals.most_common(1)[0]
-        share = (value / grand) if grand else Decimal(0)
+        ranking = concentrated(totals)
+        if not ranking.size:
+            return passed(
+                f"Every {counterparty} on this register nets to nothing, so there is no largest one to name.",
+                evaluated=len(view.rows),
+                counterparties=str(len(ranking.ranked)),
+            )
+        name, value = ranking.ranked[0]
+        share = ranking.share()
         return passed(
-            f"Largest {counterparty} is {share:.1%} of value.",
+            " ".join(
+                said
+                for said in (
+                    f"Largest {counterparty} is {share:.1%} of value.",
+                    ranking.says(counterparty),
+                )
+                if said
+            ),
             evaluated=len(view.rows),
             largest=name,
             largest_value=str(quantise(value)),
             share=f"{share:.2%}",
+            share_of=str(quantise(ranking.size)),
+            counterparties=str(len(ranking.ranked)),
         )
 
 

@@ -66,6 +66,7 @@ from .registry import (
     RuleContext,
     RuleOutcome,
     RuleSpec,
+    concentrated,
     not_run,
     passed,
     rule,
@@ -1015,31 +1016,41 @@ def _concentration(direction: Direction) -> Callable[[RuleContext], RuleOutcome]
         for line in named:
             key = (line.trader_name or line.trader_vatin or "").strip()
             by_trader[key] += line.customs_value or ZERO
-        ranked = sorted(by_trader.items(), key=lambda item: -item[1])
+        ranking = concentrated(by_trader)
         total = quantise(sum(by_trader.values(), start=ZERO))
-        top = ranked[:5]
-        top_value = quantise(sum((value for _, value in top), start=ZERO))
-        share = quantise(top_value / total * 100) if total else ZERO
+        top = ranking.ranked[:5]
+        share = quantise(ranking.share(len(top)) * 100)
 
-        countries = defaultdict(lambda: ZERO)
+        countries: dict[str, Decimal] = defaultdict(lambda: ZERO)
         for line in valued:
             place = (line.origin_country or line.destination_country or "").strip()
             if place:
                 countries[place] += line.customs_value or ZERO
 
+        headline = (
+            f"{len(by_trader)} trader(s) account for SAR {total:,} of declared value; "
+            f"the largest {len(top)} carry {share}% of it."
+        )
+        if ranking.negatives:
+            # "of it" would point at the net, which is not what the share is of.
+            headline = (
+                f"{len(by_trader)} trader(s) declared SAR {total:,} net, moving SAR "
+                f"{quantise(ranking.size):,} either way; the largest {len(top)} carry {share}% "
+                "of what moved."
+            )
+
         return passed(
-            f"{len(by_trader)} trader(s) account for SAR {total:,} of declared value; the largest "
-            f"{len(top)} carry {share}% of it.",
+            " ".join(said for said in (headline, ranking.says("trader")) if said),
             evaluated=len(named),
             declarations_tested=str(len(named)),
             declarations_without_a_trader=str(len(valued) - len(named)),
             traders=str(len(by_trader)),
             value_declared=str(total),
+            share_of=str(quantise(ranking.size)),
             top_share_percent=str(share),
             largest=", ".join(f"{name} SAR {quantise(value):,}" for name, value in top),
             countries=", ".join(
-                f"{place} SAR {quantise(value):,}"
-                for place, value in sorted(countries.items(), key=lambda item: -item[1])[:5]
+                f"{place} SAR {quantise(value):,}" for place, value in concentrated(countries).ranked[:5]
             ),
         )
 

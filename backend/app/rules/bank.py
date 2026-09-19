@@ -57,6 +57,7 @@ from .registry import (
     RuleContext,
     RuleOutcome,
     RuleSpec,
+    concentrated,
     not_run,
     passed,
     rule,
@@ -936,14 +937,13 @@ def _concentration(ctx: RuleContext) -> RuleOutcome:
     by_name: dict[str, Decimal] = defaultdict(lambda: ZERO)
     for line in named:
         by_name[(line.counterparty_ref or "").strip()] += abs(_movement(line) or ZERO)
-    ranked = sorted(by_name.items(), key=lambda item: -item[1])
-    received = quantise(sum(by_name.values(), start=ZERO))
+    ranking = concentrated(by_name)
+    received = quantise(ranking.size)
     unnamed_value = quantise(
         sum((abs(_movement(line) or ZERO) for line in deposits if line not in named), ZERO)
     )
-    top = ranked[:5]
-    top_value = quantise(sum((value for _, value in top), start=ZERO))
-    share = quantise(top_value / received * 100) if received else ZERO
+    top = ranking.ranked[:5]
+    share = quantise(ranking.share(len(top)) * 100)
 
     return passed(
         f"{len(by_name)} counterparty name(s) account for SAR {received:,} of receipts; the "

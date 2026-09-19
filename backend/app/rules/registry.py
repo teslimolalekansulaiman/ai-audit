@@ -18,7 +18,7 @@ from typing import Protocol
 
 from ..domain.accounts import AccountRole
 from ..domain.documents import DocumentKind
-from ..domain.money import MaterialityPolicy, TolerancePolicy, standard_rate_on
+from ..domain.money import ZERO, MaterialityPolicy, TolerancePolicy, standard_rate_on
 from ..investigation.enums import DatasetKind, RuleCategory, RuleStatus, Severity
 
 
@@ -435,6 +435,72 @@ def passed(summary: str, evaluated: int = 0, **metrics: str) -> RuleOutcome:
 
 def not_run(reason: str) -> RuleOutcome:
     return RuleOutcome(RuleStatus.NOT_RUN, summary=reason, skipped_reason=reason)
+
+
+# ------------------------------------------------------------- concentration
+@dataclass(frozen=True, slots=True)
+class Concentration:
+    """Who moved the most value, ranked by how much and not by which way.
+
+    A concentration answers how much of a file sits with how few names, and
+    that is a question about size. Ranking by signed total answers a different
+    question, and on a register written entirely on the credit side it answers
+    it backwards: the largest signed total is the least negative one, which is
+    the smallest contributor. A purchase register of 78 credit lines reported
+    its largest supplier as a SAR 52.17 line of gift bags at 0.0% of value, on
+    a file whose largest supplier carried SAR 151,680.00 - 26.5% of it, and a
+    sampling decision made off that figure looks at the wrong supplier.
+
+    It is not a property of negative files. Any register mixing charges with
+    reversals ranks wrong by signed total, and a denominator that nets the two
+    off returns shares above 100% or below zero. So the ordering and the
+    denominator both take the size, while the totals themselves keep the signs
+    the taxpayer wrote: what a negative means here - a credit convention, a
+    quarter of reversals - is not something a ranking gets to decide.
+    """
+
+    #: Contributors and their totals, largest first by size of total. Ties are
+    #: broken by name so the same file always ranks the same way.
+    ranked: tuple[tuple[str, Decimal], ...]
+    #: The sum of the sizes of those totals, which is what a share is out of.
+    size: Decimal
+
+    @property
+    def negatives(self) -> int:
+        return sum(1 for _, total in self.ranked if total < 0)
+
+    def share(self, count: int = 1) -> Decimal:
+        """The share of the file's size carried by the largest ``count``."""
+        if not self.size:
+            return ZERO
+        top = sum((abs(total) for _, total in self.ranked[:count]), ZERO)
+        return top / self.size
+
+    def says(self, subject: str) -> str:
+        """What the ranking assumed, said only where a sign could change it.
+
+        On the ordinary file every total points the same way and the basis is
+        the only one available, so saying it would be noise. Where some do not,
+        the reader is told what was ranked and told that this document does not
+        settle what the negatives are.
+        """
+        if not self.negatives:
+            return ""
+        if self.negatives == len(self.ranked):
+            counted = f"Every {subject} total here is negative"
+        else:
+            verb = "is" if self.negatives == 1 else "are"
+            counted = f"{self.negatives} of these {len(self.ranked)} {subject} totals {verb} negative"
+        return (
+            f"{counted}, so the ranking is by size of value rather than by sign; what the "
+            "negatives are is not settled by this document."
+        )
+
+
+def concentrated(totals: Mapping[str, Decimal]) -> Concentration:
+    """Ranks contributors by the size of what each moved."""
+    ranked = tuple(sorted(totals.items(), key=lambda item: (-abs(item[1]), item[0])))
+    return Concentration(ranked=ranked, size=sum((abs(total) for _, total in ranked), ZERO))
 
 
 @dataclass(frozen=True, slots=True)
