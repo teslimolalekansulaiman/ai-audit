@@ -947,6 +947,11 @@ class EventType(StrEnum):
     #: their own and because the four things that can come of it - read, no
     #: statement, nothing outstanding, no model - were previously one silence.
     DEPOSITS_READ = "DEPOSITS_READ"
+    #: A purchase register's descriptions were read, or could not be. Kept apart
+    #: from the deposits for the same reason they are kept apart from the round:
+    #: the two are asked of different documents, either can be attempted on its
+    #: own, and a screen that showed one silence for both taught nobody anything.
+    PURCHASES_READ = "PURCHASES_READ"
     #: The analysis was thrown away and the documents kept. The rounds restart
     #: from one, and without this line the numbering restarts unexplained.
     ANALYSIS_CLEARED = "ANALYSIS_CLEARED"

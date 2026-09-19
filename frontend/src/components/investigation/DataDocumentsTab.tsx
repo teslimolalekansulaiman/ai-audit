@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import { AccountRoles } from './AccountRoles'
+import { PurchasesReview } from './PurchasesReview'
 import { ReceiptsReview } from './ReceiptsReview'
 import { ColumnMapping } from './ColumnMapping'
 import { DocumentPreviewModal } from './DocumentPreviewModal'
@@ -238,6 +239,7 @@ export function DataDocumentsTab({
       <ColumnMapping caseId={caseId} onSettled={onRefresh} />
       <AccountRoles caseId={caseId} onSettled={onRefresh} />
       <ReceiptsReview caseId={caseId} onSettled={onRefresh} />
+      <PurchasesReview caseId={caseId} onSettled={onRefresh} />
 
       {challenged ? (
         <OverrideRequired

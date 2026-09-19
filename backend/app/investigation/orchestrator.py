@@ -38,6 +38,7 @@ from ..rules.registry import (
 )
 from . import bank_accounts, receipts
 from .account_roles import confirmed_roles
+from .deductibility import DEDUCTIBILITY_QUESTION_KEY
 from .enums import (
     CLEAN_STATUSES,
     REGISTER_DATASETS,
@@ -448,7 +449,11 @@ async def build_rule_context(
 
 
 async def _receipt_readings(session: AsyncSession, case_id: uuid.UUID) -> dict[str, dict]:
-    """The bank wordings an auditor has agreed a reading for, by question.
+    """The wordings an auditor has agreed a reading for, by question.
+
+    More than one question is asked of a taxpayer's documents now - what a bank
+    deposit is, and what a purchase line is - and they are kept apart by the key
+    they are stored under rather than by having a store each.
 
     Confirmed only. A reading the model produced and nobody checked is a
     proposal, and a comparison built on proposals would put a figure on the
@@ -459,7 +464,7 @@ async def _receipt_readings(session: AsyncSession, case_id: uuid.UUID) -> dict[s
     if case is None:
         return {}
     found: dict[str, dict] = {}
-    for question in (receipts.RECEIPT_QUESTION.label,):
+    for question in (receipts.RECEIPT_QUESTION.label, DEDUCTIBILITY_QUESTION_KEY):
         held = await receipts.held_for(session, case.taxpayer_id, question)
         found[question] = held.confirmed
     return found

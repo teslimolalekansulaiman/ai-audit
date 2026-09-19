@@ -138,3 +138,37 @@ class TestAClosedListDeclaresItself:
             "never classified"
         )
         assert outcome.skipped_reason
+
+    def test_the_other_registry_holds_its_vocabulary_to_the_same_rule(self):
+        """The registry the spec engine does not reach, checked the same way.
+
+        This is where the defect actually shipped. The check that exists to put
+        restricted expenditure in front of an auditor held seven English words,
+        and on a register written in Arabic it reported a pass over seventy-eight
+        rows it had not read - on a file where thirty-nine of them carried a
+        quarter of the refund being claimed. A guarantee enforced in one of two
+        rule registries is not a guarantee.
+        """
+        import app.rules  # noqa: F401
+        from app.rules.registry import get_rule
+
+        rows = [row(f"PI-{i}", description="مصاريف متنوعة") for i in range(10)]
+        outcome = get_rule("PR-BLK-001").evaluate(case(purchases=rows))
+        assert outcome.status.value == "NOT_RUN", (
+            "a rule whose vocabulary matched nothing reported a verdict on rows it "
+            "never classified"
+        )
+        assert outcome.skipped_reason
+
+    def test_a_vocabulary_never_counts_a_row_it_did_not_match(self):
+        """The arithmetic underneath both. ``evaluated`` is what was classified,
+        which for a list of words is what it matched - it has a yes and no no."""
+        import app.rules  # noqa: F401
+        from app.rules.registry import get_rule
+
+        rows = [row("PI-1", description="Catering for the board")] + [
+            row(f"PI-{i}", description="مصاريف متنوعة") for i in range(2, 11)
+        ]
+        outcome = get_rule("PR-BLK-001").evaluate(case(purchases=rows))
+        assert outcome.records_evaluated == 1
+        assert outcome.metrics["not_classified"] == "9"

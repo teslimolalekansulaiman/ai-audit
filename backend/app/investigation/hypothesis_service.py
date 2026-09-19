@@ -32,6 +32,7 @@ from ..rules.triangle import triangle
 from . import (
     business_service,
     coordinator,
+    deductibility_service,
     discovery,
     enquiry,
     receipts_service,
@@ -358,6 +359,35 @@ async def _receipts_pass(session: AsyncSession, case_id: uuid.UUID, llm: LLMServ
         )
 
 
+async def _purchases_pass(session: AsyncSession, case_id: uuid.UUID, llm: LLMService) -> None:
+    """A purchase register's descriptions read, inside the round.
+
+    Same posture as the deposits: not fatal, and not silent. The check that
+    needs these readings already reports how much of the register it could not
+    classify, so a round that could not read them costs an auditor a figure and
+    never a false pass - which is the whole of what this was built to end.
+    """
+    from .service import record_event
+
+    try:
+        await deductibility_service.run(session, llm, case_id)
+    except LookupError:
+        return
+    except Exception as error:  # noqa: BLE001 - see _receipts_pass
+        await record_event(
+            session,
+            case_id=case_id,
+            event_type=EventType.PURCHASES_READ,
+            title="The purchases were not read",
+            detail={
+                "outcome": "FAILED",
+                "read": "0",
+                "reason": f"The purchase descriptions could not be read: {type(error).__name__}.",
+            },
+            actor="System",
+        )
+
+
 async def _enquire(
     session: AsyncSession,
     case_id: uuid.UUID,
@@ -417,6 +447,7 @@ async def investigate(
     # auditor agreeing the readings - so this is the pass that puts the review
     # in front of them rather than one that changes a figure.
     await _receipts_pass(session, case_id, llm)
+    await _purchases_pass(session, case_id, llm)
 
     # Then read the registers against it. This is the only source that can
     # raise a question on a file where every deterministic check passes, and it

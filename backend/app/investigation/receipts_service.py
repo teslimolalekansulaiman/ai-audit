@@ -36,7 +36,7 @@ from ..ai.investigator import StandInError
 from ..ai.sweep import apply_criteria
 from ..domain.money import quantise
 from ..llm.service import LLMService
-from ..models import AuditCase, Taxpayer
+from ..models import AuditCase
 from . import bank_accounts, receipts
 from .enums import DatasetKind, EventType
 from .models import BankLine, Dataset
@@ -135,7 +135,7 @@ async def _read(session: AsyncSession, llm: LLMService, case_id: uuid.UUID) -> d
             str(case.case_number),
             receipts.RECEIPT_QUESTION,
             receipts.as_lines(outstanding),
-            await _activities(session, case.taxpayer_id),
+            await receipts.activities(session, case.taxpayer_id),
         )
     except StandInError:
         return {
@@ -256,19 +256,6 @@ async def _deposit_lines(session: AsyncSession, case_id: uuid.UUID) -> list[Bank
         .all()
     )
     return [row for row in rows if (row.deposit_amount or 0) > 0]
-
-
-async def _activities(session: AsyncSession, taxpayer_id: uuid.UUID) -> tuple[str, ...]:
-    """What the taxpayer is registered to do.
-
-    Without it, "money received for a supply the taxpayer made" has no business
-    to be about, and the reading would be guessing at the trade.
-    """
-    taxpayer = await session.get(Taxpayer, taxpayer_id)
-    if taxpayer is None:
-        return ()
-    await session.refresh(taxpayer, ["activities"])
-    return tuple(item.activity_code for item in sorted(taxpayer.activities, key=lambda a: a.position))
 
 
 async def view(session: AsyncSession, case_id: uuid.UUID) -> dict:

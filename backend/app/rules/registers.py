@@ -13,6 +13,7 @@ from decimal import Decimal
 from ..domain.documents import DocumentKind
 from ..domain.money import quantise
 from ..domain.money import total as sum_money
+from ..investigation.deductibility import DEDUCTIBILITY_QUESTION_KEY
 from ..investigation.enums import DatasetKind, RuleCategory, RuleStatus, Severity
 from .registry import (
     ExceptionRecord,
@@ -26,17 +27,47 @@ from .registry import (
     rule,
 )
 
-#: Descriptions that suggest input VAT which may not be deductible. An
-#: indicator for the auditor, never a conclusion - the register has no
-#: tax-treatment field to confirm it.
+#: The fast path for descriptions this check can recognise without a model.
+#:
+#: A hit is an indicator. A miss is silence - not a clean line - and that is the
+#: whole of what went wrong here: run over a register written in Arabic this
+#: matched nothing and the rule reported a pass over seventy-eight rows it had
+#: not read, on a file where thirty-nine of them carried a quarter of the refund
+#: claimed. What a list can contribute is a cheap yes; it has no no. So the rule
+#: below counts what was actually classified and reports the rest, and the
+#: judgement itself lives in ``app/investigation/deductibility.py``.
 _BLOCKED_HINTS = re.compile(
     r"\b(entertain\w*|catering|restaurant|hospitality|staff\s+meal|club|leisure)\b", re.IGNORECASE
 )
+
+#: What put a line in front of the auditor, recorded on the finding. A verdict
+#: against the criteria and a word that happened to appear are not the same
+#: quality of evidence and should not read as though they were.
+_BY_WORD = "matched this check's word list"
 _IMPORT_HINTS = re.compile(r"\b(import\w*|customs|shipment|freight\s+inbound)\b", re.IGNORECASE)
 
 
 def _view(ctx: RuleContext, kind: DatasetKind) -> RegisterView:
     return ctx.register(kind)
+
+
+def _and(verdict: str, limitation: str) -> str:
+    return f"{verdict} {limitation}" if limitation else verdict
+
+
+def _unclassified(unread: int, described: int) -> str:
+    """What the check could not read, said only where there is some.
+
+    The sentence rule 2 is about. A verdict over part of a population and a
+    verdict over all of it look identical on a screen, and only one of them
+    means what an auditor takes it to mean.
+    """
+    if not unread:
+        return ""
+    return (
+        f"{unread} of the {described} description(s) here could not be classified at all, so "
+        "this is what was found among those that could rather than what is on the file."
+    )
 
 
 def _exception(
@@ -710,22 +741,73 @@ _register_rules(DatasetKind.PURCHASE_REGISTER, "PR", "purchase", Severity.MEDIUM
         RuleCategory.PURCHASE,
         frozenset({DatasetKind.PURCHASE_REGISTER}),
         Severity.MEDIUM,
-        "Descriptions mentioning entertainment, catering or similar. An indicator only: the "
-        "register has no field confirming deductibility, so this cannot be a conclusion.",
+        "Descriptions read for expenditure whose deductibility has to be established before the "
+        "input tax on it is allowed. An indicator only: the register has no field confirming "
+        "deductibility, so this cannot be a conclusion. Reports how much of the register nothing "
+        "could classify, because a list of words that matches nothing has read nothing.",
         evidence_hints=(DocumentKind.PURCHASE_INVOICE, DocumentKind.CONTRACT),
         regulatory_tags=("input tax", "non-deductible", "blocked expenses"),
     )
 )
 def blocked_input_vat(ctx: RuleContext) -> RuleOutcome:
     view = ctx.register(DatasetKind.PURCHASE_REGISTER)
-    hits = [r for r in view.rows if r.description and _BLOCKED_HINTS.search(r.description)]
-    if not hits:
-        return passed("No descriptions suggesting non-deductible input VAT.", evaluated=len(view.rows))
-    vat = sum_money(r.vat_charged for r in hits)
+    described = [r for r in view.rows if (r.description or "").strip()]
+    if not described:
+        return not_run(
+            f"No line on this purchase register of {len(view.rows)} carries a description, so "
+            "there is nothing for this check to read."
+        )
+
+    # A reading first, the word list second, and neither counts a line it could
+    # not speak to. An auditor's confirmed verdict beats a word that happened to
+    # appear in the same line, which is why the reading is asked for first even
+    # where the list would have matched.
+    flagged: list[tuple[object, str]] = []
+    classified = 0
+    for row in described:
+        read = ctx.reading(DEDUCTIBILITY_QUESTION_KEY, row.description)
+        if read is not None and not getattr(read, "is_unclear", True):
+            classified += 1
+            if getattr(read, "engages", False):
+                flagged.append((row, getattr(read, "reason", "") or "read against the criteria"))
+        elif _BLOCKED_HINTS.search(row.description or ""):
+            classified += 1
+            flagged.append((row, _BY_WORD))
+    unread = len(described) - classified
+    metrics = {
+        "descriptions": str(len(described)),
+        "classified": str(classified),
+        "not_classified": str(unread),
+    }
+
+    if not classified:
+        return not_run(
+            f"Nothing could classify any of the {len(described)} description(s) on this "
+            "register. The word list this check falls back on matched none of them, and a list "
+            "of words that matches nothing has read nothing rather than found nothing - so this "
+            "is what was not tested, not a register with no such expenditure in it."
+        )
+
+    if not flagged:
+        return passed(
+            _and(
+                f"None of the {classified} description(s) that could be classified describes "
+                "expenditure whose deductibility has to be established.",
+                _unclassified(unread, len(described)),
+            ),
+            evaluated=classified,
+            **metrics,
+        )
+
+    rows = [row for row, _ in flagged]
     return RuleOutcome(
         RuleStatus.WARNING,
-        f"{len(hits)} purchase(s) described in terms that often indicate non-deductible input VAT.",
-        records_evaluated=len(view.rows),
+        _and(
+            f"{len(flagged)} purchase(s) describe expenditure whose deductibility has to be "
+            "established before the input tax on it is allowed.",
+            _unclassified(unread, len(described)),
+        ),
+        records_evaluated=classified,
         exceptions=[
             ExceptionRecord(
                 r.reference,
@@ -733,6 +815,7 @@ def blocked_input_vat(ctx: RuleContext) -> RuleOutcome:
                     "description": r.description or "",
                     "amount_excl_vat": str(r.amount_excl_vat),
                     "vat_charged": str(r.vat_charged),
+                    "why_it_is_here": basis,
                     "status": "INDICATOR ONLY",
                 },
                 amount=r.amount_excl_vat,
@@ -740,10 +823,11 @@ def blocked_input_vat(ctx: RuleContext) -> RuleOutcome:
                 row_id=r.row_id,
                 dataset_id=view.dataset_id,
             )
-            for r in hits
+            for r, basis in flagged
         ],
-        amount_affected=sum_money(r.amount_excl_vat for r in hits),
-        vat_impact=vat,
+        amount_affected=sum_money(r.amount_excl_vat for r in rows),
+        vat_impact=sum_money(r.vat_charged for r in rows),
+        metrics=metrics,
     )
 
 

@@ -3,6 +3,7 @@
 import { ApiError } from '../lib/api'
 import type {
   AccountRoleWorkView,
+  PurchasesView,
   ReceiptsView,
   AgentFinding, AgentRun, AskKind, AssessmentView, AuditReport, AuditorDecisionKind,
   ConfirmationResult, IssueAsk, ReviewCompleted, ReviewStatus,
@@ -378,6 +379,38 @@ export const investigationApi = {
     reason = '',
   ): Promise<{ key: string; label: string; confirmed: boolean }> {
     return request(`/cases/${caseId}/investigation/receipts/${encodeURIComponent(key)}/label`, {
+      method: 'POST',
+      body: JSON.stringify({ label, reason }),
+    })
+  },
+
+  /**
+   * Every distinct description on the purchase register, and what it was read as.
+   *
+   * The screen behind the check that looks for expenditure whose deductibility
+   * has to be established. Until these are settled that check reports how much
+   * of the register nothing could classify — honest, and not useful.
+   */
+  purchases(caseId: string): Promise<PurchasesView> {
+    return request(`/cases/${caseId}/investigation/purchases`)
+  },
+
+  /** Agrees a set of readings. Nothing counts in the check until this. */
+  confirmPurchases(caseId: string, keys: string[]): Promise<{ confirmed: number }> {
+    return request(`/cases/${caseId}/investigation/purchases/confirm`, {
+      method: 'POST',
+      body: JSON.stringify({ keys }),
+    })
+  },
+
+  /** The auditor disagreeing with a reading, which is why it is shown. */
+  labelPurchase(
+    caseId: string,
+    key: string,
+    label: string,
+    reason = '',
+  ): Promise<{ key: string; label: string; confirmed: boolean }> {
+    return request(`/cases/${caseId}/investigation/purchases/${encodeURIComponent(key)}/label`, {
       method: 'POST',
       body: JSON.stringify({ label, reason }),
     })

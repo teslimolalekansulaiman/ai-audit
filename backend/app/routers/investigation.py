@@ -31,6 +31,7 @@ from ..investigation import (
     breakdown,
     chat_service,
     completeness,
+    deductibility_service,
     docx_template,
     hypothesis_service,
     mappings,
@@ -46,6 +47,7 @@ from ..investigation import outcome as outcome_service
 from ..investigation import report as report_service
 from ..investigation import schemas as S
 from ..investigation.breakdown import Figure
+from ..investigation.deductibility import DEDUCTIBILITY_QUESTION_KEY
 from ..investigation.enums import (
     AccountSource,
     ClassifiedBy,
@@ -1285,6 +1287,82 @@ async def relabel_receipt(
     )
     if row is None:
         raise HTTPException(http_status.HTTP_404_NOT_FOUND, "no reading for that wording")
+    await session.commit()
+    return {"key": key, "label": row.label, "confirmed": row.confirmed}
+
+
+@router.get("/purchases")
+async def read_purchases(case_id: uuid.UUID, session: AsyncSession = Depends(get_session)):
+    """What each distinct purchase description was read as, for the auditor to settle.
+
+    The screen behind the check that looks for expenditure whose deductibility
+    has to be established. Until these are settled that check reports how much
+    of the register nothing could classify, which is the honest answer and not
+    a useful one - this is where it stops being the answer.
+
+    Opening it is what triggers the reading, as it is for the deposits, and for
+    the same reason: a review screen with nothing on it and a button to fill it
+    is a worse version of the same trip.
+    """
+    await _require_case(session, case_id)
+    llm, _ = build_traced_llm_service()
+    try:
+        await deductibility_service.run(session, llm, case_id)
+        view = await deductibility_service.view(session, case_id)
+    except LookupError as error:
+        raise HTTPException(http_status.HTTP_404_NOT_FOUND, str(error)) from error
+    await session.commit()
+    return view
+
+
+@router.post("/purchases/confirm")
+async def confirm_purchases(
+    case_id: uuid.UUID,
+    payload: ReceiptConfirmBody,
+    actor: Actor,
+    session: AsyncSession = Depends(get_session),
+):
+    """Agrees a set of readings. Nothing counts in the check until this."""
+    case = await _require_case(session, case_id)
+    changed = await receipts.confirm(
+        session,
+        case.taxpayer_id,
+        DEDUCTIBILITY_QUESTION_KEY,
+        payload.keys,
+        by=actor,
+    )
+    await session.commit()
+    return {"confirmed": changed}
+
+
+@router.post("/purchases/{key}/label")
+async def relabel_purchase(
+    case_id: uuid.UUID,
+    key: str,
+    payload: ReceiptLabelBody,
+    actor: Actor,
+    session: AsyncSession = Depends(get_session),
+):
+    """The auditor disagreeing with a reading, which is why it is shown."""
+    case = await _require_case(session, case_id)
+    try:
+        label = Label(payload.label.strip().upper())
+    except ValueError as error:
+        raise HTTPException(
+            http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            f"{payload.label!r} is not one of {', '.join(item.value for item in Label)}.",
+        ) from error
+    row = await receipts.relabel(
+        session,
+        case.taxpayer_id,
+        DEDUCTIBILITY_QUESTION_KEY,
+        key,
+        label,
+        by=actor,
+        reason=payload.reason.strip(),
+    )
+    if row is None:
+        raise HTTPException(http_status.HTTP_404_NOT_FOUND, "no reading for that description")
     await session.commit()
     return {"key": key, "label": row.label, "confirmed": row.confirmed}
 

@@ -151,8 +151,20 @@ class Reading:
     confirmed: bool = False
 
     @property
-    def is_consideration(self) -> bool:
+    def engages(self) -> bool:
+        """Whether the criteria reached this wording, whatever they asked.
+
+        The neutral name, because the store is per question and the questions
+        are not all about money arriving: one asks whether a deposit is payment
+        for a supply, another whether a purchase is expenditure an auditor has
+        to satisfy themselves about. Both get the same four labels.
+        """
         return self.label is Label.ENGAGES
+
+    @property
+    def is_consideration(self) -> bool:
+        """Rule 22's name for the same answer."""
+        return self.engages
 
     @property
     def is_excluded(self) -> bool:
@@ -187,6 +199,24 @@ class Held:
     def awaiting(self) -> tuple[Reading, ...]:
         """Read and not yet agreed. Shown, and counted in nothing."""
         return tuple(read for read in self.readings.values() if not read.confirmed)
+
+
+async def activities(session: AsyncSession, taxpayer_id: uuid.UUID) -> tuple[str, ...]:
+    """What the taxpayer is registered to do.
+
+    Every question asked of a document needs it. Without it, "money received for
+    a supply the taxpayer made" has no business to be about and "expenditure for
+    the taxable activity" has no activity, and both readings would be guessing
+    at the trade - a celebration cake is a different question at a school and at
+    a bakery.
+    """
+    from ..models import Taxpayer
+
+    taxpayer = await session.get(Taxpayer, taxpayer_id)
+    if taxpayer is None:
+        return ()
+    await session.refresh(taxpayer, ["activities"])
+    return tuple(item.activity_code for item in sorted(taxpayer.activities, key=lambda a: a.position))
 
 
 async def held_for(session: AsyncSession, taxpayer_id: uuid.UUID, question: str) -> Held:

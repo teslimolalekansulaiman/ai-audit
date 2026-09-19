@@ -1611,6 +1611,35 @@ export interface ReceiptWording {
   accountEstablished: boolean
 }
 
+/** One distinct purchase description, and what it was read as. */
+export interface PurchaseWording {
+  key: string
+  wording: string
+  /** How many purchase lines carry this description. */
+  lines: number
+  /** What those lines come to, and the input tax on them. Python's, never the
+   *  model's — the reading says what a line is and the rows say what it cost. */
+  amount: string
+  vat: string
+  /** ENGAGES / NOT_ENGAGED / EXCLUDED / UNCLEAR, or empty where unread. */
+  label: string
+  reason: string
+  confirmed: boolean
+}
+
+export interface PurchasesView {
+  wordings: PurchaseWording[]
+  /** Read and not yet agreed. The check counts none of these. */
+  awaitingReview: number
+  /** Not read at all. */
+  unread: number
+  /** Everything the check cannot speak to until it is settled — which is the
+   *  figure the whole gap was about. A register with nothing read is not a
+   *  register with nothing in it. */
+  notClassified: number
+  lastRead: ReceiptsLastRead | null
+}
+
 /** An account established as the taxpayer's, and on what basis. */
 export interface TaxpayerBankAccount {
   reference: string
