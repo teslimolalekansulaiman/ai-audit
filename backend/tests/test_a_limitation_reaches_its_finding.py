@@ -27,22 +27,34 @@ So the sign observation names nothing. What it says is that every amount on
 this document carries its sign unexamined, so what it explains is every finding
 that reports one - decided when the finding is made, which is a thing that
 cannot drift out of step with a rule catalogue.
+
+Emptying that list had a cost that was not noticed until the screens were read:
+the finding cards built their caveats from it too. The rule verdicts gained the
+explanation and the cards silently lost it, which is the wrong way round - the
+cards are what an auditor reads first, and on the case above they showed five
+findings, four of them made entirely of the sign, and not one caveat between
+them. So the cards ask through the same function, per issue, matched on the
+documents the issue's rule actually read.
 """
 
 from __future__ import annotations
 
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 
 from app.domain.documents import DocumentKind
-from app.investigation.enums import DatasetKind
+from app.investigation.consolidation import ConsolidatedIssue
+from app.investigation.enums import DatasetKind, Severity
+from app.investigation.service import _explains
 from app.rules.profile import (
     DocumentObservation,
     ObservationKind,
     Reach,
     qualifying,
 )
+from app.rules.rulebook import rulebook
 
 PURCHASES = frozenset({DatasetKind.PURCHASE_REGISTER})
 SALES = frozenset({DatasetKind.SALES_REGISTER})
@@ -209,3 +221,80 @@ class TestTheObservationCarriesWhatBothRegistriesNeed:
         found = _sign(negative_register, DocumentKind.PURCHASE_REGISTER)
         assert not found.suppresses
         assert found.covers == frozenset()
+
+
+class TestTheFindingCardsAskTheSameQuestion:
+    """The half of the screen the rule outcomes do not reach.
+
+    A finding card is a consolidated issue - one cause and every transaction
+    under it - and it is the first thing an auditor opens. It carries its own
+    caveat line, which used to be filled from the observation's list of rule
+    ids. Emptying that list to fix the rules emptied the cards, so the case that
+    started all of this showed:
+
+        High    Material purchase reconciliation difference   171,508.68
+        Medium  Transactions reported in the incorrect period  96,201.15
+        Medium  Period is a net refund position                75,307.53
+        Medium  Adjustments to earlier supplies              -596,001.47
+
+    against a register that ties to the return to twelve halalas, with nothing
+    on any of the four saying so.
+    """
+
+    def issue(self, rule_id: str, *, amount: str | None = None) -> ConsolidatedIssue:
+        return ConsolidatedIssue(
+            key=f"{rule_id}|one-shape",
+            rule_id=rule_id,
+            domain="purchases",
+            severity=Severity.HIGH,
+            phase=1,
+            description="Declared purchases do not agree with the purchase register.",
+            remediation="Ask for the general ledger.",
+            required_documents=(),
+            members=[SimpleNamespace(amount_sar=Decimal(amount))] if amount else [],
+        )
+
+    def explains(self, issues, limitations=None):
+        return _explains(issues, limitations if limitations is not None else [sign()], rulebook())
+
+    def test_a_card_claiming_money_carries_the_explanation(self):
+        issue = self.issue("VAT-MATH-021", amount="171508.68")
+        assert self.explains([issue])[issue.key] == [sign().consequence]
+
+    def test_the_registry_the_reconciliation_rules_live_in_is_reached(self):
+        """RC-PUR-001 is not in the spec rulebook at all, and its inputs are
+        named as datasets rather than documents. Asking only one of the two
+        registries is how two of the four findings stayed uncovered."""
+        issue = self.issue("RC-PUR-001", amount="1143391.32")
+        assert self.explains([issue])[issue.key] == [sign().consequence]
+
+    def test_a_card_claiming_no_money_is_left_alone(self):
+        issue = self.issue("PR-CMP-001")
+        assert self.explains([issue]) == {}
+
+    def test_a_card_about_a_document_the_limitation_is_not_about(self):
+        issue = self.issue("DUP-001", amount="5000.00")
+        assert self.explains([issue]) == {}
+
+    def test_two_shapes_of_one_rule_are_answered_separately(self):
+        """The map is keyed by the issue, not by its rule: consolidation can
+        raise the same rule twice, and one of the two may claim no figure."""
+        with_money = self.issue("VAT-MATH-021", amount="171508.68")
+        without = ConsolidatedIssue(
+            key="VAT-MATH-021|another-shape",
+            rule_id="VAT-MATH-021",
+            domain="purchases",
+            severity=Severity.HIGH,
+            phase=1,
+            description="The same rule, a different shape.",
+            remediation="Ask for the general ledger.",
+            required_documents=(),
+            members=[],
+        )
+        explains = self.explains([with_money, without])
+        assert with_money.key in explains
+        assert without.key not in explains
+
+    def test_a_rule_the_catalogue_has_never_heard_of_is_not_an_error(self):
+        issue = self.issue("PR-SOMETHING-NEW-042", amount="100.00")
+        assert self.explains([issue]) == {}

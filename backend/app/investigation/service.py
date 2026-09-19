@@ -24,10 +24,11 @@ from ..domain.money import MaterialityPolicy, quantise
 from ..domain.spreadsheet import SpreadsheetError, checksum, inspect_workbook
 from ..models import AuditCase, CaseDocument, Taxpayer
 from ..rules.coverage import DocumentCoverage
+from ..rules.profile import qualifies_for
 from ..rules.recon_catalogue import CATALOGUE, Blocker, spec_for
 from ..rules.recon_runner import missing_documents, unmet
-from ..rules.registry import RuleContext
-from ..rules.rulebook import Phase, rulebook
+from ..rules.registry import RuleContext, get_rule
+from ..rules.rulebook import Phase, Rulebook, rulebook
 from ..rules.transactions import Comparison
 from ..rules.triangle import Triangle, triangle
 from . import completeness, matching, next_action, progress, reassessment
@@ -4779,23 +4780,15 @@ async def exception_log(
         found = await exception_log_service.read(session, case_id, phase=wanted)
         result, held, counts, observed, covered = None, set(), {}, [], []
 
-    # An issue whose rule fires because of what the file is, rather than what
-    # the taxpayer did, is shown with that explanation on it. More than one can
-    # apply - a scrubbed identifier is why the rule fired at all, a negative
-    # register is why its amounts read the way they do - so they accumulate
-    # rather than the last one winning.
-    explains: dict[str, list[str]] = {}
-    for observation in observed:
-        for rule_id in observation.qualifies:
-            explains.setdefault(rule_id, []).append(observation.consequence)
-
     book = rulebook()
+    issues = consolidate(found)
+    explains = _explains(issues, observed, book)
     view = S.ExceptionLogView(
         phase=phase,
         documents_held=sorted(held, key=lambda kind: kind.value),
         observations=[S.DocumentObservationOut.model_validate(o.as_dict()) for o in observed],
         coverage=[_coverage_out(document) for document in covered],
-        issues=[_issue_out(issue, explains) for issue in consolidate(found)],
+        issues=[_issue_out(issue, explains) for issue in issues],
         exceptions=[
             S.SpecExceptionOut.model_validate(row, from_attributes=True)
             for row in exception_log_service.for_display(found)
@@ -4915,6 +4908,44 @@ def _coverage_out(found: DocumentCoverage) -> S.DocumentCoverageOut:
     )
 
 
+def _explains(
+    issues: Sequence[ConsolidatedIssue], limitations: Sequence[object], book: Rulebook
+) -> dict[str, list[str]]:
+    """What the file's own limitations say about each issue on the log.
+
+    An issue whose rule fires because of what the file is, rather than what the
+    taxpayer did, is shown with that explanation on it. More than one can apply
+    - a scrubbed identifier is why the rule fired at all, a negative register is
+    why its amounts read the way they do - so they accumulate rather than the
+    last one winning.
+
+    This used to read the observation's own list of rule ids, which is the half
+    of the problem that could not be fixed by keeping the list better: the
+    all-negative register explains any finding that reports a figure, and which
+    findings those are is decided when the finding is made. So the selection is
+    asked for per issue, through the same function the two rule registries use,
+    and an issue is matched on the documents its rule actually read - by
+    document for a spec rule, by dataset for a rulebook one, because the two
+    registries name their inputs differently and a map between them would be
+    one more thing to keep in step.
+    """
+    explains: dict[str, list[str]] = {}
+    for issue in issues:
+        spec_rule = book.get(issue.rule_id)
+        rulebook_rule = get_rule(issue.rule_id)
+        for limitation in qualifies_for(
+            limitations,
+            rule_id=issue.rule_id,
+            documents=spec_rule.required_documents if spec_rule is not None else frozenset(),
+            datasets=rulebook_rule.spec.requires if rulebook_rule is not None else frozenset(),
+            reports_a_figure=issue.exposure is not None,
+        ):
+            said = explains.setdefault(issue.key, [])
+            if limitation.consequence not in said:
+                said.append(limitation.consequence)
+    return explains
+
+
 def _issue_out(
     issue: ConsolidatedIssue, explains: dict[str, list[str]] | None = None
 ) -> S.ConsolidatedIssueOut:
@@ -4938,7 +4969,7 @@ def _issue_out(
         owners=list(issue.owners),
         still_present=issue.still_present,
         unconfirmed_reason=issue.unconfirmed_reason,
-        qualified_by=list((explains or {}).get(issue.rule_id, ())),
+        qualified_by=list((explains or {}).get(issue.key, ())),
         references=list(issue.references),
         member_ids=[m.id for m in issue.members],
     )

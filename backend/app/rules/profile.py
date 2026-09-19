@@ -211,6 +211,35 @@ def qualifying(
     been reached by a list however carefully it was kept.
     """
     said: list[str] = []
+    for limitation in qualifies_for(
+        limitations,
+        rule_id=rule_id,
+        documents=documents,
+        datasets=datasets,
+        reports_a_figure=reports_a_figure,
+    ):
+        if limitation.statement not in said:
+            said.append(limitation.statement)
+    return tuple(said)
+
+
+def qualifies_for(
+    limitations: Sequence[DocumentObservation],
+    *,
+    rule_id: str,
+    documents: frozenset[DocumentKind] = frozenset(),
+    datasets: frozenset[DatasetKind] = frozenset(),
+    reports_a_figure: bool = False,
+) -> tuple[DocumentObservation, ...]:
+    """The limitations that explain one finding, as the observations themselves.
+
+    Separate from :func:`qualifying` because the screens want different
+    sentences off the same selection. Beside a rule's own verdict the useful
+    half is the statement - what the file is. On a finding card, where the next
+    thing the auditor does is decide what to ask for, it is the consequence.
+    Deriving the choice twice is how the two drift apart.
+    """
+    found: list[DocumentObservation] = []
     for limitation in limitations:
         # Whichever reach, the limitation has to be about a document the rule
         # actually read. Both registers raise the same kinds of observation and
@@ -228,9 +257,8 @@ def qualifying(
                 continue
         elif not reports_a_figure:
             continue
-        if limitation.statement not in said:
-            said.append(limitation.statement)
-    return tuple(said)
+        found.append(limitation)
+    return tuple(found)
 
 
 def profile(ctx: RuleContext) -> list[DocumentObservation]:
