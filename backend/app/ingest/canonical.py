@@ -102,6 +102,19 @@ class CanonicalField:
     #: from availability, which is about whether the document could carry the
     #: fact at all.
     expected: bool = True
+    #: Other fields whose binding makes this one redundant. Where every one of
+    #: them is bound, nothing downstream reads this field, so asking an auditor
+    #: which column it is blocks the case on an answer that cannot move a
+    #: figure. Declared on the field rather than branched on in the mapper,
+    #: because the fact belongs to the schema: the parser's own first line says
+    #: a statement with separate money-in and money-out columns never consults
+    #: its direction marker.
+    moot_when: tuple[str, ...] = ()
+    #: What the field is for, in an auditor's words. Shown on the confirmation
+    #: screen, where a bare field name and a row of headings is a puzzle rather
+    #: than a question. Empty where the name says it - nobody needs "invoice
+    #: date" explained - and written where it does not.
+    purpose: str = ""
     #: Header text a real file might use. Matched case- and punctuation-blind.
     aliases: tuple[str, ...] = ()
 
@@ -126,6 +139,8 @@ def _f(
     expected: bool = True,
     stored_as: str = "",
     availability: Availability = Availability.IN_DOCUMENT,
+    moot_when: tuple[str, ...] = (),
+    purpose: str = "",
 ) -> CanonicalField:
     # By keyword: the dataclass has grown a field between two others before,
     # and a positional call silently put the alias tuple in the wrong slot.
@@ -136,6 +151,8 @@ def _f(
         stored_as=stored_as,
         availability=availability,
         expected=expected,
+        moot_when=moot_when,
+        purpose=purpose,
         aliases=aliases,
     )
 
@@ -170,6 +187,8 @@ _NAME_WORDS: tuple[str, ...] = ("name", "")
 def _party_aliases(side: str, words: tuple[str, ...]) -> tuple[str, ...]:
     """Every way a system might write "<party> <identifier>"."""
     return tuple(f"{party} {word}".strip() for party in _PARTY_WORDS[side] for word in words)
+
+
 #: What an Arabic column heading is *of*. A statement heads its date column
 #: تاريخها - "its date", the row being the thing it belongs to - and its
 #: description column وصف العملية, "description of the transaction". Neither is
@@ -186,7 +205,7 @@ _AR_SUFFIXES = ("ها", "ه")
 
 
 def _ar_of(*heads: str) -> tuple[str, ...]:
-    """"<head>", "<head> <subject>" and "<head>ها", for each head given."""
+    """ "<head>", "<head> <subject>" and "<head>ها", for each head given."""
     found: list[str] = []
     for head in heads:
         found.append(head)
@@ -335,6 +354,7 @@ def _trade_fields() -> tuple[CanonicalField, ...]:
         _f("line_type", FieldType.TEXT, *_SHARED_LINE_TYPE, expected=False),
     )
 
+
 SALES_FIELDS: tuple[CanonicalField, ...] = (
     _f(
         "invoice_number",
@@ -371,7 +391,9 @@ SALES_FIELDS: tuple[CanonicalField, ...] = (
     # Declared so a rule needing it reports that it did not run, rather than
     # passing on evidence the file never held.
     _f(
-        "supply_category", FieldType.CATEGORY, *_SHARED_CATEGORY,
+        "supply_category",
+        FieldType.CATEGORY,
+        *_SHARED_CATEGORY,
         expected=False,
     ),
     _f("vat_rate", FieldType.RATE, *_SHARED_RATE, expected=False),
@@ -484,7 +506,10 @@ PURCHASE_FIELDS: tuple[CanonicalField, ...] = (
     # Declared so a rule needing it reports that it did not run, rather than
     # passing on evidence the file never held.
     _f(
-        "supply_category", FieldType.CATEGORY, *_SHARED_CATEGORY, expected=False,
+        "supply_category",
+        FieldType.CATEGORY,
+        *_SHARED_CATEGORY,
+        expected=False,
     ),
     _f("net_consideration", FieldType.MONEY, *_SHARED_NET, need=Need.REQUIRED, stored_as="amount_excl_vat"),
     _f(
@@ -605,6 +630,12 @@ BANK_FIELDS: tuple[CanonicalField, ...] = (
         "remitter",
         "originator",
         "against account",
+        purpose=(
+            "Who the money came from or went to, where the statement gives it a column "
+            "of its own. Without it a receipt cannot be traced to the payment that "
+            "answers it, and money arriving from one party and leaving to the same one "
+            "cannot be measured."
+        ),
     ),
     _f(
         "deposit_amount",
@@ -643,6 +674,11 @@ BANK_FIELDS: tuple[CanonicalField, ...] = (
     # amount column with the direction beside it; without reading that column,
     # every movement lands as a deposit and the whole bank reconciliation is
     # wrong in one direction while looking perfectly well-formed.
+    #
+    # And moot the rest of the time. Where the file gives money in and money
+    # out their own columns the parser never consults this - its first line
+    # returns both amounts untouched - so a statement of that shape was being
+    # held at a confirmation screen over a column nothing would read.
     _f(
         "direction",
         FieldType.CATEGORY,
@@ -655,6 +691,12 @@ BANK_FIELDS: tuple[CanonicalField, ...] = (
         "cr dr",
         "movement type",
         "نوع الحركة",
+        moot_when=("deposit_amount", "withdrawal_amount"),
+        purpose=(
+            "Some banks put money in and money out in one column with a Dr/Cr marker "
+            "beside it. This is that marker, and a statement with separate columns does "
+            "not need one."
+        ),
     ),
     _f(
         "running_balance",
@@ -665,8 +707,28 @@ BANK_FIELDS: tuple[CanonicalField, ...] = (
         "ledger balance",
         "الرصيد",
     ),
-    _f("opening_balance", FieldType.MONEY, "opening balance", "brought forward", "b/f", "الرصيد الافتتاحي"),
-    _f("closing_balance", FieldType.MONEY, "closing balance", "carried forward", "c/f", "الرصيد الختامي"),
+    _f(
+        "opening_balance",
+        FieldType.MONEY,
+        "opening balance",
+        "brought forward",
+        "b/f",
+        "الرصيد الافتتاحي",
+        purpose=(
+            "The balance the statement starts from. With it and the closing balance the "
+            "movements can be walked from one end of the period to the other, which is "
+            "what proves no transaction has been left out of the file."
+        ),
+    ),
+    _f(
+        "closing_balance",
+        FieldType.MONEY,
+        "closing balance",
+        "carried forward",
+        "c/f",
+        "الرصيد الختامي",
+        purpose="The balance the statement ends at, which the walk has to arrive at.",
+    ),
 )
 
 # ----------------------------------------------------------------- trial balance

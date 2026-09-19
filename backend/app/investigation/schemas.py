@@ -422,6 +422,9 @@ class FieldBindingOut(Model):
     candidates: list[MappingCandidateOut] = []
     #: Why it could not be settled, in words an auditor can act on.
     note: str = ""
+    #: What the field is for. Empty where its name already says it; written for
+    #: the ones an auditor could not be expected to know without being told.
+    purpose: str = ""
 
 
 class SheetMappingOut(Model):

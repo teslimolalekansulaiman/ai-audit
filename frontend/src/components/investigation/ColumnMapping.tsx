@@ -15,7 +15,7 @@
  * precisely the moment a column has moved under you.
  */
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import { count, documentLabel, humanise } from '../../investigation/display'
 import type { FieldBinding, MappingWorkView, SheetMapping } from '../../investigation/types'
@@ -94,6 +94,17 @@ function SheetCard({
 
   const answered = sheet.needsConfirmation.every((binding) => binding.field in choices)
 
+  // Which columns are spoken for already. Every field is offered every column,
+  // because the mapper is occasionally wrong — but on this sheet five of them
+  // were bound at full confidence and were being offered as though free.
+  const taken = useMemo(() => {
+    const map = new Map<number, string>()
+    for (const binding of sheet.bindings) {
+      if (binding.columnIndex !== null) map.set(binding.columnIndex, binding.field)
+    }
+    return map
+  }, [sheet.bindings])
+
   async function save() {
     setSaving(true)
     setProblem(null)
@@ -132,6 +143,7 @@ function SheetCard({
           <FieldRow
             key={binding.field}
             binding={binding}
+            taken={taken}
             headers={sheet.headers}
             chosen={choices[binding.field]}
             onChoose={(column) => setChoices((current) => ({ ...current, [binding.field]: column }))}
@@ -160,13 +172,25 @@ function SheetCard({
   )
 }
 
+/**
+ * Below this, the mapper had a candidate but would not act on it — which is
+ * exactly the case where "not in this file" is the likely answer, so it leads.
+ * Above it there is a column worth proposing and the candidates lead instead.
+ * The same number the mapper uses to decide whether to ask at all.
+ */
+const CONFIDENT = 0.85
+
 function FieldRow({
   binding,
+  taken,
   headers,
   chosen,
   onChoose,
 }: {
   binding: FieldBinding
+  /** Column index → the field already bound to it. Offering one of these would
+   *  take a column away from a field that is already correctly mapped. */
+  taken: Map<number, string>
   headers: string[]
   chosen: number | null | undefined
   onChoose: (column: number | null) => void
@@ -175,6 +199,16 @@ function FieldRow({
   // plausible; the rest of the sheet after, because occasionally it is wrong.
   const suggested = binding.candidates.map((candidate) => candidate.columnIndex)
   const others = headers.map((_, index) => index).filter((index) => !suggested.includes(index))
+  const best = binding.candidates.reduce((top, c) => Math.max(top, c.confidence), 0)
+  const absentIsLikely = best < CONFIDENT
+
+  const absent = (
+    <ColumnButton
+      label="Not in this file"
+      selected={chosen === null}
+      onClick={() => onChoose(null)}
+    />
+  )
 
   return (
     <div className="px-4 py-3">
@@ -189,6 +223,12 @@ function FieldRow({
           }
         />
       </div>
+      {/* What the field is for, before what the mapper made of it. A field name
+          and a row of the file's own headings is a puzzle; the same thing with
+          a sentence under it is a question somebody can answer. */}
+      {binding.purpose ? (
+        <p className="mt-1 text-xs leading-relaxed text-slate-600">{binding.purpose}</p>
+      ) : null}
       {/* An English sentence with the file's own headings quoted inside it.
           Stated left-to-right so the sentence keeps its shape whichever way
           the headings run. */}
@@ -199,11 +239,13 @@ function FieldRow({
       ) : null}
 
       <div className="mt-2 flex flex-wrap gap-1.5">
+        {absentIsLikely ? absent : null}
         {binding.candidates.map((candidate) => (
           <ColumnButton
             key={candidate.columnIndex}
             label={candidate.header || `Column ${candidate.columnIndex + 1}`}
             hint={`${Math.round(candidate.confidence * 100)}% match`}
+            boundTo={taken.get(candidate.columnIndex)}
             selected={chosen === candidate.columnIndex}
             onClick={() => onChoose(candidate.columnIndex)}
           />
@@ -212,15 +254,12 @@ function FieldRow({
           <ColumnButton
             key={index}
             label={headers[index] || `Column ${index + 1}`}
+            boundTo={taken.get(index)}
             selected={chosen === index}
             onClick={() => onChoose(index)}
           />
         ))}
-        <ColumnButton
-          label="Not in this file"
-          selected={chosen === null}
-          onClick={() => onChoose(null)}
-        />
+        {absentIsLikely ? null : absent}
       </div>
     </div>
   )
@@ -229,23 +268,32 @@ function FieldRow({
 function ColumnButton({
   label,
   hint,
+  boundTo,
   selected,
   onClick,
 }: {
   label: string
   hint?: string
+  /** The field already bound to this column, where one is. */
+  boundTo?: string
   selected: boolean
   onClick: () => void
 }) {
+  // A column already bound is shown rather than hidden — the mapper is
+  // occasionally wrong and the auditor has to be able to overrule it — but it
+  // says what it is spoken for, because choosing it takes the column away from
+  // a field that is currently correct and nothing else on the screen says so.
   return (
     <button
       type="button"
       onClick={onClick}
-      title={hint}
+      title={boundTo ? `Currently mapped to ${humanise(boundTo)}` : hint}
       className={`rounded-lg px-2.5 py-1 text-xs ring-1 ring-inset transition ${
         selected
           ? 'bg-slate-900 text-white ring-slate-900'
-          : 'bg-white text-slate-600 ring-slate-200 hover:bg-slate-50'
+          : boundTo
+            ? 'bg-slate-50 text-slate-400 ring-slate-200 hover:bg-slate-100'
+            : 'bg-white text-slate-600 ring-slate-200 hover:bg-slate-50'
       }`}
     >
       {/* A column heading comes from the taxpayer's file and may run right to
@@ -254,7 +302,9 @@ function ColumnButton({
           at 88% renders as "88م% match". <bdi> keeps each side's direction to
           itself. */}
       <bdi>{label}</bdi>
-      {hint && !selected ? (
+      {boundTo && !selected ? (
+        <span className="ml-1 text-[10px] text-slate-400">is {humanise(boundTo).toLowerCase()}</span>
+      ) : hint && !selected ? (
         <span className="ml-1 text-[10px] text-slate-400">
           <bdi>{hint}</bdi>
         </span>

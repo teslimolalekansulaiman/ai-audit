@@ -183,9 +183,7 @@ async def _already_an_issue(session: AsyncSession, case_id: uuid.UUID) -> frozen
     What is left here is the honest remainder - what no rule looks for, which
     is the only thing the second list should ever have held.
     """
-    codes = (
-        await session.execute(select(AuditFlag.flag_code).where(AuditFlag.case_id == case_id))
-    ).scalars()
+    codes = (await session.execute(select(AuditFlag.flag_code).where(AuditFlag.case_id == case_id))).scalars()
     return frozenset(f"flag:{code}" for code in codes)
 
 
@@ -327,17 +325,37 @@ async def _regulatory_pass(session: AsyncSession, case_id: uuid.UUID, llm: LLMSe
 async def _receipts_pass(session: AsyncSession, case_id: uuid.UUID, llm: LLMService) -> None:
     """The bank's credit side read, inside the round, for the auditor to settle.
 
-    Quiet on failure for the same reason the regulatory pass is: the
-    comparisons that depend on it already report that the credit side has not
-    been read, so a pass that could not run leaves the case saying exactly what
-    is true rather than taking the round down.
+    It does not take the round down on failure, for the same reason the
+    regulatory pass does not: the comparisons that depend on it already report
+    that the credit side has not been read.
+
+    What it no longer does is fail *silently*. A round that never ran, a round
+    that ran with no model connected, and a round whose read threw all left the
+    screen saying the same thing - a wording with no reading against it - and
+    only one of the three is something an auditor can wait out. The service
+    records every outcome now, including the ones that read nothing; what is
+    left here is the throw nobody anticipated, which is recorded as itself
+    rather than swallowed.
     """
+    from .service import record_event
+
     try:
         await receipts_service.run(session, llm, case_id)
-    except (LookupError, StandInError):
+    except LookupError:
         return
-    except Exception:  # noqa: BLE001 - see the docstring
-        return
+    except Exception as error:  # noqa: BLE001 - see the docstring
+        await record_event(
+            session,
+            case_id=case_id,
+            event_type=EventType.DEPOSITS_READ,
+            title="The deposits were not read",
+            detail={
+                "outcome": "FAILED",
+                "read": "0",
+                "reason": f"The deposits could not be read: {type(error).__name__}.",
+            },
+            actor="System",
+        )
 
 
 async def _enquire(

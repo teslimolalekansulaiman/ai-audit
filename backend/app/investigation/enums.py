@@ -942,6 +942,11 @@ class EventType(StrEnum):
     #: against. Recorded even when it finds nothing, because "we looked and the
     #: corpus is empty" and "nobody looked" are different states of a case.
     REGULATORY_SWEEP = "REGULATORY_SWEEP"
+    #: The credit side of a bank statement was read, or could not be. Its own
+    #: kind rather than part of the round, because the deposits can be read on
+    #: their own and because the four things that can come of it - read, no
+    #: statement, nothing outstanding, no model - were previously one silence.
+    DEPOSITS_READ = "DEPOSITS_READ"
     #: The analysis was thrown away and the documents kept. The rounds restart
     #: from one, and without this line the numbering restarts unexplained.
     ANALYSIS_CLEARED = "ANALYSIS_CLEARED"

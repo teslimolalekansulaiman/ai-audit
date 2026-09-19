@@ -4,7 +4,7 @@ The module beside this one holds the question and the store. This is what runs
 it: the wordings a case's bank statements carry, minus the ones this taxpayer
 already has a reading for, put to the classifier and written back unconfirmed.
 
-Three properties are worth stating because each saves something real:
+Four properties are worth stating because each saves something real:
 
     once per wording   a statement repeats itself, and the saving is the whole
                        difference between a model call per row and a handful
@@ -12,6 +12,9 @@ Three properties are worth stating because each saves something real:
                        taxpayer has started writing since needs reading
     never confirmed    what comes back is a proposal. The comparison waits on
                        an auditor, not on this
+    never in silence   every outcome is recorded, including the three that read
+                       nothing, because a wording with no reading against it
+                       used to mean any of four things and said none of them
 
 And one it refuses: it never re-reads a wording somebody already has an answer
 for, even an answer nobody has confirmed. A second reading of the same text
@@ -24,25 +27,74 @@ from __future__ import annotations
 
 import uuid
 from decimal import Decimal
+from enum import StrEnum
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..ai.investigator import StandInError
 from ..ai.sweep import apply_criteria
 from ..domain.money import quantise
 from ..llm.service import LLMService
 from ..models import AuditCase, Taxpayer
 from . import bank_accounts, receipts
-from .enums import DatasetKind
+from .enums import DatasetKind, EventType
 from .models import BankLine, Dataset
 
 
+class Outcome(StrEnum):
+    """What came of asking for a case's deposits to be read.
+
+    Four states, and the reason they are named rather than left as a bare
+    count: three of them produce no readings at all, and on the screen they
+    were indistinguishable. "Nothing has read these yet", "there is no
+    statement to read", "every wording already has an answer" and "no model is
+    connected, so nothing can read them" are four different things for an
+    auditor to do next, and only the last is a fault.
+    """
+
+    READ = "READ"
+    #: No bank statement on the case, so there is nothing to read.
+    NO_STATEMENT = "NO_STATEMENT"
+    #: Every wording already carries a reading, from this case or an earlier one.
+    NOTHING_OUTSTANDING = "NOTHING_OUTSTANDING"
+    #: The adapter returned its offline placeholder. Nothing was read and
+    #: nothing will be until a model is connected.
+    NO_MODEL = "NO_MODEL"
+
+
 async def run(session: AsyncSession, llm: LLMService, case_id: uuid.UUID) -> dict:
+    """Reads this case's unanswered wordings, and records what came of it.
+
+    The reading itself is below; this is the half that makes it accountable.
+    An outcome that read nothing is written to the timeline exactly like one
+    that read twelve, because on the screen the two were the same silence.
+    """
+    from .service import record_event
+
+    outcome = await _read(session, llm, case_id)
+    await record_event(
+        session,
+        case_id=case_id,
+        event_type=EventType.DEPOSITS_READ,
+        title=(
+            f"{outcome.get('read', 0)} bank wording(s) read"
+            if outcome.get("outcome") == Outcome.READ
+            else "The deposits were not read"
+        ),
+        detail={str(key): str(value) for key, value in outcome.items()},
+        actor="System",
+    )
+    return outcome
+
+
+async def _read(session: AsyncSession, llm: LLMService, case_id: uuid.UUID) -> dict:
     """Reads whatever wordings this case carries and nobody has answered yet.
 
     Returns what it did rather than raising on a case with no statement: a
     round runs this whether or not a bank statement was attached, and "no
     statement" is a state of the case rather than an error.
+
     """
     case = await session.get(AuditCase, case_id)
     if case is None:
@@ -50,7 +102,13 @@ async def run(session: AsyncSession, llm: LLMService, case_id: uuid.UUID) -> dic
 
     lines = await _deposit_lines(session, case_id)
     if not lines:
-        return {"ran": False, "reason": "No bank statement is attached to this case.", "read": 0}
+        return {
+            "ran": False,
+            "outcome": Outcome.NO_STATEMENT.value,
+            "reason": "No bank statement is attached to this case.",
+            "read": 0,
+            "wordings": 0,
+        }
 
     wordings = receipts.distinct(lines)
     question = receipts.RECEIPT_QUESTION_KEY
@@ -59,19 +117,39 @@ async def run(session: AsyncSession, llm: LLMService, case_id: uuid.UUID) -> dic
     if not outstanding:
         return {
             "ran": True,
+            "outcome": Outcome.NOTHING_OUTSTANDING.value,
             "read": 0,
             "wordings": len(wordings),
             "awaiting_review": len(held.awaiting),
             "reason": "Every wording on this statement already has a reading.",
         }
 
-    verdicts = await apply_criteria(
-        llm,
-        str(case.case_number),
-        receipts.RECEIPT_QUESTION,
-        receipts.as_lines(outstanding),
-        await _activities(session, case.taxpayer_id),
-    )
+    # Caught rather than raised past this point. A missing model is a state of
+    # the installation, not of the case, and the caller needs to be told which
+    # of four things happened. Raising here put "no model is connected" and
+    # "nothing has read these yet" through the same silent path, and the screen
+    # showed both as a wording with no reading against it.
+    try:
+        verdicts = await apply_criteria(
+            llm,
+            str(case.case_number),
+            receipts.RECEIPT_QUESTION,
+            receipts.as_lines(outstanding),
+            await _activities(session, case.taxpayer_id),
+        )
+    except StandInError:
+        return {
+            "ran": False,
+            "outcome": Outcome.NO_MODEL.value,
+            "read": 0,
+            "wordings": len(wordings),
+            "outstanding": len(outstanding),
+            "awaiting_review": len(held.awaiting),
+            "reason": (
+                "No model is connected, so the deposits cannot be read. Until one is, "
+                "every wording stays unplaced and the comparisons that need them decline."
+            ),
+        }
 
     # Matched back by the wording's own fingerprint, which is what it was sent
     # as. A verdict for a wording that was not sent is dropped upstream; one
@@ -96,10 +174,45 @@ async def run(session: AsyncSession, llm: LLMService, case_id: uuid.UUID) -> dic
     after = await receipts.held_for(session, case.taxpayer_id, question)
     return {
         "ran": True,
+        "outcome": Outcome.READ.value,
         "read": written,
         "wordings": len(wordings),
+        "outstanding": len(outstanding),
         "awaiting_review": len(after.awaiting),
         "lines": len(lines),
+        "reason": (
+            f"{written} of {len(outstanding)} unread wording(s) were read, and are waiting "
+            "for you to agree or change them."
+        ),
+    }
+
+
+async def _last_read(session: AsyncSession, case_id: uuid.UUID) -> dict | None:
+    """The most recent attempt to read this case's deposits, or None.
+
+    None means no attempt has been recorded at all, which is the state of a
+    case whose deposit screen has never been opened and whose rounds have not
+    run. It is the one answer that resolves itself by looking.
+    """
+    from .models import InvestigationEvent
+
+    event = await session.scalar(
+        select(InvestigationEvent)
+        .where(
+            InvestigationEvent.case_id == case_id,
+            InvestigationEvent.event_type == EventType.DEPOSITS_READ,
+        )
+        .order_by(InvestigationEvent.occurred_at.desc())
+        .limit(1)
+    )
+    if event is None:
+        return None
+    detail = dict(event.detail or {})
+    return {
+        "outcome": detail.get("outcome", ""),
+        "reason": detail.get("reason", ""),
+        "read": detail.get("read", "0"),
+        "at": event.occurred_at.isoformat() if event.occurred_at else "",
     }
 
 
@@ -204,6 +317,11 @@ async def view(session: AsyncSession, case_id: uuid.UUID) -> dict:
         "wordings": rows,
         "awaiting_review": sum(1 for row in rows if row["label"] and not row["confirmed"]),
         "unread": sum(1 for row in rows if not row["label"]),
+        # Why the unread ones are unread. An auditor looking at a wording with
+        # no reading cannot otherwise tell whether nothing has asked yet, or
+        # something asked and there was no model to answer - and one of those
+        # they can wait out while the other will never resolve itself.
+        "last_read": await _last_read(session, case_id),
         "accounts": [
             {"reference": item.reference, "source": item.source.value, "label": item.label}
             for item in accounts.accounts.values()

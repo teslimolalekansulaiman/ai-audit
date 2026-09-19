@@ -24,6 +24,11 @@ from .workbook import read_sheet, sheet_names
 #: Above this a detection is acted on; below it the auditor is asked.
 CONFIDENT = 0.65
 
+#: How far down a sheet to look for its column headings. The same depth the
+#: register path uses, so the two cannot disagree about where a table starts -
+#: which they did, by three rows, for every file with a title block.
+HEADER_SCAN = 15
+
 #: Words in a sheet name or its opening rows, and what they argue for.
 _TITLE_WORDS: dict[DocumentKind, tuple[str, ...]] = {
     DocumentKind.VAT_RETURN: ("vat return", "tax return", "return summary", "vat declaration"),
@@ -38,7 +43,18 @@ _TITLE_WORDS: dict[DocumentKind, tuple[str, ...]] = {
     ),
     DocumentKind.TRIAL_BALANCE: ("trial balance", "tb", "ميزان المراجعة", "ميزان مراجعة"),
     DocumentKind.GENERAL_LEDGER: ("general ledger", "gl detail", "journal", "nominal ledger"),
-    DocumentKind.BANK_STATEMENT: ("bank statement", "bank", "account statement"),
+    DocumentKind.BANK_STATEMENT: (
+        "bank statement",
+        "bank",
+        "account statement",
+        "كشف حساب",
+        "كشف الحساب",
+        "اسم البنك",
+        "أسم البنك",
+        "رقم الحساب",
+        "فتره الكشف",
+        "فترة الكشف",
+    ),
     DocumentKind.POS_REPORT: ("pos", "point of sale", "till", "z report"),
     # The two customs directions share every column - the trader column is
     # literally headed "importer/exporter" - so the title is the only thing that
@@ -132,11 +148,31 @@ _HEADER_CONCEPTS: dict[DocumentKind, tuple[tuple[str, ...], ...]] = {
         ("credit", "credit amount"),
         ("posting date", "transaction date"),
     ),
+    # Bilingual, like the trial balance above it, and for the same reason. It
+    # was not, and an Arabic statement therefore scored zero against every
+    # shape the engine knows - so the classifier had no opinion at all about a
+    # file its own parser then bound at full confidence. The words are the ones
+    # the trial balance already carries plus the two a statement adds.
     DocumentKind.BANK_STATEMENT: (
-        ("value date", "transaction date", "date"),
-        ("narrative", "description", "particulars", "details"),
-        ("balance", "running balance", "closing balance"),
-        ("debit", "credit", "withdrawal", "deposit"),
+        ("value date", "transaction date", "date", "تاريخ", "التاريخ", "تاريخها"),
+        # Not the bare "بيان". On a statement it means the particulars; on a
+        # customs declaration it means the declaration itself, and the words
+        # match as substrings - so "رقم البيان" and "تاريخ البيان" gave a
+        # customs register two bank concepts and put "bank statement" on an
+        # export register's list of plausible readings. What a statement
+        # actually heads the column is the qualified form.
+        (
+            "narrative",
+            "description",
+            "particulars",
+            "details",
+            "وصف العملية",
+            "معلومات العملية",
+            "بيان العملية",
+            "تفاصيل العملية",
+        ),
+        ("balance", "running balance", "closing balance", "الرصيد", "رصيد"),
+        ("debit", "credit", "withdrawal", "deposit", "مدين", "دائن", "المدين", "الدائن"),
     ),
     DocumentKind.POS_REPORT: (
         ("terminal", "till", "register no", "store"),
@@ -383,10 +419,19 @@ def _name(kind: DocumentKind) -> str:
     return kind.value.replace("_", " ").lower()
 
 
+#: How far down to look for a title, and deliberately shallower than the header
+#: scan. A title block sits in the first few rows; past that a sheet's "opening
+#: rows" are its data, and a sales register with the word "purchase" in a
+#: description then argues for being a purchase register. Six rows is what a
+#: title gets, and a sheet whose title sits below them is recognised on its
+#: columns instead - which is the stronger evidence anyway.
+TITLE_SCAN = 6
+
+
 def _title_text(name: str, rows: list[list[object]]) -> str:
     """The sheet name plus its opening rows, where titles and periods live."""
     parts = [normalise_header(name)]
-    for row in rows[:6]:
+    for row in rows[:TITLE_SCAN]:
         for cell in row:
             if isinstance(cell, str) and cell.strip():
                 parts.append(normalise_header(cell))
@@ -466,8 +511,16 @@ def _concept_header_row(rows: list[list[object]], kind: DocumentKind) -> int | N
 
 
 def _best_concept_row(rows: list[list[object]], concepts: tuple[tuple[str, ...], ...]) -> int | None:
+    """Which row of the sheet reads most like this shape's column headings.
+
+    Scanned to the same depth the register path scans for its header row, and
+    that is the whole point of the constant: the two used to differ by three
+    rows, so a bank statement with its bank name, account number and period
+    stated above the table had its headings on row thirteen and was scored
+    against the twelve rows above them. It read as nothing at all.
+    """
     best_index, best_hit = None, 0
-    for index, row in enumerate(rows[:12]):
+    for index, row in enumerate(rows[:HEADER_SCAN]):
         hit = _concepts_in(row, concepts)
         if hit > best_hit:
             best_index, best_hit = index, hit

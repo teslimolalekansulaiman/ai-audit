@@ -70,6 +70,10 @@ class Resolution(StrEnum):
     AMBIGUOUS = "AMBIGUOUS"
     #: Nothing plausible in this file.
     UNRESOLVED = "UNRESOLVED"
+    #: The fields that make this one redundant are all bound, so nothing reads
+    #: it. Distinct from UNRESOLVED, which says the file has no such column:
+    #: this says the file may well have one and it would change nothing.
+    NOT_NEEDED = "NOT_NEEDED"
 
 
 @dataclass(frozen=True, slots=True)
@@ -254,12 +258,17 @@ _ARABIC_MARKS = re.compile(r"[\u0610-\u061a\u064b-\u065f\u0670\u06d6-\u06ed\u064
 #: heading compared as two different headings and the second went unmapped.
 _ARABIC_FOLD = str.maketrans(
     {
-        "أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا",
+        "أ": "ا",
+        "إ": "ا",
+        "آ": "ا",
+        "ٱ": "ا",
         "ة": "ه",
-        "ى": "ي", "ئ": "ي",
+        "ى": "ي",
+        "ئ": "ي",
         "ؤ": "و",
         # Persian letter forms, which some regional exports emit for Arabic.
-        "ک": "ك", "ی": "ي",
+        "ک": "ك",
+        "ی": "ي",
     }
 )
 
@@ -524,6 +533,30 @@ def map_headers(
                 field=canonical.name,
                 resolution=Resolution.UNRESOLVED,
                 note=f"No column in this sheet reads as {_readable(canonical.name)}.",
+            ),
+        )
+
+    # Last, because it reads the other bindings: a field whose stand-ins are all
+    # present is settled rather than asked about. Nothing downstream reads it,
+    # so an answer cannot move a figure - and the screen was holding the whole
+    # case on one. Only ever applied to a field that could still be asked
+    # about; a binding that found its column keeps it.
+    for canonical in schema:
+        if not canonical.moot_when or canonical.required:
+            continue
+        binding = bindings.get(canonical.name)
+        if binding is None or binding.bound:
+            continue
+        covered = [bindings.get(name) for name in canonical.moot_when]
+        if not all(b is not None and b.bound for b in covered):
+            continue
+        bindings[canonical.name] = FieldBinding(
+            field=canonical.name,
+            resolution=Resolution.NOT_NEEDED,
+            note=(
+                f"Not needed on this file: {_readable(canonical.moot_when[0])} and "
+                f"{_readable(canonical.moot_when[-1])} are both mapped, and nothing reads "
+                f"{_readable(canonical.name)} when they are."
             ),
         )
 

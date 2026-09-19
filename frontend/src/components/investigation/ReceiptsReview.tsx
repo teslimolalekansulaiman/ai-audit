@@ -23,7 +23,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import { sar } from '../../investigation/display'
-import type { ReceiptsView, ReceiptWording } from '../../investigation/types'
+import type { ReceiptsLastRead, ReceiptsView, ReceiptWording } from '../../investigation/types'
 import { Chip, Notice, Panel } from './primitives'
 
 /** What each answer means here, in the auditor's terms rather than the enum's. */
@@ -127,6 +127,11 @@ export function ReceiptsReview({ caseId, onSettled }: { caseId: string; onSettle
         ) : null}
       </div>
 
+      {/* Why they are not read. "Not read" on its own covered a case nothing
+          had asked about yet and one where no model exists to ask — and only
+          the first of those goes away by opening this screen again. */}
+      {view.unread > 0 ? <WhyUnread last={view.lastRead} /> : null}
+
       {view.unknownAccounts.length > 0 ? (
         <UnknownAccounts
           caseId={caseId}
@@ -148,6 +153,34 @@ export function ReceiptsReview({ caseId, onSettled }: { caseId: string; onSettle
         ))}
       </ul>
     </Panel>
+  )
+}
+
+/**
+ * The reason a wording has no reading against it.
+ *
+ * Three of the four things this can say are not faults, and the fourth is a
+ * fault in the installation rather than in the file. What they have in common
+ * is that none of them used to be said at all: the row showed "Not read" and
+ * an auditor had no way to tell whether waiting would help.
+ */
+function WhyUnread({ last }: { last: ReceiptsLastRead | null }) {
+  if (last === null) {
+    return (
+      <p className="text-[11px] leading-relaxed text-slate-500">
+        Nothing has read these yet. Opening this panel asks for a reading, so they should fill
+        in shortly — if they do not, the reason will be here.
+      </p>
+    )
+  }
+  // Only a missing model is worth an alert: every other outcome is either the
+  // ordinary course or a thing the auditor has already been told about.
+  const wrong = last.outcome === 'NO_MODEL' || last.outcome === 'FAILED'
+  if (!last.reason) return null
+  return wrong ? (
+    <Notice tone="warn">{last.reason}</Notice>
+  ) : (
+    <p className="text-[11px] leading-relaxed text-slate-500">{last.reason}</p>
   )
 }
 

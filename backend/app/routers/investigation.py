@@ -1216,12 +1216,25 @@ async def read_receipts(case_id: uuid.UUID, session: AsyncSession = Depends(get_
 
     The comparisons that use it wait on this, so it is the screen that unblocks
     rule 22 rather than a report of something already decided.
+
+    Opening the screen is what triggers the reading, as it is for the account
+    roles: a review screen with nothing on it and a button to fill it is a
+    worse version of the same trip. It is cheap to do here because the service
+    refuses to re-read a wording that already has an answer - the second time
+    this screen is opened it reads nothing and costs nothing, and the first
+    time it turns five blank rows into five answers with a reason against each.
     """
     await _require_case(session, case_id)
+    llm, _ = build_traced_llm_service()
     try:
-        return await receipts_service.view(session, case_id)
+        # Not fatal, and not silent. Whatever came of it - including no model
+        # at all - is on the timeline, and the view carries it to the screen.
+        await receipts_service.run(session, llm, case_id)
+        view = await receipts_service.view(session, case_id)
     except LookupError as error:
         raise HTTPException(http_status.HTTP_404_NOT_FOUND, str(error)) from error
+    await session.commit()
+    return view
 
 
 @router.post("/receipts/confirm")

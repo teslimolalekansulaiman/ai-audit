@@ -286,13 +286,15 @@ export interface MappingCandidate {
 /** What became of one canonical field on one sheet. */
 export interface FieldBinding {
   field: string
-  resolution: 'MATCHED' | 'PROFILE' | 'CONFIRMED' | 'AMBIGUOUS' | 'UNRESOLVED'
+  resolution: 'MATCHED' | 'PROFILE' | 'CONFIRMED' | 'AMBIGUOUS' | 'UNRESOLVED' | 'NOT_NEEDED'
   columnIndex: number | null
   header: string
   confidence: number
   /** Populated when ambiguous, so the auditor picks a column rather than typing one. */
   candidates: MappingCandidate[]
   note: string
+  /** What the field is for. Empty where the name already says it. */
+  purpose: string
 }
 
 export interface SheetMapping {
@@ -1611,6 +1613,15 @@ export interface TaxpayerBankAccount {
 }
 
 /** The credit side of the bank, as the screen that settles it needs. */
+/** What came of the last attempt to read this case's deposits. */
+export interface ReceiptsLastRead {
+  /** READ · NO_STATEMENT · NOTHING_OUTSTANDING · NO_MODEL · FAILED */
+  outcome: string
+  reason: string
+  read: string
+  at: string
+}
+
 export interface ReceiptsView {
   wordings: ReceiptWording[]
   /** Read and not yet agreed. These are what the comparisons wait on. */
@@ -1620,4 +1631,10 @@ export interface ReceiptsView {
   accounts: TaxpayerBankAccount[]
   /** Accounts a reading named that nobody has established. One question. */
   unknownAccounts: string[]
+  /**
+   * Why the unread ones are unread. Null where nothing has ever tried, which
+   * is its own answer: an unread wording used to look identical whether a
+   * model had failed on it or nothing had asked yet.
+   */
+  lastRead: ReceiptsLastRead | null
 }

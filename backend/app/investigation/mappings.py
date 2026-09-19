@@ -26,6 +26,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..domain.documents import DocumentKind
+from ..ingest.canonical import schema_for
 from ..ingest.mapper import FieldBinding, Mapping, apply_confirmation
 from ..ingest.profiles import remember
 from ..models import CaseDocument
@@ -146,6 +147,16 @@ async def _sheet(
     return (row[0], row[1]) if row else None
 
 
+def _binding(binding, purposes: dict[str, str]) -> S.FieldBindingOut:
+    """One binding, with the sentence saying what the field is for.
+
+    Read from the schema here rather than carried on the binding, because it is
+    copy for a screen: storing it would put presentation text in every mapping
+    row the platform has ever confirmed, and it would go stale there.
+    """
+    return S.FieldBindingOut.model_validate({**binding.as_dict(), "purpose": purposes.get(binding.field, "")})
+
+
 def _out(sheet: PackSheet, filename: str, mapping: Mapping) -> S.SheetMappingOut:
     """One sheet's binding, with what is open stated separately from what is not.
 
@@ -153,8 +164,14 @@ def _out(sheet: PackSheet, filename: str, mapping: Mapping) -> S.SheetMappingOut
     rather than typing one - the mapper already knows which columns are
     plausible, and making a person retype a header is how a typo becomes a
     silently wrong binding.
+
+    Each field also carries what it is *for*. A field name and a row of the
+    file's own headings is a puzzle; the same thing with a sentence under it is
+    a question, and the difference is whether an auditor can answer it without
+    knowing how the engine is put together.
     """
     kind = _kind(sheet)
+    purposes = {f.name: f.purpose for f in schema_for(kind) if f.purpose} if kind else {}
     return S.SheetMappingOut(
         sheet_id=sheet.id,
         filename=filename,
@@ -165,8 +182,8 @@ def _out(sheet: PackSheet, filename: str, mapping: Mapping) -> S.SheetMappingOut
         fingerprint=mapping.fingerprint,
         complete=mapping.complete,
         failure=mapping.failure(),
-        bindings=[S.FieldBindingOut.model_validate(b.as_dict()) for b in mapping.bindings],
-        needs_confirmation=[S.FieldBindingOut.model_validate(b.as_dict()) for b in _open(mapping)],
+        bindings=[_binding(b, purposes) for b in mapping.bindings],
+        needs_confirmation=[_binding(b, purposes) for b in _open(mapping)],
     )
 
 
