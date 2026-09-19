@@ -1028,13 +1028,18 @@ class TestTheInvestigativeAgent:
 
     async def test_the_panel_counts_anomalies_rather_than_claiming_findings(self, client, case_id, pack):
         """The honest denominator: what was measured as unusual, before anyone
-        has decided whether any of it means anything."""
+        has decided whether any of it means anything.
+
+        The round now investigates as well as measures, so a run is there - but
+        the count beside it is still of what the arithmetic found unusual, not
+        of anything the run concluded.
+        """
         await _upload_pack(client, case_id, pack)
         await _run_round(client, case_id)
 
         view = (await client.get(f"/api/cases/{case_id}/investigation/agent")).json()
         assert view["anomalies_open"] > 0
-        assert view["run"] is None, "nothing has been investigated until it is asked for"
+        assert view["run"] is not None
 
     async def test_no_model_configured_is_reported_not_disguised(self, client, case_id, pack):
         """The offline adapter produces no findings, and says why.
@@ -1062,15 +1067,19 @@ class TestTheInvestigativeAgent:
         timeline = (await client.get(f"/api/cases/{case_id}/investigation/timeline")).json()
         assert any(entry["event_type"] == "INVESTIGATION_RUN" for entry in timeline["entries"])
 
-    async def test_investigating_is_an_action_not_a_side_effect_of_a_round(self, client, case_id, pack):
-        """Running the round leaves no agent run behind.
+    async def test_investigating_happens_inside_the_round(self, client, case_id, pack):
+        """The reverse of what this file asserted until an auditor used it.
 
-        Deliberate while the model's behaviour on real cases is unverified:
-        every round would otherwise carry one whether or not anyone wanted it.
+        It held that a round left no run behind - deliberate while the model's
+        behaviour on real cases was unverified, so that no round carried one
+        unless somebody asked. What that meant in practice was that an auditor
+        who ran the analysis and read the result had been shown the half that
+        measures and nothing else, with nothing on the screen saying the other
+        half existed behind a button two sections away. The round does both.
         """
         await _upload_pack(client, case_id, pack)
         await _run_round(client, case_id)
-        assert (await client.get(f"/api/cases/{case_id}/investigation/agent")).json()["run"] is None
+        assert (await client.get(f"/api/cases/{case_id}/investigation/agent")).json()["run"] is not None
 
 
 class TestAskingAboutTheCase:

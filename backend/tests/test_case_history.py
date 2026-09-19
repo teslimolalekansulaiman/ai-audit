@@ -167,13 +167,16 @@ class TestTheSweepSaysItLooked:
     async def test_an_empty_corpus_is_recorded_rather_than_passed_over(self, client, investigated):
         """ "We looked and the corpus is empty" and "nobody looked" are different
         states of a case, and a finding with no regulatory basis reads
-        differently depending on which it was."""
-        response = await client.post(f"/api/cases/{investigated}/investigation/regulatory/sweep")
-        assert response.status_code in (200, 201, 409), response.text
+        differently depending on which it was.
 
+        The round works the corpus itself, so the record is there without
+        anyone asking for it - which is the stronger form of the same
+        guarantee. It used to take an explicit sweep to produce this, and a
+        case nobody thought to sweep was indistinguishable from a clean one.
+        """
         swept = [e for e in await _timeline(client, investigated) if e["event_type"] == "REGULATORY_SWEEP"]
-        assert len(swept) == 1
-        assert swept[0]["detail"]["articles_screened"] == 0
+        assert swept, "the round should have recorded that it looked"
+        assert all(e["detail"]["articles_screened"] == 0 for e in swept)
 
 
 class TestTheHistoryIsScopedToItsCase:
