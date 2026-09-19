@@ -242,6 +242,10 @@ class RuleResultOut(Model):
     metrics: dict
     skipped_reason: str | None
     summary: str
+    #: What a limitation of the file says about this finding. Shown with it, not
+    #: elsewhere on the screen: an all-negative register and a Critical claiming
+    #: a million riyals of over-declared tax are one fact and its artefact.
+    qualified_by: list[str] = []
 
 
 class RuleExceptionOut(Model):
@@ -683,6 +687,8 @@ class RuleOutcomeOut(Model):
     exceptions: int = 0
     metrics: dict[str, str] = {}
     skipped_reason: str | None = None
+    #: What a limitation of the file says about this finding.
+    qualified_by: list[str] = []
 
 
 class FieldCoverageOut(Model):

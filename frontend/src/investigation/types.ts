@@ -223,6 +223,13 @@ export interface RuleResult {
   recordsEvaluated: number; recordsAffected: number
   amountAffected: string | null; vatImpact: string | null
   metrics: Record<string, string>; skippedReason: string | null; summary: string
+  /**
+   * What a limitation of the file says about this finding — established before
+   * any rule ran, by looking at the document rather than at a row. Shown with
+   * the finding, because an all-negative register and a Critical claiming a
+   * million riyals of over-declared tax are one fact and its artefact.
+   */
+  qualifiedBy: string[]
 }
 
 export interface RuleExceptionRow {

@@ -362,6 +362,17 @@ function RuleRow({ caseId, round, result }: { caseId: string; round: number | nu
           {tolerance ? (
             <p className="mt-0.5 text-[11px] text-slate-400">Checked with tolerance ±SAR {tolerance}</p>
           ) : null}
+          {/* What the file itself is, where that changes how this reads. It is
+              not a caveat the rule wrote about its own work: it was established
+              before any rule ran, and it belongs here rather than elsewhere on
+              the screen because the alternative is what happened — an auditor
+              meeting a Critical for a million riyals and an observation about
+              an unexamined sign, with nothing joining them. */}
+          {result.qualifiedBy.map((said) => (
+            <p key={said} className="mt-1 border-l-2 border-amber-300 pl-2 text-[11px] leading-relaxed text-amber-800">
+              {said}
+            </p>
+          ))}
         </div>
         <div className="flex shrink-0 items-center gap-4 text-right">
           {result.amountAffected ? (

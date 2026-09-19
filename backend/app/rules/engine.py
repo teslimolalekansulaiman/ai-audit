@@ -29,7 +29,7 @@ from enum import StrEnum
 
 from ..domain.documents import DocumentKind
 from ..investigation.enums import DatasetKind, RuleStatus, Severity
-from .profile import DocumentObservation, profile
+from .profile import DocumentObservation, profile, qualifying
 from .registry import RuleContext
 from .rulebook import Phase, SpecRule, implementation, rulebook
 
@@ -111,10 +111,20 @@ class Outcome:
     #: will never confirm it and a Critical that can never be confirmed should
     #: not go on blocking sign-off.
     not_assessable: bool = False
+    #: What a limitation of the file says about this finding, where one does and
+    #: does not silence it. A limitation that withholds a finding already
+    #: explains itself through ``not_assessable``; most limitations withhold
+    #: nothing and had no way to reach the findings they explain at all.
+    qualified_by: tuple[str, ...] = ()
 
     @property
     def count(self) -> int:
         return len(self.failures)
+
+    @property
+    def reports_a_figure(self) -> bool:
+        """Whether this outcome puts a money figure in front of an auditor."""
+        return any(f.amount_sar is not None for f in self.failures)
 
     @property
     def total_amount(self) -> Decimal | None:
@@ -187,9 +197,7 @@ def not_run(reason: str, *fields: str) -> Outcome:
     check it cost listed under it, instead of the auditor reading the same
     missing column out of five separate sentences.
     """
-    return Outcome(
-        rule_id="", status=RuleStatus.NOT_RUN, skipped_reason=reason, blocked_fields=fields
-    )
+    return Outcome(rule_id="", status=RuleStatus.NOT_RUN, skipped_reason=reason, blocked_fields=fields)
 
 
 @dataclass(frozen=True, slots=True)
@@ -356,14 +364,37 @@ def run(ctx: RuleContext, *, phase: Phase | None = None, only: Iterable[str] | N
             )
             continue
 
-        outcomes.append(_limit(_execute(rule, ctx), rule, limitations))
+        outcomes.append(_explain(_limit(_execute(rule, ctx), rule, limitations), rule, limitations))
 
     return Run(outcomes=outcomes, pending=pending)
 
 
-def _limit(
-    outcome: Outcome, rule: SpecRule, limitations: list[DocumentObservation]
-) -> Outcome:
+def _explain(outcome: Outcome, rule: SpecRule, limitations: list[DocumentObservation]) -> Outcome:
+    """Attaches what a limitation says about a finding it does not silence.
+
+    The other half of :func:`_limit`, and the half that was missing. Suppression
+    handles a limitation that makes a finding meaningless. Most do not: an
+    all-negative register is either a sign convention or a quarter of reversals,
+    and deciding which would be inventing an accounting convention - so the
+    figures pass through unchanged and the auditor decides.
+
+    Nothing carried the explanation to them. On a real case the observation
+    said every amount on this register has an unexamined sign, and two
+    Criticals elsewhere on the screen claimed a million riyals of over-declared
+    input tax that were nothing but that sign, with no link between them.
+    """
+    said = qualifying(
+        limitations,
+        rule_id=rule.id,
+        documents=frozenset(rule.required_documents),
+        reports_a_figure=outcome.reports_a_figure,
+    )
+    if said:
+        outcome.qualified_by = said
+    return outcome
+
+
+def _limit(outcome: Outcome, rule: SpecRule, limitations: list[DocumentObservation]) -> Outcome:
     """Drops the findings a document limitation makes meaningless, and says so.
 
     A register whose supplier identifiers were replaced before it was sent fails

@@ -987,9 +987,7 @@ def _unlocks(waiting: dict[ReconciliationKind, tuple[DocumentKind, ...]]) -> lis
             count=len(titles),
             titles=sorted(titles),
         )
-        for document, titles in sorted(
-            grouped.items(), key=lambda pair: (-len(pair[1]), pair[0].value)
-        )
+        for document, titles in sorted(grouped.items(), key=lambda pair: (-len(pair[1]), pair[0].value))
     ]
 
 
@@ -1011,9 +1009,7 @@ def _causes(ctx: RuleContext, entries: list[S.ReconciliationOut]) -> list[S.Held
         says = (condition.says if condition is not None else entry.blocked_by) or ""
         if not says:
             continue
-        grouped.setdefault(says, (blocker, []))[1].append(
-            _BRIDGE_LABELS.get(entry.kind, entry.kind.value)
-        )
+        grouped.setdefault(says, (blocker, []))[1].append(_BRIDGE_LABELS.get(entry.kind, entry.kind.value))
 
     return [
         S.HeldCauseOut(
@@ -1238,9 +1234,7 @@ _HEADLINE: dict[ReconciliationSide, ReconciliationKind] = {
 
 #: Where each comparison sits in the catalogue, so a side reads in the order the
 #: catalogue declares rather than in the order the round happened to store.
-_CATALOGUE_ORDER: dict[ReconciliationKind, int] = {
-    spec.kind: index for index, spec in enumerate(CATALOGUE)
-}
+_CATALOGUE_ORDER: dict[ReconciliationKind, int] = {spec.kind: index for index, spec in enumerate(CATALOGUE)}
 
 #: Named as the return names them. "Output tax" and "input tax" are the terms
 #: the law and the form use; an auditor reading a finding should meet the same
@@ -1596,10 +1590,7 @@ def _one_level_reading(entries: list[S.ReconciliationOut]) -> str:
             else "The one comparison drawn on this side meets within tolerance."
         )
     else:
-        lead = (
-            f"{len(open_ones)} of the {len(drawn)} comparisons drawn on this side leave a "
-            f"residual."
-        )
+        lead = f"{len(open_ones)} of the {len(drawn)} comparisons drawn on this side leave a residual."
 
     return lead + _undrawn_tail(entries)
 
@@ -1614,9 +1605,7 @@ def _undrawn_tail(entries: list[S.ReconciliationOut]) -> str:
     """
     held = [e for e in entries if e.status is ReconciliationStatus.NOT_COMPARABLE]
     stalled = [
-        e
-        for e in entries
-        if e.unexplained is None and e.status is not ReconciliationStatus.NOT_COMPARABLE
+        e for e in entries if e.unexplained is None and e.status is not ReconciliationStatus.NOT_COMPARABLE
     ]
     if held:
         return f" {len(held)} more could not be drawn at all, for the reason stated on each."
@@ -1709,10 +1698,7 @@ async def _reassessments(
     """
     items = await reassessment.for_round(session, case_id, round_id)
     proposed = await _proposed_documents(session, [item.flag_id for item in items])
-    advice = {
-        item.flag_id: next_action.recommend(item, proposed.get(item.flag_id, ()))
-        for item in items
-    }
+    advice = {item.flag_id: next_action.recommend(item, proposed.get(item.flag_id, ())) for item in items}
     return [
         S.ReassessmentOut(
             flag_id=item.flag_id,
@@ -3181,8 +3167,7 @@ async def ask_about_flag(
                 flag_id=flag_id,
                 round_number=round_number,
                 decision=AuditorDecision.REQUEST_MORE_EVIDENCE,
-                rationale=payload.rationale
-                or f"The auditor asked the taxpayer: {payload.question.strip()}",
+                rationale=payload.rationale or f"The auditor asked the taxpayer: {payload.question.strip()}",
                 decided_by=payload.decided_by,
             )
         )
@@ -4844,6 +4829,7 @@ async def exception_log(
             exceptions=outcome.count,
             metrics={key: str(value) for key, value in outcome.metrics.items()},
             skipped_reason=outcome.skipped_reason,
+            qualified_by=list(outcome.qualified_by),
         )
         for outcome in result.outcomes
         if (rule := book.get(outcome.rule_id)) is not None

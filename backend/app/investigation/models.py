@@ -436,6 +436,12 @@ class RuleResult(Base):
     #: Set only when status is NOT_RUN; names the dataset that was missing.
     skipped_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: What a limitation of the file says about this finding, where one does
+    #: and does not silence it. Established before any rule ran, by looking at
+    #: the document rather than at a row, and stored beside the finding so the
+    #: explanation survives the round - a caveat that lives only in the request
+    #: that produced it is a caveat nobody reads on the screen afterwards.
+    qualified_by: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
 
     exceptions: Mapped[list["RuleException"]] = relationship(cascade="all, delete-orphan")
 
@@ -1814,9 +1820,7 @@ class CaseAccountRole(Base):
     __table_args__ = (UniqueConstraint("case_id", "account_code", name="uq_case_account_role"),)
 
     id: Mapped[uuid.UUID] = _pk()
-    case_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("audit_cases.id", ondelete="CASCADE"), index=True
-    )
+    case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("audit_cases.id", ondelete="CASCADE"), index=True)
     #: The trial balance version the account was read from. Null once the
     #: dataset it came from has been superseded, which does not invalidate a
     #: confirmation: the auditor decided about an account, not about a file.
@@ -1867,20 +1871,14 @@ class TaxpayerAccountRole(Base):
     """
 
     __tablename__ = "taxpayer_account_roles"
-    __table_args__ = (
-        UniqueConstraint("taxpayer_id", "account_code", name="uq_taxpayer_account_role"),
-    )
+    __table_args__ = (UniqueConstraint("taxpayer_id", "account_code", name="uq_taxpayer_account_role"),)
 
     id: Mapped[uuid.UUID] = _pk()
-    taxpayer_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("taxpayers.id", ondelete="CASCADE"), index=True
-    )
+    taxpayer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("taxpayers.id", ondelete="CASCADE"), index=True)
     account_code: Mapped[str] = mapped_column(String(64), nullable=False)
     account_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     name_fingerprint: Mapped[str] = mapped_column(String(32), nullable=False, default="")
-    role: Mapped[AccountRole] = mapped_column(
-        SAEnum(AccountRole, name="account_role"), nullable=False
-    )
+    role: Mapped[AccountRole] = mapped_column(SAEnum(AccountRole, name="account_role"), nullable=False)
     confirmed_by: Mapped[str] = mapped_column(String(120), nullable=False, default="")
     confirmed_at: Mapped[datetime] = _now()
     times_used: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -1911,14 +1909,10 @@ class TaxpayerBankAccount(Base):
     """
 
     __tablename__ = "taxpayer_bank_accounts"
-    __table_args__ = (
-        UniqueConstraint("taxpayer_id", "normalised", name="uq_taxpayer_bank_account"),
-    )
+    __table_args__ = (UniqueConstraint("taxpayer_id", "normalised", name="uq_taxpayer_bank_account"),)
 
     id: Mapped[uuid.UUID] = _pk()
-    taxpayer_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("taxpayers.id", ondelete="CASCADE"), index=True
-    )
+    taxpayer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("taxpayers.id", ondelete="CASCADE"), index=True)
     #: The account as it is written - a number, an IBAN, whatever the file or
     #: the auditor states. Compared as text, never parsed into parts: an IBAN's
     #: structure is a standard and an internal account number is not, and a
@@ -1965,14 +1959,10 @@ class ReceiptReading(Base):
     """
 
     __tablename__ = "receipt_readings"
-    __table_args__ = (
-        UniqueConstraint("taxpayer_id", "question", "fingerprint", name="uq_receipt_reading"),
-    )
+    __table_args__ = (UniqueConstraint("taxpayer_id", "question", "fingerprint", name="uq_receipt_reading"),)
 
     id: Mapped[uuid.UUID] = _pk()
-    taxpayer_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("taxpayers.id", ondelete="CASCADE"), index=True
-    )
+    taxpayer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("taxpayers.id", ondelete="CASCADE"), index=True)
     #: What was asked. A rule's code, so a second rule asking its own question
     #: of the same wording gets its own reading rather than inheriting this one.
     question: Mapped[str] = mapped_column(String(64), nullable=False)

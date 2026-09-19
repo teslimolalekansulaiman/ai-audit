@@ -24,6 +24,7 @@ auditor reads the cause rather than the symptom.
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
 from enum import StrEnum
@@ -70,6 +71,27 @@ class ObservationKind(StrEnum):
     RETURN_BOX_NEGATIVE = "RETURN_BOX_NEGATIVE"
 
 
+class Reach(StrEnum):
+    """How far an observation's explanation extends over a document's findings.
+
+    Two kinds, because two kinds of limitation exist. One is about a particular
+    test - the identifiers were replaced, so identifier checks are meaningless -
+    and names the rules it reaches. The other is about the figures themselves,
+    and naming rules was how it went wrong: a hand-kept list of seven rule ids
+    explained seven rules that stayed quiet on a real case and none of the four
+    that reported one and a half million riyals against the taxpayer.
+    """
+
+    #: Only the rules in ``qualifies``.
+    NAMED = "NAMED"
+    #: Any finding that reports a figure taken from this document. Derived at
+    #: the moment the finding is made rather than listed in advance, so a rule
+    #: written next year is covered without anybody remembering to enrol it,
+    #: and a rule that reports no figure is left alone - a sign convention says
+    #: nothing about whether every line carries an invoice number.
+    EVERY_FIGURE = "EVERY_FIGURE"
+
+
 @dataclass(frozen=True, slots=True)
 class DocumentObservation:
     """One fact about a document that changes how its findings read."""
@@ -83,6 +105,13 @@ class DocumentObservation:
     detail: dict[str, str] = field(default_factory=dict)
     #: Rules whose findings this observation explains rather than contradicts.
     qualifies: tuple[str, ...] = ()
+    #: How far that explanation reaches. See :class:`Reach`.
+    reach: Reach = Reach.NAMED
+    #: The dataset the limitation is about, where a rule names its inputs that
+    #: way. Carried beside ``document`` because the two rule registries ask the
+    #: question differently and a map between them in this module would be one
+    #: more thing to keep in step.
+    dataset: DatasetKind | None = None
     #: The rows the limitation actually covers, where it covers rows rather than
     #: the document. A file that scrubbed sixty of its seventy-eight identifiers
     #: leaves eighteen that can still be tested, and suppressing the rule outright
@@ -102,6 +131,7 @@ class DocumentObservation:
             "consequence": self.consequence,
             "detail": dict(self.detail),
             "qualifies": list(self.qualifies),
+            "reach": self.reach.value,
             "covers": len(self.covers),
             "suppresses": self.suppresses,
         }
@@ -135,16 +165,72 @@ RETURN_READING_RULES: tuple[str, ...] = (
     "REC-REV-001",
 )
 
-#: Rules whose reading depends on which way the amounts point.
-SIGN_RULES: tuple[str, ...] = (
-    "DATA-014",
-    "VAT-MATH-001",
-    "VAT-MATH-002",
-    "VAT-MATH-010",
-    "VAT-MATH-012",
-    "VAT-MATH-013",
-    "REC-INP-003",
-)
+#: No list for the sign. It used to be seven rule ids, and on a real
+#: all-negative purchase register it explained seven rules that stayed quiet
+#: and none of the four that reported SAR 1,143,391.32 and SAR 171,508.68
+#: against the taxpayer - two of them Critical, all four artefacts of the sign.
+#: Two of the four were not even reachable by a list: they live in the other
+#: rule registry, which had no limitation machinery at all.
+#:
+#: What the observation actually says is that every amount on this document
+#: carries its sign unexamined, so what it explains is every finding that
+#: reports one. That is Reach.EVERY_FIGURE, decided when the finding is made
+#: rather than enumerated in advance, and it cannot drift out of step with the
+#: rules because there is nothing to keep in step.
+
+
+def qualifying(
+    limitations: Sequence[DocumentObservation],
+    *,
+    rule_id: str,
+    documents: frozenset[DocumentKind] = frozenset(),
+    datasets: frozenset[DatasetKind] = frozenset(),
+    reports_a_figure: bool = False,
+) -> tuple[str, ...]:
+    """The limitations that explain one finding, as sentences to carry on it.
+
+    The half that was missing. Suppression was built and works: a finding a
+    limitation makes meaningless is withheld, and the rule says how much it
+    could not assess. But most limitations do not suppress anything, and
+    deliberately - deciding that an all-negative register means a sign
+    convention rather than a quarter of reversals would be inventing an
+    accounting convention, so the figures pass through unchanged and the
+    auditor decides.
+
+    Nothing carried the explanation to them. The observation sat on one part of
+    the screen saying every amount on this register has an unexamined sign, and
+    two Criticals sat on another claiming one and a half million riyals of
+    over-declared input tax, with nothing joining the two. An auditor meeting
+    that pair has to work out for themselves that the second is an artefact of
+    the first - and the ones who do not are the reason a screen of false
+    Criticals teaches people to scroll past the real ones.
+
+    Both rule registries ask through here, which is the other thing that had
+    gone wrong: the reconciliation rules live in the registry that had no
+    limitation machinery at all, so two of the four findings could not have
+    been reached by a list however carefully it was kept.
+    """
+    said: list[str] = []
+    for limitation in limitations:
+        # Whichever reach, the limitation has to be about a document the rule
+        # actually read. Both registers raise the same kinds of observation and
+        # name the same rules, so without this a duplicate *sales* invoice was
+        # explained by the purchase register's repeated references - true of
+        # that register, unrelated to the finding, and exactly the kind of
+        # confident irrelevance that teaches people to stop reading.
+        touches = limitation.document in documents or (
+            limitation.dataset is not None and limitation.dataset in datasets
+        )
+        if not touches:
+            continue
+        if limitation.reach is Reach.NAMED:
+            if rule_id not in limitation.qualifies:
+                continue
+        elif not reports_a_figure:
+            continue
+        if limitation.statement not in said:
+            said.append(limitation.statement)
+    return tuple(said)
 
 
 def profile(ctx: RuleContext) -> list[DocumentObservation]:
@@ -309,6 +395,7 @@ def _anonymised(view: RegisterView, document: DocumentKind) -> DocumentObservati
             "sequential": "yes" if sequential else "no",
         },
         qualifies=IDENTIFIER_RULES,
+        dataset=view.kind,
         covers=covered,
         suppresses=True,
     )
@@ -379,7 +466,8 @@ def _sign(view: RegisterView, document: DocumentKind) -> DocumentObservation | N
             "gross total": str(total),
             "vat total": str(vat),
         },
-        qualifies=SIGN_RULES,
+        reach=Reach.EVERY_FIGURE,
+        dataset=view.kind,
     )
 
 
@@ -440,4 +528,5 @@ def _ambiguous_reference(view: RegisterView, document: DocumentKind) -> Document
             "extra lines behind a shared reference": str(collisions),
         },
         qualifies=UNIQUENESS_RULES,
+        dataset=view.kind,
     )

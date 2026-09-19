@@ -568,8 +568,13 @@ async def run_round(
         receipt_readings=await _receipt_readings(session, case_id),
     )
 
-    # 2 - execute
-    executed = execute(ctx)
+    # 2 - execute, with what the files themselves are already known to be.
+    # The registry had no limitation machinery at all, which is why two of the
+    # four findings an all-negative register explains could not be reached even
+    # by naming them: they live here rather than in the spec engine.
+    from ..rules.profile import profile
+
+    executed = execute(ctx, limitations=profile(ctx))
     register_rows = await _register_rows(session, executed)
     result_ids: dict[str, uuid.UUID] = {}
     exception_ids: dict[str, list[uuid.UUID]] = {}
@@ -588,6 +593,7 @@ async def run_round(
             metrics=dict(item.outcome.metrics),
             skipped_reason=item.outcome.skipped_reason,
             summary=item.outcome.summary,
+            qualified_by=list(item.outcome.qualified_by),
         )
         session.add(record)
         await session.flush()
@@ -598,9 +604,7 @@ async def run_round(
             entry = RuleException(
                 rule_result_id=record.id,
                 dataset_id=exception.dataset_id if isinstance(exception.dataset_id, uuid.UUID) else None,
-                register_row_id=(
-                    exception.row_id if exception.row_id in register_rows else None
-                ),
+                register_row_id=(exception.row_id if exception.row_id in register_rows else None),
                 reference=exception.reference[:160],
                 computed=exception.computed,
                 amount=exception.amount,

@@ -10,7 +10,7 @@ outcomes and the caller persists them. That is what keeps rule logic out of the
 UI, where it could not be tested.
 """
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
@@ -406,10 +406,27 @@ class RuleOutcome:
     vat_impact: Decimal | None = None
     metrics: dict[str, str] = field(default_factory=dict)
     skipped_reason: str | None = None
+    #: What a limitation of the file says about this finding. Not a caveat the
+    #: rule wrote about itself: it is established before any rule runs, by
+    #: looking at the document rather than at a row, and attached here so the
+    #: explanation arrives with the finding instead of sitting elsewhere on the
+    #: screen while a Critical claims a million riyals beside it.
+    qualified_by: tuple[str, ...] = ()
 
     @property
     def records_affected(self) -> int:
         return len(self.exceptions)
+
+    @property
+    def reports_a_figure(self) -> bool:
+        """Whether this outcome puts a money figure in front of an auditor.
+
+        The test a sign convention turns on. An outcome reporting a figure from
+        a register whose amounts all point one way is reporting a number nobody
+        has confirmed the meaning of; one reporting no figure - every line
+        carries an invoice number - is untouched by which way they point.
+        """
+        return self.amount_affected is not None or self.vat_impact is not None
 
 
 def passed(summary: str, evaluated: int = 0, **metrics: str) -> RuleOutcome:
@@ -495,10 +512,34 @@ class ExecutedRule:
     outcome: RuleOutcome
 
 
+def _qualified(rule: "Rule", outcome: RuleOutcome, limitations) -> RuleOutcome:
+    """The outcome, with whatever a limitation of the file says about it.
+
+    Imported here rather than at the top because the profile reads this
+    module: the two halves of the arrangement are that one establishes what the
+    file is and the other judges what is in it, and the dependency has to run
+    that way round.
+    """
+    if not limitations:
+        return outcome
+    from .profile import qualifying
+
+    said = qualifying(
+        limitations,
+        rule_id=rule.spec.code,
+        datasets=frozenset(rule.spec.requires),
+        reports_a_figure=outcome.reports_a_figure,
+    )
+    if said:
+        outcome.qualified_by = said
+    return outcome
+
+
 def execute(
     ctx: RuleContext,
     rules: Iterable[Rule] | None = None,
     switched_off: Mapping[str, SwitchedOff] | None = None,
+    limitations: Sequence[object] | None = None,
 ) -> list[ExecutedRule]:
     """Runs every rule whose inputs are present; records the others as not run.
 
@@ -523,7 +564,8 @@ def execute(
             )
             continue
         try:
-            results.append(ExecutedRule(candidate, candidate.evaluate(ctx)))
+            outcome = _qualified(candidate, candidate.evaluate(ctx), limitations)
+            results.append(ExecutedRule(candidate, outcome))
         except Exception as error:  # noqa: BLE001 - one bad rule must not stop a round
             results.append(
                 ExecutedRule(
