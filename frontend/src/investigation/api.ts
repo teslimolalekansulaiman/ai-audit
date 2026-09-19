@@ -171,19 +171,6 @@ export const investigationApi = {
     return request(`/cases/${caseId}/investigation/hypotheses${query}`)
   },
 
-  /**
-   * Opens every question the arithmetic raises, then works what it can.
-   *
-   * The two halves fail independently: opening is arithmetic and always
-   * happens, working them needs a model. A pass that could reach no model
-   * still returns the questions, with `note` saying so.
-   */
-  runInvestigation(caseId: string, roundNumber?: number | null): Promise<InvestigationView> {
-    return request(`/cases/${caseId}/investigation/hypotheses/run`, {
-      method: 'POST',
-      body: JSON.stringify({ round_number: roundNumber ?? null }),
-    })
-  },
 
   /** The auditor opening a question themselves, against no rule at all. */
   raiseHypothesis(

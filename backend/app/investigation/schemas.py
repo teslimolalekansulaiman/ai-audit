@@ -2546,6 +2546,10 @@ class InvestigationView(Model):
     unavailable_reason: str | None = None
     #: What the last pass could not do. Empty when it did everything.
     note: str = ""
+    #: Whether the reading that happens beyond the deterministic checks has
+    #: completed on this case. An empty list otherwise means either "nothing has
+    #: looked yet" or "it looked and found nothing", and those are opposite.
+    read_beyond_the_checks: bool = False
 
 
 class RaiseHypothesisBody(BaseModel):

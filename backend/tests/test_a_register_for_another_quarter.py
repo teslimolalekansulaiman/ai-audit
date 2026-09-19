@@ -2,7 +2,7 @@
 
 A school's case raised:
 
-    Transactions potentially reported in the incorrect period
+    Invoices dated outside the period appear in this period's register
     Medium · 133 record(s) · VAT impact SAR 96,201.15
 
 133 is 55 plus 78 - every row of both registers - and SAR 96,201.15 is

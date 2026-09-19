@@ -232,9 +232,9 @@ class TestTheFindingCardsAskTheSameQuestion:
     ids. Emptying that list to fix the rules emptied the cards, so the case that
     started all of this showed:
 
-        High    Material purchase reconciliation difference   171,508.68
-        Medium  Transactions reported in the incorrect period  96,201.15
-        Medium  Period is a net refund position                75,307.53
+        High    The purchase register adds up to a different figure   171,508.68
+        Medium  Invoices dated outside the period               96,201.15
+        Medium  The return shows a credit for the period        75,307.53
         Medium  Adjustments to earlier supplies              -596,001.47
 
     against a register that ties to the return to twelve halalas, with nothing

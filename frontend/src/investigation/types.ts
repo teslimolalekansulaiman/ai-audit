@@ -1594,6 +1594,14 @@ export interface InvestigationView {
   signalsOpen: number
   unavailableReason: string | null
   note: string
+  /**
+   * Whether the reading that happens beyond the checks has run on this case.
+   *
+   * An empty list means one of two opposite things - nothing has looked yet, or
+   * it looked and raised nothing - and the panel cannot tell the auditor which
+   * without being told.
+   */
+  readBeyondTheChecks: boolean
 }
 
 

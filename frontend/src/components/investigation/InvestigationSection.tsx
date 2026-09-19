@@ -9,6 +9,7 @@ import { EmptyState, Notice } from './primitives'
 import { EvidencePlan } from './EvidencePlan'
 import { IssueCard } from './IssueCard'
 import { IssueDetailPanel } from './IssueDetailPanel'
+import { ReviewCompleteModal } from './ReviewCompleteModal'
 
 /**
  * The issues, and what evidence would settle them.
@@ -30,6 +31,8 @@ export function InvestigationSection({
   evidence,
   kindOptions = [],
   onRaiseFinding,
+  onGoToCorrespondence,
+  onGoToFindings,
   onRefresh,
 }: {
   caseId: string
@@ -43,6 +46,12 @@ export function InvestigationSection({
   //: Opens the finding composer, which lives on the Findings tab. Optional so
   //  the section still renders where nothing can route there.
   onRaiseFinding?: () => void
+  //: Where the letter the review drafts is read and sent, and where a decided
+  //  issue is written up. Both are the auditor's next act once the review is
+  //  finished, and the modal that says which is which has to be able to go
+  //  there rather than name the screen and leave them to find it.
+  onGoToCorrespondence?: () => void
+  onGoToFindings?: () => void
   onRefresh: () => void
 }) {
   /** Requests indexed by the issue that raised them, so the ask sits with it. */
@@ -163,7 +172,13 @@ export function InvestigationSection({
         />
       ) : null}
 
-      <ReviewProgress caseId={caseId} reload={reload} onCompleted={onRefresh} />
+      <ReviewProgress
+        caseId={caseId}
+        reload={reload}
+        onCompleted={onRefresh}
+        onGoToCorrespondence={onGoToCorrespondence}
+        onGoToFindings={onGoToFindings}
+      />
 
       <ul className="space-y-3">
         {flags.flags.map((flag) => (
@@ -219,10 +234,18 @@ export function InvestigationSection({
  * and reads to the taxpayer exactly like one written after a full pass.
  */
 function ReviewProgress({
-  caseId, reload, onCompleted,
-}: { caseId: string; reload: number; onCompleted: () => void }) {
+  caseId, reload, onCompleted, onGoToCorrespondence, onGoToFindings,
+}: {
+  caseId: string
+  reload: number
+  onCompleted: () => void
+  onGoToCorrespondence?: () => void
+  onGoToFindings?: () => void
+}) {
   const [status, setStatus] = useState<ReviewStatus | null>(null)
   const [done, setDone] = useState<ReviewCompleted | null>(null)
+  /** Closing the modal hides it; it does not un-finish the review. */
+  const [dismissed, setDismissed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -250,17 +273,6 @@ function ReviewProgress({
     }
   }
 
-  if (done) {
-    return (
-      <Notice tone="info">
-        <span className="font-medium">Review complete.</span>{' '}
-        {done.itemsDrafted > 0
-          ? `${done.requestNumber} drafted with ${count(done.itemsDrafted)} item(s). It is waiting in Correspondence to taxpayer for you to send.`
-          : 'Every issue is decided and nothing needs to be asked of the taxpayer.'}
-      </Notice>
-    )
-  }
-
   return (
     <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -281,13 +293,17 @@ function ReviewProgress({
             </p>
           ) : null}
         </div>
+        {/* Disabled once it has been pressed, for as long as this screen is
+            open. Finishing moves the held asks onto a letter, so a second press
+            would gather nothing and record a review that asked for nothing -
+            which is a real outcome and not one to produce by accident. */}
         <button
           type="button"
           className="btn-primary py-1.5 text-xs"
-          disabled={busy || !status.canComplete}
+          disabled={busy || done !== null || !status.canComplete}
           onClick={() => void finish()}
         >
-          {busy ? 'Finishing…' : 'Review is done'}
+          {done ? 'Review complete' : busy ? 'Finishing…' : 'Review is done'}
         </button>
       </div>
 
@@ -303,6 +319,18 @@ function ReviewProgress({
         <p className="mt-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
           {error}
         </p>
+      ) : null}
+
+      {/* Rendered rather than returned in place of the card: the counts behind
+          it are what the auditor was working from, and closing the modal should
+          leave them looking at the same screen they finished on. */}
+      {done && !dismissed ? (
+        <ReviewCompleteModal
+          result={done}
+          onGoToCorrespondence={() => { setDismissed(true); onGoToCorrespondence?.() }}
+          onGoToFindings={() => { setDismissed(true); onGoToFindings?.() }}
+          onClose={() => setDismissed(true)}
+        />
       ) : null}
     </div>
   )

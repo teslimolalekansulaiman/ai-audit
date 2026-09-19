@@ -19,10 +19,12 @@ interface Props {
  * What the round is doing, while it does it.
  *
  * A round takes minutes - the rules are quick, then every finding is reasoned
- * about by a model one at a time. A spinner for the whole of that cannot answer
- * the question an auditor actually has, which is whether it is working or
- * stuck. So the phases are reported as they happen, and the slow one carries a
- * count of how many findings are done.
+ * about by a model one at a time, and then everything the checks do not measure
+ * is read: the regulations against this file, the register descriptions, the
+ * bank wordings, the questions the totals raise. A spinner for the whole of
+ * that cannot answer the question an auditor actually has, which is whether it
+ * is working or stuck. So the phases are reported as they happen, and the ones
+ * that repeat carry a count of how far through they are.
  *
  * The steps come from the server rather than a timer here. A staged animation
  * would be easier and would say the same thing whether or not anything was
@@ -83,7 +85,7 @@ export function RoundProgressModal({ caseId, trigger, error, onClose }: Props) {
             <p className="mt-0.5 text-sm text-slate-500">
               {error
                 ? 'Nothing was recorded against the case.'
-                : 'The checks are quick. Explaining each finding takes a model call apiece, so this part is the slow one.'}
+                : 'The checks are quick. Explaining each finding, reading the regulations against the file and reading the registers each take model calls, so those are the slow parts.'}
             </p>
           </div>
         </div>

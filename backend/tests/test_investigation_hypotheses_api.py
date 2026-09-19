@@ -155,6 +155,40 @@ class TestThePanelBeforeAnythingHasRun:
 
 
 @pytest.mark.asyncio
+class TestTheRoundDoesTheReadingItself:
+    """It used to sit behind a second button, and an auditor had to know.
+
+    A round ran the rules, the reconciliations and the per-issue narrative, and
+    stopped. Everything that reads rather than measures - the regulations
+    against this file, the register descriptions, the bank wordings, the
+    questions the totals raise - waited behind "Run a pass" on a screen two
+    clicks away. So the auditor who ran the analysis and read the result had
+    been shown one half of it and had no way of knowing there was another.
+    """
+
+    async def test_a_round_opens_the_questions_without_being_asked_twice(self, client, investigated):
+        panel = await client.get(f"{BASE.format(case_id=investigated)}/hypotheses")
+
+        assert panel.status_code == 200
+        body = panel.json()
+        assert body["hypotheses"], "the round should have opened these itself"
+
+    async def test_the_panel_says_the_reading_has_happened(self, client, investigated):
+        """As a fact, not as an inference from a list that happens to be full.
+
+        An empty panel means one of two opposite things - nothing has read the
+        file yet, or it read the file and raised nothing - and only this tells
+        the two apart.
+        """
+        after = await client.get(f"{BASE.format(case_id=investigated)}/hypotheses")
+        assert after.json()["read_beyond_the_checks"] is True
+
+    async def test_before_a_round_it_says_the_reading_has_not(self, client, case_id):
+        before = await client.get(f"{BASE.format(case_id=case_id)}/hypotheses")
+        assert before.json()["read_beyond_the_checks"] is False
+
+
+@pytest.mark.asyncio
 class TestAgainstARealRound:
     async def test_the_arithmetic_raises_questions_with_no_model_configured(self, client, investigated):
         """The property the whole arrangement exists to preserve.

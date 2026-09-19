@@ -26,6 +26,7 @@ from app.domain.money import (
 from app.domain.vat_return import CORRECTION_LIMIT, TOTAL_COMPONENTS
 from app.ingest.registers import parse_register
 from app.ingest.returns import parse_vat_return
+from app.investigation.correspondence import internal_leaks
 from app.investigation.enums import DatasetKind, RuleCategory
 from app.investigation.flags import DEFINITIONS_BY_CODE
 from app.rules.registry import (
@@ -620,6 +621,38 @@ class TestFlagDefinitions:
         zero_vat = DEFINITIONS_BY_CODE["ZERO-VAT-TREATMENT"]
         assert zero_vat.vat_impact_calculable is False
         assert zero_vat.superseding_rules, "nothing can ever resolve this flag"
+
+    def test_the_prose_is_safe_to_put_in_front_of_a_taxpayer(self):
+        """These four fields reach the taxpayer, not only the auditor.
+
+        A confirmed flag becomes a Finding whose title and statement are the
+        flag's own, and compose_findings_communication writes both straight
+        into the letter. So the leak guard that polices a composed draft has to
+        hold here too, at the point the wording is written rather than at the
+        point it is sent.
+        """
+        for definition in DEFINITIONS_BY_CODE.values():
+            wording = " ".join(
+                (
+                    definition.title,
+                    definition.observation,
+                    definition.why_flagged,
+                    definition.recommended_step,
+                )
+            )
+            leaks = internal_leaks(wording)
+            assert not leaks, f"{definition.code} would carry {leaks} into a letter"
+
+    def test_a_title_fits_the_places_it_is_stored(self):
+        """A title is stored concatenated with a suffix, in a 255-char column.
+
+        Three call sites build an event title out of one - "{title} - evidence
+        insufficient" and the like - so the real ceiling is well below the
+        column's. Kept far below both, because the same string is the heading
+        on a card and the first line of a finding in the report.
+        """
+        for definition in DEFINITIONS_BY_CODE.values():
+            assert len(definition.title) <= 200, f"{definition.code} has a title too long to store"
 
 
 class TestDemoPack:

@@ -104,6 +104,32 @@ const ORIGIN_TONE: Record<string, string> = {
  */
 const MODEL_READ: readonly string[] = ['DOCUMENT_READING', 'REGULATORY_CONDITION']
 
+/**
+ * Why this list is empty, which is three different things.
+ *
+ * An empty panel used to say "Run a pass to read the file and the regulations",
+ * which was an instruction rather than a statement - and once the round does
+ * that reading itself, it named a button that no longer exists. What the
+ * auditor needs to know is whether anything has looked yet, because a list that
+ * nothing has filled and a list that was filled with nothing read the same.
+ */
+function nothingHere(view: InvestigationView): string {
+  if (!view.readBeyondTheChecks) {
+    return (
+      'Running the analysis reads the file and the regulations for what no check ' +
+      'covers. That has not happened on this case yet.'
+    )
+  }
+  if (view.signalsOpen > 0) {
+    return (
+      `${view.signalsOpen} thing(s) the checks measured have no observation against them ` +
+      'yet. Reading the file raised nothing of its own.'
+    )
+  }
+  return 'The file and the regulations were read, and raised nothing the checks do not already cover.'
+}
+
+
 function provenance(origin: string, measured: boolean): string {
   if (measured) return 'Computed. This question stands up with no model configured.'
   if (MODEL_READ.includes(origin)) {
@@ -154,19 +180,6 @@ export function QuestionsPanel({
   const [raising, setRaising] = useState(false)
   const [statement, setStatement] = useState('')
 
-  async function run() {
-    setBusy(true)
-    setError(null)
-    try {
-      await investigationApi.runInvestigation(caseId, round)
-      onRefresh()
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'The pass could not run.')
-    } finally {
-      setBusy(false)
-    }
-  }
-
   async function raise() {
     if (!statement.trim()) return
     setBusy(true)
@@ -195,7 +208,7 @@ export function QuestionsPanel({
       title="Extra observations"
       subtitle={
         view.hypotheses.length === 0
-          ? 'Nothing here yet. This list holds what no check looks for.'
+          ? 'This list holds what no check looks for.'
           : `Nothing checks for these — they come from reading the file, from the regulations, ` +
             `or from you. An observation is a reason to look, not a finding. ` +
             `${open.length} open, ${settled.length} settled.` +
@@ -204,31 +217,22 @@ export function QuestionsPanel({
               : '')
       }
       action={
-        <div className="flex gap-2">
-          <button
-            type="button"
-            onClick={() => setRaising((was) => !was)}
-            className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-          >
-            Raise an observation
-          </button>
-          <button
-            type="button"
-            onClick={run}
-            disabled={busy}
-            className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
-          >
-            {busy ? 'Working…' : 'Run a pass'}
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => setRaising((was) => !was)}
+          className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+        >
+          Raise an observation
+        </button>
       }
     >
       <div className="space-y-3 px-5 py-4">
         {error ? <Notice tone="warn">{error}</Notice> : null}
 
-        {/* The note is where a pass says what it could not do - most often that
-            no model answered. Shown rather than swallowed: an empty result and
-            a result nothing could work on look identical otherwise. */}
+        {/* Where the reading says what it could not do - most often that no
+            model answered, or that the sweep had no premise to read against.
+            Carried on the round's own record rather than on a response, so it
+            survives the refresh that used to lose it. */}
         {view.note ? <Notice tone="warn">{view.note}</Notice> : null}
 
         {raising ? (
@@ -268,11 +272,10 @@ export function QuestionsPanel({
 
         {view.hypotheses.length === 0 ? (
           <EmptyState
-            title="Nothing outside the checks"
-            message={
-              view.unavailableReason ??
-              'Run a pass to read the file and the regulations for what no check covers.'
+            title={
+              view.readBeyondTheChecks ? 'Nothing outside the checks' : 'Nothing has been read yet'
             }
+            message={view.unavailableReason ?? nothingHere(view)}
           />
         ) : (
           <ul className="space-y-2">

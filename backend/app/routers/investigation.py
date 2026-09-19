@@ -73,7 +73,8 @@ from ..investigation.models import (
     RequestItem,
     TaxpayerRequest,
 )
-from ..models import CaseDocument
+from ..llm import LLMService
+from ..models import AuditCase, CaseDocument
 from ..observability import build_traced_llm_service
 from ..rag import source as rag_source
 
@@ -553,6 +554,38 @@ async def detach_document(
 
 
 # ------------------------------------------------------------------ rounds
+async def _read_beyond_the_checks(
+    session: AsyncSession, case: AuditCase, round_number: int, llm: LLMService
+) -> None:
+    """The half of a round no deterministic check performs.
+
+    The regulations against this file, the descriptions in the registers, the
+    wordings on the bank statement, and the questions the totals themselves
+    raise. None of it is measurement, and all of it is what an auditor does
+    before they look at a rule - so it belongs in the round the auditor asked
+    for, not behind a second button they have to know to press.
+
+    It needs the corpus, which is why the source is built here rather than
+    inside the pass: retrieval is configured at the edge, and the investigation
+    is handed something that answers rather than something it has to construct.
+    """
+    regulation = await rag_source.build(
+        session,
+        llm,
+        period_start=case.tax_period_from,
+        period_end=case.tax_period_to,
+        case_id=case.case_number,
+    )
+    _, refused = await hypothesis_service.investigate(
+        session, case.id, round_number, llm, regulation=regulation, actor="System"
+    )
+    if refused:
+        # Reported rather than dropped. A round that measured everything and
+        # read nothing looks on screen exactly like one that read and found
+        # nothing, and the auditor has no way to tell them apart afterwards.
+        progress.step(case.id, "reading-refused", f"Nothing was read beyond the checks: {refused}")
+
+
 @router.post("/rounds", response_model=S.RoundSummary, status_code=http_status.HTTP_201_CREATED)
 async def run_investigation_round(
     case_id: uuid.UUID, payload: S.RunRoundRequest, session: AsyncSession = Depends(get_session)
@@ -606,6 +639,19 @@ async def run_investigation_round(
 
         llm, sink = build_traced_llm_service()
         await service.enrich_round(session, case_id, round_, llm, sink, case.case_number)
+
+        # Everything that reads rather than measures, in the same round. It used
+        # to sit behind its own button on the Investigation screen, which meant
+        # an auditor who ran a round and read the result had been shown the
+        # deterministic half and nothing else - and a "Clear analysis" deleted
+        # the regulatory sweep with no way left to rebuild it.
+        #
+        # Not wrapped in a catch, because the thing worth catching does not
+        # raise: opening the questions is arithmetic and always happens, and a
+        # pass that could reach no model records what it could not do rather
+        # than failing. What is left to raise is the kind of failure the round
+        # should fail on, which is how the step above already behaves.
+        await _read_beyond_the_checks(session, case, round_.round_number, llm)
 
         progress.step(case_id, "finalise", "Recording the result on the case")
         await services.advance_status(session, case, "ROUND_COMPLETED")

@@ -649,6 +649,12 @@ async def run_round(
             )
             session.add(flag)
             await session.flush()
+        # The title follows the definition rather than freezing at the round
+        # that first raised the flag. The three fields below are written into a
+        # fresh state every round, so a title left at whatever wording was
+        # current when the flag was opened produces a new body under an old
+        # heading - on the card, in the finding, and in the letter it becomes.
+        flag.title = definition.title
 
         prior = previous.get(definition.code)
         transition = transition_for(prior, flag_data, definition.code in flags_with_evidence)

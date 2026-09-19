@@ -71,7 +71,7 @@ class FakeDecision:
 
 
 def flag(code: str = "INPUT-VAT-DEDUCTIBILITY") -> FakeFlag:
-    return FakeFlag(id=uuid.uuid4(), flag_code=code, title="Input VAT deductibility requires confirmation")
+    return FakeFlag(id=uuid.uuid4(), flag_code=code, title="Purchases that may not be deductible")
 
 
 def state(

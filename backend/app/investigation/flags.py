@@ -93,16 +93,20 @@ FLAG_DEFINITIONS: tuple[FlagDefinition, ...] = (
     FlagDefinition(
         code="SALES-RECON",
         covers_sides=(ReconciliationSide.SALES,),
-        title="Sales register does not reconcile to VAT Return",
+        title="The sales register adds up to a different figure from the one declared on the return",
         base_severity=Severity.CRITICAL,
         contributing_rules=("RC-SAL-001", "RC-SAL-002", "EV-TB-001", "EV-TB-002"),
         context_rules=("EV-TB-001", "EV-TB-002"),
-        observation="The sales value and output VAT declared on the return do not agree with the "
-        "totals reconstructed from the sales register.",
-        why_flagged="Total sales and output VAT were reconstructed by summing the register and compared "
-        "with the declared boxes. The remaining difference is beyond the aggregate tolerance.",
-        recommended_step="Obtain the general ledger and trial balance to establish which figure the "
-        "accounting records support, and whether the difference is timing or omission.",
+        observation="The sales lines in the register were added together, and the totals do not "
+        "agree with the sales value and output VAT declared on the return for the same period. The "
+        "difference is larger than the rounding the comparison allows for.",
+        why_flagged="The return and the register should describe the same supplies for the period, so "
+        "a gap of this size means supplies are missing from one of them, they fall in different "
+        "periods, or the output VAT was declared on a figure the register does not support. Until it "
+        "is explained, the output tax for the period is not demonstrated.",
+        recommended_step="Obtain the general ledger and trial balance for the period. Establish which "
+        "figure the accounting records support, and whether the difference is timing or something "
+        "left out.",
         evidence_missing=(
             "Accounting records supporting the declared figure",
             "Explanation of any adjustment made outside the register",
@@ -125,17 +129,23 @@ FLAG_DEFINITIONS: tuple[FlagDefinition, ...] = (
     ),
     FlagDefinition(
         code="OUTPUT-VAT-CALC",
-        title="Potential output VAT calculation difference",
+        title="Some sales lines carry VAT that does not follow from the amount on the line",
         base_severity=Severity.HIGH,
         # VR-CAL-001 was here and recomputed the return's own output VAT from
         # its own amount. The return is the authority's record of what was
         # filed, so that comparison asked whether ZATCA's figure agreed with
         # itself and reported the answer against the taxpayer.
         contributing_rules=("SR-RAT-001", "SR-ARI-001"),
-        observation="Output VAT does not follow from the amounts it is charged on in the register.",
-        why_flagged="Each register line was checked for base + VAT = total within the line "
-        "tolerance, and against the standard rate for the period.",
-        recommended_step="Obtain the affected sales invoices to establish the amount actually charged.",
+        observation="On lines in the sales register, the net amount and the VAT do not add up to "
+        "the total shown, or the VAT charged is neither the standard rate of the net amount nor nil. "
+        "The differences are larger than rounding.",
+        why_flagged="Each line was checked on its own figures - net plus VAT against the total, and "
+        "the VAT against the rates a supply may lawfully carry. A rate between the two is as "
+        "consistent with one line covering a standard-rated and a zero-rated supply as it is with an "
+        "error, so what was found is VAT that is unaccounted for rather than tax that is owed. The "
+        "invoice settles which it is.",
+        recommended_step="Obtain the sales invoices for these lines and compare the VAT actually "
+        "charged with the register.",
         evidence_missing=("Sales invoices for the affected transactions",),
         strategies=(
             EvidenceStrategy(
@@ -150,15 +160,18 @@ FLAG_DEFINITIONS: tuple[FlagDefinition, ...] = (
     ),
     FlagDefinition(
         code="ZERO-VAT-TREATMENT",
-        title="Zero-VAT sales require tax-treatment validation",
+        title="Sales were made with no VAT charged and nothing in the file establishes why",
         base_severity=Severity.HIGH,
         contributing_rules=("SR-ZRO-001", "AN-ZRO-001", "EV-INV-001"),
-        observation="Sales lines carry no VAT. The register has no tax-treatment field, so they cannot "
-        "be classified as zero-rated, exempt, export or out of scope.",
-        why_flagged="Lines with VAT of zero and a non-zero base were counted and valued. No conclusion "
-        "about their treatment has been drawn.",
-        recommended_step="Obtain a sample of the underlying invoices and any export evidence to establish "
-        "the treatment actually applied.",
+        observation="The sales register has lines carrying a sale value and no VAT. Nothing supplied "
+        "evidences how those supplies were treated - whether they are zero rated, exempt, exports or "
+        "outside the scope of VAT.",
+        why_flagged="Lines with a non-zero value and no VAT were counted and valued. Each of those "
+        "treatments is lawful and each has its own conditions, so the treatment of these lines is a "
+        "question and not a conclusion: nothing here says VAT was due. If it was due on any of them, "
+        "the output tax declared for the period is short by that much.",
+        recommended_step="Obtain a sample of the invoices behind these lines, with any export "
+        "evidence, and establish how each supply was treated.",
         evidence_missing=(
             "Sales invoices for the zero-VAT transactions",
             "Evidence supporting the treatment claimed, such as proof of export",
@@ -189,15 +202,19 @@ FLAG_DEFINITIONS: tuple[FlagDefinition, ...] = (
     FlagDefinition(
         code="PURCHASE-RECON",
         covers_sides=(ReconciliationSide.PURCHASES,),
-        title="Material purchase reconciliation difference",
+        title="The purchase register adds up to a different figure from the one on the return",
         base_severity=Severity.HIGH,
         contributing_rules=("RC-PUR-001", "RC-PUR-002"),
-        observation="Declared purchases or input VAT do not agree with the purchase register after "
-        "import and reverse-charge VAT have been added as reconciling items.",
-        why_flagged="Purchases and input VAT were reconstructed from the register; import VAT and "
-        "reverse-charge VAT declared on the return were added, since neither appears on a "
-        "purchase-register line.",
-        recommended_step="Obtain the general ledger and, where imports are involved, the customs records.",
+        observation="The purchase lines were added together, and the totals do not agree with the "
+        "purchases and input VAT declared on the return. Import VAT and reverse-charge VAT declared "
+        "on the return were added in first, since neither appears as a line in the register. The "
+        "difference is larger than the rounding the comparison allows for.",
+        why_flagged="The input VAT on the return is what the taxpayer has deducted, and the register "
+        "is meant to be the record standing behind it. Where the two do not meet, either the return "
+        "claims more than the register accounts for, or the register holds purchases the return did "
+        "not take up. Neither figure is demonstrated until the difference is explained.",
+        recommended_step="Obtain the general ledger, and the customs records where imports are "
+        "involved, then trace the difference.",
         evidence_missing=(
             "Accounting records supporting declared purchases",
             "Customs documentation for imports",
@@ -220,15 +237,21 @@ FLAG_DEFINITIONS: tuple[FlagDefinition, ...] = (
     ),
     FlagDefinition(
         code="INPUT-VAT-DEDUCTIBILITY",
-        title="Input VAT deductibility requires confirmation",
+        title="Purchases that may not be deductible, and lines whose VAT does not follow from the amount",
         base_severity=Severity.MEDIUM,
         contributing_rules=("PR-BLK-001", "PR-ARI-001", "PR-RAT-001"),
-        observation="Purchases described in terms often associated with non-deductible input VAT, or "
-        "carrying VAT that does not follow from the amount.",
-        why_flagged="Descriptions were screened for entertainment and similar categories, and invoice "
-        "arithmetic and rate bands were checked. The register carries no field confirming "
-        "deductibility, so this is an indicator only.",
-        recommended_step="Obtain the affected purchase invoices to establish the nature of the expense.",
+        observation="The purchase register carries lines whose description points to entertainment, "
+        "hospitality or similar spending, and other lines where the VAT shown does not follow from "
+        "the amount charged or from any rate in use for the period. The register records nothing "
+        "about whether the VAT on a line was deducted.",
+        why_flagged="Descriptions were read for the categories of spending whose input VAT the "
+        "regulations block, and each line's own arithmetic and rate were checked. Input VAT on those "
+        "categories is not recoverable even where the spending was for the business, so if any of "
+        "these lines are what their descriptions suggest and the VAT on them was deducted, the input "
+        "tax is overstated. A description is an indicator and no more; the invoice settles what was "
+        "bought.",
+        recommended_step="Obtain the purchase invoices for the affected lines and establish what was "
+        "bought, for whom, and what VAT was charged.",
         evidence_missing=(
             "Purchase invoices for the affected transactions",
             "Confirmation of the business purpose of the expense",
@@ -246,13 +269,18 @@ FLAG_DEFINITIONS: tuple[FlagDefinition, ...] = (
     ),
     FlagDefinition(
         code="DUP-PURCHASE",
-        title="Duplicate purchase invoices identified",
+        title="The same invoice number, supplier and amount appear on more than one purchase line",
         base_severity=Severity.HIGH,
         contributing_rules=("PR-DUP-001",),
-        observation="Purchase lines matching on invoice number, supplier and amount.",
-        why_flagged="Lines were grouped on all three keys together; matching on the invoice number alone "
-        "produces false matches where numbering restarts per supplier.",
-        recommended_step="Obtain the underlying invoices to confirm whether input VAT was claimed twice.",
+        observation="Lines in the purchase register repeat another line's invoice number, supplier "
+        "and amount, all three together.",
+        why_flagged="Lines were grouped on all three keys at once, because the invoice number alone "
+        "produces false matches where numbering restarts per supplier. If these are one invoice "
+        "entered twice, its input VAT has been deducted twice and the period's deduction is "
+        "overstated by that much. They may instead be two real invoices sharing a reference, or one "
+        "invoice a line-level export has spread over several lines.",
+        recommended_step="Obtain the invoices behind each repeated set and establish whether they are "
+        "one purchase or two.",
         evidence_missing=(
             "Purchase invoices for the duplicated references",
             "Payment evidence showing whether both were settled",
@@ -275,13 +303,16 @@ FLAG_DEFINITIONS: tuple[FlagDefinition, ...] = (
     ),
     FlagDefinition(
         code="DUP-SALES",
-        title="Duplicate sales invoices identified",
+        title="The same invoice number and amount appear on more than one sales line",
         base_severity=Severity.MEDIUM,
         contributing_rules=("SR-DUP-001",),
-        observation="Sales lines matching on invoice number, customer and amount.",
-        why_flagged="Duplicated sales may indicate a register error rather than a VAT error, but they "
-        "distort the reconstruction the reconciliation depends on.",
-        recommended_step="Confirm whether the duplicated lines are a register artefact or genuine supplies.",
+        observation="Lines in the sales register repeat: the same invoice number and the same "
+        "amount, and the same customer where the register names one.",
+        why_flagged="Lines were grouped on those keys together. This may be a slip in how the register "
+        "was put together rather than a supply declared twice, but the sales and output VAT totals "
+        "are built from these lines, so a repeated line overstates any comparison that rests on them.",
+        recommended_step="Establish whether the repeated lines are one supply entered twice or two "
+        "separate supplies.",
         evidence_missing=("Sales invoices for the duplicated references",),
         strategies=(
             EvidenceStrategy(
@@ -295,14 +326,17 @@ FLAG_DEFINITIONS: tuple[FlagDefinition, ...] = (
     ),
     FlagDefinition(
         code="PERIOD-ALLOCATION",
-        title="Transactions potentially reported in the incorrect period",
+        title="Invoices dated outside the period appear in this period's register",
         base_severity=Severity.MEDIUM,
         contributing_rules=("SR-PER-001", "PR-PER-001"),
-        observation="Invoices dated outside the period under audit appear in the register for it.",
-        why_flagged="Invoice dates were compared with the return period. The register carries only an "
-        "invoice date, so the tax point cannot be determined from it - this may be a timing "
-        "difference rather than an error.",
-        recommended_step="Obtain the invoices and any contracts to establish the time of supply.",
+        observation="The register supplied for the period under audit contains lines whose invoice "
+        "dates fall before the period begins or after it ends.",
+        why_flagged="Invoice dates were compared with the period the case is being audited for. VAT is "
+        "declared one period at a time, so a supply belongs in one return and not another, and moving "
+        "it across the boundary changes what was due in each. An invoice date does not on its own "
+        "settle when the supply took place, so this may be a timing difference rather than an error.",
+        recommended_step="Obtain the invoices, and any contracts or delivery evidence, and establish "
+        "when each supply took place.",
         evidence_missing=(
             "Invoices for the transactions outside the period",
             "Contracts or delivery evidence establishing the time of supply",
@@ -320,14 +354,18 @@ FLAG_DEFINITIONS: tuple[FlagDefinition, ...] = (
     ),
     FlagDefinition(
         code="PRIOR-PERIOD-ADJUSTMENT",
-        title="Unusual previous-period adjustment",
+        title="This return corrects an earlier period by more than may be corrected this way",
         base_severity=Severity.HIGH,
         contributing_rules=("VR-ADJ-001",),
-        observation="The correction claimed for a previous period exceeds the limit for correcting an "
-        "error in a subsequent return.",
-        why_flagged="The declared correction was compared with the permitted limit.",
-        recommended_step="Obtain the adjustment schedule and the previous return to establish what the "
-        "correction relates to and whether an amended return was required.",
+        observation="The return declares a correction relating to an earlier period, and the amount "
+        "of that correction is above the limit for putting an error right on a later return rather "
+        "than on the return it belongs to.",
+        why_flagged="The declared correction was compared with that limit. A correction of this size "
+        "moves tax between two periods, so the amount due for the earlier period and the amount due "
+        "for this one both turn on it being right. The return shows the figure and nothing about what "
+        "it is for.",
+        recommended_step="Obtain the adjustment schedule and the earlier return. Establish what the "
+        "correction covers, and whether the earlier return should have been amended instead.",
         evidence_missing=(
             "Adjustment schedule and its calculation",
             "The previous VAT return being corrected",
@@ -350,7 +388,7 @@ FLAG_DEFINITIONS: tuple[FlagDefinition, ...] = (
     ),
     FlagDefinition(
         code="DATA-QUALITY",
-        title="Register data quality limits the analysis",
+        title="The registers arrived with fields missing or left blank",
         base_severity=Severity.MEDIUM,
         contributing_rules=(
             "SR-STR-001",
@@ -361,10 +399,15 @@ FLAG_DEFINITIONS: tuple[FlagDefinition, ...] = (
             "PR-CMP-002",
             "PR-CMP-003",
         ),
-        observation="Required fields are missing from the registers, which limits what can be concluded.",
-        why_flagged="Column mapping and per-row completeness were checked against the expected register "
-        "structure.",
-        recommended_step="Request a complete register before drawing conclusions from the reconciliation.",
+        observation="Fields the checks read are absent from the registers as supplied, or are "
+        "present but left empty on some lines. Those lines could not be tested.",
+        why_flagged="The columns supplied were mapped against the register structure expected, and "
+        "each line was counted for the fields it was missing. This is a limitation of the file rather "
+        "than anything known about the taxpayer: every check that depended on those fields is "
+        "untested rather than passed, and a clean result elsewhere says nothing about the lines they "
+        "would have covered.",
+        recommended_step="Request the affected register again with those fields filled in, and treat "
+        "every check that depended on them as untested until it arrives.",
         evidence_missing=("A complete register with all required fields populated",),
         strategies=(
             EvidenceStrategy(
@@ -379,15 +422,18 @@ FLAG_DEFINITIONS: tuple[FlagDefinition, ...] = (
     ),
     FlagDefinition(
         code="CREDIT-NOTES",
-        title="Adjustments to earlier supplies require confirmation",
+        title="Some lines reduce a supply the file does not show",
         base_severity=Severity.LOW,
         contributing_rules=("SR-NEG-001", "PR-NEG-001", "SR-CRN-001", "PR-CRN-001"),
-        observation="The registers carry adjustments to supplies, or negative lines the register does "
-        "not explain.",
-        why_flagged="Two things are gathered here. A credit note naming an invoice that is not in the "
-        "register reduces a supply this period cannot show. A negative line naming no invoice at all is "
-        "most likely a credit note, but the register carries nothing to confirm it.",
-        recommended_step="Obtain the credit notes to confirm the adjustment and its period.",
+        observation="The registers carry credit notes naming invoices that are not in the file, or "
+        "negative lines that name no invoice at all.",
+        why_flagged="Two things are gathered here. A credit note reduces tax already declared, so it "
+        "has to be matched to the supply it corrects and to the period that supply falls in, and "
+        "where it names an invoice the file does not hold there is nothing here to match it to. A "
+        "negative line naming no invoice at all is most likely a credit note, but the register "
+        "carries no document type to confirm that it is one.",
+        recommended_step="Obtain the credit notes, and an explanation of the negative lines that name "
+        "no invoice, and match each one to the supply it reduces and the period it falls in.",
         evidence_missing=("Credit notes for the lines identified",),
         strategies=(
             EvidenceStrategy(
@@ -401,12 +447,17 @@ FLAG_DEFINITIONS: tuple[FlagDefinition, ...] = (
     ),
     FlagDefinition(
         code="REFUND-POSITION",
-        title="Period is a net refund position",
+        title="The return shows a credit for the period rather than an amount payable",
         base_severity=Severity.MEDIUM,
         contributing_rules=("AN-REF-001",),
-        observation="The return claims a net refund for the period.",
-        why_flagged="Net VAT due is negative.",
-        recommended_step="Confirm the input VAT giving rise to the refund is properly supported.",
+        observation="Net VAT due on the return is negative, so the period ends in a credit rather "
+        "than tax to pay.",
+        why_flagged="The net VAT declared for the period was read from the return. Where that credit "
+        "is claimed as a repayment rather than carried forward, it is money leaving, and it rests on "
+        "the input VAT claimed being real and properly supported: anything overstated or unsupported "
+        "on the purchase side is paid out as cash rather than simply reducing what is owed.",
+        recommended_step="Sample the input VAT behind the credit and confirm each item is supported - "
+        "a purchase invoice, or customs documentation where the VAT was paid at import.",
         evidence_missing=("Support for the input VAT claimed",),
         strategies=(
             EvidenceStrategy(

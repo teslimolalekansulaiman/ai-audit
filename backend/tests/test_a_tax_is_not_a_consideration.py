@@ -2,7 +2,7 @@
 
 The purchase reconciliation card on a school's case read:
 
-    Material purchase reconciliation difference   High
+    The purchase register adds up to a different figure from the one on the return   High
     Amount affected   1,314,900.00
     VAT impact          171,508.68
 

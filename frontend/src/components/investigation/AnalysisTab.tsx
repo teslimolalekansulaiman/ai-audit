@@ -29,6 +29,8 @@ export function AnalysisTab({
   hasRounds,
   kindOptions = [],
   onRaiseFinding,
+  onGoToCorrespondence,
+  onGoToFindings,
   onRefresh,
   onClassifyAccounts,
 }: {
@@ -44,6 +46,10 @@ export function AnalysisTab({
   //: Where "raise a finding" sends the auditor. The composer already exists on
   //  the Findings tab; this is the route to it, not a second one.
   onRaiseFinding?: () => void
+  /** Where a finished review goes next: to the letter it drafted, or to the
+   *  findings when it asked for nothing. Passed through to the issues. */
+  onGoToCorrespondence?: () => void
+  onGoToFindings?: () => void
   onRefresh: () => void
   /** Where to send an auditor whose comparisons are held on an unclassified
    *  chart of accounts. Optional so the tab renders without it. */
@@ -169,6 +175,8 @@ export function AnalysisTab({
               evidence={evidence}
               kindOptions={kindOptions}
               onRaiseFinding={onRaiseFinding}
+              onGoToCorrespondence={onGoToCorrespondence}
+              onGoToFindings={onGoToFindings}
               onRefresh={onRefresh}
               />
           </div>

@@ -98,6 +98,18 @@ export function InvestigationWorkspace({ caseId, auditPeriod, tab, onSelectTab }
     onSelectTab('findings')
   }, [onSelectTab])
 
+  /**
+   * Where a finished review goes when it has nothing to ask the taxpayer.
+   *
+   * Sets the section as well as the tab, unlike the callback above: the default
+   * applies at mount, so an auditor who was last on the report would otherwise
+   * be sent to the report rather than to the issues they just decided.
+   */
+  const goToFindings = useCallback(() => {
+    onSelectTab('findings')
+    setFindingsSection('findings')
+  }, [onSelectTab])
+
   const refresh = useCallback(() => setReload((value) => value + 1), [])
 
   /**
@@ -343,6 +355,8 @@ export function InvestigationWorkspace({ caseId, auditPeriod, tab, onSelectTab }
           hasRounds={hasRounds}
           kindOptions={summary.kindOptions}
           onRaiseFinding={goToRaiseFinding}
+          onGoToCorrespondence={goToCorrespondence}
+          onGoToFindings={goToFindings}
           onRefresh={refresh}
           onClassifyAccounts={goToAccountRoles}
         />

@@ -35,6 +35,7 @@ from . import (
     deductibility_service,
     discovery,
     enquiry,
+    progress,
     receipts_service,
     regulatory_signals,
     sweep_service,
@@ -55,6 +56,7 @@ from .models import (
     Finding,
     Hypothesis,
     HypothesisAssessment,
+    InvestigationEvent,
     InvestigationRound,
 )
 from .orchestrator import build_rule_context
@@ -212,6 +214,28 @@ async def view(session: AsyncSession, case_id: uuid.UUID, round_number: int | No
             else "Nothing in this round fell outside its expected band, so there is nothing to explain."
         )
 
+    # Whether the reading beyond the checks has ever completed on this case, as
+    # a fact rather than an inference from an empty list. An empty panel means
+    # one of two opposite things - nothing has read the file yet, or it was read
+    # and raised nothing - and the panel cannot say which without this. The
+    # event is written at the end of a pass and cleared with the analysis, so it
+    # tracks the reading rather than the attempt.
+    read = (
+        (
+            await session.execute(
+                select(InvestigationEvent)
+                .where(
+                    InvestigationEvent.case_id == case_id,
+                    InvestigationEvent.event_type == EventType.INVESTIGATION_RUN,
+                )
+                .order_by(InvestigationEvent.occurred_at.desc())
+                .limit(1)
+            )
+        )
+        .scalars()
+        .first()
+    )
+
     return S.InvestigationView(
         hypotheses=[
             _out(record, observations.get(record.id, []), list(record.assessments))
@@ -220,6 +244,8 @@ async def view(session: AsyncSession, case_id: uuid.UUID, round_number: int | No
         counts=counts,
         signals_open=open_signals,
         unavailable_reason=unavailable,
+        read_beyond_the_checks=read is not None,
+        note=str((read.detail or {}).get("note", "")) if read is not None else "",
     )
 
 
@@ -434,24 +460,28 @@ async def investigate(
     # is the premise a description-derived observation stands on, and building
     # it first is what lets the same pass both raise those observations and
     # show the auditor what they were drawn against.
+    progress.step(case_id, "profile", "Working out what this business does")
     profile = await business_service.build(session, case_id=case_id, context=snapshot, llm=llm)
 
     # Work the corpus against the file before anything reads the signals, so a
     # provision that reaches this case is raised in the same pass as everything
     # else. It is given the profile above, which is what lets it tell an article
     # about financial services from one that bears on this taxpayer.
+    progress.step(case_id, "regulations", "Reading the regulations against this file")
     await _regulatory_pass(session, case_id, llm)
 
     # And read the credit side of any bank statement, once per distinct wording.
     # Nothing it produces counts yet - the comparisons that use it wait on an
     # auditor agreeing the readings - so this is the pass that puts the review
     # in front of them rather than one that changes a figure.
+    progress.step(case_id, "wordings", "Reading the bank deposits and the purchase descriptions")
     await _receipts_pass(session, case_id, llm)
     await _purchases_pass(session, case_id, llm)
 
     # Then read the registers against it. This is the only source that can
     # raise a question on a file where every deterministic check passes, and it
     # refuses to run rather than sweep without a premise.
+    progress.step(case_id, "descriptions", "Reading the registers for what no check looks for")
     found = await discovery.sweep(
         session,
         case_id=case_id,
@@ -472,9 +502,11 @@ async def investigate(
     # It runs last and is told what has already been raised, so a question about
     # a difference a bridge computed does not arrive a second time under a
     # vaguer name.
+    progress.step(case_id, "totals", "Asking why the totals sit where they do")
     asked = await _enquire(session, case_id, round_number, snapshot.case.case_number, signals, llm)
     signals.extend(asked)
 
+    progress.step(case_id, "questions", "Opening a question for each thing raised, and working it")
     outcome = await coordinator.run(
         session,
         case_id=case_id,
@@ -487,6 +519,18 @@ async def investigate(
     )
 
     from .service import record_event
+
+    # The sweep's own refusal is worth as much as the coordinator's: a pass
+    # that read no descriptions and one that read them and found nothing look
+    # identical on a screen, and only one of them means the register is clean.
+    #
+    # Carried on the event rather than only on this response. It used to be set
+    # on the returned panel alone, so the one thing a pass said about what it
+    # could not do vanished the moment the screen refreshed - and now that the
+    # round runs the pass, there is no response for an auditor to read at all.
+    note = " ".join(
+        part for part in (outcome.note or (outcome.run.error or ""), found.reason) if part
+    ).strip()
 
     await record_event(
         session,
@@ -501,18 +545,14 @@ async def investigate(
             "opened": len(outcome.opened),
             "worked": len(outcome.worked),
             "stand_in": outcome.run.stand_in,
+            "note": note,
         },
         actor=actor,
     )
     await session.flush()
 
     panel = await view(session, case_id, round_number)
-    # The sweep's own refusal is worth as much as the coordinator's: a pass
-    # that read no descriptions and one that read them and found nothing look
-    # identical on a screen, and only one of them means the register is clean.
-    panel.note = " ".join(
-        part for part in (outcome.note or (outcome.run.error or ""), found.reason) if part
-    ).strip()
+    panel.note = note
     return panel, None
 
 
