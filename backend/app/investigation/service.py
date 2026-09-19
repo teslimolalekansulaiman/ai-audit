@@ -568,6 +568,23 @@ async def _completeness(
     )
 
 
+def _result_out(row) -> S.RuleResultOut:
+    """One stored result, with its rule's statement of what it checks.
+
+    Looked up rather than stored, because it is a property of the rule and not
+    of the run: a result written last quarter should read against the rule as it
+    is now, and a rule the catalogue no longer holds says nothing rather than
+    something stale.
+    """
+    from ..rules.registry import get_rule
+
+    out = S.RuleResultOut.model_validate(row, from_attributes=True)
+    rule = get_rule(row.rule_code)
+    if rule is not None:
+        out.what_is_checked = rule.spec.what_is_checked
+    return out
+
+
 def _missing_inputs(results: Sequence[RuleResult], held: set[DocumentKind]) -> list[str]:
     """The documents the checks that did not run were asking for.
 
@@ -676,7 +693,7 @@ async def validation(session: AsyncSession, case_id: uuid.UUID, round_number: in
                 warnings=sum(1 for r in subset if r.status is RuleStatus.WARNING),
                 exceptions=sum(1 for r in subset if r.status is RuleStatus.EXCEPTION),
                 not_run=sum(1 for r in subset if r.status is RuleStatus.NOT_RUN),
-                results=[S.RuleResultOut.model_validate(r, from_attributes=True) for r in subset],
+                results=[_result_out(r) for r in subset],
             )
         )
 

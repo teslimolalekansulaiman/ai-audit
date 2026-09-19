@@ -127,7 +127,7 @@ function Verdict({ passed, warnings, exceptions, notRun, atStake, previous, onRe
               says nothing about which to open first; the amount does. */}
           {atStake > 0 ? (
             <span className="text-right">
-              <span className="block font-mono text-lg font-medium tabular-nums text-rose-700">
+              <span className="block font-mono text-lg font-medium tabular-nums text-coral-ink">
                 {sar(String(atStake))}
               </span>
               <span className="block text-[11px] text-slate-400">VAT at stake</span>
@@ -156,16 +156,16 @@ function Verdict({ passed, warnings, exceptions, notRun, atStake, previous, onRe
 
 function Tiles({ passed, warnings, exceptions, notRun, atStake, onReview }: Props) {
   const cells = [
-    { label: 'Passed', value: passed, tone: 'text-brand-700', dot: 'bg-brand-500', mark: '✓' },
-    { label: 'Warnings', value: warnings, tone: 'text-amber-700', dot: 'bg-amber-400', mark: '▲' },
-    { label: 'Require review', value: exceptions, tone: 'text-rose-700', dot: 'bg-rose-500', mark: '●' },
+    { label: 'Passed', value: passed, tone: 'text-brand-700', dot: 'bg-teal', mark: '✓' },
+    { label: 'Warnings', value: warnings, tone: 'text-gold-ink', dot: 'bg-coral', mark: '▲' },
+    { label: 'Require review', value: exceptions, tone: 'text-coral-ink', dot: 'bg-coral-ink', mark: '●' },
   ]
   if (notRun > 0) {
     cells.push({
       label: 'Awaiting data',
       value: notRun,
       tone: 'text-slate-500',
-      dot: 'bg-slate-300',
+      dot: 'bg-sand',
       mark: '–',
     })
   }
@@ -189,7 +189,7 @@ function Tiles({ passed, warnings, exceptions, notRun, atStake, onReview }: Prop
         <div className="flex items-center justify-end gap-4">
           {atStake > 0 ? (
             <span className="text-right">
-              <span className="block font-mono text-lg font-medium tabular-nums text-rose-700">
+              <span className="block font-mono text-lg font-medium tabular-nums text-coral-ink">
                 {sar(String(atStake))}
               </span>
               <span className="block text-[11px] text-slate-400">VAT at stake</span>
@@ -270,7 +270,7 @@ function Ring({ passed, warnings, exceptions, notRun, atStake, onReview }: Props
         <Legend passed={passed} warnings={warnings} exceptions={exceptions} notRun={notRun} />
         {atStake > 0 ? (
           <p className="mt-2 text-sm text-slate-600">
-            <span className="font-mono font-medium tabular-nums text-rose-700">{sar(String(atStake))}</span>
+            <span className="font-mono font-medium tabular-nums text-coral-ink">{sar(String(atStake))}</span>
             {' '}of VAT is at stake in what is open.
           </p>
         ) : null}
@@ -295,15 +295,15 @@ function ProportionBar({
 }: Counts & { className?: string }) {
   const total = passed + warnings + exceptions + notRun || 1
   const segments = [
-    { value: passed, className: 'bg-brand-500' },
-    { value: warnings, className: 'bg-amber-400' },
-    { value: exceptions, className: 'bg-rose-500' },
-    { value: notRun, className: 'bg-slate-300' },
+    { value: passed, className: 'bg-teal' },
+    { value: warnings, className: 'bg-coral' },
+    { value: exceptions, className: 'bg-coral-ink' },
+    { value: notRun, className: 'bg-sand' },
   ].filter((segment) => segment.value > 0)
 
   return (
     // gap-0.5 is the 2px spacer that keeps two fills from reading as one.
-    <div className={`flex h-2.5 w-full gap-0.5 overflow-hidden rounded-full bg-slate-100 ${className}`}>
+    <div className={`flex h-2.5 w-full gap-0.5 overflow-hidden rounded-full bg-sand-soft ${className}`}>
       {segments.map((segment, index) => (
         <span
           key={index}
@@ -347,7 +347,7 @@ function Movement({ current, previous }: { current: Counts; previous?: Counts | 
         return (
           <li key={move.label} className="text-xs text-slate-500">
             <span className="font-medium tabular-nums text-slate-700">{move.now}</span> {move.label}
-            <span className={`ml-1 font-medium tabular-nums ${better ? 'text-emerald-700' : 'text-amber-700'}`}>
+            <span className={`ml-1 font-medium tabular-nums ${better ? 'text-teal-ink' : 'text-gold-ink'}`}>
               {delta > 0 ? `+${delta}` : delta}
             </span>
           </li>
@@ -360,10 +360,10 @@ function Movement({ current, previous }: { current: Counts; previous?: Counts | 
 /** Names every colour, so identity never rests on hue alone. */
 function Legend({ passed, warnings, exceptions, notRun }: Counts) {
   const entries = [
-    { label: 'passed', value: passed, dot: 'bg-brand-500' },
-    { label: 'warnings', value: warnings, dot: 'bg-amber-400' },
-    { label: 'require review', value: exceptions, dot: 'bg-rose-500' },
-    { label: 'awaiting data', value: notRun, dot: 'bg-slate-300' },
+    { label: 'passed', value: passed, dot: 'bg-teal' },
+    { label: 'warnings', value: warnings, dot: 'bg-coral' },
+    { label: 'require review', value: exceptions, dot: 'bg-coral-ink' },
+    { label: 'awaiting data', value: notRun, dot: 'bg-sand' },
   ].filter((entry) => entry.value > 0)
 
   return (

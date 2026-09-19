@@ -246,6 +246,12 @@ class RuleResultOut(Model):
     #: elsewhere on the screen: an all-negative register and a Critical claiming
     #: a million riyals of over-declared tax are one fact and its artefact.
     qualified_by: list[str] = []
+    #: The rule's own statement of what it tests, carried so a screen can show
+    #: it. A screen listing what passed needs this more than one listing what
+    #: failed: a green row means nothing until the reader knows what it looked
+    #: at, and "PR-IMP-001 passed" over a population of nought is a sentence
+    #: that reads as a clean bill of health and is not one.
+    what_is_checked: str = ""
 
 
 class RuleExceptionOut(Model):

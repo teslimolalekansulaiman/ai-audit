@@ -10,6 +10,29 @@
   --color-brand-700: #045529;
   --color-brand-800: #06421f;
 
+  /* The palette the product is moving to: sand, teal, navy, coral. On the
+     validation screen first, and the rest of the app follows. Bright teal and
+     bright coral do not reach 4.5:1 against white as text, so each carries a
+     deepened twin for type and a soft tint for fills behind dark text - the
+     bright originals do fills, bars and rails, where nothing has to be read. */
+  --color-ink: #0e2447;
+  --color-ink-soft: #253b5c;
+  --color-ink-muted: #5c6b80;
+  --color-ink-faint: #8d97a8;
+  --color-sand: #dac0a2;
+  --color-sand-paper: #faf6f0;
+  --color-sand-rule: #e7d9c6;
+  --color-sand-soft: #f4ebde;
+  --color-teal: #34a0a3;
+  --color-teal-ink: #1f7b7e;
+  --color-teal-soft: #e0f0f0;
+  --color-coral: #ff7f51;
+  --color-coral-ink: #b23a20;
+  --color-coral-soft: #fdeadf;
+  --color-gold: #c08a3e;
+  --color-gold-ink: #7a5c22;
+  --color-gold-soft: #f8f0e0;
+
   --color-sidebar: #0b1f33;
   --color-sidebar-hover: #14314c;
   --color-sidebar-active: #12405f;

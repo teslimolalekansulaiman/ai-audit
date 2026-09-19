@@ -1,48 +1,36 @@
 import { useCallback, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
-import { RULE_STATUS_STYLES, count, groupDigits, humanise, sar } from '../../investigation/display'
+import { count, groupDigits, humanise } from '../../investigation/display'
 import type {
-  Completeness, DocumentObservation, ProbeResult, RuleExceptionRow, RuleResult, ValidationView,
+  Completeness, DocumentObservation, ProbeResult, ValidationView,
 } from '../../investigation/types'
-import { ChevronIcon } from '../Icons'
 import { ValidationSummary } from './ValidationSummary'
 import { ValidationFigures } from './ValidationFigures'
-import { PeriodStrip } from './PeriodStrip'
 import { ColumnMapping } from './ColumnMapping'
 import { ExceptionLog } from './ExceptionLog'
-import { LooseObservations, ObservationChip, ObservationRow } from './DocumentObservations'
-import { Chip, Figure } from './primitives'
+import { LooseObservations } from './DocumentObservations'
+import { Chip } from './primitives'
 
 export function ValidationTab({
   caseId,
-  round,
   view,
 }: {
   caseId: string
-  round: number | null
+  /** Kept on the props so callers need no change; nothing on this page reads
+   *  it now that the per-rule drill-down lives in the findings panel. */
+  round?: number | null
   view: ValidationView
 }) {
-  const [open, setOpen] = useState<Set<string>>(new Set())
   /**
    * What each document *is*, established before any rule judged its contents.
    *
    * Handed up by the exception log below rather than fetched again, and shown
-   * on the card of the document it is about. It used to lead the page as a
-   * banner over everything, which put a fact about one register above the
-   * verdicts on all three - and an auditor reading the Purchase Register card
-   * had to remember a sentence from the top of the screen to make sense of it.
+   * beside the verdicts it explains. It used to lead the page as a banner over
+   * everything, which put a fact about one register above the verdicts on all
+   * three.
    */
   const [observations, setObservations] = useState<DocumentObservation[]>([])
   const takeObservations = useCallback((found: DocumentObservation[]) => setObservations(found), [])
-
-  function toggle(key: string) {
-    setOpen((current) => {
-      const next = new Set(current)
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
-      return next
-    })
-  }
 
   // What this page shows, summed from the sections it shows. `view.totals` is
   // the round's own summary across every category, including ones another
@@ -67,25 +55,15 @@ export function ValidationTab({
       }
     : null
 
-  const documentSections = view.sections.filter((section) => DOCUMENT_KEYS.has(section.key))
-  const populationSections = view.sections.filter((section) => !DOCUMENT_KEYS.has(section.key))
+  // Every document's observations now reach the findings they qualify, so the
+  // only ones with nowhere to sit are those about a file no check reported on.
+  const reported = new Set(view.sections.map((section) => section.documentKind))
+  const homeless = observations.filter((o) => !reported.has(o.document))
 
-  // A section with no rule results is not rendered at all, so a document can
-  // be attached, be observed, and have no card to say so on. Hanging an
-  // observation off a card and stopping there would drop it in exactly that
-  // case - and a limitation of the file that the screen keeps to itself is the
-  // silent suppression the engine is built to refuse.
-  const carded = new Set(documentSections.map((section) => section.documentKind))
-  const homeless = observations.filter((o) => !carded.has(o.document))
-
-  // The rules spec first. It runs against whatever is attached right now,
-  // rather than against the last round, so it is the current answer to "is
-  // this data fit to file a return from".
-  const openSectionsNeedingReview = () => {
-    // The point of the button: the sections holding something for a person are
-    // opened, so "review the 4" lands on the 4 rather than on the page they
-    // are somewhere inside.
-    setOpen(new Set(view.sections.filter((section) => section.exceptions > 0).map((s) => s.key)))
+  // The summary's button scrolls to the findings rather than opening anything:
+  // there is nothing left on this page that is shut.
+  const showFindings = () => {
+    document.getElementById('validation-findings')?.scrollIntoView({ behavior: 'smooth' })
   }
 
   return (
@@ -100,7 +78,7 @@ export function ValidationTab({
           notRun={shown.rules_not_run ?? 0}
           atStake={atStake}
           previous={previousCounts}
-          onReview={openSectionsNeedingReview}
+          onReview={showFindings}
         />
       ) : null}
 
@@ -108,7 +86,7 @@ export function ValidationTab({
           absorbed: an auditor who adds the sections up should not find findings
           unaccounted for. */}
       {view.elsewhere.map((entry) => (
-        <p key={entry.label} className="-mt-3 text-xs text-slate-500">
+        <p key={entry.label} className="-mt-3 text-xs text-ink-muted">
           {count(entry.passed + entry.warnings + entry.exceptions + entry.notRun)} further check(s) ran
           under {entry.label}
           {entry.exceptions > 0 ? `, ${count(entry.exceptions)} needing a decision` : ''}, and are shown
@@ -120,80 +98,42 @@ export function ValidationTab({
           is, and how much of each file was actually reached. */}
       {view.sections.length > 0 ? <ValidationFigures sections={view.sections} /> : null}
 
-      {/* 2 and 3 - What blocks sign-off, and the dispositions an auditor may
-             record. What each file *is* used to lead here too; it now sits on
-             the card of the document it describes, which is where somebody
-             reading that document's verdicts will be looking. */}
       <LooseObservations observations={homeless} />
 
-      <ExceptionLog
-        caseId={caseId}
-        phase={1}
-        part="lead"
-        onObservations={takeObservations}
-        emptyTitle="No documents to validate"
-        emptyMessage="Attach a VAT return, a register, a bank statement or a trial balance from Data & Documents. Each one starts the checks that apply to it."
-      />
+      {/* 2 - Every check, in one rail and one panel: what did not pass, what
+             passed, and what could not run. The causes awaiting a decision are
+             the first group of the first tab rather than a disclosure of their
+             own - they are what gates sign-off, and the name they had said what
+             you do to them rather than what they are. */}
+      <div id="validation-findings">
+        <ExceptionLog
+          caseId={caseId}
+          phase={1}
+          part="lead"
+          sections={view.sections}
+          onObservations={takeObservations}
+          emptyTitle="No documents to validate"
+          emptyMessage="Attach a VAT return, a register, a bank statement or a trial balance from Data & Documents. Each one starts the checks that apply to it."
+        />
+      </div>
 
       {view.sections.length === 0 ? null : (
         <div className="space-y-6">
-          {/* 4 - Per document. */}
-          {documentSections.length > 0 ? (
-            <div className="space-y-3">
-              <h2 className="text-sm font-semibold text-slate-900">By document</h2>
-              {documentSections.map((section) => (
-                <SectionCard
-                  key={section.key}
-                  caseId={caseId}
-                  round={round}
-                  section={section}
-                  observations={observations.filter((o) => o.document === section.documentKind)}
-                  isOpen={open.has(section.key)}
-                  onToggle={() => toggle(section.key)}
-                />
-              ))}
-            </div>
-          ) : null}
-
-          {/* 5 - Across documents. Each carries a sentence saying what it is:
-                 "Analytical Review" and "Pattern Review" name nothing an
-                 auditor has met before. */}
-          {populationSections.length > 0 ? (
-            <div className="space-y-3">
-              <h2 className="text-sm font-semibold text-slate-900">Across the whole population</h2>
-              <p className="-mt-1 text-xs text-slate-500">
-                Tests of the file as a body of trading, rather than of any one line in it.
-              </p>
-              {populationSections.map((section) => (
-                <SectionCard
-                  key={section.key}
-                  caseId={caseId}
-                  round={round}
-                  section={section}
-                  note={SECTION_NOTES[section.key]}
-                  isOpen={open.has(section.key)}
-                  onToggle={() => toggle(section.key)}
-                />
-              ))}
-            </div>
-          ) : null}
-
-          {/* 6 - The case's own questions. */}
+          {/* 3 - The case's own questions. */}
           <ProbePanel caseId={caseId} probes={view.probes} />
 
-          {/* 7 - Scope. Everything the round could not reach, what each file
-                 supplied, the column mapping and the full rule list. Kept in
-                 full and folded away: it is what the work is defended with, not
-                 what it opens with. */}
-          <details className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50/70">
-            <summary className="cursor-pointer px-5 py-3.5 text-sm transition hover:bg-slate-100/70">
-              <span className="font-medium text-slate-900">What this round could not check</span>
-              <span className="ml-2 text-xs text-slate-500">
-                {count(shown.rules_not_run ?? 0)} check(s) that did not run, what each file supplied,
-                the column mapping, and every rule the round considered
+          {/* 4 - Scope. What each file supplied, the column mapping and the
+                 full rule list. Kept in full and folded away: it is what the
+                 work is defended with, not what it opens with. The checks that
+                 did not run are a tab of their own now, not buried here. */}
+          <details className="overflow-hidden rounded-xl border border-sand-rule bg-sand-paper">
+            <summary className="cursor-pointer px-5 py-3.5 text-sm transition hover:bg-sand-soft">
+              <span className="font-medium text-ink">How far this round reached</span>
+              <span className="ml-2 text-xs text-ink-muted">
+                What each file supplied, the column mapping, and every rule the round considered
               </span>
             </summary>
-            <div className="space-y-5 border-t border-slate-200 px-5 py-5">
+            <div className="space-y-5 border-t border-sand-rule px-5 py-5">
               <CompletenessPanel completeness={view.completeness} roundNumber={view.roundNumber} />
               <ColumnMapping caseId={caseId} />
               <ExceptionLog
@@ -212,224 +152,6 @@ export function ValidationTab({
 }
 
 /** What each cross-document section tests, in words an auditor has met before. */
-const SECTION_NOTES: Record<string, string> = {
-  analytical: 'Do the totals behave the way this taxpayer trades?',
-  pattern: 'Do the numbers look like real trading, or like numbers someone made?',
-  evidence: 'Checks that need documents beyond the core three.',
-}
-
-/** The three sections that are a document; the rest test the population. */
-const DOCUMENT_KEYS = new Set(['vat_return', 'sales', 'purchase'])
-
-//: Worst first. NOT_RUN sits above PASSED: a check that did not look is not a pass.
-const STATUS_ORDER = ['EXCEPTION', 'WARNING', 'NOT_RUN', 'PASSED']
-
-function SectionCard({
-  caseId, round, section, note, observations = [], isOpen, onToggle,
-}: {
-  caseId: string
-  round: number | null
-  section: ValidationView['sections'][number]
-  note?: string
-  /** What this document is, where the profiler established anything about it. */
-  observations?: DocumentObservation[]
-  isOpen: boolean
-  onToggle: () => void
-}) {
-  // Worst first inside the card: an auditor opening a document wants what is
-  // wrong with it, not a list that begins with what passed.
-  const ranked = [...section.results].sort(
-    (a, b) => STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status),
-  )
-  const stake = section.results.reduce((sum, r) => sum + Math.abs(Number(r.vatImpact ?? 0)), 0)
-
-  return (
-    <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-      <button
-        type="button"
-        onClick={onToggle}
-        className="flex w-full items-center gap-3 px-5 py-3.5 text-left transition hover:bg-slate-50"
-      >
-        <ChevronIcon
-          className={`h-4 w-4 shrink-0 text-slate-400 transition ${isOpen ? '' : '-rotate-90'}`} />
-        <span className="min-w-0 flex-1">
-          <span className="flex flex-wrap items-baseline gap-x-2">
-            <span className="text-sm font-semibold text-slate-900">{section.label}</span>
-            {section.available ? (
-              <span className="text-xs text-slate-400">{count(section.recordsAnalysed)} analysed</span>
-            ) : null}
-          </span>
-          {note ? <span className="mt-0.5 block text-xs text-slate-500">{note}</span> : null}
-          <span className="mt-1 flex flex-wrap items-center gap-1.5">
-            {section.exceptions > 0 ? (
-              <Chip label={`${section.exceptions} need a decision`}
-                    tone="bg-rose-50 text-rose-700 ring-rose-200" />
-            ) : null}
-            {section.warnings > 0 ? (
-              <Chip label={`${section.warnings} warning${section.warnings === 1 ? '' : 's'}`}
-                    tone="bg-amber-50 text-amber-800 ring-amber-200" />
-            ) : null}
-            {section.passed > 0 ? (
-              <Chip label={`${section.passed} passed`}
-                    tone="bg-emerald-50 text-emerald-700 ring-emerald-200" />
-            ) : null}
-            {section.notRun > 0 ? (
-              <Chip label={`${section.notRun} could not run`}
-                    tone="bg-slate-100 text-slate-600 ring-slate-200" />
-            ) : null}
-            {/* What the file is, on the closed card. The card opens on a
-                click and most never get one, so an observation shown only
-                inside it would be a limitation the screen kept to itself -
-                and a limitation nobody sees is the false pass the whole
-                engine exists to avoid. */}
-            {observations.map((observation, index) => (
-              <ObservationChip key={index} observation={observation} />
-            ))}
-          </span>
-        </span>
-        {/* The money the section is about, where there is any. Five warnings
-            say nothing about which one to open first; the amount does. */}
-        {stake > 0 ? (
-          <span className="hidden shrink-0 text-right sm:block">
-            <Figure value={sar(String(stake))} className="text-xs text-slate-700" />
-            <span className="block text-[10px] text-slate-400">VAT at stake</span>
-          </span>
-        ) : null}
-        <SeverityBar section={section} />
-      </button>
-
-      {isOpen ? (
-        <div className="border-t border-slate-200">
-          {observations.map((observation, index) => (
-            <ObservationRow key={index} observation={observation} />
-          ))}
-          <div className="divide-y divide-slate-100">
-            {ranked.map((result) => (
-              <RuleRow key={result.ruleCode} caseId={caseId} round={round} result={result} />
-            ))}
-          </div>
-        </div>
-      ) : null}
-    </section>
-  )
-}
-
-function SeverityBar({ section }: { section: ValidationView['sections'][number] }) {
-  const total = section.passed + section.warnings + section.exceptions + section.notRun || 1
-  const segments = [
-    { value: section.passed, className: 'bg-brand-500' },
-    { value: section.warnings, className: 'bg-amber-400' },
-    { value: section.exceptions, className: 'bg-rose-500' },
-    { value: section.notRun, className: 'bg-slate-300' },
-  ]
-  return (
-    <span className="hidden h-1.5 w-32 shrink-0 overflow-hidden rounded-full bg-slate-100 sm:flex">
-      {segments.map((segment, index) =>
-        segment.value > 0 ? (
-          <span key={index} className={segment.className} style={{ width: `${(segment.value / total) * 100}%` }} />
-        ) : null,
-      )}
-    </span>
-  )
-}
-
-function RuleRow({ caseId, round, result }: { caseId: string; round: number | null; result: RuleResult }) {
-  const [rows, setRows] = useState<RuleExceptionRow[] | null>(null)
-  const [loading, setLoading] = useState(false)
-
-  async function loadExceptions() {
-    if (rows !== null) { setRows(null); return }
-    setLoading(true)
-    try {
-      setRows(await investigationApi.ruleExceptions(caseId, result.ruleCode, round))
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  const tolerance = result.metrics?.tolerance
-
-  return (
-    <div className="px-5 py-3">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-mono text-[11px] font-semibold text-slate-500">{result.ruleCode}</span>
-            <span className="text-sm text-slate-900">{result.ruleName}</span>
-            <Chip label={humanise(result.status)} tone={RULE_STATUS_STYLES[result.status]} />
-          </div>
-          <p className="mt-1 text-xs text-slate-600">{result.summary || result.skippedReason}</p>
-          {tolerance ? (
-            <p className="mt-0.5 text-[11px] text-slate-400">Checked with tolerance ±SAR {tolerance}</p>
-          ) : null}
-          {/* What the file itself is, where that changes how this reads. It is
-              not a caveat the rule wrote about its own work: it was established
-              before any rule ran, and it belongs here rather than elsewhere on
-              the screen because the alternative is what happened — an auditor
-              meeting a Critical for a million riyals and an observation about
-              an unexamined sign, with nothing joining them. */}
-          {result.qualifiedBy.map((said) => (
-            <p key={said} className="mt-1 border-l-2 border-amber-300 pl-2 text-[11px] leading-relaxed text-amber-800">
-              {said}
-            </p>
-          ))}
-        </div>
-        <div className="flex shrink-0 items-center gap-4 text-right">
-          {result.amountAffected ? (
-            <span className="text-xs text-slate-500">
-              Affected <Figure value={sar(result.amountAffected)} className="ml-1 text-xs text-slate-800" />
-            </span>
-          ) : null}
-          {result.recordsAffected > 0 ? (
-            <button type="button" onClick={loadExceptions} className="btn-ghost">
-              {loading ? 'Loading…' : rows ? 'Hide' : `View ${count(result.recordsAffected)} exception(s)`}
-            </button>
-          ) : null}
-        </div>
-      </div>
-
-      {/* Where the offending rows sit against the period, when the rule is
-          about dates. Above the table: the shape of the problem before its
-          eleven rows. Draws nothing unless the rows carry dates. */}
-      {rows && rows.length > 0 ? <PeriodStrip rows={rows} /> : null}
-
-      {rows && rows.length > 0 ? (
-        <div className="mt-3 overflow-x-auto rounded-lg border border-slate-200">
-          <table className="w-full min-w-[640px] text-left text-xs">
-            <thead>
-              <tr className="bg-slate-50 text-[11px] tracking-wide text-slate-500 uppercase">
-                <th className="px-3 py-2 font-medium">Reference</th>
-                {Object.keys(rows[0].computed).map((key) => (
-                  <th key={key} className="px-3 py-2 font-medium">{humanise(key)}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {rows.slice(0, 25).map((row, index) => (
-                <tr key={`${row.reference}-${index}`}>
-                  <td className="px-3 py-1.5 font-mono text-[11px] text-slate-700">{row.reference}</td>
-                  {Object.keys(rows[0].computed).map((key) => (
-                    <td key={key} className="px-3 py-1.5 text-slate-600 tabular-nums">
-                      {row.computed[key] === undefined || row.computed[key] === null
-                        ? '—'
-                        : groupDigits(String(row.computed[key]))}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {rows.length > 25 ? (
-            <p className="border-t border-slate-100 px-3 py-2 text-[11px] text-slate-500">
-              Showing 25 of {count(rows.length)} exceptions.
-            </p>
-          ) : null}
-        </div>
-      ) : null}
-    </div>
-  )
-}
-
 
 /**
  * What the round had to work with, and what it could not look at.

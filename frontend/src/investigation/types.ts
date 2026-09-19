@@ -230,6 +230,12 @@ export interface RuleResult {
    * million riyals of over-declared tax are one fact and its artefact.
    */
   qualifiedBy: string[]
+  /**
+   * The rule's own statement of what it tests. The screen listing what passed
+   * needs it more than the one listing what failed — a green row means nothing
+   * until the reader knows what it looked at.
+   */
+  whatIsChecked: string
 }
 
 export interface RuleExceptionRow {
