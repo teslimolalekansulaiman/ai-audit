@@ -871,6 +871,35 @@ class ReconGuidanceOut(Model):
     legal: list[str] = []
 
 
+class ProvisionalOut(Model):
+    """What a comparison would conclude on the readings agreed since the round.
+
+    A confirmed reading does not reach a finding until a round runs. So an
+    auditor who settles sixty-seven readings and then looks at the
+    reconciliation screen sees exactly what they saw before, and concludes the
+    platform threw their work away - which is the one impression that stops
+    anybody doing the work at all.
+
+    Nothing here is stored and nothing here is a finding. The round is still
+    what produces those, and this says only what the next one would find,
+    computed from the same live context the screen is already building. It is
+    labelled as provisional everywhere it is shown, because a figure that looks
+    like a result and was never recorded against a round is worse than no
+    figure: an auditor cannot cite it and nobody can reproduce it.
+    """
+
+    status: ReconciliationStatus
+    unexplained: Decimal | None = None
+    #: What the round recorded, carried alongside so the screen can show the
+    #: move rather than a figure the reader compares by eye against another
+    #: part of the page.
+    was_unexplained: Decimal | None = None
+    was_status: ReconciliationStatus = ReconciliationStatus.NOT_RUN
+    #: How many agreed readings the current round has not taken up. What makes
+    #: this a difference to act on rather than a number that drifted.
+    readings_since: int = 0
+
+
 class ReconciliationOut(Model):
     kind: ReconciliationKind
     label: str
@@ -899,6 +928,9 @@ class ReconciliationOut(Model):
     blocked_by: Annotated[str, BeforeValidator(lambda v: v or "")] = ""
     #: The catalogue's fixed reading of this comparison.
     guidance: ReconGuidanceOut = ReconGuidanceOut()
+    #: What this comparison would say if a round ran now, where that differs
+    #: from what it says. None where nothing has changed since the round.
+    would_become: ProvisionalOut | None = None
 
 
 class BreakdownLineOut(Model):

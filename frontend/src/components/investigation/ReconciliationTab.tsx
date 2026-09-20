@@ -2,8 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import { humanise, sar } from '../../investigation/display'
 import type {
-  Breakdown, DocumentObservation, HeldCause, LineComparison, MatchState, Reconciliation,
-  ReconciliationSide, ReconciliationView, Unlock,
+  Breakdown, DocumentObservation, HeldCause, LineComparison, MatchState, Provisional,
+  Reconciliation, ReconciliationSide, ReconciliationView, Unlock,
 } from '../../investigation/types'
 import { ChevronIcon } from '../Icons'
 import { StateNotice } from '../StateNotice'
@@ -553,6 +553,41 @@ const MEASURE_LABELS: Record<string, string> = {
  * 3,818 difference until the 30,818 of import VAT is on the screen, and then
  * it is a 27,000 question pointing the other way.
  */
+/**
+ * What this comparison would conclude if a round ran now.
+ *
+ * A confirmed reading does not reach a finding until a round runs. That is
+ * right - the round is the record, and a figure nobody can point at a round for
+ * is a figure nobody can cite. It also means an auditor who works through
+ * sixty-seven descriptions, agrees every one and opens this screen sees the
+ * numbers they saw an hour ago, with nothing saying why. The conclusion they
+ * draw is that the platform discarded the work.
+ *
+ * So the difference is shown, and shown as what it is. Every word here works to
+ * keep it from reading as a result: it says "would", it names the round as the
+ * thing that has not happened yet, and it says how many decisions are behind
+ * it. A provisional figure mistaken for a finding is worse than no figure,
+ * because an auditor cannot cite it and nobody can reproduce it.
+ */
+function WouldBecome({ would }: { would: Provisional }) {
+  const agreed = would.readingsSince === 1 ? '1 reading' : `${would.readingsSince} readings`
+  return (
+    <div className="border-t border-dashed border-violet-200 bg-violet-50/50 px-5 py-2.5">
+      <p className="text-[11px] leading-relaxed text-violet-900">
+        <span className="font-semibold">Not yet run.</span>{' '}
+        You have agreed {agreed} since this round. Run a round and this becomes{' '}
+        <span className="font-semibold tabular-nums">{sar(would.unexplained)}</span>
+        {would.status !== would.wasStatus ? ` (${humanise(would.status).toLowerCase()})` : null}
+        , from <span className="tabular-nums">{sar(would.wasUnexplained)}</span>.
+      </p>
+      <p className="mt-0.5 text-[11px] leading-relaxed text-violet-700/80">
+        Nothing above has changed and nothing has been recorded — the figures on this page are
+        still what the round found.
+      </p>
+    </div>
+  )
+}
+
 function Level({ caseId, round, entry }: {
   caseId: string
   round: number | null
@@ -632,6 +667,11 @@ function Level({ caseId, round, entry }: {
           )
         })}
       </div>
+
+      {/* What the next round would make of it, where that differs. Above the
+          guidance, because an auditor who has just agreed a pile of readings
+          is looking for the effect of that, not for what the figure means. */}
+      {entry.wouldBecome ? <WouldBecome would={entry.wouldBecome} /> : null}
 
       {/* The catalogue's reading sits behind the one figure that is a question.
           The other three are amounts; this one is the thing to do something

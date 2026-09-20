@@ -141,8 +141,11 @@ class TestTheBridgeGuardsBothDirections:
         assert found.comparable == Decimal("0.00")
         assert found.unplaced == Decimal("0.00")
         assert found.excluded == {
-            "Movements between accounts the taxpayer holds": (Decimal("368543500.00"), 1)
+            # Counted as an exclusion rule 22 states, because this is the one
+            # group the file itself proves rather than a reading claiming it.
+            "Movements between accounts the taxpayer holds": (Decimal("368543500.00"), 1, True)
         }
+        assert found.excluded_beyond_the_rule == Decimal("0.00")
 
     def test_a_reading_that_names_no_account_is_untouched(self):
         """Narrowing this must not blunt it: an ordinary customer collection

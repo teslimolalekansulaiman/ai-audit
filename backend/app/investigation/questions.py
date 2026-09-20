@@ -23,4 +23,52 @@ RECEIPT_QUESTION_KEY = "RULE-22"
 #: has to be established before the input tax on it is allowed.
 DEDUCTIBILITY_QUESTION_KEY = "PR-BLK"
 
-__all__ = ["DEDUCTIBILITY_QUESTION_KEY", "RECEIPT_QUESTION_KEY"]
+
+# ------------------------------------------- what rule 22 takes out, and why
+#
+# "Calculate all bank deposits, excluding inter-account transfers, owners'
+# deposits, and financing, and compare them with VAT-return sales including
+# VAT." Three exclusions. They are here, beside the key, for the same reason
+# the key is: the comparison that applies them lives in the rules layer, the
+# question that asks for them lives in the AI layer, and neither should have to
+# import the other to agree on what an exclusion is called.
+INTERNAL_TRANSFER = "INTERNAL_TRANSFER"
+OWNER_FUNDING = "OWNER_FUNDING"
+FINANCING = "FINANCING"
+
+#: Not one of the three, and that is the point of naming it.
+#:
+#: A deposit that is not payment for a supply and is none of the rule's three -
+#: a refund, insurance proceeds, an asset sale - still has to come out of a
+#: comparison against declared sales, but rule 22 does not say so. Taking it
+#: out is a judgement, and it is shown as one rather than netted off beside the
+#: three the rule authorises.
+#:
+#: It is also what keeps the list honest. A closed vocabulary of exclusions
+#: would file everything it has no heading for under the nearest one; this
+#: heading exists to be chosen, and the reading says what the line appears
+#: to be.
+OTHER_NON_SUPPLY = "OTHER_NON_SUPPLY"
+
+#: The three the rule states, in the rule's own order.
+STATED_EXCLUSIONS: tuple[str, ...] = (INTERNAL_TRANSFER, OWNER_FUNDING, FINANCING)
+
+#: What each reads as on a screen and in a letter. The first three are the
+#: rule's words; the fourth says plainly that the rule does not name it.
+EXCLUSION_LABELS: dict[str, str] = {
+    INTERNAL_TRANSFER: "Inter-account transfers",
+    OWNER_FUNDING: "Owners' deposits",
+    FINANCING: "Financing",
+    OTHER_NON_SUPPLY: "Not payment for a supply, and not an exclusion rule 22 names",
+}
+
+__all__ = [
+    "DEDUCTIBILITY_QUESTION_KEY",
+    "EXCLUSION_LABELS",
+    "FINANCING",
+    "INTERNAL_TRANSFER",
+    "OTHER_NON_SUPPLY",
+    "OWNER_FUNDING",
+    "RECEIPT_QUESTION_KEY",
+    "STATED_EXCLUSIONS",
+]

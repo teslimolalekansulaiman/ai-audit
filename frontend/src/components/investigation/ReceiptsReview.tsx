@@ -50,6 +50,28 @@ const CHOICES: { value: string; label: string }[] = [
   { value: 'UNCLEAR', label: 'Could not tell' },
 ]
 
+/**
+ * What rule 22 takes out, in the rule's own words, and the one it does not.
+ *
+ * "Calculate all bank deposits, excluding inter-account transfers, owners'
+ * deposits, and financing, and compare them with VAT-return sales including
+ * VAT." Three exclusions. Choosing one is choosing a deduction from the figure
+ * the comparison rests on, so an auditor picks it rather than inheriting
+ * whatever wording a reading happened to carry.
+ *
+ * The fourth is deliberately last and deliberately blunt. A refund or an
+ * insurance payout is not payment for a supply, so it still comes out — but
+ * the rule does not authorise that, and a list of headings that reads as four
+ * equal options would hide the difference. Leaving it unfiled is also allowed,
+ * and is what an auditor says when none of these describes the line.
+ */
+const EXCLUSIONS: { value: string; label: string; stated: boolean }[] = [
+  { value: 'INTERNAL_TRANSFER', label: 'Inter-account transfer', stated: true },
+  { value: 'OWNER_FUNDING', label: "Owner's deposit", stated: true },
+  { value: 'FINANCING', label: 'Financing', stated: true },
+  { value: 'OTHER_NON_SUPPLY', label: 'Something else, not a supply', stated: false },
+]
+
 export function ReceiptsReview({
   caseId,
   onSettled,
@@ -185,7 +207,9 @@ export function ReceiptsReview({
             key={row.key}
             row={row}
             busy={busy}
-            onLabel={(label) => run(() => investigationApi.labelReceipt(caseId, row.key, label))}
+            onLabel={(label, under) =>
+              run(() => investigationApi.labelReceipt(caseId, row.key, label, '', under))
+            }
             onAgree={() => run(() => investigationApi.confirmReceipts(caseId, [row.key]))}
           />
         ))}
@@ -227,9 +251,10 @@ function Wording({
 }: {
   row: ReceiptWording
   busy: boolean
-  onLabel: (label: string) => void
+  onLabel: (label: string, excludedUnder?: string) => void
   onAgree: () => void
 }) {
+  const isExcluded = row.label === 'NOT_ENGAGED' || row.label === 'EXCLUDED'
   return (
     <li className="py-3">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -290,6 +315,64 @@ function Wording({
           </button>
         ))}
       </div>
+
+      {/* Which exclusion, asked only once the answer is that it is not a
+          supply. Before that it is a question about a line nobody has said
+          comes out, and three more buttons under every row is the clutter
+          that made this screen unreadable. */}
+      {isExcluded ? (
+        <div className="mt-2 border-l-2 border-slate-200 pl-2.5">
+          <p className="text-[11px] text-slate-500">
+            Out of the comparison under —{' '}
+            <span className="text-slate-400">
+              rule 22 excludes inter-account transfers, owners&rsquo; deposits and financing
+            </span>
+          </p>
+          <div className="mt-1 flex flex-wrap gap-1.5">
+            {EXCLUSIONS.map((choice) => (
+              <button
+                key={choice.value}
+                type="button"
+                disabled={busy || row.excludedUnder === choice.value}
+                onClick={() => onLabel(row.label, choice.value)}
+                title={
+                  choice.stated
+                    ? 'Rule 22 states this exclusion'
+                    : 'Rule 22 does not state this one — taking it out is your judgement'
+                }
+                className={`rounded-md border px-2 py-1 text-[11px] font-medium transition disabled:opacity-40 ${
+                  row.excludedUnder === choice.value
+                    ? 'border-slate-300 bg-slate-100 text-slate-500'
+                    : choice.stated
+                      ? 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                      : 'border-amber-200 bg-white text-amber-800 hover:bg-amber-50'
+                }`}
+              >
+                {choice.label}
+              </button>
+            ))}
+            {/* Not a missing answer. "None of these describes it" is what
+                stops the list quietly absorbing whatever it has no heading
+                for, which is the only way a closed list of exclusions stays
+                honest about being closed. */}
+            <button
+              type="button"
+              disabled={busy || !row.excludedUnder}
+              onClick={() => onLabel(row.label, '')}
+              className="rounded-md border border-dashed border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-500 transition hover:bg-slate-50 disabled:opacity-40"
+            >
+              None of these
+            </button>
+          </div>
+          {row.excludedUnder && !row.exclusionStated ? (
+            <p className="mt-1 text-[11px] leading-relaxed text-amber-800">
+              Rule 22 does not name this exclusion. The deposit still is not payment for a
+              supply, so it comes out — but that is your judgement, and the comparison shows
+              it apart from the three the rule states.
+            </p>
+          ) : null}
+        </div>
+      ) : null}
     </li>
   )
 }

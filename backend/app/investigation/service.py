@@ -28,6 +28,7 @@ from ..rules.coverage import DocumentCoverage
 from ..rules.profile import qualifies_for
 from ..rules.recon_catalogue import CATALOGUE, Blocker, spec_for
 from ..rules.recon_runner import missing_documents, unmet
+from ..rules.recon_runner import run as run_reconciliations
 from ..rules.registry import RuleContext, get_rule
 from ..rules.rulebook import Phase, Rulebook, rulebook
 from ..rules.transactions import Comparison
@@ -922,6 +923,9 @@ async def reconciliation_view(
 
     shown = [entry for entry in entries if entry.kind not in waiting]
 
+    # What the next round would conclude, on the readings agreed since this one.
+    _mark_what_a_round_would_change(entries, ctx, await _agreed_since(session, case_id, round_))
+
     # The three-way sits beside the bridges rather than replacing them: a bridge
     # explains one difference in full - declared, reconstructed, explained, what
     # is left - while the triangle says which of its sources to believe. Built
@@ -978,6 +982,86 @@ async def reconciliation_view(
         unlocks=_unlocks(waiting),
         causes=_causes(ctx, shown),
     )
+
+
+async def _agreed_since(session: AsyncSession, case_id: uuid.UUID, round_) -> int:
+    """Readings the auditor has agreed that this round did not take up.
+
+    What turns a changed figure into a reason. A residual that moved because an
+    auditor settled twenty deposits is a thing they did; one that moved for no
+    visible reason is a number nobody trusts.
+    """
+    from .models import ReceiptReading
+
+    case = await session.get(AuditCase, case_id)
+    if case is None:
+        return 0
+    started = getattr(round_, "started_at", None) or getattr(round_, "created_at", None)
+    if started is None:
+        return 0
+    return int(
+        await session.scalar(
+            select(func.count())
+            .select_from(ReceiptReading)
+            .where(
+                ReceiptReading.taxpayer_id == case.taxpayer_id,
+                # Agreed, and agreed since this round ran. The confirm gate is
+                # what makes a reading count anywhere else, and it counts here
+                # for the same reason: a proposal nobody has looked at is not
+                # work the screen should claim the round has yet to take up.
+                ReceiptReading.confirmed.is_(True),
+                ReceiptReading.confirmed_at > started,
+            )
+        )
+        or 0
+    )
+
+
+def _mark_what_a_round_would_change(entries: list[S.ReconciliationOut], ctx, agreed_since: int) -> None:
+    """Attach, to each comparison that would move, what it would move to.
+
+    A confirmed reading does not reach a finding until a round runs. An auditor
+    who settles sixty-seven readings, opens this screen and sees the figures
+    they saw before concludes their work was discarded - and the next auditor
+    does not do the work at all.
+
+    It is free to compute: this screen already builds a live rule context on
+    every request, and that context reads confirmed readings, so running the
+    catalogue against it is exactly what the next round would find. Nothing is
+    written, nothing becomes a finding, and the round stays the only thing that
+    produces either.
+
+    Only a real difference is attached. A provisional figure equal to the
+    stored one is noise on every row of a screen that has nothing to say.
+    """
+    if not agreed_since:
+        return
+    try:
+        provisional = {result.kind: result for result in run_reconciliations(ctx)}
+    except Exception:  # pragma: no cover - a preview must never break the screen
+        # The stored round is the record and it is already on the page. A
+        # preview that fails is a preview nobody sees, not a screen that fails.
+        return
+    for entry in entries:
+        result = provisional.get(entry.kind)
+        # Only where the live run actually concluded. A comparison this context
+        # cannot draw - because a document has since been withdrawn, or because
+        # the round held something the live view does not - has nothing to say
+        # about what agreeing a reading would do, and previewing it as NOT_RUN
+        # would tell an auditor their agreement is about to un-run a comparison
+        # that it has no bearing on at all.
+        if result is None or not result.ran or result.bridge is None:
+            continue
+        would = result.bridge.unexplained
+        if would == entry.unexplained and result.status is entry.status:
+            continue
+        entry.would_become = S.ProvisionalOut(
+            status=result.status,
+            unexplained=would,
+            was_unexplained=entry.unexplained,
+            was_status=entry.status,
+            readings_since=agreed_since,
+        )
 
 
 def _guidance(kind: ReconciliationKind) -> S.ReconGuidanceOut:

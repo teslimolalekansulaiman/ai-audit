@@ -47,9 +47,15 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..ai.criteria import Criteria, Label, Line
+from ..ai.criteria import Criteria, Disqualifier, Label, Line
 from .models import ReceiptReading
-from .questions import RECEIPT_QUESTION_KEY
+from .questions import (
+    FINANCING,
+    INTERNAL_TRANSFER,
+    OTHER_NON_SUPPLY,
+    OWNER_FUNDING,
+    RECEIPT_QUESTION_KEY,
+)
 
 #: The question rule 22 puts to the credit side, in the rule's own terms.
 #:
@@ -79,13 +85,43 @@ RECEIPT_QUESTION = Criteria(
         "a sales invoice, a settlement of a customer balance, an advance for a supply to come."
     ),
     disqualifying=(
-        "The line describes a movement between accounts the taxpayer itself holds.",
-        "The line describes money put in by an owner, a shareholder or a related party as "
-        "funding rather than as payment for a supply.",
-        "The line describes a loan, a facility drawdown, financing or any other borrowing.",
-        "The line describes money received for any other reason that is not payment for a "
-        "supply the taxpayer made - a refund, a rebate, insurance proceeds, a grant, interest, "
-        "the sale of an asset, or anything else. Say in the reason what it appears to be.",
+        # The first three are the rule's own exclusions, in its own order:
+        # "excluding inter-account transfers, owners' deposits, and financing".
+        # Named so the comparison can show how much came out under each,
+        # instead of grouping on whatever wording a reading happened to use -
+        # which produced "Insurance payout", "Insurance proceeds" and "Refund
+        # from insurer" as three exclusions of one thing.
+        Disqualifier(
+            "The line describes a movement between accounts the taxpayer itself holds.",
+            INTERNAL_TRANSFER,
+        ),
+        Disqualifier(
+            "The line describes money put in by an owner, a shareholder or a related party as "
+            "funding rather than as payment for a supply.",
+            OWNER_FUNDING,
+        ),
+        Disqualifier(
+            "The line describes a loan, a facility drawdown, financing or any other borrowing.",
+            FINANCING,
+        ),
+        # The fourth is not the rule's. A refund or an insurance payout is not
+        # payment for a supply, so it is not comparable with declared sales -
+        # but rule 22 names three exclusions and this is not one of them, so
+        # taking it out is a judgement the rule does not make. Carried as
+        # unstated, which is what stops it being netted off silently beside
+        # the three that are.
+        #
+        # This is also the category that keeps the list honest. A closed
+        # vocabulary of exclusions would quietly file everything it has no
+        # heading for under the nearest one; this one exists to be named, and
+        # the reason says what the line appears to be.
+        Disqualifier(
+            "The line describes money received for any other reason that is not payment for a "
+            "supply the taxpayer made - a refund, a rebate, insurance proceeds, a grant, interest, "
+            "the sale of an asset, or anything else. Say in the reason what it appears to be.",
+            OTHER_NON_SUPPLY,
+            stated=False,
+        ),
     ),
 )
 
@@ -172,6 +208,10 @@ class Reading:
     label: Label
     reason: str
     account_reference: str = ""
+    #: Which of the question's declared exclusions took it out, where one did.
+    #: Empty for a wording that engages, one nobody could decide, one no
+    #: declared exclusion fits, and one read before the question named any.
+    disqualifier: str = ""
     confirmed: bool = False
 
     @property
@@ -204,6 +244,15 @@ class Reading:
     @property
     def is_unclear(self) -> bool:
         return self.label is Label.UNCLEAR
+
+    @property
+    def excluded_under(self) -> str:
+        """The exclusion this wording was filed under, if it was excluded.
+
+        Empty on anything that is not an exclusion, so a caller cannot file a
+        line under a heading by reading this off a wording that engages.
+        """
+        return self.disqualifier if self.is_excluded else ""
 
 
 @dataclass(slots=True)
@@ -265,6 +314,7 @@ async def held_for(session: AsyncSession, taxpayer_id: uuid.UUID, question: str)
                 label=_label(row.label),
                 reason=row.reason,
                 account_reference=row.account_reference,
+                disqualifier=row.disqualifier,
                 confirmed=row.confirmed,
             )
             for row in rows
@@ -328,6 +378,7 @@ async def record(
         label=getattr(verdict, "label", Label.UNCLEAR).value,
         reason=getattr(verdict, "reason", ""),
         account_reference=getattr(verdict, "account_reference", ""),
+        disqualifier=getattr(verdict, "disqualifier", "") or "",
         model=model,
         prompt_version=prompt_version,
         trace_id=trace_id,
@@ -387,11 +438,17 @@ async def relabel(
     *,
     by: str,
     reason: str = "",
+    disqualifier: str | None = None,
 ) -> ReceiptReading | None:
     """The auditor disagreeing with a reading, which is the point of showing it.
 
     Recorded as confirmed by them, because a label they chose is theirs whether
     or not it is the one the model proposed.
+
+    A label that is not an exclusion clears the heading rather than leaving the
+    old one attached. Otherwise a wording moved from "financing" to "payment
+    for a supply" would stay filed under financing, and the comparison would
+    both count it and explain it away.
     """
     row = await session.scalar(
         select(ReceiptReading).where(
@@ -405,6 +462,13 @@ async def relabel(
     row.label = label.value
     if reason:
         row.reason = reason
+    if label in (Label.NOT_ENGAGED, Label.EXCLUDED):
+        # Left alone when the caller says nothing, so agreeing a label without
+        # touching the heading keeps the one already there.
+        if disqualifier is not None:
+            row.disqualifier = disqualifier
+    else:
+        row.disqualifier = ""
     row.confirmed = True
     row.confirmed_by = by
     row.confirmed_at = datetime.now(UTC)

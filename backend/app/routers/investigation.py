@@ -1246,6 +1246,11 @@ class ReceiptLabelBody(S.Model):
 
     label: str
     reason: str = ""
+    #: Which of rule 22's exclusions takes it out, where the label is an
+    #: exclusion. Omitted leaves whatever heading is already there; an empty
+    #: string clears it, which is how an auditor says "out, but under none of
+    #: these" - a real answer, and the one that keeps the list honest.
+    excluded_under: str | None = None
 
 
 class ReceiptConfirmBody(S.Model):
@@ -1338,6 +1343,18 @@ async def relabel_receipt(
             http_status.HTTP_422_UNPROCESSABLE_ENTITY,
             f"{payload.label!r} is not one of {', '.join(item.value for item in Label)}.",
         ) from error
+    # Refused rather than dropped. A name outside the declared list is dropped
+    # when a model supplies it, because nothing a model invents survives; an
+    # auditor typing one has made a mistake worth telling them about, and
+    # silently storing nothing would leave their deduction under no heading.
+    under = payload.excluded_under
+    if under is not None:
+        under = under.strip().upper()
+        if under and under not in receipts.RECEIPT_QUESTION.keys:
+            raise HTTPException(
+                http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+                f"{payload.excluded_under!r} is not one of {', '.join(receipts.RECEIPT_QUESTION.keys)}.",
+            )
     row = await receipts.relabel(
         session,
         case.taxpayer_id,
@@ -1346,11 +1363,17 @@ async def relabel_receipt(
         label,
         by=actor,
         reason=payload.reason.strip(),
+        disqualifier=under,
     )
     if row is None:
         raise HTTPException(http_status.HTTP_404_NOT_FOUND, "no reading for that wording")
     await session.commit()
-    return {"key": key, "label": row.label, "confirmed": row.confirmed}
+    return {
+        "key": key,
+        "label": row.label,
+        "excluded_under": row.disqualifier,
+        "confirmed": row.confirmed,
+    }
 
 
 @router.get("/readings", response_model=S.ReadingsView)

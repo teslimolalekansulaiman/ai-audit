@@ -32,6 +32,12 @@ from app.investigation.enums import (
     ReconciliationSide,
     ReconciliationStatus,
 )
+from app.investigation.questions import (
+    EXCLUSION_LABELS,
+    FINANCING,
+    OTHER_NON_SUPPLY,
+    OWNER_FUNDING,
+)
 from app.investigation.receipts import RECEIPT_QUESTION_KEY as QUESTION
 from app.investigation.receipts import Reading, fingerprint
 from app.investigation.shapes import Stored, shapes_for
@@ -55,13 +61,21 @@ def withdrawal(description: str, amount: str):
     return bank_line(description=description, deposit_amount=None, withdrawal_amount=Decimal(amount))
 
 
-def read_as(wording: str, label: Label, *, reason: str = "because", account: str = ""):
+def read_as(
+    wording: str,
+    label: Label,
+    *,
+    reason: str = "because",
+    account: str = "",
+    under: str = "",
+):
     return Reading(
         wording=wording,
         key=fingerprint(wording),
         label=label,
         reason=reason,
         account_reference=account,
+        disqualifier=under,
         confirmed=True,
     )
 
@@ -118,30 +132,81 @@ class TestTheExclusionsAreNamedAndCounted:
             ],
             readings=[
                 read_as("customer payment", Label.ENGAGES),
-                read_as("shareholder funding", Label.NOT_ENGAGED, reason="owner funding"),
+                read_as("shareholder funding", Label.NOT_ENGAGED, under=OWNER_FUNDING),
             ],
         )
         items = found[RETURN].bridge.items
         assert [item.amount for item in items] == [Decimal("-40000.00")]
         assert "2 line(s)" in items[0].label
-        assert "owner funding" in items[0].label
+        assert EXCLUSION_LABELS[OWNER_FUNDING] in items[0].label
 
-    def test_the_groups_are_whatever_the_readings_said(self):
-        """Not a fixed list. A statement full of insurance proceeds reports
-        insurance proceeds rather than "other"."""
+    def test_the_groups_are_the_exclusions_the_rule_names(self):
+        """Not the wording a reading happened to use.
+
+        This used to group on the reason, so two readings describing one thing
+        two ways produced two exclusions - and nothing said which of them rule
+        22 actually authorises. The rule names three; a deposit that is simply
+        not a supply is none of them, and the comparison keeps the two apart.
+        """
         found = results(
             lines=[
                 deposit("insurance settlement", "20000.00"),
                 deposit("interest credited", "5000.00"),
+                deposit("facility drawdown", "70000.00"),
             ],
             readings=[
-                read_as("insurance settlement", Label.NOT_ENGAGED, reason="insurance proceeds"),
-                read_as("interest credited", Label.NOT_ENGAGED, reason="bank interest"),
+                read_as(
+                    "insurance settlement",
+                    Label.NOT_ENGAGED,
+                    reason="insurance proceeds",
+                    under=OTHER_NON_SUPPLY,
+                ),
+                read_as(
+                    "interest credited",
+                    Label.NOT_ENGAGED,
+                    reason="bank interest",
+                    under=OTHER_NON_SUPPLY,
+                ),
+                read_as("facility drawdown", Label.NOT_ENGAGED, under=FINANCING),
             ],
         )
-        labels = " ".join(item.label for item in found[RETURN].bridge.items)
-        assert "insurance proceeds" in labels
-        assert "bank interest" in labels
+        items = found[RETURN].bridge.items
+        by_label = {item.label.split(" (")[0]: item for item in items}
+
+        # Two readings of one kind, one heading, and the amounts added.
+        assert by_label[EXCLUSION_LABELS[OTHER_NON_SUPPLY]].amount == Decimal("-25000.00")
+        assert "2 line(s)" in by_label[EXCLUSION_LABELS[OTHER_NON_SUPPLY]].label
+        assert by_label[EXCLUSION_LABELS[FINANCING]].amount == Decimal("-70000.00")
+
+    def test_what_the_rule_does_not_authorise_says_so(self):
+        """The three the rule states are arithmetic. Anything else came out
+        because a reader decided it should, and the source says which."""
+        found = results(
+            lines=[
+                deposit("facility drawdown", "70000.00"),
+                deposit("insurance settlement", "20000.00"),
+            ],
+            readings=[
+                read_as("facility drawdown", Label.NOT_ENGAGED, under=FINANCING),
+                read_as("insurance settlement", Label.NOT_ENGAGED, under=OTHER_NON_SUPPLY),
+            ],
+        )
+        sources = {item.label.split(" (")[0]: item.source for item in found[RETURN].bridge.items}
+        assert "beyond the exclusions" not in sources[EXCLUSION_LABELS[FINANCING]]
+        assert "beyond the exclusions" in sources[EXCLUSION_LABELS[OTHER_NON_SUPPLY]]
+
+    def test_a_reading_filed_under_nothing_still_comes_out_and_shows_it(self):
+        """A wording read before the question named its exclusions, or one no
+        heading fits. Still not a supply, so still out - and visibly unfiled
+        rather than folded into the nearest heading."""
+        found = results(
+            lines=[deposit("miscellaneous credit", "9000.00")],
+            readings=[read_as("miscellaneous credit", Label.NOT_ENGAGED)],
+        )
+        items = found[RETURN].bridge.items
+        assert [item.amount for item in items] == [Decimal("-9000.00")]
+        assert items[0].label.split(" (")[0] not in EXCLUSION_LABELS.values()
+        assert "beyond the exclusions" in items[0].source
 
     def test_the_exclusions_are_shown_even_where_the_result_is_clean(self):
         """A comparison that closed because most of the credit side came out is

@@ -553,6 +553,31 @@ export interface Reconciliation {
   status: string
   blockedBy: string
   guidance: ReconGuidance
+  /** What this would conclude if a round ran now, where that differs from what
+   *  the round recorded. Null where nothing has changed since — most rows,
+   *  most of the time, which is what makes a row that has one worth reading. */
+  wouldBecome: Provisional | null
+}
+
+/**
+ * What a comparison would conclude on the readings agreed since the round.
+ *
+ * A confirmed reading does not reach a finding until a round runs, so an
+ * auditor who settles sixty-seven readings and opens this screen sees the
+ * figures they saw before — and concludes the platform threw the work away.
+ * This is the answer to that, and it is labelled as provisional wherever it
+ * appears: a figure that looks like a result and was never recorded against a
+ * round is worse than no figure, because nobody can cite it.
+ */
+export interface Provisional {
+  status: string
+  unexplained: string | null
+  /** What the round recorded, so the move reads on one line. */
+  wasUnexplained: string | null
+  wasStatus: string
+  /** Agreed readings the current round has not taken up. What makes this a
+   *  difference to act on rather than a number that drifted. */
+  readingsSince: number
 }
 
 /** One transaction contributing to a summed figure. */
@@ -1646,6 +1671,16 @@ export interface ReceiptWording {
    *  False on a named account nobody has: the claim of an internal transfer
    *  then rests on the description alone, which the taxpayer wrote. */
   accountEstablished: boolean
+  /** Which of rule 22's exclusions took it out, where one did. Empty on a
+   *  wording that engages, one nobody could decide, and one filed under
+   *  nothing — which is a real answer and not a missing one. */
+  excludedUnder: string
+  /** What that exclusion reads as. Empty where it is filed under nothing. */
+  excludedUnderLabel: string
+  /** Whether rule 22 states that exclusion in its own text. It names three;
+   *  taking money out under anything else is a judgement the rule does not
+   *  make, and an auditor should see which of the two they are agreeing. */
+  exclusionStated: boolean
 }
 
 /** One distinct purchase description, and what it was read as. */

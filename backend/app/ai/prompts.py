@@ -531,7 +531,12 @@ LINE_CLASSIFICATION = PromptTemplate(
     name="line_classification",
     # 1.2.0 carries the established facts. A reading produced before it was
     # answering a disqualifier it had not been given the means to answer.
-    version="1.2.0",
+    #
+    # 1.3.0 lets a question name its disqualifiers and asks which one applied.
+    # Grouping exclusions on the reason instead produced three headings for one
+    # thing, and no way to tell which of them the rule being applied actually
+    # authorises.
+    version="1.3.0",
     system_prompt=(
         f"{_AUDITOR_ROLE}\n\n{_SWEEP_DISCIPLINE}\n\n"
         "You are given criteria for one question, and a batch of transaction "
@@ -545,7 +550,8 @@ LINE_CLASSIFICATION = PromptTemplate(
         "depend on what it cost, and the platform will do the money afterwards "
         "from the lines you identify.\n\n"
         "Return a JSON object with key lines: an array of objects with keys ref "
-        "(copied exactly from the line), label, reason and names_account.\n\n"
+        "(copied exactly from the line), label, reason, names_account and "
+        "excluded_under.\n\n"
         "label is exactly one of:\n"
         "  ENGAGES     - what this line describes falls within the criteria, and "
         "none of the disqualifying facts is evident on the line.\n"
@@ -563,6 +569,13 @@ LINE_CLASSIFICATION = PromptTemplate(
         "Copy it; never complete it, correct it or infer one that is not "
         "written. It is not a figure and the platform does not compute with it - "
         "it is checked against what is already known.\n\n"
+        "excluded_under names which disqualifying fact took the line out, where "
+        "the facts below are given with names in [brackets]. Use one of those "
+        "names exactly, or an empty string - for a line that engages, for a "
+        "line you could not decide, and for one no listed fact fits. Never "
+        "invent a name: one that is not in the list is discarded, and a line "
+        "forced under a fact that does not describe it is worse than a line "
+        "left unnamed. Where the facts below carry no names, leave it empty.\n\n"
         "Descriptions may be in any language, and may be abbreviated, "
         "misspelled, or written in a house shorthand. Read what is there. Where "
         "shorthand could mean two things, that is UNCLEAR.\n\n"

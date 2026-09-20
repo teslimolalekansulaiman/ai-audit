@@ -373,16 +373,28 @@ export const investigationApi = {
     })
   },
 
-  /** The auditor disagreeing with a reading, which is why it is shown. */
+  /**
+   * The auditor disagreeing with a reading, which is why it is shown.
+   *
+   * `excludedUnder` is left out to keep whatever exclusion is already on the
+   * reading, and sent as '' to file it under none of them — which is a real
+   * answer, and the one that keeps the list from quietly absorbing whatever
+   * it has no heading for.
+   */
   labelReceipt(
     caseId: string,
     key: string,
     label: string,
     reason = '',
-  ): Promise<{ key: string; label: string; confirmed: boolean }> {
+    excludedUnder?: string,
+  ): Promise<{ key: string; label: string; excludedUnder: string; confirmed: boolean }> {
     return request(`/cases/${caseId}/investigation/receipts/${encodeURIComponent(key)}/label`, {
       method: 'POST',
-      body: JSON.stringify({ label, reason }),
+      body: JSON.stringify(
+        excludedUnder === undefined
+          ? { label, reason }
+          : { label, reason, excluded_under: excludedUnder },
+      ),
     })
   },
 
