@@ -52,8 +52,9 @@ export function AnalysisOverview({
         <section className="rounded-xl border border-amber-200 bg-amber-50/70 px-5 py-4">
           <h2 className="text-sm font-semibold text-amber-900">Read this first</h2>
           <p className="mt-0.5 text-xs text-amber-800">
-            Established before any check ran. Each one explains findings below that are about the file
-            rather than about the taxpayer.
+            Established before any check ran. Each one changes how the findings below should be read -
+            some explain a finding that is about the file rather than the taxpayer, and some record a
+            question the documents answered between them.
           </p>
           <ul className="mt-2.5 space-y-2">
             {observations.map((observation, index) => (

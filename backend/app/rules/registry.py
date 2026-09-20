@@ -15,12 +15,15 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from ..domain.accounts import AccountRole
 from ..domain.documents import DocumentKind
 from ..domain.money import ZERO, MaterialityPolicy, TolerancePolicy, standard_rate_on
 from ..investigation.enums import DatasetKind, RuleCategory, RuleStatus, Severity
+
+if TYPE_CHECKING:  # pragma: no cover - sign.py reads this module, so the cycle is real
+    from .sign import Settlement
 
 
 # ------------------------------------------------------------------- inputs
@@ -92,6 +95,12 @@ class RegisterView:
     total_amount: Decimal = Decimal("0.00")
     total_vat: Decimal = Decimal("0.00")
     total_gross: Decimal = Decimal("0.00")
+    #: What the return settled about the way this register writes its amounts,
+    #: where it settled anything. Set once when the context is built, before
+    #: any rule runs, so a rule reads figures rather than signs. ``None`` is
+    #: the ordinary answer and means the amounts are exactly as the file wrote
+    #: them - see :mod:`app.rules.sign`.
+    sign_settled: "Settlement | None" = None
 
 
 @dataclass(slots=True)
@@ -348,6 +357,27 @@ class RuleContext:
         from ..investigation.receipts import fingerprint
 
         return self.receipt_readings.get(question, {}).get(fingerprint(wording))
+
+    def __post_init__(self) -> None:
+        """Settle how each register writes its amounts, before any rule looks.
+
+        Here rather than in the orchestrator because there are two places that
+        build a context and a third that builds one for tests, and a guarantee
+        honoured in two of three is not a guarantee. A rule cannot opt out of
+        this and a rule written tomorrow inherits it, which is the difference
+        between fixing the class of defect and fixing six of its instances.
+        """
+        from .sign import apply as _apply_sign
+        from .sign import settle as _settle_sign
+
+        declared = self.vat_return()
+        for kind in (DatasetKind.SALES_REGISTER, DatasetKind.PURCHASE_REGISTER):
+            view = self.register(kind)
+            if view is None or view.sign_settled is not None:
+                continue
+            settlement = _settle_sign(view, declared, self.tolerance)
+            if settlement is not None:
+                _apply_sign(view, settlement)
 
     def has(self, *kinds: DatasetKind) -> bool:
         return all(kind in self.datasets for kind in kinds)
