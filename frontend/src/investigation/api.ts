@@ -3,8 +3,8 @@
 import { ApiError } from '../lib/api'
 import type {
   AccountRoleWorkView,
-  PurchasesView,
   ReadingsView,
+  ReadingWordingsView,
   ReceiptsView,
   AgentFinding, AgentRun, AskKind, AssessmentView, AuditReport, AuditorDecisionKind,
   ConfirmationResult, IssueAsk, ReviewCompleted, ReviewStatus,
@@ -405,36 +405,48 @@ export const investigationApi = {
    * has to be established. Until these are settled that check reports how much
    * of the register nothing could classify — honest, and not useful.
    */
-  purchases(caseId: string): Promise<PurchasesView> {
-    return request(`/cases/${caseId}/investigation/purchases`)
+  /**
+   * Every distinct wording one rule's rows carry, and what each was read as.
+   *
+   * Keyed on the rule as well as the question, because the same question is
+   * put to three different populations: rule 15 asks about restricted input
+   * tax on the purchase register, and rules 24 and 26 ask it again of the two
+   * import regimes. The answers are shared — one reading per wording — while
+   * the rows are not.
+   */
+  reading(caseId: string, number: string, key: string): Promise<ReadingWordingsView> {
+    return request(`/cases/${caseId}/investigation/readings/${number}/${key}`)
   },
-  /** Asks for the unanswered descriptions to be read. Separate from the view
-   *  so the panel draws before a model has answered anything. */
-  readPurchases(caseId: string): Promise<PurchasesView> {
-    return request(`/cases/${caseId}/investigation/purchases/read`, { method: 'POST' })
+
+  /** Asks for whatever is unread. Separate from the view so the panel draws
+   *  before a model has answered anything. */
+  askForReading(caseId: string, number: string, key: string): Promise<ReadingWordingsView> {
+    return request(`/cases/${caseId}/investigation/readings/${number}/${key}/read`, {
+      method: 'POST',
+    })
   },
 
   /** Agrees a set of readings. Nothing counts in the check until this. */
-  confirmPurchases(caseId: string, keys: string[]): Promise<{ confirmed: number }> {
-    return request(`/cases/${caseId}/investigation/purchases/confirm`, {
+  confirmReading(
+    caseId: string, number: string, key: string, keys: string[],
+  ): Promise<{ confirmed: number }> {
+    return request(`/cases/${caseId}/investigation/readings/${number}/${key}/confirm`, {
       method: 'POST',
       body: JSON.stringify({ keys }),
     })
   },
 
-  /** The auditor disagreeing with a reading, which is why it is shown. */
-  labelPurchase(
-    caseId: string,
-    key: string,
-    label: string,
-    reason = '',
+  /** The auditor disagreeing with a reading, which is why it is shown. The
+   *  wording's key travels in the body: a fingerprint carries whatever
+   *  whitespace and punctuation the file wrote. */
+  labelReading(
+    caseId: string, number: string, key: string, wording: string, label: string, reason = '',
   ): Promise<{ key: string; label: string; confirmed: boolean }> {
-    return request(`/cases/${caseId}/investigation/purchases/${encodeURIComponent(key)}/label`, {
+    return request(`/cases/${caseId}/investigation/readings/${number}/${key}/label`, {
       method: 'POST',
-      body: JSON.stringify({ label, reason }),
+      body: JSON.stringify({ key: wording, label, reason }),
     })
   },
-
   /**
    * Establishing an account as the taxpayer's on the auditor's own word.
    *

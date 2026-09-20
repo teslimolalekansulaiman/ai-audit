@@ -36,6 +36,7 @@ from ..investigation import (
     hypothesis_service,
     mappings,
     progress,
+    reading_service,
     receipts,
     receipts_service,
     reply_review,
@@ -1391,6 +1392,136 @@ async def read_readings(case_id: uuid.UUID, session: AsyncSession = Depends(get_
     """
     await _require_case(session, case_id)
     return S.ReadingsView(rules=await readings_service.view(session, case_id))
+
+
+class ReadingLabelBody(S.Model):
+    """The auditor's own answer for one wording, on any reading."""
+
+    key: str
+    label: str
+    reason: str = ""
+
+
+async def _asking(session, case_id: uuid.UUID, number: str, key: str):
+    """The question rule `number` asks under `key`, and the rows it reads.
+
+    Both halves, because the same question is put to three different
+    populations: rule 15 asks about restricted input tax on the purchase
+    register, and rules 24 and 26 ask it again of the two import regimes. The
+    readings are shared - one answer per wording, whichever rule wanted it -
+    while the rows are not.
+    """
+    from ..investigation import coherence, deductibility
+
+    rule = next((r for r in readings_service.rules() if r.number == str(number)), None)
+    question = next((q for q in rule.questions if q.key == key), None) if rule is not None else None
+    if question is None or question.population is None:
+        raise HTTPException(
+            http_status.HTTP_404_NOT_FOUND,
+            f"Rule {number} asks no question under {key!r} that this screen settles.",
+        )
+    criteria = (
+        await coherence.asked_of(session, case_id)
+        if key == coherence.COHERENCE_QUESTION_KEY
+        else deductibility.DEDUCTIBILITY_QUESTION
+    )
+    return question, criteria
+
+
+@router.get("/readings/{number}/{key}")
+async def read_one_reading(
+    case_id: uuid.UUID, number: str, key: str, session: AsyncSession = Depends(get_session)
+):
+    """Every distinct wording this rule's rows carry, and what each was read as.
+
+    Answers from what is stored and calls no model, for the reason the
+    purchases route does: a screen that cannot draw until a model answers is a
+    screen that looks empty while it works, and a slow reading and an empty
+    queue then look identical.
+    """
+    await _require_case(session, case_id)
+    question, criteria = await _asking(session, case_id, number, key)
+    try:
+        return await reading_service.view(session, case_id, criteria, question.population)
+    except LookupError as error:
+        raise HTTPException(http_status.HTTP_404_NOT_FOUND, str(error)) from error
+
+
+@router.post("/readings/{number}/{key}/read")
+async def ask_for_one_reading(
+    case_id: uuid.UUID, number: str, key: str, session: AsyncSession = Depends(get_session)
+):
+    """Reads whatever wordings nobody has answered, and returns the view.
+
+    Cheap to call twice: a wording that already carries an answer is not
+    re-read, so a second open reads nothing.
+    """
+    await _require_case(session, case_id)
+    question, criteria = await _asking(session, case_id, number, key)
+    llm, _ = build_traced_llm_service()
+    try:
+        await reading_service.run(session, llm, case_id, criteria, question.population)
+        view = await reading_service.view(session, case_id, criteria, question.population)
+    except LookupError as error:
+        raise HTTPException(http_status.HTTP_404_NOT_FOUND, str(error)) from error
+    await session.commit()
+    return view
+
+
+@router.post("/readings/{number}/{key}/confirm")
+async def confirm_one_reading(
+    case_id: uuid.UUID,
+    number: str,
+    key: str,
+    payload: ReceiptConfirmBody,
+    actor: Actor,
+    session: AsyncSession = Depends(get_session),
+):
+    """Agrees a set of readings. Nothing counts in the check until this.
+
+    Filed by question rather than by rule, so a wording agreed under rule 15 is
+    agreed for rule 24 too. That is the point of one reading per wording: the
+    same words put the same question, and answering it twice is two chances to
+    answer it differently.
+    """
+    case = await _require_case(session, case_id)
+    await _asking(session, case_id, number, key)
+    changed = await receipts.confirm(session, case.taxpayer_id, key, payload.keys, by=actor)
+    await session.commit()
+    return {"confirmed": changed}
+
+
+@router.post("/readings/{number}/{key}/label")
+async def relabel_one_reading(
+    case_id: uuid.UUID,
+    number: str,
+    key: str,
+    payload: ReadingLabelBody,
+    actor: Actor,
+    session: AsyncSession = Depends(get_session),
+):
+    """The auditor disagreeing with a reading, which is why it is shown.
+
+    The wording's key travels in the body rather than the path: a fingerprint
+    is the description with its whitespace collapsed and its case folded, so it
+    carries spaces, slashes and whatever else the file wrote.
+    """
+    case = await _require_case(session, case_id)
+    await _asking(session, case_id, number, key)
+    try:
+        label = Label(payload.label.strip().upper())
+    except ValueError as error:
+        raise HTTPException(
+            http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            f"{payload.label!r} is not one of {', '.join(item.value for item in Label)}.",
+        ) from error
+    row = await receipts.relabel(
+        session, case.taxpayer_id, key, payload.key, label, by=actor, reason=payload.reason.strip()
+    )
+    if row is None:
+        raise HTTPException(http_status.HTTP_404_NOT_FOUND, "no reading for that wording")
+    await session.commit()
+    return {"key": payload.key, "label": row.label, "confirmed": row.confirmed}
 
 
 @router.get("/purchases")

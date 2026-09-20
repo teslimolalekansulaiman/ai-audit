@@ -222,24 +222,44 @@ class ReadingAnswer(Model):
     effect: str
 
 
-class ReadingRuleOut(Model):
-    """One rule that reaches its answer by reading the file's own words."""
+class ReadingQuestionOut(Model):
+    """One thing a rule asks of its rows, and what this case owes on it.
 
-    number: str
+    A rule can ask more than one. Rules 24 and 26 state two consequences in a
+    single sentence - Article 50 blocks the input tax, Article 49 raises an
+    observation - and those are two questions of the same declarations with
+    different answers. One pile of buttons for both would have an auditor
+    settle two things with one press.
+    """
+
     key: str
-    title: str
-    instrument: str
-    article: str
-    rule_text: str
-    action: str
+    #: What this question asks, in a clause.
+    asking: str
+    #: What it is put to, and the check that consumes the answers.
     population: str
     feeds: str
-    #: Whether the population is on this case, and why not where it is absent.
+    #: Whether the rows are on this case, and why not where they are absent.
     available: bool = False
     unavailable_reason: str = ""
     awaiting: int = 0
     settled: int = 0
     answers: list[ReadingAnswer] = []
+
+
+class ReadingRuleOut(Model):
+    """One rule that reaches its answer by reading the file's own words."""
+
+    number: str
+    title: str
+    instrument: str
+    article: str
+    rule_text: str
+    action: str
+    #: What the rule covers beyond what these readings settle. Empty where the
+    #: reading is the whole rule - said out loud rather than left for an
+    #: auditor to discover that a green card covered one of three tests.
+    caveat: str = ""
+    questions: list[ReadingQuestionOut] = []
 
 
 class ReadingsView(Model):

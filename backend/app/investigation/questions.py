@@ -23,6 +23,17 @@ RECEIPT_QUESTION_KEY = "RULE-22"
 #: has to be established before the input tax on it is allowed.
 DEDUCTIBILITY_QUESTION_KEY = "PR-BLK"
 
+#: Rule 16 - the same descriptions, read for whether what a business buys is
+#: what a business selling those things would buy.
+#:
+#: A second key rather than a second label on the first, because they are
+#: different questions of the same words and a reading stored under one would
+#: answer the other with the wrong verdict. A fire-alarm system is not
+#: restricted expenditure and is entirely coherent for a school; a subcontract
+#: for building work is not restricted either, and on a school's register it is
+#: the line worth asking about.
+COHERENCE_QUESTION_KEY = "RULE-16"
+
 
 # ------------------------------------------- what rule 22 takes out, and why
 #
@@ -63,6 +74,7 @@ EXCLUSION_LABELS: dict[str, str] = {
 }
 
 __all__ = [
+    "COHERENCE_QUESTION_KEY",
     "DEDUCTIBILITY_QUESTION_KEY",
     "EXCLUSION_LABELS",
     "FINANCING",

@@ -34,19 +34,26 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ComponentType } from 'react'
 import { investigationApi } from '../../investigation/api'
-import type { ReadingRule, ReadingsView } from '../../investigation/types'
+import type { ReadingQuestion, ReadingRule, ReadingsView } from '../../investigation/types'
 import { StateNotice } from '../StateNotice'
-import { PurchasesReview } from './PurchasesReview'
 import { ReceiptsReview } from './ReceiptsReview'
+import { WordingsPanel } from './WordingsPanel'
 import { Chip, Notice } from './primitives'
 
-/** Which panel settles which question. Keyed on the question, not the rule
- *  number, because two rules can put the same question to two populations. */
+/**
+ * Which panel settles which question, where one has a panel of its own.
+ *
+ * Rule 22's deposits do: they carry accounts nobody has established and a
+ * comparison that reports a band rather than a figure, none of which the
+ * generic reading panel knows about. Everything else is descriptions and three
+ * answers, so it goes through {@link WordingsPanel} - one screen serving rule
+ * 15's purchases, rule 16's coherence, and both import regimes under rules 24
+ * and 26.
+ */
 const PANELS: Record<
   string,
   ComponentType<{ caseId: string; onSettled?: () => void; bare?: boolean }>
 > = {
-  'PR-BLK': PurchasesReview,
   'RULE-22': ReceiptsReview,
 }
 
@@ -86,8 +93,9 @@ export function ReadingsTab({
   if (error) return <StateNotice tone="error" title="Could not load" message={error} />
   if (!view) return <StateNotice tone="loading" title="Loading" message="Fetching the readings." />
 
-  const waiting = view.rules.reduce((sum, rule) => sum + rule.awaiting, 0)
-  const workable = view.rules.some((rule) => rule.available)
+  const questions = view.rules.flatMap((rule) => rule.questions)
+  const waiting = questions.reduce((sum, question) => sum + question.awaiting, 0)
+  const workable = questions.some((question) => question.available)
 
   /* Three states, not two. "Nothing outstanding" over a case with no register
      and no statement would be the same false pass the engine refuses one layer
@@ -111,7 +119,7 @@ export function ReadingsTab({
       </Notice>
 
       {view.rules.map((rule) => (
-        <RuleCard key={rule.key + rule.number} rule={rule} caseId={caseId} onSettled={settled} />
+        <RuleCard key={rule.number} rule={rule} caseId={caseId} onSettled={settled} />
       ))}
     </div>
   )
@@ -124,46 +132,82 @@ function RuleCard({
   caseId: string
   onSettled: () => void
 }) {
-  const Panel = PANELS[rule.key]
+  const waiting = rule.questions.reduce((sum, question) => sum + question.awaiting, 0)
   return (
     <section className="rounded-xl border border-slate-200 bg-white">
       <header className="border-b border-slate-200 px-5 py-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-sm font-semibold text-slate-900">
-                Rule {rule.number} — {rule.title}
-              </span>
-              {/* The provision, as the schedule records it. Absent rather than
-                  guessed where nobody has recorded one. */}
-              {rule.article ? (
-                <Chip
-                  label={`${rule.instrument}, ${rule.article}`}
-                  tone="bg-steel-50 text-steel-700 ring-steel-200"
-                />
-              ) : null}
-              {rule.awaiting > 0 ? (
-                <Chip
-                  label={`${rule.awaiting} awaiting you`}
-                  tone="bg-violet-50 text-violet-700 ring-violet-200"
-                />
-              ) : null}
-            </div>
-            <p className="mt-1.5 max-w-3xl text-xs leading-relaxed text-slate-600">
-              {rule.ruleText}
-            </p>
-            <p className="mt-1 max-w-3xl text-xs leading-relaxed text-slate-500">
-              <span className="font-medium text-slate-600">Where it applies:</span> {rule.action}
-            </p>
-          </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm font-semibold text-slate-900">
+            Rule {rule.number} — {rule.title}
+          </span>
+          {/* The provision, as the schedule records it. Absent rather than
+              guessed where nobody has recorded one. */}
+          {rule.article ? (
+            <Chip
+              label={`${rule.instrument}, ${rule.article}`}
+              tone="bg-steel-50 text-steel-700 ring-steel-200"
+            />
+          ) : null}
+          {waiting > 0 ? (
+            <Chip
+              label={`${waiting} awaiting you`}
+              tone="bg-violet-50 text-violet-700 ring-violet-200"
+            />
+          ) : null}
         </div>
+        <p className="mt-1.5 max-w-3xl text-xs leading-relaxed text-slate-600">{rule.ruleText}</p>
+        <p className="mt-1 max-w-3xl text-xs leading-relaxed text-slate-500">
+          <span className="font-medium text-slate-600">Where it applies:</span> {rule.action}
+        </p>
+        {/* What the reading does not cover. A card that looks settled while a
+            third of its rule was never tested is the false pass one level up. */}
+        {rule.caveat ? (
+          <p className="mt-1.5 max-w-3xl border-l-2 border-amber-200 pl-2.5 text-[11px] leading-relaxed text-amber-800">
+            {rule.caveat}
+          </p>
+        ) : null}
+      </header>
+
+      {rule.questions.map((question) => (
+        <QuestionBlock
+          key={question.key}
+          rule={rule}
+          question={question}
+          caseId={caseId}
+          onSettled={onSettled}
+          only={rule.questions.length === 1}
+        />
+      ))}
+    </section>
+  )
+}
+
+/** One question under a rule: what it asks, what each answer does, and the rows. */
+function QuestionBlock({
+  rule, question, caseId, onSettled, only,
+}: {
+  rule: ReadingRule
+  question: ReadingQuestion
+  caseId: string
+  onSettled: () => void
+  only: boolean
+}) {
+  const Panel = PANELS[question.key]
+  return (
+    <div className="border-t border-slate-100 first:border-t-0">
+      <div className="px-5 pt-3">
+        {/* Headed only where the rule asks more than one thing. On a rule with
+            a single question the heading would repeat the card above it. */}
+        {only ? null : (
+          <p className="text-xs font-medium text-slate-700">{question.asking}</p>
+        )}
 
         {/* What each answer does. The old screen offered three buttons and said
             nothing about any of them, so an auditor pressing one could not know
             whether they had raised a finding or filed a note. */}
-        {rule.answers.length > 0 ? (
-          <dl className="mt-3 grid gap-x-6 gap-y-1 text-[11px] leading-relaxed sm:grid-cols-3">
-            {rule.answers.map((answer) => (
+        {question.answers.length > 0 ? (
+          <dl className="mt-2 grid gap-x-6 gap-y-1 text-[11px] leading-relaxed sm:grid-cols-3">
+            {question.answers.map((answer) => (
               <div key={answer.value}>
                 <dt className="font-medium text-slate-700">{answer.label}</dt>
                 <dd className="text-slate-500">{answer.effect}</dd>
@@ -173,24 +217,27 @@ function RuleCard({
         ) : null}
 
         <p className="mt-2 text-[11px] text-slate-400">
-          Read from: {rule.population} · Feeds: {rule.feeds}
+          Read from: {question.population} · Feeds: {question.feeds}
         </p>
-      </header>
+      </div>
 
       <div className="px-5 py-4">
-        {!rule.available ? (
-          <p className="text-xs text-slate-500">{rule.unavailableReason}</p>
+        {!question.available ? (
+          <p className="text-xs text-slate-500">{question.unavailableReason}</p>
         ) : Panel ? (
           /* bare: this card already draws the frame, names the rule and
              cites the article, so the panel's own header would say the same
              thing twice and put a card inside a card. */
           <Panel caseId={caseId} onSettled={onSettled} bare />
         ) : (
-          <p className="text-xs text-slate-500">
-            Nothing settles this rule on screen yet.
-          </p>
+          <WordingsPanel
+            caseId={caseId}
+            number={rule.number}
+            question={question}
+            onSettled={onSettled}
+          />
         )}
       </div>
-    </section>
+    </div>
   )
 }

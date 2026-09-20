@@ -1683,21 +1683,6 @@ export interface ReceiptWording {
   exclusionStated: boolean
 }
 
-/** One distinct purchase description, and what it was read as. */
-export interface PurchaseWording {
-  key: string
-  wording: string
-  /** How many purchase lines carry this description. */
-  lines: number
-  /** What those lines come to, and the input tax on them. Python's, never the
-   *  model's — the reading says what a line is and the rows say what it cost. */
-  amount: string
-  vat: string
-  /** ENGAGES / NOT_ENGAGED / EXCLUDED / UNCLEAR, or empty where unread. */
-  label: string
-  reason: string
-  confirmed: boolean
-}
 
 /**
  * What is waiting on the auditor, by queue.
@@ -1721,26 +1706,44 @@ export interface PurchaseWording {
 export interface ReadingRule {
   /** The auditor's number for it, as the rule schedule writes it. */
   number: string
-  /** The question key a reading is stored under. */
-  key: string
   title: string
   /** The provision, transcribed from the rule schedule - never inferred. */
   instrument: string
   article: string
-  /** The rule in the schedule's own words. */
+  /** The rule and what follows from it, in the schedule's own words. */
   ruleText: string
-  /** What follows where it applies, in the schedule's own words. */
   action: string
-  /** What the criteria are applied to, and the check they feed. */
+  /** What the rule covers beyond what these readings settle. Empty where the
+   *  reading is the whole rule - said out loud rather than left for an auditor
+   *  to discover that a green card covered one of three tests. */
+  caveat: string
+  questions: ReadingQuestion[]
+}
+
+/**
+ * One thing a rule asks of its rows.
+ *
+ * A rule can ask more than one. Rules 24 and 26 state two consequences in a
+ * single sentence — Article 50 blocks the input tax, Article 49 raises an
+ * observation — and those are two questions of the same declarations with
+ * different answers. One pile of buttons for both would have an auditor settle
+ * two things with one press.
+ */
+export interface ReadingQuestion {
+  /** The key a reading is stored under. Shared across rules on purpose: a
+   *  wording agreed under rule 15 is agreed for rule 24 too. */
+  key: string
+  /** What this question asks, in a clause. */
+  asking: string
+  /** What it is put to, and the check that consumes the answers. */
   population: string
   feeds: string
-  /** Whether the population is on this case, and why not where it is absent. */
+  /** Whether the rows are on this case, and why not where they are absent. */
   available: boolean
   unavailableReason: string
   /** Decisions outstanding, and decisions made. */
   awaiting: number
   settled: number
-  /** What each answer does, so the button says what it produces. */
   answers: ReadingAnswer[]
 }
 
@@ -1755,22 +1758,47 @@ export interface ReadingsView {
   rules: ReadingRule[]
 }
 
+/**
+ * What is waiting on the auditor, by queue.
+ *
+ * Carried on the summary rather than read off each panel, because each panel
+ * drew its own count and drew it nowhere else — so the only way to learn that
+ * sixty-seven descriptions were waiting was to scroll to the panel holding
+ * them. The checks behind these report NOT_RUN for as long as the queue goes
+ * unworked, which reads on the screen as a limitation of the file rather than
+ * as a task nobody has been given.
+ */
 export interface PendingDecisions {
   purchaseDescriptions: number
   bankDeposits: number
 }
 
-export interface PurchasesView {
-  wordings: PurchaseWording[]
+/** One distinct wording a rule's rows carry, and what it was read as. */
+export interface ReadingWording {
+  key: string
+  wording: string
+  /** How many of the rule's rows carry this wording. */
+  lines: number
+  /** What those rows come to, and the tax on them. Python's, never the
+   *  model's — the reading says what a line is and the rows say what it cost. */
+  amount: string
+  vat: string
+  /** ENGAGES / NOT_ENGAGED / EXCLUDED / UNCLEAR, or empty where unread. */
+  label: string
+  reason: string
+  confirmed: boolean
+}
+
+export interface ReadingWordingsView {
+  wordings: ReadingWording[]
   /** Read and not yet agreed. The check counts none of these. */
   awaitingReview: number
   /** Not read at all. */
   unread: number
-  /** Everything the check cannot speak to until it is settled — which is the
-   *  figure the whole gap was about. A register with nothing read is not a
-   *  register with nothing in it. */
+  /** Everything unsettled, under one number — unread and read-but-unagreed
+   *  are two states of one thing: a decision the check needs and lacks. */
   notClassified: number
-  lastRead: ReceiptsLastRead | null
+  lines: number
 }
 
 /** An account established as the taxpayer's, and on what basis. */
