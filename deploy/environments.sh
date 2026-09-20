@@ -74,7 +74,18 @@ case "${ENVIRONMENT}" in
     # finish_reason "length", and an empty string - which this platform reads
     # as a model that would not answer, and reports as "I could not reach a
     # model". A configuration problem wearing the costume of an outage.
-    MAX_OUTPUT_TOKENS=8000
+    #
+    # It is also the throttle on how long a call takes, which is the reason
+    # for 3000 rather than 8000. The budget is what the model may spend
+    # thinking, and a flag hypothesis is a paragraph explaining one finding -
+    # not work that needs eight thousand tokens of room. Measured at 8000, an
+    # AUDIT_REASONING call averaged a hundred seconds.
+    #
+    # There is a floor and it has been met: at 400 the model returned an empty
+    # string having spent the whole budget reasoning. If hypotheses start
+    # coming back blank, this is the first number to raise, and the symptom is
+    # visible - narratives at zero while the calls themselves report no error.
+    MAX_OUTPUT_TOKENS=3000
     # Embeddings on the same gateway, which leaves nothing served locally and
     # so leaves no sidecar: 2 CPU and 2 GiB instead of 6 and 12, an image
     # without gigabytes of weights in it, a build of minutes instead of tens

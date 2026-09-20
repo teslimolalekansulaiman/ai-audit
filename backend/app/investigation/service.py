@@ -3264,12 +3264,63 @@ async def flag_status_counts(session: AsyncSession, case_id: uuid.UUID) -> dict[
 #: How many hypotheses may be in flight at once.
 #:
 #: Bounded rather than unbounded: the work is embarrassingly parallel and a
-#: gateway is not, and thirty simultaneous requests is how an enrichment turns
+#: gateway is not, and sixty simultaneous requests is how an enrichment turns
 #: into a rate-limit error that reads as a model with nothing to say.
 #:
-#: Matched to the sweep's own bound, which asks the same thing of the same
-#: platform. If one has to change, both do.
-HYPOTHESIS_CONCURRENCY = 6
+#: Twelve rather than the sweep's six because the populations differ: a sweep
+#: screens every article in a corpus and a round enriches the flags one case
+#: raised, so the same bound costs a round a second wave for no reason. If the
+#: gateway starts refusing, this is the number to lower, and the refusals will
+#: be visible as errors against AUDIT_REASONING_MODEL rather than as silence.
+HYPOTHESIS_CONCURRENCY = 12
+
+#: And for the retrieval beside it. Higher because the work is lighter - an
+#: embedding and a vector search, a second or two, against a minute and a half
+#: for a hypothesis - and because it holds a database connection for the length
+#: of the call, so the ceiling that matters is the pool's rather than the
+#: gateway's.
+CITATION_CONCURRENCY = 8
+
+
+async def _citations(llm, rows, *, period_start, period_end, case_number: str) -> dict[uuid.UUID, list[dict]]:
+    """The regulatory passages for every flag, fetched at the same time.
+
+    Retrieval is read-only - an embedding of the flag's tags, then a vector
+    search - so the calls are independent and none of them writes. What stops
+    them sharing the round's session is not safety of the data but of the
+    connection: an ``AsyncSession`` serves one operation at a time, and
+    overlapping reads on one would interleave on a single cursor. So each task
+    takes its own, and the round's session is left alone for the writes.
+
+    Worth doing even though this is the cheap half. Sequentially it is a second
+    or two per flag, which on a wide case is another half minute spent waiting
+    on work that could all have happened at once.
+    """
+    from ..db import SessionLocal
+    from ..investigation.flags import DEFINITIONS_BY_CODE
+    from . import regulatory as reg
+
+    gate = asyncio.Semaphore(CITATION_CONCURRENCY)
+
+    async def fetch(state, flag) -> tuple[uuid.UUID, list[dict]]:
+        definition = DEFINITIONS_BY_CODE.get(flag.flag_code)
+        if not (definition and definition.regulatory_tags):
+            return state.id, []
+        async with gate:
+            try:
+                async with SessionLocal() as reading:
+                    return state.id, await reg.retrieve_for_tags(
+                        reading,
+                        llm,
+                        definition.regulatory_tags,
+                        period_start=period_start,
+                        period_end=period_end,
+                        case_reference=case_number,
+                    )
+            except Exception:  # noqa: BLE001 - never fall back to model memory
+                return state.id, []
+
+    return dict(await asyncio.gather(*(fetch(state, flag) for state, flag in rows)))
 
 
 async def _hypotheses(
@@ -3350,13 +3401,20 @@ async def enrich_round(
     period_start, period_end = await reg.period_for(session, case_id)
     corpus_name = await reg.corpus_name(session) or ""
 
-    hypotheses = await _hypotheses(agent, rows, case_id=case_id, case_number=case_number)
+    # Both at once, because neither reads the other: a hypothesis explains what
+    # a flag measured and a citation is retrieved from the flag's own tags. Run
+    # in turn, the retrieval's half-minute is spent after the hypotheses have
+    # finished; run together it disappears inside them.
+    hypotheses, retrieved = await asyncio.gather(
+        _hypotheses(agent, rows, case_id=case_id, case_number=case_number),
+        _citations(llm, rows, period_start=period_start, period_end=period_end, case_number=case_number),
+    )
 
     for index, (state, flag) in enumerate(rows, start=1):
         progress.step(
             case_id,
             "enrich",
-            "Citing the regulation behind each finding",
+            "Recording what was found",
             done=index,
             total=total_flags,
         )
@@ -3390,14 +3448,7 @@ async def enrich_round(
 
         if definition and definition.regulatory_tags:
             try:
-                for passage in await reg.retrieve_for_tags(
-                    session,
-                    llm,
-                    definition.regulatory_tags,
-                    period_start=period_start,
-                    period_end=period_end,
-                    case_reference=case_number,
-                ):
+                for passage in retrieved[state.id]:
                     session.add(
                         RegulatoryCitation(
                             flag_state_id=state.id,
