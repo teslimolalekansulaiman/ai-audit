@@ -33,6 +33,11 @@ case "${ENVIRONMENT}" in
     LLM_SECRET=""
     GENERATION_MODEL=gemma3:4b
     MAX_OUTPUT_TOKENS=""
+    # What the operator declares the model can do. Named here rather than left
+    # to the build's default because deploy.sh now passes it, and a variable
+    # passed empty replaces a default rather than falling back to it.
+    CAPABILITIES=json_output,document_understanding,temperature
+    REASONING_EFFORT=""
     EMBEDDING_BASE_URL=""
     EMBEDDING_MODEL=bge-m3
     EMBEDDING_DIMENSIONS=""
@@ -86,6 +91,20 @@ case "${ENVIRONMENT}" in
     # coming back blank, this is the first number to raise, and the symptom is
     # visible - narratives at zero while the calls themselves report no error.
     MAX_OUTPUT_TOKENS=3000
+    # Unchanged, and reasoning_controls is deliberately absent. The mechanism
+    # for directing a reasoning model's thinking is built and wired; it is off
+    # until the traces say the budget is what is failing, because the adapter
+    # does not drop what a model cannot use - so declaring the capability
+    # against a model that takes no such direction turns every call into an
+    # error, which is a worse outage than the one being fixed.
+    #
+    # To turn it on, both of these move together:
+    #   CAPABILITIES=json_output,document_understanding,temperature,reasoning_controls
+    #   REASONING_EFFORT=low
+    # and the evidence to do it is finish_reason "length" with zero characters
+    # written, on /llm/usage.
+    CAPABILITIES=json_output,document_understanding,temperature
+    REASONING_EFFORT=""
     # Embeddings on the same gateway, which leaves nothing served locally and
     # so leaves no sidecar: 2 CPU and 2 GiB instead of 6 and 12, an image
     # without gigabytes of weights in it, a build of minutes instead of tens

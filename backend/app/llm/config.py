@@ -98,6 +98,12 @@ class ModelSpec:
     model: str
     capabilities: frozenset[Capability] = field(default_factory=frozenset)
     temperature: float | None = None
+    #: How much the model may spend thinking before it answers, where the model
+    #: takes direction on that. Named by the operator and passed through, not
+    #: chosen from a list here: the values a platform accepts are its own, and a
+    #: closed set written down in this file would reject a valid one the day a
+    #: provider adds it. An unusable value fails at the adapter, loudly.
+    reasoning_effort: str | None = None
     max_output_tokens: int | None = None
     timeout_seconds: float = 60.0
     max_retries: int = 2
@@ -112,6 +118,7 @@ class ModelSpec:
             "model": self.model,
             "capabilities": sorted(c.value for c in self.capabilities),
             "temperature": self.temperature,
+            "reasoning_effort": self.reasoning_effort,
             "max_output_tokens": self.max_output_tokens,
             "timeout_seconds": self.timeout_seconds,
             "max_retries": self.max_retries,
@@ -148,6 +155,10 @@ class LLMSettings(BaseSettings):
     llm_default_model: str = ""
     llm_capabilities: str = ""
     llm_temperature: float | None = None
+    #: Blank unless the operator sets it, because most models have no such
+    #: control, and sending one to a model that does not take it is an error
+    #: rather than a no-op - see drop_params in the adapter.
+    llm_reasoning_effort: str = ""
     llm_max_output_tokens: int | None = None
     llm_timeout_seconds: float = 60.0
     llm_max_retries: int = 2
@@ -446,6 +457,10 @@ class LLMSettings(BaseSettings):
             model=model,
             capabilities=capabilities,
             temperature=override.get("temperature", self.llm_temperature),
+            # Blank is absence, not an empty value to send.
+            reasoning_effort=(
+                str(override.get("reasoning_effort", self.llm_reasoning_effort) or "") or None
+            ),
             max_output_tokens=override.get("max_output_tokens", self.llm_max_output_tokens),
             timeout_seconds=float(override.get("timeout_seconds", self.llm_timeout_seconds)),
             max_retries=int(override.get("max_retries", self.llm_max_retries)),

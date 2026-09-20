@@ -130,6 +130,7 @@ class LLMService:
         json_output: bool = False,
         tools: tuple[dict[str, Any], ...] = (),
         temperature: float | None = None,
+        reasoning_effort: str | None = None,
         max_output_tokens: int | None = None,
         context: CallContext | None = None,
     ) -> CompletionResult:
@@ -144,6 +145,8 @@ class LLMService:
             implied.add(Capability.JSON_OUTPUT)
         if temperature is not None:
             implied.add(Capability.TEMPERATURE)
+        if reasoning_effort is not None:
+            implied.add(Capability.REASONING_CONTROLS)
 
         requirement = CapabilityRequirement(frozenset(implied)).merge(requires)
         self._check_capabilities(spec, requirement)
@@ -157,10 +160,22 @@ class LLMService:
             effective_temperature = None
             omitted.append("temperature")
 
+        # The same rule for the thinking budget, and it matters more here. The
+        # adapter does not drop unsupported parameters, so a configured effort
+        # sent to a model that takes no direction on it is a failed call rather
+        # than an ignored setting - every agent dark because one variable was
+        # set for a model that has since been swapped. Dropped and traced, so
+        # the omission is on the record rather than inferred from behaviour.
+        effective_effort = reasoning_effort if reasoning_effort is not None else spec.reasoning_effort
+        if effective_effort is not None and Capability.REASONING_CONTROLS not in spec.capabilities:
+            effective_effort = None
+            omitted.append("reasoning_effort")
+
         request = CompletionRequest(
             model=spec.model,
             messages=tuple(messages),
             temperature=effective_temperature,
+            reasoning_effort=effective_effort,
             max_output_tokens=max_output_tokens if max_output_tokens is not None else spec.max_output_tokens,
             timeout_seconds=spec.timeout_seconds,
             max_retries=spec.max_retries,
