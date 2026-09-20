@@ -47,6 +47,57 @@ async def read_llm_config() -> dict[str, Any]:
     return get_llm_service().describe()
 
 
+def investigation_availability(*, live: bool, blocked: str | None, declared_json: bool) -> dict[str, Any]:
+    """What may honestly be claimed about the investigation, and what may not.
+
+    Separate from the route so the claim is testable without a database. It
+    used to read ``"available": live`` - a model is configured, therefore the
+    investigation works - and a deployment that declared json_output for a model
+    which does not honour it satisfied that completely. The first sign was an
+    audit screen with nothing on it.
+
+    So the capability is reported as declared and *not verified*, and the call
+    that would verify it is named. A green tick for something nobody asked the
+    model is the same shape as a green screen because the column was missing.
+    """
+    return {
+        "available": live and declared_json,
+        "blocked_by": blocked
+        or (
+            None
+            if declared_json
+            else "json_output is not declared for the audit reasoning role, so every stage that "
+            "needs it refuses before calling the model."
+        ),
+        "verified": False,
+        "verify_with": "POST /api/llm/probe",
+        "note": "json_output is declared by configuration and has not been tested against the "
+        "model. A model that does not honour it completes a round with nothing in it.",
+        "degrades_to": "The run is recorded as failed and states that no model answered.",
+    }
+
+
+@router.post("/probe")
+async def probe_models() -> dict[str, Any]:
+    """Ask each generating role's model for a JSON object, and report what it did.
+
+    One real request per role, which is why it is a POST and not part of
+    readiness. It exists because "the model did not return a JSON object" is a
+    symptom four steps from its cause, and an operator cannot act on it: the
+    platform knows what came back and had no way of saying so.
+
+    The prompt carries no case or taxpayer content, so the answer is quoted in
+    full up to a cap. That quote is the whole value of the call.
+    """
+    from ..llm import probe_all
+
+    probes = await probe_all(get_llm_service())
+    return {
+        "usable": all(p.usable for p in probes),
+        "roles": [p.as_dict() for p in probes],
+    }
+
+
 @router.get("/readiness")
 async def read_llm_readiness(session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
     """Which AI features will actually work, and what is missing for the rest.
@@ -60,7 +111,7 @@ async def read_llm_readiness(session: AsyncSession = Depends(get_session)) -> di
     from ..ai.regulation import is_configured
     from ..ai.tools import Capability as ToolCapability
     from ..ai.tools import described, tools_for
-    from ..llm import LLMTarget
+    from ..llm import Capability, LLMTarget, ModelRole
     from ..llm.config import get_llm_settings
     from ..rag import indexing
     from ..rag import source as rag_source
@@ -68,6 +119,10 @@ async def read_llm_readiness(session: AsyncSession = Depends(get_session)) -> di
     settings = get_llm_settings()
     live = settings.llm_target is not LLMTarget.ECHO
     blocked = None if live else "No model is configured - LLM_TARGET is the offline stand-in."
+    # Declared, not verified. A deployment that declares json_output for a model
+    # which does not honour it passes every check made here, and the first sign
+    # is an empty investigation screen. POST /llm/probe asks the model instead.
+    declared_json = Capability.JSON_OUTPUT in settings.resolve_model(ModelRole.AUDIT_REASONING).capabilities
     regulation = await rag_source.build(session, get_llm_service())
     corpus = await indexing.corpus_summary(session)
 
@@ -75,11 +130,9 @@ async def read_llm_readiness(session: AsyncSession = Depends(get_session)) -> di
         "model_configured": live,
         "target": settings.llm_target.value,
         "capabilities": {
-            "investigation": {
-                "available": live,
-                "blocked_by": blocked,
-                "degrades_to": "The run is recorded as failed and states that no model answered.",
-            },
+            "investigation": investigation_availability(
+                live=live, blocked=blocked, declared_json=declared_json
+            ),
             "conversation": {
                 "available": live,
                 "blocked_by": blocked,

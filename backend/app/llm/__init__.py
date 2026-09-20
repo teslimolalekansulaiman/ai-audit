@@ -17,12 +17,15 @@ from .errors import (
     PendingHumainSpecification,
     UnsupportedCapabilityError,
 )
+from .probe import Probe, probe_all, probe_json
 from .roles import GENERATION_ROLES, ModelRole
 from .service import LLMService, get_llm_service
 from .tracing import InMemoryTraceSink, LLMTrace, LoggingTraceSink, TraceSink
 from .types import CallContext, CompletionResult, EmbeddingResult, Message, Role, system, user
 
 __all__ = [
+    "probe_json",
+    "probe_all",
     "GENERATION_ROLES",
     "CallContext",
     "Capability",
@@ -42,6 +45,7 @@ __all__ = [
     "Message",
     "ModelRole",
     "ModelSpec",
+    "Probe",
     "PendingHumainSpecification",
     "Role",
     "TraceSink",
