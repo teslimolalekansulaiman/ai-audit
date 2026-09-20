@@ -141,7 +141,8 @@ export function SectionChips<K extends string>({
   label, sections, active, onSelect, waiting,
 }: {
   label: string
-  sections: readonly { key: K; label: string }[]
+  //: `hidden` keeps a section routable while taking it off the chip row.
+  sections: readonly { key: K; label: string; hidden?: boolean }[]
   active: K
   onSelect: (key: K) => void
   /**
@@ -157,7 +158,7 @@ export function SectionChips<K extends string>({
 }) {
   return (
     <nav className="flex flex-wrap items-center gap-1.5" aria-label={label}>
-      {sections.map((entry) => {
+      {sections.filter((entry) => !entry.hidden).map((entry) => {
         const count = waiting?.[entry.key] ?? 0
         const current = active === entry.key
         return (
