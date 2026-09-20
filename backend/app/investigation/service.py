@@ -3303,12 +3303,22 @@ async def flag_status_counts(session: AsyncSession, case_id: uuid.UUID) -> dict[
 #: be visible as errors against AUDIT_REASONING_MODEL rather than as silence.
 HYPOTHESIS_CONCURRENCY = 12
 
-#: And for the retrieval beside it. Higher because the work is lighter - an
-#: embedding and a vector search, a second or two, against a minute and a half
-#: for a hypothesis - and because it holds a database connection for the length
-#: of the call, so the ceiling that matters is the pool's rather than the
-#: gateway's.
-CITATION_CONCURRENCY = 8
+#: And for the retrieval beside it. The ceiling that matters here is not the
+#: gateway's but the connection pool's, because unlike a hypothesis this work
+#: holds a database session for the length of the call.
+#:
+#: Four, and the arithmetic is the reason. The pool is SQLAlchemy's default -
+#: five connections with ten of overflow, fifteen in all, and a thirty second
+#: wait before it gives up. A round in flight wants: the round's own session,
+#: one per retrieval held from the embedding through the vector search, and one
+#: more per retrieval opened alongside it by the trace sink, which writes the
+#: embedding's trace in a session of its own. That is 1 + n + n, so eight
+#: retrievals ask for seventeen against a ceiling of fifteen - before the
+#: hypotheses land, and they land together, having started together with
+#: similar latencies. Four asks for nine and leaves room for that burst.
+#:
+#: Raising this means raising the pool with it, not just the semaphore.
+CITATION_CONCURRENCY = 4
 
 
 async def _citations(llm, rows, *, period_start, period_end, case_number: str) -> dict[uuid.UUID, list[dict]]:

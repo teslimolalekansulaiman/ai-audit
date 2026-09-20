@@ -12,6 +12,7 @@ requirements, applying a fallback model, and recording the audit trace.
 Provider-specific behaviour belongs in the adapter.
 """
 
+import logging
 import time
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -33,6 +34,8 @@ from .types import (
     Message,
 )
 
+logger = logging.getLogger("app.llm.service")
+
 
 class LLMService:
     def __init__(
@@ -46,9 +49,7 @@ class LLMService:
         # An explicitly supplied adapter serves both paths: a caller passing one
         # in is testing against it and must not silently get a second one.
         self._embedding_adapter = (
-            adapter
-            if adapter is not None
-            else (build_embedding_adapter(self._settings) or self._adapter)
+            adapter if adapter is not None else (build_embedding_adapter(self._settings) or self._adapter)
         )
         self._traces = LoggingTraceSink() if trace_sink is None else trace_sink
 
@@ -253,32 +254,55 @@ class LLMService:
             if input_tokens is None and output_tokens is None
             else (input_tokens or 0) + (output_tokens or 0)
         )
-        await self._traces.record(
-            LLMTrace(
-                role=spec.role.value,
-                target=(
-                    self._settings.resolved_embedding_target.value
-                    if embedding
-                    else self._settings.llm_target.value
-                ),
-                adapter=self._embedding_adapter.name if embedding else self._adapter.name,
-                model=result_model or spec.model,
-                model_version=model_version,
-                timestamp=datetime.now(UTC).isoformat(),
-                latency_ms=int((time.perf_counter() - started) * 1000),
-                agent=context.agent,
-                case_id=context.case_id,
-                prompt_version=context.prompt_version,
-                retrieval_sources=context.retrieval_sources,
-                input_tokens=input_tokens,
-                output_tokens=output_tokens,
-                total_tokens=total,
-                fallback_used=fallback_used,
-                omitted_parameters=tuple(omitted or ()),
-                # Type and message only: never the prompt or the payload.
-                error=f"{type(error).__name__}: {error}" if error else None,
-            )
+        trace = LLMTrace(
+            role=spec.role.value,
+            target=(
+                self._settings.resolved_embedding_target.value
+                if embedding
+                else self._settings.llm_target.value
+            ),
+            adapter=self._embedding_adapter.name if embedding else self._adapter.name,
+            model=result_model or spec.model,
+            model_version=model_version,
+            timestamp=datetime.now(UTC).isoformat(),
+            latency_ms=int((time.perf_counter() - started) * 1000),
+            agent=context.agent,
+            case_id=context.case_id,
+            prompt_version=context.prompt_version,
+            retrieval_sources=context.retrieval_sources,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            total_tokens=total,
+            fallback_used=fallback_used,
+            omitted_parameters=tuple(omitted or ()),
+            # Type and message only: never the prompt or the payload.
+            error=f"{type(error).__name__}: {error}" if error else None,
         )
+        try:
+            await self._traces.record(trace)
+        except Exception as sink_failure:  # noqa: BLE001 - see below
+            # Recording a call must never be able to destroy the call.
+            #
+            # The answer is already in hand and has already been paid for. A
+            # sink that cannot write leaves a gap in the audit trail, which is
+            # recoverable; raising here is not. The exception unwinds out of
+            # the completion, past the agent, and into the caller's own "the
+            # model did not answer" handler, which discards the content - an
+            # observability failure wearing the costume of a model with
+            # nothing to say, and indistinguishable from one.
+            #
+            # That path opened when enrichment went concurrent: twelve
+            # hypotheses and their retrievals can want more connections at
+            # once than the pool holds, and a pool timeout raises here.
+            #
+            # The type only, never the message: a database error can quote the
+            # connection it failed on, and that string carries a password.
+            logger.warning(
+                "llm_trace_unrecorded role=%s agent=%s failure=%s",
+                spec.role.value,
+                context.agent,
+                type(sink_failure).__name__,
+            )
 
 
 @lru_cache

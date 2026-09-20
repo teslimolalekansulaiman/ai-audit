@@ -5,6 +5,7 @@ database knowledge, and out of the audit workflows so business logic carries no
 observability code.
 """
 
+import logging
 import uuid
 from contextvars import ContextVar
 from datetime import datetime
@@ -12,6 +13,8 @@ from datetime import datetime
 from .db import SessionLocal
 from .llm import LLMService, LLMTrace, LoggingTraceSink, TraceSink
 from .models import LLMTraceRecord
+
+logger = logging.getLogger("app.observability")
 
 #: The trace written by the most recent model call *on this task*.
 #:
@@ -34,14 +37,38 @@ def current_trace_id() -> uuid.UUID | None:
 
 
 class CompositeTraceSink:
-    """Fans one trace out to several sinks."""
+    """Fans one trace out to several sinks, and to each of them independently.
+
+    Each sink is given the trace regardless of what the ones before it did,
+    because the sinks here are not equivalent: one writes a row to a database
+    and the other writes a line to the log, and the log is what remains when
+    the database is the thing that is unavailable. Fanning out in a bare loop
+    meant the first failure took the rest with it, so exactly the sink most
+    likely to fail - the one holding a pooled connection - was the one that
+    could suppress the record that would have survived.
+
+    Swallowed, but never silently: a sink that could not write says so under
+    its own name, and the caller is told nothing, because recording a call
+    must not be able to destroy the call. See :meth:`LLMService._record`.
+    """
 
     def __init__(self, *sinks: TraceSink) -> None:
         self._sinks = sinks
 
     async def record(self, trace: LLMTrace) -> None:
         for sink in self._sinks:
-            await sink.record(trace)
+            try:
+                await sink.record(trace)
+            except Exception as failure:  # noqa: BLE001 - one sink, not the rest
+                # The type only, never the message: a database error can quote
+                # the connection it failed on, and that string has a password
+                # in it.
+                logger.warning(
+                    "trace_sink_failed sink=%s agent=%s failure=%s",
+                    type(sink).__name__,
+                    trace.agent,
+                    type(failure).__name__,
+                )
 
 
 class DatabaseTraceSink:
