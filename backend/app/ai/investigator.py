@@ -80,18 +80,25 @@ class StandInError(RuntimeError):
     the whole point of the run is that a reader can tell the difference.
 
     Two conditions reach this, and they are not the same fault. ``stand_in`` is
-    true only when the offline adapter answered - genuinely no model. It is
-    false when a model was called, answered, and was billed, but what came back
-    could not be read as a JSON object.
+    true when the offline adapter answered - genuinely no model. It is false
+    when a model was called, answered, and was billed, but what came back could
+    not be read as a JSON object.
 
     Callers used to catch this and report "no model is connected" for both,
     which sent an operator to check a gateway that was working while the real
     cause - a reasoning budget spent before a token was written - went
     unexamined. The flag exists so a caller can say which happened instead of
-    assuming the rarer one.
+    assuming one of them.
+
+    It defaults to true because that is what this class has always meant: it is
+    named for the stand-in adapter, and every caller that raises it without
+    saying otherwise - including the doubles in the suite that stand for a
+    model service that is not there - means an absent model. Defaulting to
+    false quietly reversed that and reported an unset key as a gateway fault,
+    which the suite caught. A raise that means the other thing says so.
     """
 
-    def __init__(self, message: str, *, stand_in: bool = False) -> None:
+    def __init__(self, message: str, *, stand_in: bool = True) -> None:
         super().__init__(message)
         self.stand_in = stand_in
 
@@ -482,12 +489,14 @@ async def _complete(
         raise StandInError(
             f"The model configured for audit reasoning did not return a JSON object at the "
             f"{agent} stage. The investigation needs one that can; nothing was recorded as a "
-            f"finding. {why_not_an_object(result.text, result.finish_reason)}"
+            f"finding. {why_not_an_object(result.text, result.finish_reason)}",
+            stand_in=False,
         )
     if payload.get("stand_in"):
         raise StandInError(
             "No model was called - the offline stand-in adapter answered. Configure a model "
-            "for audit reasoning before running an investigation."
+            "for audit reasoning before running an investigation.",
+            stand_in=True,
         )
     return payload
 

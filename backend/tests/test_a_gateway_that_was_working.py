@@ -26,16 +26,21 @@ from app.ai.investigator import StandInError
 
 
 class TestTheErrorKnowsWhichItIs:
-    def test_a_model_that_answered_unreadably_is_not_an_absent_one(self):
-        assert StandInError("could not be read").stand_in is False
+    def test_a_model_that_answered_unreadably_says_so(self):
+        assert StandInError("could not be read", stand_in=False).stand_in is False
 
     def test_the_offline_adapter_is_flagged(self):
         assert StandInError("the stand-in answered", stand_in=True).stand_in is True
 
-    def test_the_default_is_the_commoner_fault(self):
-        """Unflagged callers describe a model that answered badly, which is
-        what nearly every raise site means."""
-        assert StandInError("x").stand_in is False
+    def test_the_default_is_what_the_name_has_always_meant(self):
+        """A bare raise means the stand-in adapter, because that is what this
+        class is named for and what every unflagged caller means by it.
+
+        Defaulting the other way reversed the meaning of raises nobody had
+        revisited - the suite's own doubles for a model service that is not
+        there among them - and reported an unset key as a gateway fault.
+        """
+        assert StandInError("no adapter configured").stand_in is True
 
     def test_it_is_still_an_ordinary_exception(self):
         with pytest.raises(RuntimeError, match="nothing was screened"):
