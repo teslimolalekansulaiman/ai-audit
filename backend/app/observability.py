@@ -5,23 +5,70 @@ database knowledge, and out of the audit workflows so business logic carries no
 observability code.
 """
 
+import logging
 import uuid
+from contextvars import ContextVar
 from datetime import datetime
 
 from .db import SessionLocal
 from .llm import LLMService, LLMTrace, LoggingTraceSink, TraceSink
 from .models import LLMTraceRecord
 
+logger = logging.getLogger("app.observability")
+
+#: The trace written by the most recent model call *on this task*.
+#:
+#: ``DatabaseTraceSink.last_trace_id`` answers "what did this sink record last",
+#: which is the same question only while calls run one after another. Once two
+#: are in flight the last one recorded belongs to whichever finished first, and
+#: a narrative would be stamped with another flag's trace - provenance that is
+#: wrong rather than missing, which is worse.
+#:
+#: A context variable is the right shape because that is exactly what asyncio
+#: gives each task: ``gather`` copies the context per task, so a value set
+#: inside one is invisible to its siblings and to the caller. Each task reads
+#: back the trace its own call wrote, however they interleave.
+_CURRENT_TRACE: ContextVar[uuid.UUID | None] = ContextVar("current_trace_id", default=None)
+
+
+def current_trace_id() -> uuid.UUID | None:
+    """The trace id written by the last model call on this task, if any."""
+    return _CURRENT_TRACE.get()
+
 
 class CompositeTraceSink:
-    """Fans one trace out to several sinks."""
+    """Fans one trace out to several sinks, and to each of them independently.
+
+    Each sink is given the trace regardless of what the ones before it did,
+    because the sinks here are not equivalent: one writes a row to a database
+    and the other writes a line to the log, and the log is what remains when
+    the database is the thing that is unavailable. Fanning out in a bare loop
+    meant the first failure took the rest with it, so exactly the sink most
+    likely to fail - the one holding a pooled connection - was the one that
+    could suppress the record that would have survived.
+
+    Swallowed, but never silently: a sink that could not write says so under
+    its own name, and the caller is told nothing, because recording a call
+    must not be able to destroy the call. See :meth:`LLMService._record`.
+    """
 
     def __init__(self, *sinks: TraceSink) -> None:
         self._sinks = sinks
 
     async def record(self, trace: LLMTrace) -> None:
         for sink in self._sinks:
-            await sink.record(trace)
+            try:
+                await sink.record(trace)
+            except Exception as failure:  # noqa: BLE001 - one sink, not the rest
+                # The type only, never the message: a database error can quote
+                # the connection it failed on, and that string has a password
+                # in it.
+                logger.warning(
+                    "trace_sink_failed sink=%s agent=%s failure=%s",
+                    type(sink).__name__,
+                    trace.agent,
+                    type(failure).__name__,
+                )
 
 
 class DatabaseTraceSink:
@@ -72,6 +119,7 @@ class DatabaseTraceSink:
             )
             await session.commit()
         self.recorded.append((trace_id, trace))
+        _CURRENT_TRACE.set(trace_id)
 
 
 def build_traced_llm_service() -> tuple[LLMService, DatabaseTraceSink]:
