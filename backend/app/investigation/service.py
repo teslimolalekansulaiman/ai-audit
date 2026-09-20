@@ -32,7 +32,15 @@ from ..rules.registry import RuleContext, get_rule
 from ..rules.rulebook import Phase, Rulebook, rulebook
 from ..rules.transactions import Comparison
 from ..rules.triangle import Triangle, triangle
-from . import completeness, matching, next_action, progress, reassessment
+from . import (
+    completeness,
+    deductibility_service,
+    matching,
+    next_action,
+    progress,
+    reassessment,
+    receipts_service,
+)
 from . import correspondence as corr
 from . import exception_log as exception_log_service
 from . import schemas as S
@@ -298,6 +306,12 @@ async def summary(session: AsyncSession, case_id: uuid.UUID) -> S.InvestigationS
         rounds=rounds,
         latest_round=rounds[-1].round_number if rounds else None,
         readiness=_readiness(available, bool(evidence), len(unassigned), awaiting),
+        # Counted here rather than on the panels alone. Both are model-free by
+        # construction, so drawing them on every summary costs a query each.
+        pending_decisions=S.PendingDecisions(
+            purchase_descriptions=await deductibility_service.pending(session, case_id),
+            bank_deposits=await receipts_service.pending(session, case_id),
+        ),
     )
 
 

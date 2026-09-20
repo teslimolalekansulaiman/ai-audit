@@ -1265,12 +1265,25 @@ async def read_receipts(case_id: uuid.UUID, session: AsyncSession = Depends(get_
     The comparisons that use it wait on this, so it is the screen that unblocks
     rule 22 rather than a report of something already decided.
 
-    Opening the screen is what triggers the reading, as it is for the account
-    roles: a review screen with nothing on it and a button to fill it is a
-    worse version of the same trip. It is cheap to do here because the service
-    refuses to re-read a wording that already has an answer - the second time
-    this screen is opened it reads nothing and costs nothing, and the first
-    time it turns five blank rows into five answers with a reason against each.
+    Opening the screen is still what triggers the reading, as it is for the
+    account roles - a review screen with nothing on it and a button to fill it
+    is a worse version of the same trip - but the reading is its own call now,
+    so this one answers from what is stored and the screen can draw while the
+    model works.
+    """
+    await _require_case(session, case_id)
+    try:
+        return await receipts_service.view(session, case_id)
+    except LookupError as error:
+        raise HTTPException(http_status.HTTP_404_NOT_FOUND, str(error)) from error
+
+
+@router.post("/receipts/read")
+async def read_deposit_wordings(case_id: uuid.UUID, session: AsyncSession = Depends(get_session)):
+    """Reads whatever deposit wordings nobody has answered, and returns the view.
+
+    The same split as the purchases, for the same reason: a screen that cannot
+    draw until a model answers is a screen that looks empty while it works.
     """
     await _require_case(session, case_id)
     llm, _ = build_traced_llm_service()
@@ -1346,9 +1359,29 @@ async def read_purchases(case_id: uuid.UUID, session: AsyncSession = Depends(get
     of the register nothing could classify, which is the honest answer and not
     a useful one - this is where it stops being the answer.
 
-    Opening it is what triggers the reading, as it is for the deposits, and for
-    the same reason: a review screen with nothing on it and a button to fill it
-    is a worse version of the same trip.
+    **Answers from what is stored and calls no model.** It used to read the
+    register here, before returning anything, so the first open of the screen
+    waited on a model call over every unanswered description - and the panel
+    renders nothing at all until this resolves, which made a slow reading and
+    an empty queue look identical. On a register of sixty-seven Arabic
+    descriptions that was the difference between "there is nothing for you to
+    do" and "there are sixty-seven things for you to do". The reading is a
+    separate call the screen makes for itself, with somewhere to say so.
+    """
+    await _require_case(session, case_id)
+    try:
+        return await deductibility_service.view(session, case_id)
+    except LookupError as error:
+        raise HTTPException(http_status.HTTP_404_NOT_FOUND, str(error)) from error
+
+
+@router.post("/purchases/read")
+async def read_purchase_descriptions(case_id: uuid.UUID, session: AsyncSession = Depends(get_session)):
+    """Reads whatever descriptions nobody has answered, and returns the view.
+
+    Separate from the GET so the screen can draw before this finishes. Cheap to
+    call twice: the service refuses to re-read a wording that already has an
+    answer, so the second open reads nothing.
     """
     await _require_case(session, case_id)
     llm, _ = build_traced_llm_service()

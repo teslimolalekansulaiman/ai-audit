@@ -55,15 +55,33 @@ export function ReceiptsReview({ caseId, onSettled }: { caseId: string; onSettle
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
-  const load = useCallback(() => {
-    investigationApi.receipts(caseId)
-      .then(setView)
-      .catch((cause: unknown) =>
-        setError(cause instanceof Error ? cause.message : 'Could not load the bank readings.'),
-      )
-  }, [caseId])
+  /** Whether a reading is in flight, which is not the same as never read. */
+  const [reading, setReading] = useState(false)
 
-  useEffect(load, [load])
+  const load = useCallback(
+    () =>
+      investigationApi.receipts(caseId)
+        .then(setView)
+        .catch((cause: unknown) =>
+          setError(cause instanceof Error ? cause.message : 'Could not load the bank readings.'),
+        ),
+    [caseId],
+  )
+
+  useEffect(() => { void load() }, [load])
+
+  // Draw first, then ask for a reading - the same split as the purchases. The
+  // view used to wait on the model call, so the panel was absent for as long
+  // as it took and an empty queue looked exactly like a slow one.
+  useEffect(() => {
+    if (view === null || view.unread === 0 || reading) return
+    setReading(true)
+    investigationApi.readReceipts(caseId)
+      .then(setView)
+      .catch(() => { /* the view carries the reason; the panel is already drawn */ })
+      .finally(() => setReading(false))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [caseId, view !== null])
 
   const pending = useMemo(
     () => (view?.wordings ?? []).filter((row) => row.label && !row.confirmed),
@@ -118,19 +136,24 @@ export function ReceiptsReview({ caseId, onSettled }: { caseId: string; onSettle
           comparison's result from a figure into a range. */}
       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
         <span>{view.wordings.length} distinct wording(s)</span>
-        {view.awaitingReview > 0 ? (
-          <Chip label={`${view.awaitingReview} awaiting you`} tone={TONES.UNCLEAR} />
-        ) : null}
-        {view.unread > 0 ? <Chip label={`${view.unread} not read`} tone={TONES['']} /> : null}
-        {view.awaitingReview === 0 && view.unread === 0 ? (
+        {/* One number for everything unsettled. A wording nobody has read is
+            as much the auditor's decision as one a model read and they have
+            not agreed - both leave the comparison on neither side. */}
+        {view.awaitingReview + view.unread > 0 ? (
+          <Chip
+            label={`${view.awaitingReview + view.unread} awaiting you`}
+            tone={TONES.UNCLEAR}
+          />
+        ) : (
           <Chip label="All settled" tone={TONES.ENGAGES} />
-        ) : null}
+        )}
+        {reading ? <Chip label="reading them now" tone={TONES['']} /> : null}
       </div>
 
       {/* Why they are not read. "Not read" on its own covered a case nothing
           had asked about yet and one where no model exists to ask — and only
           the first of those goes away by opening this screen again. */}
-      {view.unread > 0 ? <WhyUnread last={view.lastRead} /> : null}
+      {view.unread > 0 && !reading ? <WhyUnread last={view.lastRead} /> : null}
 
       {view.unknownAccounts.length > 0 ? (
         <UnknownAccounts

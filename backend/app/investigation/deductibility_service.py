@@ -288,6 +288,33 @@ async def view(session: AsyncSession, case_id: uuid.UUID) -> dict:
     }
 
 
+async def pending(session: AsyncSession, case_id: uuid.UUID) -> int:
+    """How many distinct descriptions are waiting on the auditor.
+
+    Counted without calling a model, because the screens that show this number
+    are drawn on every page load and a count that costs a model call would
+    either be dropped or make the page wait on one.
+
+    Unread and read-but-unconfirmed are both counted, and that is the point.
+    They are different states of the same thing - a decision this check needs
+    and does not have - and only one of them was ever surfaced, so a register
+    where nothing had been read reported nobody waiting on anything.
+    """
+    case = await session.get(AuditCase, case_id)
+    if case is None:
+        return 0
+    rows = await _purchase_rows(session, case_id)
+    if not rows:
+        return 0
+    held = await receipts.held_for(session, case.taxpayer_id, DEDUCTIBILITY_QUESTION_KEY)
+    waiting = 0
+    for wording in receipts.distinct(rows):
+        read = held.readings.get(wording.key)
+        if read is None or not read.confirmed:
+            waiting += 1
+    return waiting
+
+
 def _sum(rows, field: str) -> Decimal:
     total = Decimal("0.00")
     for row in rows:

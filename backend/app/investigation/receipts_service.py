@@ -275,6 +275,28 @@ async def _deposit_lines(session: AsyncSession, case_id: uuid.UUID) -> list[Bank
     return [row for row in rows if (row.deposit_amount or 0) > 0]
 
 
+async def pending(session: AsyncSession, case_id: uuid.UUID) -> int:
+    """How many distinct deposit wordings are waiting on the auditor.
+
+    The same count as the purchases one, for the same reason and with the same
+    definition: unread and read-but-unconfirmed are both decisions this case
+    needs and does not have. Model-free, because it is drawn on every page load.
+    """
+    case = await session.get(AuditCase, case_id)
+    if case is None:
+        return 0
+    lines = await _deposit_lines(session, case_id)
+    if not lines:
+        return 0
+    held = await receipts.held_for(session, case.taxpayer_id, receipts.RECEIPT_QUESTION_KEY)
+    waiting = 0
+    for wording in receipts.distinct(lines):
+        read = held.readings.get(wording.key)
+        if read is None or not read.confirmed:
+            waiting += 1
+    return waiting
+
+
 async def view(session: AsyncSession, case_id: uuid.UUID) -> dict:
     """The readings for this case, for the screen that settles them.
 

@@ -108,6 +108,62 @@ class TestTheSentenceThatWasNotTrue:
             assert "inside the period" not in failure.description
 
 
+class TestTheOtherDirectionIsNotTheSameQuestion:
+    """A June invoice naming August, reported as a deferred tax point.
+
+    The narrative check asked whether the period a description names falls
+    outside the one under audit, and answered yes in both directions. So a bill
+    raised *ahead* of its supply came back with the sentence written for one
+    raised *after* it, and the remediation this rule carries - correct the tax
+    point - told an auditor to change a date that was not wrong. The tax point
+    is the earliest of the triggers; on a prepayment that is the invoice, which
+    is exactly what the line used.
+
+    On the case that found it, two such lines carried SAR 92,660.79 of a SAR
+    106,942.64 headline. Most of the exposure pointed the wrong way.
+    """
+
+    def test_an_invoice_raised_ahead_of_its_supply_is_not_raised(self):
+        found = outcome([line("A", date(2025, 2, 10), "Annual cover from August 2025")])
+        assert found.failures == []
+
+    def test_it_is_counted_and_named_rather_than_dropped(self):
+        """Rule 2. An invoice ahead of its supply is worth knowing about; it is
+        simply not what this rule asks."""
+        found = outcome(
+            [
+                line("A", date(2025, 2, 10), "Annual cover from August 2025", "30000.00"),
+                line("B", date(2025, 2, 11), "Hosting renewed to November 2025", "20000.00"),
+            ]
+        )
+        said = found.metrics["named_after_the_period"]
+        assert "2 line(s) invoiced inside the period name a period after it" in said
+        assert "57500.00" in said, "the gross of both, so the count carries its own figure"
+        assert "is not this one" in said
+
+    def test_the_sentence_for_the_direction_that_does_fire_says_before(self):
+        """It used to say "outside it" for both, which is the word that made
+        the two indistinguishable."""
+        found = outcome([line("A", date(2025, 2, 10), "Retainer for December 2024")])
+        assert "names 2024-12 - before it" in found.failures[0].description
+
+    def test_a_register_of_prepayments_alone_passes_rather_than_firing(self):
+        found = outcome([line("A", date(2025, 2, 10), "Annual cover from August 2025")])
+        assert found.status is RuleStatus.PASSED
+        assert found.evaluated == 1, "it was tested; the answer is that its tax point is not deferred"
+
+    def test_both_directions_on_one_register_are_separated(self):
+        found = outcome(
+            [
+                line("A", date(2025, 2, 10), "Retainer for December 2024"),
+                line("B", date(2025, 2, 11), "Annual cover from August 2025"),
+            ]
+        )
+        assert len(found.failures) == 1
+        assert "2024-12" in found.failures[0].description
+        assert "1 line(s) invoiced inside the period" in found.metrics["named_after_the_period"]
+
+
 class TestWhatTheRuleWasBuiltToFind:
     """Narrowing it must not blunt it."""
 
@@ -128,7 +184,7 @@ class TestWhatTheRuleWasBuiltToFind:
         assert found.status is RuleStatus.PASSED
 
     def test_a_narrative_naming_no_year_is_still_not_guessed_at(self):
-        """"for March" without a year is relative to a period the file does not
+        """ "for March" without a year is relative to a period the file does not
         state, and guessing which March is how a cut-off finding becomes wrong."""
         found = outcome([line("A", date(2025, 2, 10), "Retainer for March")])
         assert found.status is RuleStatus.PASSED

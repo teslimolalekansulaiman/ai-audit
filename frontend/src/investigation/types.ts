@@ -216,6 +216,8 @@ export interface InvestigationSummary {
   pack: PackSlot[]; unassigned: PackSheet[]; kindOptions: DocumentKindOption[]
   additionalEvidence: EvidenceDocument[]
   rounds: RoundSummary[]; latestRound: number | null; readiness: Readiness
+  /** What is waiting on the auditor, so a screen can say so before they look. */
+  pendingDecisions: PendingDecisions
 }
 
 export interface RuleResult {
@@ -1660,6 +1662,21 @@ export interface PurchaseWording {
   label: string
   reason: string
   confirmed: boolean
+}
+
+/**
+ * What is waiting on the auditor, by queue.
+ *
+ * Carried on the summary rather than read off each panel, because each panel
+ * drew its own count and drew it nowhere else - so the only way to learn that
+ * sixty-seven descriptions were waiting was to scroll to the panel holding
+ * them. The checks behind these report NOT_RUN for as long as the queue goes
+ * unworked, which reads on the screen as a limitation of the file rather than
+ * as a task nobody has been given.
+ */
+export interface PendingDecisions {
+  purchaseDescriptions: number
+  bankDeposits: number
 }
 
 export interface PurchasesView {

@@ -16,6 +16,7 @@ import re
 from collections import defaultdict
 from decimal import Decimal
 
+from ...domain.money import quantise
 from ...investigation.enums import DatasetKind
 from ..engine import Failure, Outcome, failures, not_run, passed
 from ..narrative import extract
@@ -211,6 +212,8 @@ def cut_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
     evaluated = 0
     spanning = 0
     before = 0
+    ahead = 0
+    ahead_value = Decimal("0.00")
     from .support import registers
 
     for document, view in registers(ctx, rule):
@@ -265,28 +268,50 @@ def cut_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
             # often says what it is *for*, and where those disagree the tax
             # point is the question - a bill dated in April for March is a
             # prior-period supply whatever its invoice date says.
-            outside = _named_outside(signals, ctx)
-            if outside:
-                found.append(
-                    Failure(
-                        description=(
-                            f"{label.capitalize()} line {row.reference} is dated "
-                            f"{row.invoice_date.isoformat()}, inside the period, but its description "
-                            f"names {outside} - outside it. The tax point follows the supply, not "
-                            "the date the document was raised."
-                        ),
-                        evidence_ref=row.reference,
-                        amount_sar=row.total_incl_vat,
-                        detail=described(
-                            [
-                                ("invoice date", row.invoice_date),
-                                ("period named", outside),
-                                ("description", row.description),
-                            ]
-                        ),
-                        row_id=row.row_id,
-                    )
+            elsewhere = _named_elsewhere(signals, ctx)
+            if elsewhere is None:
+                continue
+            outside, earlier = elsewhere
+
+            # And the other direction is not the same question. A line invoiced
+            # in June whose description names August is a supply that has not
+            # happened yet, and the tax point this rule tests for is the
+            # *earliest* trigger - which on that line is the invoice. So the
+            # tax point is already right, and raising it under this rule
+            # attached the wrong sentence and the wrong remediation to it:
+            # "correct the tax point" told an auditor to change a date that was
+            # not wrong. On the case that found this, two such lines carried
+            # SAR 92,660.79 of a SAR 106,942.64 headline - 87% of the exposure
+            # pointing the wrong way.
+            #
+            # Counted rather than dropped. An invoice ahead of its supply is
+            # worth knowing about; it is a question about prepayments, and this
+            # rule is not the one that asks it.
+            if not earlier:
+                ahead += 1
+                ahead_value += row.total_incl_vat or Decimal("0.00")
+                continue
+
+            found.append(
+                Failure(
+                    description=(
+                        f"{label.capitalize()} line {row.reference} is dated "
+                        f"{row.invoice_date.isoformat()}, inside the period, but its description "
+                        f"names {outside} - before it. The tax point follows the supply, not "
+                        "the date the document was raised."
+                    ),
+                    evidence_ref=row.reference,
+                    amount_sar=row.total_incl_vat,
+                    detail=described(
+                        [
+                            ("invoice date", row.invoice_date),
+                            ("period named", outside),
+                            ("description", row.description),
+                        ]
+                    ),
+                    row_id=row.row_id,
                 )
+            )
 
     # Everything was set aside, so this rule examined nothing. `failures` would
     # say NOT_RUN on its own - the engine's guarantee - but it would say it
@@ -308,6 +333,14 @@ def cut_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
             "here. A line outside the period is a cut-off question, reported by the cut-off checks; "
             "a deferred tax point is a line inside it whose supply is not."
         )
+    if ahead:
+        metrics["named_after_the_period"] = (
+            f"{ahead} line(s) invoiced inside the period name a period after it, carrying SAR "
+            f"{quantise(ahead_value)}. An invoice raised ahead of its supply already uses the "
+            "earliest trigger, which is what this rule tests for, so the tax point on those lines "
+            "is not deferred. Whether a prepayment was accounted for correctly is a different "
+            "question, and it is not this one."
+        )
     if spanning:
         metrics["spanning_terms"] = (
             f"{spanning} line(s) state a term of more than three months, so their VAT was taken in "
@@ -316,8 +349,13 @@ def cut_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
     return failures(found, evaluated, **metrics)
 
 
-def _named_outside(signals, ctx) -> str | None:
-    """A period the narrative names that falls outside the one under audit.
+def _named_elsewhere(signals, ctx) -> tuple[str, bool] | None:
+    """A period the narrative names outside the one under audit, and which side.
+
+    The side is the whole point. This used to answer "outside" and nothing
+    more, so a June invoice naming August and an April invoice naming March
+    came back identical - and they are opposite facts. Returns the period and
+    whether it falls *before* the one under audit.
 
     Only where the narrative gives a year. "for March" without one is relative
     to a period the file does not state, and guessing which March is how a
@@ -325,15 +363,16 @@ def _named_outside(signals, ctx) -> str | None:
     """
     if ctx.period_from is None or ctx.period_to is None:
         return None
+    starts = (ctx.period_from.year, ctx.period_from.month)
+    ends = (ctx.period_to.year, ctx.period_to.month)
     for year, month in signals.months:
         if year is None:
             continue
-        if not (
-            (ctx.period_from.year, ctx.period_from.month)
-            <= (year, month)
-            <= (ctx.period_to.year, ctx.period_to.month)
-        ):
-            return f"{year}-{month:02d}"
+        named = (year, month)
+        if named < starts:
+            return f"{year}-{month:02d}", True
+        if named > ends:
+            return f"{year}-{month:02d}", False
     return None
 
 
