@@ -133,3 +133,71 @@ def _closes_at(text: str, start: int) -> int:
             if depth == 0:
                 return index
     return -1
+
+
+#: What a provider calls stopping because the budget ran out. Two spellings
+#: because two are in use on the wire, and a deployment reporting the one this
+#: file did not know would have its commonest fault read as its rarest.
+TRUNCATED = frozenset({"length", "max_tokens"})
+
+
+def why_not_an_object(text: str | None, finish_reason: str | None) -> str:
+    """Why this answer yielded no object, in words that name one thing to change.
+
+    :func:`parse_object` returns ``None`` for four different faults, and the
+    callers used to report all four with one sentence that guessed at the
+    commonest - "smaller models often need json_output declared" - which is
+    advice, not a finding, and was wrong in the case that mattered. A
+    deployment sending response_format correctly to a large model spent an
+    afternoon having its configuration examined while the actual cause, a
+    reasoning budget consumed before a token was written, went unexamined.
+
+    Two of these faults are fixed by raising the budget and two by changing
+    what is asked of the model, so telling them apart is the whole value. The
+    reason the provider gave and the length of what it wrote are enough to do
+    it, and both were on hand at every call site all along.
+    """
+    body = (text or "").strip()
+    if (finish_reason or "").strip().lower() in TRUNCATED:
+        if not body:
+            return (
+                "The whole output budget went on reasoning and nothing was written - the call "
+                "succeeded, was billed, and returned an empty answer. Raise "
+                "LLM_MAX_OUTPUT_TOKENS, or configure LLM_REASONING_EFFORT for a model that "
+                "takes direction on how much it thinks."
+            )
+        return (
+            f"The answer was cut off after {len(body)} characters, so it is not that the model "
+            "cannot return JSON - it ran out of room. Raise LLM_MAX_OUTPUT_TOKENS; a truncated "
+            "object cannot be repaired without inventing the rest of it."
+        )
+    if not body:
+        return (
+            "The model returned nothing at all and gave no reason for stopping. Check the "
+            "gateway: an empty answer with no finish reason is not something a model does."
+        )
+
+    shape = _shape_of(body)
+    if shape:
+        return (
+            f"The model answered with {shape} rather than a JSON object. The prompt asks for an "
+            "object and the reader will not reach into another shape for one, because the first "
+            "entry of a list is a fragment of an answer, not the answer."
+        )
+    return (
+        f"The model answered in prose rather than JSON ({len(body)} characters). If it has a "
+        "strict JSON mode, declare json_output in LLM_CAPABILITIES so response_format is sent."
+    )
+
+
+def _shape_of(body: str) -> str | None:
+    """The JSON type of a well-formed answer that is not an object."""
+    try:
+        parsed = json.loads(body)
+    except json.JSONDecodeError:
+        return None
+    if isinstance(parsed, dict):
+        return None
+    return {list: "a JSON array", str: "a JSON string", bool: "a JSON boolean"}.get(
+        type(parsed), f"a JSON {type(parsed).__name__}"
+    )

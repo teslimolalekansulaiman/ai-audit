@@ -89,18 +89,52 @@ def database() -> None:
     engine.dispose()
 
 
+#: Asks every mapped table whether it holds anything, in one statement.
+#:
+#: Built once. ``EXISTS`` stops at the first row, so each arm is a lookup
+#: rather than a count, and the whole probe is about a millisecond over sixty
+#: tables. Exact, and deliberately not ``pg_stat_user_tables.n_live_tup``: that
+#: is an estimate maintained by the stats collector, and a table it reports
+#: empty while holding rows leaks them into the next test - a silent isolation
+#: failure, which is worse than the seconds it would save.
+_OCCUPIED = " UNION ALL ".join(
+    f"SELECT '{table.name}' WHERE EXISTS (SELECT 1 FROM \"{table.name}\")"
+    for table in Base.metadata.sorted_tables
+)
+
+
+@pytest.fixture(scope="session")
+def _reset_engine(database):
+    """One engine for the whole run, rather than one per test.
+
+    Building and disposing an engine around a single statement pays for a
+    connection every time; at several thousand tests that is a minute of the
+    run spent on handshakes.
+    """
+    engine = create_engine(TEST_DATABASE_URL)
+    yield engine
+    engine.dispose()
+
+
 @pytest.fixture
-def clean_tables(database) -> None:
+def clean_tables(_reset_engine) -> None:
     """Each test starts from an empty database.
 
     Every mapped table, not a hand-kept list: the investigation schema grows,
     and a table missed here leaks rows into the next test.
+
+    Only the tables that hold something are truncated, because TRUNCATE takes
+    an ACCESS EXCLUSIVE lock on every table named whether or not it has rows -
+    and naming all sixty cost 189 ms per test, which over the suite is about
+    eleven minutes spent emptying tables that were already empty. Most tests
+    leave one or two dirty. Measured: 189 ms to 1.5 ms where nothing was
+    written, 10 ms where something was.
     """
-    engine = create_engine(TEST_DATABASE_URL)
-    tables = ", ".join(f'"{table.name}"' for table in Base.metadata.sorted_tables)
-    with engine.begin() as conn:
-        conn.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
-    engine.dispose()
+    with _reset_engine.begin() as conn:
+        dirty = [row[0] for row in conn.execute(text(_OCCUPIED))]
+        if dirty:
+            names = ", ".join(f'"{name}"' for name in dirty)
+            conn.execute(text(f"TRUNCATE {names} RESTART IDENTITY CASCADE"))
     yield
 
 

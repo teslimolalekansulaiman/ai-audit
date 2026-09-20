@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..db import get_session
 from ..llm import get_llm_service
+from ..llm.reading import TRUNCATED
 from ..models import LLMTraceRecord
 
 router = APIRouter(prefix="/llm", tags=["llm"])
@@ -183,7 +184,9 @@ def _measures() -> list:
         # an answer that does not exist. Both arrive at the agent as the same
         # "did not return a JSON object", and they are fixed in opposite
         # directions - raise the budget, or change the model.
-        func.count(case((LLMTraceRecord.finish_reason == TRUNCATED, 1))).label("truncated"),
+        # IN rather than equality: TRUNCATED is the set of spellings providers
+        # use for this, and there is more than one.
+        func.count(case((LLMTraceRecord.finish_reason.in_(TRUNCATED), 1))).label("truncated"),
         func.count(case((LLMTraceRecord.response_chars == 0, 1))).label("empty"),
         func.sum(LLMTraceRecord.input_tokens).label("input_tokens"),
         func.sum(LLMTraceRecord.output_tokens).label("output_tokens"),
@@ -201,11 +204,6 @@ def _measures() -> list:
 #: enough to embed a document is an error that has already said what it is in
 #: its first line. Rule 7 is about what leaves the process, and an API response
 #: leaves it further than a log does.
-#: What a provider calls stopping because the budget ran out. One spelling,
-#: because it is the OpenAI-compatible wire format's and every adapter here
-#: reports through it; a provider using another word shows up as neither
-#: truncated nor complete rather than being silently miscounted.
-TRUNCATED = "length"
 
 ERROR_EXCERPT = 300
 DISTINCT_ERRORS = 20

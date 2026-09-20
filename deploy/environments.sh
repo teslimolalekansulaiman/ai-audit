@@ -80,17 +80,34 @@ case "${ENVIRONMENT}" in
     # as a model that would not answer, and reports as "I could not reach a
     # model". A configuration problem wearing the costume of an outage.
     #
-    # It is also the throttle on how long a call takes, which is the reason
-    # for 3000 rather than 8000. The budget is what the model may spend
-    # thinking, and a flag hypothesis is a paragraph explaining one finding -
-    # not work that needs eight thousand tokens of room. Measured at 8000, an
-    # AUDIT_REASONING call averaged a hundred seconds.
+    # Back to 8000, having been 3000 for about ninety minutes and measured
+    # there. At 3000 the reasoning-heavy agents spent the whole budget thinking
+    # and wrote nothing: 41 calls returned finish_reason "length" with zero
+    # characters - 22% of the corpus sweep, 26% of flag hypotheses - while
+    # reporting no error at all. The gateway answered 200 and billed for every
+    # one of them.
     #
-    # There is a floor and it has been met: at 400 the model returned an empty
-    # string having spent the whole budget reasoning. If hypotheses start
-    # coming back blank, this is the first number to raise, and the symptom is
-    # visible - narratives at zero while the calls themselves report no error.
-    MAX_OUTPUT_TOKENS=3000
+    # That is what this setting does on a reasoning model: it is not "how long
+    # may the answer be", it is that plus "how long may the model think", and
+    # the thinking is spent first. Lowering it does not shorten answers, it
+    # removes them, and the platform reads an empty string as a model that
+    # would not answer in the shape it was asked for.
+    #
+    # It was lowered as a latency throttle, when eleven flag hypotheses ran one
+    # after another and a hundred seconds each made a round eighteen minutes.
+    # They no longer do - the enrichment runs them at once and the coordinator
+    # works its questions at once - so the per-call cost now sets the round's
+    # length rather than a multiple of it, and the room is cheap again.
+    #
+    # The floor is real and has been met twice now: at 400 the model returned
+    # an empty string, and at 3000 it did so 41 times. The symptom is visible
+    # on /llm/usage as truncated and empty_answers, which are the same number
+    # when this is what is happening.
+    #
+    # The better fix is to direct the thinking rather than pay for room to do
+    # it in - see CAPABILITIES and REASONING_EFFORT above, which are built and
+    # deliberately off until a model that takes such direction is configured.
+    MAX_OUTPUT_TOKENS=8000
     # Unchanged, and reasoning_controls is deliberately absent. The mechanism
     # for directing a reasoning model's thinking is built and wired; it is off
     # until the traces say the budget is what is failing, because the adapter
