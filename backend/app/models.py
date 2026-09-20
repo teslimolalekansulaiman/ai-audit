@@ -232,6 +232,13 @@ class LLMTraceRecord(Base):
     output_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     total_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     fallback_used: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    #: Why the model stopped, and how much it wrote. Together they separate the
+    #: faults that "the model did not answer in the shape asked for" collapses
+    #: into one: "length" with nothing written is a budget spent reasoning,
+    #: "stop" with something written is a model answering in another shape, and
+    #: the two are fixed in opposite directions.
+    finish_reason: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    response_chars: Mapped[int | None] = mapped_column(Integer, nullable=True)
     omitted_parameters: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, default=list)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
 

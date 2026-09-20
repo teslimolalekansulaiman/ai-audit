@@ -193,6 +193,11 @@ class LLMService:
             input_tokens=result.usage.input_tokens,
             output_tokens=result.usage.output_tokens,
             fallback_used=fallback_used,
+            finish_reason=result.finish_reason,
+            # The length, never the text. A trace carries no model output by
+            # construction, and this is the one measure of it that says whether
+            # there was any.
+            response_chars=len(result.text or ""),
             omitted=omitted,
         )
         return result
@@ -247,6 +252,8 @@ class LLMService:
         fallback_used: bool = False,
         omitted: list[str] | None = None,
         embedding: bool = False,
+        finish_reason: str | None = None,
+        response_chars: int | None = None,
         error: Exception | None = None,
     ) -> None:
         total = (
@@ -274,6 +281,8 @@ class LLMService:
             output_tokens=output_tokens,
             total_tokens=total,
             fallback_used=fallback_used,
+            finish_reason=finish_reason,
+            response_chars=response_chars,
             omitted_parameters=tuple(omitted or ()),
             # Type and message only: never the prompt or the payload.
             error=f"{type(error).__name__}: {error}" if error else None,

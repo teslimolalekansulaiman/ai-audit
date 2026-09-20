@@ -41,6 +41,15 @@ class LLMTrace:
     output_tokens: int | None = None
     total_tokens: int | None = None
     fallback_used: bool = False
+    #: Why the model stopped, as the provider reported it. "length" means the
+    #: budget ran out - the answer is truncated or, against a reasoning model
+    #: that spent the budget thinking, absent entirely. Every adapter already
+    #: returned this and nothing read it, so a call that failed for want of
+    #: room was indistinguishable afterwards from one that answered in prose.
+    finish_reason: str | None = None
+    #: How many characters came back. Not the text - a count. Zero is the
+    #: signal that matters: the call succeeded, was billed, and wrote nothing.
+    response_chars: int | None = None
     #: Parameters dropped because the configured model does not support them.
     omitted_parameters: tuple[str, ...] = ()
     error: str | None = None

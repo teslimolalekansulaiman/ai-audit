@@ -124,6 +124,14 @@ def _measures() -> list:
         func.count().label("calls"),
         func.count(LLMTraceRecord.error).label("errors"),
         func.sum(cast(LLMTraceRecord.fallback_used, Integer)).label("fallbacks"),
+        # The two counts that separate a model answering in the wrong shape
+        # from one that never got to answer. A call that ended at "length"
+        # ran out of budget; a call that wrote nothing at all was billed for
+        # an answer that does not exist. Both arrive at the agent as the same
+        # "did not return a JSON object", and they are fixed in opposite
+        # directions - raise the budget, or change the model.
+        func.count(case((LLMTraceRecord.finish_reason == TRUNCATED, 1))).label("truncated"),
+        func.count(case((LLMTraceRecord.response_chars == 0, 1))).label("empty"),
         func.sum(LLMTraceRecord.input_tokens).label("input_tokens"),
         func.sum(LLMTraceRecord.output_tokens).label("output_tokens"),
         func.sum(LLMTraceRecord.total_tokens).label("total_tokens"),
@@ -140,6 +148,12 @@ def _measures() -> list:
 #: enough to embed a document is an error that has already said what it is in
 #: its first line. Rule 7 is about what leaves the process, and an API response
 #: leaves it further than a log does.
+#: What a provider calls stopping because the budget ran out. One spelling,
+#: because it is the OpenAI-compatible wire format's and every adapter here
+#: reports through it; a provider using another word shows up as neither
+#: truncated nor complete rather than being silently miscounted.
+TRUNCATED = "length"
+
 ERROR_EXCERPT = 300
 DISTINCT_ERRORS = 20
 
@@ -192,6 +206,10 @@ def _stats(row: Any) -> dict[str, Any]:
         # to be a rate of, and "0% failed" about no calls is a false statement.
         "error_rate": round(errors / calls, 4) if calls else None,
         "fallbacks": int(row.fallbacks or 0),
+        # Counted, never rated: a proportion here would invite reading a
+        # single truncated call out of two as a fifty percent problem.
+        "truncated": int(row.truncated or 0),
+        "empty_answers": int(row.empty or 0),
         "input_tokens": int(row.input_tokens) if row.input_tokens is not None else None,
         "output_tokens": int(row.output_tokens) if row.output_tokens is not None else None,
         "total_tokens": int(row.total_tokens) if row.total_tokens is not None else None,
