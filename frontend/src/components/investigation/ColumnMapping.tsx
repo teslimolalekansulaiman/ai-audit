@@ -290,7 +290,7 @@ function ColumnButton({
       title={boundTo ? `Currently mapped to ${humanise(boundTo)}` : hint}
       className={`rounded-lg px-2.5 py-1 text-xs ring-1 ring-inset transition ${
         selected
-          ? 'bg-slate-900 text-white ring-slate-900'
+          ? 'is-selected ring-coral-deep'
           : boundTo
             ? 'bg-slate-50 text-slate-400 ring-slate-200 hover:bg-slate-100'
             : 'bg-white text-slate-600 ring-slate-200 hover:bg-slate-50'

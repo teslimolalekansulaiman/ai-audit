@@ -119,14 +119,14 @@ export function ThreeWay({ triangle, side }: { triangle: Triangle; side: Reconci
                 cx={point.at.x}
                 cy={point.at.y}
                 r={odd ? 9 : 7}
-                fill={here ? 'var(--color-brand-600, #006c35)' : 'var(--color-white, #fff)'}
+                fill={here ? 'var(--color-brand-600, #1f7b7e)' : 'var(--color-white, #fff)'}
                 stroke={
                   point.absent
-                    ? 'var(--color-amber-400, #fbbf24)'
+                    ? 'var(--color-amber-400, #c9a054)'
                     : point.unusable
-                      ? 'var(--color-violet-500, #8b5cf6)'
+                      ? 'var(--color-violet-500, #3d7ea6)'
                       : odd
-                        ? 'var(--color-rose-600, #e11d48)'
+                        ? 'var(--color-rose-600, #b23a20)'
                         : 'transparent'
                 }
                 strokeWidth="2"

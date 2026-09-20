@@ -78,7 +78,7 @@ export function ValidationSummary(props: Props) {
             aria-pressed={variant === entry.key}
             className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition ${
               variant === entry.key
-                ? 'bg-slate-800 text-white'
+                ? 'is-selected'
                 : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
             }`}
           >
@@ -213,10 +213,10 @@ function Ring({ passed, warnings, exceptions, notRun, atStake, onReview }: Props
   const radius = 42
   const circumference = 2 * Math.PI * radius
   const arcs = [
-    { value: passed, color: 'var(--color-brand-500, #16a34a)' },
-    { value: warnings, color: '#fbbf24' },
-    { value: exceptions, color: '#f43f5e' },
-    { value: notRun, color: '#cbd5e1' },
+    { value: passed, color: 'var(--color-brand-500, #26898c)' },
+    { value: warnings, color: 'var(--color-amber-500, #c08a3e)' },
+    { value: exceptions, color: 'var(--color-rose-500, #c9491f)' },
+    { value: notRun, color: 'var(--color-slate-300, #d6bfa4)' },
   ]
   let offset = 0
 
@@ -224,7 +224,7 @@ function Ring({ passed, warnings, exceptions, notRun, atStake, onReview }: Props
     <div className="flex flex-wrap items-center gap-6 rounded-xl border border-slate-200 bg-white px-5 py-4">
       <svg viewBox="0 0 100 100" className="h-28 w-28 shrink-0 -rotate-90" role="img"
            aria-label={`${passed} of ${total} checks passed`}>
-        <circle cx="50" cy="50" r={radius} fill="none" stroke="#f1f5f9" strokeWidth="10" />
+        <circle cx="50" cy="50" r={radius} fill="none" stroke="var(--color-slate-100, #f2e9dc)" strokeWidth="10" />
         {arcs.map((arc, index) => {
           if (arc.value <= 0) return null
           const length = (arc.value / total) * circumference

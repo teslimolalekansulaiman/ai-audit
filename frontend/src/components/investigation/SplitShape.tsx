@@ -146,13 +146,13 @@ function Node({
         cx={at.x}
         cy={at.y}
         r={7}
-        fill={missing ? 'transparent' : unusable ? 'var(--color-violet-100, #ede9fe)' : 'white'}
+        fill={missing ? 'transparent' : unusable ? 'var(--color-violet-100, #d2e0ec)' : 'white'}
         stroke={
           missing
             ? STROKE.blocked
             : unusable
               ? STROKE.held
-              : 'var(--color-slate-400, #94a3b8)'
+              : 'var(--color-slate-400, #8d97a8)'
         }
         strokeWidth={1.5}
         strokeDasharray={missing ? '3 3' : undefined}

@@ -13,12 +13,14 @@ import type { ReconciliationLeg } from '../../investigation/types'
  */
 
 export const STROKE = {
-  settled: 'var(--color-brand-500, #12805c)',
-  gap: 'var(--color-rose-500, #f43f5e)',
-  blocked: 'var(--color-slate-300, #cbd5e1)',
+  settled: 'var(--color-brand-500, #26898c)',
+  gap: 'var(--color-rose-500, #c9491f)',
+  blocked: 'var(--color-slate-300, #d6bfa4)',
   /** Held borrows the violet that already means "ambiguous" on the transaction
-   *  pairings, rather than inventing a sixth colour for the same idea. */
-  held: 'var(--color-violet-500, #8b5cf6)',
+   *  pairings, rather than inventing a sixth colour for the same idea. It is
+ *  a deep steel blue now rather than violet, but it is still one colour for
+ *  one idea, and still not teal, gold or coral. */
+  held: 'var(--color-violet-500, #3d7ea6)',
 }
 
 export const DASH: Record<string, string | undefined> = {

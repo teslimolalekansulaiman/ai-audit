@@ -38,18 +38,28 @@ export function Sidebar({
   const activeCase = view.kind === 'case' ? view : null
 
   return (
-    <aside className="flex w-72 shrink-0 flex-col overflow-y-auto bg-sidebar text-slate-300">
-      <div className="flex items-center gap-3 px-5 py-5">
-        <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-600 text-white">
+    <aside className="flex w-72 shrink-0 flex-col overflow-y-auto border-r border-slate-200 bg-sidebar text-slate-700">
+      <div className="flex items-center gap-3 px-5 pt-5 pb-4">
+        <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-900 text-coral">
           <ShieldIcon />
         </span>
         <span className="leading-tight">
-          <span className="block text-sm font-semibold text-white">AI E-Audit</span>
-          <span className="block text-xs text-slate-400">VAT Desk Audit Platform</span>
+          <span className="block text-sm font-semibold text-slate-900">AI E-Audit</span>
+          <span className="block text-xs text-slate-500">VAT Desk Audit Platform</span>
         </span>
       </div>
 
-      <div className="mx-5 border-t border-white/10" />
+      {/* Whose platform this is. The hairline rather than a gap, because the
+          authority's mark and the product's name are two marks, not one. */}
+      <div className="mx-5 border-t border-slate-200" />
+      <div className="px-5 py-4">
+        <img
+          src="/zatca-lockup.png"
+          alt="Zakat, Tax and Customs Authority"
+          className="h-11 w-auto"
+        />
+      </div>
+      <div className="mx-5 border-t border-slate-200" />
 
       <nav className="flex-1 px-3 py-4" aria-label="Main">
         <p className="px-2 pb-2 text-[11px] font-semibold tracking-wider text-slate-500 uppercase">Workspace</p>
@@ -59,15 +69,15 @@ export function Sidebar({
           aria-current={view.kind === 'cases' ? 'page' : undefined}
           className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition ${
             view.kind === 'cases'
-              ? 'bg-sidebar-active text-white shadow-sm'
-              : 'text-slate-300 hover:bg-sidebar-hover hover:text-white'
+              ? 'bg-sidebar-active font-semibold text-white shadow-sm'
+              : 'text-slate-700 hover:bg-sidebar-hover hover:text-slate-900'
           }`}
         >
           <CaseFilesIcon className="h-5 w-5 shrink-0" />
           <span className="flex-1 text-left">Audit Cases</span>
           <span
             className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
-              view.kind === 'cases' ? 'bg-white/15 text-white' : 'bg-white/10 text-slate-300'
+              view.kind === 'cases' ? 'bg-white/25 text-white' : 'bg-slate-200 text-slate-600'
             }`}
           >
             {caseCount}
@@ -83,8 +93,8 @@ export function Sidebar({
           aria-current={view.kind === 'rules' ? 'page' : undefined}
           className={`mt-1 flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition ${
             view.kind === 'rules'
-              ? 'bg-sidebar-active text-white shadow-sm'
-              : 'text-slate-300 hover:bg-sidebar-hover hover:text-white'
+              ? 'bg-sidebar-active font-semibold text-white shadow-sm'
+              : 'text-slate-700 hover:bg-sidebar-hover hover:text-slate-900'
           }`}
         >
           <RulebookIcon className="h-5 w-5 shrink-0" />
@@ -99,8 +109,8 @@ export function Sidebar({
           aria-current={view.kind === 'regulations' ? 'page' : undefined}
           className={`mt-1 flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition ${
             view.kind === 'regulations'
-              ? 'bg-sidebar-active text-white shadow-sm'
-              : 'text-slate-300 hover:bg-sidebar-hover hover:text-white'
+              ? 'bg-sidebar-active font-semibold text-white shadow-sm'
+              : 'text-slate-700 hover:bg-sidebar-hover hover:text-slate-900'
           }`}
         >
           <LawBookIcon className="h-5 w-5 shrink-0" />
@@ -119,7 +129,7 @@ export function Sidebar({
                   <li key={auditCase.id}>
                     <div
                       className={`group flex items-center gap-1 rounded-lg pr-1 transition ${
-                        isActive ? 'bg-white/5' : ''
+                        isActive ? 'bg-white/70' : ''
                       }`}
                     >
                       <button
@@ -133,10 +143,10 @@ export function Sidebar({
                           className={`h-3.5 w-3.5 shrink-0 text-slate-500 transition ${isActive ? '' : '-rotate-90'}`}
                         />
                         <span className="min-w-0">
-                          <span className="block font-mono text-xs font-semibold text-white">
+                          <span className="block font-mono text-xs font-semibold text-slate-900">
                             {auditCase.caseNumber}
                           </span>
-                          <span className="block truncate text-[11px] text-slate-400">
+                          <span className="block truncate text-[11px] text-slate-500">
                             {auditCase.taxpayer.name}
                           </span>
                         </span>
@@ -145,14 +155,14 @@ export function Sidebar({
                         type="button"
                         onClick={() => onCloseCase(auditCase.id)}
                         aria-label={`Close ${auditCase.caseNumber}`}
-                        className="rounded p-1 text-slate-500 opacity-0 transition group-hover:opacity-100 hover:bg-white/10 hover:text-white focus-visible:opacity-100"
+                        className="rounded p-1 text-slate-500 opacity-0 transition group-hover:opacity-100 hover:bg-slate-200 hover:text-slate-900 focus-visible:opacity-100"
                       >
                         <CloseIcon className="h-3.5 w-3.5" />
                       </button>
                     </div>
 
                     {isActive && activeCase ? (
-                      <div className="mt-1 mb-2 ml-6 border-l border-white/10 pl-2">
+                      <div className="mt-1 mb-2 ml-6 border-l border-slate-300 pl-2">
                         {TAB_GROUPS.map((group) => (
                           <div key={group.label} className="pb-1">
                             <p className="px-3 pt-1 pb-1 text-[10px] font-semibold tracking-wider text-slate-500 uppercase">
@@ -167,8 +177,8 @@ export function Sidebar({
                                     aria-current={activeCase.tab === tab.key ? 'page' : undefined}
                                     className={`w-full rounded-md px-3 py-1.5 text-left text-[13px] transition ${
                                       activeCase.tab === tab.key
-                                        ? 'bg-brand-600/90 font-medium text-white'
-                                        : 'text-slate-400 hover:bg-sidebar-hover hover:text-white'
+                                        ? 'bg-sidebar-active font-semibold text-white'
+                                        : 'text-slate-600 hover:bg-sidebar-hover hover:text-slate-900'
                                     }`}
                                   >
                                     {tab.label}
@@ -188,8 +198,7 @@ export function Sidebar({
         ) : null}
       </nav>
 
-      <div className="border-t border-white/10 px-5 py-4">
-        <p className="text-xs text-slate-400">Zakat, Tax and Customs Authority</p>
+      <div className="border-t border-slate-200 px-5 py-4">
         <p className="text-[11px] text-slate-500">Kingdom of Saudi Arabia</p>
       </div>
     </aside>

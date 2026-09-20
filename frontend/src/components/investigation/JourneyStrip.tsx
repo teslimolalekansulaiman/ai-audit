@@ -48,7 +48,7 @@ export function JourneyStrip({
                 aria-current={active ? 'step' : undefined}
                 className={`rounded px-2 py-1 whitespace-nowrap ${
                   active
-                    ? 'bg-brand-600 font-semibold text-white'
+                    ? 'is-selected font-semibold'
                     : done
                       ? 'bg-brand-50 text-brand-700'
                       : 'bg-slate-100 text-slate-400'

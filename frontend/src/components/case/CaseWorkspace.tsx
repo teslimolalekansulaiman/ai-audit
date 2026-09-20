@@ -66,7 +66,7 @@ export function CaseWorkspace({ auditCase, tab, onSelectTab, onCaseChanged }: Ca
             aria-current={activeSection === section.key ? 'page' : undefined}
             className={`rounded-md px-3 py-1.5 text-sm font-medium transition ${
               activeSection === section.key
-                ? 'bg-white text-slate-900 shadow-sm'
+                ? 'is-selected shadow-sm'
                 : 'text-slate-500 hover:text-slate-700'
             }`}
           >
