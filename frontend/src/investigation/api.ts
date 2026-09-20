@@ -349,6 +349,10 @@ export const investigationApi = {
   receipts(caseId: string): Promise<ReceiptsView> {
     return request(`/cases/${caseId}/investigation/receipts`)
   },
+  /** The same split as the purchases: draw first, read after. */
+  readReceipts(caseId: string): Promise<ReceiptsView> {
+    return request(`/cases/${caseId}/investigation/receipts/read`, { method: 'POST' })
+  },
 
   /** Agrees a set of readings. Nothing counts in a comparison until this. */
   confirmReceipts(caseId: string, keys: string[]): Promise<{ confirmed: number }> {
@@ -380,6 +384,11 @@ export const investigationApi = {
    */
   purchases(caseId: string): Promise<PurchasesView> {
     return request(`/cases/${caseId}/investigation/purchases`)
+  },
+  /** Asks for the unanswered descriptions to be read. Separate from the view
+   *  so the panel draws before a model has answered anything. */
+  readPurchases(caseId: string): Promise<PurchasesView> {
+    return request(`/cases/${caseId}/investigation/purchases/read`, { method: 'POST' })
   },
 
   /** Agrees a set of readings. Nothing counts in the check until this. */

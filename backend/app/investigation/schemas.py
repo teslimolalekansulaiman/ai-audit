@@ -214,6 +214,31 @@ class RoundSummary(Model):
     summary: dict
 
 
+class PendingDecisions(Model):
+    """What is waiting on the auditor, by queue.
+
+    Here because the panels that hold these decisions each drew their own count
+    and drew it nowhere else, so the only way to learn that sixty-seven
+    descriptions were waiting was to scroll to the panel holding them. A queue
+    nobody is told about is a queue nobody works, and the checks behind these
+    two report `NOT_RUN` for as long as it goes unworked - which reads on the
+    screen as a limitation of the file rather than as a task.
+
+    Both counts include what nothing has read yet. Unread and read-but-unagreed
+    are different states of one thing: a decision the check needs and does not
+    have.
+    """
+
+    #: Distinct purchase descriptions with no agreed deductibility reading.
+    purchase_descriptions: int = 0
+    #: Distinct bank deposit wordings with no agreed reading.
+    bank_deposits: int = 0
+
+    @property
+    def total(self) -> int:
+        return self.purchase_descriptions + self.bank_deposits
+
+
 class InvestigationSummary(Model):
     pack: list[PackSlot]
     #: Worksheets attached but not yet settled - nothing analyses them until
@@ -226,6 +251,9 @@ class InvestigationSummary(Model):
     latest_round: int | None
     #: Which analyses would run right now, and which would be skipped.
     readiness: dict
+    #: What is waiting on the auditor, so the screen holding it can say so
+    #: before they go looking.
+    pending_decisions: PendingDecisions = PendingDecisions()
 
 
 # ------------------------------------------- tab 2: validation & calculations

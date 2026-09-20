@@ -52,16 +52,38 @@ export function PurchasesReview({ caseId, onSettled }: { caseId: string; onSettl
   const [view, setView] = useState<PurchasesView | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  /** Whether a reading is in flight. Its own state, because "nothing has read
+   *  these yet" and "something is reading them right now" are different
+   *  sentences and the panel used to show neither - it showed nothing at all,
+   *  for as long as the model took. */
+  const [reading, setReading] = useState(false)
 
-  const load = useCallback(() => {
-    investigationApi.purchases(caseId)
+  const load = useCallback(
+    () =>
+      investigationApi.purchases(caseId)
+        .then(setView)
+        .catch((cause: unknown) =>
+          setError(cause instanceof Error ? cause.message : 'Could not load the purchase readings.'),
+        ),
+    [caseId],
+  )
+
+  useEffect(() => { void load() }, [load])
+
+  // Draw first, then ask for a reading. Opening the screen still triggers it -
+  // a review panel with a button to fill it is a worse version of the same
+  // trip - but the panel no longer waits on a model to appear at all.
+  useEffect(() => {
+    if (view === null || view.unread === 0 || reading) return
+    setReading(true)
+    investigationApi.readPurchases(caseId)
       .then(setView)
-      .catch((cause: unknown) =>
-        setError(cause instanceof Error ? cause.message : 'Could not load the purchase readings.'),
-      )
-  }, [caseId])
-
-  useEffect(load, [load])
+      .catch(() => { /* the view carries the reason; the panel is already drawn */ })
+      .finally(() => setReading(false))
+    // Deliberately keyed on the case, not on the view: a reading that answered
+    // nothing must not trigger a second one on the view it just returned.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [caseId, view !== null])
 
   const pending = useMemo(
     () => (view?.wordings ?? []).filter((row) => row.label && !row.confirmed),
@@ -112,16 +134,31 @@ export function PurchasesReview({ caseId, onSettled }: { caseId: string; onSettl
           register it had read none of. */}
       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
         <span>{view.wordings.length} distinct description(s)</span>
-        {view.awaitingReview > 0 ? (
-          <Chip label={`${view.awaitingReview} awaiting you`} tone={TONES.UNCLEAR} />
-        ) : null}
+        {/*
+          Everything unsettled, under one number. It used to count only the
+          ones a model had read and the auditor had not agreed, so a register
+          nothing had read reported nobody waiting on anything - and the chip
+          that did appear said "N the check cannot speak to", which reads as a
+          limitation of the file. It is not. Unread and read-but-unagreed are
+          two states of one thing: a decision this check needs and does not
+          have, and the person it needs it from is the one reading this.
+        */}
         {view.notClassified > 0 ? (
-          <Chip label={`${view.notClassified} the check cannot speak to`} tone={TONES['']} />
-        ) : null}
-        {view.notClassified === 0 ? <Chip label="All settled" tone={TONES.NOT_ENGAGED} /> : null}
+          <Chip label={`${view.notClassified} awaiting you`} tone={TONES.UNCLEAR} />
+        ) : (
+          <Chip label="All settled" tone={TONES.NOT_ENGAGED} />
+        )}
+        {reading ? <Chip label="reading them now" tone={TONES['']} /> : null}
       </div>
 
-      {view.unread > 0 ? <WhyUnread last={view.lastRead} /> : null}
+      {view.notClassified > 0 ? (
+        <p className="text-[11px] leading-relaxed text-slate-500">
+          Until these are settled, the check that looks for expenditure whose deductibility has to
+          be established reports them as unclassified rather than as clean.
+        </p>
+      ) : null}
+
+      {view.unread > 0 && !reading ? <WhyUnread last={view.lastRead} /> : null}
 
       <ul className="divide-y divide-slate-100">
         {view.wordings.map((row) => (

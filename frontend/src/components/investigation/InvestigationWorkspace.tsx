@@ -218,27 +218,46 @@ export function InvestigationWorkspace({ caseId, auditPeriod, tab, onSelectTab }
   // round 2. In round 1 the whole tracking surface is absent rather than empty.
   const hasRequests = (evidence?.requests.length ?? 0) > 0
 
+  /** Every decision waiting on the auditor under Documents, as one number. */
+  const decisionsWaiting =
+    (summary.pendingDecisions?.purchaseDescriptions ?? 0) +
+    (summary.pendingDecisions?.bankDeposits ?? 0)
+
   return (
     <div className="space-y-4">
       <JourneyStrip summary={summary} outcome={outcome} cycles={summary.rounds.length} />
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <nav className="-mb-px flex flex-wrap gap-1 border-b border-slate-200" aria-label="Investigation">
-          {INVESTIGATION_TABS.map((entry) => (
-            <button
-              key={entry.key}
-              type="button"
-              onClick={() => onSelectTab(entry.key)}
-              aria-current={tab === entry.key ? 'page' : undefined}
-              className={`border-b-2 px-4 py-2 text-sm font-medium transition ${
-                tab === entry.key
-                  ? 'border-brand-600 text-brand-700'
-                  : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-700'
-              }`}
-            >
-              {entry.label}
-            </button>
-          ))}
+          {INVESTIGATION_TABS.map((entry) => {
+            // The decisions behind Documents, counted on the tab that holds
+            // them. An auditor working the Investigation tab has no other way
+            // to learn that a queue exists two levels down, and the checks
+            // that queue blocks report NOT_RUN in the meantime - which reads
+            // as the file being thin rather than as work nobody was given.
+            const waiting = entry.key === 'documents' ? decisionsWaiting : 0
+            return (
+              <button
+                key={entry.key}
+                type="button"
+                onClick={() => onSelectTab(entry.key)}
+                aria-current={tab === entry.key ? 'page' : undefined}
+                aria-label={waiting > 0 ? `${entry.label}, ${waiting} awaiting you` : undefined}
+                className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2 text-sm font-medium transition ${
+                  tab === entry.key
+                    ? 'border-brand-600 text-brand-700'
+                    : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-700'
+                }`}
+              >
+                {entry.label}
+                {waiting > 0 ? (
+                  <span className="rounded-full bg-amber-100 px-1.5 py-px text-[10px] font-semibold tabular-nums text-amber-800">
+                    {waiting}
+                  </span>
+                ) : null}
+              </button>
+            )
+          })}
         </nav>
 
         <div className="flex items-center gap-3">
@@ -302,6 +321,7 @@ export function InvestigationWorkspace({ caseId, auditPeriod, tab, onSelectTab }
             sections={DOCUMENT_SECTIONS}
             active={documentSection}
             onSelect={setDocumentSection}
+            waiting={{ received: decisionsWaiting }}
           />
 
           {documentSection === 'correspondence' ? (
@@ -429,30 +449,54 @@ export function InvestigationWorkspace({ caseId, auditPeriod, tab, onSelectTab }
  * two second levels are visibly the same kind of thing.
  */
 function SectionChips<K extends string>({
-  label, sections, active, onSelect,
+  label, sections, active, onSelect, waiting,
 }: {
   label: string
   sections: readonly { key: K; label: string }[]
   active: K
   onSelect: (key: K) => void
+  /**
+   * How many decisions sit behind a section, by key.
+   *
+   * The whole reason this exists: the panels holding those decisions each drew
+   * their own count and drew it nowhere else, so a queue of sixty-seven
+   * descriptions was discoverable only by scrolling to the panel holding it.
+   * A number here is not decoration — it is the only thing that says a screen
+   * is waiting on somebody.
+   */
+  waiting?: Partial<Record<K, number>>
 }) {
   return (
     <nav className="flex flex-wrap items-center gap-1.5" aria-label={label}>
-      {sections.map((entry) => (
-        <button
-          key={entry.key}
-          type="button"
-          onClick={() => onSelect(entry.key)}
-          aria-current={active === entry.key ? 'page' : undefined}
-          className={`rounded-full px-3 py-1 text-xs font-medium transition ${
-            active === entry.key
-              ? 'is-selected'
-              : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:text-slate-900 hover:ring-slate-300'
-          }`}
-        >
-          {entry.label}
-        </button>
-      ))}
+      {sections.map((entry) => {
+        const count = waiting?.[entry.key] ?? 0
+        const current = active === entry.key
+        return (
+          <button
+            key={entry.key}
+            type="button"
+            onClick={() => onSelect(entry.key)}
+            aria-current={current ? 'page' : undefined}
+            aria-label={count > 0 ? `${entry.label}, ${count} awaiting you` : undefined}
+            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition ${
+              current
+                ? 'is-selected'
+                : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:text-slate-900 hover:ring-slate-300'
+            }`}
+          >
+            {entry.label}
+            {count > 0 ? (
+              <span
+                className={`rounded-full px-1.5 py-px text-[10px] font-semibold tabular-nums ${
+                  current ? 'bg-white/25 text-white' : 'bg-amber-100 text-amber-800'
+                }`}
+              >
+                {count}
+              </span>
+            ) : null}
+          </button>
+        )
+      })}
     </nav>
   )
 }
