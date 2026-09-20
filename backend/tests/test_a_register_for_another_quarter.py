@@ -78,7 +78,30 @@ class TestAFileAndACaseThatDisagree:
         outcome = _outcome(case(**{slot: rows}, period=PERIOD), code)
         assert outcome.metrics["register_runs"] == "2025-04-02 to 2025-06-28"
         assert outcome.metrics["period_under_audit"] == "2025-01-01 to 2025-03-31"
-        assert "does not overlap the period at all" in outcome.summary
+        assert "begins after the period ends" in outcome.summary
+
+    @pytest.mark.parametrize("code,slot", SIDES)
+    def test_a_register_ending_before_the_period_says_so(self, code, slot):
+        rows = [_line("INV-0001", date(2024, 9, 2)), _line("INV-0002", date(2024, 11, 28))]
+        outcome = _outcome(case(**{slot: rows}, period=PERIOD), code)
+        assert "ends before the period begins" in outcome.summary
+
+    @pytest.mark.parametrize("code,slot", SIDES)
+    def test_a_register_straddling_the_period_is_not_a_register_from_elsewhere(self, code, slot):
+        """The sentence this replaced said "does not overlap the period at all",
+        which is false here and was asserted unconditionally.
+
+        These lines run either side of the quarter with nothing inside it. The
+        file is not from another period - it covers this one and has a hole
+        where it should have lines, which is a different thing to ask about and
+        a different thing to be wrong about.
+        """
+        rows = [_line("INV-0001", date(2024, 12, 1)), _line("INV-0002", date(2025, 5, 1))]
+        outcome = _outcome(case(**{slot: rows}, period=PERIOD), code)
+        assert outcome.status is RuleStatus.WARNING
+        assert len(outcome.exceptions) == 1
+        assert "spans the period without placing a single line inside it" in outcome.summary
+        assert "does not overlap" not in outcome.summary
 
     @pytest.mark.parametrize("code,slot", SIDES)
     def test_it_offers_both_readings_rather_than_choosing(self, code, slot):
@@ -146,3 +169,44 @@ class TestWhatItCannotDo:
         the false pass the engine exists to prevent."""
         rows = [_line("INV-0001", date(2025, 2, 10)), _line("INV-0002", None)]
         assert _outcome(case(**{slot: rows}, period=PERIOD), code).records_evaluated == 1
+
+
+class TestThePictureDrawnFromThesePairs:
+    """The keys the period strip reads, pinned where they are written.
+
+    The strip on the issue panel places each offending invoice against the
+    period, because the question behind eleven dates in a table is whether this
+    is a handful of late invoices or a whole file filed against the wrong
+    quarter. It reads three keys out of each exception's `computed` bag -
+    `invoice_date`, `period_from`, `period_to` - and draws nothing at all when
+    it cannot find them.
+
+    That is the right behaviour for a check the picture does not apply to, and
+    it is exactly wrong as a response to a rename: the strip would vanish and
+    no test would notice. There is no test runner on the frontend, so the
+    contract is held here, at the end that writes it.
+    """
+
+    @pytest.mark.parametrize("code,slot", SIDES)
+    def test_each_exception_carries_what_places_it_on_a_timeline(self, code, slot):
+        rows = [_line("INV-0001", date(2024, 12, 20)), _line("INV-0002", date(2025, 2, 10))]
+        outcome = _outcome(case(**{slot: rows}, period=PERIOD), code)
+
+        assert outcome.status is RuleStatus.WARNING
+        computed = outcome.exceptions[0].computed
+        for key in ("invoice_date", "period_from", "period_to"):
+            assert key in computed, (
+                f"{code} stopped writing '{key}'; the period strip on the issue panel reads it "
+                "and silently draws nothing without it"
+            )
+
+    @pytest.mark.parametrize("code,slot", SIDES)
+    def test_the_dates_are_written_in_a_form_a_date_parser_accepts(self, code, slot):
+        """`Date.parse` in the browser, so ISO. A date written any other way
+        places the point nowhere and takes the whole strip with it."""
+        rows = [_line("INV-0001", date(2024, 12, 20)), _line("INV-0002", date(2025, 2, 10))]
+        computed = _outcome(case(**{slot: rows}, period=PERIOD), code).exceptions[0].computed
+
+        assert computed["invoice_date"] == "2024-12-20"
+        assert computed["period_from"] == str(PERIOD[0])
+        assert computed["period_to"] == str(PERIOD[1])

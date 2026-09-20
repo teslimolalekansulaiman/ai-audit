@@ -19,6 +19,7 @@ from decimal import Decimal
 
 from ...investigation.enums import DatasetKind
 from ..engine import Failure, Outcome, failures, not_run, passed
+from ..registers import sits_against
 from ..registry import RegisterView, RowView, RuleContext
 from ..rulebook import SpecRule, implements
 from .support import described, money_or_zero
@@ -215,10 +216,46 @@ def cut_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
     if not dated:
         return not_run("The sales register states no invoice dates.")
 
+    outside = [row for row in dated if not (start <= row.invoice_date <= end)]
+    if outside and len(outside) == len(dated):
+        # Every dated line outside the period is one fact about the file, not
+        # one finding per row against the taxpayer. Reported per row on a
+        # register of fifty-five it buried the only question worth asking under
+        # fifty-five rows and priced each of them at gross. The rulebook's own
+        # cut-off rule learned this; this one is its twin and had not.
+        first = min(row.invoice_date for row in outside)
+        last = max(row.invoice_date for row in outside)
+        return failures(
+            [
+                Failure(
+                    description=(
+                        f"Every one of the {len(dated)} dated line(s) on the sales register falls "
+                        f"outside {start.isoformat()} to {end.isoformat()}. The register runs "
+                        f"{first.isoformat()} to {last.isoformat()} "
+                        f"{sits_against(first, last, start, end)}, so what this says is which "
+                        "quarter the file covers rather than anything about a line in it: either "
+                        "this is not the register for the period under audit, or the case states "
+                        "the wrong period."
+                    ),
+                    evidence_ref=f"{first.isoformat()} to {last.isoformat()}",
+                    # No amount. Nothing here is tax at risk until somebody says
+                    # which of the two things is wrong.
+                    detail=described(
+                        [
+                            ("register runs", f"{first.isoformat()} to {last.isoformat()}"),
+                            ("period under audit", f"{start.isoformat()} to {end.isoformat()}"),
+                            ("dated lines", str(len(dated))),
+                        ]
+                    ),
+                )
+            ],
+            len(dated),
+            period=f"{start.isoformat()} to {end.isoformat()}",
+            undated=str(len(sales.rows) - len(dated)),
+        )
+
     found = []
-    for row in dated:
-        if start <= row.invoice_date <= end:
-            continue
+    for row in outside:
         where = "before" if row.invoice_date < start else "after"
         found.append(
             Failure(
@@ -350,9 +387,16 @@ def dup_003(ctx: RuleContext, rule: SpecRule) -> Outcome:
 
 # --------------------------------------------------------------------- helpers
 def _period(ctx: RuleContext, declared) -> tuple:
-    """The period under audit, from the return where it says, else the case."""
-    start = getattr(declared, "period_from", None) or ctx.period_from
-    end = getattr(declared, "period_to", None) or ctx.period_to
+    """The period under audit: the case's, and the return's only as a fallback.
+
+    This had the two the other way round. The audit period is a fact about the
+    case, and a return that stated a different one would silently govern every
+    cut-off test - so a file could be judged against a period nobody opened the
+    audit for. The return is still read where the case says nothing, because a
+    period from somewhere beats no period at all.
+    """
+    start = ctx.period_from or getattr(declared, "period_from", None)
+    end = ctx.period_to or getattr(declared, "period_to", None)
     return start, end
 
 

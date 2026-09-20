@@ -177,7 +177,7 @@ export function DocumentPreviewModal({ caseId, documentId, onClose }: Props) {
                 onClick={() => setSheet(name)}
                 className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
                   name === preview.sheet.sheetName
-                    ? 'bg-slate-800 text-white'
+                    ? 'is-selected'
                     : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                 }`}
               >

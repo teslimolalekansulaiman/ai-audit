@@ -13,7 +13,10 @@ before working it out.
 An **all-negative register** is either a sign convention or a file of reversals,
 and which one it is changes what every amount means. The rules carry the sign
 through without an opinion, which is how "claims -44.89 of input VAT" reached
-the screen.
+the screen. Where the return is on the case it often settles the question by
+arithmetic - see :mod:`app.rules.sign` - and this module then reports what was
+settled rather than what was in doubt. Where nothing settles it, the doubt is
+what gets reported, and every figure passes through as the file wrote it.
 
 So these are observations, not exceptions. They do not fire, they do not block,
 and they carry no VAT impact. What they do is qualify: an issue whose cause is
@@ -62,6 +65,12 @@ class ObservationKind(StrEnum):
     ANONYMISED = "ANONYMISED"
     ALL_NEGATIVE = "ALL_NEGATIVE"
     MOSTLY_NEGATIVE = "MOSTLY_NEGATIVE"
+    #: All-negative, and the return settled which reading was meant. Not a
+    #: limitation: the question was asked and the file answered it, so this
+    #: qualifies nothing and withholds nothing. It is here because an engine
+    #: that re-reads a document has to say so - a register silently negated
+    #: would be a worse defect than the signs it corrected.
+    SIGN_SETTLED = "SIGN_SETTLED"
     AMBIGUOUS_REFERENCE = "AMBIGUOUS_REFERENCE"
     #: Boxes the return schema declares that the uploaded workbook did not
     #: carry. About the export, never about the filing.
@@ -446,6 +455,26 @@ def _sign(view: RegisterView, document: DocumentKind) -> DocumentObservation | N
     A wholly negative register is a sign convention or a file of reversals; a
     mostly negative one is neither and is worth more attention, not less.
     """
+    settled = getattr(view, "sign_settled", None)
+    if settled is not None:
+        return DocumentObservation(
+            kind=ObservationKind.SIGN_SETTLED,
+            document=document,
+            statement=settled.statement,
+            consequence=settled.consequence,
+            detail={
+                "settled against": settled.box,
+                "declared": str(settled.declared),
+                "as written": str(settled.as_written),
+                "as magnitudes": str(settled.as_magnitudes),
+                "lines re-read": str(settled.negated),
+            },
+            # NAMED with nothing named: it explains no finding, because there
+            # are no findings left for it to explain.
+            reach=Reach.NAMED,
+            dataset=view.kind,
+        )
+
     amounts = [r.total_incl_vat for r in view.rows if r.total_incl_vat is not None]
     if len(amounts) < ENOUGH:
         return None

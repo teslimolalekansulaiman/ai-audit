@@ -446,7 +446,7 @@ function SectionChips<K extends string>({
           aria-current={active === entry.key ? 'page' : undefined}
           className={`rounded-full px-3 py-1 text-xs font-medium transition ${
             active === entry.key
-              ? 'bg-slate-900 text-white'
+              ? 'is-selected'
               : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:text-slate-900 hover:ring-slate-300'
           }`}
         >

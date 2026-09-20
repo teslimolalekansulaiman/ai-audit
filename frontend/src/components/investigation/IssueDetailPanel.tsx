@@ -11,6 +11,7 @@ import type {
 } from '../../investigation/types'
 import { CloseIcon } from '../Icons'
 import { StateNotice } from '../StateNotice'
+import { PeriodStrip } from './PeriodStrip'
 import { Chip, Figure, ModelText } from './primitives'
 
 /**
@@ -120,12 +121,29 @@ export function IssueDetailPanel({
               </dd>
             </div>
             <div className="bg-white px-3 py-2">
-              <dt className="text-[10px] tracking-wide text-slate-500 uppercase">VAT impact</dt>
-              <dd className="mt-0.5 text-base font-semibold tabular-nums text-rose-700">
-                {flag.vatImpact
-                  ? sar(flag.vatImpact)
-                  : <span className="text-xs font-normal text-slate-500 italic">not calculable</span>}
-              </dd>
+              <dt className="text-[10px] tracking-wide text-slate-500 uppercase">
+                {flag.vatImpact || !flag.conditionalVat ? 'VAT impact' : 'VAT if confirmed'}
+              </dt>
+              {flag.vatImpact ? (
+                <dd className="mt-0.5 text-base font-semibold tabular-nums text-rose-700">
+                  {sar(flag.vatImpact)}
+                </dd>
+              ) : flag.conditionalVat ? (
+                <>
+                  <dd className="mt-0.5 text-base font-semibold tabular-nums text-gold-ink">
+                    {sar(flag.conditionalVat)}
+                  </dd>
+                  {/* The figure is arithmetic; whether it is tax is the
+                      auditor's, and the sentence saying so travels with it. */}
+                  <dd className="mt-0.5 text-[11px] leading-tight text-ink-muted">
+                    if {flag.conditionalCondition}
+                  </dd>
+                </>
+              ) : (
+                <dd className="mt-0.5 text-xs font-normal text-slate-500 italic">
+                  nothing to compute it from
+                </dd>
+              )}
             </div>
             <div className="bg-white px-3 py-2">
               <dt className="text-[10px] tracking-wide text-slate-500 uppercase">Found by</dt>
@@ -201,7 +219,16 @@ export function IssueDetailPanel({
                   title="The transactions"
                   aside={`${count(Math.min(detail.exceptions.length, 20))} of ${count(detail.exceptions.length)} shown`}
                 >
-                  <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+                  {/* Every dated row, not the twenty the table shows: the
+                      question the picture answers is whether this is a handful
+                      of late invoices or a whole file filed against the wrong
+                      quarter, and a strip drawn from the first twenty cannot
+                      tell the two apart. It draws itself only where the rows
+                      carry a period to place them against, so nothing here has
+                      to know which checks are about dates. */}
+                  <PeriodStrip rows={detail.exceptions} />
+
+                  <div className="mt-3 overflow-x-auto rounded-lg border border-slate-200 bg-white">
                     <table className="w-full min-w-[480px] text-left text-xs">
                       <thead className="bg-slate-50 text-[10px] tracking-wide text-slate-500 uppercase">
                         <tr>

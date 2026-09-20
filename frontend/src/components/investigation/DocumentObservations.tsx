@@ -42,8 +42,27 @@ function observationLabel(observation: DocumentObservation): string {
  */
 const OBSERVATION_TONE = 'bg-amber-100 text-amber-900 ring-amber-400 font-semibold'
 
+/**
+ * Observations that record a question the documents answered between them,
+ * rather than one they left open.
+ *
+ * A settled sign is the case: the register ran negative, the return said which
+ * reading was meant, and the six findings that were artefacts of the minus
+ * sign do not arise. Shown in the amber of a limitation it would be a warning
+ * about something that is no longer wrong - which is the same false alarm the
+ * engine just stopped raising, in chip form.
+ */
+const ANSWERED = new Set(['SIGN_SETTLED'])
+
+function isAnswered(observation: DocumentObservation): boolean {
+  return ANSWERED.has(observation.kind)
+}
+
+const ANSWERED_TONE = 'bg-brand-100 text-brand-900 ring-brand-400 font-semibold'
+
 export function ObservationChip({ observation }: { observation: DocumentObservation }) {
-  return <Chip label={observationLabel(observation)} tone={OBSERVATION_TONE} />
+  const tone = isAnswered(observation) ? ANSWERED_TONE : OBSERVATION_TONE
+  return <Chip label={observationLabel(observation)} tone={tone} />
 }
 
 /**
@@ -64,15 +83,31 @@ export function ObservationRow({
   document?: boolean
 }) {
   return (
-    <div className="border-b border-amber-200 bg-amber-50/60 px-5 py-3 last:border-b-0">
+    <div
+      className={`border-b px-5 py-3 last:border-b-0 ${
+        isAnswered(observation)
+          ? 'border-brand-200 bg-brand-50/60'
+          : 'border-amber-200 bg-amber-50/60'
+      }`}
+    >
       <div className="flex flex-wrap items-baseline gap-2">
         <ObservationChip observation={observation} />
         {document ? (
-          <span className="text-xs text-amber-900/60">{documentLabel(observation.document)}</span>
+          <span className={`text-xs ${isAnswered(observation) ? 'text-brand-900/60' : 'text-amber-900/60'}`}>
+            {documentLabel(observation.document)}
+          </span>
         ) : null}
       </div>
-      <p className="mt-1 text-sm text-amber-950">{observation.statement}</p>
-      <p className="mt-1 text-xs leading-relaxed text-amber-900/80">{observation.consequence}</p>
+      <p className={`mt-1 text-sm ${isAnswered(observation) ? 'text-brand-900' : 'text-amber-950'}`}>
+        {observation.statement}
+      </p>
+      <p
+        className={`mt-1 text-xs leading-relaxed ${
+          isAnswered(observation) ? 'text-brand-900/80' : 'text-amber-900/80'
+        }`}
+      >
+        {observation.consequence}
+      </p>
       {observation.suppresses && observation.covers > 0 ? (
         <p className="mt-1.5 text-xs leading-relaxed text-amber-900/80">
           Checks on that field are withheld for those rows rather than reported against the

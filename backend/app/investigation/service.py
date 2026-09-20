@@ -1641,9 +1641,32 @@ async def _flag_rows(session: AsyncSession, round_: InvestigationRound) -> list[
         .where(FlagState.round_id == round_.id)
     )
     rows = result.all()
-    order = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
-    return sorted(
-        rows, key=lambda pair: (order.get(pair[0].severity.value, 9), -(pair[0].vat_impact or Decimal(0)))
+    return sorted(rows, key=lambda pair: worst_first(pair[0]))
+
+
+#: Where an issue sits in the list, worst first.
+_SEVERITY_ORDER = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
+
+
+def worst_first(state) -> tuple:
+    """The order an auditor reads the issues in.
+
+    Severity, then tax owed, then a figure that is only tax if something the
+    file has not settled turns out one way. Tiered rather than summed on
+    purpose: an issue carrying a real assessment must never be pushed down the
+    list by a question, and a question carrying a computable figure must not
+    sort as though it were worth nothing - which is where the zero-VAT issue
+    sat, last in its own severity band under the words "not calculable", with
+    the arithmetic for it already done two layers below.
+
+    A module-level function rather than a lambda inside the query, so the order
+    can be asserted without a database standing in the way of it.
+    """
+    severity = getattr(state.severity, "value", state.severity)
+    return (
+        _SEVERITY_ORDER.get(severity, 9),
+        -(state.vat_impact or Decimal(0)),
+        -(state.conditional_vat or Decimal(0)),
     )
 
 
@@ -1660,6 +1683,12 @@ def _to_row(state: FlagState, flag: AuditFlag) -> S.FlagRow:
         records_affected=state.records_affected,
         amount_affected=state.amount_affected,
         vat_impact=state.vat_impact,
+        conditional_vat=state.conditional_vat,
+        conditional_condition=(
+            DEFINITIONS_BY_CODE[flag.flag_code].conditional_vat_condition
+            if flag.flag_code in DEFINITIONS_BY_CODE
+            else ""
+        ),
         explained_amount=state.explained_amount,
         first_raised_round=flag.first_raised_round,
         round_number=state.round_number,

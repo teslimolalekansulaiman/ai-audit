@@ -1211,6 +1211,12 @@ class FlagRow(Model):
     #: on the detail because the issue card states it without being opened -
     #: a list of titles alone makes the auditor open every card to find out
     #: which one is worth opening.
+    #: What the figure would come to as tax if the flag's stated condition
+    #: holds, where one can be computed and is not owed. Carried with the
+    #: sentence that completes it, because a number on a card without the
+    #: condition beside it reads as an assessment.
+    conditional_vat: Decimal | None = None
+    conditional_condition: str = ""
     observation: str = ""
     recommended_step: str = ""
     #: Which kinds of check reached this issue. Carried on the row because three

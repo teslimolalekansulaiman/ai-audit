@@ -19,7 +19,7 @@ from decimal import Decimal
 from ...investigation.enums import DatasetKind
 from ..engine import Failure, Outcome, failures, not_run, passed
 from ..narrative import extract
-from ..registry import RegisterView, RowView, RuleContext
+from ..registry import RegisterView, RowView, RuleContext, repeated
 from ..rulebook import SpecRule, implements
 from ..series import spans_a_sequence
 from .support import described, money_or_zero
@@ -606,47 +606,31 @@ def _duplicate_check(view: RegisterView, key, singular, label: str) -> Outcome:
     line-grained, those are reported as what could not be settled rather than as
     a finding about the taxpayer.
     """
-    seen: dict[tuple, list[RowView]] = defaultdict(list)
-    for row in view.rows:
-        if not row.invoice_number:
-            continue
-        seen[key(row)].append(row)
-
-    conflicting: list[tuple[list[RowView], list[str]]] = []
-    identical: list[list[RowView]] = []
-    spread_over_lines = 0
-    for rows in seen.values():
-        if len(rows) < 2:
-            continue
-        disagrees = [name for name, stated in singular if len({stated(r) for r in rows}) > 1]
-        if disagrees:
-            conflicting.append((rows, disagrees))
-        elif len({_line_content(r) for r in rows}) > 1:
-            spread_over_lines += 1
-        else:
-            identical.append(rows)
-
-    # One invoice legitimately spanning several rows is what a line-level export
-    # looks like, and nothing else in the file says so.
-    line_grained = spread_over_lines > 0
+    # The grouping and the grain are shared with the other rule registry, which
+    # asks the same question about the same files and had no idea what a
+    # recurrence meant. One reading, so the two cannot answer differently.
+    found_repeats = repeated(view.rows, key=key, singular=singular, content=_line_content)
+    conflicting = found_repeats.conflicting
+    identical = found_repeats.identical
+    line_grained = found_repeats.line_grained
     metrics = {
-        "references": str(len(seen)),
-        "references_on_several_rows": str(spread_over_lines + len(identical) + len(conflicting)),
-        "register_grain": "line" if line_grained else "invoice",
+        "references": str(found_repeats.references),
+        "references_on_several_rows": str(found_repeats.on_several_rows),
+        "register_grain": found_repeats.grain,
     }
 
     found = [
         Failure(
             description=(
                 f"{label.capitalize()} {rows[0].reference} appears on {len(rows)} rows that "
-                f"disagree about its {_listed(disagrees)}, so they are not lines of one {label}."
+                f"disagree about its {_listed(list(disagrees))}, so they are not lines of one {label}."
             ),
             evidence_ref=rows[0].reference,
             amount_sar=_beyond_the_first(rows),
             detail=described(
                 [
                     ("rows", ", ".join(str(r.row_number) for r in rows)),
-                    ("disagree about", _listed(disagrees)),
+                    ("disagree about", _listed(list(disagrees))),
                     ("value beyond the first", _beyond_the_first(rows)),
                 ]
             ),

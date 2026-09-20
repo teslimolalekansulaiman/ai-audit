@@ -170,3 +170,89 @@ class TestThePurchaseSideKeepsWhatItHad:
             _line("1001", amount="600.00", description="Cement", counterparty_name="R"),
         ]
         assert outcome_of(case(purchases=rows), "DUP-002").status is RuleStatus.EXCEPTION
+
+
+class TestTheOtherRegistryAsksTheSameQuestion:
+    """And until now it had never been told the answer.
+
+    Two rule registries both ask whether an invoice number recurs. Only one of
+    them was taught to read the grain off the file. The other kept its original
+    key - invoice number, counterparty and amount - which has no notion of
+    grain at all, so one invoice covering two pupils at the same fee was two
+    claims, at High, with VAT attached.
+
+    Case 2 escaped it by accident rather than by looking: its customer names
+    had been substituted per row, which made every line of every invoice unique
+    and the check pass without examining anything. A guarantee enforced in one
+    of two registries is not a guarantee, so the reading now lives in one place
+    and both registries ask it.
+    """
+
+    def _rulebook(self, ctx, code: str):
+        from app.rules.registry import get_rule
+
+        rule = get_rule(code)
+        assert rule is not None, f"{code} is not registered"
+        return rule.evaluate(ctx)
+
+    def test_the_invoice_that_started_it_passes_here_too(self):
+        outcome = self._rulebook(case(sales=_multi_line_invoice()), "SR-DUP-001")
+        assert outcome.status is RuleStatus.PASSED
+        assert outcome.metrics["register_grain"] == "line"
+
+    def test_the_purchase_fixture_the_other_registry_blesses_passes_here(self):
+        """The exact shape a spec-engine test calls correct. Run through this
+        registry it came back EXCEPTION at High with SAR 90.00 of VAT."""
+        rows = [
+            _line("1001/R", amount="600.00", description="Cement", counterparty_name="Riyadh Supplies"),
+            _line("1001/R", amount="600.00", description="Sand", counterparty_name="Riyadh Supplies"),
+        ]
+        assert self._rulebook(case(purchases=rows), "PR-DUP-001").status is RuleStatus.PASSED
+
+    def test_two_invoices_wearing_one_number_are_still_an_error(self):
+        rows = [
+            _line(TUITION, amount="500.00", description="Tuition", invoice_date=date(2025, 4, 3)),
+            _line(TUITION, amount="500.00", description="Tuition", invoice_date=date(2025, 5, 9)),
+        ]
+        outcome = self._rulebook(case(sales=rows), "SR-DUP-001")
+        assert outcome.status is RuleStatus.EXCEPTION
+        assert outcome.exceptions[0].computed["disagree_about"] == "date"
+
+    def test_the_same_invoice_twice_on_an_invoice_grained_file_is_still_an_error(self):
+        rows = [
+            _line("INV-9", amount="500.00", description="Tuition"),
+            _line("INV-9", amount="500.00", description="Tuition"),
+        ]
+        outcome = self._rulebook(case(sales=rows), "SR-DUP-001")
+        assert outcome.status is RuleStatus.EXCEPTION
+        assert outcome.vat_impact == Decimal("75.00")
+
+    def test_on_a_line_grained_file_identical_rows_are_counted_not_claimed(self):
+        """Two identical items on one invoice look exactly like one item
+        entered twice, and the register cannot tell them apart."""
+        rows = _multi_line_invoice() + [
+            _line("INV-9", amount="500.00", description="Tuition"),
+            _line("INV-9", amount="500.00", description="Tuition"),
+        ]
+        outcome = self._rulebook(case(sales=rows), "SR-DUP-001")
+        assert outcome.status is RuleStatus.PASSED
+        assert outcome.metrics["identical_repeats_not_settled"] == "1"
+
+    def test_a_substituted_customer_no_longer_makes_the_check_pass_by_accident(self):
+        """The sales key dropped the counterparty. On an anonymised export it
+        made every line unique, so the check passed without looking - which is
+        the false pass the engine exists to prevent, arrived at sideways."""
+        rows = [
+            _line(TUITION, amount="500.00", description="Tuition", counterparty_name="Customer 1"),
+            _line(TUITION, amount="500.00", description="Tuition", counterparty_name="Customer 2"),
+        ]
+        outcome = self._rulebook(case(sales=rows), "SR-DUP-001")
+        assert outcome.status is RuleStatus.EXCEPTION
+
+    def test_the_two_registries_agree_about_one_file(self):
+        """The property the shared reading exists to give. Whatever either says
+        about a register, it cannot be the opposite of what the other says."""
+        ctx = case(sales=_multi_line_invoice())
+        spec = outcome_of(ctx, "DUP-001")
+        rulebook = self._rulebook(ctx, "SR-DUP-001")
+        assert spec.status.value == rulebook.status.value == "PASSED"

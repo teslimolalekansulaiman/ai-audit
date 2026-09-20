@@ -88,14 +88,27 @@ export function IssueCard({
           <dl className="shrink-0 text-right">
             <dt className="text-[11px] text-slate-500">Amount affected</dt>
             <dd><Figure value={sar(flag.amountAffected)} /></dd>
-            <dt className="mt-1.5 text-[11px] text-slate-500">VAT impact</dt>
+            <dt className="mt-1.5 text-[11px] text-slate-500">
+              {impact || !flag.conditionalVat ? 'VAT impact' : 'VAT if confirmed'}
+            </dt>
             <dd>
               {impact ? (
                 <Figure value={sar(impact)} className="text-rose-700" />
+              ) : flag.conditionalVat ? (
+                /* Not tax owed, so not in the colour tax owed is written in.
+                   The condition is printed under it because the figure means
+                   nothing without it - and "not calculable" was worse than
+                   either, being both unhelpful and untrue. */
+                <Figure value={sar(flag.conditionalVat)} className="text-gold-ink" />
               ) : (
-                <span className="text-[11px] text-slate-400 italic">not calculable</span>
+                <span className="text-[11px] text-slate-400 italic">nothing to compute it from</span>
               )}
             </dd>
+            {!impact && flag.conditionalVat && flag.conditionalCondition ? (
+              <dd className="mt-0.5 max-w-[16rem] text-[10px] leading-tight text-ink-muted">
+                if {flag.conditionalCondition}
+              </dd>
+            ) : null}
             <dd className="mt-1 text-[11px] text-slate-400">{count(flag.recordsAffected)} record(s)</dd>
           </dl>
         </div>

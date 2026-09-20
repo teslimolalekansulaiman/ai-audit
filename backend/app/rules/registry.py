@@ -10,16 +10,20 @@ outcomes and the caller persists them. That is what keeps rule logic out of the
 UI, where it could not be tested.
 """
 
+from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from ..domain.accounts import AccountRole
 from ..domain.documents import DocumentKind
 from ..domain.money import ZERO, MaterialityPolicy, TolerancePolicy, standard_rate_on
 from ..investigation.enums import DatasetKind, RuleCategory, RuleStatus, Severity
+
+if TYPE_CHECKING:  # pragma: no cover - sign.py reads this module, so the cycle is real
+    from .sign import Settlement
 
 
 # ------------------------------------------------------------------- inputs
@@ -91,6 +95,12 @@ class RegisterView:
     total_amount: Decimal = Decimal("0.00")
     total_vat: Decimal = Decimal("0.00")
     total_gross: Decimal = Decimal("0.00")
+    #: What the return settled about the way this register writes its amounts,
+    #: where it settled anything. Set once when the context is built, before
+    #: any rule runs, so a rule reads figures rather than signs. ``None`` is
+    #: the ordinary answer and means the amounts are exactly as the file wrote
+    #: them - see :mod:`app.rules.sign`.
+    sign_settled: "Settlement | None" = None
 
 
 @dataclass(slots=True)
@@ -348,6 +358,27 @@ class RuleContext:
 
         return self.receipt_readings.get(question, {}).get(fingerprint(wording))
 
+    def __post_init__(self) -> None:
+        """Settle how each register writes its amounts, before any rule looks.
+
+        Here rather than in the orchestrator because there are two places that
+        build a context and a third that builds one for tests, and a guarantee
+        honoured in two of three is not a guarantee. A rule cannot opt out of
+        this and a rule written tomorrow inherits it, which is the difference
+        between fixing the class of defect and fixing six of its instances.
+        """
+        from .sign import apply as _apply_sign
+        from .sign import settle as _settle_sign
+
+        declared = self.vat_return()
+        for kind in (DatasetKind.SALES_REGISTER, DatasetKind.PURCHASE_REGISTER):
+            view = self.register(kind)
+            if view is None or view.sign_settled is not None:
+                continue
+            settlement = _settle_sign(view, declared, self.tolerance)
+            if settlement is not None:
+                _apply_sign(view, settlement)
+
     def has(self, *kinds: DatasetKind) -> bool:
         return all(kind in self.datasets for kind in kinds)
 
@@ -405,6 +436,13 @@ class RuleOutcome:
     amount_affected: Decimal | None = None
     vat_impact: Decimal | None = None
     metrics: dict[str, str] = field(default_factory=dict)
+    #: What this would come to as tax, if something the file has not settled
+    #: turns out one way. Kept apart from ``vat_impact`` because it is not tax
+    #: owed and must never be added to any figure that is: a supply carrying no
+    #: VAT may be correctly zero rated, and the arithmetic of what it would
+    #: attract if it were not is still worth an auditor's ranking. The condition
+    #: itself is declared by the flag rather than repeated by every rule.
+    conditional_vat: Decimal | None = None
     skipped_reason: str | None = None
     #: What a limitation of the file says about this finding. Not a caveat the
     #: rule wrote about itself: it is established before any rule runs, by
@@ -426,7 +464,11 @@ class RuleOutcome:
         has confirmed the meaning of; one reporting no figure - every line
         carries an invoice number - is untouched by which way they point.
         """
-        return self.amount_affected is not None or self.vat_impact is not None
+        return (
+            self.amount_affected is not None
+            or self.vat_impact is not None
+            or self.conditional_vat is not None
+        )
 
 
 def passed(summary: str, evaluated: int = 0, **metrics: str) -> RuleOutcome:
@@ -501,6 +543,76 @@ def concentrated(totals: Mapping[str, Decimal]) -> Concentration:
     """Ranks contributors by the size of what each moved."""
     ranked = tuple(sorted(totals.items(), key=lambda item: (-abs(item[1]), item[0])))
     return Concentration(ranked=ranked, size=sum((abs(total) for _, total in ranked), ZERO))
+
+
+@dataclass(frozen=True, slots=True)
+class Repeats:
+    """References on more than one row, read against the grain of the file.
+
+    The second shared primitive here, and for the same reason as the first: two
+    rule registries both ask whether an invoice number recurs, and only one of
+    them learned what a recurrence means. A number appearing three times is one
+    invoice covering three items on a register exported at line level, and an
+    invoice issued three times on one exported at invoice level - the ordinary
+    case and the serious one, indistinguishable from the number alone.
+    """
+
+    #: Rows sharing a reference and disagreeing about something an invoice has
+    #: one of. Two invoices wearing one number, on any register.
+    conflicting: tuple[tuple[tuple[object, ...], tuple[str, ...]], ...] = ()
+    #: How many references are spread over several lines of one invoice.
+    spread: int = 0
+    #: Groups identical in every field: a duplicate on an invoice-grained file
+    #: and unsettleable on a line-grained one, where two identical items on one
+    #: invoice look exactly like one item entered twice.
+    identical: tuple[tuple[object, ...], ...] = ()
+    references: int = 0
+
+    @property
+    def line_grained(self) -> bool:
+        """Read off the file rather than assumed, and only from positive evidence."""
+        return self.spread > 0
+
+    @property
+    def grain(self) -> str:
+        return "line" if self.line_grained else "invoice"
+
+    @property
+    def on_several_rows(self) -> int:
+        return self.spread + len(self.identical) + len(self.conflicting)
+
+
+def repeated(rows: Iterable[object], *, key, singular, content) -> Repeats:
+    """Groups rows by reference and sorts each group into the three answers.
+
+    ``key`` identifies the invoice, ``singular`` names the fields one invoice
+    has one of, and ``content`` is what a line of it may legitimately differ in.
+    Each registry supplies its own, because what identifies a sales invoice is
+    not what identifies a purchase one, and neither is a property of this.
+    """
+    seen: dict[tuple, list] = defaultdict(list)
+    for row in rows:
+        if not getattr(row, "invoice_number", None):
+            continue
+        seen[key(row)].append(row)
+
+    conflicting, identical, spread = [], [], 0
+    for group in seen.values():
+        if len(group) < 2:
+            continue
+        disagrees = tuple(name for name, stated in singular if len({stated(r) for r in group}) > 1)
+        if disagrees:
+            conflicting.append((tuple(group), disagrees))
+        elif len({content(r) for r in group}) > 1:
+            spread += 1
+        else:
+            identical.append(tuple(group))
+    return Repeats(
+        conflicting=tuple(conflicting),
+        spread=spread,
+        identical=tuple(identical),
+        references=len(seen),
+    )
 
 
 @dataclass(frozen=True, slots=True)
