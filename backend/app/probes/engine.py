@@ -17,7 +17,7 @@ from enum import StrEnum
 
 from ..domain.money import ZERO, quantise, total
 from ..investigation.enums import REGISTER_DATASETS, DatasetKind
-from ..rules.registry import RuleContext
+from ..rules.registry import RuleContext, concentrated
 from .spec import (
     NUMERIC_FIELDS,
     CompareOp,
@@ -284,17 +284,34 @@ def _apply(
         metrics["matched_value"] = str(measured_total)
         return _share(measured_total, whole), _rows(matched, probe), measured_total
 
-    # CONCENTRATION: the largest group's share of what matched.
+    # CONCENTRATION: the largest group's share of what matched, ranked by the
+    # size of what each moved rather than by its sign.
+    #
+    # The fifth concentration in the codebase and the last to learn it. Ranked
+    # by signed total it named the *least* negative group as the largest on an
+    # all-negative population - the smallest contributor - and divided by a
+    # denominator that netted charges against reversals, which returns shares
+    # below zero or above one. A share below zero can never exceed a threshold,
+    # so a genuinely concentrated file read as within it: a silent pass.
     groups = _grouped(matched, probe.group_by)
     metrics["groups"] = str(len(groups))
     metrics["matched_value"] = str(measured_total)
     if not groups:
         return ZERO, [], measured_total
-    ranked = sorted(groups.items(), key=lambda entry: _sum_rows(entry[1], probe.measure), reverse=True)
-    largest = _sum_rows(ranked[0][1], probe.measure)
-    metrics["largest_group"] = ranked[0][0]
-    metrics["largest_group_value"] = str(largest)
-    return _share(largest, measured_total), _group_rows(dict(ranked), probe), measured_total
+    ranking = concentrated({key: _sum_rows(rows, probe.measure) for key, rows in groups.items()})
+    largest, value = ranking.ranked[0]
+    metrics["largest_group"] = largest
+    metrics["largest_group_value"] = str(value)
+    # The denominator beside the share, because a share whose denominator is not
+    # on screen cannot be checked - and here it is deliberately not the netted
+    # total above.
+    metrics["share_of"] = str(ranking.size)
+    says = ranking.says("group")
+    if says:
+        metrics["sign"] = says
+    ordered = {key: groups[key] for key, _ in ranking.ranked}
+    # Quantised like every other share this engine reports.
+    return ranking.share(1).quantize(Decimal("0.0001")), _group_rows(ordered, probe), measured_total
 
 
 def _sum_rows(rows: list[object], measure: ProbeField | None) -> Decimal:
@@ -363,7 +380,11 @@ def _group_rows(groups: dict[str, list[object]], probe: Probe) -> list[ProbeRow]
         for key, rows in groups.items()
     ]
     if probe.measure is not None:
-        entries.sort(key=lambda entry: entry.amount or ZERO, reverse=True)
+        # By size, not by sign - the same ordering the concentration ranking
+        # uses, so the list an auditor reads agrees with the group it just
+        # named as the largest. Sorted by the signed amount, a register written
+        # on the credit side put its biggest contributor last.
+        entries.sort(key=lambda entry: abs(entry.amount or ZERO), reverse=True)
     return entries[:DETAIL_LIMIT]
 
 

@@ -24,6 +24,7 @@ from .registry import (
     concentrated,
     not_run,
     passed,
+    repeated,
     rule,
 )
 
@@ -55,6 +56,23 @@ def _and(verdict: str, limitation: str) -> str:
     return f"{verdict} {limitation}" if limitation else verdict
 
 
+def sits_against(first, last, start, end) -> str:
+    """How a register's own span sits against the period, in words.
+
+    Three shapes and they are not interchangeable. A file entirely before or
+    entirely after the period is a file for another quarter. A file whose span
+    covers the period while no line falls inside it is something else - the
+    register is not from elsewhere, it simply has a hole where the period is -
+    and calling that "does not overlap the period at all" is false about the
+    file, which is the mistake this exists to stop being made twice.
+    """
+    if last < start:
+        return "and ends before the period begins"
+    if first > end:
+        return "and begins after the period ends"
+    return "and spans the period without placing a single line inside it"
+
+
 def _a_different_quarter(view: RegisterView, dated: list, ctx: RuleContext, side: str) -> RuleOutcome:
     """Every dated line outside the period is one fact, not one finding per row.
 
@@ -76,10 +94,10 @@ def _a_different_quarter(view: RegisterView, dated: list, ctx: RuleContext, side
     return RuleOutcome(
         RuleStatus.WARNING,
         f"Every one of the {len(dated)} dated line(s) on this {side} register falls outside "
-        f"{ctx.period_from} to {ctx.period_to}. The register runs {first} to {last} and does not "
-        "overlap the period at all, so what this says is which quarter the file covers rather "
-        "than anything about a line in it: either this is not the register for the period under "
-        "audit, or the case states the wrong period.",
+        f"{ctx.period_from} to {ctx.period_to}. The register runs {first} to {last} "
+        f"{sits_against(first, last, ctx.period_from, ctx.period_to)}, so what this says is which "
+        "quarter the file covers rather than anything about a line in it: either this is not the "
+        "register for the period under audit, or the case states the wrong period.",
         records_evaluated=len(dated),
         exceptions=[
             ExceptionRecord(
@@ -88,7 +106,7 @@ def _a_different_quarter(view: RegisterView, dated: list, ctx: RuleContext, side
                     "register_runs": f"{first} to {last}",
                     "period_under_audit": f"{ctx.period_from} to {ctx.period_to}",
                     "dated_lines": str(len(dated)),
-                    "overlap_with_the_period": "none",
+                    "how_it_sits": sits_against(first, last, ctx.period_from, ctx.period_to),
                 },
                 dataset_id=view.dataset_id,
             )
@@ -127,6 +145,37 @@ def _exception(
         vat_impact=vat,
         row_id=row.row_id,
         dataset_id=view.dataset_id,
+    )
+
+
+#: What one invoice has exactly one of. Rows sharing a reference and disagreeing
+#: about any of it are two invoices wearing one number, on any register.
+_SINGULAR = (("date", lambda row: row.invoice_date),)
+
+
+def _identity(side: str):
+    """What identifies an invoice on this side, as the spec engine reads it.
+
+    The taxpayer issues its own sales numbers, so the number is the identity.
+    Two suppliers legitimately use the same number, so a purchase invoice is
+    identified by its supplier as well. What is *on* the invoice is part of
+    neither: an invoice covering three items is one invoice.
+    """
+    if side == "sales":
+        return lambda row: ((row.invoice_number or "").strip().upper(),)
+    return lambda row: (
+        (row.counterparty_tax_id or row.counterparty_name or "").strip().upper(),
+        (row.invoice_number or "").strip().upper(),
+    )
+
+
+def _line_content(row) -> tuple:
+    """What a row says beyond its invoice's identity - the line's own content."""
+    return (
+        (row.description or "").strip().casefold(),
+        row.amount_excl_vat,
+        row.vat_charged,
+        row.total_incl_vat,
     )
 
 
@@ -577,53 +626,95 @@ def _register_rules(kind: DatasetKind, prefix: str, side: str, tax_id_severity: 
     @rule(
         spec(
             "DUP-001",
-            f"Duplicate {side} invoices",
+            f"An invoice on this {side} register appears once",
             Severity.HIGH,
-            "Lines matching on invoice number, counterparty and amount. Matching on the number "
-            "alone produces noise, since numbers legitimately recur across counterparties.",
+            "References appearing on more than one line are read against the grain the register "
+            "turns out to have: rows disagreeing about something an invoice has one of are two "
+            "invoices under one number, and rows agreeing about all of it are lines of one.",
             evidence_hints=(invoice_evidence,),
         )
     )
     def duplicates(ctx: RuleContext) -> RuleOutcome:
+        """The same reading the spec engine's duplicate check uses.
+
+        This one keyed on invoice number, counterparty and amount, with no
+        notion of grain at all - so one invoice covering two pupils at the same
+        fee was two claims, at High, with VAT attached. Its twin in the other
+        registry was taught to read the grain off the file; this was not, and a
+        guarantee held in one of two registries is not a guarantee. The reading
+        now lives in one place and both ask it.
+
+        The counterparty is deliberately no longer part of the sales key. On a
+        register whose customer names were substituted per row - which is how
+        an anonymised export arrives - it made every line of every invoice
+        unique, so the check passed by accident rather than by looking.
+        """
         view = _view(ctx, kind)
-        groups: dict[tuple, list] = defaultdict(list)
-        for row in view.rows:
-            if not row.invoice_number:
-                continue
-            key = (
-                row.invoice_number.strip().upper(),
-                (row.counterparty_tax_id or row.counterparty_name or "").strip().upper(),
-                str(row.amount_excl_vat),
+        found = repeated(view.rows, key=_identity(side), singular=_SINGULAR, content=_line_content)
+        if not found.on_several_rows:
+            return passed(
+                f"No reference on this {side} register appears on more than one line.",
+                evaluated=len(view.rows),
+                references=str(found.references),
             )
-            groups[key].append(row)
-        duplicated = [rows for rows in groups.values() if len(rows) > 1]
-        if not duplicated:
-            return passed("No duplicate invoices detected.", evaluated=len(view.rows))
-        exceptions = []
-        for rows in duplicated:
-            for row in rows[1:]:
-                exceptions.append(
-                    _exception(
-                        row,
-                        {
-                            "invoice_number": row.invoice_number or "",
-                            "counterparty": row.counterparty_name or "",
-                            "amount_excl_vat": str(row.amount_excl_vat),
-                            "occurrences": str(len(rows)),
-                            "match_key": "invoice number + counterparty + amount",
-                        },
-                        view,
-                        amount=row.amount_excl_vat,
-                        vat=row.vat_charged,
-                    )
+
+        metrics = {
+            "references": str(found.references),
+            "references_on_several_rows": str(found.on_several_rows),
+            "register_grain": found.grain,
+        }
+        exceptions = [
+            ExceptionRecord(
+                reference=rows[0].reference,
+                computed={
+                    "rows": ", ".join(str(r.row_number) for r in rows),
+                    "disagree_about": ", ".join(disagrees),
+                    "why_it_is_here": "two invoices under one number",
+                },
+                amount=sum_money(r.amount_excl_vat for r in rows[1:]),
+                vat_impact=sum_money(r.vat_charged for r in rows[1:]),
+                row_id=rows[0].row_id,
+                dataset_id=view.dataset_id,
+            )
+            for rows, disagrees in found.conflicting
+        ]
+        if found.identical and not found.line_grained:
+            exceptions.extend(
+                ExceptionRecord(
+                    reference=rows[0].reference,
+                    computed={
+                        "rows": ", ".join(str(r.row_number) for r in rows),
+                        "occurrences": str(len(rows)),
+                        "why_it_is_here": "identical in every field",
+                    },
+                    amount=sum_money(r.amount_excl_vat for r in rows[1:]),
+                    vat_impact=sum_money(r.vat_charged for r in rows[1:]),
+                    row_id=rows[0].row_id,
+                    dataset_id=view.dataset_id,
                 )
+                for rows in found.identical
+            )
+        elif found.identical:
+            # On a line-grained file two identical items on one invoice look
+            # exactly like one item entered twice, and the file cannot tell
+            # them apart. Counted rather than claimed.
+            metrics["identical_repeats_not_settled"] = str(len(found.identical))
+
+        if not exceptions:
+            return passed(
+                f"{found.spread} reference(s) span several lines of one invoice, which is what a "
+                f"line-level export looks like; none of them disagree about the invoice itself.",
+                evaluated=len(view.rows),
+                **metrics,
+            )
         return RuleOutcome(
             RuleStatus.EXCEPTION,
-            f"{len(exceptions)} duplicated invoice line(s) detected.",
+            f"{len(exceptions)} reference(s) appear on rows that are not lines of one invoice.",
             records_evaluated=len(view.rows),
             exceptions=exceptions,
             amount_affected=sum_money(e.amount for e in exceptions),
             vat_impact=sum_money(e.vat_impact for e in exceptions),
+            metrics=metrics,
         )
 
     @rule(

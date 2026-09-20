@@ -78,7 +78,30 @@ class TestAFileAndACaseThatDisagree:
         outcome = _outcome(case(**{slot: rows}, period=PERIOD), code)
         assert outcome.metrics["register_runs"] == "2025-04-02 to 2025-06-28"
         assert outcome.metrics["period_under_audit"] == "2025-01-01 to 2025-03-31"
-        assert "does not overlap the period at all" in outcome.summary
+        assert "begins after the period ends" in outcome.summary
+
+    @pytest.mark.parametrize("code,slot", SIDES)
+    def test_a_register_ending_before_the_period_says_so(self, code, slot):
+        rows = [_line("INV-0001", date(2024, 9, 2)), _line("INV-0002", date(2024, 11, 28))]
+        outcome = _outcome(case(**{slot: rows}, period=PERIOD), code)
+        assert "ends before the period begins" in outcome.summary
+
+    @pytest.mark.parametrize("code,slot", SIDES)
+    def test_a_register_straddling_the_period_is_not_a_register_from_elsewhere(self, code, slot):
+        """The sentence this replaced said "does not overlap the period at all",
+        which is false here and was asserted unconditionally.
+
+        These lines run either side of the quarter with nothing inside it. The
+        file is not from another period - it covers this one and has a hole
+        where it should have lines, which is a different thing to ask about and
+        a different thing to be wrong about.
+        """
+        rows = [_line("INV-0001", date(2024, 12, 1)), _line("INV-0002", date(2025, 5, 1))]
+        outcome = _outcome(case(**{slot: rows}, period=PERIOD), code)
+        assert outcome.status is RuleStatus.WARNING
+        assert len(outcome.exceptions) == 1
+        assert "spans the period without placing a single line inside it" in outcome.summary
+        assert "does not overlap" not in outcome.summary
 
     @pytest.mark.parametrize("code,slot", SIDES)
     def test_it_offers_both_readings_rather_than_choosing(self, code, slot):

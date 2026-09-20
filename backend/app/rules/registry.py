@@ -10,6 +10,7 @@ outcomes and the caller persists them. That is what keeps rule logic out of the
 UI, where it could not be tested.
 """
 
+from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
@@ -512,6 +513,76 @@ def concentrated(totals: Mapping[str, Decimal]) -> Concentration:
     """Ranks contributors by the size of what each moved."""
     ranked = tuple(sorted(totals.items(), key=lambda item: (-abs(item[1]), item[0])))
     return Concentration(ranked=ranked, size=sum((abs(total) for _, total in ranked), ZERO))
+
+
+@dataclass(frozen=True, slots=True)
+class Repeats:
+    """References on more than one row, read against the grain of the file.
+
+    The second shared primitive here, and for the same reason as the first: two
+    rule registries both ask whether an invoice number recurs, and only one of
+    them learned what a recurrence means. A number appearing three times is one
+    invoice covering three items on a register exported at line level, and an
+    invoice issued three times on one exported at invoice level - the ordinary
+    case and the serious one, indistinguishable from the number alone.
+    """
+
+    #: Rows sharing a reference and disagreeing about something an invoice has
+    #: one of. Two invoices wearing one number, on any register.
+    conflicting: tuple[tuple[tuple[object, ...], tuple[str, ...]], ...] = ()
+    #: How many references are spread over several lines of one invoice.
+    spread: int = 0
+    #: Groups identical in every field: a duplicate on an invoice-grained file
+    #: and unsettleable on a line-grained one, where two identical items on one
+    #: invoice look exactly like one item entered twice.
+    identical: tuple[tuple[object, ...], ...] = ()
+    references: int = 0
+
+    @property
+    def line_grained(self) -> bool:
+        """Read off the file rather than assumed, and only from positive evidence."""
+        return self.spread > 0
+
+    @property
+    def grain(self) -> str:
+        return "line" if self.line_grained else "invoice"
+
+    @property
+    def on_several_rows(self) -> int:
+        return self.spread + len(self.identical) + len(self.conflicting)
+
+
+def repeated(rows: Iterable[object], *, key, singular, content) -> Repeats:
+    """Groups rows by reference and sorts each group into the three answers.
+
+    ``key`` identifies the invoice, ``singular`` names the fields one invoice
+    has one of, and ``content`` is what a line of it may legitimately differ in.
+    Each registry supplies its own, because what identifies a sales invoice is
+    not what identifies a purchase one, and neither is a property of this.
+    """
+    seen: dict[tuple, list] = defaultdict(list)
+    for row in rows:
+        if not getattr(row, "invoice_number", None):
+            continue
+        seen[key(row)].append(row)
+
+    conflicting, identical, spread = [], [], 0
+    for group in seen.values():
+        if len(group) < 2:
+            continue
+        disagrees = tuple(name for name, stated in singular if len({stated(r) for r in group}) > 1)
+        if disagrees:
+            conflicting.append((tuple(group), disagrees))
+        elif len({content(r) for r in group}) > 1:
+            spread += 1
+        else:
+            identical.append(tuple(group))
+    return Repeats(
+        conflicting=tuple(conflicting),
+        spread=spread,
+        identical=tuple(identical),
+        references=len(seen),
+    )
 
 
 @dataclass(frozen=True, slots=True)

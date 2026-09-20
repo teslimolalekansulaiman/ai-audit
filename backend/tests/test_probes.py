@@ -184,6 +184,75 @@ class TestEngine:
         assert result.detail[0].reference == "A"
         assert result.metrics["largest_group"] == "A"
 
+    def _concentration(self, rows, threshold="0.25"):
+        probe = Probe(
+            key="conc",
+            title="Concentration",
+            question="Who moved the most?",
+            dataset=DatasetKind.SALES_REGISTER,
+            shape=ProbeShape.CONCENTRATION,
+            measure=ProbeField.AMOUNT_EXCL_VAT,
+            group_by=ProbeField.COUNTERPARTY_TAX_ID,
+            threshold=Threshold(ThresholdOp.GT, Decimal(threshold)),
+        )
+        return execute(probe, _ctx(rows))
+
+    def test_it_ranks_by_size_on_an_all_negative_population(self):
+        """The fifth concentration in the codebase, and the last to learn it.
+
+        Ranked by signed total, the least negative group is the largest - which
+        on a register written entirely on the credit side names the smallest
+        contributor. The rule layer was fixed for exactly this; the probe engine
+        runs on every case, every round, and was not.
+        """
+        rows = [
+            _row(1, "-52.17", "0", party="AT"),
+            _row(2, "-151680.00", "0", party="R"),
+            _row(3, "-9000.00", "0", party="M"),
+        ]
+        result = self._concentration(rows)
+        assert result.metrics["largest_group"] == "R"
+        assert result.detail[0].reference == "R"
+
+    def test_the_share_is_of_size_so_a_threshold_can_be_exceeded(self):
+        """A share computed against a netted denominator comes out below zero or
+        above one, and a share below zero can never exceed a threshold - so a
+        genuinely concentrated file read as within it. A silent pass."""
+        rows = [
+            _row(1, "-52.17", "0", party="AT"),
+            _row(2, "-151680.00", "0", party="R"),
+            _row(3, "-9000.00", "0", party="M"),
+        ]
+        result = self._concentration(rows)
+        assert result.measured > Decimal("0.9")
+        assert result.status is ProbeStatus.FLAGGED
+
+    def test_the_denominator_is_reported_beside_the_share(self):
+        """A share whose denominator is not on screen cannot be checked, and it
+        is deliberately not the netted total that sits next to it."""
+        rows = [_row(1, "-100.00", "0", party="A"), _row(2, "300.00", "0", party="B")]
+        result = self._concentration(rows)
+        assert result.metrics["share_of"] == "400.00"
+        assert result.metrics["matched_value"] == "200.00"
+
+    def test_a_file_where_the_sign_could_have_changed_the_answer_says_so(self):
+        rows = [_row(1, "-100.00", "0", party="A"), _row(2, "-300.00", "0", party="B")]
+        assert "negative" in self._concentration(rows).metrics["sign"]
+
+    def test_an_ordinary_file_carries_no_caveat(self):
+        """A caveat repeated on every file is one nobody reads."""
+        rows = [_row(1, "100.00", "0", party="A"), _row(2, "300.00", "0", party="B")]
+        assert "sign" not in self._concentration(rows).metrics
+
+    def test_the_same_file_written_the_other_way_up_names_the_same_group(self):
+        """The invariant the rule-layer fix turns on, asserted here too."""
+        positive = [_row(1, "52.17", "0", party="AT"), _row(2, "151680.00", "0", party="R")]
+        negative = [_row(1, "-52.17", "0", party="AT"), _row(2, "-151680.00", "0", party="R")]
+        up = self._concentration(positive)
+        down = self._concentration(negative)
+        assert up.metrics["largest_group"] == down.metrics["largest_group"] == "R"
+        assert up.measured == down.measured
+
     def test_distinct_counts_the_groups(self):
         probe = Probe(
             key="parties",
