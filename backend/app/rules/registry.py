@@ -405,6 +405,13 @@ class RuleOutcome:
     amount_affected: Decimal | None = None
     vat_impact: Decimal | None = None
     metrics: dict[str, str] = field(default_factory=dict)
+    #: What this would come to as tax, if something the file has not settled
+    #: turns out one way. Kept apart from ``vat_impact`` because it is not tax
+    #: owed and must never be added to any figure that is: a supply carrying no
+    #: VAT may be correctly zero rated, and the arithmetic of what it would
+    #: attract if it were not is still worth an auditor's ranking. The condition
+    #: itself is declared by the flag rather than repeated by every rule.
+    conditional_vat: Decimal | None = None
     skipped_reason: str | None = None
     #: What a limitation of the file says about this finding. Not a caveat the
     #: rule wrote about itself: it is established before any rule runs, by
@@ -426,7 +433,11 @@ class RuleOutcome:
         has confirmed the meaning of; one reporting no figure - every line
         carries an invoice number - is untouched by which way they point.
         """
-        return self.amount_affected is not None or self.vat_impact is not None
+        return (
+            self.amount_affected is not None
+            or self.vat_impact is not None
+            or self.conditional_vat is not None
+        )
 
 
 def passed(summary: str, evaluated: int = 0, **metrics: str) -> RuleOutcome:

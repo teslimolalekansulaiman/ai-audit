@@ -685,6 +685,7 @@ async def run_round(
             records_affected=flag_data.records_affected,
             amount_affected=flag_data.amount_affected,
             vat_impact=flag_data.vat_impact,
+            conditional_vat=flag_data.conditional_vat,
             explained_amount=explained,
             observation=definition.observation,
             why_flagged=definition.why_flagged,

@@ -581,6 +581,10 @@ class FlagState(Base):
     amount_affected: Mapped[Decimal | None] = _money(nullable=True)
     #: Omitted, never zeroed, when it cannot reasonably be calculated.
     vat_impact: Mapped[Decimal | None] = _money(nullable=True)
+    #: Tax if the condition the flag states turns out to hold. Stored beside
+    #: vat_impact and never merged into it: one is owed and the other is not,
+    #: and an issue list that added them would rank a question above a debt.
+    conditional_vat: Mapped[Decimal | None] = _money(nullable=True)
     #: For a partial resolution: what the evidence explained, and what remains.
     explained_amount: Mapped[Decimal | None] = _money(nullable=True)
 

@@ -71,6 +71,12 @@ class FlagDefinition:
     superseding_rules: tuple[str, ...] = ()
     #: When False the flag reports no VAT impact rather than a misleading zero.
     vat_impact_calculable: bool = True
+    #: What would have to be true for this flag's figure to be tax, where a
+    #: figure can be computed but is not owed. Written to complete the sentence
+    #: "SAR 44,559.41 if ..." on the card, and declared here rather than in the
+    #: rule so that one flag says it one way however many rules feed it. Empty
+    #: means the flag carries no conditional figure, which is most of them.
+    conditional_vat_condition: str = ""
     regulatory_tags: tuple[str, ...] = ()
     #: Which reconciliation sides this flag *is* the issue for.
     #:
@@ -197,6 +203,7 @@ FLAG_DEFINITIONS: tuple[FlagDefinition, ...] = (
         # Once invoices arrive, what remains unevidenced is the live figure.
         superseding_rules=("EV-INV-001",),
         vat_impact_calculable=False,
+        conditional_vat_condition="these supplies turn out to have been taxable",
         regulatory_tags=("zero rated", "exempt", "export", "evidence"),
     ),
     FlagDefinition(
@@ -238,6 +245,7 @@ FLAG_DEFINITIONS: tuple[FlagDefinition, ...] = (
         # Which side of a split is wrong is exactly what has not been
         # established, so there is no tax to report until it has been.
         vat_impact_calculable=False,
+        conditional_vat_condition="the untaxed lines should have been taxed like the rest",
         regulatory_tags=("tax rate", "zero rated", "exempt", "standard rate"),
     ),
     FlagDefinition(
@@ -549,6 +557,10 @@ class ConsolidatedFlag:
     records_affected: int
     amount_affected: Decimal | None
     vat_impact: Decimal | None
+    #: Tax if the flag's stated condition holds. Never added to vat_impact -
+    #: the two answer different questions and a screen that summed them would
+    #: report a figure nobody could defend.
+    conditional_vat: Decimal | None
     evidence_status: EvidenceStatus
     status: FlagStatus
 
@@ -602,6 +614,18 @@ def consolidate(results: list[ExecutedRule]) -> list[ConsolidatedFlag]:
         else:
             vat_impact = None
 
+        # Only where the flag has said what the figure would be conditional on.
+        # A number on a card with no sentence explaining what it turns on is
+        # read as tax owed, which is the thing this exists not to claim.
+        conditional = None
+        if definition.conditional_vat_condition:
+            possible = [
+                abs(r.outcome.conditional_vat)
+                for r in contributing
+                if r.outcome.conditional_vat is not None
+            ]
+            conditional = quantise(sum(possible, start=Decimal(0))) if possible else None
+
         flags.append(
             ConsolidatedFlag(
                 definition=definition,
@@ -610,6 +634,7 @@ def consolidate(results: list[ExecutedRule]) -> list[ConsolidatedFlag]:
                 records_affected=records,
                 amount_affected=amount,
                 vat_impact=vat_impact,
+                conditional_vat=conditional,
                 evidence_status=EvidenceStatus.ADDITIONAL_REQUIRED
                 if definition.strategies
                 else EvidenceStatus.AVAILABLE,

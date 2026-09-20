@@ -120,12 +120,29 @@ export function IssueDetailPanel({
               </dd>
             </div>
             <div className="bg-white px-3 py-2">
-              <dt className="text-[10px] tracking-wide text-slate-500 uppercase">VAT impact</dt>
-              <dd className="mt-0.5 text-base font-semibold tabular-nums text-rose-700">
-                {flag.vatImpact
-                  ? sar(flag.vatImpact)
-                  : <span className="text-xs font-normal text-slate-500 italic">not calculable</span>}
-              </dd>
+              <dt className="text-[10px] tracking-wide text-slate-500 uppercase">
+                {flag.vatImpact || !flag.conditionalVat ? 'VAT impact' : 'VAT if confirmed'}
+              </dt>
+              {flag.vatImpact ? (
+                <dd className="mt-0.5 text-base font-semibold tabular-nums text-rose-700">
+                  {sar(flag.vatImpact)}
+                </dd>
+              ) : flag.conditionalVat ? (
+                <>
+                  <dd className="mt-0.5 text-base font-semibold tabular-nums text-gold-ink">
+                    {sar(flag.conditionalVat)}
+                  </dd>
+                  {/* The figure is arithmetic; whether it is tax is the
+                      auditor's, and the sentence saying so travels with it. */}
+                  <dd className="mt-0.5 text-[11px] leading-tight text-ink-muted">
+                    if {flag.conditionalCondition}
+                  </dd>
+                </>
+              ) : (
+                <dd className="mt-0.5 text-xs font-normal text-slate-500 italic">
+                  nothing to compute it from
+                </dd>
+              )}
             </div>
             <div className="bg-white px-3 py-2">
               <dt className="text-[10px] tracking-wide text-slate-500 uppercase">Found by</dt>

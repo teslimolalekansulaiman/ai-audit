@@ -423,8 +423,14 @@ def _register_rules(kind: DatasetKind, prefix: str, side: str, tax_id_severity: 
                 for r in zero
             ],
             amount_affected=value,
-            # Deliberately not a VAT impact: it is only an impact if the
-            # treatment turns out to be wrong, which evidence has not shown.
+            # Still not a VAT impact: it is only an impact if the treatment
+            # turns out to be wrong, which evidence has not shown. Carried as a
+            # conditional figure rather than left in a metric, because an issue
+            # with no figure at all sorts below every issue that has one - so
+            # the largest unanswered question on a case sat at the bottom of
+            # its own severity band, under the words "not calculable", which
+            # was not even true: it is calculable, it is just not owed.
+            conditional_vat=hypothetical,
             metrics={
                 "value_at_standard_rate_if_taxable": str(hypothetical),
                 "treatment_status": "UNVALIDATED",
@@ -559,6 +565,7 @@ def _register_rules(kind: DatasetKind, prefix: str, side: str, tax_id_severity: 
             records_evaluated=compared,
             exceptions=exceptions,
             amount_affected=sum_money(e.amount for e in exceptions),
+            conditional_vat=quantise(untaxed * ctx.standard_rate),
             metrics={
                 "lines_compared": str(compared),
                 "lines_not_compared": str(uncomparable),

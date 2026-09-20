@@ -32,6 +32,11 @@ export function AnalysisOverview({
 
   const issues = flags?.flags ?? []
   const exposure = issues.reduce((sum, flag) => sum + Number(flag.vatImpact ?? 0), 0)
+  /* Kept apart from the exposure above and never added to it. One is tax the
+     checks put a figure on; the other is what some of these issues would come
+     to if questions nobody has answered went one way, and a tile summing the
+     two would be a headline figure that no auditor could defend. */
+  const ifConfirmed = issues.reduce((sum, flag) => sum + Number(flag.conditionalVat ?? 0), 0)
   const worst = [...issues]
     .sort((a, b) => Number(b.vatImpact ?? 0) - Number(a.vatImpact ?? 0))
     .slice(0, 3)
@@ -72,7 +77,13 @@ export function AnalysisOverview({
         <Tile
           label="VAT under review"
           value={exposure > 0 ? sar(String(exposure)) : '—'}
-          note={exposure > 0 ? undefined : 'not calculable'}
+          note={
+            exposure > 0
+              ? undefined
+              : ifConfirmed > 0
+                ? `${sar(String(ifConfirmed))} if the open questions go one way`
+                : 'no check put a figure on one'
+          }
           emphasis={exposure > 0}
         />
         <Tile label="Checks that ran" value={total ? `${ran} of ${total}` : '—'} />
@@ -93,8 +104,13 @@ export function AnalysisOverview({
                 <span className="text-xs text-slate-500">
                   {flag.vatImpact ? (
                     <>VAT <Figure value={sar(flag.vatImpact)} className="text-xs text-rose-700" /></>
+                  ) : flag.conditionalVat ? (
+                    <>
+                      <Figure value={sar(flag.conditionalVat)} className="text-xs text-gold-ink" />
+                      {' if confirmed'}
+                    </>
                   ) : (
-                    'impact not calculable'
+                    'no figure'
                   )}
                   {' · '}{count(flag.recordsAffected)} record(s)
                 </span>

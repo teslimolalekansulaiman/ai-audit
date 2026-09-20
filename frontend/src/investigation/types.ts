@@ -804,6 +804,15 @@ export interface FlagRow {
   severity: Severity; status: FlagStatus; transition: Transition; evidenceStatus: EvidenceStatus
   recordsAffected: number; amountAffected: string | null; vatImpact: string | null
   explainedAmount: string | null; firstRaisedRound: number; roundNumber: number; supportingRules: number
+  /**
+   * What the figure would come to as tax if the condition beside it holds.
+   *
+   * Never tax owed, and never to be added to `vatImpact` - the two answer
+   * different questions. It exists because an issue with no figure at all
+   * sorted last and read "not calculable", which was untrue: the arithmetic
+   * was done, it just had nowhere on the card to go.
+   */
+  conditionalVat: string | null; conditionalCondition: string
   /** What was detected, in one sentence. Stated without opening the card. */
   observation: string; recommendedStep: string
   /** Which kinds of check reached this issue: Rule, Reconciliation, and so on. */
