@@ -38,7 +38,11 @@ from app.domain.documents import DocumentKind
 from app.investigation import readings, receipts
 from app.investigation.enums import DatasetKind, ParseStatus
 from app.investigation.models import BankLine, Dataset, ReceiptReading, RegisterRow
-from app.investigation.questions import DEDUCTIBILITY_QUESTION_KEY, RECEIPT_QUESTION_KEY
+from app.investigation.questions import (
+    COHERENCE_QUESTION_KEY,
+    DEDUCTIBILITY_QUESTION_KEY,
+    RECEIPT_QUESTION_KEY,
+)
 from app.models import AuditCase, CaseDocument, Taxpayer
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -118,8 +122,8 @@ class TestEveryReadingRuleCarriesItsRule:
             assert rule.action == source.action
             assert rule.reference == source.reference
 
-    def test_the_two_rules_this_platform_can_settle_by_reading(self):
-        assert [rule.number for rule in readings.rules()] == ["15", "22"]
+    def test_the_rules_this_platform_can_settle_by_reading(self):
+        assert [rule.number for rule in readings.rules()] == ["15", "16", "22", "24", "26"]
 
     def test_article_50_is_on_the_purchases_rule(self):
         """The question the whole tab exists to answer: which finding is the
@@ -143,36 +147,45 @@ class TestEveryReadingRuleCarriesItsRule:
     def test_the_source_of_every_citation_is_the_schedule(self):
         assert readings.SCHEDULE == rule_schedule.SOURCE
 
-    def test_every_rule_says_what_it_reads_and_what_it_feeds(self):
-        """A rule that named neither would be a queue with no visible purpose,
-        which is what the old panels were."""
+    def test_every_question_says_what_it_reads_and_what_it_feeds(self):
+        """A question that named neither would be a queue with no visible
+        purpose, which is what the old panels were."""
         for rule in readings.rules():
-            assert rule.population.strip()
-            assert rule.feeds.strip()
+            assert rule.questions, f"rule {rule.number} asks nothing"
+            for question in rule.questions:
+                assert question.asking.strip()
+                assert question.feeds.strip()
+                # None where the question has a service of its own; a label
+                # otherwise, because a queue has to say what it is a queue of.
+                assert question.population is None or question.population.label.strip()
 
     def test_every_answer_states_its_effect(self):
         """The half that was missing. An auditor who agrees sixty-seven readings
         without being told a round has to run concludes the platform ignored
         them."""
         for rule in readings.rules():
-            assert rule.answers, f"rule {rule.number} offers nothing to say"
-            for answer in rule.answers:
-                assert answer.label.strip()
-                assert answer.effect.strip()
-                assert answer.effect != answer.label
+            for question in rule.questions:
+                assert question.answers, f"rule {rule.number} offers nothing to say"
+                for answer in question.answers:
+                    assert answer.label.strip()
+                    assert answer.effect.strip()
+                    assert answer.effect != answer.label
 
-    def test_every_rule_offers_a_way_to_say_it_could_not_be_told(self):
+    def test_every_question_offers_a_way_to_say_it_could_not_be_told(self):
         """Rule 1's other half. A vocabulary that cannot declare itself
         incomplete reports a false pass, and that holds for an auditor's
         vocabulary as much as for a word list's."""
         for rule in readings.rules():
-            assert "UNCLEAR" in {answer.value for answer in rule.answers}
+            for question in rule.questions:
+                assert "UNCLEAR" in {answer.value for answer in question.answers}
 
     def test_no_rule_names_a_taxpayer_a_sector_or_a_language(self):
         forbidden = ("school", "kindergarten", "arabic", "gift", "party")
         for rule in readings.rules():
-            text = f"{rule.title} {rule.population} {rule.feeds}".lower()
-            text += " ".join(f"{a.label} {a.effect}" for a in rule.answers).lower()
+            text = rule.title.lower()
+            for question in rule.questions:
+                text += f" {question.asking} {question.feeds}".lower()
+                text += " ".join(f"{a.label} {a.effect}" for a in question.answers).lower()
             for word in forbidden:
                 assert word not in text, f"rule {rule.number} names {word!r}"
 
@@ -189,9 +202,16 @@ class TestNoQuestionReachesAnAuditorWithoutARule:
         for key in (receipts.RECEIPT_QUESTION_KEY, deductibility.DEDUCTIBILITY_QUESTION_KEY):
             assert readings.rule_for(key) is not None, f"{key} asks with no rule behind it"
 
-    def test_no_two_rules_claim_the_same_question(self):
-        keys = [rule.key for rule in readings.rules()]
-        assert len(keys) == len(set(keys))
+    def test_no_rule_asks_the_same_question_twice(self):
+        """Within a rule. *Across* rules a shared question is the point: rules
+        15, 24 and 26 all ask whether input tax is restricted, of different
+        populations, and a wording that appears in two of them is answered
+        once - which is what filing readings by question rather than by rule
+        buys. Two identical questions on one rule would just be two piles of
+        the same buttons."""
+        for rule in readings.rules():
+            keys = [question.key for question in rule.questions]
+            assert len(keys) == len(set(keys)), f"rule {rule.number} asks one question twice"
 
 
 # ------------------------------------------------------------------ the view
@@ -286,6 +306,17 @@ async def _with_deposits(session, case, wordings: list[str]) -> None:
     await session.flush()
 
 
+def asked(view, number: str, key: str):
+    """One rule's one question, from the view.
+
+    Rules ask more than one thing now - 24 and 26 state both an Article 50
+    consequence and an Article 49 one - so a rule's counts live on its
+    questions rather than on the rule.
+    """
+    rule = next(entry for entry in view if entry.number == number)
+    return next(question for question in rule.questions if question.key == key)
+
+
 @pytest.mark.asyncio
 class TestWhatThisCaseCanActuallyWork:
     async def test_a_rule_whose_document_is_missing_is_shown_with_the_reason(self, session):
@@ -295,39 +326,48 @@ class TestWhatThisCaseCanActuallyWork:
         case = await _case(session, "VAT-2026-09701")
         view = await readings.view(session, case.id)
 
-        assert [rule.number for rule in view] == ["15", "22"]
+        assert [rule.number for rule in view] == ["15", "16", "22", "24", "26"]
         for rule in view:
-            assert rule.available is False
-            assert rule.unavailable_reason
-            assert rule.awaiting == 0
+            for question in rule.questions:
+                assert question.available is False
+                assert question.unavailable_reason
+                assert question.awaiting == 0
 
     async def test_the_reason_names_the_document_that_would_buy_the_rule(self, session):
         case = await _case(session, "VAT-2026-09702")
-        view = {rule.number: rule for rule in await readings.view(session, case.id)}
+        view = await readings.view(session, case.id)
 
-        assert "purchase register" in view["15"].unavailable_reason.lower()
-        assert "bank statement" in view["22"].unavailable_reason.lower()
+        def reason(number: str, key: str) -> str:
+            return asked(view, number, key).unavailable_reason.lower()
+
+        assert "purchase register" in reason("15", DEDUCTIBILITY_QUESTION_KEY)
+        assert "bank statement" in reason("22", RECEIPT_QUESTION_KEY)
+        assert "import declarations" in reason("24", DEDUCTIBILITY_QUESTION_KEY)
 
     async def test_a_case_with_a_register_is_waiting_on_its_wordings(self, session):
         case = await _case(session, "VAT-2026-09703")
         await _with_purchases(session, case, ARABIC_PURCHASES)
-        view = {rule.number: rule for rule in await readings.view(session, case.id)}
+        view = await readings.view(session, case.id)
 
-        assert view["15"].available is True
-        assert view["15"].unavailable_reason == ""
-        assert view["15"].awaiting == len(ARABIC_PURCHASES)
-        assert view["15"].settled == 0
-        # And the other rule is still honest about its own missing document.
-        assert view["22"].available is False
+        restricted = asked(view, "15", DEDUCTIBILITY_QUESTION_KEY)
+        assert restricted.available is True
+        assert restricted.unavailable_reason == ""
+        assert restricted.awaiting == len(ARABIC_PURCHASES)
+        assert restricted.settled == 0
+        # The same register, a second question, its own queue: rule 16 asks
+        # whether these are what this business buys, which rule 15 does not.
+        assert asked(view, "16", COHERENCE_QUESTION_KEY).awaiting == len(ARABIC_PURCHASES)
+        # And the other rules are still honest about their missing documents.
+        assert asked(view, "22", RECEIPT_QUESTION_KEY).available is False
 
     async def test_it_counts_wordings_and_not_rows(self, session):
         """Rule 4 at this layer: one decision per distinct wording, however many
         lines carry it."""
         case = await _case(session, "VAT-2026-09704")
         await _with_purchases(session, case, [ARABIC_PURCHASES[0]] * 5 + [ARABIC_PURCHASES[1]])
-        view = {rule.number: rule for rule in await readings.view(session, case.id)}
+        view = await readings.view(session, case.id)
 
-        assert view["15"].awaiting == 2
+        assert asked(view, "15", DEDUCTIBILITY_QUESTION_KEY).awaiting == 2
 
     async def test_the_count_is_the_one_the_service_owns(self, session):
         """Three screens computing "how many are outstanding" three ways is
@@ -338,10 +378,14 @@ class TestWhatThisCaseCanActuallyWork:
         case = await _case(session, "VAT-2026-09705")
         await _with_purchases(session, case, ARABIC_PURCHASES)
         await _with_deposits(session, case, ARABIC_DEPOSITS)
-        view = {rule.number: rule for rule in await readings.view(session, case.id)}
+        view = await readings.view(session, case.id)
 
-        assert view["15"].awaiting == await deductibility_service.pending(session, case.id)
-        assert view["22"].awaiting == await receipts_service.pending(session, case.id)
+        assert asked(view, "15", DEDUCTIBILITY_QUESTION_KEY).awaiting == await deductibility_service.pending(
+            session, case.id
+        )
+        assert asked(view, "22", RECEIPT_QUESTION_KEY).awaiting == await receipts_service.pending(
+            session, case.id
+        )
 
     async def test_an_agreed_reading_naming_an_account_nobody_holds_is_still_outstanding(self, session):
         """The rule this screen could not have guessed, and the reason it asks
@@ -368,21 +412,23 @@ class TestWhatThisCaseCanActuallyWork:
             )
         await session.flush()
 
-        view = {rule.number: rule for rule in await readings.view(session, case.id)}
-        assert view["22"].settled == len(ARABIC_DEPOSITS)
-        assert view["22"].awaiting == 1, "the account nobody established is the decision"
+        view = await readings.view(session, case.id)
+        deposits = asked(view, "22", RECEIPT_QUESTION_KEY)
+        assert deposits.settled == len(ARABIC_DEPOSITS)
+        assert deposits.awaiting == 1, "the account nobody established is the decision"
 
     async def test_the_view_carries_the_rule_and_the_article(self, session):
         """The whole point of the screen, through the schema an auditor sees."""
         case = await _case(session, "VAT-2026-09706")
         await _with_purchases(session, case, ARABIC_PURCHASES)
-        view = {rule.number: rule for rule in await readings.view(session, case.id)}
+        view = await readings.view(session, case.id)
+        rule = next(entry for entry in view if entry.number == "15")
 
-        assert view["15"].article == "Article 50"
-        assert view["15"].instrument == "Implementing Regulations"
-        assert view["15"].rule_text == rule_schedule.row("15").rule
-        assert view["15"].action == rule_schedule.row("15").action
-        assert {answer.value for answer in view["15"].answers} == {
+        assert rule.article == "Article 50"
+        assert rule.instrument == "Implementing Regulations"
+        assert rule.rule_text == rule_schedule.row("15").rule
+        assert rule.action == rule_schedule.row("15").action
+        assert {answer.value for answer in asked(view, "15", DEDUCTIBILITY_QUESTION_KEY).answers} == {
             "ENGAGES",
             "NOT_ENGAGED",
             "UNCLEAR",
@@ -410,29 +456,35 @@ class TestTheScreenAnAuditorOpens:
     async def test_the_route_answers_with_every_rule(self, client, case_id):
         got = await client.get(f"/api/cases/{case_id}/investigation/readings")
         assert got.status_code == 200
-        assert [rule["number"] for rule in got.json()["rules"]] == ["15", "22"]
+        assert [rule["number"] for rule in got.json()["rules"]] == ["15", "16", "22", "24", "26"]
 
     async def test_it_carries_the_rule_the_article_and_the_answers(self, client, case_id):
         got = await client.get(f"/api/cases/{case_id}/investigation/readings")
         rules = {rule["number"]: rule for rule in got.json()["rules"]}
+        question = next(
+            asking for asking in rules["15"]["questions"] if asking["key"] == DEDUCTIBILITY_QUESTION_KEY
+        )
 
         assert rules["15"]["article"] == "Article 50"
         assert rules["15"]["instrument"] == "Implementing Regulations"
         assert rules["15"]["rule_text"] == rule_schedule.row("15").rule
         assert rules["15"]["action"] == rule_schedule.row("15").action
-        assert rules["15"]["feeds"]
-        assert [answer["effect"] for answer in rules["15"]["answers"]] == [
-            answer.effect for answer in readings.rules()[0].answers
+        assert question["feeds"]
+        assert [answer["effect"] for answer in question["answers"]] == [
+            answer.effect for answer in readings.question_for(DEDUCTIBILITY_QUESTION_KEY).answers
         ]
 
     async def test_a_case_with_nothing_attached_says_what_is_missing(self, client, case_id):
-        """Rather than an empty screen. Nothing is attached, so both rules are
-        unavailable - and each names the document that would open it."""
+        """Rather than an empty screen. Nothing is attached, so every question
+        is unavailable - and each names the document that would open it."""
         got = await client.get(f"/api/cases/{case_id}/investigation/readings")
+        assert got.json()["rules"]
         for rule in got.json()["rules"]:
-            assert rule["available"] is False
-            assert rule["unavailable_reason"]
-            assert rule["awaiting"] == 0
+            assert rule["questions"], f"rule {rule['number']} asks nothing"
+            for question in rule["questions"]:
+                assert question["available"] is False
+                assert question["unavailable_reason"]
+                assert question["awaiting"] == 0
 
     async def test_it_calls_no_model(self, client, case_id, monkeypatch):
         import app.llm.service as llm_service

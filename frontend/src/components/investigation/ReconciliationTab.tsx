@@ -1,14 +1,13 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import { humanise, sar } from '../../investigation/display'
 import type {
-  Breakdown, DocumentObservation, HeldCause, LineComparison, MatchState, Provisional,
+  Breakdown, HeldCause, LineComparison, MatchState, Provisional,
   Reconciliation, ReconciliationSide, ReconciliationView, Unlock,
 } from '../../investigation/types'
 import { ChevronIcon } from '../Icons'
 import { StateNotice } from '../StateNotice'
 import { ExceptionLog } from './ExceptionLog'
-import { LooseObservations } from './DocumentObservations'
 import { Chip, Figure, Notice } from './primitives'
 import { EffectiveRate, QuestionChip } from './ReconciliationFigures'
 import { SplitShape } from './SplitShape'
@@ -51,24 +50,26 @@ export function ReconciliationTab({ caseId, round, view, onClassifyAccounts }: {
   const overview = sides.find((side) => side.side === 'OVERVIEW') ?? null
   const halves = sides.filter((side) => side.side !== 'OVERVIEW')
 
-  /**
-   * What the documents behind these bridges are.
+  /*
+   * No banner of document observations here any more.
    *
-   * A scrubbed purchase register is why the input-VAT reconciliation is short
-   * of the rows it would otherwise have tested, and REC-INP-002 is one of the
-   * checks the observation qualifies. Showing the difference and withholding
-   * the reason for it would be the false pass the engine exists to refuse - so
-   * it leads the screen here rather than sitting inside the collapsed rule log
-   * at the bottom, which is the only place the log renders on a case that has
-   * bridges at all.
+   * It led this screen on the argument that a scrubbed purchase register is
+   * why the input-VAT reconciliation is short of rows, and that showing a
+   * difference while withholding the reason for it is the false pass the
+   * engine exists to refuse. The reason is sound and the placement was not:
+   * every finding on this screen already carries the limitation that explains
+   * it, on the finding, through `qualifiedBy`. The banner was a second copy of
+   * that sentence, hoisted above comparisons it mostly had nothing to do with,
+   * and it was never chosen - it was the fallback for an observation with no
+   * card, and every observation fell through to it.
+   *
+   * What each file *is* belongs on that file's own card. They are on the
+   * validation screen now, pinned to the top of their document's section,
+   * beside the checks that read it.
    */
-  const [observations, setObservations] = useState<DocumentObservation[]>([])
-  const takeObservations = useCallback((found: DocumentObservation[]) => setObservations(found), [])
 
   return (
     <div className="space-y-6">
-      <LooseObservations observations={observations} />
-
       {sides.length === 0 ? null : (
         <div className="space-y-4">
           {/* 1 - The answer. */}
@@ -116,7 +117,6 @@ export function ReconciliationTab({ caseId, round, view, onClassifyAccounts }: {
               <ExceptionLog
                 caseId={caseId}
                 phase={2}
-                onObservations={takeObservations}
                 emptyTitle="Nothing to reconcile yet"
                 emptyMessage="A reconciliation needs both sides. Attach the VAT return and a register to start, then the bank statement and trial balance for the rest."
               />
@@ -129,7 +129,6 @@ export function ReconciliationTab({ caseId, round, view, onClassifyAccounts }: {
         <ExceptionLog
           caseId={caseId}
           phase={2}
-          onObservations={takeObservations}
           emptyTitle="Nothing to reconcile yet"
           emptyMessage="A reconciliation needs both sides. Attach the VAT return and a register to start, then the bank statement and trial balance for the rest."
         />

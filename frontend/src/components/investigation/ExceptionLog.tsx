@@ -23,7 +23,7 @@ import {
   count, documentLabel, humanise, sar,
 } from '../../investigation/display'
 import type {
-  ConsolidatedIssue, DocumentCoverage, DocumentObservation, ExceptionLogView, ExceptionStatus,
+  ConsolidatedIssue, DocumentCoverage, ExceptionLogView, ExceptionStatus,
   PendingRule, RuleOutcome, SpecException, ValidationSection,
 } from '../../investigation/types'
 import { ChevronIcon } from '../Icons'
@@ -50,7 +50,6 @@ export function ExceptionLog({
   emptyTitle,
   emptyMessage,
   part = 'all',
-  onObservations,
   sections,
 }: {
   caseId: string
@@ -58,15 +57,6 @@ export function ExceptionLog({
   emptyTitle: string
   emptyMessage: string
   part?: LogPart
-  /**
-   * Hands out the document observations this fetch already carried.
-   *
-   * What a file *is* belongs on that file's own card, not in a banner above
-   * every card. Passing them up rather than fetching them again where they are
-   * shown matters: this fetch re-runs the rulebook, and a second one to
-   * position a sentence would run it twice per page load.
-   */
-  onObservations?: (observations: DocumentObservation[]) => void
   /**
    * Every check this round ran, by section. Supplied only by the validation
    * screen, and what turns this component's lead half from a list of
@@ -104,11 +94,6 @@ export function ExceptionLog({
       cancelled = true
     }
   }, [caseId, phase, runs])
-
-  const observations = view?.observations
-  useEffect(() => {
-    if (observations) onObservations?.(observations)
-  }, [observations, onObservations])
 
   if (error) {
     return <Notice tone="warn">{error}</Notice>
@@ -148,6 +133,7 @@ export function ExceptionLog({
           caseId={caseId}
           sections={sections}
           issues={liveIssues}
+          observations={view.observations ?? []}
           members={byId}
           onDecided={reload}
         />

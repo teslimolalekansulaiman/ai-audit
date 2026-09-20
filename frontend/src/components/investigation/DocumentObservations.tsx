@@ -120,22 +120,3 @@ export function ObservationRow({
     </div>
   )
 }
-
-/**
- * Observations with nowhere else to go, boxed on their own.
- *
- * A section with no rule results is never rendered, so a document can be
- * attached, be observed, and have no card to put the observation on - and the
- * VAT return is exactly that case today, since no rule carries its category any
- * more. This is what stands between that and total silence.
- */
-export function LooseObservations({ observations }: { observations: DocumentObservation[] }) {
-  if (observations.length === 0) return null
-  return (
-    <div className="overflow-hidden rounded-xl border border-amber-200">
-      {observations.map((observation, index) => (
-        <ObservationRow key={index} observation={observation} document />
-      ))}
-    </div>
-  )
-}
