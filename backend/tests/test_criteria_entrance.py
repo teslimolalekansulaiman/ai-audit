@@ -87,6 +87,12 @@ class TestARuleReachesTheSameCode:
             "obligation",
             "criteria",
             "disqualifying",
+            # Facts the caller already holds that the line does not state - the
+            # accounts a taxpayer is known to hold, for instance. A
+            # disqualifying fact the reader cannot evaluate is one it can only
+            # ignore, which is how seventy deposits saying "internal transfer"
+            # came back as consideration for a supply.
+            "established",
             "activities",
             "lines",
         }

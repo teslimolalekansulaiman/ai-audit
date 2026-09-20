@@ -35,11 +35,11 @@ class Raises:
     """A model service that is not there, which is what an unset key looks like."""
 
     async def complete(self, *args, **kwargs):
-        raise StandInError("no adapter configured")
+        raise StandInError("no adapter configured", stand_in=True)
 
     def __getattr__(self, name):
         async def _stand_in(*args, **kwargs):
-            raise StandInError("no adapter configured")
+            raise StandInError("no adapter configured", stand_in=True)
 
         return _stand_in
 
@@ -102,7 +102,7 @@ class TestEveryOutcomeIsNamed:
 
     async def test_a_missing_model_is_an_outcome_and_not_an_exception(self, session, case, monkeypatch):
         async def _no_model(*args, **kwargs):
-            raise StandInError("no adapter configured")
+            raise StandInError("no adapter configured", stand_in=True)
 
         monkeypatch.setattr(deductibility_service, "apply_criteria", _no_model)
         monkeypatch.setattr(deductibility_service, "_purchase_rows", _one_purchase_row, raising=True)
@@ -116,7 +116,7 @@ class TestEveryOutcomeIsNamed:
         the auditor needs to know that the reach is a word list, not a reading."""
 
         async def _no_model(*args, **kwargs):
-            raise StandInError("no adapter configured")
+            raise StandInError("no adapter configured", stand_in=True)
 
         monkeypatch.setattr(deductibility_service, "apply_criteria", _no_model)
         monkeypatch.setattr(deductibility_service, "_purchase_rows", _one_purchase_row, raising=True)
