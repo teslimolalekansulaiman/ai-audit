@@ -40,6 +40,7 @@ questions answered, never to answers without evidence.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from collections.abc import Iterable, Sequence
@@ -246,18 +247,58 @@ async def run(
         if not queue:
             outcome.note = "Every question raised has either been worked already or settled."
         gathering = await narrative.gather(session, case_id)
-        for record_ in queue:
-            await _work_one(
-                session,
-                record_,
-                context=context,
-                gathering=gathering,
-                llm=llm,
-                tools=tools,
-                run=record,
-                actor=actor,
+        # The questions are worked at once rather than in turn. Each is a chain
+        # of model calls - investigator, evidence reviewer, challenger, and the
+        # lawyer where a corpus is connected - and six of those one after
+        # another is the round's whole cost. They are independent of each
+        # other: no question reads another's answer, and the queue was already
+        # ordered and capped before any of them started.
+        #
+        # Inside a chain nothing moves. The challenger is given the claim and
+        # the evidence and never the reasoning that produced them, so it has to
+        # follow both; the decision is arithmetic over what the probe measured
+        # and what the challenger could not exclude. Only the order between
+        # questions was ever incidental.
+        #
+        # One session serves them all, and the round stays one transaction,
+        # because the only awaits that reach the database are the tool calls -
+        # _store and _persist_readings stage objects with session.add, which is
+        # synchronous and cannot interleave. Those tool calls take the lock
+        # below; the model calls, which are the time, do not.
+        db = asyncio.Lock()
+        worked = await asyncio.gather(
+            *(
+                _work_one(
+                    session,
+                    record_,
+                    context=context,
+                    gathering=gathering,
+                    llm=llm,
+                    tools=tools,
+                    run=record,
+                    actor=actor,
+                    db=db,
+                )
+                for record_ in queue
+            ),
+            return_exceptions=True,
+        )
+        # A question whose chain failed leaves the others standing. It is
+        # re-raised only if every one of them failed, because that is a
+        # condition of the run rather than of a question - and the handlers
+        # below are written for exactly that.
+        failures = [item for item in worked if isinstance(item, BaseException)]
+        outcome.worked.extend(
+            record_ for record_, item in zip(queue, worked, strict=True)
+            if not isinstance(item, BaseException)
+        )
+        if failures and not outcome.worked:
+            raise failures[0]
+        if failures:
+            outcome.note = (
+                f"{len(failures)} of {len(queue)} questions could not be worked; "
+                "the rest were. The failures are on the run's record."
             )
-            outcome.worked.append(record_)
         record.hypotheses = len(outcome.worked)
         record.status = AgentRunStatus.COMPLETED
     except NoModel as error:
@@ -314,8 +355,19 @@ async def _work_one(
     tools: ToolContext,
     run: AgentRun,
     actor: str,
+    db: asyncio.Lock | None = None,
 ) -> None:
-    """One question, put to each specialist separately, then decided in Python."""
+    """One question, put to each specialist separately, then decided in Python.
+
+    ``db`` serialises the two awaits that reach the database - the probe and
+    the regulation search, both of which query through the shared session -
+    when several questions are worked at once. An ``AsyncSession`` serves one
+    operation at a time, so without it two overlapping tool calls interleave on
+    a single cursor. The model calls are deliberately outside it: they are the
+    cost, and they have no business holding a database lock for a minute and a
+    half.
+    """
+    db = db or asyncio.Lock()
     case_ref = context.case.case_number
 
     # 1 - the investigator. What would explain this, and what would test it.
@@ -358,7 +410,8 @@ async def _work_one(
     )
 
     # 2 - the engine. The model never supplies the figure.
-    call = await _measure(tools, chosen)
+    async with db:
+        call = await _measure(tools, chosen)
     tests = _measurements(call)
 
     # 3 - the evidence reviewer, on the records' own descriptions. A separate
@@ -406,7 +459,8 @@ async def _work_one(
     # not move the state. Whether the taxpayer complied is a legal question and
     # a legal answer here would be a conclusion nobody measured - so its output
     # is an assessment on the file, for the auditor, and nothing more.
-    law = await _law(llm, record, tools, context)
+    async with db:
+        law = await _law(llm, record, tools, context)
     if law is not None:
         _store(
             session,
