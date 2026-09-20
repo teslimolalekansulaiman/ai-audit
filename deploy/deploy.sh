@@ -189,19 +189,31 @@ if [ "${ENVIRONMENT}" = "stable" ] && [ "${ASSUME_YES}" != "true" ]; then
 fi
 
 RUN_SA_SUB="${RUN_SA}"
+# Pipe-delimited, and not comma-delimited, because one of these values is
+# itself a comma-separated list. gcloud reads --substitutions as a dictionary
+# whose pairs are separated by commas, so a capability list of
+# "json_output,document_understanding,temperature" is read as three entries and
+# the second one - having no "=" in it - is rejected:
+#
+#   argument --substitutions: Bad syntax for dict arg: [document_understanding]
+#
+# The ^DELIM^ prefix is gcloud's own escape for exactly this: it names the
+# separator for the rest of the argument. A pipe, because nothing passed here
+# can contain one - these are model names, URLs, integers and capability
+# names, and a URL's "://" is not a delimiter under any of them.
 gcloud builds submit "${ROOT}" --config "${HERE}/cloudbuild.sidecar.yaml" \
-  --substitutions=SHORT_SHA="${SHA}",_REGION="${REGION}",_REPO="${REPO}",\
-_SERVICE="${SERVICE}",_MIGRATE_JOB="${MIGRATE_JOB}",_SQL_INSTANCE="${SQL_INSTANCE}",\
-_DB_SECRET="${DB_SECRET}",_RUN_SA="${RUN_SA_SUB}",_NETWORK="${NETWORK}",_SUBNET="${SUBNET}",\
-_MAX_INSTANCES="${MAX_INSTANCES}",_INVOKER="${MEMBER}",_IAP="${IAP_SETTING}",\
-_LLM_BASE_URL="${LLM_BASE_URL}",_LLM_SECRET="${LLM_SECRET}",\
-_GENERATION_MODEL="${GENERATION_MODEL}",_MAX_OUTPUT_TOKENS="${MAX_OUTPUT_TOKENS}",\
-_CAPABILITIES="${CAPABILITIES}",_REASONING_EFFORT="${REASONING_EFFORT}",\
-_EMBEDDING_BASE_URL="${EMBEDDING_BASE_URL}",_EMBEDDING_MODEL="${EMBEDDING_MODEL}",\
-_EMBEDDING_DIMENSIONS="${EMBEDDING_DIMENSIONS}",\
-_EMBEDDING_BATCH_SIZE="${EMBEDDING_BATCH_SIZE}",\
-_EMBEDDING_CONCURRENCY="${EMBEDDING_CONCURRENCY}",\
-_APP_CPU="${APP_CPU}",_APP_MEMORY="${APP_MEMORY}"
+  --substitutions="^|^SHORT_SHA=${SHA}|_REGION=${REGION}|_REPO=${REPO}\
+|_SERVICE=${SERVICE}|_MIGRATE_JOB=${MIGRATE_JOB}|_SQL_INSTANCE=${SQL_INSTANCE}\
+|_DB_SECRET=${DB_SECRET}|_RUN_SA=${RUN_SA_SUB}|_NETWORK=${NETWORK}|_SUBNET=${SUBNET}\
+|_MAX_INSTANCES=${MAX_INSTANCES}|_INVOKER=${MEMBER}|_IAP=${IAP_SETTING}\
+|_LLM_BASE_URL=${LLM_BASE_URL}|_LLM_SECRET=${LLM_SECRET}\
+|_GENERATION_MODEL=${GENERATION_MODEL}|_MAX_OUTPUT_TOKENS=${MAX_OUTPUT_TOKENS}\
+|_CAPABILITIES=${CAPABILITIES}|_REASONING_EFFORT=${REASONING_EFFORT}\
+|_EMBEDDING_BASE_URL=${EMBEDDING_BASE_URL}|_EMBEDDING_MODEL=${EMBEDDING_MODEL}\
+|_EMBEDDING_DIMENSIONS=${EMBEDDING_DIMENSIONS}\
+|_EMBEDDING_BATCH_SIZE=${EMBEDDING_BATCH_SIZE}\
+|_EMBEDDING_CONCURRENCY=${EMBEDDING_CONCURRENCY}\
+|_APP_CPU=${APP_CPU}|_APP_MEMORY=${APP_MEMORY}"
 
 # Only on creation. On every later deploy the annotation is carried through by
 # the build itself, and re-running this would be two more minutes for nothing.
