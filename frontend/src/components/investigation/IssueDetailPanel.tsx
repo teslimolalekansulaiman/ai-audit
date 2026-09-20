@@ -11,6 +11,7 @@ import type {
 } from '../../investigation/types'
 import { CloseIcon } from '../Icons'
 import { StateNotice } from '../StateNotice'
+import { PeriodStrip } from './PeriodStrip'
 import { Chip, Figure, ModelText } from './primitives'
 
 /**
@@ -218,7 +219,16 @@ export function IssueDetailPanel({
                   title="The transactions"
                   aside={`${count(Math.min(detail.exceptions.length, 20))} of ${count(detail.exceptions.length)} shown`}
                 >
-                  <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+                  {/* Every dated row, not the twenty the table shows: the
+                      question the picture answers is whether this is a handful
+                      of late invoices or a whole file filed against the wrong
+                      quarter, and a strip drawn from the first twenty cannot
+                      tell the two apart. It draws itself only where the rows
+                      carry a period to place them against, so nothing here has
+                      to know which checks are about dates. */}
+                  <PeriodStrip rows={detail.exceptions} />
+
+                  <div className="mt-3 overflow-x-auto rounded-lg border border-slate-200 bg-white">
                     <table className="w-full min-w-[480px] text-left text-xs">
                       <thead className="bg-slate-50 text-[10px] tracking-wide text-slate-500 uppercase">
                         <tr>
