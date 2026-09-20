@@ -24,8 +24,8 @@ from __future__ import annotations
 from decimal import Decimal
 
 from ...domain.money import quantise
-from ...investigation.deductibility import DEDUCTIBILITY_QUESTION_KEY
 from ...investigation.enums import DatasetKind
+from ...investigation.questions import DEDUCTIBILITY_QUESTION_KEY
 from ..engine import Failure, Outcome, failures, not_run
 from ..registry import RegisterView, RuleContext
 from ..rulebook import SpecRule, implements, standard_rate

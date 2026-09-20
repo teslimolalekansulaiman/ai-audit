@@ -7,6 +7,8 @@ import type {
 } from '../../investigation/types'
 import { StateNotice } from '../StateNotice'
 import { AnalysisOverview } from './AnalysisOverview'
+import { ReadingsTab } from './ReadingsTab'
+import { SectionChips } from './primitives'
 import { InvestigationSection } from './InvestigationSection'
 import { QuestionsPanel } from './QuestionsPanel'
 import { ReconciliationTab } from './ReconciliationTab'
@@ -26,6 +28,7 @@ export function AnalysisTab({
   round,
   section,
   onSelectSection,
+  decisionsWaiting = 0,
   hasRounds,
   kindOptions = [],
   onRaiseFinding,
@@ -38,6 +41,9 @@ export function AnalysisTab({
   round: number | null
   section: AnalysisSectionKey
   onSelectSection: (section: AnalysisSectionKey) => void
+  //: Decisions the Readings section is waiting on, counted by the summary so
+  //  the chip, the tab badge and the panels cannot disagree.
+  decisionsWaiting?: number
   hasRounds: boolean
   //: For the document picker behind "ask for a document" on an issue. The
   //  workspace already holds this fixed list, so it is passed down rather than
@@ -104,24 +110,19 @@ export function AnalysisTab({
       {/* Chips rather than a segmented control. The case nav above is already a
           filled segmented control and the tab bar between them is underlined;
           a third level copying the first reads as the same control moved, and
-          both of them have a button labelled "Investigation". */}
-      <nav className="flex flex-wrap items-center gap-1.5" aria-label="Analysis sections">
-        {ANALYSIS_SECTIONS.map((entry) => (
-          <button
-            key={entry.key}
-            type="button"
-            onClick={() => onSelectSection(entry.key)}
-            aria-current={section === entry.key ? 'page' : undefined}
-            className={`rounded-full px-3 py-1 text-xs font-medium transition ${
-              section === entry.key
-                ? 'is-selected'
-                : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:text-slate-900 hover:ring-slate-300'
-            }`}
-          >
-            {entry.label}
-          </button>
-        ))}
-      </nav>
+          both of them have a button labelled "Investigation".
+
+          The count on Readings is the one thing that says a section is waiting
+          on somebody. Without it the only way to discover sixty-seven
+          outstanding decisions is to open the section holding them, which is
+          the thing you would have to already know about. */}
+      <SectionChips
+        label="Analysis sections"
+        sections={ANALYSIS_SECTIONS}
+        active={section}
+        onSelect={onSelectSection}
+        waiting={{ readings: decisionsWaiting }}
+      />
 
       {error ? <StateNotice tone="error" title="Could not load" message={error} /> : null}
 
@@ -135,6 +136,13 @@ export function AnalysisTab({
         validation
           ? <ValidationTab caseId={caseId} round={round} view={validation} />
           : <StateNotice tone="loading" title="Loading" message="Fetching the checks." />
+      ) : null}
+
+      {/* Between the checks and the comparisons: several of both wait on these
+          before they can conclude, and an auditor who has not settled them
+          reads NOT_RUN as a thin file rather than as an unanswered question. */}
+      {section === 'readings' ? (
+        <ReadingsTab caseId={caseId} onRefresh={onRefresh} />
       ) : null}
 
       {section === 'reconciliation' ? (

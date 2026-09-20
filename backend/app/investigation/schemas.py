@@ -214,6 +214,38 @@ class RoundSummary(Model):
     summary: dict
 
 
+class ReadingAnswer(Model):
+    """One thing the auditor can say, and what it does to the check."""
+
+    value: str
+    label: str
+    effect: str
+
+
+class ReadingRuleOut(Model):
+    """One rule that reaches its answer by reading the file's own words."""
+
+    number: str
+    key: str
+    title: str
+    instrument: str
+    article: str
+    rule_text: str
+    action: str
+    population: str
+    feeds: str
+    #: Whether the population is on this case, and why not where it is absent.
+    available: bool = False
+    unavailable_reason: str = ""
+    awaiting: int = 0
+    settled: int = 0
+    answers: list[ReadingAnswer] = []
+
+
+class ReadingsView(Model):
+    rules: list[ReadingRuleOut] = []
+
+
 class PendingDecisions(Model):
     """What is waiting on the auditor, by queue.
 

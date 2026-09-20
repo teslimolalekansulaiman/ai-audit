@@ -41,7 +41,7 @@ from ..investigation.enums import (
     ReconciliationKind,
     ReconciliationStatus,
 )
-from ..investigation.receipts import RECEIPT_QUESTION_KEY
+from ..investigation.questions import RECEIPT_QUESTION_KEY
 from .recon_catalogue import CATALOGUE, Blocker, Precondition, ReconSpec
 from .reconciliation import Bridge
 from .registry import RuleContext

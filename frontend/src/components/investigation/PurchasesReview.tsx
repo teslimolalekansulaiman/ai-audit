@@ -104,7 +104,18 @@ const RTL = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF\
 /** How many of a group to draw before the rest go behind a count. */
 const SHOWN = 15
 
-export function PurchasesReview({ caseId, onSettled }: { caseId: string; onSettled?: () => void }) {
+export function PurchasesReview({
+  caseId,
+  onSettled,
+  /** Set by a host that already draws a frame and names the question - the
+   *  rule card on Readings does both, and better, because it also quotes the
+   *  rule and cites its article. Off by default, so the panel stands alone. */
+  bare = false,
+}: {
+  caseId: string
+  onSettled?: () => void
+  bare?: boolean
+}) {
   const [view, setView] = useState<PurchasesView | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -180,6 +191,7 @@ export function PurchasesReview({ caseId, onSettled }: { caseId: string; onSettl
 
   return (
     <Panel
+      bare={bare}
       title="What was bought"
       subtitle="Which purchases have to be looked at before their input tax is allowed"
     >
@@ -194,7 +206,7 @@ export function PurchasesReview({ caseId, onSettled }: { caseId: string; onSettl
           that did appear said "N the check cannot speak to", which reads as a
           limitation of the file. It is not.
         */}
-        {view.notClassified > 0 ? (
+        {bare ? null : view.notClassified > 0 ? (
           <Chip label={`${view.notClassified} awaiting you`} tone={TONES.UNCLEAR} />
         ) : (
           <Chip label="All settled" tone={TONES.NOT_ENGAGED} />

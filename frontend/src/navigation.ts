@@ -65,6 +65,14 @@ export const FINDINGS_SECTIONS = [
 export const ANALYSIS_SECTIONS = [
   { key: 'overview', label: 'Overview' },
   { key: 'validation', label: 'Validation' },
+  // Between the checks and the comparisons, because that is where it sits in
+  // the work: several rules cannot conclude until somebody has settled what
+  // the file's own words mean, and until they do those rules report what they
+  // could not classify rather than a result. It lived under Received documents
+  // beside the file uploads, which is where an auditor looks for a spreadsheet
+  // and not for a decision - so the decisions went unmade and the checks that
+  // needed them reported NOT_RUN into an empty room.
+  { key: 'readings', label: 'Readings' },
   { key: 'reconciliation', label: 'Reconciliation' },
   { key: 'investigation', label: 'Investigation' },
 ] as const

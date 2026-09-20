@@ -44,10 +44,12 @@ from ..investigation import (
     sweep_service,
 )
 from ..investigation import outcome as outcome_service
+from ..investigation import (
+    readings as readings_service,
+)
 from ..investigation import report as report_service
 from ..investigation import schemas as S
 from ..investigation.breakdown import Figure
-from ..investigation.deductibility import DEDUCTIBILITY_QUESTION_KEY
 from ..investigation.enums import (
     AccountSource,
     ClassifiedBy,
@@ -73,6 +75,7 @@ from ..investigation.models import (
     RequestItem,
     TaxpayerRequest,
 )
+from ..investigation.questions import DEDUCTIBILITY_QUESTION_KEY
 from ..llm import LLMService
 from ..models import AuditCase, CaseDocument
 from ..observability import build_traced_llm_service
@@ -1348,6 +1351,23 @@ async def relabel_receipt(
         raise HTTPException(http_status.HTTP_404_NOT_FOUND, "no reading for that wording")
     await session.commit()
     return {"key": key, "label": row.label, "confirmed": row.confirmed}
+
+
+@router.get("/readings", response_model=S.ReadingsView)
+async def read_readings(case_id: uuid.UUID, session: AsyncSession = Depends(get_session)):
+    """The rules settled by reading, with the provision behind each.
+
+    Answers from what is stored and calls no model - it is drawn on every open
+    of the tab, and a catalogue that cost a model call is one nobody can afford
+    to show.
+
+    Each rule's outstanding count comes from the service that owns the queue,
+    which is the same figure the tab badge and the section chip are drawn from,
+    so the number an auditor is told about and the number they find when they
+    arrive cannot disagree.
+    """
+    await _require_case(session, case_id)
+    return S.ReadingsView(rules=await readings_service.view(session, case_id))
 
 
 @router.get("/purchases")

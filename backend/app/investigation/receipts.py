@@ -49,6 +49,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..ai.criteria import Criteria, Label, Line
 from .models import ReceiptReading
+from .questions import RECEIPT_QUESTION_KEY
 
 #: The question rule 22 puts to the credit side, in the rule's own terms.
 #:
@@ -56,11 +57,14 @@ from .models import ReceiptReading
 #: rule: the criteria are what the classifier decides against, and a list of
 #: categories in their place would be a list of the answers we happened to
 #: think of.
-#: The handle a reading is stored and looked up under. Named apart from the
-#: criteria so a module that only needs to find a reading does not have to
-#: import the question's whole text - and so the two cannot drift.
-RECEIPT_QUESTION_KEY = "RULE-22"
-
+#:
+#: The key it is filed under is re-exported above rather than defined here, so
+#: every module that already reads it from this one still can. It lives in
+#: :mod:`app.investigation.questions`, which imports nothing: the criteria need
+#: the AI layer, and the rule catalogue needs the key while the AI layer needs
+#: the catalogue. The two were separate in the first place because a module
+#: that only needs to find a stored reading should not have to import the
+#: question's whole text - and so the two cannot drift.
 RECEIPT_QUESTION = Criteria(
     label=RECEIPT_QUESTION_KEY,
     obligation=(

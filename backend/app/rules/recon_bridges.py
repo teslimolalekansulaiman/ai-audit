@@ -26,7 +26,7 @@ from ..domain.money import ZERO, quantise
 from ..domain.vat_return import OUTPUT_VAT_BOXES, TOTAL_COMPONENTS
 from ..investigation.bank_accounts import normalise as normalise_account
 from ..investigation.enums import DatasetKind, ExplanationCategory, ReconciliationKind
-from ..investigation.receipts import RECEIPT_QUESTION_KEY as RECEIPT_QUESTION
+from ..investigation.questions import RECEIPT_QUESTION_KEY as RECEIPT_QUESTION
 from .recon_runner import builds
 from .reconciliation import (
     Bridge,

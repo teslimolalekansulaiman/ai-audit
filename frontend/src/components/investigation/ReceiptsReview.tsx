@@ -50,7 +50,18 @@ const CHOICES: { value: string; label: string }[] = [
   { value: 'UNCLEAR', label: 'Could not tell' },
 ]
 
-export function ReceiptsReview({ caseId, onSettled }: { caseId: string; onSettled?: () => void }) {
+export function ReceiptsReview({
+  caseId,
+  onSettled,
+  /** Set by a host that already draws a frame and names the question - the
+   *  rule card on Readings does both, and better, because it also quotes the
+   *  rule and cites its article. Off by default, so the panel stands alone. */
+  bare = false,
+}: {
+  caseId: string
+  onSettled?: () => void
+  bare?: boolean
+}) {
   const [view, setView] = useState<ReceiptsView | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -114,6 +125,7 @@ export function ReceiptsReview({ caseId, onSettled }: { caseId: string; onSettle
 
   return (
     <Panel
+      bare={bare}
       title="Money in"
       subtitle="What each deposit is, before it is compared with anything"
       action={
@@ -142,7 +154,7 @@ export function ReceiptsReview({ caseId, onSettled }: { caseId: string; onSettle
             of the comparison a deposit falls on are three states of one thing.
             Counting only the first two put "All settled" over five unestablished
             accounts and SAR 368,543,500 that had been settled by nobody. */}
-        {view.awaitingReview + view.unread + view.unknownAccounts.length > 0 ? (
+        {bare ? null : view.awaitingReview + view.unread + view.unknownAccounts.length > 0 ? (
           <Chip
             label={`${view.awaitingReview + view.unread + view.unknownAccounts.length} awaiting you`}
             tone={TONES.UNCLEAR}

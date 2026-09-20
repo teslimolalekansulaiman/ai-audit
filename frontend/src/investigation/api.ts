@@ -4,6 +4,7 @@ import { ApiError } from '../lib/api'
 import type {
   AccountRoleWorkView,
   PurchasesView,
+  ReadingsView,
   ReceiptsView,
   AgentFinding, AgentRun, AskKind, AssessmentView, AuditReport, AuditorDecisionKind,
   ConfirmationResult, IssueAsk, ReviewCompleted, ReviewStatus,
@@ -76,6 +77,16 @@ function roundQuery(round?: number | null): string {
 export const investigationApi = {
   summary(caseId: string): Promise<InvestigationSummary> {
     return request(`/cases/${caseId}/investigation/summary`)
+  },
+
+  /**
+   * Every check that reaches its answer by reading the file's own words, each
+   * with the schedule rule and the article that ask for it.
+   *
+   * Model-free: it says what is outstanding, and the panels do the reading.
+   */
+  readings(caseId: string): Promise<ReadingsView> {
+    return request(`/cases/${caseId}/investigation/readings`)
   },
 
   /**

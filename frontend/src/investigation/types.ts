@@ -1674,6 +1674,52 @@ export interface PurchaseWording {
  * unworked, which reads on the screen as a limitation of the file rather than
  * as a task nobody has been given.
  */
+/**
+ * One rule that reaches its answer by reading the file's own words.
+ *
+ * The auditor knows these by number - rule 15, rule 22 - and by the article
+ * behind them. The platform knows them by a question key and a rule code, and
+ * until this existed it showed neither: a panel headed "What was bought" with
+ * three buttons and no statement of what rule it served, what the criterion
+ * was, or what pressing a button would produce.
+ */
+export interface ReadingRule {
+  /** The auditor's number for it, as the rule schedule writes it. */
+  number: string
+  /** The question key a reading is stored under. */
+  key: string
+  title: string
+  /** The provision, transcribed from the rule schedule - never inferred. */
+  instrument: string
+  article: string
+  /** The rule in the schedule's own words. */
+  ruleText: string
+  /** What follows where it applies, in the schedule's own words. */
+  action: string
+  /** What the criteria are applied to, and the check they feed. */
+  population: string
+  feeds: string
+  /** Whether the population is on this case, and why not where it is absent. */
+  available: boolean
+  unavailableReason: string
+  /** Decisions outstanding, and decisions made. */
+  awaiting: number
+  settled: number
+  /** What each answer does, so the button says what it produces. */
+  answers: ReadingAnswer[]
+}
+
+export interface ReadingAnswer {
+  value: string
+  label: string
+  /** One clause: what this answer does to the check that consumes it. */
+  effect: string
+}
+
+export interface ReadingsView {
+  rules: ReadingRule[]
+}
+
 export interface PendingDecisions {
   purchaseDescriptions: number
   bankDeposits: number

@@ -1,8 +1,6 @@
 import { useRef, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import { AccountRoles } from './AccountRoles'
-import { PurchasesReview } from './PurchasesReview'
-import { ReceiptsReview } from './ReceiptsReview'
 import { ColumnMapping } from './ColumnMapping'
 import { DocumentPreviewModal } from './DocumentPreviewModal'
 import { humanise, sar } from '../../investigation/display'
@@ -231,15 +229,18 @@ export function DataDocumentsTab({
 
       {/*
         Which document a sheet is, then which column is which, then what each
-        account in the books is for, then what the money coming in actually is.
-        Four questions the file cannot answer for itself, in the order they
-        have to be answered, and none of them guessed at. The last two only
-        appear once a trial balance and a bank statement are on the case.
+        account in the books is for. Three questions about the file itself, in
+        the order they have to be answered, and none of them guessed at.
+
+        What a purchase description means and what a deposit actually is used
+        to sit here too, and that is why they went unanswered: this screen is
+        where an auditor comes to put a spreadsheet on the case, so a judgement
+        parked at the bottom of it reads as part of the upload. They are checks
+        against named rules, and they live on Analysis > Readings with the rule
+        and the article that ask for them.
       */}
       <ColumnMapping caseId={caseId} onSettled={onRefresh} />
       <AccountRoles caseId={caseId} onSettled={onRefresh} />
-      <ReceiptsReview caseId={caseId} onSettled={onRefresh} />
-      <PurchasesReview caseId={caseId} onSettled={onRefresh} />
 
       {challenged ? (
         <OverrideRequired

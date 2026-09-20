@@ -13,8 +13,8 @@ from decimal import Decimal
 from ..domain.documents import DocumentKind
 from ..domain.money import quantise
 from ..domain.money import total as sum_money
-from ..investigation.deductibility import DEDUCTIBILITY_QUESTION_KEY
 from ..investigation.enums import DatasetKind, RuleCategory, RuleStatus, Severity
+from ..investigation.questions import DEDUCTIBILITY_QUESTION_KEY
 from .registry import (
     ExceptionRecord,
     RegisterView,
