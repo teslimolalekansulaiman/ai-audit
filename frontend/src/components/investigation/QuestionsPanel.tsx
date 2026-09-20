@@ -214,6 +214,10 @@ export function QuestionsPanel({
             `${open.length} open, ${settled.length} settled.` +
             (view.signalsOpen > 0
               ? ` ${view.signalsOpen} more have no observation open yet.`
+              : '') +
+            (view.signalsImmaterial > 0
+              ? ` ${view.signalsImmaterial} fell below the SAR ` +
+                `${sar(view.materialityThreshold)} materiality threshold and are not listed.`
               : '')
       }
       action={

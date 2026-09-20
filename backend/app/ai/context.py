@@ -40,6 +40,7 @@ from ..investigation.enums import (
     DatasetKind,
     FlagStatus,
     ProbeOutcome,
+    ReconciliationStatus,
     RequestItemStatus,
     RuleStatus,
     Severity,
@@ -606,6 +607,14 @@ async def _reconciliation_observations(
             "reconstructed_source": record.reconstructed_source,
         }
         unexplained = record.unexplained
+        if unexplained is not None:
+            # The figure itself, so what is at stake on a bridge that did not
+            # close is readable rather than inferred. The key is the one
+            # signals._amount_from looks for, and until this was written that
+            # branch had never once been reached: every reconciliation signal
+            # arrived carrying no amount at all, so nothing could rank it and
+            # materiality could not assess it.
+            detail["unexplained"] = _plain(unexplained) or "0.00"
         observations.append(
             Observation(
                 ref=EvidenceRef(RefKind.RECON, record.kind.value, round_.round_number),
@@ -613,7 +622,17 @@ async def _reconciliation_observations(
                 statement=_reconciliation_sentence(record),
                 value=unexplained,
                 unit=Unit.MONEY,
-                anomalous=unexplained is not None and unexplained != 0,
+                # The conclusion the runner already reached, not a second
+                # opinion about the same two figures. Testing ``!= 0`` here was
+                # exact-equality arithmetic standing where a tolerance belongs,
+                # and it disagreed with the screen: a sales bridge 29 halalas
+                # apart is reported MATCHED on the reconciliation tab and was
+                # simultaneously raising an observation against the taxpayer.
+                #
+                # Only UNEXPLAINED. NOT_COMPARABLE is two populations that do
+                # not measure the same supplies, and a residual between them is
+                # not evidence of anything; NOT_RUN never computed one.
+                anomalous=record.status is ReconciliationStatus.UNEXPLAINED,
                 detail=detail,
             )
         )
@@ -621,17 +640,39 @@ async def _reconciliation_observations(
 
 
 def _reconciliation_sentence(record: Reconciliation) -> str:
+    """What this comparison concluded, in the words its own status settled on.
+
+    Read off the status for the same reason ``anomalous`` is: a bridge whose
+    residual sits inside tolerance reconciles, and a sentence that recomputed
+    that from ``unexplained == 0`` said "leaving -0.29 unexplained" beside a
+    tile reading *Reconciles*. One of the two was wrong and an auditor had no
+    way to tell which.
+    """
     declared = _plain(record.declared)
     reconstructed = _plain(record.reconstructed)
     unexplained = _plain(record.unexplained)
     if declared is None or reconstructed is None:
         return f"{record.label} could not be reconciled: one side was not available."
-    if unexplained is None or record.unexplained == 0:
-        return f"{record.label} reconciles: {declared} declared against {reconstructed} reconstructed."
-    return (
-        f"{record.label}: {declared} declared against {reconstructed} reconstructed, "
-        f"leaving {unexplained} unexplained."
-    )
+    sides = f"{declared} declared against {reconstructed} reconstructed"
+    if record.status is ReconciliationStatus.MATCHED:
+        return f"{record.label} reconciles: {sides}."
+    if record.status is ReconciliationStatus.EXPLAINED:
+        # Worth keeping apart from MATCHED. A bridge that needed an import VAT
+        # line to close is a different statement from one that closed on its
+        # own, and the difference is what an auditor would ask about next.
+        explained = _plain(record.explained) or "0.00"
+        return f"{record.label} reconciles once {explained} of known reconciling items is allowed: {sides}."
+    if record.status is ReconciliationStatus.NOT_COMPARABLE:
+        return f"{record.label}: {sides}, but the two sides do not measure the same supplies."
+    if record.status is ReconciliationStatus.UNEXPLAINED and unexplained is not None:
+        return f"{record.label}: {sides}, leaving {unexplained} unexplained."
+    # Everything left reached no conclusion, including the rows written before
+    # these statuses existed - migration 0047 leaves those at NOT_RUN on the
+    # grounds that a status inferred later is not the one the round reached.
+    # Those rows carry two figures and a residual. Reading the residual off
+    # them is the inference that was refused; calling them reconciled is the
+    # opposite one. Neither is said.
+    return f"{record.label} could not be reconciled: {sides}."
 
 
 async def _documents(session: AsyncSession, case_id: uuid.UUID, *, as_at: datetime | None) -> DocumentFacts:

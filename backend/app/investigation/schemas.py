@@ -2548,6 +2548,12 @@ class InvestigationView(Model):
     counts: dict[str, int] = {}
     #: Signals arithmetic raised that no question has been opened for yet.
     signals_open: int = 0
+    #: How many the materiality threshold held back, and what the threshold
+    #: was. Stated rather than dropped: a list shortened in silence cannot be
+    #: told apart from a file that had less to say, and the auditor who set the
+    #: threshold is the one entitled to decide whether it was set too high.
+    signals_immaterial: int = 0
+    materiality_threshold: str = ""
     #: Says plainly why nothing can run, when nothing can.
     unavailable_reason: str | None = None
     #: What the last pass could not do. Empty when it did everything.

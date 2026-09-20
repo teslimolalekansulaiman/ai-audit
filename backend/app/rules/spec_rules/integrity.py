@@ -210,6 +210,7 @@ def cut_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
     found = []
     evaluated = 0
     spanning = 0
+    before = 0
     from .support import registers
 
     for document, view in registers(ctx, rule):
@@ -217,6 +218,24 @@ def cut_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
         for row in view.rows:
             if row.invoice_date is None:
                 continue
+
+            # Dated before the period begins, which this rule had no branch for.
+            # It tested only `invoice_date > period_to`, so everything earlier
+            # fell through to the narrative check and was described as being
+            # "inside the period" - of a line that could be a year before it
+            # started. On a case whose stated period did not match its register
+            # that produced eighteen findings, each asserting something untrue
+            # about the file, beside a reconciliation saying every line was
+            # outside the period. Both could not be right.
+            #
+            # A line outside the period is a cut-off question and is reported as
+            # one. It is not a deferred tax point, which is what this rule is
+            # for, so it is set aside here - counted and named, never silently,
+            # because a line nobody tested must not be counted as examined.
+            if ctx.period_from is not None and row.invoice_date < ctx.period_from:
+                before += 1
+                continue
+
             evaluated += 1
             signals = extract(row.description)
 
@@ -269,7 +288,26 @@ def cut_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
                     )
                 )
 
+    # Everything was set aside, so this rule examined nothing. `failures` would
+    # say NOT_RUN on its own - the engine's guarantee - but it would say it
+    # without a cause, and a bare "did not run" beside a register full of lines
+    # is the thing an auditor cannot act on. A declining rule names what stopped
+    # it.
+    if not evaluated and before:
+        return not_run(
+            f"Every one of the {before} dated line(s) falls before {ctx.period_from.isoformat()}, "
+            "when the period begins. A deferred tax point is a line invoiced inside the period for "
+            "a supply outside it, and there is no line inside the period here to ask that of. That "
+            "the register is dated elsewhere is reported by the cut-off checks, once."
+        )
+
     metrics = {}
+    if before:
+        metrics["dated_before_the_period"] = (
+            f"{before} line(s) are dated before {ctx.period_from.isoformat()} and were not tested "
+            "here. A line outside the period is a cut-off question, reported by the cut-off checks; "
+            "a deferred tax point is a line inside it whose supply is not."
+        )
     if spanning:
         metrics["spanning_terms"] = (
             f"{spanning} line(s) state a term of more than three months, so their VAT was taken in "

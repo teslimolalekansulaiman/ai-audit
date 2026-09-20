@@ -1601,6 +1601,18 @@ export interface InvestigationView {
   hypotheses: Hypothesis[]
   counts: Record<string, number>
   signalsOpen: number
+  /**
+   * How many signals the materiality threshold held back, and what it was.
+   *
+   * Shown rather than simply removed. The assessment has always dropped what
+   * is below materiality; the panel beside it never did, so one screen judged
+   * a small difference not worth a finding while the other asked the auditor
+   * about it. Both now use the same threshold - and a list shortened in
+   * silence cannot be told from a file that had less to say, so the number
+   * that was taken away is stated beside the number that is shown.
+   */
+  signalsImmaterial: number
+  materialityThreshold: string
   unavailableReason: string | null
   note: string
   /**
