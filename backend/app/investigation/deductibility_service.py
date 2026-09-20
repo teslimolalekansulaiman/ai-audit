@@ -54,7 +54,12 @@ class Outcome(StrEnum):
     NOTHING_OUTSTANDING = "NOTHING_OUTSTANDING"
     #: The adapter returned its offline placeholder. Nothing was read, and the
     #: check that needs these readings falls back to a word list that reports
-    #: how little of the register it could classify.
+    #: The model layer did not deliver a readable answer. Two faults share
+    #: this bucket because the screen treats them alike - both mean nothing
+    #: was read - but the reason line says which: the offline adapter
+    #: answered, or a model answered and what came back could not be read.
+    #: They are fixed in different places, so the distinction is carried in
+    #: words rather than a second value the frontend would not flag.
     NO_MODEL = "NO_MODEL"
 
 
@@ -115,7 +120,7 @@ async def _read(session: AsyncSession, llm: LLMService, case_id: uuid.UUID) -> d
             receipts.as_lines(outstanding),
             await receipts.activities(session, case.taxpayer_id),
         )
-    except StandInError:
+    except StandInError as error:
         return {
             "ran": False,
             "outcome": Outcome.NO_MODEL.value,
@@ -124,9 +129,22 @@ async def _read(session: AsyncSession, llm: LLMService, case_id: uuid.UUID) -> d
             "outstanding": len(outstanding),
             "awaiting_review": len(held.awaiting),
             "reason": (
-                "No model is connected, so the purchase descriptions cannot be read. Until one "
-                "is, the check falls back on a list of English words and reports how much of "
-                "the register it could not classify."
+                # Which of the two, rather than the rarer one for both.
+                # A model that answered unreadably and no model at all send
+                # an operator to different places, and reporting the second
+                # for the first means checking a gateway that is working.
+                (
+                    "No model is connected, so the purchase descriptions cannot be read. "
+                    "Until one is, the check that needs these readings falls back on "
+                    "a list of English words and reports how much of the register it "
+                    "could not classify."
+                )
+                if error.stand_in
+                else (
+                    "A model was called and answered, but what came back could not be "
+                    "read, so the purchase descriptions were not classified. "
+                    f"{error}"
+                )
             ),
         }
 

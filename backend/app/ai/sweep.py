@@ -521,6 +521,7 @@ async def _complete(
     every article as screened because a placeholder answered would be the exact
     false pass this module exists to prevent, and it would be invisible.
     """
+    from ..llm.reading import why_not_an_object
     from .investigator import StandInError
 
     result = await llm.complete(
@@ -534,12 +535,15 @@ async def _complete(
     if payload is None:
         raise StandInError(
             f"The model configured for audit reasoning did not return a JSON object at the "
-            f"{agent} stage of the regulatory sweep. Nothing was recorded as screened."
+            f"{agent} stage of the regulatory sweep. Nothing was recorded as screened. "
+            f"{why_not_an_object(result.text, result.finish_reason)}",
+            stand_in=False,
         )
     if payload.get("stand_in"):
         raise StandInError(
             "No model was called - the offline stand-in adapter answered. The regulatory "
-            "sweep needs a configured audit-reasoning model; no article was screened."
+            "sweep needs a configured audit-reasoning model; no article was screened.",
+            stand_in=True,
         )
     return payload
 

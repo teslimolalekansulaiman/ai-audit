@@ -23,6 +23,7 @@ from .adapters import LLMAdapter, build_adapter, build_embedding_adapter
 from .capabilities import Capability, CapabilityRequirement
 from .config import LLMSettings, ModelSpec, get_llm_settings
 from .errors import LLMRequestError, UnsupportedCapabilityError
+from .reading import TRUNCATED
 from .roles import ModelRole
 from .tracing import LLMTrace, LoggingTraceSink, TraceSink
 from .types import (
@@ -35,6 +36,18 @@ from .types import (
 )
 
 logger = logging.getLogger("app.llm.service")
+
+#: How much more room a truncated call is given when it is asked again.
+#:
+#: Doubling rather than a fixed number, because the budget that ran out is the
+#: only evidence of how much was needed and a flat ceiling here would be a
+#: second setting to keep in step with the first.
+TRUNCATION_HEADROOM = 2
+
+#: How many times. One: a call that ran out of room twice, at twice the
+#: budget, has a prompt that does not fit rather than a budget that is tight,
+#: and asking a third time spends money to reach the same answer.
+TRUNCATION_RETRIES = 1
 
 
 class LLMService:
@@ -133,6 +146,7 @@ class LLMService:
         reasoning_effort: str | None = None,
         max_output_tokens: int | None = None,
         context: CallContext | None = None,
+        _retries: int = TRUNCATION_RETRIES,
     ) -> CompletionResult:
         spec = self._settings.resolve_model(role)
         context = context or CallContext()
@@ -198,6 +212,55 @@ class LLMService:
                 spec, context, started, error=error, fallback_used=fallback_used, omitted=omitted
             )
             raise
+
+        # A truncated answer is asked for again with more room, once.
+        #
+        # This is the fault that took a deployment down for an afternoon: on a
+        # reasoning model the thinking is spent from the same budget as the
+        # reply, so a ceiling that is generous for a paragraph can be consumed
+        # entirely before a visible token is written. The call succeeds - HTTP
+        # 200, no error, tokens billed - and returns an empty string, which
+        # every agent asking for JSON reports as a model that would not answer.
+        #
+        # Retried here rather than left to each caller, because every caller
+        # was handling it the same way: badly, by reporting a configuration
+        # problem it could not see. One retry, doubled, and only when a budget
+        # was set to double - it turns a silent empty answer into an answer, or
+        # into a truncation that happened twice and is worth reporting.
+        #
+        # Deliberately not "raise the ceiling for everyone": the room is only
+        # needed by the calls that ran out, and paying for it on every call is
+        # how the ceiling got lowered in the first place.
+        if (
+            (result.finish_reason or "").strip().lower() in TRUNCATED
+            and request.max_output_tokens
+            and _retries
+        ):
+            await self._record(
+                spec,
+                context,
+                started,
+                result_model=result.model,
+                model_version=result.model_version,
+                input_tokens=result.usage.input_tokens,
+                output_tokens=result.usage.output_tokens,
+                fallback_used=fallback_used,
+                finish_reason=result.finish_reason,
+                response_chars=len(result.text or ""),
+                omitted=omitted,
+            )
+            return await self.complete(
+                role=role,
+                messages=messages,
+                requires=requires,
+                json_output=json_output,
+                tools=tools,
+                temperature=temperature,
+                reasoning_effort=reasoning_effort,
+                max_output_tokens=request.max_output_tokens * TRUNCATION_HEADROOM,
+                context=context,
+                _retries=_retries - 1,
+            )
 
         await self._record(
             spec,
