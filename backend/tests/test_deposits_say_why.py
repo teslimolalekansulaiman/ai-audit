@@ -35,11 +35,11 @@ class Raises:
     """A model service that is not there, which is what an unset key looks like."""
 
     async def complete(self, *args, **kwargs):
-        raise StandInError("no adapter configured", stand_in=True)
+        raise StandInError("no adapter configured")
 
     def __getattr__(self, name):
         async def _stand_in(*args, **kwargs):
-            raise StandInError("no adapter configured", stand_in=True)
+            raise StandInError("no adapter configured")
 
         return _stand_in
 
@@ -92,7 +92,7 @@ class TestEveryOutcomeIsNamed:
         already swallowed it, so raising here only ever reached a silent except."""
 
         async def _no_model(*args, **kwargs):
-            raise StandInError("no adapter configured", stand_in=True)
+            raise StandInError("no adapter configured")
 
         monkeypatch.setattr(receipts_service, "apply_criteria", _no_model)
         monkeypatch.setattr(receipts_service, "_deposit_lines", _one_deposit_line, raising=True)
