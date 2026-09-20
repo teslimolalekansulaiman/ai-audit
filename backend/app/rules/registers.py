@@ -130,6 +130,31 @@ def _exception(
     )
 
 
+def _treatment(row, ctx: RuleContext) -> tuple[str, str] | None:
+    """How this line was taxed, and what settled it. None where nothing could.
+
+    Two bases, and which one was used is reported rather than assumed. A
+    register that states a treatment per line is answering the question
+    directly; one that does not still confines each line to what its own
+    arithmetic shows, which is weaker and far better than declining - a supply
+    carrying no VAT and an identical supply carrying the standard rate are
+    differently treated whether or not the file has a column saying so.
+    """
+    stated = (row.supply_category or "").strip()
+    if stated:
+        return stated.casefold(), "the treatment each line states"
+    if row.vat_charged is None or row.amount_excl_vat in (None, 0):
+        return None
+    if row.vat_charged == 0:
+        return "no VAT", "the VAT each line carries"
+    implied = row.implied_vat_rate
+    if implied is None:
+        return None
+    if ctx.tolerance.rate_matches(implied, ctx.standard_rate):
+        return "the standard rate", "the VAT each line carries"
+    return f"{implied:.2%}", "the VAT each line carries"
+
+
 def _register_rules(kind: DatasetKind, prefix: str, side: str, tax_id_severity: Severity) -> None:
     """Registers the shared catalogue for one register."""
     requires = frozenset({kind})
@@ -408,6 +433,142 @@ def _register_rules(kind: DatasetKind, prefix: str, side: str, tax_id_severity: 
 
     @rule(
         spec(
+            "TRT-001",
+            f"Identical {side} descriptions carry one treatment",
+            Severity.HIGH,
+            "Lines describing the same thing are grouped by their description, and the VAT "
+            "treatment carried across each group is compared. Where the register states a "
+            "treatment that is what is compared; where it does not, what each line's own VAT "
+            "shows is.",
+            evidence_hints=(invoice_evidence, DocumentKind.CONTRACT),
+            regulatory_tags=("tax rate", "zero rated", "exempt", "standard rate"),
+        )
+    )
+    def one_treatment_per_description(ctx: RuleContext) -> RuleOutcome:
+        """The same work, taxed two ways, and nothing saying which is right.
+
+        Every rate check in the engine tests a line against itself - does the
+        VAT on it follow from the amount on it - so a register can tax the same
+        description at the standard rate on one line and at nothing on another
+        and pass all of them, because each line is internally consistent. What
+        no check looked at was the two lines against each other.
+
+        On the register that exposed this, three identical Arabic descriptions
+        carried SAR 277,767.00 with no VAT and SAR 67,750.01 at the standard
+        rate. Both halves passed every check that ran.
+
+        It is deliberately not an error. The same words can cover a domestic
+        supply and an export, a period either side of a change, a part-exempt
+        activity - and the register does not say which. So this reports that
+        the file treats one description two ways and does not explain it, names
+        both sides with their values, and leaves the answer to the invoice.
+        """
+        from ..investigation.receipts import fingerprint
+
+        view = _view(ctx, kind)
+        groups: dict[str, list] = defaultdict(list)
+        for row in view.rows:
+            if (row.description or "").strip():
+                groups[fingerprint(row.description)].append(row)
+
+        # A description appearing once says nothing about consistency, and a
+        # group nothing could read the treatment of has not been compared.
+        # Both are counted: a check that examined a third of a register and a
+        # check that examined all of it read the same on a screen.
+        compared, uncomparable, split = 0, 0, []
+        for rows in groups.values():
+            if len(rows) < 2:
+                continue
+            read = [(_treatment(row, ctx), row) for row in rows]
+            if any(found is None for found, _ in read):
+                uncomparable += len(rows)
+                continue
+            bases = {basis for (_, basis), _ in read}
+            if len(bases) > 1:
+                # Half the group states a treatment and half does not. Comparing
+                # a stated answer with a derived one would report the file's own
+                # incompleteness as a disagreement about tax.
+                uncomparable += len(rows)
+                continue
+            compared += len(rows)
+            by_treatment: dict[str, list] = defaultdict(list)
+            for (token, _), row in read:
+                by_treatment[token].append(row)
+            if len(by_treatment) > 1:
+                split.append((rows[0].description or "", bases.pop(), by_treatment))
+
+        if not compared:
+            return not_run(
+                f"No description on this {side} register appears on more than one line that "
+                "this check could read a treatment for, so no two lines could be compared. "
+                f"{len(groups)} distinct description(s), {uncomparable} line(s) in groups "
+                "whose treatment could not be read on one footing."
+            )
+
+        counted = f"compared over {compared} line(s)" + (
+            f"; {uncomparable} more sit in groups that could not be read on one footing"
+            if uncomparable
+            else ""
+        )
+        if not split:
+            return passed(
+                f"Every description appearing more than once carries one treatment throughout - {counted}.",
+                evaluated=compared,
+                lines_compared=str(compared),
+                lines_not_compared=str(uncomparable),
+            )
+
+        exceptions = []
+        for description, basis, by_treatment in split:
+            computed = {
+                "description": description,
+                "compared_on": basis,
+                "treatments": str(len(by_treatment)),
+            }
+            for token, rows in sorted(by_treatment.items()):
+                value = sum_money(r.amount_excl_vat for r in rows)
+                computed[f"{token}: value"] = str(value)
+                computed[f"{token}: lines"] = str(len(rows))
+                computed[f"{token}: invoices"] = ", ".join(
+                    sorted({r.invoice_number for r in rows if r.invoice_number})[:6]
+                )
+            exceptions.append(
+                ExceptionRecord(
+                    reference=description[:80] or "(no description)",
+                    computed=computed,
+                    amount=sum_money(r.amount_excl_vat for rows in by_treatment.values() for r in rows),
+                    dataset_id=view.dataset_id,
+                )
+            )
+
+        # What it would come to if the untaxed side of each group should have
+        # been taxed like the rest of it. A metric and not a VAT impact: which
+        # side is wrong is exactly what has not been established, and reporting
+        # it as tax would decide that here rather than on the invoice.
+        untaxed = sum_money(
+            r.amount_excl_vat
+            for _, _, by_treatment in split
+            for token, rows in by_treatment.items()
+            if token == "no VAT"
+            for r in rows
+        )
+        return RuleOutcome(
+            RuleStatus.WARNING,
+            f"{len(split)} description(s) appear on lines taxed more than one way, and the "
+            f"register does not say why - {counted}.",
+            records_evaluated=compared,
+            exceptions=exceptions,
+            amount_affected=sum_money(e.amount for e in exceptions),
+            metrics={
+                "lines_compared": str(compared),
+                "lines_not_compared": str(uncomparable),
+                "untaxed_value_in_split_groups": str(untaxed),
+                "value_at_standard_rate_if_taxable": str(quantise(untaxed * ctx.standard_rate)),
+            },
+        )
+
+    @rule(
+        spec(
             "DUP-001",
             f"Duplicate {side} invoices",
             Severity.HIGH,
@@ -520,13 +681,16 @@ def _register_rules(kind: DatasetKind, prefix: str, side: str, tax_id_severity: 
         )
     )
     def offset_by_counterparty(ctx: RuleContext) -> RuleOutcome:
-        """Negative value per counterparty, against what that counterparty was billed.
+        (
+            """Negative value per counterparty, against what that counterparty was billed.
 
         Compared as totals rather than note by note. Pairing each negative with
         a particular positive is a choice with several right answers and no way
         to tell them apart from the register, and picking one would present an
         arbitrary match as a fact. What is not arbitrary is whether the
-        """ + counterparty + """ was billed at least as much as they were credited: below
+        """
+            + counterparty
+            + """ was billed at least as much as they were credited: below
         that, some part of the reduction has no supply behind it here.
 
         Lines naming nobody are reported separately and never counted as
@@ -534,6 +698,7 @@ def _register_rules(kind: DatasetKind, prefix: str, side: str, tax_id_severity: 
         answer this question, and saying it failed would be a finding about the
         file dressed as one about the taxpayer.
         """
+        )
         view = _view(ctx, kind)
         negative = [r for r in view.rows if r.amount_excl_vat is not None and r.amount_excl_vat < 0]
         if not negative:

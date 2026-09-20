@@ -200,6 +200,47 @@ FLAG_DEFINITIONS: tuple[FlagDefinition, ...] = (
         regulatory_tags=("zero rated", "exempt", "export", "evidence"),
     ),
     FlagDefinition(
+        code="TREATMENT-SPLIT",
+        title="The same description is taxed two ways and the register does not say why",
+        base_severity=Severity.HIGH,
+        contributing_rules=("SR-TRT-001", "PR-TRT-001"),
+        observation="Lines describing the same thing were grouped by their description, and some "
+        "groups carry more than one VAT treatment - the same words charged the standard rate on "
+        "one line and nothing on another.",
+        why_flagged="Where the register states a treatment that is what was compared; where it "
+        "does not, each line was confined to what its own VAT shows. Every rate check tests a "
+        "line against itself, so a register can tax one description both ways and pass all of "
+        "them. The same words can lawfully cover two supplies - one sold at home and one "
+        "exported, a period either side of a change - so this is not an error until the invoice "
+        "says which it is. If the untaxed side should have been taxed like the rest, the output "
+        "tax declared is short by the difference.",
+        recommended_step="Obtain the invoices behind both sides of each split description, and "
+        "establish what distinguishes them.",
+        evidence_missing=(
+            "Invoices for both treatments of each affected description",
+            "Evidence supporting the treatment claimed, such as proof of export",
+        ),
+        strategies=(
+            EvidenceStrategy(
+                DocumentKind.SALES_INVOICE,
+                "what distinguishes the lines taxed one way from the lines taxed the other",
+                _HIGH,
+                SamplingPolicy("RISK_RANKED", 10, ("VALUE",)),
+                population_rules=("SR-TRT-001",),
+            ),
+            EvidenceStrategy(
+                DocumentKind.CONTRACT,
+                "the terms of supply behind the treatment claimed",
+                _MEDIUM,
+                SamplingPolicy("RISK_RANKED", 6, ("VALUE",)),
+            ),
+        ),
+        # Which side of a split is wrong is exactly what has not been
+        # established, so there is no tax to report until it has been.
+        vat_impact_calculable=False,
+        regulatory_tags=("tax rate", "zero rated", "exempt", "standard rate"),
+    ),
+    FlagDefinition(
         code="PURCHASE-RECON",
         covers_sides=(ReconciliationSide.PURCHASES,),
         title="The purchase register adds up to a different figure from the one on the return",
