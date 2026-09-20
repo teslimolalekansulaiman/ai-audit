@@ -71,25 +71,25 @@ why every role below resolves to the same model today.
 
 ---
 
-## 3. Model configuration by environment
+## 3. Model configuration
 
 From `deploy/environments.sh`, resolved through `resolve_model()`:
 
-| | **dev** | **stable** |
-|---|---|---|
-| Branch / service | `dev` → `eaudit-dev` | `staging` → `eaudit-app` |
-| Gateway | `https://pulse.deloitte.com` | sidecar (local) |
-| `AUDIT_REASONING_MODEL` | `gpt-5` | `gemma3:4b` |
-| `DOCUMENT_ANALYSIS_MODEL` | `gpt-5` | `gemma3:4b` |
-| `RAG_GENERATION_MODEL` | `gpt-5` | `gemma3:4b` |
-| `REPORT_GENERATION_MODEL` | `gpt-5` | `gemma3:4b` |
-| `EMBEDDING_MODEL` | `gemini-embedding-2` @ 3072 | `bge-m3` |
-| Max output tokens | `3000` | unset |
-| Fallback model | none | none |
+| | **dev** |
+|---|---|
+| Branch / service | `dev` → `eaudit-dev` |
+| Gateway | `https://pulse.deloitte.com` |
+| `AUDIT_REASONING_MODEL` | `gpt-5` |
+| `DOCUMENT_ANALYSIS_MODEL` | `gpt-5` |
+| `RAG_GENERATION_MODEL` | `gpt-5` |
+| `REPORT_GENERATION_MODEL` | `gpt-5` |
+| `EMBEDDING_MODEL` | `gemini-embedding-2` @ 3072 |
+| Max output tokens | `3000` |
+| Fallback model | none |
 
-**All four generation roles share one model** in both environments, because
-neither sets a role override and both set only `LLM_DEFAULT_MODEL`. Splitting
-them is a change to `environments.sh` and nothing else — no agent knows.
+**All four generation roles share one model**, because no role override is set
+and only `LLM_DEFAULT_MODEL` is. Splitting them is a change to
+`environments.sh` and nothing else — no agent knows.
 
 Two things worth knowing about the numbers above:
 
@@ -99,8 +99,8 @@ Two things worth knowing about the numbers above:
   and it has been hit: at 400 the model returned an empty string having spent
   the whole budget reasoning, which the platform reads as "no answer".
 - **Embeddings are bound to the model that produced them.** A corpus embedded
-  under `bge-m3` is not readable by `gemini-embedding-2` — it does not convert,
-  it stops matching. Changing the embedding model means re-ingesting.
+  under one model is not readable by another — the vectors do not convert, they
+  stop matching. Changing the embedding model means re-ingesting the corpus.
 
 ---
 
