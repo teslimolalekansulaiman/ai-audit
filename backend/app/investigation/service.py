@@ -1,5 +1,6 @@
 """Read and write operations behind the investigation workspace."""
 
+import asyncio
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -3260,6 +3261,73 @@ async def flag_status_counts(session: AsyncSession, case_id: uuid.UUID) -> dict[
     return counts
 
 
+#: How many hypotheses may be in flight at once.
+#:
+#: Bounded rather than unbounded: the work is embarrassingly parallel and a
+#: gateway is not, and thirty simultaneous requests is how an enrichment turns
+#: into a rate-limit error that reads as a model with nothing to say.
+#:
+#: Matched to the sweep's own bound, which asks the same thing of the same
+#: platform. If one has to change, both do.
+HYPOTHESIS_CONCURRENCY = 6
+
+
+async def _hypotheses(
+    agent, rows, *, case_id: uuid.UUID, case_number: str
+) -> dict[uuid.UUID, tuple[str, uuid.UUID | None]]:
+    """One hypothesis per flag, asked for all at once rather than in turn.
+
+    This is where a round spent its time. Each call averages around a hundred
+    seconds against a reasoning model, and eleven flags run one after another
+    is eighteen minutes - long enough to pass the platform's own request
+    timeout, at which point the work is killed and thrown away having been paid
+    for. The flags are independent: no hypothesis reads another's.
+
+    Each task reads back its *own* trace id rather than the sink's most recent
+    one, which stops meaning "mine" the moment two calls overlap. See
+    :func:`app.observability.current_trace_id`.
+
+    A model that fails on one flag costs that flag its hypothesis and nothing
+    else - the round stands, and the citations below are retrieved regardless.
+    """
+    from ..observability import current_trace_id
+
+    gate = asyncio.Semaphore(HYPOTHESIS_CONCURRENCY)
+    done = 0
+
+    async def ask(state, flag) -> tuple[uuid.UUID, str, uuid.UUID | None]:
+        nonlocal done
+        async with gate:
+            try:
+                # Aggregates only - no register rows are sent to the model.
+                content = await agent.run(
+                    case_id=case_number,
+                    flag_title=flag.title,
+                    observation=state.observation,
+                    why_flagged=state.why_flagged,
+                    records_affected=state.records_affected,
+                    amount_affected=str(state.amount_affected or "not calculable"),
+                    supporting="\n".join(state.evidence_available or []),
+                )
+                trace_id = current_trace_id()
+            except Exception:  # noqa: BLE001 - the round stands without a hypothesis
+                content, trace_id = "", None
+        # Counted as each finishes rather than by position, because with
+        # several in flight there is no "third of eleven" to report.
+        done += 1
+        progress.step(
+            case_id,
+            "enrich",
+            "Explaining each finding",
+            done=done,
+            total=len(rows),
+        )
+        return state.id, content, trace_id
+
+    results = await asyncio.gather(*(ask(state, flag) for state, flag in rows))
+    return {state_id: (content, trace_id) for state_id, content, trace_id in results}
+
+
 async def enrich_round(
     session: AsyncSession, case_id: uuid.UUID, round_: InvestigationRound, llm, sink, case_number: str
 ) -> dict[str, int]:
@@ -3282,56 +3350,43 @@ async def enrich_round(
     period_start, period_end = await reg.period_for(session, case_id)
     corpus_name = await reg.corpus_name(session) or ""
 
+    hypotheses = await _hypotheses(agent, rows, case_id=case_id, case_number=case_number)
+
     for index, (state, flag) in enumerate(rows, start=1):
-        # Reported per flag because this is where a round spends its time: one
-        # model call each, and an auditor watching a spinner cannot tell a long
-        # job from a stuck one.
         progress.step(
             case_id,
             "enrich",
-            "Explaining each finding and citing the regulation behind it",
+            "Citing the regulation behind each finding",
             done=index,
             total=total_flags,
         )
         definition = DEFINITIONS_BY_CODE.get(flag.flag_code)
 
-        try:
-            # Aggregates only - no register rows are sent to the model.
-            content = await agent.run(
-                case_id=case_number,
-                flag_title=flag.title,
-                observation=state.observation,
-                why_flagged=state.why_flagged,
-                records_affected=state.records_affected,
-                amount_affected=str(state.amount_affected or "not calculable"),
-                supporting="\n".join(state.evidence_available or []),
-            )
-            # An empty hypothesis is a model that did not answer in the shape
-            # the prompt asked for. A narrative row carrying nothing renders as
-            # an "Assessment" heading with silence beneath it, which reads as
-            # the model having considered the issue and found nothing to say.
-            #
-            # Guarded rather than skipped: the citations below are retrieved for
-            # the flag's regulatory tags and have nothing to do with whether a
-            # model produced a hypothesis for it.
-            if content.strip():
-                spec = llm.model_for(agent.spec.role)
-                session.add(
-                    FlagNarrative(
-                        flag_state_id=state.id,
-                        kind="HYPOTHESIS",
-                        content=content,
-                        model_role=agent.spec.role.value,
-                        target=llm.target_name,
-                        adapter=llm.adapter_name,
-                        model=spec.model,
-                        prompt_version=agent.spec.prompt.version,
-                        trace_id=sink.last_trace_id if sink else None,
-                    )
+        content, trace_id = hypotheses[state.id]
+        # An empty hypothesis is a model that did not answer in the shape
+        # the prompt asked for. A narrative row carrying nothing renders as
+        # an "Assessment" heading with silence beneath it, which reads as
+        # the model having considered the issue and found nothing to say.
+        #
+        # Guarded rather than skipped: the citations below are retrieved for
+        # the flag's regulatory tags and have nothing to do with whether a
+        # model produced a hypothesis for it.
+        if content.strip():
+            spec = llm.model_for(agent.spec.role)
+            session.add(
+                FlagNarrative(
+                    flag_state_id=state.id,
+                    kind="HYPOTHESIS",
+                    content=content,
+                    model_role=agent.spec.role.value,
+                    target=llm.target_name,
+                    adapter=llm.adapter_name,
+                    model=spec.model,
+                    prompt_version=agent.spec.prompt.version,
+                    trace_id=trace_id if sink else None,
                 )
-                narratives += 1
-        except Exception:  # noqa: BLE001 - the round stands without a hypothesis
-            pass
+            )
+            narratives += 1
 
         if definition and definition.regulatory_tags:
             try:

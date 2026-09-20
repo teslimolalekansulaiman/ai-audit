@@ -6,11 +6,31 @@ observability code.
 """
 
 import uuid
+from contextvars import ContextVar
 from datetime import datetime
 
 from .db import SessionLocal
 from .llm import LLMService, LLMTrace, LoggingTraceSink, TraceSink
 from .models import LLMTraceRecord
+
+#: The trace written by the most recent model call *on this task*.
+#:
+#: ``DatabaseTraceSink.last_trace_id`` answers "what did this sink record last",
+#: which is the same question only while calls run one after another. Once two
+#: are in flight the last one recorded belongs to whichever finished first, and
+#: a narrative would be stamped with another flag's trace - provenance that is
+#: wrong rather than missing, which is worse.
+#:
+#: A context variable is the right shape because that is exactly what asyncio
+#: gives each task: ``gather`` copies the context per task, so a value set
+#: inside one is invisible to its siblings and to the caller. Each task reads
+#: back the trace its own call wrote, however they interleave.
+_CURRENT_TRACE: ContextVar[uuid.UUID | None] = ContextVar("current_trace_id", default=None)
+
+
+def current_trace_id() -> uuid.UUID | None:
+    """The trace id written by the last model call on this task, if any."""
+    return _CURRENT_TRACE.get()
 
 
 class CompositeTraceSink:
@@ -72,6 +92,7 @@ class DatabaseTraceSink:
             )
             await session.commit()
         self.recorded.append((trace_id, trace))
+        _CURRENT_TRACE.set(trace_id)
 
 
 def build_traced_llm_service() -> tuple[LLMService, DatabaseTraceSink]:
