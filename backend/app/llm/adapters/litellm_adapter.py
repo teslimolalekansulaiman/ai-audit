@@ -67,6 +67,8 @@ class LiteLLMAdapter(LLMAdapter):
             kwargs["temperature"] = request.temperature
         if request.max_output_tokens is not None:
             kwargs["max_tokens"] = request.max_output_tokens
+        if request.reasoning_effort is not None:
+            kwargs["reasoning_effort"] = request.reasoning_effort
         if request.json_output:
             kwargs["response_format"] = {"type": "json_object"}
         if request.tools:

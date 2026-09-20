@@ -156,6 +156,9 @@ substitutions:
   # Not declared: vision, tool_calling, reasoning_controls, streaming. Nothing
   # asks for them and the model would answer badly if something did.
   _CAPABILITIES: json_output,document_understanding,temperature
+  # Blank by default. A model that takes no direction on its thinking is the
+  # common case, and the adapter does not drop what it cannot use.
+  _REASONING_EFFORT: ''
   # How many HTTP requests one instance takes at once. This is a web server
   # concurrency: the app container serves the frontend, the uploads and the REST
   # API, and starving those to protect the model would be the wrong trade.
@@ -330,6 +333,7 @@ steps:
       - 'PROJECT_ID=${PROJECT_ID}'
       - 'SHORT_SHA=${SHORT_SHA}'
       - 'CAPABILITIES=${_CAPABILITIES}'
+      - 'REASONING_EFFORT=${_REASONING_EFFORT}'
       - 'CONCURRENCY=${_CONCURRENCY}'
       - 'CONTEXT_LENGTH=${_CONTEXT_LENGTH}'
       - 'DB_SECRET=${_DB_SECRET}'

@@ -113,6 +113,8 @@ class DatabaseTraceSink:
                     output_tokens=trace.output_tokens,
                     total_tokens=trace.total_tokens,
                     fallback_used=trace.fallback_used,
+                    finish_reason=trace.finish_reason,
+                    response_chars=trace.response_chars,
                     omitted_parameters=list(trace.omitted_parameters),
                     error=trace.error,
                 )

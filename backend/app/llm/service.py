@@ -130,6 +130,7 @@ class LLMService:
         json_output: bool = False,
         tools: tuple[dict[str, Any], ...] = (),
         temperature: float | None = None,
+        reasoning_effort: str | None = None,
         max_output_tokens: int | None = None,
         context: CallContext | None = None,
     ) -> CompletionResult:
@@ -144,6 +145,8 @@ class LLMService:
             implied.add(Capability.JSON_OUTPUT)
         if temperature is not None:
             implied.add(Capability.TEMPERATURE)
+        if reasoning_effort is not None:
+            implied.add(Capability.REASONING_CONTROLS)
 
         requirement = CapabilityRequirement(frozenset(implied)).merge(requires)
         self._check_capabilities(spec, requirement)
@@ -157,10 +160,22 @@ class LLMService:
             effective_temperature = None
             omitted.append("temperature")
 
+        # The same rule for the thinking budget, and it matters more here. The
+        # adapter does not drop unsupported parameters, so a configured effort
+        # sent to a model that takes no direction on it is a failed call rather
+        # than an ignored setting - every agent dark because one variable was
+        # set for a model that has since been swapped. Dropped and traced, so
+        # the omission is on the record rather than inferred from behaviour.
+        effective_effort = reasoning_effort if reasoning_effort is not None else spec.reasoning_effort
+        if effective_effort is not None and Capability.REASONING_CONTROLS not in spec.capabilities:
+            effective_effort = None
+            omitted.append("reasoning_effort")
+
         request = CompletionRequest(
             model=spec.model,
             messages=tuple(messages),
             temperature=effective_temperature,
+            reasoning_effort=effective_effort,
             max_output_tokens=max_output_tokens if max_output_tokens is not None else spec.max_output_tokens,
             timeout_seconds=spec.timeout_seconds,
             max_retries=spec.max_retries,
@@ -193,6 +208,11 @@ class LLMService:
             input_tokens=result.usage.input_tokens,
             output_tokens=result.usage.output_tokens,
             fallback_used=fallback_used,
+            finish_reason=result.finish_reason,
+            # The length, never the text. A trace carries no model output by
+            # construction, and this is the one measure of it that says whether
+            # there was any.
+            response_chars=len(result.text or ""),
             omitted=omitted,
         )
         return result
@@ -247,6 +267,8 @@ class LLMService:
         fallback_used: bool = False,
         omitted: list[str] | None = None,
         embedding: bool = False,
+        finish_reason: str | None = None,
+        response_chars: int | None = None,
         error: Exception | None = None,
     ) -> None:
         total = (
@@ -274,6 +296,8 @@ class LLMService:
             output_tokens=output_tokens,
             total_tokens=total,
             fallback_used=fallback_used,
+            finish_reason=finish_reason,
+            response_chars=response_chars,
             omitted_parameters=tuple(omitted or ()),
             # Type and message only: never the prompt or the payload.
             error=f"{type(error).__name__}: {error}" if error else None,

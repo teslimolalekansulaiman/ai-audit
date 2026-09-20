@@ -64,6 +64,13 @@ class CompletionRequest:
     model: str
     messages: tuple[Message, ...]
     temperature: float | None = None
+    #: How much the model may spend thinking before it answers, where the model
+    #: takes direction on that. Distinct from max_output_tokens on purpose: on a
+    #: reasoning model the thinking is spent from the same budget as the reply,
+    #: so a ceiling that looks generous for an answer can be gone before a
+    #: visible token is written - and the only lever for that was to raise the
+    #: ceiling, which buys the room by paying for it in latency.
+    reasoning_effort: str | None = None
     max_output_tokens: int | None = None
     timeout_seconds: float = 60.0
     max_retries: int = 0

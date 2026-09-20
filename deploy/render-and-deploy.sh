@@ -205,6 +205,10 @@ spec:
               value: "${EMBEDDING_MODEL}"
             - name: LLM_CAPABILITIES
               value: "${CAPABILITIES}"
+            # Only honoured where LLM_CAPABILITIES also names reasoning_controls;
+            # otherwise it is dropped before the call and the omission traced.
+            - name: LLM_REASONING_EFFORT
+              value: "${REASONING_EFFORT}"
             - name: LLM_CONTEXT_WINDOW
               value: "${CONTEXT_LENGTH}"
             - name: LLM_MAX_OUTPUT_TOKENS
