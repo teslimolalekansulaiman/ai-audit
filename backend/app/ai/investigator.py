@@ -73,12 +73,27 @@ VOCABULARY = {
 
 
 class StandInError(RuntimeError):
-    """The configured adapter returned its offline placeholder.
+    """A model layer that did not deliver a usable answer.
 
     Raised rather than parsed around: a placeholder that flowed through the
     pipeline would produce findings that look like reasoning and are not, and
     the whole point of the run is that a reader can tell the difference.
+
+    Two conditions reach this, and they are not the same fault. ``stand_in`` is
+    true only when the offline adapter answered - genuinely no model. It is
+    false when a model was called, answered, and was billed, but what came back
+    could not be read as a JSON object.
+
+    Callers used to catch this and report "no model is connected" for both,
+    which sent an operator to check a gateway that was working while the real
+    cause - a reasoning budget spent before a token was written - went
+    unexamined. The flag exists so a caller can say which happened instead of
+    assuming the rarer one.
     """
+
+    def __init__(self, message: str, *, stand_in: bool = False) -> None:
+        super().__init__(message)
+        self.stand_in = stand_in
 
 
 @dataclass(slots=True)
