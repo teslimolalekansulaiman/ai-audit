@@ -24,6 +24,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 from ...domain.money import quantise
+from ...investigation.deductibility import DEDUCTIBILITY_QUESTION_KEY
 from ...investigation.enums import DatasetKind
 from ..engine import Failure, Outcome, failures, not_run
 from ..registry import RegisterView, RuleContext
@@ -173,6 +174,16 @@ def vat_math_011(ctx: RuleContext, rule: SpecRule) -> Outcome:
     entertainment, a private motor vehicle - and a purchase made to produce an
     exempt supply are both non-recoverable, and both appear as input VAT on a
     register that did not separate them.
+
+    What settles the first of those is a reading an auditor has confirmed, and
+    the word list is only what answers where no reading has been given. This
+    rule had the list alone, which made it the Critical half of a pair whose
+    Medium half could be taught: an auditor could work through every
+    description on the register, agree what each one was, and this check would
+    still see none of it and go on declining. A closed vocabulary is a fast
+    path, not an authority - and it is not even a reliable fast path in the
+    language it is written for, since Arabic attaches its article to the front
+    of the word and turns a listed term into an unlisted one.
     """
     view = ctx.register(DatasetKind.PURCHASE_REGISTER)
     if view is None:
@@ -181,18 +192,35 @@ def vat_math_011(ctx: RuleContext, rule: SpecRule) -> Outcome:
     found = []
     evaluated = 0
     unclassified = 0
+    by_word = 0
     for row in view.rows:
-        blocked = is_blocked_expense(row.description, row.supply_category)
+        # The reading first, the list second, and a line nobody has spoken to
+        # is counted rather than passed over. The same order the Medium check
+        # on this question uses, so the two cannot disagree about one line.
+        read = ctx.reading(DEDUCTIBILITY_QUESTION_KEY, row.description)
+        settled = read is not None and not getattr(read, "is_unclear", True)
+        if settled:
+            blocked = bool(getattr(read, "engages", False))
+            basis = "a reading of the description confirmed by an auditor"
+        else:
+            blocked = is_blocked_expense(row.description, row.supply_category)
+            basis = "a term in this check's word list"
+            by_word += blocked
         exempt = is_exempt(row.supply_category)
-        if not blocked and not exempt:
-            # Neither recognised as blocked nor stated as exempt. The matcher
-            # is a closed vocabulary and this register may simply not be
-            # written in it, so the count is reported rather than read as a
-            # clean result - an incompleteness that is visible is a limitation
-            # an auditor can act on; a silent one is a false pass.
+
+        if not settled and not blocked and not exempt:
+            # Nobody has read it, no listed term appears in it, and the file
+            # states no treatment for it. The matcher is a closed vocabulary
+            # and this register may simply not be written in it, so the count
+            # is reported rather than read as a clean result - an
+            # incompleteness that is visible is a limitation an auditor can act
+            # on; a silent one is a false pass.
             unclassified += 1
             continue
         evaluated += 1
+        if not blocked and not exempt:
+            # Read, and read as something this rule does not reach. Tested.
+            continue
 
         # A line the taxpayer already flagged as non-recoverable is correct
         # treatment, not an exception - that is exactly what the flag is for.
@@ -218,6 +246,10 @@ def vat_math_011(ctx: RuleContext, rule: SpecRule) -> Outcome:
                         ("marked non-recoverable", row.non_recoverable_amount),
                         ("still claimed", claimed),
                         ("description", row.description),
+                        # Which of the two settled it, so an auditor reading the
+                        # finding knows whether it rests on their own answer or
+                        # on a word that happened to appear in the line.
+                        ("read from", "the stated treatment" if exempt and not blocked else basis),
                     ]
                 ),
                 row_id=row.row_id,
@@ -225,11 +257,14 @@ def vat_math_011(ctx: RuleContext, rule: SpecRule) -> Outcome:
         )
 
     metrics = {}
+    if by_word:
+        metrics["matched_by_word_list"] = str(by_word)
     if unclassified:
         metrics["not_classified"] = (
             f"{unclassified} of {len(view.rows)} purchase line(s) were not recognised as blocked "
-            "or stated as exempt. Recovery on them has not been tested either way - the matcher "
-            "reads a fixed vocabulary and cannot judge a description outside it."
+            "or stated as exempt. Recovery on them has not been tested either way - the word list "
+            "this check falls back on reads a fixed vocabulary and cannot judge a description "
+            "outside it, and no reading has been confirmed for them on the purchases review."
         )
     return failures(found, evaluated, **metrics)
 

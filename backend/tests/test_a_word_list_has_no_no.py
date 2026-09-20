@@ -192,6 +192,120 @@ class TestWhenTheDescriptionsHaveBeenRead:
         assert outcome.records_evaluated == 1
 
 
+class TestTheCriticalTwinOnTheSameQuestion:
+    """VAT-MATH-011 asks the same thing and could not be taught the answer.
+
+    Two rules ask whether input tax was claimed on expenditure the regulations
+    restrict, because the platform grew two rule registries. Only the Medium
+    one was given the seam to the confirmed readings. The Critical one held the
+    word list alone, which meant an auditor could work through every
+    description on a register, agree what each of them was, and this check
+    would go on declining over all of it - a Critical that no amount of the
+    auditor's own work could ever make run.
+
+    The list is not a reliable fast path even in the language it was written
+    for. Arabic attaches its article and its prepositions to the front of a
+    word, so the listed term ضيافة is absent from الضيافة and from للضيافة,
+    which are how anybody actually writes it.
+    """
+
+    @staticmethod
+    def _spec(ctx):
+        import app.rules.spec_rules  # noqa: F401
+        from app.rules.engine import run
+
+        return next(o for o in run(ctx, only=["VAT-MATH-011"]).outcomes)
+
+    def test_a_confirmed_reading_reaches_it(self):
+        """The defect, stated as the behaviour that was missing."""
+        ctx = case(
+            purchases=[_line(CART, "MISC/0001"), _line(BRICKS, "MISC/0002")],
+            readings=_read((CART, Label.ENGAGES), (BRICKS, Label.NOT_ENGAGED)),
+        )
+        outcome = self._spec(ctx)
+        assert outcome.status is RuleStatus.EXCEPTION
+        assert [f.evidence_ref for f in outcome.failures] == ["MISC/0001"]
+        assert outcome.evaluated == 2
+        assert "not_classified" not in outcome.metrics
+
+    def test_the_two_rules_agree_about_one_line(self):
+        """Whatever else they differ on, they cannot disagree about a line an
+        auditor has settled - which is the point of both reading the same
+        answer rather than each holding an opinion."""
+        ctx = case(
+            purchases=[_line(CART, "MISC/0001")],
+            readings=_read((CART, Label.ENGAGES)),
+        )
+        assert _outcome(ctx).status is RuleStatus.WARNING
+        assert self._spec(ctx).status is RuleStatus.EXCEPTION
+
+    def test_a_reading_beats_a_word_that_happened_to_appear(self):
+        ctx = case(
+            purchases=[_line("Catering equipment resold to customers", "MISC/0001")],
+            readings=_read(("Catering equipment resold to customers", Label.NOT_ENGAGED)),
+        )
+        outcome = self._spec(ctx)
+        assert outcome.status is RuleStatus.PASSED
+        assert outcome.evaluated == 1
+
+    def test_an_unclear_reading_is_not_a_classification(self):
+        ctx = case(purchases=[_line(CAKE, "MISC/0001")], readings=_read((CAKE, Label.UNCLEAR)))
+        assert self._spec(ctx).status is RuleStatus.NOT_RUN
+
+    def test_only_confirmed_readings_ever_reach_a_rule(self):
+        """Where the confirm gate is, given that it is not in the rule.
+
+        A rule trusts its context: ``receipt_readings`` holds confirmed
+        readings only, because the round builds it from ``Held.confirmed``.
+        Asserted here rather than left to another file, for two reasons. This
+        is the most expensive place for that filter to be wrong - a Critical
+        raised against a taxpayer on a proposal nobody agreed - and a reader of
+        this file would otherwise go looking for the check inside the rule,
+        where it deliberately is not: putting it in one of the two rules that
+        ask this question is how they drift apart again.
+        """
+        from app.investigation.receipts import Held
+
+        proposal = Reading(CART, fingerprint(CART), Label.ENGAGES, "read", confirmed=False)
+        agreed = Reading(BRICKS, fingerprint(BRICKS), Label.ENGAGES, "read", confirmed=True)
+        held = Held({proposal.key: proposal, agreed.key: agreed})
+
+        assert list(held.confirmed) == [agreed.key]
+        assert held.awaiting == (proposal,)
+
+    def test_the_finding_says_which_of_the_two_put_it_there(self):
+        read = case(purchases=[_line(CART, "MISC/0001")], readings=_read((CART, Label.ENGAGES)))
+        listed = case(purchases=[_line("Client entertainment", "MISC/0001")])
+        assert "confirmed by an auditor" in self._spec(read).failures[0].detail["read from"]
+        assert "word list" in self._spec(listed).failures[0].detail["read from"]
+
+    def test_what_the_list_still_matched_is_counted_apart(self):
+        """A word that happened to appear and a judgement against the criteria
+        are not the same quality of evidence, so the count of each is on the
+        rule rather than left to whoever reads the findings one by one."""
+        ctx = case(purchases=[_line("Client entertainment", "MISC/0001")])
+        assert self._spec(ctx).metrics["matched_by_word_list"] == "1"
+
+    @pytest.mark.parametrize(
+        "description",
+        [
+            pytest.param("ضيافة", id="the-listed-term-itself"),
+            pytest.param("الضيافة", id="with-the-definite-article"),
+            pytest.param("للضيافة", id="with-a-preposition"),
+            pytest.param("مصاريف الضيافة", id="in-a-phrase"),
+        ],
+    )
+    def test_the_reading_settles_what_the_list_cannot(self, description):
+        """Only the first of these four is in the list, and all four are the
+        same word. Adding the other three would be tuning the rule to the file
+        it was shown; reading the description is what covers the class."""
+        ctx = case(
+            purchases=[_line(description, "MISC/0001")],
+            readings=_read((description, Label.ENGAGES)),
+        )
+        assert self._spec(ctx).status is RuleStatus.EXCEPTION
+
+
 class TestWhoseAnswerWins:
     def test_a_reading_beats_a_word_that_happened_to_appear(self):
         """The auditor has been through this one. A list that still has an
