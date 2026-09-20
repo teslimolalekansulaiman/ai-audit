@@ -1114,6 +1114,13 @@ async def apply_criteria(
                     "criteria": asking.criteria,
                     "disqualifying": "\n".join(f"- {f}" for f in asking.disqualifying)
                     or "(none stated)",
+                    # Said explicitly when there are none. "(none stated)" and
+                    # an absent section read differently: the first tells the
+                    # reader nothing is established, so a line turning on one
+                    # of these facts is undecidable; the second leaves them to
+                    # assume.
+                    "established": "\n".join(f"- {f}" for f in asking.established)
+                    or "(nothing established - a line turning on one of these facts is UNCLEAR)",
                     "activities": trades,
                     "lines": "\n".join(
                         f"{line.ref} | {line.counterparty} | {line.description}" for line in batch

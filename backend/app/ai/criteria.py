@@ -50,6 +50,21 @@ class Criteria:
     criteria: str
     #: The facts that take a line back out again.
     disqualifying: tuple[str, ...] = ()
+    #: What the caller already knows that the line itself does not say.
+    #:
+    #: A disqualifying fact is only usable if the reader can tell whether it
+    #: applies. "A movement between accounts the taxpayer itself holds" cannot
+    #: be answered from a description alone - it needs the list of accounts -
+    #: and a reader asked to apply a test against a fact nobody gave them can
+    #: only answer by ignoring it. Which is what happened: seventy deposits
+    #: whose own words said "internal transfer" came back as consideration for
+    #: a supply, because the one thing that would have settled them was not in
+    #: the prompt.
+    #:
+    #: Established facts only. Nothing derived, nothing assumed, and empty
+    #: where the caller has none - an absent list is not an empty one, and the
+    #: criteria have to keep saying so.
+    established: tuple[str, ...] = ()
 
 
 @dataclass(slots=True)

@@ -374,21 +374,41 @@ def _receipts(ctx: RuleContext, statement: BankView, question: str) -> Receipts:
         found.lines += 1
 
         read = ctx.reading(question, line.description)
+        named = (getattr(read, "account_reference", "") or "").strip() if read else ""
+        established = bool(named) and normalise_account(named) in ctx.taxpayer_accounts
+
         if read is None or getattr(read, "is_unclear", False):
             found.unplaced = quantise(found.unplaced + amount)
             found.unplaced_lines += 1
         elif getattr(read, "is_consideration", False):
-            found.comparable = quantise(found.comparable + amount)
-            found.comparable_lines += 1
-        else:
-            named = (getattr(read, "account_reference", "") or "").strip()
-            if named and normalise_account(named) in ctx.taxpayer_accounts:
-                found.take(_OWN_ACCOUNTS, amount)
-            elif named:
+            # An account nobody has established cuts both ways, and only one of
+            # them was guarded. Taking a deposit *out* of the comparison on an
+            # unverified account has always been refused - that is the branch
+            # below, and it is why a claim of "internal" nothing supports stays
+            # in. Putting one *into* the comparison on the same unverified
+            # account was not refused, because this branch was reached first.
+            #
+            # A statement whose credit side said "internal transfer" and named
+            # a sender account, seventy lines and SAR 368,543,500 of it, was
+            # read as consideration for a supply and compared against declared
+            # sales of SAR 2.4m. The reading is not wrong to be uncertain; it
+            # is wrong to be certain, and the certainty rested on a fact the
+            # file does not carry. Unplaced is what that is: not counted as
+            # sales, not excluded from the comparison, and reported as neither
+            # until somebody says whose account it is.
+            if named and not established:
                 found.unplaced = quantise(found.unplaced + amount)
                 found.unplaced_lines += 1
             else:
-                found.take(getattr(read, "reason", "") or "Not consideration for a supply", amount)
+                found.comparable = quantise(found.comparable + amount)
+                found.comparable_lines += 1
+        elif established:
+            found.take(_OWN_ACCOUNTS, amount)
+        elif named:
+            found.unplaced = quantise(found.unplaced + amount)
+            found.unplaced_lines += 1
+        else:
+            found.take(getattr(read, "reason", "") or "Not consideration for a supply", amount)
     return found
 
 

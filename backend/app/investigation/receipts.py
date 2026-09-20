@@ -40,8 +40,8 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import Sequence
-from dataclasses import dataclass, field
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 
 from sqlalchemy import select
@@ -84,6 +84,26 @@ RECEIPT_QUESTION = Criteria(
         "the sale of an asset, or anything else. Say in the reason what it appears to be.",
     ),
 )
+
+
+def question_for(accounts: Iterable[str] = ()) -> Criteria:
+    """The deposit question, told which accounts the taxpayer is known to hold.
+
+    The first disqualifier - a movement between accounts the taxpayer itself
+    holds - cannot be answered from a description. The reader needs the list,
+    and until this existed it never got one: it was asked to apply a test
+    against a fact nobody had given it, and the only answer available was to
+    ignore the test. Seventy deposits saying "internal transfer" came back as
+    consideration for a supply on exactly that.
+
+    The label does not change with the accounts. It is the storage key, and a
+    reading keyed on a list that grows every time an auditor confirms an
+    account would lose every answer already given.
+    """
+    named = tuple(dict.fromkeys(reference for reference in accounts if reference))
+    established = (f"Accounts the taxpayer is established to hold: {', '.join(named)}.",) if named else ()
+    return replace(RECEIPT_QUESTION, established=established)
+
 
 #: Runs of whitespace, which are the only thing a fingerprint removes besides
 #: case. Digits stay: masking them would merge a transfer from an account the

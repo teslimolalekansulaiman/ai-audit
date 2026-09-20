@@ -117,6 +117,7 @@ async def _read(session: AsyncSession, llm: LLMService, case_id: uuid.UUID) -> d
 
     wordings = receipts.distinct(lines)
     question = receipts.RECEIPT_QUESTION_KEY
+    established = await bank_accounts.known(session, case.taxpayer_id)
     held = await receipts.held_for(session, case.taxpayer_id, question)
     outstanding = receipts.unread(wordings, held)
     if not outstanding:
@@ -138,7 +139,10 @@ async def _read(session: AsyncSession, llm: LLMService, case_id: uuid.UUID) -> d
         verdicts = await apply_criteria(
             llm,
             str(case.case_number),
-            receipts.RECEIPT_QUESTION,
+            # Told which accounts the taxpayer is established to hold, so the
+            # first disqualifier is a test the reader can actually apply rather
+            # than one it can only ignore.
+            receipts.question_for(established.accounts),
             receipts.as_lines(outstanding),
             await receipts.activities(session, case.taxpayer_id),
         )
@@ -294,7 +298,17 @@ async def pending(session: AsyncSession, case_id: uuid.UUID) -> int:
         read = held.readings.get(wording.key)
         if read is None or not read.confirmed:
             waiting += 1
-    return waiting
+
+    # And every account a reading named that nobody has established. Those are
+    # decisions too, and the loudest kind: until one is answered the deposits
+    # naming it sit in neither half of the comparison, so the bridge reports a
+    # range rather than a figure. A screen that counted only the readings said
+    # "All settled" over five such accounts and three hundred and sixty-eight
+    # million riyals that had been settled by nobody.
+    accounts = await bank_accounts.known(session, case.taxpayer_id)
+    return waiting + len(
+        accounts.unknown(read.account_reference for read in held.readings.values() if read.account_reference)
+    )
 
 
 async def view(session: AsyncSession, case_id: uuid.UUID) -> dict:

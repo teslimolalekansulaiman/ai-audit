@@ -136,12 +136,15 @@ export function ReceiptsReview({ caseId, onSettled }: { caseId: string; onSettle
           comparison's result from a figure into a range. */}
       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
         <span>{view.wordings.length} distinct wording(s)</span>
-        {/* One number for everything unsettled. A wording nobody has read is
-            as much the auditor's decision as one a model read and they have
-            not agreed - both leave the comparison on neither side. */}
-        {view.awaitingReview + view.unread > 0 ? (
+        {/* One number for everything unsettled, and an account nobody has
+            established counts. A wording nobody has read, one a model read and
+            the auditor has not agreed, and an account that decides which side
+            of the comparison a deposit falls on are three states of one thing.
+            Counting only the first two put "All settled" over five unestablished
+            accounts and SAR 368,543,500 that had been settled by nobody. */}
+        {view.awaitingReview + view.unread + view.unknownAccounts.length > 0 ? (
           <Chip
-            label={`${view.awaitingReview + view.unread} awaiting you`}
+            label={`${view.awaitingReview + view.unread + view.unknownAccounts.length} awaiting you`}
             tone={TONES.UNCLEAR}
           />
         ) : (
