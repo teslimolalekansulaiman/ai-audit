@@ -45,6 +45,7 @@ from ..domain.documents import DocumentKind
 from ..investigation.enums import AgentRunStatus, EvidenceGrade
 from ..investigation.models import AgentFinding, AgentRun, InvestigationRound
 from ..llm import CallContext, Capability, LLMService, ModelRole, requires
+from ..llm.reading import why_not_an_object
 from ..probes.spec import ProbeField, ProbeShape
 from . import prompts
 from .context import CaseContext, Observation, RefKind, cluster
@@ -466,7 +467,7 @@ async def _complete(
         raise StandInError(
             f"The model configured for audit reasoning did not return a JSON object at the "
             f"{agent} stage. The investigation needs one that can; nothing was recorded as a "
-            "finding. Smaller models often need json_output declared in LLM_CAPABILITIES."
+            f"finding. {why_not_an_object(result.text, result.finish_reason)}"
         )
     if payload.get("stand_in"):
         raise StandInError(

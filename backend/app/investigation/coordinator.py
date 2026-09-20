@@ -61,6 +61,7 @@ from ..ai.tools import Capability as ToolCapability
 from ..ai.tools import ToolCall, ToolContext, invoke
 from ..domain.documents import DocumentKind
 from ..llm import CallContext, Capability, LLMService, ModelRole, requires
+from ..llm.reading import why_not_an_object
 from ..probes.spec import ProbeField, ProbeShape
 from . import narrative
 from .enums import (
@@ -849,8 +850,7 @@ async def _complete(
         raise NoModel(
             f"The model configured for audit reasoning did not return a JSON object at the "
             f"{agent} stage. Every question the arithmetic raised is still on the file; none "
-            "of them has been explained. Smaller models often need json_output declared in "
-            "LLM_CAPABILITIES."
+            f"of them has been explained. {why_not_an_object(result.text, result.finish_reason)}"
         )
     if payload.get("stand_in"):
         raise NoModel(
