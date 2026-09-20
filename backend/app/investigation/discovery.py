@@ -132,10 +132,35 @@ class Sweep:
     misplaced: int = 0
     #: Observations dropped because nothing they quoted is in the lines.
     unquoted: int = 0
+    #: Observations the ceiling cut, after everything else had been kept.
+    crowded_out: int = 0
 
     @staticmethod
     def refused(reason: str) -> Sweep:
         return Sweep(ran=False, reason=reason)
+
+    def limitations(self) -> str:
+        """What this sweep produced less of than it found, and why.
+
+        Three counts that were all kept and none of which were ever said. A
+        reading that returned nine groups and showed six is a shorter list, not
+        a cleaner register, and the difference between those two is the whole
+        value of the sweep. The two drop counts are the same argument from the
+        other end: an observation discarded for naming a line nobody sent is a
+        model being held to the evidence, and how often that happens is worth
+        knowing before trusting what survived.
+        """
+        said = []
+        if self.crowded_out:
+            said.append(
+                f"{self.crowded_out} further observation(s) were found and not shown - the reading "
+                f"keeps {MAX_OBSERVATIONS}, and past that it has stopped grouping."
+            )
+        if self.misplaced:
+            said.append(f"{self.misplaced} were discarded for naming no line that was read.")
+        if self.unquoted:
+            said.append(f"{self.unquoted} were discarded for quoting words that are not in the file.")
+        return " ".join(said)
 
 
 async def sweep(
@@ -216,7 +241,13 @@ async def sweep(
             existing.locators = list(dict.fromkeys([*existing.locators, *item.locators]))
             existing.quotes = list(dict.fromkeys([*existing.quotes, *item.quotes]))[:6]
 
-    observations = list(found.values())[:MAX_OBSERVATIONS]
+    # The ceiling is a statement about grouping - past six, the reading has
+    # stopped doing the job that makes it worth having - so it stays. What does
+    # not stay is taking it silently: a list cut from nine to six and a reading
+    # that genuinely found six are the same six rows on the screen, and only one
+    # of them means the register had nothing else to say.
+    grouped = list(found.values())
+    observations = grouped[:MAX_OBSERVATIONS]
     for item in observations:
         await _quantify(session, case_id, item)
 
@@ -228,6 +259,7 @@ async def sweep(
         populations=_populations(passages),
         misplaced=misplaced,
         unquoted=unquoted,
+        crowded_out=len(grouped) - len(observations),
     )
 
 
@@ -387,7 +419,14 @@ def to_signals(found: Sweep) -> list[Signal]:
                 key=item.key,
                 statement=f"{item.observation} {item.why}".strip(),
                 severity=Severity.MEDIUM,
-                amount=item.vat,
+                # VAT where there is any, and the value beneath it where there
+                # is not. A reading of three hundred thousand riyals of
+                # zero-rated lines has a nil VAT figure and is not a nil
+                # exposure, and reading it as one would rank it last and then
+                # let materiality remove it on a figure that was never its
+                # measure. The same order signals._amount_from applies, for the
+                # same reason.
+                amount=item.vat if item.vat else item.amount,
                 detail=detail,
             )
         )

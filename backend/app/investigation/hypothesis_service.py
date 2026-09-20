@@ -27,6 +27,7 @@ from ..ai import context as case_context
 from ..ai.investigator import StandInError
 from ..ai.regulation import RegulationSource, null_source
 from ..domain.documents import DocumentKind
+from ..domain.money import MaterialityPolicy
 from ..llm import LLMService
 from ..rules.triangle import triangle
 from . import (
@@ -60,7 +61,7 @@ from .models import (
     InvestigationRound,
 )
 from .orchestrator import build_rule_context
-from .signals import Signal, cause_for_key, collect, raised_by_auditor
+from .signals import Signal, Signals, cause_for_key, collect, raised_by_auditor
 
 
 async def _hypotheses(session: AsyncSession, case_id: uuid.UUID) -> list[Hypothesis]:
@@ -96,7 +97,7 @@ async def _observations(
     return found
 
 
-async def signals_for(session: AsyncSession, case_id: uuid.UUID, round_number: int | None) -> list[Signal]:
+async def signals_for(session: AsyncSession, case_id: uuid.UUID, round_number: int | None) -> Signals:
     """Every signal on this case, without calling a model.
 
     Three of the sources are arithmetic: the round's own observations, and the
@@ -110,10 +111,16 @@ async def signals_for(session: AsyncSession, case_id: uuid.UUID, round_number: i
     this file. Reading those rows is not a model call, so this function still
     answers with no model configured - it just answers with fewer signals,
     which is the degradation the whole arrangement is built around.
+
+    The materiality policy is the platform default and is told nothing about
+    turnover, which is deliberate: :func:`app.investigation.service
+    .assessment_view` tests findings against exactly that threshold, and a case
+    whose questions and whose findings disagreed about what is worth an
+    auditor's time would be one screen arguing with the next.
     """
     snapshot = await case_context.build(session, case_id, round_number=round_number)
     if snapshot is None:
-        return []
+        return Signals()
 
     triangles = []
     try:
@@ -137,8 +144,13 @@ async def signals_for(session: AsyncSession, case_id: uuid.UUID, round_number: i
     # same time. What used to be minutes is the reason it was never automatic.
     raised.extend(await regulatory_signals.signals_from_sweep(session, case_id))
 
-    found = collect(observations=snapshot.observations, triangles=triangles, raised=raised)
-    return [signal for signal in found if signal.cause not in await _already_an_issue(session, case_id)]
+    found = collect(
+        observations=snapshot.observations,
+        triangles=triangles,
+        raised=raised,
+        materiality=MaterialityPolicy(),
+    )
+    return found.excluding(await _already_an_issue(session, case_id))
 
 
 def _only_outside_the_checks(records: list[Hypothesis], issues: frozenset[str]) -> list[Hypothesis]:
@@ -204,9 +216,12 @@ async def view(session: AsyncSession, case_id: uuid.UUID, round_number: int | No
     signals = await signals_for(session, case_id, round_number)
     known = {record.signal_key for record in records}
     open_signals = sum(1 for signal in signals if signal.key not in known)
+    # Counted against the same list. A signal that is below materiality *and*
+    # already has a question open is not something the threshold took away.
+    immaterial = sum(1 for signal in signals.immaterial if signal.key not in known)
 
     unavailable = None
-    if not records and not signals:
+    if not records and not signals and not signals.immaterial:
         snapshot = await case_context.build(session, case_id, round_number=round_number)
         unavailable = (
             "Run an investigation round first - there is nothing measured to investigate yet."
@@ -243,6 +258,8 @@ async def view(session: AsyncSession, case_id: uuid.UUID, round_number: int | No
         ],
         counts=counts,
         signals_open=open_signals,
+        signals_immaterial=immaterial,
+        materiality_threshold=str(signals.threshold) if signals.threshold is not None else "",
         unavailable_reason=unavailable,
         read_beyond_the_checks=read is not None,
         note=str((read.detail or {}).get("note", "")) if read is not None else "",
@@ -419,7 +436,7 @@ async def _enquire(
     case_id: uuid.UUID,
     round_number: int | None,
     case_ref: str,
-    raised: list[Signal],
+    raised: Signals,
     llm: LLMService,
 ) -> list[Signal]:
     """Questions the figures raise, minus anything already raised another way.
@@ -427,13 +444,21 @@ async def _enquire(
     Silent on a case whose documents cannot be read into a rule context - the
     same degradation every model-facing path here takes, because a question
     drawn from figures nobody could count is not a question about this case.
+
+    What counts as already raised includes what materiality held back. A signal
+    below the threshold was still asked of the file, and an enquiry that did not
+    know it had been asked would raise it again in vaguer words - and the vaguer
+    version, carrying no figure of its own, would survive the threshold that
+    removed the precise one. Suppression that manufactures the noise it was
+    added to remove is worse than no suppression.
     """
     try:
         ctx = await build_rule_context(session, case_id, round_number=round_number or 0)
     except Exception:  # noqa: BLE001 - a case with nothing parsed has no figures
         return []
 
-    found = enquiry.picture(ctx, already_asked=tuple(signal.statement for signal in raised))
+    asked = tuple(signal.statement for signal in (*raised, *raised.immaterial))
+    found = enquiry.picture(ctx, already_asked=asked)
     return enquiry.to_signals(await enquiry.ask(llm, case_ref=case_ref, found=found))
 
 
@@ -528,8 +553,26 @@ async def investigate(
     # on the returned panel alone, so the one thing a pass said about what it
     # could not do vanished the moment the screen refreshed - and now that the
     # round runs the pass, there is no response for an auditor to read at all.
+    #
+    # The two counts beside it are the same argument. A round that raised
+    # eleven signals and opened eight questions has made a judgement about the
+    # other three, and an auditor who cannot see that it was made cannot
+    # disagree with it.
+    held = (
+        f"{len(signals.immaterial)} signal(s) fell below the materiality threshold of "
+        f"SAR {signals.threshold:,} and were not opened as questions."
+        if signals.immaterial and signals.threshold is not None
+        else ""
+    )
     note = " ".join(
-        part for part in (outcome.note or (outcome.run.error or ""), found.reason) if part
+        part
+        for part in (
+            outcome.note or (outcome.run.error or ""),
+            found.reason,
+            found.limitations(),
+            held,
+        )
+        if part
     ).strip()
 
     await record_event(
@@ -541,7 +584,9 @@ async def investigate(
         detail={
             "status": outcome.run.status.value,
             "signals": len(signals),
+            "signals_immaterial": len(signals.immaterial),
             "read_from_descriptions": len(found.observations),
+            "crowded_out_of_the_reading": found.crowded_out,
             "opened": len(outcome.opened),
             "worked": len(outcome.worked),
             "stand_in": outcome.run.stand_in,

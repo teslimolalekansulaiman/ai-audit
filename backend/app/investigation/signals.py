@@ -36,12 +36,13 @@ opened rather than raising a second one beside it.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Container, Iterable, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
 
 from ..ai.context import Observation, RefKind
 from ..domain.documents import DocumentKind
+from ..domain.money import MaterialityPolicy
 from ..rules.triangle import Leg, Triangle
 from .enums import (
     MEASURED_ORIGINS,
@@ -230,15 +231,34 @@ def _amount_from(observation: Observation) -> Decimal | None:
     whatever the observation measured - a count for a rule, a percentage for a
     concentration probe - and reading a count as money would put "156" into a
     column of riyals.
+
+    **A stated zero is not an answer while another figure is stated.** The
+    preference order used to stop at the first pocket that was filled, and a
+    rule which computed its VAT impact as nil filled the first one. Two rules
+    describing the same four credit notes - one that reports value only, one
+    that reports value and a nil VAT impact because school fees carry no tax -
+    arrived on the same screen as SAR 24,305.75 and SAR 0.00. The second is not
+    a smaller exposure; it is the same exposure read from an empty pocket.
+
+    It matters more than a wrong label, because materiality is tested against
+    this figure: a real question would have been suppressed as immaterial on a
+    zero that was never its measure. So a zero is taken only when every figure
+    the observation states is zero, and that is then a measurement rather than
+    an artefact of the order these are read in.
     """
+    stated: list[Decimal] = []
     for name in ("vat_impact", "amount_affected", "amount_matched", "unexplained"):
         raw = observation.detail.get(name)
-        if raw:
-            try:
-                return Decimal(str(raw).replace(",", ""))
-            except (ArithmeticError, ValueError):
-                continue
-    return None
+        if not raw:
+            continue
+        try:
+            stated.append(Decimal(str(raw).replace(",", "")))
+        except (ArithmeticError, ValueError):
+            continue
+    for figure in stated:
+        if figure != 0:
+            return figure
+    return stated[0] if stated else None
 
 
 # ------------------------------------------------ from documents disagreeing
@@ -346,12 +366,102 @@ def _slug(text: str) -> str:
 
 
 # --------------------------------------------------------------- gathering up
+class Signals(list):
+    """The signals to look at, and the ones materiality left out to get there.
+
+    A list, because that is what every caller wants and what the tests around
+    this module assert against - and two attributes beside it, because "eight
+    observations" and "eight observations, with three more below materiality"
+    are different statements and only the second one can be argued with. A
+    threshold that removes work silently is indistinguishable from a file that
+    had less to say, which is rule 2's complaint one layer up from the rules.
+
+    ``append`` and ``extend`` apply the same test the constructor applied.
+    Two sources arrive after a case has been collected - the reading of the
+    descriptions, and the enquiry into why the totals sit where they do - and a
+    list that took those without asking would have made the threshold depend on
+    which layer happened to raise the signal.
+    """
+
+    __slots__ = ("materiality", "turnover", "immaterial")
+
+    def __init__(
+        self,
+        signals: Iterable[Signal] = (),
+        *,
+        materiality: MaterialityPolicy | None = None,
+        turnover: Decimal | None = None,
+    ) -> None:
+        super().__init__()
+        self.materiality = materiality
+        self.turnover = turnover
+        #: What the threshold held back, in the order it arrived. Kept rather
+        #: than counted so the number on the screen can be defended by naming
+        #: what is behind it.
+        self.immaterial: list[Signal] = []
+        self.extend(signals)
+
+    @property
+    def threshold(self) -> Decimal | None:
+        """The figure the test was made against, or nothing where none was."""
+        if self.materiality is None:
+            return None
+        return self.materiality.threshold(self.turnover)
+
+    def reaches_the_auditor(self, signal: Signal) -> bool:
+        """Whether this one belongs on the list, rather than under the count.
+
+        Three things are never held back, and each for its own reason.
+
+        **A signal with no policy to test it against.** Materiality is an
+        auditor's decision, so a caller that states none gets the whole list.
+
+        **A signal the auditor raised themselves.** They decided it was worth
+        looking at; a threshold does not get to overrule that.
+
+        **A signal carrying no amount.** Two absent invoice numbers and a
+        six-day gap in the sales have no figure, and they have none because
+        nothing about them is measured in riyals - not because the measurement
+        came out small. Reading that as "below the threshold" is the same
+        mistake as reading an empty population as a pass.
+        """
+        if self.materiality is None or signal.origin is SignalOrigin.AUDITOR_RAISED:
+            return True
+        if signal.amount is None:
+            return True
+        return self.materiality.is_material(signal.amount, self.turnover)
+
+    def append(self, signal: Signal) -> None:
+        if self.reaches_the_auditor(signal):
+            super().append(signal)
+        else:
+            self.immaterial.append(signal)
+
+    def extend(self, signals: Iterable[Signal]) -> None:
+        for signal in signals:
+            self.append(signal)
+
+    def excluding(self, causes: Container[str]) -> Signals:
+        """The same collection without the causes the case already carries.
+
+        Applied to both halves. A signal that is already a consolidated issue
+        is not a question, and it is not a suppressed question either - it
+        would inflate the count with things the auditor is looking at anyway.
+        """
+        kept = Signals(materiality=self.materiality, turnover=self.turnover)
+        kept.extend(signal for signal in self if signal.cause not in causes)
+        kept.immaterial.extend(signal for signal in self.immaterial if signal.cause not in causes)
+        return kept
+
+
 def collect(
     *,
     observations: Iterable[Observation] = (),
     triangles: Iterable[Triangle] = (),
     raised: Iterable[Signal] = (),
-) -> list[Signal]:
+    materiality: MaterialityPolicy | None = None,
+    turnover: Decimal | None = None,
+) -> Signals:
     """Every signal on the case, deduplicated and ordered by what to look at first.
 
     Deduplication is on the *cause* - the economic fact - and the first one
@@ -367,11 +477,18 @@ def collect(
     keys, so all three survived and an auditor read the same gap three times.
     Rule 4 - one issue per cause - stated at the layer that raises the
     questions rather than only at the layer that consolidates them.
+
+    Materiality is applied last and only where one is given. It is the same
+    test the assessment already applies to findings, and the inconsistency it
+    removes is that a difference too small to be worth a finding was arriving
+    as a question regardless - so the two lists on one case disagreed about
+    what was worth the auditor's time. What it holds back is counted rather
+    than dropped: see :class:`Signals`.
     """
     seen: dict[str, Signal] = {}
     for signal in [*from_triangles(triangles), *from_observations(observations), *raised]:
         seen.setdefault(signal.grouping, signal)
-    return sorted(seen.values(), key=_worst_first)
+    return Signals(sorted(seen.values(), key=_worst_first), materiality=materiality, turnover=turnover)
 
 
 #: Highest first. A signal with no severity sorts below every graded one rather
@@ -394,6 +511,7 @@ def _worst_first(signal: Signal) -> tuple[int, Decimal, str]:
 
 __all__ = [
     "Signal",
+    "Signals",
     "cause_for_key",
     "collect",
     "from_observations",
