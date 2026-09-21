@@ -1,0 +1,409 @@
+"""The rules that reach their answer by reading, and the provisions behind them.
+
+Several checks on this platform cannot conclude from arithmetic. Whether a
+purchase is hospitality, whether a deposit is a movement between the taxpayer's
+own accounts - none of that is in a column, and the keyword list that pretended
+otherwise read a register of seventy-eight Arabic descriptions and matched none
+of them. So the reading is done, the auditor settles it, and only then does the
+check speak.
+
+**Nothing here is written from memory.** The rule number, its text, what
+follows where it applies and the articles behind it all come from
+:mod:`app.domain.rule_schedule`, which is a transcription of the schedule an
+auditor works to and names the document it was copied from. This module adds
+only what the schedule cannot know: which population the platform puts the rule
+to, which check consumes the answers, and what each answer does to that check.
+
+That division is the whole of why :mod:`app.domain.legal_basis` is empty.
+Citations used to be made by searching the corpus for a flag's topic words, and
+two runs over identical evidence cited differently: a zero-rating evidence
+question was founded on the rule about time of supply, because both mention
+exports. A citation is a legal judgement, made once, by the people who wrote the
+schedule. What is absent from the schedule stays absent here.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from functools import cache
+
+from ..domain import rule_schedule
+from . import populations
+from .populations import Population
+from .questions import COHERENCE_QUESTION_KEY, DEDUCTIBILITY_QUESTION_KEY, RECEIPT_QUESTION_KEY
+
+#: Where every citation below comes from, recorded so the transcription can be
+#: checked against its source rather than taken on trust.
+SCHEDULE = rule_schedule.SOURCE
+
+
+@dataclass(frozen=True, slots=True)
+class Answer:
+    """One thing the auditor can say, and what it does to the check.
+
+    The effect is the half that was missing. Three buttons that state no
+    consequence are three buttons pressed at random, and an auditor who agrees
+    sixty-seven readings without being told that a round has to run afterwards
+    concludes the platform ignored them.
+    """
+
+    value: str
+    label: str
+    effect: str
+
+
+@dataclass(frozen=True, slots=True)
+class Question:
+    """One thing a rule asks of its population, and where the answers go.
+
+    A rule can ask more than one. Rules 24 and 26 state two consequences in a
+    single sentence - "If Article 50 applies, the input VAT may not be
+    deducted. If the nature of the purchases is not reflected in sales... raise
+    an observation" - and those are two different questions of the same
+    declarations, with different answers and different outcomes. Collapsing
+    them into one would make an auditor settle both with a single button.
+    """
+
+    #: The handle its readings are stored under.
+    key: str
+    #: What this question asks, in a clause. Shown above its own set of rows.
+    asking: str
+    #: Which rows it is put to, or None where the question has a service of its
+    #: own - rule 22's deposits carry accounts and a regime the generic runner
+    #: knows nothing about.
+    population: Population | None
+    #: The check that consumes the answers.
+    feeds: str
+    answers: tuple[Answer, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ReadingRule:
+    """One rule an auditor knows by number, and the questions behind it.
+
+    The rule half is the schedule's row, held rather than copied, so a screen
+    cannot drift from the document it claims to be quoting. The rest is what
+    this platform does with it.
+    """
+
+    #: The schedule's own row: the number, the text, the action, the articles.
+    row: rule_schedule.ScheduleRow
+    #: What the platform calls the check. Ours, not the schedule's.
+    title: str
+    questions: tuple[Question, ...]
+    #: What this rule covers beyond what the readings settle, said plainly.
+    #: Empty where the reading is the whole rule.
+    caveat: str = ""
+
+    @property
+    def number(self) -> str:
+        return self.row.number
+
+    @property
+    def instrument(self) -> str:
+        return rule_schedule.INSTRUMENT if self.row.articles else ""
+
+    @property
+    def article(self) -> str:
+        """The articles as one phrase, or nothing where the schedule names none."""
+        if not self.row.articles:
+            return ""
+        if len(self.row.articles) == 1:
+            return self.row.articles[0]
+        numbers = [a.removeprefix("Article ") for a in self.row.articles]
+        return f"Articles {' and '.join(numbers)}"
+
+    @property
+    def rule_text(self) -> str:
+        return self.row.rule
+
+    @property
+    def action(self) -> str:
+        return self.row.action
+
+    @property
+    def reference(self) -> str:
+        """The citation as it appears on screen and in a letter."""
+        return self.row.reference
+
+
+_SETTLE = (
+    Answer(
+        "ENGAGES",
+        "Worth looking at",
+        "Joins the finding, with its value and the tax on it.",
+    ),
+    Answer(
+        "NOT_ENGAGED",
+        "Ordinary business input",
+        "Counted as examined and clean, which is what makes the check's pass real.",
+    ),
+    Answer(
+        "UNCLEAR",
+        "Could not tell",
+        "Counted neither way. The check reports it as something it could not classify.",
+    ),
+)
+
+_COHERENT = (
+    Answer(
+        "ENGAGES",
+        "Ask the taxpayer about it",
+        "Joins the observation, with its value. Nothing is disallowed by this.",
+    ),
+    Answer(
+        "NOT_ENGAGED",
+        "Fits what they sell",
+        "Counted as examined and coherent, which is what makes the check's pass real.",
+    ),
+    Answer(
+        "UNCLEAR",
+        "Could not tell",
+        "Counted neither way. The check reports it as something it could not place.",
+    ),
+)
+
+_DEPOSITS = (
+    Answer(
+        "ENGAGES",
+        "Payment for a supply",
+        "Stays in the comparison against declared sales.",
+    ),
+    Answer(
+        "NOT_ENGAGED",
+        "Not a supply",
+        "Comes out of the comparison, under what it was read as.",
+    ),
+    Answer(
+        "UNCLEAR",
+        "Could not tell",
+        "Neither compared nor excluded. It becomes the width of the band the bridge reports.",
+    ),
+)
+
+#: What rule 16 asks and what it cannot. Said on the card rather than left for
+#: an auditor to discover: the schedule states three tests in one sentence and
+#: only one of them is a reading.
+_RATIO_CAVEAT = (
+    "The reading covers the first of the rule's three tests - whether a purchase is the kind "
+    "of thing this business would buy. The ratio against prior or comparable periods needs a "
+    "second period on the case, and the proportion against the level of sales is arithmetic "
+    "the engine does without asking anybody. Neither is settled here."
+)
+
+#: Why rules 24 and 26 are two cards and what decides which declaration is on
+#: which. The file states a VAT figure or it does not; nothing here judges what
+#: the goods were.
+_REGIME_CAVEAT = (
+    "Which declarations are under this regime is read from whether the border collected tax on "
+    "them, which is a figure the file states. A declaration stating no VAT figure at all is "
+    "under neither regime - the file has not said - and appears on neither card rather than "
+    "being folded into the larger one."
+)
+
+
+@cache
+def rules() -> tuple[ReadingRule, ...]:
+    """The rules that are settled by reading, in the schedule's own order.
+
+    Every rule the platform can put to an auditor is here whether or not this
+    case holds its population; :func:`view` is what says which of them this case
+    can work. A rule dropped from the list because its document is missing would
+    be a check nobody can see was not run, which is the false pass the whole
+    engine is built to refuse.
+    """
+    restricted = Question(
+        key=DEDUCTIBILITY_QUESTION_KEY,
+        asking="Whether its input tax is restricted",
+        population=populations.PURCHASES,
+        feeds="PR-BLK-001, which raises the issue 'Purchases that may not be deductible'",
+        answers=_SETTLE,
+    )
+    coherent = Question(
+        key=COHERENCE_QUESTION_KEY,
+        asking="Whether it is what a business making these supplies would buy",
+        population=populations.PURCHASES,
+        feeds="An observation against Article 49, with the lines to put to the taxpayer",
+        answers=_COHERENT,
+    )
+
+    def imported(population: populations.Population) -> tuple[Question, ...]:
+        """The same two questions, put to a regime's declarations.
+
+        Both, because the rule states both: Article 50 blocks the input tax on
+        what it reaches, and Article 49 raises an observation where the nature
+        of the purchase is not reflected in the sales. One reading settling
+        both would make an auditor answer two questions with one button.
+        """
+        return (
+            replace(
+                restricted,
+                population=population,
+                feeds="IMP-BLK-001, the Article 50 finding on the imports",
+            ),
+            replace(coherent, population=population),
+        )
+
+    return (
+        ReadingRule(
+            row=rule_schedule.row("15"),
+            title="Purchases whose input tax may be restricted",
+            questions=(restricted,),
+        ),
+        ReadingRule(
+            row=rule_schedule.row("16"),
+            title="Purchases against what the taxpayer actually sells",
+            questions=(coherent,),
+            caveat=_RATIO_CAVEAT,
+        ),
+        ReadingRule(
+            row=rule_schedule.row("22"),
+            title="Bank deposits compared with declared sales",
+            questions=(
+                Question(
+                    key=RECEIPT_QUESTION_KEY,
+                    asking="Whether it is payment for a supply the taxpayer made",
+                    population=None,
+                    feeds="The deposits-against-sales bridge on the Reconciliation tab",
+                    answers=_DEPOSITS,
+                ),
+            ),
+        ),
+        ReadingRule(
+            row=rule_schedule.row("24"),
+            title="Imports the border taxed, against the business activity",
+            questions=imported(populations.IMPORTS_VAT_PAID),
+            caveat=_REGIME_CAVEAT,
+        ),
+        ReadingRule(
+            row=rule_schedule.row("26"),
+            title="Imports cleared with the tax deferred, against the business activity",
+            questions=imported(populations.IMPORTS_VAT_DEFERRED),
+            caveat=_REGIME_CAVEAT,
+        ),
+    )
+
+
+def rules_for(key: str) -> tuple[ReadingRule, ...]:
+    """Every rule that asks this question.
+
+    More than one can. Rules 15 and 24 both ask whether input tax is
+    restricted, of different populations, and a reading of a wording that
+    appears in both answers it once - which is the point of filing readings by
+    question rather than by rule.
+    """
+    return tuple(rule for rule in rules() if any(q.key == key for q in rule.questions))
+
+
+def rule_for(key: str) -> ReadingRule | None:
+    """The first rule that asks this question, or nothing where none does."""
+    found = rules_for(key)
+    return found[0] if found else None
+
+
+def question_for(key: str) -> Question | None:
+    """One question by its key, whichever rule asks it first."""
+    for rule in rules():
+        for question in rule.questions:
+            if question.key == key:
+                return question
+    return None
+
+
+__all__ = [
+    "Answer",
+    "Question",
+    "ReadingRule",
+    "SCHEDULE",
+    "question_for",
+    "rule_for",
+    "rules",
+    "rules_for",
+]
+
+
+async def view(session, case_id) -> list:
+    """Each rule with this case's counts, and why one cannot be worked.
+
+    Model-free by construction: it reads what is stored and asks nothing.
+
+    **The counts are the services' own.** How many decisions are outstanding is
+    ``pending()``, the same function the tab badge and the section chip call,
+    rather than a third tally computed here from the rows. Recomputing it
+    looked harmless and is not: rule 22 has a rule this screen could not have
+    guessed - a deposit reading that names an account nobody has established is
+    outstanding even though the reading itself is agreed, which is how a screen
+    once said "All settled" over five such accounts and three hundred and
+    sixty-eight million riyals. Numbers that disagree across screens are worse
+    than a number nobody shows.
+
+    A rule whose population is not on the case is shown, not hidden, and says
+    which document would buy it. "No import declarations are attached" is
+    something an auditor can act on; a rule quietly absent is a coverage claim
+    nobody can check.
+    """
+    from . import coherence, deductibility, reading_service, receipts_service
+    from . import schemas as S
+
+    found = []
+    for rule in rules():
+        asked = []
+        for question in rule.questions:
+            if question.population is None:
+                # A question with a service of its own. Rule 22's deposits
+                # carry accounts and a regime the generic runner knows nothing
+                # about, so it keeps its own view and its own count.
+                held = await receipts_service.view(session, case_id)
+                outstanding = await receipts_service.pending(session, case_id)
+                absent = "No bank statement is attached to this case."
+            else:
+                criteria = await _criteria(session, case_id, question.key, coherence, deductibility)
+                held = await reading_service.view(session, case_id, criteria, question.population)
+                outstanding = await reading_service.pending(session, case_id, criteria, question.population)
+                absent = question.population.absent
+            wordings = held.get("wordings") or []
+            asked.append(
+                S.ReadingQuestionOut(
+                    key=question.key,
+                    asking=question.asking,
+                    feeds=question.feeds,
+                    population=(
+                        question.population.label
+                        if question.population is not None
+                        else "Bank statement credit descriptions"
+                    ),
+                    available=bool(wordings),
+                    unavailable_reason="" if wordings else absent,
+                    awaiting=outstanding,
+                    settled=sum(1 for row in wordings if row.get("confirmed")),
+                    answers=[
+                        S.ReadingAnswer(value=a.value, label=a.label, effect=a.effect)
+                        for a in question.answers
+                    ],
+                )
+            )
+        found.append(
+            S.ReadingRuleOut(
+                number=rule.number,
+                title=rule.title,
+                instrument=rule.instrument,
+                article=rule.article,
+                rule_text=rule.rule_text,
+                action=rule.action,
+                caveat=rule.caveat,
+                questions=asked,
+            )
+        )
+    return found
+
+
+async def _criteria(session, case_id, key: str, coherence, deductibility):
+    """The question as this case asks it.
+
+    Rule 16's needs the case's own sales to compare purchases against, so it is
+    built per case rather than held as a constant. The rest are constants and
+    say so by being returned unchanged.
+    """
+    if key == COHERENCE_QUESTION_KEY:
+        return await coherence.asked_of(session, case_id)
+    return deductibility.DEDUCTIBILITY_QUESTION

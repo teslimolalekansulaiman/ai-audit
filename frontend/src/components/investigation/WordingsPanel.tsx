@@ -1,38 +1,33 @@
 /**
- * Settling which purchases have to be looked at before their input tax is allowed.
+ * Settling one question, wording by wording, for whatever rows a rule reads.
  *
- * The check that exists to do this held seven English words. Run over a
- * school's purchase register written in Arabic it matched none of them and
- * reported a clean pass over seventy-eight rows — on a file where thirty-nine
- * of them carried a quarter of the refund being claimed, on gifts, an Eid
- * ice-cream cart, an end-of-year cake and kindergarten trip tickets.
+ * This was the purchases panel. It existed because the check meant to put
+ * restricted expenditure in front of an auditor held seven English words, and
+ * over a school's Arabic register it matched none of them and reported a clean
+ * pass over seventy-eight rows — thirty-nine of which carried a quarter of the
+ * refund being claimed, on gifts, an ice-cream cart and kindergarten trips.
  *
- * A list of words can offer a cheap yes and has no no, so the judgement moved
- * here: read once per distinct description, in whatever language the register
- * is written in, and settled by the person who will have to defend it. Until
- * then the check reports how much of the register nothing could classify,
- * which is honest and is not an answer.
+ * Four more rules ask questions of the same shape: rule 16 asks whether a
+ * purchase is what a business selling these things would buy, and rules 24 and
+ * 26 ask both of those about imported goods. Copying the panel four times
+ * would put four screens in the way of the next fix, so the question and the
+ * rows are arguments and the panel is one.
  *
- * What it will not do is conclude. Whether a line is deductible is the
- * auditor's, on the invoice and the contract — employee medical insurance in
- * particular is very likely recoverable. This says which lines are worth the
+ * **The answers come from the question.** The three buttons are not hardcoded
+ * here: each rule states what its answers are called and what each one does,
+ * and this renders whatever it is given. A panel with its own vocabulary would
+ * be the word list again, one layer up — a fixed set of answers that the next
+ * question does not fit.
+ *
+ * What it will not do is conclude. It says which lines are worth the
  * afternoon, ordered by what rides on them.
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import { sar } from '../../investigation/display'
-import type { PurchasesView, PurchaseWording, ReceiptsLastRead } from '../../investigation/types'
-import { Chip, Notice, Panel } from './primitives'
-
-/** What each answer means here, in the auditor's terms rather than the enum's. */
-const LABELS: Record<string, string> = {
-  ENGAGES: 'Worth looking at',
-  NOT_ENGAGED: 'Ordinary business input',
-  EXCLUDED: 'Ordinary business input',
-  UNCLEAR: 'Could not tell',
-  '': 'Not read',
-}
+import type { ReadingQuestion, ReadingWording, ReadingWordingsView } from '../../investigation/types'
+import { Chip, Notice } from './primitives'
 
 const TONES: Record<string, string> = {
   ENGAGES: 'bg-amber-50 text-amber-800 ring-amber-200',
@@ -42,51 +37,7 @@ const TONES: Record<string, string> = {
   '': 'bg-amber-50 text-amber-800 ring-amber-200',
 }
 
-const CHOICES: { value: string; label: string }[] = [
-  { value: 'ENGAGES', label: 'Worth looking at' },
-  { value: 'NOT_ENGAGED', label: 'Ordinary business input' },
-  { value: 'UNCLEAR', label: 'Could not tell' },
-]
-
-/**
- * The four states a description can be in, in the order they need working.
- *
- * A flat list of sixty-seven rows sorted by tax is a list nobody can start: on
- * a register whose descriptions are all in one language and all about a
- * school, every row looks the same weight. What separates them is not the
- * wording, it is what has been said about it — and the work each state needs
- * is different. The two at the top are read one at a time; the last is agreed
- * in one press, because a model calling a cleaning contract an ordinary input
- * is not something an auditor needs to consider sixty times.
- */
-const GROUPS: { key: string; title: string; note: string; open: boolean }[] = [
-  {
-    key: 'ENGAGES',
-    title: 'Worth looking at',
-    note: 'Read against the criteria and found to engage them. The reason is under each one.',
-    open: true,
-  },
-  {
-    key: '',
-    title: 'Not read',
-    note: 'Nothing has classified these, so there is no proposal to agree with - only your answer.',
-    open: true,
-  },
-  {
-    key: 'UNCLEAR',
-    title: 'Could not tell',
-    note: 'Read, and the wording did not settle it. These need the invoice or your judgement.',
-    open: true,
-  },
-  {
-    key: 'ORDINARY',
-    title: 'Ordinary business input',
-    note: 'Read and found not to engage the criteria. Agree the set rather than one at a time.',
-    open: false,
-  },
-]
-
-/** Which group a row belongs to. The two "ordinary" labels are one answer. */
+/** Which group a row belongs to. The two "not engaged" labels are one answer. */
 function groupOf(label: string): string {
   return label === 'NOT_ENGAGED' || label === 'EXCLUDED' ? 'ORDINARY' : label
 }
@@ -95,22 +46,76 @@ function groupOf(label: string): string {
  * Whether a wording is written right to left.
  *
  * Read off the text rather than the case or the taxpayer, because one register
- * can carry both and the row has to flow the way its own words do. The row
- * used to set `dir="auto"` on the description alone, so the Arabic ran one way
- * and the figures under it ran the other, and the eye crossed every row twice.
+ * can carry both and the row has to flow the way its own words do.
  */
-const RTL = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF\u0590-\u05FF]/
+const RTL = /[؀-ۿݐ-ݿࢠ-ࣿﭐ-﷿ﹰ-﻿֐-׿]/
 
 /** How many of a group to draw before the rest go behind a count. */
 const SHOWN = 15
 
-export function PurchasesReview({ caseId, onSettled }: { caseId: string; onSettled?: () => void }) {
-  const [view, setView] = useState<PurchasesView | null>(null)
+/**
+ * The four states a wording can be in, in the order they need working.
+ *
+ * A flat list of sixty-seven rows sorted by tax is a list nobody can start: on
+ * a register whose descriptions are all in one language and all about one
+ * business, every row looks the same weight. What separates them is not the
+ * wording, it is what has been said about it — and the work each state needs
+ * is different. The two at the top are read one at a time; the last is agreed
+ * in one press, because a model calling a cleaning contract an ordinary input
+ * is not something an auditor needs to consider sixty times.
+ *
+ * Titled from the question's own answers, so rule 16's pile reads "Ask the
+ * taxpayer about it" and rule 15's reads "Worth looking at" — which is the
+ * difference between an observation and a disallowance, and the one thing an
+ * auditor must not have to infer.
+ */
+function groupsFor(question: ReadingQuestion) {
+  const named = (value: string, fallback: string) =>
+    question.answers.find((answer) => answer.value === value)?.label ?? fallback
+  return [
+    {
+      key: 'ENGAGES',
+      title: named('ENGAGES', 'Worth looking at'),
+      note: 'Read against the criteria and found to engage them. The reason is under each one.',
+      open: true,
+    },
+    {
+      key: '',
+      title: 'Not read',
+      note: 'Nothing has classified these, so there is no proposal to agree with — only your answer.',
+      open: true,
+    },
+    {
+      key: 'UNCLEAR',
+      title: named('UNCLEAR', 'Could not tell'),
+      note: 'Read, and the wording did not settle it. These need the document or your judgement.',
+      open: true,
+    },
+    {
+      key: 'ORDINARY',
+      title: named('NOT_ENGAGED', 'Not engaged'),
+      note: 'Read and found not to engage the criteria. Agree the set rather than one at a time.',
+      open: false,
+    },
+  ]
+}
+
+export function WordingsPanel({
+  caseId, number, question, onSettled,
+}: {
+  caseId: string
+  /** The rule asking. The same question is put to three different populations,
+   *  so the rows cannot be found from the question key alone. */
+  number: string
+  question: ReadingQuestion
+  onSettled?: () => void
+}) {
+  const [view, setView] = useState<ReadingWordingsView | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   /** Whether a reading is in flight. Its own state, because "nothing has read
    *  these yet" and "something is reading them right now" are different
-   *  sentences and the panel used to show neither - it showed nothing at all,
+   *  sentences and the panel used to show neither — it showed nothing at all,
    *  for as long as the model took. */
   const [reading, setReading] = useState(false)
   const [opened, setOpened] = useState<Record<string, boolean>>({})
@@ -118,42 +123,42 @@ export function PurchasesReview({ caseId, onSettled }: { caseId: string; onSettl
 
   const load = useCallback(
     () =>
-      investigationApi.purchases(caseId)
-        .then(setView)
+      investigationApi.reading(caseId, number, question.key)
+        .then((got) => { setView(got); setError(null) })
         .catch((cause: unknown) =>
-          setError(cause instanceof Error ? cause.message : 'Could not load the purchase readings.'),
+          setError(cause instanceof Error ? cause.message : 'Could not load these readings.'),
         ),
-    [caseId],
+    [caseId, number, question.key],
   )
 
   useEffect(() => { void load() }, [load])
 
-  // Draw first, then ask for a reading. Opening the screen still triggers it -
+  // Draw first, then ask for a reading. Opening the screen still triggers it —
   // a review panel with a button to fill it is a worse version of the same
-  // trip - but the panel no longer waits on a model to appear at all.
+  // trip — but the panel no longer waits on a model to appear at all.
   useEffect(() => {
     if (view === null || view.unread === 0 || reading) return
     setReading(true)
-    investigationApi.readPurchases(caseId)
+    investigationApi.askForReading(caseId, number, question.key)
       .then(setView)
       .catch(() => { /* the view carries the reason; the panel is already drawn */ })
       .finally(() => setReading(false))
-    // Deliberately keyed on the case, not on the view: a reading that answered
-    // nothing must not trigger a second one on the view it just returned.
+    // Deliberately keyed on the case and the question, not on the view: a
+    // reading that answered nothing must not trigger a second one on the view
+    // it just returned.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [caseId, view !== null])
+  }, [caseId, number, question.key, view !== null])
 
   const grouped = useMemo(() => {
-    const found: Record<string, PurchaseWording[]> = {}
+    const found: Record<string, ReadingWording[]> = {}
     for (const row of view?.wordings ?? []) {
       if (row.confirmed) continue
-      const key = groupOf(row.label)
-      ;(found[key] ??= []).push(row)
+      ;(found[groupOf(row.label)] ??= []).push(row)
     }
     return found
   }, [view])
 
-  const settled = useMemo(
+  const agreed = useMemo(
     () => (view?.wordings ?? []).filter((row) => row.confirmed),
     [view],
   )
@@ -174,49 +179,37 @@ export function PurchasesReview({ caseId, onSettled }: { caseId: string; onSettl
 
   if (!view) return error ? <Notice tone="warn">{error}</Notice> : null
 
-  // No register, no panel. The check on the other screen already says it could
-  // not run and why, and an empty panel here would be the same sentence twice.
+  // No rows, no panel. The card above already says the population is not on
+  // this case and why, and an empty panel here would be the same sentence
+  // twice.
   if (view.wordings.length === 0) return null
 
+  const labels = Object.fromEntries(
+    question.answers.map((answer) => [answer.value, answer.label]),
+  )
+
   return (
-    <Panel
-      title="What was bought"
-      subtitle="Which purchases have to be looked at before their input tax is allowed"
-    >
+    <div className="space-y-3">
       {error ? <Notice tone="warn">{error}</Notice> : null}
 
       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
         <span>{view.wordings.length} distinct description(s)</span>
-        {/*
-          Everything unsettled, under one number. It used to count only the
-          ones a model had read and the auditor had not agreed, so a register
-          nothing had read reported nobody waiting on anything - and the chip
-          that did appear said "N the check cannot speak to", which reads as a
-          limitation of the file. It is not.
-        */}
-        {view.notClassified > 0 ? (
-          <Chip label={`${view.notClassified} awaiting you`} tone={TONES.UNCLEAR} />
-        ) : (
-          <Chip label="All settled" tone={TONES.NOT_ENGAGED} />
-        )}
         {reading ? <Chip label="reading them now" tone={TONES['']} /> : null}
       </div>
 
-      {/* The question being answered, and what answering it buys - said once,
+      {/* The question being answered, and what answering it buys — said once,
           at the top, rather than left for the auditor to infer from three
           buttons repeated sixty-seven times. */}
       {view.notClassified > 0 ? (
         <p className="text-[11px] leading-relaxed text-slate-500">
-          For each description: is this expenditure whose deductibility has to be established
-          before its input tax is allowed? Settle them, then run a round — until you do, the check
+          For each description: {question.asking.charAt(0).toLowerCase()}
+          {question.asking.slice(1)}? Settle them, then run a round — until you do, the check
           reports them as unclassified rather than as clean.
         </p>
       ) : null}
 
-      {view.unread > 0 && !reading ? <WhyUnread last={view.lastRead} /> : null}
-
       <div className="space-y-3">
-        {GROUPS.map((group) => {
+        {groupsFor(question).map((group) => {
           const rows = grouped[group.key] ?? []
           if (rows.length === 0) return null
           const isOpen = opened[group.key] ?? group.open
@@ -235,7 +228,7 @@ export function PurchasesReview({ caseId, onSettled }: { caseId: string; onSettl
                   <span className="text-slate-400">{isOpen ? '▾' : '▸'}</span>
                   <span className="text-xs font-semibold text-slate-800">{group.title}</span>
                   <span className="text-[11px] text-slate-500">
-                    {rows.length} · SAR {sar(total(rows))} input tax
+                    {rows.length} · SAR {sar(total(rows))} tax
                   </span>
                 </button>
                 {agreeable.length > 0 ? (
@@ -244,7 +237,9 @@ export function PurchasesReview({ caseId, onSettled }: { caseId: string; onSettl
                     disabled={busy}
                     onClick={() =>
                       run(() =>
-                        investigationApi.confirmPurchases(caseId, agreeable.map((r) => r.key)),
+                        investigationApi.confirmReading(
+                          caseId, number, question.key, agreeable.map((r) => r.key),
+                        ),
                       )
                     }
                     className="btn-primary shrink-0"
@@ -261,14 +256,26 @@ export function PurchasesReview({ caseId, onSettled }: { caseId: string; onSettl
                   </p>
                   <ul className="divide-y divide-slate-100 border-t border-slate-100">
                     {visible.map((row) => (
-                      <Description
+                      <Wording
                         key={row.key}
                         row={row}
+                        labels={labels}
+                        answers={question.answers}
                         busy={busy}
                         onLabel={(label) =>
-                          run(() => investigationApi.labelPurchase(caseId, row.key, label))
+                          run(() =>
+                            investigationApi.labelReading(
+                              caseId, number, question.key, row.key, label,
+                            ),
+                          )
                         }
-                        onAgree={() => run(() => investigationApi.confirmPurchases(caseId, [row.key]))}
+                        onAgree={() =>
+                          run(() =>
+                            investigationApi.confirmReading(
+                              caseId, number, question.key, [row.key],
+                            ),
+                          )
+                        }
                       />
                     ))}
                   </ul>
@@ -279,7 +286,7 @@ export function PurchasesReview({ caseId, onSettled }: { caseId: string; onSettl
                       className="w-full border-t border-slate-100 px-3 py-2 text-[11px] font-medium text-slate-500 hover:bg-slate-50"
                     >
                       Show the remaining {rows.length - visible.length} — SAR{' '}
-                      {sar(total(rows.slice(visible.length)))} of input tax
+                      {sar(total(rows.slice(visible.length)))} of tax
                     </button>
                   ) : null}
                 </>
@@ -288,51 +295,35 @@ export function PurchasesReview({ caseId, onSettled }: { caseId: string; onSettl
           )
         })}
 
-        {settled.length > 0 ? (
+        {agreed.length > 0 ? (
           <p className="text-[11px] text-slate-400">
-            {settled.length} description(s) already agreed and counted by the check.
+            {agreed.length} description(s) already agreed and counted by the check.
           </p>
         ) : null}
       </div>
-    </Panel>
+    </div>
   )
 }
 
 /**
- * What a set of wordings comes to in input tax, summed as the register writes it.
+ * What a set of wordings comes to in tax, summed as the file writes it.
  *
  * Signs included rather than taken off. This view reads the stored rows, and
  * the settlement that decides how a register writes its amounts happens where
- * the rules run - so a register kept all-negative shows negative here. A total
+ * the rules run — so a register kept all-negative shows negative here. A total
  * that quietly took magnitudes would disagree with every row above it, and
  * deciding the sign on this screen is deciding it in a second place.
  */
-function total(rows: PurchaseWording[]): number {
+function total(rows: ReadingWording[]): number {
   return rows.reduce((sum, row) => sum + (Number(row.vat) || 0), 0)
 }
 
-function WhyUnread({ last }: { last: ReceiptsLastRead | null }) {
-  if (last === null) {
-    return (
-      <p className="text-[11px] leading-relaxed text-slate-500">
-        Nothing has read these yet. Opening this panel asks for a reading, so they should fill
-        in shortly — if they do not, the reason will be here.
-      </p>
-    )
-  }
-  const wrong = last.outcome === 'NO_MODEL' || last.outcome === 'FAILED'
-  if (!last.reason) return null
-  return wrong ? (
-    <Notice tone="warn">{last.reason}</Notice>
-  ) : (
-    <p className="text-[11px] leading-relaxed text-slate-500">{last.reason}</p>
-  )
-}
-
-function Description({
-  row, busy, onLabel, onAgree,
+function Wording({
+  row, labels, answers, busy, onLabel, onAgree,
 }: {
-  row: PurchaseWording
+  row: ReadingWording
+  labels: Record<string, string>
+  answers: ReadingQuestion['answers']
   busy: boolean
   onLabel: (label: string) => void
   onAgree: () => void
@@ -344,13 +335,13 @@ function Description({
     <li className="px-3 py-3" dir={rtl ? 'rtl' : 'ltr'}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1 text-start">
-          {/* Quoted as the register writes it, in whatever language it writes it. */}
+          {/* Quoted as the file writes it, in whatever language it writes it. */}
           <p className="text-sm break-words text-slate-800">{row.wording}</p>
           {/* The money, promoted. It is what orders this list and what the
               argument will be about, and it used to sit in the same grey
               eleven-point line as the row count. */}
           <p className="mt-0.5 text-sm font-semibold tabular-nums text-slate-700">
-            SAR {sar(row.vat)} input tax
+            SAR {sar(row.vat)} tax
             <span className="ms-2 text-[11px] font-normal text-slate-500">
               on {row.lines} line(s) · SAR {sar(row.amount)}
             </span>
@@ -361,7 +352,10 @@ function Description({
         </div>
 
         <div className="flex shrink-0 flex-col items-end gap-1.5">
-          <Chip label={LABELS[row.label] ?? row.label} tone={TONES[row.label] ?? TONES['']} />
+          <Chip
+            label={labels[row.label] ?? (row.label || 'Not read')}
+            tone={TONES[row.label] ?? TONES['']}
+          />
           {/* Only where there is a proposal to agree with. It used to offer
               "Agree" beside "Not read", which is a button for agreeing with
               nothing. */}
@@ -374,19 +368,20 @@ function Description({
       </div>
 
       <div className="mt-2 flex flex-wrap gap-1.5">
-        {CHOICES.map((choice) => (
+        {answers.map((answer) => (
           <button
-            key={choice.value}
+            key={answer.value}
             type="button"
-            disabled={busy || row.label === choice.value}
-            onClick={() => onLabel(choice.value)}
+            disabled={busy || row.label === answer.value}
+            onClick={() => onLabel(answer.value)}
+            title={answer.effect}
             className={`rounded-md border px-2 py-1 text-[11px] font-medium transition disabled:opacity-40 ${
-              row.label === choice.value
+              row.label === answer.value
                 ? 'border-slate-300 bg-slate-100 text-slate-500'
                 : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
             }`}
           >
-            {choice.label}
+            {answer.label}
           </button>
         ))}
       </div>

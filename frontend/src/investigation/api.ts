@@ -2,8 +2,10 @@
 
 import { ApiError } from '../lib/api'
 import type {
+  FindingsPage,
   AccountRoleWorkView,
-  PurchasesView,
+  ReadingsView,
+  ReadingWordingsView,
   ReceiptsView,
   AgentFinding, AgentRun, AskKind, AssessmentView, AuditReport, AuditorDecisionKind,
   ConfirmationResult, IssueAsk, ReviewCompleted, ReviewStatus,
@@ -76,6 +78,16 @@ function roundQuery(round?: number | null): string {
 export const investigationApi = {
   summary(caseId: string): Promise<InvestigationSummary> {
     return request(`/cases/${caseId}/investigation/summary`)
+  },
+
+  /**
+   * Every check that reaches its answer by reading the file's own words, each
+   * with the schedule rule and the article that ask for it.
+   *
+   * Model-free: it says what is outstanding, and the panels do the reading.
+   */
+  readings(caseId: string): Promise<ReadingsView> {
+    return request(`/cases/${caseId}/investigation/readings`)
   },
 
   /**
@@ -283,6 +295,17 @@ export const investigationApi = {
     return request(`/cases/${caseId}/investigation/validation${roundQuery(round)}`)
   },
 
+  /**
+   * Everything the round produced, in six groups and one shape.
+   *
+   * A second presentation of what the five analysis sections already show,
+   * drawn from the same services on the server. It decides nothing the
+   * sections have not already decided.
+   */
+  findingsPage(caseId: string, round?: number | null): Promise<FindingsPage> {
+    return request(`/cases/${caseId}/investigation/findings-page${roundQuery(round)}`)
+  },
+
   ruleExceptions(caseId: string, ruleCode: string, round?: number | null): Promise<RuleExceptionRow[]> {
     return request(`/cases/${caseId}/investigation/validation/${ruleCode}/exceptions${roundQuery(round)}`)
   },
@@ -362,16 +385,28 @@ export const investigationApi = {
     })
   },
 
-  /** The auditor disagreeing with a reading, which is why it is shown. */
+  /**
+   * The auditor disagreeing with a reading, which is why it is shown.
+   *
+   * `excludedUnder` is left out to keep whatever exclusion is already on the
+   * reading, and sent as '' to file it under none of them — which is a real
+   * answer, and the one that keeps the list from quietly absorbing whatever
+   * it has no heading for.
+   */
   labelReceipt(
     caseId: string,
     key: string,
     label: string,
     reason = '',
-  ): Promise<{ key: string; label: string; confirmed: boolean }> {
+    excludedUnder?: string,
+  ): Promise<{ key: string; label: string; excludedUnder: string; confirmed: boolean }> {
     return request(`/cases/${caseId}/investigation/receipts/${encodeURIComponent(key)}/label`, {
       method: 'POST',
-      body: JSON.stringify({ label, reason }),
+      body: JSON.stringify(
+        excludedUnder === undefined
+          ? { label, reason }
+          : { label, reason, excluded_under: excludedUnder },
+      ),
     })
   },
 
@@ -382,36 +417,48 @@ export const investigationApi = {
    * has to be established. Until these are settled that check reports how much
    * of the register nothing could classify — honest, and not useful.
    */
-  purchases(caseId: string): Promise<PurchasesView> {
-    return request(`/cases/${caseId}/investigation/purchases`)
+  /**
+   * Every distinct wording one rule's rows carry, and what each was read as.
+   *
+   * Keyed on the rule as well as the question, because the same question is
+   * put to three different populations: rule 15 asks about restricted input
+   * tax on the purchase register, and rules 24 and 26 ask it again of the two
+   * import regimes. The answers are shared — one reading per wording — while
+   * the rows are not.
+   */
+  reading(caseId: string, number: string, key: string): Promise<ReadingWordingsView> {
+    return request(`/cases/${caseId}/investigation/readings/${number}/${key}`)
   },
-  /** Asks for the unanswered descriptions to be read. Separate from the view
-   *  so the panel draws before a model has answered anything. */
-  readPurchases(caseId: string): Promise<PurchasesView> {
-    return request(`/cases/${caseId}/investigation/purchases/read`, { method: 'POST' })
+
+  /** Asks for whatever is unread. Separate from the view so the panel draws
+   *  before a model has answered anything. */
+  askForReading(caseId: string, number: string, key: string): Promise<ReadingWordingsView> {
+    return request(`/cases/${caseId}/investigation/readings/${number}/${key}/read`, {
+      method: 'POST',
+    })
   },
 
   /** Agrees a set of readings. Nothing counts in the check until this. */
-  confirmPurchases(caseId: string, keys: string[]): Promise<{ confirmed: number }> {
-    return request(`/cases/${caseId}/investigation/purchases/confirm`, {
+  confirmReading(
+    caseId: string, number: string, key: string, keys: string[],
+  ): Promise<{ confirmed: number }> {
+    return request(`/cases/${caseId}/investigation/readings/${number}/${key}/confirm`, {
       method: 'POST',
       body: JSON.stringify({ keys }),
     })
   },
 
-  /** The auditor disagreeing with a reading, which is why it is shown. */
-  labelPurchase(
-    caseId: string,
-    key: string,
-    label: string,
-    reason = '',
+  /** The auditor disagreeing with a reading, which is why it is shown. The
+   *  wording's key travels in the body: a fingerprint carries whatever
+   *  whitespace and punctuation the file wrote. */
+  labelReading(
+    caseId: string, number: string, key: string, wording: string, label: string, reason = '',
   ): Promise<{ key: string; label: string; confirmed: boolean }> {
-    return request(`/cases/${caseId}/investigation/purchases/${encodeURIComponent(key)}/label`, {
+    return request(`/cases/${caseId}/investigation/readings/${number}/${key}/label`, {
       method: 'POST',
-      body: JSON.stringify({ label, reason }),
+      body: JSON.stringify({ key: wording, label, reason }),
     })
   },
-
   /**
    * Establishing an account as the taxpayer's on the auditor's own word.
    *

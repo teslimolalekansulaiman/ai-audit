@@ -3,11 +3,15 @@ import { investigationApi } from '../../investigation/api'
 import { ANALYSIS_SECTIONS, type AnalysisSectionKey } from '../../navigation'
 import type {
   DocumentKindOption, EvidenceView, ExceptionLogView, FlagsView, InvestigationView,
-  ReconciliationView, ValidationView,
+  PendingRound, ReconciliationView, ValidationView,
 } from '../../investigation/types'
 import { StateNotice } from '../StateNotice'
 import { AnalysisOverview } from './AnalysisOverview'
+import { ReadingsTab } from './ReadingsTab'
+import { RoundPending } from './RoundPending'
+import { SectionChips } from './primitives'
 import { InvestigationSection } from './InvestigationSection'
+import { OptionBFindings } from './OptionBFindings'
 import { QuestionsPanel } from './QuestionsPanel'
 import { ReconciliationTab } from './ReconciliationTab'
 import { ValidationTab } from './ValidationTab'
@@ -26,6 +30,10 @@ export function AnalysisTab({
   round,
   section,
   onSelectSection,
+  decisionsWaiting = 0,
+  pendingRound,
+  isRunning = false,
+  onRunRound,
   hasRounds,
   kindOptions = [],
   onRaiseFinding,
@@ -38,6 +46,18 @@ export function AnalysisTab({
   round: number | null
   section: AnalysisSectionKey
   onSelectSection: (section: AnalysisSectionKey) => void
+  //: Decisions the Readings section is waiting on, counted by the summary so
+  //  the chip, the tab badge and the panels cannot disagree.
+  decisionsWaiting?: number
+  /** Decisions already made that no round has taken up, from the same summary
+   *  and for the same reason. The sections that collect those decisions are
+   *  the sections that have to say a round is owed on them. */
+  pendingRound?: PendingRound
+  isRunning?: boolean
+  /** Runs one, from the screen where the work was done. The button lived under
+   *  Received documents beside the file uploads, which is two tabs from
+   *  anywhere a reading is settled. */
+  onRunRound?: () => void
   hasRounds: boolean
   //: For the document picker behind "ask for a document" on an issue. The
   //  workspace already holds this fixed list, so it is passed down rather than
@@ -104,24 +124,19 @@ export function AnalysisTab({
       {/* Chips rather than a segmented control. The case nav above is already a
           filled segmented control and the tab bar between them is underlined;
           a third level copying the first reads as the same control moved, and
-          both of them have a button labelled "Investigation". */}
-      <nav className="flex flex-wrap items-center gap-1.5" aria-label="Analysis sections">
-        {ANALYSIS_SECTIONS.map((entry) => (
-          <button
-            key={entry.key}
-            type="button"
-            onClick={() => onSelectSection(entry.key)}
-            aria-current={section === entry.key ? 'page' : undefined}
-            className={`rounded-full px-3 py-1 text-xs font-medium transition ${
-              section === entry.key
-                ? 'is-selected'
-                : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:text-slate-900 hover:ring-slate-300'
-            }`}
-          >
-            {entry.label}
-          </button>
-        ))}
-      </nav>
+          both of them have a button labelled "Investigation".
+
+          The count on Readings is the one thing that says a section is waiting
+          on somebody. Without it the only way to discover sixty-seven
+          outstanding decisions is to open the section holding them, which is
+          the thing you would have to already know about. */}
+      <SectionChips
+        label="Analysis sections"
+        sections={ANALYSIS_SECTIONS}
+        active={section}
+        onSelect={onSelectSection}
+        waiting={{ readings: decisionsWaiting }}
+      />
 
       {error ? <StateNotice tone="error" title="Could not load" message={error} /> : null}
 
@@ -137,6 +152,21 @@ export function AnalysisTab({
           : <StateNotice tone="loading" title="Loading" message="Fetching the checks." />
       ) : null}
 
+      {/* Between the checks and the comparisons: several of both wait on these
+          before they can conclude, and an auditor who has not settled them
+          reads NOT_RUN as a thin file rather than as an unanswered question. */}
+      {section === 'readings' ? (
+        <div className="space-y-4">
+          {/* Above the rules rather than below them. It is the answer to "I
+              pressed the buttons, now what?", and an answer under sixty-seven
+              rows is an answer nobody reaches. */}
+          {pendingRound ? (
+            <RoundPending pending={pendingRound} onRunRound={onRunRound} isRunning={isRunning} />
+          ) : null}
+          <ReadingsTab caseId={caseId} onRefresh={onRefresh} />
+        </div>
+      ) : null}
+
       {section === 'reconciliation' ? (
         reconciliation
           ? (
@@ -150,6 +180,11 @@ export function AnalysisTab({
           : <StateNotice tone="loading" title="Loading" message="Fetching the reconciliations." />
       ) : null}
 
+      {/* Added beside the five above, not in place of any of them. It reads
+          from the same services and decides nothing they have not decided, so
+          both can be worked on a real case before anybody commits to one. */}
+      {section === 'optionb' ? <OptionBFindings caseId={caseId} round={round} /> : null}
+
       {section === 'investigation' ? (
         !hasRounds ? (
           <StateNotice
@@ -159,6 +194,11 @@ export function AnalysisTab({
           />
         ) : flags ? (
           <div className="space-y-4">
+            {/* First, because it says the issues below it are drawn from a
+                round that has not read the auditor's latest decisions. */}
+            {pendingRound ? (
+              <RoundPending pending={pendingRound} onRunRound={onRunRound} isRunning={isRunning} />
+            ) : null}
             {questions ? (
               <QuestionsPanel
                 caseId={caseId}

@@ -150,9 +150,19 @@ async def _read(session: AsyncSession, llm: LLMService, case_id: uuid.UUID) -> d
 
     by_key = {verdict.ref: verdict for verdict in verdicts}
     written = 0
+    unanswered = 0
     for wording in outstanding:
         verdict = by_key.get(wording.key)
         if verdict is None:
+            continue
+        # A reading nobody answered is not a reading, and storing it would be
+        # the false pass rule 2 exists to prevent - one layer up. A stored
+        # reading is what `unread` skips and what `record` refuses to
+        # overwrite, so an UNCLEAR written because nothing came back would
+        # claim the wording had been read and no later round would ever ask
+        # again. Left unstored it stays outstanding, which is what it is.
+        if not getattr(verdict, "answered", True):
+            unanswered += 1
             continue
         if await receipts.record(
             session,
@@ -173,9 +183,19 @@ async def _read(session: AsyncSession, llm: LLMService, case_id: uuid.UUID) -> d
         "outstanding": len(outstanding),
         "awaiting_review": len(after.awaiting),
         "lines": len(rows),
+        # What nothing answered for, even after asking again. Counted and said
+        # out loud: a silent shortfall between "67 outstanding" and "37 read"
+        # is the kind of gap an auditor discovers by subtracting.
+        "unanswered": unanswered,
         "reason": (
             f"{written} of {len(outstanding)} unread description(s) were read, and are waiting "
             "for you to agree or change them."
+            + (
+                f" {unanswered} came back with no answer even after asking again, and are "
+                "still outstanding - nothing was recorded for them."
+                if unanswered
+                else ""
+            )
         ),
     }
 

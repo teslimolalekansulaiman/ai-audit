@@ -28,15 +28,17 @@
 import { useMemo, useState } from 'react'
 import { count, humanise, sar } from '../../investigation/display'
 import type {
-  ConsolidatedIssue, RuleResult, SpecException, ValidationSection,
+  ConsolidatedIssue, DocumentObservation, RuleResult, SpecException, ValidationSection,
 } from '../../investigation/types'
+import { ObservationRow } from './DocumentObservations'
 import { IssueDecision } from './IssueDecision'
 
 type Tab = 'open' | 'passed' | 'notRun'
 
-/** A cause awaiting a decision, or one check's verdict. */
+/** A cause awaiting a decision, a fact about a file, or one check's verdict. */
 type Row =
   | { kind: 'decision'; id: string; issue: ConsolidatedIssue }
+  | { kind: 'observation'; id: string; group: string; observation: DocumentObservation }
   | { kind: 'check'; id: string; group: string; result: RuleResult }
 
 interface Group {
@@ -83,12 +85,23 @@ export function ValidationFindings({
   caseId,
   sections,
   issues,
+  observations,
   members,
   onDecided,
 }: {
   caseId: string
   sections: ValidationSection[]
   issues: ConsolidatedIssue[]
+  /**
+   * What each attached file *is*, established before any check judged it.
+   *
+   * These used to be a banner above the Reconciliation tab, which is neither
+   * where they were produced nor where they matter: a register whose supplier
+   * identifiers were replaced qualifies identifier checks, and those are on
+   * this screen. They sit at the top of their own document's group, because an
+   * observation changes how every row beneath it reads.
+   */
+  observations: DocumentObservation[]
   members: Map<string, SpecException>
   onDecided: () => void
 }) {
@@ -107,25 +120,67 @@ export function ValidationFindings({
         rows: issues.map((issue) => ({ kind: 'decision', id: `i:${issue.key}`, issue })),
       })
     }
+    const placed = new Set<DocumentObservation>()
     for (const section of sections) {
-      const rows: Row[] = section.results
-        .filter((result) => belongs(result.status, tab))
-        .map((result) => ({
-          kind: 'check',
-          id: `c:${section.key}:${result.ruleCode}`,
-          group: section.label,
-          result,
-        }))
+      // Pinned above the checks rather than sorted in among them. An
+      // observation qualifies what is beneath it, and one read after a list of
+      // identifier failures is one read too late.
+      //
+      // On every tab, because it qualifies a pass as much as a failure - a
+      // register nobody could test on a field reads green on that field, and
+      // that is the reading this exists to prevent.
+      const about: Row[] = observations
+        .filter((observation) => observation.document === section.documentKind)
+        .map((observation) => {
+          placed.add(observation)
+          return {
+            kind: 'observation',
+            id: `o:${section.key}:${observation.kind}`,
+            group: section.label,
+            observation,
+          }
+        })
+      const rows: Row[] = [
+        ...about,
+        ...section.results
+          .filter((result) => belongs(result.status, tab))
+          .map((result) => ({
+            kind: 'check' as const,
+            id: `c:${section.key}:${result.ruleCode}`,
+            group: section.label,
+            result,
+          })),
+      ]
       if (rows.length === 0) continue
       built.push({
         key: section.key,
         label: section.label,
+        // Checks only. An observation is not a check, and counting it would
+        // make "4 of 14" a figure that means neither one thing nor the other.
         ran: section.results.length - section.notRun,
         rows,
       })
     }
+    // Anything about a file with no section of its own - the VAT return carries
+    // no rule category any more, so its observations would otherwise vanish.
+    // Silence here is the false pass rule 2b exists to prevent, so they get a
+    // group rather than a banner.
+    const homeless = observations.filter((observation) => !placed.has(observation))
+    if (homeless.length > 0) {
+      built.push({
+        key: 'about-the-files',
+        label: 'About the files',
+        ran: 0,
+        rows: homeless.map((observation) => ({
+          kind: 'observation',
+          id: `o:loose:${observation.document}:${observation.kind}`,
+          group: 'About the files',
+          observation,
+        })),
+      })
+    }
     return built
-  }, [sections, issues, tab])
+  }, [sections, issues, observations, tab])
 
   const flat = useMemo(() => groups.flatMap((group) => group.rows), [groups])
   // Falling back to the first row is also what changes tab: a selection made
@@ -218,6 +273,8 @@ export function ValidationFindings({
                 members={members}
                 onDecided={onDecided}
               />
+            ) : current.kind === 'observation' ? (
+              <ObservationDetail group={current.group} observation={current.observation} />
             ) : (
               <CheckDetail group={current.group} result={current.result} tab={tab} />
             )}
@@ -232,27 +289,49 @@ function RailRow({ row, selected, onPick }: { row: Row; selected: boolean; onPic
   const rail =
     row.kind === 'decision'
       ? (SEVERITY_RAIL[row.issue.severity] ?? 'bg-ink-muted')
-      : row.result.status === 'NOT_RUN'
-        ? 'bg-sand'
-        : row.result.status === 'PASSED' || row.result.status === 'PASS_WITH_TOLERANCE'
-          ? 'bg-teal'
-          : (SEVERITY_RAIL[row.result.severity] ?? 'bg-gold')
-  const title = row.kind === 'decision' ? row.issue.headline : row.result.ruleName
-  const code = row.kind === 'decision' ? row.issue.ruleId : row.result.ruleCode
+      : row.kind === 'observation'
+        ? // A settled question is not a limitation, so it does not carry the
+          // colour of one. The register ran negative, the return said which
+          // reading was meant, and nothing is withheld.
+          (row.observation.kind === 'SIGN_SETTLED' ? 'bg-teal' : 'bg-gold')
+        : row.result.status === 'NOT_RUN'
+          ? 'bg-sand'
+          : row.result.status === 'PASSED' || row.result.status === 'PASS_WITH_TOLERANCE'
+            ? 'bg-teal'
+            : (SEVERITY_RAIL[row.result.severity] ?? 'bg-gold')
+  const title =
+    row.kind === 'decision'
+      ? row.issue.headline
+      : row.kind === 'observation'
+        ? row.observation.statement
+        : row.result.ruleName
+  const code =
+    row.kind === 'decision'
+      ? row.issue.ruleId
+      : row.kind === 'observation'
+        ? humanise(row.observation.kind)
+        : row.result.ruleCode
   const figure =
     row.kind === 'decision'
       ? row.issue.exposure
         ? sar(row.issue.exposure)
         : ''
-      : row.result.vatImpact
-        ? sar(row.result.vatImpact)
-        : ''
+      : row.kind === 'observation'
+        ? ''
+        : row.result.vatImpact
+          ? sar(row.result.vatImpact)
+          : ''
   const under =
     row.kind === 'decision'
       ? `${count(row.issue.count)} transaction(s)`
-      : row.result.status === 'NOT_RUN'
-        ? 'did not run'
-        : `${count(row.result.recordsEvaluated)} row(s) read`
+      : row.kind === 'observation'
+        ? // What it costs, in the grammar the rail already uses. A withheld
+          // check that does not say how much of the population it could not
+          // assess is indistinguishable from one that looked and found nothing.
+          observationUnder(row.observation)
+        : row.result.status === 'NOT_RUN'
+          ? 'did not run'
+          : `${count(row.result.recordsEvaluated)} row(s) read`
 
   return (
     <li>
@@ -494,6 +573,45 @@ function Caveats({ reasons }: { reasons: string[] }) {
           <p className="text-[13px] leading-relaxed text-gold-ink">{why}</p>
         </div>
       ))}
+    </div>
+  )
+}
+
+/**
+ * What an observation costs, in the grammar the rail already speaks.
+ *
+ * A row under a check reads "55 row(s) read". An observation's equivalent is
+ * how much of the population it takes out of reach, and which checks it
+ * reaches - because a withheld check that does not report how much it could
+ * not assess is indistinguishable from one that looked and found nothing.
+ */
+function observationUnder(observation: DocumentObservation): string {
+  if (observation.suppresses && observation.covers > 0) {
+    const named = observation.qualifies.length > 0
+      ? ` on ${observation.qualifies.join(', ')}`
+      : ''
+    return `${count(observation.covers)} row(s) withheld${named}`
+  }
+  return 'about this file, not the taxpayer'
+}
+
+/** The full statement, in the panel the rail opens into. */
+function ObservationDetail({
+  group, observation,
+}: {
+  group: string
+  observation: DocumentObservation
+}) {
+  return (
+    <div className="space-y-3">
+      <p className="text-[11px] font-semibold tracking-wider text-ink-faint uppercase">{group}</p>
+      <ObservationRow observation={observation} />
+      {/* Said once here rather than on every row of the rail: this is a
+          property of the file, and a file cannot be non-compliant. */}
+      <p className="text-xs leading-relaxed text-ink-muted">
+        This is a fact about the document, established before any check judged its contents.
+        It is not a finding against the taxpayer and nothing here is assessed.
+      </p>
     </div>
   )
 }

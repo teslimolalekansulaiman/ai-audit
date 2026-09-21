@@ -208,11 +208,13 @@
   /*
    * The rail. It was ink; option B makes the whole application paper, rail
    * included, so colour appears only where something is being asserted.
-   * Active is the deepened coral, which carries white.
+   * Active is the brand teal, the same as every other selected thing - it was
+   * the deepened coral, which put the "you are here" mark in the same hue as
+   * "this needs review".
    */
   --color-sidebar: #f2e9dc;
   --color-sidebar-hover: #e8dac4;
-  --color-sidebar-active: #cc4a24;
+  --color-sidebar-active: #1f7b7e;
 
   --font-sans:
     ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans',
@@ -272,8 +274,15 @@
   /*
    * Selected. One class for every tab, pill and rail item that is currently
    * chosen, so "pressed" looks the same wherever an auditor meets it.
+   *
+   * The brand teal, not the coral. Coral does two jobs in this palette -
+   * selection and severity - and on a screen where "require review" is coral
+   * and the tab you are standing on is also coral, the two argue. Severity
+   * keeps it, because that is the one of the two an auditor has to notice.
+   * Selection takes the primary, which is what every primary button already
+   * is, so pressed and primary agree. White on #1f7b7e is 5:1.
    */
   .is-selected {
-    @apply bg-coral-deep text-white;
+    @apply bg-brand-600 text-white;
   }
 }

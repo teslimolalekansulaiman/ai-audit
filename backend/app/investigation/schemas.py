@@ -3,9 +3,9 @@
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
 from ..domain.documents import DocumentKind, EvidenceSufficiency, ValidationStatus
 from .enums import (
@@ -214,6 +214,58 @@ class RoundSummary(Model):
     summary: dict
 
 
+class ReadingAnswer(Model):
+    """One thing the auditor can say, and what it does to the check."""
+
+    value: str
+    label: str
+    effect: str
+
+
+class ReadingQuestionOut(Model):
+    """One thing a rule asks of its rows, and what this case owes on it.
+
+    A rule can ask more than one. Rules 24 and 26 state two consequences in a
+    single sentence - Article 50 blocks the input tax, Article 49 raises an
+    observation - and those are two questions of the same declarations with
+    different answers. One pile of buttons for both would have an auditor
+    settle two things with one press.
+    """
+
+    key: str
+    #: What this question asks, in a clause.
+    asking: str
+    #: What it is put to, and the check that consumes the answers.
+    population: str
+    feeds: str
+    #: Whether the rows are on this case, and why not where they are absent.
+    available: bool = False
+    unavailable_reason: str = ""
+    awaiting: int = 0
+    settled: int = 0
+    answers: list[ReadingAnswer] = []
+
+
+class ReadingRuleOut(Model):
+    """One rule that reaches its answer by reading the file's own words."""
+
+    number: str
+    title: str
+    instrument: str
+    article: str
+    rule_text: str
+    action: str
+    #: What the rule covers beyond what these readings settle. Empty where the
+    #: reading is the whole rule - said out loud rather than left for an
+    #: auditor to discover that a green card covered one of three tests.
+    caveat: str = ""
+    questions: list[ReadingQuestionOut] = []
+
+
+class ReadingsView(Model):
+    rules: list[ReadingRuleOut] = []
+
+
 class PendingDecisions(Model):
     """What is waiting on the auditor, by queue.
 
@@ -239,6 +291,54 @@ class PendingDecisions(Model):
         return self.purchase_descriptions + self.bank_deposits
 
 
+class RoundChangeOut(Model):
+    """One check a round run now would report differently.
+
+    Both sides travel together. A screen showing only what a check would become
+    makes the reader hunt for its current figure elsewhere on the page and
+    compare by eye, which is how a provisional number gets mistaken for a
+    recorded one.
+    """
+
+    rule_code: str
+    rule_name: str
+    was_status: RuleStatus
+    was_records: int = 0
+    was_vat_impact: Decimal | None = None
+    status: RuleStatus = RuleStatus.NOT_RUN
+    records: int = 0
+    vat_impact: Decimal | None = None
+
+
+class PendingRound(Model):
+    """Readings settled since the round ran, and what taking them up would do.
+
+    The other half of :class:`PendingDecisions`. That one says how many
+    decisions are waiting on the auditor; this one says how many the auditor
+    has made that no check has yet taken up - and those are opposite states of
+    the same queue, shown on the same screens, for the same reason: work nobody
+    is told about is work nobody finishes.
+
+    Nothing here is a finding and nothing here is stored. The round remains the
+    only thing that produces either, which is why every field is named for what
+    it *would* be.
+    """
+
+    #: Agreed readings the current round did not take up.
+    readings_since: int = 0
+    #: Whether the comparison ran at all. False where there is no round to
+    #: compare against or the live pass could not be built - in which case the
+    #: screen says a round is owed and claims nothing about what it would find.
+    #: Without this, "no changes" and "we did not look" are one empty list.
+    previewed: bool = False
+    #: Checks that would conclude differently, most movement first. Empty while
+    #: ``previewed`` is true is a real answer, not a missing one.
+    changes: list[RoundChangeOut] = []
+    #: How many were left out of ``changes`` for length. Silence about a
+    #: truncation reads as a complete list.
+    more: int = 0
+
+
 class InvestigationSummary(Model):
     pack: list[PackSlot]
     #: Worksheets attached but not yet settled - nothing analyses them until
@@ -254,6 +354,10 @@ class InvestigationSummary(Model):
     #: What is waiting on the auditor, so the screen holding it can say so
     #: before they go looking.
     pending_decisions: PendingDecisions = PendingDecisions()
+    #: And what the auditor has already settled that no round has taken up.
+    #: Beside the decisions still owed, because a screen that shows one without
+    #: the other tells an auditor what is left and never that the rest landed.
+    pending_round: PendingRound = PendingRound()
 
 
 # ------------------------------------------- tab 2: validation & calculations
@@ -839,6 +943,35 @@ class ReconGuidanceOut(Model):
     legal: list[str] = []
 
 
+class ProvisionalOut(Model):
+    """What a comparison would conclude on the readings agreed since the round.
+
+    A confirmed reading does not reach a finding until a round runs. So an
+    auditor who settles sixty-seven readings and then looks at the
+    reconciliation screen sees exactly what they saw before, and concludes the
+    platform threw their work away - which is the one impression that stops
+    anybody doing the work at all.
+
+    Nothing here is stored and nothing here is a finding. The round is still
+    what produces those, and this says only what the next one would find,
+    computed from the same live context the screen is already building. It is
+    labelled as provisional everywhere it is shown, because a figure that looks
+    like a result and was never recorded against a round is worse than no
+    figure: an auditor cannot cite it and nobody can reproduce it.
+    """
+
+    status: ReconciliationStatus
+    unexplained: Decimal | None = None
+    #: What the round recorded, carried alongside so the screen can show the
+    #: move rather than a figure the reader compares by eye against another
+    #: part of the page.
+    was_unexplained: Decimal | None = None
+    was_status: ReconciliationStatus = ReconciliationStatus.NOT_RUN
+    #: How many agreed readings the current round has not taken up. What makes
+    #: this a difference to act on rather than a number that drifted.
+    readings_since: int = 0
+
+
 class ReconciliationOut(Model):
     kind: ReconciliationKind
     label: str
@@ -867,6 +1000,9 @@ class ReconciliationOut(Model):
     blocked_by: Annotated[str, BeforeValidator(lambda v: v or "")] = ""
     #: The catalogue's fixed reading of this comparison.
     guidance: ReconGuidanceOut = ReconGuidanceOut()
+    #: What this comparison would say if a round ran now, where that differs
+    #: from what it says. None where nothing has changed since the round.
+    would_become: ProvisionalOut | None = None
 
 
 class BreakdownLineOut(Model):
@@ -2616,3 +2752,196 @@ class HypothesisDecisionBody(BaseModel):
 class RunInvestigationPass(BaseModel):
     round_number: int | None = None
     actor: str = "Auditor"
+
+
+# ------------------------------------------- one page, six groups (option B)
+#
+# The consolidated findings page. A parallel presentation of what the five
+# analysis sections already show, added beside them rather than replacing any
+# of them: the shapes below read from the same services, and nothing on this
+# page can disagree with the section it came from without the section being
+# wrong first.
+class RowsOut(Model):
+    """The transactions an item is about, named rather than counted."""
+
+    kind: Literal["ROWS"] = "ROWS"
+    columns: list[str] = []
+    rows: list[list[str]] = []
+    #: How many there are in all, so a truncated table says so.
+    total: int = 0
+
+
+class CornerOut(Model):
+    label: str
+    figure: Decimal | None = None
+    source: str = ""
+
+
+class EdgeOut(Model):
+    left: str
+    right: str
+    difference: Decimal | None = None
+    explained: Decimal = Decimal(0)
+    within: bool = False
+    note: str = ""
+
+
+class ComparisonOut(Model):
+    """A reconciliation, drawn rather than described."""
+
+    kind: Literal["COMPARISON"] = "COMPARISON"
+    corners: list[CornerOut] = []
+    edges: list[EdgeOut] = []
+    measures: str = ""
+    means: str = ""
+    explains: list[str] = []
+
+
+class CoverageOut(Model):
+    """What the checks could reach, and the checks the gap cost."""
+
+    kind: Literal["COVERAGE"] = "COVERAGE"
+    reached: Decimal | None = None
+    lines: list[tuple[str, str]] = []
+    cost: list[tuple[str, str]] = []
+
+
+class ReadingDetailOut(Model):
+    """What was read, keyed by wording, and what settling it would feed."""
+
+    kind: Literal["READING"] = "READING"
+    asking: str = ""
+    population: str = ""
+    feeds: str = ""
+    article: str = ""
+    instrument: str = ""
+    awaiting: int = 0
+    settled: int = 0
+    #: The vocabulary of answers, not the population. Which wordings are
+    #: still outstanding is a drill-down of its own.
+    answers: list[ReadingAnswer] = []
+    unavailable_reason: str = ""
+
+
+class EnquiryLegOut(Model):
+    """One thing for an enquiry, against it, or left open.
+
+    Named for the enquiry rather than called ``LegOut``, which is already the
+    leg of a reconciliation triangle further up this file. Two different things
+    under one name in one module is a shadowing bug that type checks.
+    """
+
+    stance: str
+    text: str
+
+
+class EnquiryOut(Model):
+    kind: Literal["ENQUIRY"] = "ENQUIRY"
+    statement: str = ""
+    prediction: str = ""
+    legs: list[EnquiryLegOut] = []
+    state: str = ""
+    state_reason: str = ""
+
+
+class LimitationOut(Model):
+    """A property of the export, and what it costs the checks."""
+
+    kind: Literal["LIMITATION"] = "LIMITATION"
+    statement: str = ""
+    consequence: str = ""
+    document: str = ""
+    covers: int = 0
+    suppresses: bool = False
+    qualifies: list[str] = []
+
+
+#: Discriminated on ``kind`` so the panel switches on one field rather than
+#: sniffing which keys are present.
+FindingDetailOut = Annotated[
+    RowsOut | ComparisonOut | CoverageOut | ReadingDetailOut | EnquiryOut | LimitationOut,
+    Field(discriminator="kind"),
+]
+
+
+class GradeOut(Model):
+    """A severity and the three measurements that produced it.
+
+    ``severity`` is null where the item is not graded at all, which is not the
+    same as LOW and must never be drawn as one.
+    """
+
+    severity: Severity | None = None
+    band: str
+    certainty: str
+    share: Decimal | None = None
+    tax_at_risk: Decimal | None = None
+    coverage: Decimal | None = None
+    capped: bool = False
+    ungraded_because: str = ""
+    #: One line per input, for the "why this is High" block.
+    because: list[str] = []
+
+
+class AdviceOut(Model):
+    """The one action recommended, and the sentence that produced it.
+
+    Advice only. Every button stays live whatever this says, and it carries no
+    confidence - what an auditor can argue with is the reason.
+    """
+
+    action: RecommendedAction
+    because: str
+    document: str = ""
+
+
+class FindingItemOut(Model):
+    """One thing on the page, whichever engine noticed it."""
+
+    key: str
+    source: str
+    kind: str
+    state: str
+    title: str
+    subtitle: str = ""
+    reference: str = ""
+    grade: GradeOut
+    advice: AdviceOut | None = None
+    #: What the item puts in question, whatever that figure measures.
+    at_stake: Decimal | None = None
+    #: What `at_stake` is: "tax", "base", "movement", or empty where whatever
+    #: produced the figure did not say. Only a tax figure is read as a share of
+    #: net VAT, and the screen labels the others by what they are.
+    measures: str = ""
+    settles_it: list[str] = []
+    documents: list[str] = []
+    #: The middle block of the panel, discriminated on its own ``kind``.
+    #:
+    #: Named ``shows`` and not ``detail`` on purpose. The web client keeps a
+    #: list of keys whose values are opaque data dictionaries and must not have
+    #: their inner keys camelised - ``metrics``, ``summary``, ``detail`` - and a
+    #: field called ``detail`` would arrive with ``unavailable_reason`` and
+    #: ``state_reason`` still in snake case while every other key on the item
+    #: had been converted. Nothing would throw; the panel would just render
+    #: blanks.
+    shows: FindingDetailOut | None = None
+
+
+class FindingGroupOut(Model):
+    source: str
+    label: str
+    blurb: str
+    items: list[FindingItemOut] = []
+    tax_at_risk: Decimal = Decimal(0)
+
+
+class FindingsPageOut(Model):
+    """Everything the round produced, in six groups and one shape."""
+
+    round_number: int = 0
+    #: The denominator every exposure share is read against. Null where no VAT
+    #: return has been attached, and then nothing on the page is banded.
+    net_vat: Decimal | None = None
+    groups: list[FindingGroupOut] = []
+    tax_at_risk: Decimal = Decimal(0)
+    counts: dict[str, int] = {}

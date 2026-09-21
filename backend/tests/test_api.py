@@ -366,3 +366,23 @@ class TestStatusTransitions:
         response = await client.get(f"/api/cases/{created['id']}")
         assert response.status_code == 200
         assert response.json()["case_number"] == created["case_number"]
+
+
+def test_no_schema_name_is_defined_twice() -> None:
+    """A shadowed schema class type checks and fails at the first request.
+
+    `schemas.py` is long enough that a name added at the bottom can quietly
+    replace one near the top: `LegOut` was a reconciliation leg and became an
+    enquiry leg, and every reconciliation view broke at serialisation rather
+    than at import. Python has no warning for this and neither did ruff, so it
+    is checked here - against the file's text rather than the module, because a
+    module only ever holds the survivor.
+    """
+    import ast
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1] / "app" / "investigation" / "schemas.py"
+    names = [node.name for node in ast.parse(source.read_text()).body if isinstance(node, ast.ClassDef)]
+    duplicated = sorted({name for name in names if names.count(name) > 1})
+
+    assert duplicated == [], f"defined more than once in schemas.py: {', '.join(duplicated)}"

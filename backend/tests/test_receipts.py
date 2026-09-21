@@ -54,14 +54,17 @@ class TestTheQuestionIsAskedPositively:
 
     def test_the_named_exclusions_are_not_the_only_ones(self):
         """The three the rule names are how answers usually group, not a
-        ceiling. The fourth disqualifying fact is the open one and it asks the
-        model to say what the line appears to be."""
-        catch_all = receipts.RECEIPT_QUESTION.disqualifying[-1]
-        assert "any other reason" in catch_all
-        assert "Say in the reason what it appears to be" in catch_all
+        ceiling. The fourth disqualifying fact is the open one, it asks the
+        model to say what the line appears to be, and it is marked as one the
+        rule does not state - so the comparison can show it apart from the
+        three it does rather than netting them off together."""
+        catch_all = receipts.RECEIPT_QUESTION.exceptions[-1]
+        assert "any other reason" in catch_all.fact
+        assert "Say in the reason what it appears to be" in catch_all.fact
+        assert catch_all.stated is False
 
     def test_the_three_the_rule_names_are_there(self):
-        joined = " ".join(receipts.RECEIPT_QUESTION.disqualifying).lower()
+        joined = " ".join(fact.fact for fact in receipts.RECEIPT_QUESTION.exceptions).lower()
         assert "between accounts the taxpayer itself holds" in joined
         assert "owner" in joined
         assert "loan" in joined

@@ -171,22 +171,29 @@ class TestTheClassifierNeverSeesMoney:
             for k in keys.replace(" and ", ",").split(",")
             if re.sub(r"\(.*", "", k).strip()
         }
-        assert named == {"ref", "label", "reason", "names_account"}, (
+        assert named == {"ref", "label", "reason", "names_account", "excluded_under"}, (
             f"the classifier is asked to return {sorted(named)}. It may return what a line is, "
-            "why, and a reference the line names - all of which are reading. Every figure is "
-            "the platform's to compute from the rows it names."
+            "why, a reference the line names, and which of the question's own declared "
+            "exclusions took it out - all of which are reading. Every figure is the "
+            "platform's to compute from the rows it names."
         )
+        # excluded_under is a name chosen from a list the question declared, so
+        # anything outside it is discarded. It settles which heading a value
+        # goes under; it never carries the value.
         assert "carry no amounts" in system.lower()
 
     def test_the_classifier_is_sent_no_amount_even_when_one_exists(self):
         """The prompt field is built from the line, and the line has no money.
 
-        Read from ``apply_criteria`` rather than from ``classify``: the article
-        path is one entrance to it and a rule is another, so the guarantee has
-        to hold where the batch is actually rendered.
+        Read from the function that renders a batch rather than from
+        ``classify``: the article path is one entrance and a rule is another,
+        so the guarantee has to hold where the batch is actually built.
+        ``apply_criteria`` now loops over ``_one_pass``, which is where the
+        rendering moved when a line that came back unanswered started being
+        asked again.
         """
         source = SWEEP.read_text(encoding="utf-8")
-        body = source.split("async def apply_criteria")[1].split("\ndef ")[0]
+        body = source.split("async def _one_pass")[1].split("\nasync def ")[0]
         rendered = body.split('"lines":')[1].split("},")[0]
         for banned in ("amount", "vat", "total"):
             assert banned not in rendered.lower(), (
@@ -204,12 +211,49 @@ class TestAnUndecidedLineIsNeverClean:
     difference between a pass and a false pass.
     """
 
-    def test_a_line_with_no_verdict_returned_becomes_unclear(self):
-        source = SWEEP.read_text(encoding="utf-8")
-        assert "for line in batch:" in source and "if line.ref not in seen:" in source, (
-            "the classifier no longer back-fills lines the model omitted. A line with no "
-            "verdict must be recorded UNCLEAR; dropping it reports it as examined and clean."
+    @pytest.mark.asyncio
+    async def test_a_line_with_no_verdict_returned_becomes_unclear(self, monkeypatch):
+        """Asserted on what comes back, not on the source text.
+
+        This used to grep for the loop that back-fills, which stopped matching
+        the moment the loop moved - and a guarantee pinned to a line of source
+        is a guarantee that breaks on a rename and passes on a rewrite. What
+        matters is that a line the model never answered for arrives as
+        unassessed rather than being dropped, whatever shape the code is in.
+        """
+        from app.ai import sweep
+        from app.ai.criteria import Criteria
+
+        # Never answers for these two, however small the batch gets. A stub that
+        # merely truncates gets them on the retry - which is the retry working,
+        # and a different guarantee from this one.
+        async def never_answers_l1_or_l2(llm, template, **kwargs):
+            refs = [row.split(" | ")[0] for row in kwargs["fields"]["lines"].splitlines()]
+            return {
+                "lines": [
+                    {"ref": ref, "label": "ENGAGES", "reason": "r"} for ref in refs if ref not in {"L1", "L2"}
+                ]
+            }
+
+        monkeypatch.setattr(sweep, "_complete", never_answers_l1_or_l2)
+        lines = [
+            Line(row_id=uuid.uuid4(), ref=f"L{index}", counterparty="", description="d") for index in range(3)
+        ]
+        got = await sweep.apply_criteria(
+            llm=object(),
+            case_ref="case",
+            asking=Criteria(label="X", obligation="o", criteria="c"),
+            lines=lines,
         )
+
+        by_ref = {verdict.ref: verdict for verdict in got}
+        assert set(by_ref) == {"L0", "L1", "L2"}, (
+            "a line the model omitted was dropped. Dropped, it is reported as examined and "
+            "clean, which is the false pass rule 2 exists to prevent."
+        )
+        assert by_ref["L1"].label is Label.UNCLEAR
+        assert by_ref["L2"].label is Label.UNCLEAR
+        assert by_ref["L1"].answered is False, "unassessed, and known to be unanswered"
 
     def test_the_unassessed_share_is_reported_with_the_candidate(self):
         candidate = Candidate(
@@ -660,12 +704,16 @@ class TestASweepThatCannotRunStillAnswers:
         await sweep_service.run(session, SimpleNamespace(), uuid.UUID(case_id))
 
         events = (
-            await session.execute(
-                select(InvestigationEvent).where(
-                    InvestigationEvent.case_id == uuid.UUID(case_id),
-                    InvestigationEvent.event_type == "REGULATORY_SWEEP",
+            (
+                await session.execute(
+                    select(InvestigationEvent).where(
+                        InvestigationEvent.case_id == uuid.UUID(case_id),
+                        InvestigationEvent.event_type == "REGULATORY_SWEEP",
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         assert len(events) == 1
         assert events[0].detail["corpus"] == "loaded"

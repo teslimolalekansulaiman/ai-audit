@@ -55,18 +55,38 @@ export const FINDINGS_SECTIONS = [
 ] as const
 
 /**
- * Analysis holds four sections at a second level.
+ * Analysis holds four visible sections at a second level, and one hidden.
  *
  * They are sections rather than tabs because they are one activity seen at
- * different depths: what the files support, what the numbers say, what
- * reconciles, and what all of it adds up to as issues. Investigation is last
- * because it consumes the other three.
+ * different depths: what the files support, what the file's own words mean,
+ * what reconciles, and what all of it adds up to as issues. Investigation is
+ * last because it consumes the others.
  */
 export const ANALYSIS_SECTIONS = [
-  { key: 'overview', label: 'Overview' },
+  // Hidden, not removed. The section still builds and still renders if
+  // something routes to it - what it stops doing is offering itself as a
+  // place to go. Deleting it would take the code with it, and the decision
+  // that it is not wanted on screen is a lighter one than that.
+  { key: 'overview', label: 'Overview', hidden: true },
   { key: 'validation', label: 'Validation' },
+  // Between the checks and the comparisons, because that is where it sits in
+  // the work: several rules cannot conclude until somebody has settled what
+  // the file's own words mean, and until they do those rules report what they
+  // could not classify rather than a result. It lived under Received documents
+  // beside the file uploads, which is where an auditor looks for a spreadsheet
+  // and not for a decision - so the decisions went unmade and the checks that
+  // needed them reported NOT_RUN into an empty room.
+  { key: 'readings', label: 'Readings' },
   { key: 'reconciliation', label: 'Reconciliation' },
   { key: 'investigation', label: 'Investigation' },
+  // A second presentation of the five above, added beside them rather than
+  // replacing any of them. The five sections are the engines; this is the one
+  // page an auditor works, with every engine's output in one rail and one
+  // panel. Both stay until somebody has used the new one on a real case and
+  // said which they want - a rewrite that deletes the screen people know, on
+  // the strength of a design nobody has worked a case in, is a rewrite that
+  // gets reverted.
+  { key: 'optionb', label: 'Option B - Findings' },
 ] as const
 
 /** Case context sits beside the investigation, not inside it. */
@@ -92,7 +112,9 @@ export const DEFAULT_CASE_TAB: TabKey = 'documents'
  * on the one that happens to come first in the workflow.
  */
 export const DEFAULT_DOCUMENT_SECTION: DocumentSectionKey = 'received'
-export const DEFAULT_ANALYSIS_SECTION: AnalysisSectionKey = 'overview'
+//: Validation, because Overview is hidden and a tab cannot open on a section
+//  that offers no way back to itself.
+export const DEFAULT_ANALYSIS_SECTION: AnalysisSectionKey = 'validation'
 /**
  * Findings opens on the decisions, because the report has nothing to be built
  * from until they are made.

@@ -23,10 +23,11 @@ import {
   count, documentLabel, humanise, sar,
 } from '../../investigation/display'
 import type {
-  ConsolidatedIssue, DocumentCoverage, DocumentObservation, ExceptionLogView, ExceptionStatus,
+  ConsolidatedIssue, DocumentCoverage, ExceptionLogView, ExceptionStatus,
   PendingRule, RuleOutcome, SpecException, ValidationSection,
 } from '../../investigation/types'
 import { ChevronIcon } from '../Icons'
+import { HIDDEN_ON_VALIDATION } from './hidden'
 import { IssueDecision } from './IssueDecision'
 import { ValidationFindings } from './ValidationFindings'
 import { Chip, EmptyState, Figure, Notice, Panel } from './primitives'
@@ -50,7 +51,6 @@ export function ExceptionLog({
   emptyTitle,
   emptyMessage,
   part = 'all',
-  onObservations,
   sections,
 }: {
   caseId: string
@@ -58,15 +58,6 @@ export function ExceptionLog({
   emptyTitle: string
   emptyMessage: string
   part?: LogPart
-  /**
-   * Hands out the document observations this fetch already carried.
-   *
-   * What a file *is* belongs on that file's own card, not in a banner above
-   * every card. Passing them up rather than fetching them again where they are
-   * shown matters: this fetch re-runs the rulebook, and a second one to
-   * position a sentence would run it twice per page load.
-   */
-  onObservations?: (observations: DocumentObservation[]) => void
   /**
    * Every check this round ran, by section. Supplied only by the validation
    * screen, and what turns this component's lead half from a list of
@@ -105,11 +96,6 @@ export function ExceptionLog({
     }
   }, [caseId, phase, runs])
 
-  const observations = view?.observations
-  useEffect(() => {
-    if (observations) onObservations?.(observations)
-  }, [observations, onObservations])
-
   if (error) {
     return <Notice tone="warn">{error}</Notice>
   }
@@ -133,7 +119,14 @@ export function ExceptionLog({
     <div className="space-y-4">
       {showScope ? <Coverage view={view} busy={busy} onRefresh={reload} /> : null}
 
-      {showLead && view.blocking.length > 0 ? <BlockingBanner blocking={view.blocking} /> : null}
+      {/* `lead` is the validation screen's part; reconciliation passes `all`
+          and still draws this. The sign-off gate is untouched either way - a
+          Critical left open still blocks finalisation whether or not a banner
+          announced it first. */}
+      {showLead && !(part === 'lead' && HIDDEN_ON_VALIDATION.blockingBanner)
+      && view.blocking.length > 0 ? (
+        <BlockingBanner blocking={view.blocking} />
+      ) : null}
 
       {/*
         What the files gave us, before what the rules made of it. A verdict is
@@ -148,6 +141,7 @@ export function ExceptionLog({
           caseId={caseId}
           sections={sections}
           issues={liveIssues}
+          observations={view.observations ?? []}
           members={byId}
           onDecided={reload}
         />

@@ -284,21 +284,30 @@ FLAG_DEFINITIONS: tuple[FlagDefinition, ...] = (
         ),
         regulatory_tags=("input tax", "import", "reverse charge"),
     ),
+    # Article 50 on its own card, and the arithmetic on another.
+    #
+    # These were one definition, titled "Purchases that may not be deductible,
+    # *and* lines whose VAT does not follow from the amount". The "and" was the
+    # defect: a line can fail its own arithmetic with nothing to do with
+    # Article 50, so the card held two causes, summed their exposure into one
+    # figure, and read as neither. Rule 4 cuts both ways - one issue per cause
+    # means three causes under one heading hides all three - and the evidence
+    # differs too: an invoice settles what was bought, and nothing needs to be
+    # asked for to re-add a column of figures.
     FlagDefinition(
         code="INPUT-VAT-DEDUCTIBILITY",
-        title="Purchases that may not be deductible, and lines whose VAT does not follow from the amount",
+        title="Purchases whose input tax Article 50 may block",
         base_severity=Severity.MEDIUM,
-        contributing_rules=("PR-BLK-001", "PR-ARI-001", "PR-RAT-001"),
-        observation="The purchase register carries lines whose description points to entertainment, "
-        "hospitality or similar spending, and other lines where the VAT shown does not follow from "
-        "the amount charged or from any rate in use for the period. The register records nothing "
-        "about whether the VAT on a line was deducted.",
-        why_flagged="Descriptions were read for the categories of spending whose input VAT the "
-        "regulations block, and each line's own arithmetic and rate were checked. Input VAT on those "
-        "categories is not recoverable even where the spending was for the business, so if any of "
-        "these lines are what their descriptions suggest and the VAT on them was deducted, the input "
-        "tax is overstated. A description is an indicator and no more; the invoice settles what was "
-        "bought.",
+        contributing_rules=("PR-BLK-001",),
+        observation="The purchase register carries lines whose description points to the categories "
+        "of spending Article 50 restricts - entertainment, hospitality, catering, restricted motor "
+        "vehicles and the rest. The register records nothing about whether the input tax on those "
+        "lines was deducted.",
+        why_flagged="Each distinct description was read against Article 50 and the auditor settled "
+        "what it meant. Input tax on the categories the article restricts is not recoverable even "
+        "where the spending was genuinely for the business, so if these lines are what they say and "
+        "their input tax was deducted, it is overstated. A description is an indicator and no more: "
+        "the invoice settles what was bought.",
         recommended_step="Obtain the purchase invoices for the affected lines and establish what was "
         "bought, for whom, and what VAT was charged.",
         evidence_missing=(
@@ -311,10 +320,68 @@ FLAG_DEFINITIONS: tuple[FlagDefinition, ...] = (
                 "the nature of each expense and whether its input VAT is deductible",
                 _HIGH,
                 SamplingPolicy("RISK_RANKED", 10, ("VAT_IMPACT", "VALUE")),
-                population_rules=("PR-BLK-001", "PR-ARI-001", "PR-RAT-001"),
+                population_rules=("PR-BLK-001",),
             ),
         ),
         regulatory_tags=("input tax", "non-deductible", "blocked expenses"),
+    ),
+    FlagDefinition(
+        code="IMPORT-VAT-DEDUCTIBILITY",
+        title="Imports whose input tax Article 50 may block",
+        base_severity=Severity.MEDIUM,
+        contributing_rules=("IMP-BLK-001",),
+        observation="The import declarations carry goods whose description engages Article 50, on "
+        "both regimes: declarations cleared with VAT paid at the border and declarations cleared "
+        "with it deferred.",
+        why_flagged="Each distinct description was read against Article 50 and the auditor settled "
+        "what it meant. Where the article reaches the goods, the tax charged at the border is not "
+        "recoverable however it was cleared - so if these declarations are what they say and their "
+        "import VAT was claimed, the input tax is overstated. The declaration and the supplier "
+        "invoice together settle what actually crossed.",
+        recommended_step="Obtain the customs declarations and supplier invoices for the affected "
+        "lines and establish what was imported and for whose use.",
+        evidence_missing=(
+            "Customs declarations for the affected imports",
+            "Supplier invoices establishing what was imported",
+        ),
+        strategies=(
+            EvidenceStrategy(
+                DocumentKind.CUSTOMS_IMPORT,
+                "what crossed the border on each affected declaration",
+                _HIGH,
+                SamplingPolicy("RISK_RANKED", 10, ("VAT_IMPACT", "VALUE")),
+                population_rules=("IMP-BLK-001",),
+            ),
+        ),
+        regulatory_tags=("import", "input tax", "non-deductible", "blocked expenses"),
+    ),
+    FlagDefinition(
+        code="INPUT-VAT-ARITHMETIC",
+        title="Purchase lines whose VAT does not follow from the amount",
+        base_severity=Severity.MEDIUM,
+        contributing_rules=("PR-ARI-001", "PR-RAT-001"),
+        observation="The purchase register carries lines where the VAT shown does not follow from "
+        "the amount charged, or sits at no rate in use for the period.",
+        why_flagged="Each line's own arithmetic was checked - net plus tax against gross - and the "
+        "rate each line implies was compared with the rates the period allows. A rate matching none "
+        "of them is reported as unaccounted for rather than as tax: one row aggregating two supplies "
+        "produces the same arithmetic as an error, and only the invoice tells the two apart.",
+        recommended_step="Establish whether the affected lines are single supplies mis-stated or "
+        "aggregations of several, and correct the register or the claim accordingly.",
+        evidence_missing=(
+            "Purchase invoices for the affected transactions",
+            "The working behind any line that aggregates more than one supply",
+        ),
+        strategies=(
+            EvidenceStrategy(
+                DocumentKind.PURCHASE_INVOICE,
+                "what was charged on each affected line, and at what rate",
+                _HIGH,
+                SamplingPolicy("RISK_RANKED", 10, ("VAT_IMPACT", "VALUE")),
+                population_rules=("PR-ARI-001", "PR-RAT-001"),
+            ),
+        ),
+        regulatory_tags=("input tax", "tax calculation"),
     ),
     FlagDefinition(
         code="DUP-PURCHASE",
@@ -620,9 +687,7 @@ def consolidate(results: list[ExecutedRule]) -> list[ConsolidatedFlag]:
         conditional = None
         if definition.conditional_vat_condition:
             possible = [
-                abs(r.outcome.conditional_vat)
-                for r in contributing
-                if r.outcome.conditional_vat is not None
+                abs(r.outcome.conditional_vat) for r in contributing if r.outcome.conditional_vat is not None
             ]
             conditional = quantise(sum(possible, start=Decimal(0))) if possible else None
 

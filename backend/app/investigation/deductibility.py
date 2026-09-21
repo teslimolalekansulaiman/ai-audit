@@ -41,13 +41,16 @@ looked at, which is what the rule always claimed to do and did not.
 from __future__ import annotations
 
 from ..ai.criteria import Criteria
+from .questions import DEDUCTIBILITY_QUESTION_KEY
 
-#: The handle a reading is stored and looked up under. Named apart from the
-#: criteria so a module that only needs to find a reading - the rule itself -
-#: does not have to import the question's whole text, and so the two cannot
+#: The key a reading is filed under is re-exported above rather than defined
+#: here, so every module that already reads it from this one still can. It
+#: lives in :mod:`app.investigation.questions`, which imports nothing: the
+#: criteria below need the AI layer, and the rule catalogue needs the key while
+#: the AI layer needs the catalogue. The two were separate in the first place
+#: because a module that only needs to find a stored reading - the rule itself -
+#: should not have to import the question's whole text, and so the two cannot
 #: drift.
-DEDUCTIBILITY_QUESTION_KEY = "PR-BLK"
-
 DEDUCTIBILITY_QUESTION = Criteria(
     label=DEDUCTIBILITY_QUESTION_KEY,
     obligation=(

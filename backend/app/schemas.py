@@ -203,6 +203,25 @@ class CaseNumberOut(BaseModel):
     case_number: str
 
 
+class CaseRemovalOut(BaseModel):
+    """What deleting one audit case would take with it.
+
+    Read before the delete, so the confirmation can name the case's own numbers
+    rather than warn in the abstract.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    case_number: str
+    taxpayer: str
+    documents: int
+    rounds: int
+    issues: int
+    findings: int
+    letters_sent: int
+    untouched: bool
+
+
 class SheetPreview(BaseModel):
     """One sheet of an uploaded workbook, as the parser sees it.
 

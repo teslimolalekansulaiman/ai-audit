@@ -107,6 +107,16 @@ SCREEN_BATCH = 8
 #: Register lines per classification call, for the same reason.
 LINE_BATCH = 40
 
+#: How many further passes a line that came back with nothing gets, each at a
+#: quarter of the previous batch size.
+#:
+#: Two, because the cause is a response that overran rather than a model that
+#: could not decide, and 40 -> 10 -> 2 covers that: a batch whose tail was lost
+#: comes back whole once the batch is small enough to fit. A third pass would
+#: be asking a model that has now answered nothing three times, which is a
+#: different fault and not one more calls fix.
+RETRY_PASSES = 2
+
 #: Rules examined from one article. Each costs a full classification pass over
 #: the register, and a model asked to decompose an article will decompose it -
 #: so the cap is a cost control, and the remainder is reported rather than
@@ -960,9 +970,7 @@ _READABLE = {
 #: rule sums one of these, what it measured *is* the tax at stake and is
 #: reported as such; where it sums anything else, the tax effect is not known
 #: from the measurement alone and is left at zero rather than guessed.
-_TAX_COLUMNS = frozenset(
-    {ProbeField.VAT_CHARGED, ProbeField.IMPORT_VAT, ProbeField.NON_RECOVERABLE_AMOUNT}
-)
+_TAX_COLUMNS = frozenset({ProbeField.VAT_CHARGED, ProbeField.IMPORT_VAT, ProbeField.NON_RECOVERABLE_AMOUNT})
 
 
 async def _measure_rule(
@@ -1082,25 +1090,24 @@ async def classify(
     )
 
 
-async def apply_criteria(
+async def _one_pass(
     llm: LLMService,
     case_ref: str,
     asking: Criteria,
     lines: Sequence[Line],
-    activities: Sequence[str] = (),
-) -> list[LineVerdict]:
-    """Criteria applied to the lines, in batches.
+    trades: str,
+    size: int,
+) -> dict[str, LineVerdict]:
+    """One sweep over these lines at this batch size, keyed by reference.
 
-    Verdicts are matched back by the reference the line was sent with. A model
-    that renames, reorders or invents a reference loses that line rather than
-    having its answer applied to a neighbour: an unmatched verdict is dropped
-    and the line stays unassessed, which is true.
+    Returns only what came back. A line the model did not answer is simply
+    absent, which is what lets the caller tell "nobody answered this" apart
+    from "the description does not say enough" - two facts that arrived as one
+    sentence for as long as a miss was written straight out as UNCLEAR.
     """
-    verdicts: list[LineVerdict] = []
     by_ref = {line.ref: line for line in lines}
-    trades = ", ".join(activities) if activities else "not recorded on this case"
-
-    batches = [lines[start : start + LINE_BATCH] for start in range(0, len(lines), LINE_BATCH)]
+    declared = set(asking.keys)
+    batches = [lines[start : start + size] for start in range(0, len(lines), size)]
     payloads = await _in_parallel(
         [
             _complete(
@@ -1112,8 +1119,21 @@ async def apply_criteria(
                     "citation": asking.label,
                     "obligation": asking.obligation or "(not stated)",
                     "criteria": asking.criteria,
-                    "disqualifying": "\n".join(f"- {f}" for f in asking.disqualifying)
+                    # Named facts carry their name, so a verdict can say which
+                    # one applied rather than leaving the caller to group on
+                    # whatever wording came back. Unnamed ones read as before.
+                    "disqualifying": "\n".join(
+                        f"- [{fact.key}] {fact.fact}" if fact.key else f"- {fact.fact}"
+                        for fact in asking.exceptions
+                    )
                     or "(none stated)",
+                    # Said explicitly when there are none. "(none stated)" and
+                    # an absent section read differently: the first tells the
+                    # reader nothing is established, so a line turning on one
+                    # of these facts is undecidable; the second leaves them to
+                    # assume.
+                    "established": "\n".join(f"- {f}" for f in asking.established)
+                    or "(nothing established - a line turning on one of these facts is UNCLEAR)",
                     "activities": trades,
                     "lines": "\n".join(
                         f"{line.ref} | {line.counterparty} | {line.description}" for line in batch
@@ -1126,41 +1146,93 @@ async def apply_criteria(
 
     # One batch's labels never depend on another's - a line is read against the
     # criteria it was sent with, not against its neighbours.
-    for batch, payload in zip(batches, payloads, strict=True):
-        seen: set[str] = set()
+    found: dict[str, LineVerdict] = {}
+    for payload in payloads:
         for entry in payload.get("lines", []):
             if not isinstance(entry, dict):
                 continue
             ref = str(entry.get("ref", "")).strip()
             line = by_ref.get(ref)
-            if line is None or ref in seen:
+            if line is None or ref in found:
                 continue
-            seen.add(ref)
             try:
                 label = Label(str(entry.get("label", "")).strip().upper())
             except ValueError:
                 continue
-            verdicts.append(
-                LineVerdict(
-                    row_id=line.row_id,
-                    ref=ref,
-                    label=label,
-                    reason=str(entry.get("reason", "")).strip(),
-                    account_reference=str(entry.get("names_account", "") or "").strip(),
-                )
+            # Nothing the model invented survives. A name outside the ones the
+            # question declared is dropped, and the line keeps its label with
+            # no category - which reports as an exclusion nobody has filed
+            # rather than as one under a heading that does not exist.
+            named = str(entry.get("excluded_under", "") or "").strip().upper()
+            found[ref] = LineVerdict(
+                row_id=line.row_id,
+                ref=ref,
+                label=label,
+                reason=str(entry.get("reason", "")).strip(),
+                account_reference=str(entry.get("names_account", "") or "").strip(),
+                disqualifier=named if named in declared else "",
             )
-        # Lines the batch did not come back with are unassessed, not clean.
-        for line in batch:
-            if line.ref not in seen:
-                verdicts.append(
-                    LineVerdict(
-                        row_id=line.row_id,
-                        ref=line.ref,
-                        label=Label.UNCLEAR,
-                        reason="No classification was returned for this line.",
-                    )
-                )
-    return verdicts
+    return found
+
+
+async def apply_criteria(
+    llm: LLMService,
+    case_ref: str,
+    asking: Criteria,
+    lines: Sequence[Line],
+    activities: Sequence[str] = (),
+) -> list[LineVerdict]:
+    """Criteria applied to the lines, in batches, asking again for the misses.
+
+    Verdicts are matched back by the reference the line was sent with. A model
+    that renames, reorders or invents a reference loses that line rather than
+    having its answer applied to a neighbour: an unmatched verdict is dropped
+    and the line stays unassessed, which is true.
+
+    **A line that came back with nothing is asked again, smaller.** Thirty of
+    sixty-seven Arabic purchase descriptions returned no entry at all, and each
+    was written out as UNCLEAR - which says the description does not say enough
+    to decide. It says plenty; the answer overran the response and the tail of
+    the batch was lost. Reported as undecidable it reads as a thin register and
+    an auditor has nothing to do about it, so it is re-asked at a fraction of
+    the batch size, which is the one thing that addresses the actual cause.
+
+    The retries are bounded and what survives them is still reported, because a
+    model that answers nothing must not be asked forever and a line nobody ever
+    answered must not be quietly dropped. ``answered`` on the verdict carries
+    which of the two happened.
+    """
+    trades = ", ".join(activities) if activities else "not recorded on this case"
+    verdicts: dict[str, LineVerdict] = {}
+    outstanding = list(lines)
+    size = LINE_BATCH
+
+    for attempt in range(RETRY_PASSES + 1):
+        if not outstanding:
+            break
+        if attempt:
+            # A quarter of the previous size, floor of one. The cause is a
+            # response that did not fit, so the answer is fewer lines per call
+            # rather than the same call again - a retry at the same size
+            # reproduces the same overrun and costs another round trip.
+            size = max(1, size // 4)
+        verdicts |= await _one_pass(llm, case_ref, asking, outstanding, trades, size)
+        outstanding = [line for line in outstanding if line.ref not in verdicts]
+
+    # What no pass ever answered. Unassessed, which is accurate - and marked as
+    # unanswered rather than undecided, so a screen can say "nobody got an
+    # answer for these" instead of "the file does not say".
+    for line in outstanding:
+        verdicts[line.ref] = LineVerdict(
+            row_id=line.row_id,
+            ref=line.ref,
+            label=Label.UNCLEAR,
+            reason="No classification was returned for this line, after asking again.",
+            answered=False,
+        )
+
+    # In the order the lines arrived, not the order the answers did.
+    return [verdicts[line.ref] for line in lines if line.ref in verdicts]
 
 
 def _register_money(rows: Sequence[object]) -> tuple[Decimal, Decimal, str]:
@@ -1279,11 +1351,7 @@ async def quantify(session: AsyncSession, candidate: Candidate, verdicts: Sequen
 
     model, money = valued
     rows = (
-        (
-            await session.execute(
-                select(model).where(model.id.in_([v.row_id for v in candidate.engaged]))
-            )
-        )
+        (await session.execute(select(model).where(model.id.in_([v.row_id for v in candidate.engaged]))))
         .scalars()
         .all()
     )

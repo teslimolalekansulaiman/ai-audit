@@ -1,14 +1,14 @@
-import { useCallback, useState } from 'react'
+import { useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import { count, groupDigits, humanise } from '../../investigation/display'
 import type {
-  Completeness, DocumentObservation, ProbeResult, ValidationView,
+  Completeness, ProbeResult, ValidationView,
 } from '../../investigation/types'
 import { ValidationSummary } from './ValidationSummary'
 import { ValidationFigures } from './ValidationFigures'
+import { HIDDEN_ON_VALIDATION } from './hidden'
 import { ColumnMapping } from './ColumnMapping'
 import { ExceptionLog } from './ExceptionLog'
-import { LooseObservations } from './DocumentObservations'
 import { Chip } from './primitives'
 
 export function ValidationTab({
@@ -21,17 +21,6 @@ export function ValidationTab({
   round?: number | null
   view: ValidationView
 }) {
-  /**
-   * What each document *is*, established before any rule judged its contents.
-   *
-   * Handed up by the exception log below rather than fetched again, and shown
-   * beside the verdicts it explains. It used to lead the page as a banner over
-   * everything, which put a fact about one register above the verdicts on all
-   * three.
-   */
-  const [observations, setObservations] = useState<DocumentObservation[]>([])
-  const takeObservations = useCallback((found: DocumentObservation[]) => setObservations(found), [])
-
   // What this page shows, summed from the sections it shows. `view.totals` is
   // the round's own summary across every category, including ones another
   // screen owns - reading it here is what made the headline disagree with the
@@ -54,11 +43,6 @@ export function ValidationTab({
         notRun: previous.rules_not_run ?? 0,
       }
     : null
-
-  // Every document's observations now reach the findings they qualify, so the
-  // only ones with nowhere to sit are those about a file no check reported on.
-  const reported = new Set(view.sections.map((section) => section.documentKind))
-  const homeless = observations.filter((o) => !reported.has(o.document))
 
   // The summary's button scrolls to the findings rather than opening anything:
   // there is nothing left on this page that is shut.
@@ -96,9 +80,9 @@ export function ValidationTab({
 
       {/* The two figures that change what the page is about: where the money
           is, and how much of each file was actually reached. */}
-      {view.sections.length > 0 ? <ValidationFigures sections={view.sections} /> : null}
-
-      <LooseObservations observations={homeless} />
+      {!HIDDEN_ON_VALIDATION.figures && view.sections.length > 0 ? (
+        <ValidationFigures sections={view.sections} />
+      ) : null}
 
       {/* 2 - Every check, in one rail and one panel: what did not pass, what
              passed, and what could not run. The causes awaiting a decision are
@@ -111,7 +95,6 @@ export function ValidationTab({
           phase={1}
           part="lead"
           sections={view.sections}
-          onObservations={takeObservations}
           emptyTitle="No documents to validate"
           emptyMessage="Attach a VAT return, a register, a bank statement or a trial balance from Data & Documents. Each one starts the checks that apply to it."
         />

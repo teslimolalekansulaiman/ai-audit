@@ -1981,6 +1981,16 @@ class ReceiptReading(Base):
     #: The account the wording names, copied from it. Checked against the
     #: taxpayer's accounts; never parsed out by Python.
     account_reference: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    #: Which of the question's declared exclusions took this wording out, where
+    #: one did. Empty for a wording that engages, one nobody could decide, and
+    #: one no declared exclusion fits.
+    #:
+    #: Stored rather than derived from the reason, because the reason is free
+    #: text a reader wrote and grouping on it produced "Insurance payout",
+    #: "Insurance proceeds" and "Refund from insurer" as three headings for one
+    #: thing. Stored rather than inferred by Python, because which exclusion
+    #: applies is a reading of the description and no keyword list settles it.
+    disqualifier: Mapped[str] = mapped_column(String(32), nullable=False, default="")
     model: Mapped[str] = mapped_column(String(120), nullable=False, default="")
     prompt_version: Mapped[str] = mapped_column(String(32), nullable=False, default="")
     trace_id: Mapped[uuid.UUID | None] = mapped_column(PgUUID(as_uuid=True), nullable=True)

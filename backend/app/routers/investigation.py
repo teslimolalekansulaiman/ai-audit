@@ -33,9 +33,11 @@ from ..investigation import (
     completeness,
     deductibility_service,
     docx_template,
+    findings_page,
     hypothesis_service,
     mappings,
     progress,
+    reading_service,
     receipts,
     receipts_service,
     reply_review,
@@ -44,10 +46,12 @@ from ..investigation import (
     sweep_service,
 )
 from ..investigation import outcome as outcome_service
+from ..investigation import (
+    readings as readings_service,
+)
 from ..investigation import report as report_service
 from ..investigation import schemas as S
 from ..investigation.breakdown import Figure
-from ..investigation.deductibility import DEDUCTIBILITY_QUESTION_KEY
 from ..investigation.enums import (
     AccountSource,
     ClassifiedBy,
@@ -73,6 +77,7 @@ from ..investigation.models import (
     RequestItem,
     TaxpayerRequest,
 )
+from ..investigation.questions import DEDUCTIBILITY_QUESTION_KEY
 from ..llm import LLMService
 from ..models import AuditCase, CaseDocument
 from ..observability import build_traced_llm_service
@@ -1243,6 +1248,11 @@ class ReceiptLabelBody(S.Model):
 
     label: str
     reason: str = ""
+    #: Which of rule 22's exclusions takes it out, where the label is an
+    #: exclusion. Omitted leaves whatever heading is already there; an empty
+    #: string clears it, which is how an auditor says "out, but under none of
+    #: these" - a real answer, and the one that keeps the list honest.
+    excluded_under: str | None = None
 
 
 class ReceiptConfirmBody(S.Model):
@@ -1335,6 +1345,18 @@ async def relabel_receipt(
             http_status.HTTP_422_UNPROCESSABLE_ENTITY,
             f"{payload.label!r} is not one of {', '.join(item.value for item in Label)}.",
         ) from error
+    # Refused rather than dropped. A name outside the declared list is dropped
+    # when a model supplies it, because nothing a model invents survives; an
+    # auditor typing one has made a mistake worth telling them about, and
+    # silently storing nothing would leave their deduction under no heading.
+    under = payload.excluded_under
+    if under is not None:
+        under = under.strip().upper()
+        if under and under not in receipts.RECEIPT_QUESTION.keys:
+            raise HTTPException(
+                http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+                f"{payload.excluded_under!r} is not one of {', '.join(receipts.RECEIPT_QUESTION.keys)}.",
+            )
     row = await receipts.relabel(
         session,
         case.taxpayer_id,
@@ -1343,11 +1365,164 @@ async def relabel_receipt(
         label,
         by=actor,
         reason=payload.reason.strip(),
+        disqualifier=under,
     )
     if row is None:
         raise HTTPException(http_status.HTTP_404_NOT_FOUND, "no reading for that wording")
     await session.commit()
-    return {"key": key, "label": row.label, "confirmed": row.confirmed}
+    return {
+        "key": key,
+        "label": row.label,
+        "excluded_under": row.disqualifier,
+        "confirmed": row.confirmed,
+    }
+
+
+@router.get("/readings", response_model=S.ReadingsView)
+async def read_readings(case_id: uuid.UUID, session: AsyncSession = Depends(get_session)):
+    """The rules settled by reading, with the provision behind each.
+
+    Answers from what is stored and calls no model - it is drawn on every open
+    of the tab, and a catalogue that cost a model call is one nobody can afford
+    to show.
+
+    Each rule's outstanding count comes from the service that owns the queue,
+    which is the same figure the tab badge and the section chip are drawn from,
+    so the number an auditor is told about and the number they find when they
+    arrive cannot disagree.
+    """
+    await _require_case(session, case_id)
+    return S.ReadingsView(rules=await readings_service.view(session, case_id))
+
+
+class ReadingLabelBody(S.Model):
+    """The auditor's own answer for one wording, on any reading."""
+
+    key: str
+    label: str
+    reason: str = ""
+
+
+async def _asking(session, case_id: uuid.UUID, number: str, key: str):
+    """The question rule `number` asks under `key`, and the rows it reads.
+
+    Both halves, because the same question is put to three different
+    populations: rule 15 asks about restricted input tax on the purchase
+    register, and rules 24 and 26 ask it again of the two import regimes. The
+    readings are shared - one answer per wording, whichever rule wanted it -
+    while the rows are not.
+    """
+    from ..investigation import coherence, deductibility
+
+    rule = next((r for r in readings_service.rules() if r.number == str(number)), None)
+    question = next((q for q in rule.questions if q.key == key), None) if rule is not None else None
+    if question is None or question.population is None:
+        raise HTTPException(
+            http_status.HTTP_404_NOT_FOUND,
+            f"Rule {number} asks no question under {key!r} that this screen settles.",
+        )
+    criteria = (
+        await coherence.asked_of(session, case_id)
+        if key == coherence.COHERENCE_QUESTION_KEY
+        else deductibility.DEDUCTIBILITY_QUESTION
+    )
+    return question, criteria
+
+
+@router.get("/readings/{number}/{key}")
+async def read_one_reading(
+    case_id: uuid.UUID, number: str, key: str, session: AsyncSession = Depends(get_session)
+):
+    """Every distinct wording this rule's rows carry, and what each was read as.
+
+    Answers from what is stored and calls no model, for the reason the
+    purchases route does: a screen that cannot draw until a model answers is a
+    screen that looks empty while it works, and a slow reading and an empty
+    queue then look identical.
+    """
+    await _require_case(session, case_id)
+    question, criteria = await _asking(session, case_id, number, key)
+    try:
+        return await reading_service.view(session, case_id, criteria, question.population)
+    except LookupError as error:
+        raise HTTPException(http_status.HTTP_404_NOT_FOUND, str(error)) from error
+
+
+@router.post("/readings/{number}/{key}/read")
+async def ask_for_one_reading(
+    case_id: uuid.UUID, number: str, key: str, session: AsyncSession = Depends(get_session)
+):
+    """Reads whatever wordings nobody has answered, and returns the view.
+
+    Cheap to call twice: a wording that already carries an answer is not
+    re-read, so a second open reads nothing.
+    """
+    await _require_case(session, case_id)
+    question, criteria = await _asking(session, case_id, number, key)
+    llm, _ = build_traced_llm_service()
+    try:
+        await reading_service.run(session, llm, case_id, criteria, question.population)
+        view = await reading_service.view(session, case_id, criteria, question.population)
+    except LookupError as error:
+        raise HTTPException(http_status.HTTP_404_NOT_FOUND, str(error)) from error
+    await session.commit()
+    return view
+
+
+@router.post("/readings/{number}/{key}/confirm")
+async def confirm_one_reading(
+    case_id: uuid.UUID,
+    number: str,
+    key: str,
+    payload: ReceiptConfirmBody,
+    actor: Actor,
+    session: AsyncSession = Depends(get_session),
+):
+    """Agrees a set of readings. Nothing counts in the check until this.
+
+    Filed by question rather than by rule, so a wording agreed under rule 15 is
+    agreed for rule 24 too. That is the point of one reading per wording: the
+    same words put the same question, and answering it twice is two chances to
+    answer it differently.
+    """
+    case = await _require_case(session, case_id)
+    await _asking(session, case_id, number, key)
+    changed = await receipts.confirm(session, case.taxpayer_id, key, payload.keys, by=actor)
+    await session.commit()
+    return {"confirmed": changed}
+
+
+@router.post("/readings/{number}/{key}/label")
+async def relabel_one_reading(
+    case_id: uuid.UUID,
+    number: str,
+    key: str,
+    payload: ReadingLabelBody,
+    actor: Actor,
+    session: AsyncSession = Depends(get_session),
+):
+    """The auditor disagreeing with a reading, which is why it is shown.
+
+    The wording's key travels in the body rather than the path: a fingerprint
+    is the description with its whitespace collapsed and its case folded, so it
+    carries spaces, slashes and whatever else the file wrote.
+    """
+    case = await _require_case(session, case_id)
+    await _asking(session, case_id, number, key)
+    try:
+        label = Label(payload.label.strip().upper())
+    except ValueError as error:
+        raise HTTPException(
+            http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            f"{payload.label!r} is not one of {', '.join(item.value for item in Label)}.",
+        ) from error
+    row = await receipts.relabel(
+        session, case.taxpayer_id, key, payload.key, label, by=actor, reason=payload.reason.strip()
+    )
+    if row is None:
+        raise HTTPException(http_status.HTTP_404_NOT_FOUND, "no reading for that wording")
+    await session.commit()
+    return {"key": payload.key, "label": row.label, "confirmed": row.confirmed}
 
 
 @router.get("/purchases")
@@ -2632,4 +2807,130 @@ async def export_report(case_id: uuid.UUID, session: AsyncSession = Depends(get_
         content=data,
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+# ------------------------------------------- one page, six groups (option B)
+def _detail_out(detail) -> object | None:
+    """The panel's middle block, in the shape its discriminator names.
+
+    One mapping rather than six branches at the call site, so a detail added to
+    the page service reaches the wire by being added here and nowhere else.
+    """
+    if detail is None:
+        return None
+    kind = detail.kind
+    if kind is findings_page.DetailKind.ROWS:
+        return S.RowsOut(
+            columns=list(detail.columns),
+            rows=[list(row) for row in detail.rows],
+            total=detail.total,
+        )
+    if kind is findings_page.DetailKind.COMPARISON:
+        return S.ComparisonOut(
+            corners=[S.CornerOut.model_validate(c) for c in detail.corners],
+            edges=[S.EdgeOut.model_validate(e) for e in detail.edges],
+            measures=detail.measures,
+            means=detail.means,
+            explains=list(detail.explains),
+        )
+    if kind is findings_page.DetailKind.COVERAGE:
+        return S.CoverageOut(
+            reached=detail.reached,
+            lines=[tuple(line) for line in detail.lines],
+            cost=[tuple(entry) for entry in detail.cost],
+        )
+    if kind is findings_page.DetailKind.READING:
+        return S.ReadingDetailOut(
+            asking=detail.asking,
+            population=detail.population,
+            feeds=detail.feeds,
+            article=detail.article,
+            instrument=detail.instrument,
+            awaiting=detail.awaiting,
+            settled=detail.settled,
+            answers=[S.ReadingAnswer.model_validate(a) for a in detail.answers],
+            unavailable_reason=detail.unavailable_reason,
+        )
+    if kind is findings_page.DetailKind.ENQUIRY:
+        return S.EnquiryOut(
+            statement=detail.statement,
+            prediction=detail.prediction,
+            legs=[S.EnquiryLegOut.model_validate(leg) for leg in detail.legs],
+            state=detail.state,
+            state_reason=detail.state_reason,
+        )
+    return S.LimitationOut(
+        statement=detail.statement,
+        consequence=detail.consequence,
+        document=detail.document,
+        covers=detail.covers,
+        suppresses=detail.suppresses,
+        qualifies=list(detail.qualifies),
+    )
+
+
+def _item_out(item: findings_page.Item) -> S.FindingItemOut:
+    return S.FindingItemOut(
+        key=item.key,
+        source=str(item.source),
+        kind=str(item.kind),
+        state=str(item.state),
+        title=item.title,
+        subtitle=item.subtitle,
+        reference=item.reference,
+        grade=S.GradeOut(
+            severity=item.grade.severity,
+            band=str(item.grade.band),
+            certainty=str(item.grade.certainty),
+            share=item.grade.share,
+            tax_at_risk=item.grade.tax_at_risk,
+            coverage=item.grade.coverage,
+            capped=item.grade.capped,
+            ungraded_because=item.grade.ungraded_because,
+            because=list(item.grade.because),
+        ),
+        advice=(
+            None
+            if item.advice is None
+            else S.AdviceOut(
+                action=item.advice.action, because=item.advice.because, document=item.advice.document
+            )
+        ),
+        at_stake=item.at_stake,
+        measures=item.measures,
+        settles_it=list(item.settles_it),
+        documents=list(item.documents),
+        shows=_detail_out(item.detail),
+    )
+
+
+@router.get("/findings-page", response_model=S.FindingsPageOut)
+async def read_findings_page(
+    case_id: uuid.UUID, round: int | None = RoundParam, session: AsyncSession = Depends(get_session)
+) -> S.FindingsPageOut:
+    """Everything the round produced, in six groups and one shape.
+
+    A second presentation of what the analysis sections already show, drawn
+    from the same services. It adds nothing to the case and removes nothing
+    from it: what is new is the grade, the recommended action and the grouping,
+    and all three are computed from what the round already recorded.
+    """
+    await _require_case(session, case_id)
+    page = await findings_page.build(session, case_id, round)
+    return S.FindingsPageOut(
+        round_number=page.round_number,
+        net_vat=page.net_vat,
+        groups=[
+            S.FindingGroupOut(
+                source=str(group.source),
+                label=group.label,
+                blurb=group.blurb,
+                items=[_item_out(item) for item in group.items],
+                tax_at_risk=group.tax_at_risk,
+            )
+            for group in page.groups
+        ],
+        tax_at_risk=page.tax_at_risk,
+        counts=page.counts,
     )

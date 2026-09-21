@@ -17,12 +17,30 @@ export function Panel({
   subtitle,
   action,
   children,
+  /**
+   * Drop the frame, because something else is already drawing one.
+   *
+   * A panel hosted inside a card that names the rule, quotes it and cites its
+   * article does not also need a border and a title of its own: the two
+   * headers say the same thing twice, the outer one better, and a card inside
+   * a card reads as two objects where there is one.
+   */
+  bare = false,
 }: {
   title: string
   subtitle?: ReactNode
   action?: ReactNode
   children: ReactNode
+  bare?: boolean
 }) {
+  if (bare) {
+    return (
+      <div className="space-y-3">
+        {action ? <div className="flex justify-end">{action}</div> : null}
+        {children}
+      </div>
+    )
+  }
   return (
     <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
       <header className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 bg-slate-50/70 px-5 py-3">
@@ -109,5 +127,66 @@ export function ModelText({ content }: { content: string }) {
         </div>
       ))}
     </dl>
+  )
+}
+
+
+/**
+ * One level of navigation within a tab, with what each section is waiting on.
+ *
+ * Here rather than beside one screen because both the Documents tab and the
+ * Analysis tab draw it.
+ */
+export function SectionChips<K extends string>({
+  label, sections, active, onSelect, waiting,
+}: {
+  label: string
+  //: `hidden` keeps a section routable while taking it off the chip row.
+  sections: readonly { key: K; label: string; hidden?: boolean }[]
+  active: K
+  onSelect: (key: K) => void
+  /**
+   * How many decisions sit behind a section, by key.
+   *
+   * The whole reason this exists: the panels holding those decisions each drew
+   * their own count and drew it nowhere else, so a queue of sixty-seven
+   * descriptions was discoverable only by scrolling to the panel holding it.
+   * A number here is not decoration — it is the only thing that says a screen
+   * is waiting on somebody.
+   */
+  waiting?: Partial<Record<K, number>>
+}) {
+  return (
+    <nav className="flex flex-wrap items-center gap-1.5" aria-label={label}>
+      {sections.filter((entry) => !entry.hidden).map((entry) => {
+        const count = waiting?.[entry.key] ?? 0
+        const current = active === entry.key
+        return (
+          <button
+            key={entry.key}
+            type="button"
+            onClick={() => onSelect(entry.key)}
+            aria-current={current ? 'page' : undefined}
+            aria-label={count > 0 ? `${entry.label}, ${count} awaiting you` : undefined}
+            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition ${
+              current
+                ? 'is-selected'
+                : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:text-slate-900 hover:ring-slate-300'
+            }`}
+          >
+            {entry.label}
+            {count > 0 ? (
+              <span
+                className={`rounded-full px-1.5 py-px text-[10px] font-semibold tabular-nums ${
+                  current ? 'bg-white/25 text-white' : 'bg-amber-100 text-amber-800'
+                }`}
+              >
+                {count}
+              </span>
+            ) : null}
+          </button>
+        )
+      })}
+    </nav>
   )
 }

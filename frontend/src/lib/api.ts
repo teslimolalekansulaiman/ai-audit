@@ -13,6 +13,7 @@ import type {
   CaseAssessment,
   CaseDocument,
   CaseDraft,
+  CaseRemoval,
   DocumentPreview,
   CaseStatus,
   DocumentUploadResult,
@@ -232,6 +233,35 @@ export const api = {
       body: JSON.stringify(fromNewCase(payload)),
     })
     return toCase(wire)
+  },
+
+  /** What deleting this case would take with it. Reads only; removes nothing. */
+  async caseRemoval(caseId: string): Promise<CaseRemoval> {
+    const wire = await request<{
+      case_number: string
+      taxpayer: string
+      documents: number
+      rounds: number
+      issues: number
+      findings: number
+      letters_sent: number
+      untouched: boolean
+    }>(`/cases/${caseId}/removal`)
+    return {
+      caseNumber: wire.case_number,
+      taxpayer: wire.taxpayer,
+      documents: wire.documents,
+      rounds: wire.rounds,
+      issues: wire.issues,
+      findings: wire.findings,
+      lettersSent: wire.letters_sent,
+      untouched: wire.untouched,
+    }
+  },
+
+  /** Removes the case and its whole file. Nothing here comes back. */
+  deleteCase(caseId: string): Promise<void> {
+    return request<void>(`/cases/${caseId}`, { method: 'DELETE' })
   },
 
   async updateStatus(caseId: string, status: CaseStatus, note = ''): Promise<AuditCase> {

@@ -26,7 +26,8 @@ from ..domain.money import ZERO, quantise
 from ..domain.vat_return import OUTPUT_VAT_BOXES, TOTAL_COMPONENTS
 from ..investigation.bank_accounts import normalise as normalise_account
 from ..investigation.enums import DatasetKind, ExplanationCategory, ReconciliationKind
-from ..investigation.receipts import RECEIPT_QUESTION_KEY as RECEIPT_QUESTION
+from ..investigation.questions import EXCLUSION_LABELS, STATED_EXCLUSIONS
+from ..investigation.questions import RECEIPT_QUESTION_KEY as RECEIPT_QUESTION
 from .recon_runner import builds
 from .reconciliation import (
     Bridge,
@@ -317,6 +318,14 @@ def imports_vs_purchases(ctx: RuleContext) -> Bridge | None:
 #: the one the file proves and it should read the same on every case.
 _OWN_ACCOUNTS = "Movements between accounts the taxpayer holds"
 
+#: An exclusion nobody filed under a heading.
+#:
+#: A wording read before the question named its exclusions, or one the reader
+#: could not put under any of them. It is still not consideration for a supply,
+#: so it still comes out - but it comes out under a heading that says nobody
+#: chose one, rather than being folded into whichever exclusion is nearest.
+_UNFILED = "Not consideration for a supply, under no stated exclusion"
+
 
 @dataclass(slots=True)
 class Receipts:
@@ -333,11 +342,17 @@ class Receipts:
     #: Read as money received for a supply the taxpayer made.
     comparable: Decimal = ZERO
     comparable_lines: int = 0
-    #: Taken out, by what it was taken out as. Grouped on the reason given
-    #: rather than on a list of categories: the groups are whatever the
-    #: readings actually said, so a statement full of insurance proceeds
-    #: reports insurance proceeds instead of "other".
-    excluded: dict[str, tuple[Decimal, int]] = field(default_factory=dict)
+    #: Taken out, by the exclusion it was taken out under, and whether the rule
+    #: being applied states that exclusion in its own text.
+    #:
+    #: The second half is what the screen was missing. Rule 22 compares
+    #: deposits with declared sales "excluding inter-account transfers, owners'
+    #: deposits, and financing" - three exclusions, and a deposit that is
+    #: simply not payment for a supply (a refund, insurance proceeds, an asset
+    #: sale) is none of them. Taking it out is still right and it is still a
+    #: judgement the rule does not make, so it is shown as one rather than
+    #: netted off silently beside the three that are.
+    excluded: dict[str, tuple[Decimal, int, bool]] = field(default_factory=dict)
     #: Neither placed nor placeable: unread, unclear, or claiming a transfer
     #: from an account nobody has established.
     unplaced: Decimal = ZERO
@@ -347,11 +362,22 @@ class Receipts:
 
     @property
     def excluded_total(self) -> Decimal:
-        return quantise(sum((amount for amount, _ in self.excluded.values()), ZERO))
+        return quantise(sum((amount for amount, _, _ in self.excluded.values()), ZERO))
 
-    def take(self, group: str, amount: Decimal) -> None:
-        held, count = self.excluded.get(group, (ZERO, 0))
-        self.excluded[group] = (quantise(held + amount), count + 1)
+    @property
+    def excluded_beyond_the_rule(self) -> Decimal:
+        """What came out under no exclusion the rule states.
+
+        The figure an auditor has to agree with rather than read past. A bridge
+        that closes on the rule's own three exclusions is arithmetic; one that
+        closes because a further amount was set aside as "not a supply" is a
+        judgement, and the two should not arrive as one number.
+        """
+        return quantise(sum((amount for amount, _, stated in self.excluded.values() if not stated), ZERO))
+
+    def take(self, group: str, amount: Decimal, *, stated: bool) -> None:
+        held, count, was_stated = self.excluded.get(group, (ZERO, 0, stated))
+        self.excluded[group] = (quantise(held + amount), count + 1, was_stated)
 
 
 def _receipts(ctx: RuleContext, statement: BankView, question: str) -> Receipts:
@@ -374,21 +400,50 @@ def _receipts(ctx: RuleContext, statement: BankView, question: str) -> Receipts:
         found.lines += 1
 
         read = ctx.reading(question, line.description)
+        named = (getattr(read, "account_reference", "") or "").strip() if read else ""
+        established = bool(named) and normalise_account(named) in ctx.taxpayer_accounts
+
         if read is None or getattr(read, "is_unclear", False):
             found.unplaced = quantise(found.unplaced + amount)
             found.unplaced_lines += 1
         elif getattr(read, "is_consideration", False):
-            found.comparable = quantise(found.comparable + amount)
-            found.comparable_lines += 1
-        else:
-            named = (getattr(read, "account_reference", "") or "").strip()
-            if named and normalise_account(named) in ctx.taxpayer_accounts:
-                found.take(_OWN_ACCOUNTS, amount)
-            elif named:
+            # An account nobody has established cuts both ways, and only one of
+            # them was guarded. Taking a deposit *out* of the comparison on an
+            # unverified account has always been refused - that is the branch
+            # below, and it is why a claim of "internal" nothing supports stays
+            # in. Putting one *into* the comparison on the same unverified
+            # account was not refused, because this branch was reached first.
+            #
+            # A statement whose credit side said "internal transfer" and named
+            # a sender account, seventy lines and SAR 368,543,500 of it, was
+            # read as consideration for a supply and compared against declared
+            # sales of SAR 2.4m. The reading is not wrong to be uncertain; it
+            # is wrong to be certain, and the certainty rested on a fact the
+            # file does not carry. Unplaced is what that is: not counted as
+            # sales, not excluded from the comparison, and reported as neither
+            # until somebody says whose account it is.
+            if named and not established:
                 found.unplaced = quantise(found.unplaced + amount)
                 found.unplaced_lines += 1
             else:
-                found.take(getattr(read, "reason", "") or "Not consideration for a supply", amount)
+                found.comparable = quantise(found.comparable + amount)
+                found.comparable_lines += 1
+        elif established:
+            found.take(_OWN_ACCOUNTS, amount, stated=True)
+        elif named:
+            found.unplaced = quantise(found.unplaced + amount)
+            found.unplaced_lines += 1
+        else:
+            # The exclusion the reading was filed under, by name. Grouping on
+            # the reason instead produced "Insurance payout", "Insurance
+            # proceeds" and "Refund from insurer" as three exclusions of one
+            # thing, and left nothing saying which of them rule 22 authorises.
+            under = (getattr(read, "excluded_under", "") or "").strip()
+            found.take(
+                EXCLUSION_LABELS.get(under, _UNFILED),
+                amount,
+                stated=under in STATED_EXCLUSIONS,
+            )
     return found
 
 
@@ -413,13 +468,19 @@ def _receipts_bridge(
         reconstructed_source=f"Bank statement, {found.lines} credit(s)",
         uncertain=found.unplaced or None,
     )
-    for group, (amount, count) in found.excluded.items():
+    # The rule's own exclusions first, then anything set aside beyond them, so
+    # the order on screen is the order of how much the reader had to decide.
+    for group, (amount, count, stated) in sorted(
+        found.excluded.items(), key=lambda item: (not item[1][2], -item[1][0])
+    ):
         bridge.items.append(
             BridgeItem(
                 ExplanationCategory.CLASSIFICATION,
                 f"{group} ({count} line(s))",
                 -amount,
-                "Bank statement, credits read as not consideration for a supply",
+                "Bank statement, credits read as not consideration for a supply"
+                if stated
+                else "Bank statement, credits set aside beyond the exclusions the rule states",
             )
         )
     return bridge

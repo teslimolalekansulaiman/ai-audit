@@ -38,7 +38,6 @@ from ..rules.registry import (
 )
 from . import bank_accounts, receipts
 from .account_roles import confirmed_roles
-from .deductibility import DEDUCTIBILITY_QUESTION_KEY
 from .enums import (
     CLEAN_STATUSES,
     REGISTER_DATASETS,
@@ -80,6 +79,7 @@ from .models import (
     RuleResult,
     VatReturnBox,
 )
+from .questions import DEDUCTIBILITY_QUESTION_KEY
 from .reconciliation import build_bridges, persist_bridges
 from .sampling import select_sample
 

@@ -40,6 +40,7 @@ from ..models import AuditCase
 from . import bank_accounts, receipts
 from .enums import DatasetKind, EventType
 from .models import BankLine, Dataset
+from .questions import EXCLUSION_LABELS, STATED_EXCLUSIONS
 
 
 class Outcome(StrEnum):
@@ -117,6 +118,7 @@ async def _read(session: AsyncSession, llm: LLMService, case_id: uuid.UUID) -> d
 
     wordings = receipts.distinct(lines)
     question = receipts.RECEIPT_QUESTION_KEY
+    established = await bank_accounts.known(session, case.taxpayer_id)
     held = await receipts.held_for(session, case.taxpayer_id, question)
     outstanding = receipts.unread(wordings, held)
     if not outstanding:
@@ -138,7 +140,10 @@ async def _read(session: AsyncSession, llm: LLMService, case_id: uuid.UUID) -> d
         verdicts = await apply_criteria(
             llm,
             str(case.case_number),
-            receipts.RECEIPT_QUESTION,
+            # Told which accounts the taxpayer is established to hold, so the
+            # first disqualifier is a test the reader can actually apply rather
+            # than one it can only ignore.
+            receipts.question_for(established.accounts),
             receipts.as_lines(outstanding),
             await receipts.activities(session, case.taxpayer_id),
         )
@@ -174,9 +179,19 @@ async def _read(session: AsyncSession, llm: LLMService, case_id: uuid.UUID) -> d
     # unplaced side of the comparison rather than on either answer.
     by_key = {verdict.ref: verdict for verdict in verdicts}
     written = 0
+    unanswered = 0
     for wording in outstanding:
         verdict = by_key.get(wording.key)
         if verdict is None:
+            continue
+        # A reading nobody answered is not a reading, and storing it would be
+        # the false pass rule 2 exists to prevent - one layer up. A stored
+        # reading is what `unread` skips and what `record` refuses to
+        # overwrite, so an UNCLEAR written because nothing came back would
+        # claim the wording had been read and no later round would ever ask
+        # again. Left unstored it stays outstanding, which is what it is.
+        if not getattr(verdict, "answered", True):
+            unanswered += 1
             continue
         if await receipts.record(
             session,
@@ -197,9 +212,19 @@ async def _read(session: AsyncSession, llm: LLMService, case_id: uuid.UUID) -> d
         "outstanding": len(outstanding),
         "awaiting_review": len(after.awaiting),
         "lines": len(lines),
+        # What nothing answered for, even after asking again. Counted and said
+        # out loud: a silent shortfall between "67 outstanding" and "37 read"
+        # is the kind of gap an auditor discovers by subtracting.
+        "unanswered": unanswered,
         "reason": (
             f"{written} of {len(outstanding)} unread wording(s) were read, and are waiting "
             "for you to agree or change them."
+            + (
+                f" {unanswered} came back with no answer even after asking again, and are "
+                "still outstanding - nothing was recorded for them."
+                if unanswered
+                else ""
+            )
         ),
     }
 
@@ -294,7 +319,17 @@ async def pending(session: AsyncSession, case_id: uuid.UUID) -> int:
         read = held.readings.get(wording.key)
         if read is None or not read.confirmed:
             waiting += 1
-    return waiting
+
+    # And every account a reading named that nobody has established. Those are
+    # decisions too, and the loudest kind: until one is answered the deposits
+    # naming it sit in neither half of the comparison, so the bridge reports a
+    # range rather than a figure. A screen that counted only the readings said
+    # "All settled" over five such accounts and three hundred and sixty-eight
+    # million riyals that had been settled by nobody.
+    accounts = await bank_accounts.known(session, case.taxpayer_id)
+    return waiting + len(
+        accounts.unknown(read.account_reference for read in held.readings.values() if read.account_reference)
+    )
 
 
 async def view(session: AsyncSession, case_id: uuid.UUID) -> dict:
@@ -329,6 +364,16 @@ async def view(session: AsyncSession, case_id: uuid.UUID) -> dict:
                 "reason": read.reason if read else "",
                 "confirmed": bool(read and read.confirmed),
                 "names_account": named,
+                # Which of rule 22's exclusions took it out, and what that
+                # reads as. An auditor agreeing an exclusion is agreeing to a
+                # deduction from the figure the comparison rests on, so the
+                # heading it goes under is part of what they are agreeing to.
+                "excluded_under": read.excluded_under if read else "",
+                "excluded_under_label": (EXCLUSION_LABELS.get(read.excluded_under, "") if read else ""),
+                # Whether rule 22 states that exclusion in its own text. Three
+                # of the four it does; the fourth is a judgement the rule does
+                # not make, and an auditor should see which they are agreeing.
+                "exclusion_stated": bool(read and read.excluded_under in STATED_EXCLUSIONS),
                 # The distinction the accounts list exists to draw, carried to
                 # the screen: a claim of internal backed by an account the
                 # taxpayer holds, and one backed by nothing.

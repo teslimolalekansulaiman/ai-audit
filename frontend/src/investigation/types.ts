@@ -218,6 +218,8 @@ export interface InvestigationSummary {
   rounds: RoundSummary[]; latestRound: number | null; readiness: Readiness
   /** What is waiting on the auditor, so a screen can say so before they look. */
   pendingDecisions: PendingDecisions
+  /** And what they have already settled that no round has taken up. */
+  pendingRound: PendingRound
 }
 
 export interface RuleResult {
@@ -553,6 +555,31 @@ export interface Reconciliation {
   status: string
   blockedBy: string
   guidance: ReconGuidance
+  /** What this would conclude if a round ran now, where that differs from what
+   *  the round recorded. Null where nothing has changed since — most rows,
+   *  most of the time, which is what makes a row that has one worth reading. */
+  wouldBecome: Provisional | null
+}
+
+/**
+ * What a comparison would conclude on the readings agreed since the round.
+ *
+ * A confirmed reading does not reach a finding until a round runs, so an
+ * auditor who settles sixty-seven readings and opens this screen sees the
+ * figures they saw before — and concludes the platform threw the work away.
+ * This is the answer to that, and it is labelled as provisional wherever it
+ * appears: a figure that looks like a result and was never recorded against a
+ * round is worse than no figure, because nobody can cite it.
+ */
+export interface Provisional {
+  status: string
+  unexplained: string | null
+  /** What the round recorded, so the move reads on one line. */
+  wasUnexplained: string | null
+  wasStatus: string
+  /** Agreed readings the current round has not taken up. What makes this a
+   *  difference to act on rather than a number that drifted. */
+  readingsSince: number
 }
 
 /** One transaction contributing to a summed figure. */
@@ -1646,23 +1673,18 @@ export interface ReceiptWording {
    *  False on a named account nobody has: the claim of an internal transfer
    *  then rests on the description alone, which the taxpayer wrote. */
   accountEstablished: boolean
+  /** Which of rule 22's exclusions took it out, where one did. Empty on a
+   *  wording that engages, one nobody could decide, and one filed under
+   *  nothing — which is a real answer and not a missing one. */
+  excludedUnder: string
+  /** What that exclusion reads as. Empty where it is filed under nothing. */
+  excludedUnderLabel: string
+  /** Whether rule 22 states that exclusion in its own text. It names three;
+   *  taking money out under anything else is a judgement the rule does not
+   *  make, and an auditor should see which of the two they are agreeing. */
+  exclusionStated: boolean
 }
 
-/** One distinct purchase description, and what it was read as. */
-export interface PurchaseWording {
-  key: string
-  wording: string
-  /** How many purchase lines carry this description. */
-  lines: number
-  /** What those lines come to, and the input tax on them. Python's, never the
-   *  model's — the reading says what a line is and the rows say what it cost. */
-  amount: string
-  vat: string
-  /** ENGAGES / NOT_ENGAGED / EXCLUDED / UNCLEAR, or empty where unread. */
-  label: string
-  reason: string
-  confirmed: boolean
-}
 
 /**
  * What is waiting on the auditor, by queue.
@@ -1674,22 +1696,151 @@ export interface PurchaseWording {
  * unworked, which reads on the screen as a limitation of the file rather than
  * as a task nobody has been given.
  */
+/**
+ * One rule that reaches its answer by reading the file's own words.
+ *
+ * The auditor knows these by number - rule 15, rule 22 - and by the article
+ * behind them. The platform knows them by a question key and a rule code, and
+ * until this existed it showed neither: a panel headed "What was bought" with
+ * three buttons and no statement of what rule it served, what the criterion
+ * was, or what pressing a button would produce.
+ */
+export interface ReadingRule {
+  /** The auditor's number for it, as the rule schedule writes it. */
+  number: string
+  title: string
+  /** The provision, transcribed from the rule schedule - never inferred. */
+  instrument: string
+  article: string
+  /** The rule and what follows from it, in the schedule's own words. */
+  ruleText: string
+  action: string
+  /** What the rule covers beyond what these readings settle. Empty where the
+   *  reading is the whole rule - said out loud rather than left for an auditor
+   *  to discover that a green card covered one of three tests. */
+  caveat: string
+  questions: ReadingQuestion[]
+}
+
+/**
+ * One thing a rule asks of its rows.
+ *
+ * A rule can ask more than one. Rules 24 and 26 state two consequences in a
+ * single sentence — Article 50 blocks the input tax, Article 49 raises an
+ * observation — and those are two questions of the same declarations with
+ * different answers. One pile of buttons for both would have an auditor settle
+ * two things with one press.
+ */
+export interface ReadingQuestion {
+  /** The key a reading is stored under. Shared across rules on purpose: a
+   *  wording agreed under rule 15 is agreed for rule 24 too. */
+  key: string
+  /** What this question asks, in a clause. */
+  asking: string
+  /** What it is put to, and the check that consumes the answers. */
+  population: string
+  feeds: string
+  /** Whether the rows are on this case, and why not where they are absent. */
+  available: boolean
+  unavailableReason: string
+  /** Decisions outstanding, and decisions made. */
+  awaiting: number
+  settled: number
+  answers: ReadingAnswer[]
+}
+
+export interface ReadingAnswer {
+  value: string
+  label: string
+  /** One clause: what this answer does to the check that consumes it. */
+  effect: string
+}
+
+export interface ReadingsView {
+  rules: ReadingRule[]
+}
+
+/**
+ * What is waiting on the auditor, by queue.
+ *
+ * Carried on the summary rather than read off each panel, because each panel
+ * drew its own count and drew it nowhere else — so the only way to learn that
+ * sixty-seven descriptions were waiting was to scroll to the panel holding
+ * them. The checks behind these report NOT_RUN for as long as the queue goes
+ * unworked, which reads on the screen as a limitation of the file rather than
+ * as a task nobody has been given.
+ */
 export interface PendingDecisions {
   purchaseDescriptions: number
   bankDeposits: number
 }
 
-export interface PurchasesView {
-  wordings: PurchaseWording[]
+/** One check a round run now would report differently. */
+export interface RoundChange {
+  ruleCode: string
+  ruleName: string
+  /** What the round recorded. Carried beside what it would become, so the
+   *  reader is not made to find the current figure elsewhere on the page and
+   *  compare by eye — which is how a provisional number gets mistaken for a
+   *  recorded one. */
+  wasStatus: RuleStatus
+  wasRecords: number
+  wasVatImpact: string | null
+  status: RuleStatus
+  records: number
+  vatImpact: string | null
+}
+
+/**
+ * Readings settled since the round ran, and what taking them up would do.
+ *
+ * The other half of {@link PendingDecisions}. That one says how many decisions
+ * are waiting on the auditor; this says how many the auditor has made that no
+ * check has yet taken up — opposite states of one queue, and an auditor shown
+ * the first without the second is told what is left and never that the rest
+ * landed.
+ *
+ * Nothing here is a finding and nothing here is stored. The round remains the
+ * only thing that produces either, which is why every field is named for what
+ * it *would* be.
+ */
+export interface PendingRound {
+  readingsSince: number
+  /** Whether the comparison ran at all. Without it, "a round would change
+   *  nothing" and "we did not look" are one empty list. */
+  previewed: boolean
+  changes: RoundChange[]
+  /** Left out of `changes` for length. Silence about a cut reads as the whole
+   *  list. */
+  more: number
+}
+
+/** One distinct wording a rule's rows carry, and what it was read as. */
+export interface ReadingWording {
+  key: string
+  wording: string
+  /** How many of the rule's rows carry this wording. */
+  lines: number
+  /** What those rows come to, and the tax on them. Python's, never the
+   *  model's — the reading says what a line is and the rows say what it cost. */
+  amount: string
+  vat: string
+  /** ENGAGES / NOT_ENGAGED / EXCLUDED / UNCLEAR, or empty where unread. */
+  label: string
+  reason: string
+  confirmed: boolean
+}
+
+export interface ReadingWordingsView {
+  wordings: ReadingWording[]
   /** Read and not yet agreed. The check counts none of these. */
   awaitingReview: number
   /** Not read at all. */
   unread: number
-  /** Everything the check cannot speak to until it is settled — which is the
-   *  figure the whole gap was about. A register with nothing read is not a
-   *  register with nothing in it. */
+  /** Everything unsettled, under one number — unread and read-but-unagreed
+   *  are two states of one thing: a decision the check needs and lacks. */
   notClassified: number
-  lastRead: ReceiptsLastRead | null
+  lines: number
 }
 
 /** An account established as the taxpayer's, and on what basis. */
@@ -1726,3 +1877,165 @@ export interface ReceiptsView {
    */
   lastRead: ReceiptsLastRead | null
 }
+
+/* ------------------------------------------- one page, six groups (option B) */
+
+/**
+ * A severity and the three measurements that produced it.
+ *
+ * `severity` is null where the item is not graded at all, which is NOT the same
+ * as LOW and must never be drawn as one: a limit of the file and a check that
+ * did not run are both ungraded, and both carry a reason instead. Rendering
+ * `severity ?? 'LOW'` puts a property of somebody's export at the bottom of a
+ * severity list, where it reads as "we looked and it was fine".
+ */
+export interface FindingGrade {
+  severity: Severity | null
+  band: 'MATERIAL' | 'MODERATE' | 'MINOR' | 'UNPRICED'
+  certainty: 'ESTABLISHED' | 'INDICATED' | 'RAISED'
+  /** The exposure as a percentage of net VAT, where the figure is tax. */
+  share: string | null
+  taxAtRisk: string | null
+  coverage: string | null
+  /** True where coverage held the grade below what the grid gave. */
+  capped: boolean
+  ungradedBecause: string
+  /** One line per input, for the "why this is High" block. */
+  because: string[]
+}
+
+/** The one action recommended, and the sentence that produced it. Advice only. */
+export interface FindingAdvice {
+  action: string
+  because: string
+  document: string
+}
+
+export interface FindingRows {
+  kind: 'ROWS'
+  columns: string[]
+  rows: string[][]
+  total: number
+}
+
+export interface FindingCorner {
+  label: string
+  figure: string | null
+  source: string
+}
+
+export interface FindingEdge {
+  left: string
+  right: string
+  difference: string | null
+  explained: string
+  within: boolean
+  note: string
+}
+
+export interface FindingComparison {
+  kind: 'COMPARISON'
+  corners: FindingCorner[]
+  edges: FindingEdge[]
+  measures: string
+  means: string
+  explains: string[]
+}
+
+export interface FindingCoverage {
+  kind: 'COVERAGE'
+  reached: string | null
+  lines: [string, string][]
+  cost: [string, string][]
+}
+
+export interface FindingReading {
+  kind: 'READING'
+  asking: string
+  population: string
+  feeds: string
+  article: string
+  instrument: string
+  awaiting: number
+  settled: number
+  answers: { value: string; label: string; effect: string }[]
+  unavailableReason: string
+}
+
+export interface FindingEnquiry {
+  kind: 'ENQUIRY'
+  statement: string
+  prediction: string
+  legs: { stance: string; text: string }[]
+  state: string
+  stateReason: string
+}
+
+export interface FindingLimitation {
+  kind: 'LIMITATION'
+  statement: string
+  consequence: string
+  document: string
+  covers: number
+  suppresses: boolean
+  qualifies: string[]
+}
+
+/** The middle block of the panel — the only part that changes with the group. */
+export type FindingDetail =
+  | FindingRows
+  | FindingComparison
+  | FindingCoverage
+  | FindingReading
+  | FindingEnquiry
+  | FindingLimitation
+
+export interface FindingItem {
+  key: string
+  source: string
+  /** What it is, which is a different question from where it came from. */
+  kind: 'SIGNAL' | 'FINDING' | 'OBSERVATION'
+  state: 'TO_DECIDE' | 'ASKED' | 'DECIDED'
+  title: string
+  subtitle: string
+  reference: string
+  grade: FindingGrade
+  advice: FindingAdvice | null
+  /** What the item puts in question, whatever that figure measures. */
+  atStake: string | null
+  /**
+   * What `atStake` is: 'tax', 'base' (the consideration the tax is charged on),
+   * 'movement' (a balance in the books), or empty where whatever produced the
+   * figure did not say. Only a tax figure is read as a share of net VAT.
+   */
+  measures: string
+  settlesIt: string[]
+  documents: string[]
+  /**
+   * The middle block of the panel, discriminated on its own `kind`.
+   *
+   * Called `shows` and not `detail` because `detail` is one of the API
+   * client's opaque keys — its inner keys are deliberately left in snake case,
+   * so a field with that name would arrive half-converted and render blanks
+   * without anything throwing.
+   */
+  shows: FindingDetail | null
+}
+
+export interface FindingGroup {
+  source: string
+  label: string
+  blurb: string
+  items: FindingItem[]
+  taxAtRisk: string
+}
+
+export interface FindingsPage {
+  roundNumber: number
+  /** The denominator every exposure share is read against, or null. */
+  netVat: string | null
+  groups: FindingGroup[]
+  taxAtRisk: string
+  counts: Record<string, number>
+}
+

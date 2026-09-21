@@ -28,6 +28,7 @@ from ..rules.coverage import DocumentCoverage
 from ..rules.profile import qualifies_for
 from ..rules.recon_catalogue import CATALOGUE, Blocker, spec_for
 from ..rules.recon_runner import missing_documents, unmet
+from ..rules.recon_runner import run as run_reconciliations
 from ..rules.registry import RuleContext, get_rule
 from ..rules.rulebook import Phase, Rulebook, rulebook
 from ..rules.transactions import Comparison
@@ -37,6 +38,7 @@ from . import (
     deductibility_service,
     matching,
     next_action,
+    pending_round,
     progress,
     reassessment,
     receipts_service,
@@ -312,6 +314,40 @@ async def summary(session: AsyncSession, case_id: uuid.UUID) -> S.InvestigationS
             purchase_descriptions=await deductibility_service.pending(session, case_id),
             bank_deposits=await receipts_service.pending(session, case_id),
         ),
+        # The last round from the list already loaded, rather than a second
+        # query for the same row: it carries the id and the start time, which
+        # is the whole of what the preview reads off it.
+        pending_round=_pending_round_out(
+            await pending_round.preview(session, case_id, rounds[-1] if rounds else None)
+        ),
+    )
+
+
+def _pending_round_out(found: pending_round.Pending) -> S.PendingRound:
+    """The preview as the screens read it, truncated and saying that it was.
+
+    A list cut for length that does not say so reads as the whole list, which
+    on this banner would be an auditor concluding four checks move when nine
+    do.
+    """
+    shown = found.changes[: pending_round.SHOWN]
+    return S.PendingRound(
+        readings_since=found.readings_since,
+        previewed=found.previewed,
+        changes=[
+            S.RoundChangeOut(
+                rule_code=change.rule_code,
+                rule_name=change.rule_name,
+                was_status=change.was_status,
+                was_records=change.was_records,
+                was_vat_impact=change.was_vat_impact,
+                status=change.status,
+                records=change.records,
+                vat_impact=change.vat_impact,
+            )
+            for change in shown
+        ],
+        more=len(found.changes) - len(shown),
     )
 
 
@@ -922,6 +958,11 @@ async def reconciliation_view(
 
     shown = [entry for entry in entries if entry.kind not in waiting]
 
+    # What the next round would conclude, on the readings agreed since this one.
+    _mark_what_a_round_would_change(
+        entries, ctx, await pending_round.agreed_since(session, case_id, round_)
+    )
+
     # The three-way sits beside the bridges rather than replacing them: a bridge
     # explains one difference in full - declared, reconstructed, explained, what
     # is left - while the triangle says which of its sources to believe. Built
@@ -978,6 +1019,53 @@ async def reconciliation_view(
         unlocks=_unlocks(waiting),
         causes=_causes(ctx, shown),
     )
+
+
+def _mark_what_a_round_would_change(entries: list[S.ReconciliationOut], ctx, agreed_since: int) -> None:
+    """Attach, to each comparison that would move, what it would move to.
+
+    A confirmed reading does not reach a finding until a round runs. An auditor
+    who settles sixty-seven readings, opens this screen and sees the figures
+    they saw before concludes their work was discarded - and the next auditor
+    does not do the work at all.
+
+    It is free to compute: this screen already builds a live rule context on
+    every request, and that context reads confirmed readings, so running the
+    catalogue against it is exactly what the next round would find. Nothing is
+    written, nothing becomes a finding, and the round stays the only thing that
+    produces either.
+
+    Only a real difference is attached. A provisional figure equal to the
+    stored one is noise on every row of a screen that has nothing to say.
+    """
+    if not agreed_since:
+        return
+    try:
+        provisional = {result.kind: result for result in run_reconciliations(ctx)}
+    except Exception:  # pragma: no cover - a preview must never break the screen
+        # The stored round is the record and it is already on the page. A
+        # preview that fails is a preview nobody sees, not a screen that fails.
+        return
+    for entry in entries:
+        result = provisional.get(entry.kind)
+        # Only where the live run actually concluded. A comparison this context
+        # cannot draw - because a document has since been withdrawn, or because
+        # the round held something the live view does not - has nothing to say
+        # about what agreeing a reading would do, and previewing it as NOT_RUN
+        # would tell an auditor their agreement is about to un-run a comparison
+        # that it has no bearing on at all.
+        if result is None or not result.ran or result.bridge is None:
+            continue
+        would = result.bridge.unexplained
+        if would == entry.unexplained and result.status is entry.status:
+            continue
+        entry.would_become = S.ProvisionalOut(
+            status=result.status,
+            unexplained=would,
+            was_unexplained=entry.unexplained,
+            was_status=entry.status,
+            readings_since=agreed_since,
+        )
 
 
 def _guidance(kind: ReconciliationKind) -> S.ReconGuidanceOut:

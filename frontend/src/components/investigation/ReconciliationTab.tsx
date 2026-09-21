@@ -1,14 +1,13 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import { humanise, sar } from '../../investigation/display'
 import type {
-  Breakdown, DocumentObservation, HeldCause, LineComparison, MatchState, Reconciliation,
-  ReconciliationSide, ReconciliationView, Unlock,
+  Breakdown, HeldCause, LineComparison, MatchState, Provisional,
+  Reconciliation, ReconciliationSide, ReconciliationView, Unlock,
 } from '../../investigation/types'
 import { ChevronIcon } from '../Icons'
 import { StateNotice } from '../StateNotice'
 import { ExceptionLog } from './ExceptionLog'
-import { LooseObservations } from './DocumentObservations'
 import { Chip, Figure, Notice } from './primitives'
 import { EffectiveRate, QuestionChip } from './ReconciliationFigures'
 import { SplitShape } from './SplitShape'
@@ -51,24 +50,26 @@ export function ReconciliationTab({ caseId, round, view, onClassifyAccounts }: {
   const overview = sides.find((side) => side.side === 'OVERVIEW') ?? null
   const halves = sides.filter((side) => side.side !== 'OVERVIEW')
 
-  /**
-   * What the documents behind these bridges are.
+  /*
+   * No banner of document observations here any more.
    *
-   * A scrubbed purchase register is why the input-VAT reconciliation is short
-   * of the rows it would otherwise have tested, and REC-INP-002 is one of the
-   * checks the observation qualifies. Showing the difference and withholding
-   * the reason for it would be the false pass the engine exists to refuse - so
-   * it leads the screen here rather than sitting inside the collapsed rule log
-   * at the bottom, which is the only place the log renders on a case that has
-   * bridges at all.
+   * It led this screen on the argument that a scrubbed purchase register is
+   * why the input-VAT reconciliation is short of rows, and that showing a
+   * difference while withholding the reason for it is the false pass the
+   * engine exists to refuse. The reason is sound and the placement was not:
+   * every finding on this screen already carries the limitation that explains
+   * it, on the finding, through `qualifiedBy`. The banner was a second copy of
+   * that sentence, hoisted above comparisons it mostly had nothing to do with,
+   * and it was never chosen - it was the fallback for an observation with no
+   * card, and every observation fell through to it.
+   *
+   * What each file *is* belongs on that file's own card. They are on the
+   * validation screen now, pinned to the top of their document's section,
+   * beside the checks that read it.
    */
-  const [observations, setObservations] = useState<DocumentObservation[]>([])
-  const takeObservations = useCallback((found: DocumentObservation[]) => setObservations(found), [])
 
   return (
     <div className="space-y-6">
-      <LooseObservations observations={observations} />
-
       {sides.length === 0 ? null : (
         <div className="space-y-4">
           {/* 1 - The answer. */}
@@ -116,7 +117,6 @@ export function ReconciliationTab({ caseId, round, view, onClassifyAccounts }: {
               <ExceptionLog
                 caseId={caseId}
                 phase={2}
-                onObservations={takeObservations}
                 emptyTitle="Nothing to reconcile yet"
                 emptyMessage="A reconciliation needs both sides. Attach the VAT return and a register to start, then the bank statement and trial balance for the rest."
               />
@@ -129,7 +129,6 @@ export function ReconciliationTab({ caseId, round, view, onClassifyAccounts }: {
         <ExceptionLog
           caseId={caseId}
           phase={2}
-          onObservations={takeObservations}
           emptyTitle="Nothing to reconcile yet"
           emptyMessage="A reconciliation needs both sides. Attach the VAT return and a register to start, then the bank statement and trial balance for the rest."
         />
@@ -553,6 +552,41 @@ const MEASURE_LABELS: Record<string, string> = {
  * 3,818 difference until the 30,818 of import VAT is on the screen, and then
  * it is a 27,000 question pointing the other way.
  */
+/**
+ * What this comparison would conclude if a round ran now.
+ *
+ * A confirmed reading does not reach a finding until a round runs. That is
+ * right - the round is the record, and a figure nobody can point at a round for
+ * is a figure nobody can cite. It also means an auditor who works through
+ * sixty-seven descriptions, agrees every one and opens this screen sees the
+ * numbers they saw an hour ago, with nothing saying why. The conclusion they
+ * draw is that the platform discarded the work.
+ *
+ * So the difference is shown, and shown as what it is. Every word here works to
+ * keep it from reading as a result: it says "would", it names the round as the
+ * thing that has not happened yet, and it says how many decisions are behind
+ * it. A provisional figure mistaken for a finding is worse than no figure,
+ * because an auditor cannot cite it and nobody can reproduce it.
+ */
+function WouldBecome({ would }: { would: Provisional }) {
+  const agreed = would.readingsSince === 1 ? '1 reading' : `${would.readingsSince} readings`
+  return (
+    <div className="border-t border-dashed border-violet-200 bg-violet-50/50 px-5 py-2.5">
+      <p className="text-[11px] leading-relaxed text-violet-900">
+        <span className="font-semibold">Not yet run.</span>{' '}
+        You have agreed {agreed} since this round. Run a round and this becomes{' '}
+        <span className="font-semibold tabular-nums">{sar(would.unexplained)}</span>
+        {would.status !== would.wasStatus ? ` (${humanise(would.status).toLowerCase()})` : null}
+        , from <span className="tabular-nums">{sar(would.wasUnexplained)}</span>.
+      </p>
+      <p className="mt-0.5 text-[11px] leading-relaxed text-violet-700/80">
+        Nothing above has changed and nothing has been recorded — the figures on this page are
+        still what the round found.
+      </p>
+    </div>
+  )
+}
+
 function Level({ caseId, round, entry }: {
   caseId: string
   round: number | null
@@ -632,6 +666,11 @@ function Level({ caseId, round, entry }: {
           )
         })}
       </div>
+
+      {/* What the next round would make of it, where that differs. Above the
+          guidance, because an auditor who has just agreed a pile of readings
+          is looking for the effect of that, not for what the figure means. */}
+      {entry.wouldBecome ? <WouldBecome would={entry.wouldBecome} /> : null}
 
       {/* The catalogue's reading sits behind the one figure that is a question.
           The other three are amounts; this one is the thing to do something
