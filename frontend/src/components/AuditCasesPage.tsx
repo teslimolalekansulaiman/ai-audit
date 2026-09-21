@@ -3,6 +3,7 @@ import { useReference } from '../context/reference'
 import { normaliseDigits } from '../lib/ksa'
 import type { Auditor, AuditCase, CaseStatus } from '../types'
 import { CaseTable } from './CaseTable'
+import { DeleteCaseModal } from './DeleteCaseModal'
 import { PlusIcon, SearchIcon } from './Icons'
 import { SignedInAs } from './SignedInAs'
 import { StateNotice } from './StateNotice'
@@ -34,6 +35,8 @@ export function AuditCasesPage({
   const { statuses, roster } = useReference()
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState<CaseStatus | typeof ALL_STATUSES>(ALL_STATUSES)
+  /** The case whose deletion is being confirmed; nothing is removed until it is. */
+  const [removing, setRemoving] = useState<AuditCase | null>(null)
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase()
@@ -115,9 +118,20 @@ export function AuditCasesPage({
         ) : isLoading ? (
           <StateNotice tone="loading" title="Loading audit cases" message="Fetching cases from the API." />
         ) : (
-          <CaseTable cases={filtered} onOpenCase={onOpenCase} />
+          <CaseTable cases={filtered} onOpenCase={onOpenCase} onRemoveCase={setRemoving} />
         )}
       </div>
+
+      {removing ? (
+        <DeleteCaseModal
+          auditCase={removing}
+          onDeleted={() => {
+            setRemoving(null)
+            onReload()
+          }}
+          onClose={() => setRemoving(null)}
+        />
+      ) : null}
     </div>
   )
 }

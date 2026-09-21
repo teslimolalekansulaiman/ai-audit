@@ -3,7 +3,7 @@ import { useReference } from '../context/reference'
 import { formatDate, formatDayCount } from '../lib/dates'
 import { formatTin, formatVatNumber } from '../lib/ksa'
 import type { AuditCase } from '../types'
-import { SortIcon } from './Icons'
+import { SortIcon, TrashIcon } from './Icons'
 import { SizeBadge, StatusBadge } from './StatusBadge'
 
 type SortKey = 'caseNumber' | 'name' | 'status' | 'createdAt' | 'lastStatusUpdateAt' | 'age'
@@ -20,13 +20,16 @@ interface Column {
 
 const COLUMNS: Column[] = [
   { key: 'caseNumber', label: 'Case number', width: '10%' },
-  { key: 'name', label: 'Company name', width: '24%' },
+  { key: 'name', label: 'Company name', width: '22%' },
   { key: null, label: 'TIN', width: '10%' },
   { key: null, label: 'VAT registration no.', width: '13%' },
-  { key: 'status', label: 'Status', width: '17%' },
+  { key: 'status', label: 'Status', width: '15%' },
   { key: 'createdAt', label: 'Created', width: '9%' },
   { key: 'lastStatusUpdateAt', label: 'Last status update', width: '9%' },
   { key: 'age', label: 'Days since update', width: '8%', numeric: true },
+  // Deliberately unlabelled. A heading over one icon reads as a column of
+  // data, and what is under it is an action on the row beside it.
+  { key: null, label: '', width: '4%' },
 ]
 
 function sortValue(auditCase: AuditCase, key: SortKey): string | number {
@@ -56,9 +59,11 @@ function ageTone(days: number): string {
 interface CaseTableProps {
   cases: AuditCase[]
   onOpenCase: (caseId: string) => void
+  /** Opens the confirmation; the row is not removed until that comes back. */
+  onRemoveCase: (auditCase: AuditCase) => void
 }
 
-export function CaseTable({ cases, onOpenCase }: CaseTableProps) {
+export function CaseTable({ cases, onOpenCase, onRemoveCase }: CaseTableProps) {
   const { activityByCode, activityLabel } = useReference()
   const [sortKey, setSortKey] = useState<SortKey>('age')
   const [direction, setDirection] = useState<SortDirection>('desc')
@@ -115,7 +120,7 @@ export function CaseTable({ cases, onOpenCase }: CaseTableProps) {
                     }`}
                   >
                     {column.key === null ? (
-                      column.label
+                      column.label || <span className="sr-only">Remove case</span>
                     ) : (
                       <button
                         type="button"
@@ -191,6 +196,21 @@ export function CaseTable({ cases, onOpenCase }: CaseTableProps) {
                     >
                       {formatDayCount(age)}
                     </span>
+                  </td>
+                  <td className="px-3 py-3 text-right">
+                    {/* The row opens the case, so this one has to stop there. */}
+                    <button
+                      type="button"
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        onRemoveCase(auditCase)
+                      }}
+                      title={`Delete ${auditCase.caseNumber}`}
+                      aria-label={`Delete ${auditCase.caseNumber}`}
+                      className="rounded-md p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-700"
+                    >
+                      <TrashIcon className="h-4 w-4" />
+                    </button>
                   </td>
                 </tr>
               )

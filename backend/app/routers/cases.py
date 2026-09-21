@@ -2,17 +2,24 @@
 
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi import status as http_status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .. import services
+from .. import case_removal, services
 from ..ai.agents import CaseDraftAgent
 from ..ai.case_draft import draft_case
 from ..db import get_session
 from ..domain.status import CaseStatus
 from ..observability import build_traced_llm_service
-from ..schemas import AuditCaseCreate, AuditCaseOut, CaseDraftOut, CaseNumberOut, CaseStatusUpdate
+from ..schemas import (
+    AuditCaseCreate,
+    AuditCaseOut,
+    CaseDraftOut,
+    CaseNumberOut,
+    CaseRemovalOut,
+    CaseStatusUpdate,
+)
 
 router = APIRouter(prefix="/cases", tags=["cases"])
 
@@ -94,3 +101,30 @@ async def update_case_status(
     except services.ConflictError as error:
         raise HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail=str(error)) from error
     return services.serialize_case(case)
+
+
+@router.get("/{case_id}/removal", response_model=CaseRemovalOut)
+async def case_removal_preview(
+    case_id: uuid.UUID, session: AsyncSession = Depends(get_session)
+) -> CaseRemovalOut:
+    """What deleting this case would take with it, before anything is deleted.
+
+    A separate read rather than a field on the case: it counts five tables, and
+    the caseload screen lists every case the officer has. Paying for those
+    counts on a list nobody is deleting from would make the list slower for the
+    sake of a confirmation dialog that is usually never opened.
+    """
+    case = await services.get_case(session, case_id)
+    if case is None:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Audit case not found.")
+    return CaseRemovalOut.model_validate(await case_removal.what_would_go(session, case))
+
+
+@router.delete("/{case_id}", status_code=http_status.HTTP_204_NO_CONTENT)
+async def delete_case(case_id: uuid.UUID, session: AsyncSession = Depends(get_session)) -> Response:
+    """Removes the case and its whole file. Nothing here is recoverable."""
+    case = await services.get_case(session, case_id)
+    if case is None:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Audit case not found.")
+    await case_removal.delete_case(session, case)
+    return Response(status_code=http_status.HTTP_204_NO_CONTENT)

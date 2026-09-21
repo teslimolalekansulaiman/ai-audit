@@ -68,6 +68,25 @@ export interface AuditCase {
   team: AuditTeam
 }
 
+/**
+ * What deleting one case would take with it, counted before anything goes.
+ *
+ * Read on demand rather than carried on every {@link AuditCase}: it counts five
+ * tables per case, and the caseload lists them all.
+ */
+export interface CaseRemoval {
+  caseNumber: string
+  taxpayer: string
+  documents: number
+  rounds: number
+  issues: number
+  findings: number
+  /** Letters that actually went out. Drafts are not counted. */
+  lettersSent: number
+  /** Opened, and nothing done on it since. */
+  untouched: boolean
+}
+
 /* ----------------------------------------------------------- reference data */
 
 export interface GastatSection {
