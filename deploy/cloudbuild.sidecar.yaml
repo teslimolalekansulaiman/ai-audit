@@ -159,6 +159,12 @@ substitutions:
   # Blank by default. A model that takes no direction on its thinking is the
   # common case, and the adapter does not drop what it cannot use.
   _REASONING_EFFORT: ''
+  # A model per role. Blank falls through to the default model, which is what
+  # every role resolves to until one of these is filled in.
+  _REASONING_MODEL: ''
+  _READING_MODEL: ''
+  _RAG_MODEL: ''
+  _REPORT_MODEL: ''
   # How many HTTP requests one instance takes at once. This is a web server
   # concurrency: the app container serves the frontend, the uploads and the REST
   # API, and starving those to protect the model would be the wrong trade.
@@ -334,6 +340,10 @@ steps:
       - 'SHORT_SHA=${SHORT_SHA}'
       - 'CAPABILITIES=${_CAPABILITIES}'
       - 'REASONING_EFFORT=${_REASONING_EFFORT}'
+      - 'REASONING_MODEL=${_REASONING_MODEL}'
+      - 'READING_MODEL=${_READING_MODEL}'
+      - 'RAG_MODEL=${_RAG_MODEL}'
+      - 'REPORT_MODEL=${_REPORT_MODEL}'
       - 'CONCURRENCY=${_CONCURRENCY}'
       - 'CONTEXT_LENGTH=${_CONTEXT_LENGTH}'
       - 'DB_SECRET=${_DB_SECRET}'

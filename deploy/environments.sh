@@ -38,6 +38,21 @@ case "${ENVIRONMENT}" in
     # passed empty replaces a default rather than falling back to it.
     CAPABILITIES=json_output,document_understanding,temperature
     REASONING_EFFORT=""
+    # A model per role, and blank means "whichever LLM_DEFAULT_MODEL is".
+    #
+    # The five roles exist so a deployment can put a cheaper or longer-context
+    # model on reading and keep its strongest on the reasoning that produces
+    # findings. Nothing took that up, and it turned out nothing could: the
+    # per-role variables were read by the settings and never reached the
+    # service, so setting one computed a value and threw it away.
+    #
+    # Named here even while empty, because a variable passed empty replaces a
+    # build's default rather than falling back to it - so the blank has to be
+    # deliberate and visible rather than absent.
+    REASONING_MODEL=""
+    READING_MODEL=""
+    RAG_MODEL=""
+    REPORT_MODEL=""
     EMBEDDING_BASE_URL=""
     EMBEDDING_MODEL=bge-m3
     EMBEDDING_DIMENSIONS=""
@@ -122,6 +137,21 @@ case "${ENVIRONMENT}" in
     # written, on /llm/usage.
     CAPABILITIES=json_output,document_understanding,temperature
     REASONING_EFFORT=""
+    # A model per role, and blank means "whichever LLM_DEFAULT_MODEL is".
+    #
+    # The five roles exist so a deployment can put a cheaper or longer-context
+    # model on reading and keep its strongest on the reasoning that produces
+    # findings. Nothing took that up, and it turned out nothing could: the
+    # per-role variables were read by the settings and never reached the
+    # service, so setting one computed a value and threw it away.
+    #
+    # Named here even while empty, because a variable passed empty replaces a
+    # build's default rather than falling back to it - so the blank has to be
+    # deliberate and visible rather than absent.
+    REASONING_MODEL=""
+    READING_MODEL=""
+    RAG_MODEL=""
+    REPORT_MODEL=""
     # Embeddings on the same gateway, which leaves nothing served locally and
     # so leaves no sidecar: 2 CPU and 2 GiB instead of 6 and 12, an image
     # without gigabytes of weights in it, a build of minutes instead of tens
