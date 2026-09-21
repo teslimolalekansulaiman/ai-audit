@@ -24,6 +24,23 @@ class AgentSpec:
     role: ModelRole
     prompt: prompts.PromptTemplate
     requires: CapabilityRequirement
+    #: A ceiling for this agent's answers, where the deployment's own is more
+    #: room than the work needs.
+    #:
+    #: Declared here rather than passed at the call because it is a property of
+    #: the task: a paragraph explaining one finding and a drafted taxpayer are
+    #: small answers whatever model is configured, and an agent that says so
+    #: keeps saying it when the deployment's ceiling moves. Left unset, the
+    #: configured budget applies, which is the right default for the agents
+    #: whose output length genuinely depends on the case.
+    #:
+    #: It is a ceiling and not a target. On a reasoning model the thinking is
+    #: spent from the same budget, so this bounds how long the model may think
+    #: as well as how long it may answer - which is the point of setting it,
+    #: and the reason a too-small one is a truncated call rather than a short
+    #: answer. LLMService retries a truncation with twice the room, so a
+    #: ceiling set a little tight costs a second call rather than an answer.
+    max_output_tokens: int | None = None
 
 
 class Agent:
@@ -41,6 +58,7 @@ class Agent:
             messages=self.spec.prompt.render(case_id=case_id, **fields),
             requires=self.spec.requires,
             json_output=json_output,
+            max_output_tokens=self.spec.max_output_tokens,
             context=CallContext(
                 agent=self.spec.name,
                 case_id=case_id,
@@ -276,13 +294,28 @@ class AccountRoleAgent(Agent):
 
 
 class CaseDraftAgent(Agent):
-    """Drafts a fictitious taxpayer and case for an auditor to review and edit."""
+    """Drafts a fictitious taxpayer and case for an auditor to review and edit.
+
+    Bound to DOCUMENT_ANALYSIS rather than AUDIT_REASONING, and not because the
+    work is document analysis - it is neither. The roles exist so a deployment
+    can keep its strongest model for judgement about an audit and serve the
+    rest more cheaply, and inventing a plausible taxpayer is as far from
+    judgement about an audit as anything this platform does. Nothing it returns
+    is a finding; every field arrives in a form an auditor edits before
+    anything is saved.
+
+    Measured on the reasoning model at the deployment's own ceiling, one draft
+    averaged twenty-nine seconds - spent, on a reasoning model, mostly on
+    thinking about a fictitious company. The ceiling below is what the answer
+    actually needs: a dozen short fields.
+    """
 
     spec = AgentSpec(
         name="case_draft",
-        role=ModelRole.AUDIT_REASONING,
+        role=ModelRole.DOCUMENT_ANALYSIS,
         prompt=prompts.CASE_DRAFT,
         requires=requires(Capability.JSON_OUTPUT),
+        max_output_tokens=1500,
     )
 
     async def run(self, *, activities: str, sizes: str, seed: str) -> str:
