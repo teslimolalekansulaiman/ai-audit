@@ -378,6 +378,13 @@ export function InvestigationWorkspace({ caseId, auditPeriod, tab, onSelectTab }
           section={section}
           onSelectSection={setSection}
           decisionsWaiting={decisionsWaiting}
+          pendingRound={summary.pendingRound}
+          isRunning={isRunning}
+          //: The same call Received documents makes, from the screens where the
+          //  decisions a round takes up are actually made. ENHANCED once a
+          //  round exists, which on this banner it always does - it only shows
+          //  where a round has already run and left work behind.
+          onRunRound={() => void runRound(hasRounds ? 'ENHANCED' : 'INITIAL')}
           hasRounds={hasRounds}
           kindOptions={summary.kindOptions}
           onRaiseFinding={goToRaiseFinding}

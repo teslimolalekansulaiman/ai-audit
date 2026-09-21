@@ -291,6 +291,54 @@ class PendingDecisions(Model):
         return self.purchase_descriptions + self.bank_deposits
 
 
+class RoundChangeOut(Model):
+    """One check a round run now would report differently.
+
+    Both sides travel together. A screen showing only what a check would become
+    makes the reader hunt for its current figure elsewhere on the page and
+    compare by eye, which is how a provisional number gets mistaken for a
+    recorded one.
+    """
+
+    rule_code: str
+    rule_name: str
+    was_status: RuleStatus
+    was_records: int = 0
+    was_vat_impact: Decimal | None = None
+    status: RuleStatus = RuleStatus.NOT_RUN
+    records: int = 0
+    vat_impact: Decimal | None = None
+
+
+class PendingRound(Model):
+    """Readings settled since the round ran, and what taking them up would do.
+
+    The other half of :class:`PendingDecisions`. That one says how many
+    decisions are waiting on the auditor; this one says how many the auditor
+    has made that no check has yet taken up - and those are opposite states of
+    the same queue, shown on the same screens, for the same reason: work nobody
+    is told about is work nobody finishes.
+
+    Nothing here is a finding and nothing here is stored. The round remains the
+    only thing that produces either, which is why every field is named for what
+    it *would* be.
+    """
+
+    #: Agreed readings the current round did not take up.
+    readings_since: int = 0
+    #: Whether the comparison ran at all. False where there is no round to
+    #: compare against or the live pass could not be built - in which case the
+    #: screen says a round is owed and claims nothing about what it would find.
+    #: Without this, "no changes" and "we did not look" are one empty list.
+    previewed: bool = False
+    #: Checks that would conclude differently, most movement first. Empty while
+    #: ``previewed`` is true is a real answer, not a missing one.
+    changes: list[RoundChangeOut] = []
+    #: How many were left out of ``changes`` for length. Silence about a
+    #: truncation reads as a complete list.
+    more: int = 0
+
+
 class InvestigationSummary(Model):
     pack: list[PackSlot]
     #: Worksheets attached but not yet settled - nothing analyses them until
@@ -306,6 +354,10 @@ class InvestigationSummary(Model):
     #: What is waiting on the auditor, so the screen holding it can say so
     #: before they go looking.
     pending_decisions: PendingDecisions = PendingDecisions()
+    #: And what the auditor has already settled that no round has taken up.
+    #: Beside the decisions still owed, because a screen that shows one without
+    #: the other tells an auditor what is left and never that the rest landed.
+    pending_round: PendingRound = PendingRound()
 
 
 # ------------------------------------------- tab 2: validation & calculations

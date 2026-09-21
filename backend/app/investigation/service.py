@@ -38,6 +38,7 @@ from . import (
     deductibility_service,
     matching,
     next_action,
+    pending_round,
     progress,
     reassessment,
     receipts_service,
@@ -313,6 +314,40 @@ async def summary(session: AsyncSession, case_id: uuid.UUID) -> S.InvestigationS
             purchase_descriptions=await deductibility_service.pending(session, case_id),
             bank_deposits=await receipts_service.pending(session, case_id),
         ),
+        # The last round from the list already loaded, rather than a second
+        # query for the same row: it carries the id and the start time, which
+        # is the whole of what the preview reads off it.
+        pending_round=_pending_round_out(
+            await pending_round.preview(session, case_id, rounds[-1] if rounds else None)
+        ),
+    )
+
+
+def _pending_round_out(found: pending_round.Pending) -> S.PendingRound:
+    """The preview as the screens read it, truncated and saying that it was.
+
+    A list cut for length that does not say so reads as the whole list, which
+    on this banner would be an auditor concluding four checks move when nine
+    do.
+    """
+    shown = found.changes[: pending_round.SHOWN]
+    return S.PendingRound(
+        readings_since=found.readings_since,
+        previewed=found.previewed,
+        changes=[
+            S.RoundChangeOut(
+                rule_code=change.rule_code,
+                rule_name=change.rule_name,
+                was_status=change.was_status,
+                was_records=change.was_records,
+                was_vat_impact=change.was_vat_impact,
+                status=change.status,
+                records=change.records,
+                vat_impact=change.vat_impact,
+            )
+            for change in shown
+        ],
+        more=len(found.changes) - len(shown),
     )
 
 
@@ -924,7 +959,9 @@ async def reconciliation_view(
     shown = [entry for entry in entries if entry.kind not in waiting]
 
     # What the next round would conclude, on the readings agreed since this one.
-    _mark_what_a_round_would_change(entries, ctx, await _agreed_since(session, case_id, round_))
+    _mark_what_a_round_would_change(
+        entries, ctx, await pending_round.agreed_since(session, case_id, round_)
+    )
 
     # The three-way sits beside the bridges rather than replacing them: a bridge
     # explains one difference in full - declared, reconstructed, explained, what
@@ -981,39 +1018,6 @@ async def reconciliation_view(
         net_reading=_net_reading(sides),
         unlocks=_unlocks(waiting),
         causes=_causes(ctx, shown),
-    )
-
-
-async def _agreed_since(session: AsyncSession, case_id: uuid.UUID, round_) -> int:
-    """Readings the auditor has agreed that this round did not take up.
-
-    What turns a changed figure into a reason. A residual that moved because an
-    auditor settled twenty deposits is a thing they did; one that moved for no
-    visible reason is a number nobody trusts.
-    """
-    from .models import ReceiptReading
-
-    case = await session.get(AuditCase, case_id)
-    if case is None:
-        return 0
-    started = getattr(round_, "started_at", None) or getattr(round_, "created_at", None)
-    if started is None:
-        return 0
-    return int(
-        await session.scalar(
-            select(func.count())
-            .select_from(ReceiptReading)
-            .where(
-                ReceiptReading.taxpayer_id == case.taxpayer_id,
-                # Agreed, and agreed since this round ran. The confirm gate is
-                # what makes a reading count anywhere else, and it counts here
-                # for the same reason: a proposal nobody has looked at is not
-                # work the screen should claim the round has yet to take up.
-                ReceiptReading.confirmed.is_(True),
-                ReceiptReading.confirmed_at > started,
-            )
-        )
-        or 0
     )
 
 

@@ -218,6 +218,8 @@ export interface InvestigationSummary {
   rounds: RoundSummary[]; latestRound: number | null; readiness: Readiness
   /** What is waiting on the auditor, so a screen can say so before they look. */
   pendingDecisions: PendingDecisions
+  /** And what they have already settled that no round has taken up. */
+  pendingRound: PendingRound
 }
 
 export interface RuleResult {
@@ -1771,6 +1773,46 @@ export interface ReadingsView {
 export interface PendingDecisions {
   purchaseDescriptions: number
   bankDeposits: number
+}
+
+/** One check a round run now would report differently. */
+export interface RoundChange {
+  ruleCode: string
+  ruleName: string
+  /** What the round recorded. Carried beside what it would become, so the
+   *  reader is not made to find the current figure elsewhere on the page and
+   *  compare by eye — which is how a provisional number gets mistaken for a
+   *  recorded one. */
+  wasStatus: RuleStatus
+  wasRecords: number
+  wasVatImpact: string | null
+  status: RuleStatus
+  records: number
+  vatImpact: string | null
+}
+
+/**
+ * Readings settled since the round ran, and what taking them up would do.
+ *
+ * The other half of {@link PendingDecisions}. That one says how many decisions
+ * are waiting on the auditor; this says how many the auditor has made that no
+ * check has yet taken up — opposite states of one queue, and an auditor shown
+ * the first without the second is told what is left and never that the rest
+ * landed.
+ *
+ * Nothing here is a finding and nothing here is stored. The round remains the
+ * only thing that produces either, which is why every field is named for what
+ * it *would* be.
+ */
+export interface PendingRound {
+  readingsSince: number
+  /** Whether the comparison ran at all. Without it, "a round would change
+   *  nothing" and "we did not look" are one empty list. */
+  previewed: boolean
+  changes: RoundChange[]
+  /** Left out of `changes` for length. Silence about a cut reads as the whole
+   *  list. */
+  more: number
 }
 
 /** One distinct wording a rule's rows carry, and what it was read as. */

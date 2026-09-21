@@ -3,11 +3,12 @@ import { investigationApi } from '../../investigation/api'
 import { ANALYSIS_SECTIONS, type AnalysisSectionKey } from '../../navigation'
 import type {
   DocumentKindOption, EvidenceView, ExceptionLogView, FlagsView, InvestigationView,
-  ReconciliationView, ValidationView,
+  PendingRound, ReconciliationView, ValidationView,
 } from '../../investigation/types'
 import { StateNotice } from '../StateNotice'
 import { AnalysisOverview } from './AnalysisOverview'
 import { ReadingsTab } from './ReadingsTab'
+import { RoundPending } from './RoundPending'
 import { SectionChips } from './primitives'
 import { InvestigationSection } from './InvestigationSection'
 import { QuestionsPanel } from './QuestionsPanel'
@@ -29,6 +30,9 @@ export function AnalysisTab({
   section,
   onSelectSection,
   decisionsWaiting = 0,
+  pendingRound,
+  isRunning = false,
+  onRunRound,
   hasRounds,
   kindOptions = [],
   onRaiseFinding,
@@ -44,6 +48,15 @@ export function AnalysisTab({
   //: Decisions the Readings section is waiting on, counted by the summary so
   //  the chip, the tab badge and the panels cannot disagree.
   decisionsWaiting?: number
+  /** Decisions already made that no round has taken up, from the same summary
+   *  and for the same reason. The sections that collect those decisions are
+   *  the sections that have to say a round is owed on them. */
+  pendingRound?: PendingRound
+  isRunning?: boolean
+  /** Runs one, from the screen where the work was done. The button lived under
+   *  Received documents beside the file uploads, which is two tabs from
+   *  anywhere a reading is settled. */
+  onRunRound?: () => void
   hasRounds: boolean
   //: For the document picker behind "ask for a document" on an issue. The
   //  workspace already holds this fixed list, so it is passed down rather than
@@ -142,7 +155,15 @@ export function AnalysisTab({
           before they can conclude, and an auditor who has not settled them
           reads NOT_RUN as a thin file rather than as an unanswered question. */}
       {section === 'readings' ? (
-        <ReadingsTab caseId={caseId} onRefresh={onRefresh} />
+        <div className="space-y-4">
+          {/* Above the rules rather than below them. It is the answer to "I
+              pressed the buttons, now what?", and an answer under sixty-seven
+              rows is an answer nobody reaches. */}
+          {pendingRound ? (
+            <RoundPending pending={pendingRound} onRunRound={onRunRound} isRunning={isRunning} />
+          ) : null}
+          <ReadingsTab caseId={caseId} onRefresh={onRefresh} />
+        </div>
       ) : null}
 
       {section === 'reconciliation' ? (
@@ -167,6 +188,11 @@ export function AnalysisTab({
           />
         ) : flags ? (
           <div className="space-y-4">
+            {/* First, because it says the issues below it are drawn from a
+                round that has not read the auditor's latest decisions. */}
+            {pendingRound ? (
+              <RoundPending pending={pendingRound} onRunRound={onRunRound} isRunning={isRunning} />
+            ) : null}
             {questions ? (
               <QuestionsPanel
                 caseId={caseId}
