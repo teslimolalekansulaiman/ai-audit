@@ -33,6 +33,7 @@ from ..investigation import (
     completeness,
     deductibility_service,
     docx_template,
+    findings_page,
     hypothesis_service,
     mappings,
     progress,
@@ -2806,4 +2807,130 @@ async def export_report(case_id: uuid.UUID, session: AsyncSession = Depends(get_
         content=data,
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+# ------------------------------------------- one page, six groups (option B)
+def _detail_out(detail) -> object | None:
+    """The panel's middle block, in the shape its discriminator names.
+
+    One mapping rather than six branches at the call site, so a detail added to
+    the page service reaches the wire by being added here and nowhere else.
+    """
+    if detail is None:
+        return None
+    kind = detail.kind
+    if kind is findings_page.DetailKind.ROWS:
+        return S.RowsOut(
+            columns=list(detail.columns),
+            rows=[list(row) for row in detail.rows],
+            total=detail.total,
+        )
+    if kind is findings_page.DetailKind.COMPARISON:
+        return S.ComparisonOut(
+            corners=[S.CornerOut.model_validate(c) for c in detail.corners],
+            edges=[S.EdgeOut.model_validate(e) for e in detail.edges],
+            measures=detail.measures,
+            means=detail.means,
+            explains=list(detail.explains),
+        )
+    if kind is findings_page.DetailKind.COVERAGE:
+        return S.CoverageOut(
+            reached=detail.reached,
+            lines=[tuple(line) for line in detail.lines],
+            cost=[tuple(entry) for entry in detail.cost],
+        )
+    if kind is findings_page.DetailKind.READING:
+        return S.ReadingDetailOut(
+            asking=detail.asking,
+            population=detail.population,
+            feeds=detail.feeds,
+            article=detail.article,
+            instrument=detail.instrument,
+            awaiting=detail.awaiting,
+            settled=detail.settled,
+            answers=[S.ReadingAnswer.model_validate(a) for a in detail.answers],
+            unavailable_reason=detail.unavailable_reason,
+        )
+    if kind is findings_page.DetailKind.ENQUIRY:
+        return S.EnquiryOut(
+            statement=detail.statement,
+            prediction=detail.prediction,
+            legs=[S.EnquiryLegOut.model_validate(leg) for leg in detail.legs],
+            state=detail.state,
+            state_reason=detail.state_reason,
+        )
+    return S.LimitationOut(
+        statement=detail.statement,
+        consequence=detail.consequence,
+        document=detail.document,
+        covers=detail.covers,
+        suppresses=detail.suppresses,
+        qualifies=list(detail.qualifies),
+    )
+
+
+def _item_out(item: findings_page.Item) -> S.FindingItemOut:
+    return S.FindingItemOut(
+        key=item.key,
+        source=str(item.source),
+        kind=str(item.kind),
+        state=str(item.state),
+        title=item.title,
+        subtitle=item.subtitle,
+        reference=item.reference,
+        grade=S.GradeOut(
+            severity=item.grade.severity,
+            band=str(item.grade.band),
+            certainty=str(item.grade.certainty),
+            share=item.grade.share,
+            tax_at_risk=item.grade.tax_at_risk,
+            coverage=item.grade.coverage,
+            capped=item.grade.capped,
+            ungraded_because=item.grade.ungraded_because,
+            because=list(item.grade.because),
+        ),
+        advice=(
+            None
+            if item.advice is None
+            else S.AdviceOut(
+                action=item.advice.action, because=item.advice.because, document=item.advice.document
+            )
+        ),
+        at_stake=item.at_stake,
+        measures=item.measures,
+        settles_it=list(item.settles_it),
+        documents=list(item.documents),
+        shows=_detail_out(item.detail),
+    )
+
+
+@router.get("/findings-page", response_model=S.FindingsPageOut)
+async def read_findings_page(
+    case_id: uuid.UUID, round: int | None = RoundParam, session: AsyncSession = Depends(get_session)
+) -> S.FindingsPageOut:
+    """Everything the round produced, in six groups and one shape.
+
+    A second presentation of what the analysis sections already show, drawn
+    from the same services. It adds nothing to the case and removes nothing
+    from it: what is new is the grade, the recommended action and the grouping,
+    and all three are computed from what the round already recorded.
+    """
+    await _require_case(session, case_id)
+    page = await findings_page.build(session, case_id, round)
+    return S.FindingsPageOut(
+        round_number=page.round_number,
+        net_vat=page.net_vat,
+        groups=[
+            S.FindingGroupOut(
+                source=str(group.source),
+                label=group.label,
+                blurb=group.blurb,
+                items=[_item_out(item) for item in group.items],
+                tax_at_risk=group.tax_at_risk,
+            )
+            for group in page.groups
+        ],
+        tax_at_risk=page.tax_at_risk,
+        counts=page.counts,
     )

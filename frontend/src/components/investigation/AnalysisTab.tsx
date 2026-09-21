@@ -11,6 +11,7 @@ import { ReadingsTab } from './ReadingsTab'
 import { RoundPending } from './RoundPending'
 import { SectionChips } from './primitives'
 import { InvestigationSection } from './InvestigationSection'
+import { OptionBFindings } from './OptionBFindings'
 import { QuestionsPanel } from './QuestionsPanel'
 import { ReconciliationTab } from './ReconciliationTab'
 import { ValidationTab } from './ValidationTab'
@@ -178,6 +179,11 @@ export function AnalysisTab({
           )
           : <StateNotice tone="loading" title="Loading" message="Fetching the reconciliations." />
       ) : null}
+
+      {/* Added beside the five above, not in place of any of them. It reads
+          from the same services and decides nothing they have not decided, so
+          both can be worked on a real case before anybody commits to one. */}
+      {section === 'optionb' ? <OptionBFindings caseId={caseId} round={round} /> : null}
 
       {section === 'investigation' ? (
         !hasRounds ? (

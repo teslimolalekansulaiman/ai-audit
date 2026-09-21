@@ -2,6 +2,7 @@
 
 import { ApiError } from '../lib/api'
 import type {
+  FindingsPage,
   AccountRoleWorkView,
   ReadingsView,
   ReadingWordingsView,
@@ -292,6 +293,17 @@ export const investigationApi = {
 
   validation(caseId: string, round?: number | null): Promise<ValidationView> {
     return request(`/cases/${caseId}/investigation/validation${roundQuery(round)}`)
+  },
+
+  /**
+   * Everything the round produced, in six groups and one shape.
+   *
+   * A second presentation of what the five analysis sections already show,
+   * drawn from the same services on the server. It decides nothing the
+   * sections have not already decided.
+   */
+  findingsPage(caseId: string, round?: number | null): Promise<FindingsPage> {
+    return request(`/cases/${caseId}/investigation/findings-page${roundQuery(round)}`)
   },
 
   ruleExceptions(caseId: string, ruleCode: string, round?: number | null): Promise<RuleExceptionRow[]> {

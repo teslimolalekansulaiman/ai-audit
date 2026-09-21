@@ -79,6 +79,14 @@ export const ANALYSIS_SECTIONS = [
   { key: 'readings', label: 'Readings' },
   { key: 'reconciliation', label: 'Reconciliation' },
   { key: 'investigation', label: 'Investigation' },
+  // A second presentation of the five above, added beside them rather than
+  // replacing any of them. The five sections are the engines; this is the one
+  // page an auditor works, with every engine's output in one rail and one
+  // panel. Both stay until somebody has used the new one on a real case and
+  // said which they want - a rewrite that deletes the screen people know, on
+  // the strength of a design nobody has worked a case in, is a rewrite that
+  // gets reverted.
+  { key: 'optionb', label: 'Option B - Findings' },
 ] as const
 
 /** Case context sits beside the investigation, not inside it. */

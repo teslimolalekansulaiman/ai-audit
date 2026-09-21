@@ -1877,3 +1877,165 @@ export interface ReceiptsView {
    */
   lastRead: ReceiptsLastRead | null
 }
+
+/* ------------------------------------------- one page, six groups (option B) */
+
+/**
+ * A severity and the three measurements that produced it.
+ *
+ * `severity` is null where the item is not graded at all, which is NOT the same
+ * as LOW and must never be drawn as one: a limit of the file and a check that
+ * did not run are both ungraded, and both carry a reason instead. Rendering
+ * `severity ?? 'LOW'` puts a property of somebody's export at the bottom of a
+ * severity list, where it reads as "we looked and it was fine".
+ */
+export interface FindingGrade {
+  severity: Severity | null
+  band: 'MATERIAL' | 'MODERATE' | 'MINOR' | 'UNPRICED'
+  certainty: 'ESTABLISHED' | 'INDICATED' | 'RAISED'
+  /** The exposure as a percentage of net VAT, where the figure is tax. */
+  share: string | null
+  taxAtRisk: string | null
+  coverage: string | null
+  /** True where coverage held the grade below what the grid gave. */
+  capped: boolean
+  ungradedBecause: string
+  /** One line per input, for the "why this is High" block. */
+  because: string[]
+}
+
+/** The one action recommended, and the sentence that produced it. Advice only. */
+export interface FindingAdvice {
+  action: string
+  because: string
+  document: string
+}
+
+export interface FindingRows {
+  kind: 'ROWS'
+  columns: string[]
+  rows: string[][]
+  total: number
+}
+
+export interface FindingCorner {
+  label: string
+  figure: string | null
+  source: string
+}
+
+export interface FindingEdge {
+  left: string
+  right: string
+  difference: string | null
+  explained: string
+  within: boolean
+  note: string
+}
+
+export interface FindingComparison {
+  kind: 'COMPARISON'
+  corners: FindingCorner[]
+  edges: FindingEdge[]
+  measures: string
+  means: string
+  explains: string[]
+}
+
+export interface FindingCoverage {
+  kind: 'COVERAGE'
+  reached: string | null
+  lines: [string, string][]
+  cost: [string, string][]
+}
+
+export interface FindingReading {
+  kind: 'READING'
+  asking: string
+  population: string
+  feeds: string
+  article: string
+  instrument: string
+  awaiting: number
+  settled: number
+  answers: { value: string; label: string; effect: string }[]
+  unavailableReason: string
+}
+
+export interface FindingEnquiry {
+  kind: 'ENQUIRY'
+  statement: string
+  prediction: string
+  legs: { stance: string; text: string }[]
+  state: string
+  stateReason: string
+}
+
+export interface FindingLimitation {
+  kind: 'LIMITATION'
+  statement: string
+  consequence: string
+  document: string
+  covers: number
+  suppresses: boolean
+  qualifies: string[]
+}
+
+/** The middle block of the panel — the only part that changes with the group. */
+export type FindingDetail =
+  | FindingRows
+  | FindingComparison
+  | FindingCoverage
+  | FindingReading
+  | FindingEnquiry
+  | FindingLimitation
+
+export interface FindingItem {
+  key: string
+  source: string
+  /** What it is, which is a different question from where it came from. */
+  kind: 'SIGNAL' | 'FINDING' | 'OBSERVATION'
+  state: 'TO_DECIDE' | 'ASKED' | 'DECIDED'
+  title: string
+  subtitle: string
+  reference: string
+  grade: FindingGrade
+  advice: FindingAdvice | null
+  /** What the item puts in question, whatever that figure measures. */
+  atStake: string | null
+  /**
+   * What `atStake` is: 'tax', 'base' (the consideration the tax is charged on),
+   * 'movement' (a balance in the books), or empty where whatever produced the
+   * figure did not say. Only a tax figure is read as a share of net VAT.
+   */
+  measures: string
+  settlesIt: string[]
+  documents: string[]
+  /**
+   * The middle block of the panel, discriminated on its own `kind`.
+   *
+   * Called `shows` and not `detail` because `detail` is one of the API
+   * client's opaque keys — its inner keys are deliberately left in snake case,
+   * so a field with that name would arrive half-converted and render blanks
+   * without anything throwing.
+   */
+  shows: FindingDetail | null
+}
+
+export interface FindingGroup {
+  source: string
+  label: string
+  blurb: string
+  items: FindingItem[]
+  taxAtRisk: string
+}
+
+export interface FindingsPage {
+  roundNumber: number
+  /** The denominator every exposure share is read against, or null. */
+  netVat: string | null
+  groups: FindingGroup[]
+  taxAtRisk: string
+  counts: Record<string, number>
+}
+
