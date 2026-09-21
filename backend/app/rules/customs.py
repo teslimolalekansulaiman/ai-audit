@@ -60,7 +60,9 @@ from ..domain.documents import DocumentKind
 from ..domain.money import ZERO, quantise
 from ..ingest.canonical import spec_document
 from ..investigation.enums import DatasetKind, RuleCategory, RuleStatus, Severity
+from ..investigation.questions import DEDUCTIBILITY_QUESTION_KEY
 from .registry import (
+    CustomsLineView,
     CustomsView,
     ExceptionRecord,
     RuleContext,
@@ -137,9 +139,7 @@ def _view(ctx: RuleContext, direction: Direction) -> tuple[CustomsView | None, R
     view = ctx.customs(direction.dataset)
     if view is not None:
         return view, None
-    return None, not_run(
-        f"No {direction.noun} register has been provided in a form these checks can read."
-    )
+    return None, not_run(f"No {direction.noun} register has been provided in a form these checks can read.")
 
 
 # --------------------------------------------------------------- the structure
@@ -209,9 +209,7 @@ def _structure(direction: Direction) -> Callable[[RuleContext], RuleOutcome]:
 
         parts = []
         if absent:
-            parts.append(
-                f"{len(absent)} declared field(s) absent: {', '.join(_readable(n) for n in absent)}"
-            )
+            parts.append(f"{len(absent)} declared field(s) absent: {', '.join(_readable(n) for n in absent)}")
         if extra:
             parts.append(f"{len(extra)} column(s) read by nothing: {', '.join(extra)}")
         return RuleOutcome(
@@ -442,8 +440,7 @@ def _period(direction: Direction) -> Callable[[RuleContext], RuleOutcome]:
             return declined
         if ctx.period_from is None or ctx.period_to is None:
             return not_run(
-                "This case states no audit period, so a declaration cannot be placed inside or "
-                "outside one."
+                "This case states no audit period, so a declaration cannot be placed inside or outside one."
             )
 
         dated = [line for line in view.lines if line.declaration_date is not None]
@@ -453,9 +450,7 @@ def _period(direction: Direction) -> Callable[[RuleContext], RuleOutcome]:
                 f"No declaration on this {direction.noun} register carries a date that could be read."
             )
 
-        outside = [
-            line for line in dated if not (ctx.period_from <= line.declaration_date <= ctx.period_to)
-        ]
+        outside = [line for line in dated if not (ctx.period_from <= line.declaration_date <= ctx.period_to)]
         outside_value = quantise(sum((line.customs_value or ZERO for line in outside), ZERO))
         undated_value = quantise(sum((line.customs_value or ZERO for line in undated), ZERO))
         metrics = {
@@ -660,8 +655,7 @@ def _described(direction: Direction) -> Callable[[RuleContext], RuleOutcome]:
         }
         if not silent:
             return passed(
-                f"Every one of {len(view.lines)} declaration(s) carries a description or a "
-                "commodity code.",
+                f"Every one of {len(view.lines)} declaration(s) carries a description or a commodity code.",
                 evaluated=len(view.lines),
                 **metrics,
             )
@@ -715,9 +709,7 @@ def _codes(direction: Direction) -> Callable[[RuleContext], RuleOutcome]:
             return declined
         coded = [line for line in view.lines if (line.hs_code or "").strip()]
         if not coded:
-            return not_run(
-                f"No declaration on this {direction.noun} register carries a commodity code."
-            )
+            return not_run(f"No declaration on this {direction.noun} register carries a commodity code.")
 
         malformed = [
             line
@@ -801,9 +793,7 @@ def _adjustments(direction: Direction) -> Callable[[RuleContext], RuleOutcome]:
             if line.customs_value > ZERO and (line.declaration_number or "").strip()
         }
         unlinked = [
-            line
-            for line in negative
-            if (line.declaration_number or "").strip().upper() not in positives
+            line for line in negative if (line.declaration_number or "").strip().upper() not in positives
         ]
         value = quantise(sum((line.customs_value or ZERO for line in negative), ZERO))
         unlinked_value = quantise(sum((line.customs_value or ZERO for line in unlinked), ZERO))
@@ -826,9 +816,7 @@ def _adjustments(direction: Direction) -> Callable[[RuleContext], RuleOutcome]:
                     computed={
                         "customs_value": str(line.customs_value),
                         "original_on_this_file": (
-                            "no"
-                            if line in unlinked
-                            else "yes, under the same declaration number"
+                            "no" if line in unlinked else "yes, under the same declaration number"
                         ),
                     },
                     amount=line.customs_value,
@@ -873,8 +861,7 @@ def _currency(direction: Direction) -> Callable[[RuleContext], RuleOutcome]:
         stated = [line for line in view.lines if (line.invoice_currency or "").strip()]
         if not stated:
             return not_run(
-                f"No declaration on this {direction.noun} register names the currency it was "
-                "invoiced in."
+                f"No declaration on this {direction.noun} register names the currency it was invoiced in."
             )
 
         local = _local_currency()
@@ -944,8 +931,7 @@ def _boundary(direction: Direction) -> Callable[[RuleContext], RuleOutcome]:
             return declined
         if ctx.period_from is None or ctx.period_to is None:
             return not_run(
-                "This case states no audit period, so no declaration can be measured against its "
-                "boundary."
+                "This case states no audit period, so no declaration can be measured against its boundary."
             )
         dated = [line for line in view.lines if line.declaration_date is not None]
         if not dated:
@@ -1001,9 +987,7 @@ def _concentration(direction: Direction) -> Callable[[RuleContext], RuleOutcome]
             return declined
         valued = [line for line in view.lines if line.customs_value is not None]
         if not valued:
-            return not_run(
-                f"No declaration on this {direction.noun} register states a value to aggregate."
-            )
+            return not_run(f"No declaration on this {direction.noun} register states a value to aggregate.")
 
         named = [line for line in valued if (line.trader_name or line.trader_vatin or "").strip()]
         if not named:
@@ -1072,9 +1056,7 @@ def _import_vat_floor(ctx: RuleContext) -> RuleOutcome:
     view, declined = _view(ctx, IMPORTS)
     if declined is not None:
         return declined
-    testable = [
-        line for line in view.lines if line.import_vat is not None and line.customs_value is not None
-    ]
+    testable = [line for line in view.lines if line.import_vat is not None and line.customs_value is not None]
     if not testable:
         return not_run(
             "This register states no VAT against a customs value, so what was paid at the "
@@ -1423,3 +1405,134 @@ rule(
         regulatory_tags=("import", "input tax", "exemption"),
     )
 )(_no_vat_stated)
+
+
+# --------------------------------------------------- what the border brought in
+def _restricted_imports(ctx: RuleContext) -> RuleOutcome:
+    """Declarations whose goods engage Article 50, from the auditor's readings.
+
+    The purchase register's counterpart, and the thing rules 24 and 26 have
+    always said they fed. They did not: the question told an auditor their
+    answer produced "an Article 50 finding on the imports" and no rule in the
+    catalogue made one, so a settled reading on a declaration reached nothing.
+    A decision the platform asks for and then drops is worse than one it never
+    asks for, because the auditor does the work and concludes it was discarded.
+
+    **Readings only, and no word list.** ``PR-BLK-001`` keeps one as a fast
+    path, inherited from before the classification moved out of deterministic
+    code. Adding a second here would be adding a new closed English vocabulary
+    to a new rule, which is the thing rule 1 was written about - the fix for a
+    register of Arabic descriptions was never ten Arabic words, it was taking
+    the judgement out of the engine. So this reads what the auditor settled and
+    reports the rest as unread, which sends them to the Readings tab rather
+    than quietly passing a register nothing has looked at.
+
+    **Both regimes at once.** VAT paid at the border and VAT deferred are two
+    populations for the purposes of asking, which is why rules 24 and 26 are
+    separate. They are one population for the purposes of the answer: a reading
+    is stored against the wording, so a description settled under one regime is
+    settled under the other, and two rules here would report the same decision
+    twice.
+    """
+    view, declined = _view(ctx, IMPORTS)
+    if declined is not None:
+        return declined
+
+    described = [line for line in view.lines if (line.description or "").strip()]
+    if not described:
+        return not_run(
+            f"No declaration on this register of {len(view.lines)} carries a description, so "
+            "there is nothing for this check to read."
+        )
+
+    engaged: list[CustomsLineView] = []
+    classified = 0
+    for line in described:
+        read = ctx.reading(DEDUCTIBILITY_QUESTION_KEY, line.description)
+        if read is None or getattr(read, "is_unclear", True):
+            continue
+        classified += 1
+        if getattr(read, "engages", False):
+            engaged.append(line)
+
+    unread = len(described) - classified
+    value = quantise(sum((line.customs_value or ZERO for line in engaged), ZERO))
+    tax = quantise(sum((line.import_vat or ZERO for line in engaged), ZERO))
+    metrics = {
+        "declarations": str(len(described)),
+        "classified": str(classified),
+        "not_classified": str(unread),
+        "engaging_article_50": str(len(engaged)),
+        "value_engaged": str(value),
+        "import_vat_engaged": str(tax),
+    }
+
+    if not classified:
+        return not_run(
+            f"None of the {len(described)} description(s) on this import register has been read "
+            "yet. Whether goods engage Article 50 is a judgement rather than a calculation, so "
+            "this waits on the Readings tab - and reports what it has not been told rather than "
+            "a register with nothing restricted in it."
+        )
+
+    unclassified = (
+        f" {unread} of the {len(described)} description(s) here has not been settled, so this "
+        "covers the rest."
+        if unread
+        else ""
+    )
+
+    if not engaged:
+        return passed(
+            f"None of the {classified} description(s) settled on this import register describes "
+            "goods whose input tax Article 50 restricts." + unclassified,
+            evaluated=classified,
+            **metrics,
+        )
+
+    return RuleOutcome(
+        RuleStatus.WARNING,
+        f"{len(engaged)} import declaration(s) describe goods whose input tax Article 50 may "
+        f"restrict, carrying SAR {value:,} of customs value and SAR {tax:,} of tax at the "
+        "border." + unclassified,
+        records_evaluated=classified,
+        exceptions=[
+            ExceptionRecord(
+                line.reference,
+                {
+                    "description": line.description or "",
+                    "customs_value": str(line.customs_value),
+                    "import_vat": str(line.import_vat),
+                    "regime": "VAT paid at the border"
+                    if (line.import_vat or ZERO) > ZERO
+                    else "VAT deferred",
+                    "status": "READ AND AGREED",
+                },
+                amount=line.customs_value,
+                vat_impact=line.import_vat,
+                row_id=line.row_id,
+                dataset_id=view.dataset_id,
+            )
+            for line in engaged
+        ],
+        amount_affected=value or None,
+        vat_impact=tax or None,
+        metrics=metrics,
+    )
+
+
+rule(
+    RuleSpec(
+        "IMP-BLK-001",
+        "Imports whose input tax Article 50 may block",
+        RuleCategory.IMPORTS,
+        IMPORTS.requires,
+        Severity.MEDIUM,
+        "Declarations whose goods engage Article 50, taken from what the auditor settled on the "
+        "Readings tab. Nothing here decides what a description means: whether goods are restricted "
+        "is a judgement, and this reports the ones already judged and says how many are still "
+        "unread rather than passing a register nothing has looked at.",
+        evidence_hints=(DocumentKind.CUSTOMS_IMPORT, DocumentKind.PURCHASE_INVOICE),
+        regulatory_tags=("import", "input tax", "non-deductible", "blocked expenses"),
+    )
+)(_restricted_imports)

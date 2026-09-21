@@ -27,6 +27,7 @@ import type {
   PendingRule, RuleOutcome, SpecException, ValidationSection,
 } from '../../investigation/types'
 import { ChevronIcon } from '../Icons'
+import { HIDDEN_ON_VALIDATION } from './hidden'
 import { IssueDecision } from './IssueDecision'
 import { ValidationFindings } from './ValidationFindings'
 import { Chip, EmptyState, Figure, Notice, Panel } from './primitives'
@@ -118,7 +119,14 @@ export function ExceptionLog({
     <div className="space-y-4">
       {showScope ? <Coverage view={view} busy={busy} onRefresh={reload} /> : null}
 
-      {showLead && view.blocking.length > 0 ? <BlockingBanner blocking={view.blocking} /> : null}
+      {/* `lead` is the validation screen's part; reconciliation passes `all`
+          and still draws this. The sign-off gate is untouched either way - a
+          Critical left open still blocks finalisation whether or not a banner
+          announced it first. */}
+      {showLead && !(part === 'lead' && HIDDEN_ON_VALIDATION.blockingBanner)
+      && view.blocking.length > 0 ? (
+        <BlockingBanner blocking={view.blocking} />
+      ) : null}
 
       {/*
         What the files gave us, before what the rules made of it. A verdict is

@@ -236,7 +236,11 @@ def rules() -> tuple[ReadingRule, ...]:
         both would make an auditor answer two questions with one button.
         """
         return (
-            replace(restricted, population=population, feeds="An Article 50 finding on the imports"),
+            replace(
+                restricted,
+                population=population,
+                feeds="IMP-BLK-001, the Article 50 finding on the imports",
+            ),
             replace(coherent, population=population),
         )
 

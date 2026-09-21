@@ -6,6 +6,7 @@ import type {
 } from '../../investigation/types'
 import { ValidationSummary } from './ValidationSummary'
 import { ValidationFigures } from './ValidationFigures'
+import { HIDDEN_ON_VALIDATION } from './hidden'
 import { ColumnMapping } from './ColumnMapping'
 import { ExceptionLog } from './ExceptionLog'
 import { Chip } from './primitives'
@@ -79,7 +80,9 @@ export function ValidationTab({
 
       {/* The two figures that change what the page is about: where the money
           is, and how much of each file was actually reached. */}
-      {view.sections.length > 0 ? <ValidationFigures sections={view.sections} /> : null}
+      {!HIDDEN_ON_VALIDATION.figures && view.sections.length > 0 ? (
+        <ValidationFigures sections={view.sections} />
+      ) : null}
 
       {/* 2 - Every check, in one rail and one panel: what did not pass, what
              passed, and what could not run. The causes awaiting a decision are
