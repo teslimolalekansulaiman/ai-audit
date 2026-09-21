@@ -9,6 +9,7 @@ from . import (  # noqa: F401
     analytical,
     bank,
     customs,
+    descriptions,
     evidence,
     patterns,
     reconciliation,
@@ -31,6 +32,11 @@ from .registry import (
     execute,
     get_rule,
 )
+
+# Registered here rather than at import of the module, because it installs the
+# same check against several documents and the loop reads better than three
+# decorated stubs that differ only in their spec.
+descriptions.install()
 
 __all__ = [
     "CustomsView",

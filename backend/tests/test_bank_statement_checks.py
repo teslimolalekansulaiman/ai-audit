@@ -55,9 +55,18 @@ class TestWhenThereIsNothingToRead:
     @pytest.mark.parametrize(
         "code",
         [
-            "BNK-STR-001", "BNK-PER-001", "BNK-BAL-001", "BNK-SGN-001", "BNK-CMP-001",
-            "BNK-DUP-001", "BNK-DUP-002", "BNK-REV-001", "BNK-PAR-001", "BNK-GAP-001",
-            "BNK-EXT-001", "BNK-CON-001",
+            "BNK-STR-001",
+            "BNK-PER-001",
+            "BNK-BAL-001",
+            "BNK-SGN-001",
+            "BNK-CMP-001",
+            "BNK-DUP-001",
+            "BNK-DUP-002",
+            "BNK-REV-001",
+            "BNK-PAR-001",
+            "BNK-GAP-001",
+            "BNK-EXT-001",
+            "BNK-CON-001",
         ],
     )
     def test_no_statement_means_not_run_with_a_reason(self, code):
@@ -174,16 +183,35 @@ class TestTheSigns:
 
 
 class TestWhatEachLineStates:
+    """Date and amount. What a movement *was* is BNK-DSC-001, which every other
+    transaction-level document gets too - this used to test all three under one
+    verdict, so a line missing only its narrative was reported by a rule that
+    never said which of the three was absent."""
+
     def test_a_complete_statement_passes(self):
         assert _outcome(case(statement=_ordinary()), "BNK-CMP-001").status is RuleStatus.PASSED
 
     def test_incomplete_lines_are_counted_and_valued(self):
         """The count alone reads as trivial; the value is what says otherwise."""
-        lines = [*_ordinary(3), _line(4, deposit="90000.00", description="   ")]
+        # Built directly rather than through `_line`, which always dates a row.
+        undated = bank_line(
+            row_number=4,
+            transaction_date=None,
+            deposit_amount=Decimal("90000.00"),
+            description="Receipt 4",
+        )
+        lines = [*_ordinary(3), undated]
         outcome = _outcome(case(statement=lines), "BNK-CMP-001")
         assert outcome.status is RuleStatus.WARNING
         assert outcome.metrics["incomplete"] == "1"
         assert outcome.metrics["value_of_incomplete_lines"] == "90000.00"
+
+    def test_a_line_stating_no_description_is_left_to_the_check_that_owns_it(self):
+        """Rule 4, at the level of the check. Two rules both reporting a blank
+        narrative would be two findings of one cause under two names."""
+        lines = [*_ordinary(3), _line(4, deposit="90000.00", description="   ")]
+        assert _outcome(case(statement=lines), "BNK-CMP-001").status is RuleStatus.PASSED
+        assert _outcome(case(statement=lines), "BNK-DSC-001").status is RuleStatus.WARNING
 
 
 class TestDuplicates:

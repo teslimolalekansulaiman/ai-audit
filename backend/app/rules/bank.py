@@ -412,11 +412,18 @@ def _signs(ctx: RuleContext) -> RuleOutcome:
 
 # ------------------------------------------------------------- what is missing
 def _complete(ctx: RuleContext) -> RuleOutcome:
-    """Whether each line says when, how much, and which way.
+    """Whether each line says when and how much.
 
     Stated as a share of value as well as a count, because twelve incomplete
     rows out of nine hundred is a different fact depending on whether they carry
     SAR 400 or a third of the account.
+
+    The description used to be tested here too, which made this three checks
+    wearing one verdict: a line missing only its narrative was reported by a
+    rule called "states when, how much and what it was", and an auditor could
+    not tell from that which of the three was absent or draft a request for it.
+    It is ``BNK-DSC-001`` now - the same check every other transaction-level
+    document gets - and this keeps the two fields no request can supply.
     """
     view, declined = _view(ctx)
     if declined is not None:
@@ -429,15 +436,11 @@ def _complete(ctx: RuleContext) -> RuleOutcome:
             absent.append("date")
         if _movement(line) is None:
             absent.append("amount")
-        if not (line.description or "").strip():
-            absent.append("description")
         if absent:
             incomplete.append((line, absent))
 
     known = quantise(sum((abs(m) for m in (_movement(line) for line in view.lines) if m is not None), ZERO))
-    unstated = quantise(
-        sum((abs(m) for line, _ in incomplete if (m := _movement(line)) is not None), ZERO)
-    )
+    unstated = quantise(sum((abs(m) for line, _ in incomplete if (m := _movement(line)) is not None), ZERO))
     metrics = {
         "transactions": str(len(view.lines)),
         "incomplete": str(len(incomplete)),
@@ -446,15 +449,15 @@ def _complete(ctx: RuleContext) -> RuleOutcome:
     }
     if not incomplete:
         return passed(
-            f"Each of {len(view.lines)} transaction(s) states a date, an amount and a description.",
+            f"Each of {len(view.lines)} transaction(s) states a date and an amount.",
             evaluated=len(view.lines),
             **metrics,
         )
     return RuleOutcome(
         RuleStatus.WARNING,
-        f"{len(incomplete)} of {len(view.lines)} transaction(s) do not state a date, an amount or a "
-        f"description. Nothing below classifies or matches them, and they carry SAR {unstated:,} "
-        "of the movement on this file.",
+        f"{len(incomplete)} of {len(view.lines)} transaction(s) do not state a date or an "
+        f"amount. Nothing below ages or matches them, and they carry SAR {unstated:,} of the "
+        "movement on this file.",
         records_evaluated=len(view.lines),
         exceptions=[
             ExceptionRecord(
@@ -751,9 +754,7 @@ def _same_name(first: BankLineView, second: BankLineView) -> bool:
     return bool(left) and left == right
 
 
-def _pair_record(
-    view: BankView, first: BankLineView, second: BankLineView, label: str
-) -> ExceptionRecord:
+def _pair_record(view: BankView, first: BankLineView, second: BankLineView, label: str) -> ExceptionRecord:
     amount = quantise(abs(_movement(first) or ZERO))
     return ExceptionRecord(
         reference=f"{label}: {first.reference}",
@@ -861,11 +862,7 @@ def _extremes(ctx: RuleContext) -> RuleOutcome:
     if median <= ZERO:
         return not_run("More than half the transactions on this statement are for nothing at all.")
     threshold = quantise(median * _EXTREME_MULTIPLE)
-    large = [
-        line
-        for line in view.lines
-        if (m := _movement(line)) is not None and abs(m) >= threshold
-    ]
+    large = [line for line in view.lines if (m := _movement(line)) is not None and abs(m) >= threshold]
     value = quantise(sum((abs(_movement(line) or ZERO) for line in large), ZERO))
     total = quantise(sum(amounts, start=ZERO))
     metrics = {
@@ -1024,11 +1021,12 @@ rule(
 rule(
     _spec(
         "BNK-CMP-001",
-        "Each transaction states when, how much and what it was",
+        "Each transaction states when and how much",
         Severity.HIGH,
-        "Transactions missing a date, an amount or a description, reported as a count and as a "
-        "share of the value that moved. Nothing below classifies or matches an incomplete line, so "
-        "this is the size of what every later bank check could not see.",
+        "Transactions missing a date or an amount, reported as a count and as a share of the "
+        "value that moved. Nothing below ages or matches an incomplete line, so this is the size "
+        "of what every later bank check could not see. What a movement *was* is BNK-DSC-001, "
+        "kept apart so a verdict names the field that is missing.",
     )
 )(_complete)
 
