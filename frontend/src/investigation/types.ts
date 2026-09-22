@@ -1709,6 +1709,17 @@ export interface ReadingRule {
   /** The auditor's number for it, as the rule schedule writes it. */
   number: string
   title: string
+  /**
+   * What the schedule applies the rule to, in its own words.
+   *
+   * The column that tells two rules apart when their text does not. Rules 24
+   * and 26 state the same test and the same action word for word and differ
+   * only here — one is imports the border collected tax on, the other imports
+   * cleared with the tax deferred to the return. Without it on screen the two
+   * cards read as duplicates, and an auditor reasonably asks for one of them
+   * to be deleted.
+   */
+  document: string
   /** The provision, transcribed from the rule schedule - never inferred. */
   instrument: string
   article: string
@@ -1954,6 +1965,8 @@ export interface FindingReading {
   asking: string
   population: string
   feeds: string
+  /** What the schedule applies the rule to — see {@link ReadingRule.document}. */
+  document: string
   article: string
   instrument: string
   awaiting: number

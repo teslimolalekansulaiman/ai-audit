@@ -251,6 +251,11 @@ class ReadingRuleOut(Model):
 
     number: str
     title: str
+    #: What the schedule applies the rule to, in its own words. The column that
+    #: tells two rules apart when their text does not - rules 24 and 26 state
+    #: the same test word for word and differ only in whether the border
+    #: collected the tax or deferred it.
+    document: str = ""
     instrument: str
     article: str
     rule_text: str
@@ -2813,6 +2818,7 @@ class ReadingDetailOut(Model):
     asking: str = ""
     population: str = ""
     feeds: str = ""
+    document: str = ""
     article: str = ""
     instrument: str = ""
     awaiting: int = 0

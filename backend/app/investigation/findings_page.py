@@ -239,6 +239,9 @@ class ReadingDetail:
     asking: str = ""
     population: str = ""
     feeds: str = ""
+    #: What the schedule applies the rule to, which is what tells rules 24 and
+    #: 26 apart: their test and action are identical, their populations are not.
+    document: str = ""
     article: str = ""
     instrument: str = ""
     awaiting: int = 0
@@ -573,6 +576,7 @@ def _readings_items(rules, net_vat: Decimal | None) -> tuple[Item, ...]:
                         asking=question.asking,
                         population=question.population,
                         feeds=question.feeds,
+                        document=rule.document,
                         article=rule.article,
                         instrument=rule.instrument,
                         awaiting=question.awaiting,

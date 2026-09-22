@@ -2845,6 +2845,7 @@ def _detail_out(detail) -> object | None:
             asking=detail.asking,
             population=detail.population,
             feeds=detail.feeds,
+            document=detail.document,
             article=detail.article,
             instrument=detail.instrument,
             awaiting=detail.awaiting,

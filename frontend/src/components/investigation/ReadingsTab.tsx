@@ -155,6 +155,17 @@ function RuleCard({
             />
           ) : null}
         </div>
+        {/* What the schedule applies this rule to. First, because on two of
+            these rules it is the only thing separating them: 24 and 26 state
+            the same test and the same action word for word, and differ in
+            whether the border collected the tax or deferred it to the return.
+            Transcribed from the start and shown nowhere, so the two cards read
+            as duplicates. */}
+        {rule.document ? (
+          <p className="mt-1.5 max-w-3xl text-[11px] font-medium tracking-wide text-slate-500 uppercase">
+            {rule.document}
+          </p>
+        ) : null}
         <p className="mt-1.5 max-w-3xl text-xs leading-relaxed text-slate-600">{rule.ruleText}</p>
         <p className="mt-1 max-w-3xl text-xs leading-relaxed text-slate-500">
           <span className="font-medium text-slate-600">Where it applies:</span> {rule.action}
