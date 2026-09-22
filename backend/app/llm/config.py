@@ -183,6 +183,7 @@ class LLMSettings(BaseSettings):
     llm_role_document_analysis_model: str = ""
     llm_role_rag_generation_model: str = ""
     llm_role_report_generation_model: str = ""
+    llm_role_sample_drafting_model: str = ""
     llm_embedding_model: str = ""
     llm_embedding_dimensions: int | None = None
     #: Texts per embedding request.
@@ -390,6 +391,7 @@ class LLMSettings(BaseSettings):
             ModelRole.DOCUMENT_ANALYSIS: self.llm_role_document_analysis_model,
             ModelRole.RAG_GENERATION: self.llm_role_rag_generation_model,
             ModelRole.REPORT_GENERATION: self.llm_role_report_generation_model,
+            ModelRole.SAMPLE_DRAFTING: self.llm_role_sample_drafting_model,
             ModelRole.EMBEDDING: self.llm_embedding_model,
         }[role]
 

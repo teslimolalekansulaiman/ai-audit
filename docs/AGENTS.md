@@ -37,7 +37,7 @@ in total, plus **2 embedding purposes** (§5).
 
 ---
 
-## 2. The five roles
+## 2. The six roles
 
 A role is a *workload*, not a model. Nothing in the application names a model;
 the adapter layer resolves one (working rule 6).
@@ -48,11 +48,18 @@ the adapter layer resolves one (working rule 6).
 | `DOCUMENT_ANALYSIS_MODEL` | Comprehension of a document — reading registers, emails, replies |
 | `RAG_GENERATION_MODEL` | Answering from retrieved regulation, and nothing else |
 | `REPORT_GENERATION_MODEL` | Drafting prose an auditor will sign |
+| `SAMPLE_DRAFTING_MODEL` | Inventing sample material for an auditor to edit |
 | `EMBEDDING_MODEL` | Vectors for the regulatory corpus |
 
 `DOCUMENT_ANALYSIS` is separate from `AUDIT_REASONING` on purpose: a deployment
 can put a cheaper long-context model on reading and keep its strongest one for
 the reasoning that follows.
+
+`SAMPLE_DRAFTING` is separate from both because it is the one workload that is
+not audit work at all. No taxpayer data reaches it, nothing it returns is
+relied on, and every field it produces is editable in a form before a case
+exists — so it is worth the cheapest model that returns a JSON object, and a
+role is how a deployment gets to say so.
 
 ### How a role gets a model
 
@@ -83,13 +90,17 @@ From `deploy/environments.sh`, resolved through `resolve_model()`:
 | `DOCUMENT_ANALYSIS_MODEL` | `gpt-5` |
 | `RAG_GENERATION_MODEL` | `gpt-5` |
 | `REPORT_GENERATION_MODEL` | `gpt-5` |
+| `SAMPLE_DRAFTING_MODEL` | `gpt-5` |
 | `EMBEDDING_MODEL` | `gemini-embedding-2` @ 3072 |
 | Max output tokens | `3000` |
 | Fallback model | none |
 
-**All four generation roles share one model**, because no role override is set
-and only `LLM_DEFAULT_MODEL` is. Splitting them is a change to
-`environments.sh` and nothing else — no agent knows.
+**All five generation roles share one model**, because none names its own and
+only `LLM_DEFAULT_MODEL` is set. That was not a decision until recently: the
+per-role variables were read by the settings and never reached the service, so
+naming a model for a role computed a value and discarded it. They are wired
+now, and splitting the roles is a line each in `environments.sh` — no agent
+knows.
 
 Two things worth knowing about the numbers above:
 
@@ -111,14 +122,13 @@ the call** (`app/llm/service.py:140`) — passing `tools` implies
 `TOOL_CALLING`, `json_output=True` implies `JSON_OUTPUT` — so a blank
 `requires` is not a gap where the call implies what it needs.
 
-### 4.1 `AUDIT_REASONING_MODEL` — 14 agents
+### 4.1 `AUDIT_REASONING_MODEL` — 13 agents
 
 | Agent | Where | Prompt (ver) | What it does |
 |---|---|---|---|
 | `account_roles` | `ai/agents.py` | `account_roles` 1.0.0 | Proposes what each trial-balance account is for. A proposal only: every role is checked against the real taxonomy, an auditor confirms, and no figure is computed until they have. |
 | `analytical_enquiry` | `ai/agents.py` | `analytical_enquiry` 1.0.0 | Asks what the figures themselves raise, with no rule in hand. The only agent shown the case's totals — so every number it writes is stripped from the reply. |
 | `business_divergence` | `ai/agents.py` | `business_divergence` 1.0.0 | Compares what was registered against what the register shows. Asked only whether they *could* be the same business, never whether anything is wrong. |
-| `case_draft` | `ai/agents.py` | `case_draft` 1.0.0 | Drafts a fictitious taxpayer and case for an auditor to edit. |
 | `flag_hypothesis` | `ai/agents.py` | `flag_hypothesis` 1.0.0 | Explains a flag the deterministic layer raised. Receives the computed summary only — never a register — and is stored apart from every measured value. |
 | `vat_investigation` | `ai/agents.py` | `vat_investigation` 1.0.0 | Assesses compliance risk from the findings gathered so far. |
 | `investigator` | `ai/investigator.py:273` | `investigator` 1.0.0 | Proposes hypotheses for a cluster of anomalies. |
@@ -159,7 +169,13 @@ the call** (`app/llm/service.py:140`) — passing `tools` implies
 > `prompt_version`, so its traces cannot be grouped by prompt version. Worth
 > fixing if prompt provenance matters for reranking.
 
-### 4.4 `REPORT_GENERATION_MODEL` — 3 agents
+### 4.4 `SAMPLE_DRAFTING_MODEL` — 1 agent
+
+| Agent | Where | Prompt (ver) | What it does |
+|---|---|---|---|
+| `case_draft` | `ai/agents.py` | `case_draft` 1.0.0 | Drafts a fictitious taxpayer and case for an auditor to review and edit. Declares `max_output_tokens=1500` — the only agent that bounds its own answer, because a dozen short fields stay a dozen short fields whatever a deployment configures. |
+
+### 4.5 `REPORT_GENERATION_MODEL` — 3 agents
 
 | Agent | Where | Prompt (ver) | What it does |
 |---|---|---|---|

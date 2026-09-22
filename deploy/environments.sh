@@ -53,6 +53,12 @@ case "${ENVIRONMENT}" in
     READING_MODEL=""
     RAG_MODEL=""
     REPORT_MODEL=""
+    # The lightest model the platform is pointed at. It invents a fictitious
+    # taxpayer for the new-case form and nothing else: no taxpayer data reaches
+    # it, nothing it returns is relied on, and every field it produces is
+    # editable in the form before a case exists. It needs to return a JSON
+    # object and that is the whole requirement.
+    DRAFTING_MODEL=""
     EMBEDDING_BASE_URL=""
     EMBEDDING_MODEL=bge-m3
     EMBEDDING_DIMENSIONS=""
@@ -152,6 +158,12 @@ case "${ENVIRONMENT}" in
     READING_MODEL=""
     RAG_MODEL=""
     REPORT_MODEL=""
+    # The lightest model the platform is pointed at. It invents a fictitious
+    # taxpayer for the new-case form and nothing else: no taxpayer data reaches
+    # it, nothing it returns is relied on, and every field it produces is
+    # editable in the form before a case exists. It needs to return a JSON
+    # object and that is the whole requirement.
+    DRAFTING_MODEL=""
     # Embeddings on the same gateway, which leaves nothing served locally and
     # so leaves no sidecar: 2 CPU and 2 GiB instead of 6 and 12, an image
     # without gigabytes of weights in it, a build of minutes instead of tens

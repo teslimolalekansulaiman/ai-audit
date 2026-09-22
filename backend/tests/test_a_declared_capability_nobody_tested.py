@@ -202,13 +202,15 @@ class TestAskingTheModelRatherThanBelievingTheDeclaration:
     async def test_every_generating_role_is_asked_separately(self):
         """A per-role override can point one workload at a different model, so a
         verdict on one role is not a verdict on the others."""
+        from app.llm.roles import GENERATION_ROLES
+
         probes = await probe_all(service())
-        assert {p.role for p in probes} == {
-            ModelRole.AUDIT_REASONING.value,
-            ModelRole.DOCUMENT_ANALYSIS.value,
-            ModelRole.RAG_GENERATION.value,
-            ModelRole.REPORT_GENERATION.value,
-        }
+        # Read from the tuple rather than listed here: a role added to the
+        # platform and not to the probe is a model nobody finds out is
+        # missing, and a list written out by hand cannot catch that - it just
+        # goes stale, which is what it did when SAMPLE_DRAFTING arrived.
+        assert {p.role for p in probes} == {role.value for role in GENERATION_ROLES}
+        assert ModelRole.EMBEDDING.value not in {p.role for p in probes}
 
     @pytest.mark.asyncio
     async def test_the_probe_reads_with_the_platform_s_own_tolerance(self):

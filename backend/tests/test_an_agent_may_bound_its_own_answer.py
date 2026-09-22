@@ -71,7 +71,8 @@ class TestTheDraftAsksForLess:
         assert adapter.requests[-1].max_output_tokens == 1500
 
     def test_it_is_no_longer_the_audit_reasoning_model(self):
-        assert CaseDraftAgent.spec.role is ModelRole.DOCUMENT_ANALYSIS
+        assert CaseDraftAgent.spec.role is not ModelRole.AUDIT_REASONING
+        assert CaseDraftAgent.spec.role is ModelRole.SAMPLE_DRAFTING
 
 
 class TestEveryOtherAgentIsUnchanged:
@@ -105,3 +106,50 @@ class TestEveryOtherAgentIsUnchanged:
             if isinstance(getattr(cls, "spec", None), AgentSpec) and cls.spec.max_output_tokens
         }
         assert declared == {"case_draft"}
+
+
+class TestTheDraftHasItsOwnRole:
+    """A sixth role, and the reason it is worth having one.
+
+    The other four are audit work on a real taxpayer's material: reasoning
+    about an audit, comprehending a document, answering from retrieved law,
+    drafting prose an auditor signs. This one invents a fictitious company for
+    a form. No taxpayer reaches it, nothing it returns is relied on, and every
+    field is editable before a case exists - so it is the one workload where
+    the cheapest model that returns JSON is the right model, and a role is how
+    a deployment gets to say so.
+
+    Parking it on DOCUMENT_ANALYSIS would have worked and been untrue: a
+    deployment putting a long-context reader there, which is exactly what that
+    role is for, would have paid for context this never uses.
+    """
+
+    def test_it_is_alone_on_the_role(self):
+        from app.ai import agents
+        from app.ai.agents import AgentSpec
+
+        on_it = {
+            cls.spec.name
+            for cls in vars(agents).values()
+            if isinstance(getattr(cls, "spec", None), AgentSpec)
+            and cls.spec.role is ModelRole.SAMPLE_DRAFTING
+        }
+        assert on_it == {"case_draft"}
+
+    def test_no_audit_work_moved_onto_it(self):
+        """The reasoning that produces findings stays where it was."""
+        from app.ai.agents import EvidenceReviewerAgent, FlagHypothesisAgent
+
+        assert FlagHypothesisAgent.spec.role is ModelRole.AUDIT_REASONING
+        assert EvidenceReviewerAgent.spec.role is ModelRole.DOCUMENT_ANALYSIS
+
+    def test_the_probe_covers_it(self):
+        """A role nothing probes is a model nobody finds out is missing."""
+        from app.llm.roles import GENERATION_ROLES
+
+        assert ModelRole.SAMPLE_DRAFTING in GENERATION_ROLES
+
+    def test_the_embedding_role_is_still_not_a_generation_role(self):
+        from app.llm.roles import GENERATION_ROLES
+
+        assert ModelRole.EMBEDDING not in GENERATION_ROLES

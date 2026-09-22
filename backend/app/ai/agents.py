@@ -296,13 +296,17 @@ class AccountRoleAgent(Agent):
 class CaseDraftAgent(Agent):
     """Drafts a fictitious taxpayer and case for an auditor to review and edit.
 
-    Bound to DOCUMENT_ANALYSIS rather than AUDIT_REASONING, and not because the
-    work is document analysis - it is neither. The roles exist so a deployment
-    can keep its strongest model for judgement about an audit and serve the
-    rest more cheaply, and inventing a plausible taxpayer is as far from
-    judgement about an audit as anything this platform does. Nothing it returns
-    is a finding; every field arrives in a form an auditor edits before
-    anything is saved.
+    The only agent on SAMPLE_DRAFTING, and the role exists for it. It touches no
+    taxpayer, reads no document and produces nothing anybody relies on: every
+    field it returns arrives in a form, editable, before a case exists. That is
+    a different kind of work from the other four roles and worth the cheapest
+    model that returns JSON.
+
+    It was AUDIT_REASONING, which is why a form-fill took twenty-nine seconds -
+    a reasoning model thinking, at the deployment's full budget, about a company
+    that does not exist. DOCUMENT_ANALYSIS was nearer and still untrue: drafting
+    is not comprehension, and a deployment that put a long-context reader on that
+    role would have been paying for context this never uses.
 
     Measured on the reasoning model at the deployment's own ceiling, one draft
     averaged twenty-nine seconds - spent, on a reasoning model, mostly on
@@ -312,7 +316,7 @@ class CaseDraftAgent(Agent):
 
     spec = AgentSpec(
         name="case_draft",
-        role=ModelRole.DOCUMENT_ANALYSIS,
+        role=ModelRole.SAMPLE_DRAFTING,
         prompt=prompts.CASE_DRAFT,
         requires=requires(Capability.JSON_OUTPUT),
         max_output_tokens=1500,
