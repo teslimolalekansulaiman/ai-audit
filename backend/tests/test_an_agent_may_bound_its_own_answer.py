@@ -187,3 +187,54 @@ class TestTheSweepsBoundIsStated:
         from app.ai import sweep
 
         assert "limit: int = CONCURRENCY" in inspect.getsource(sweep._in_parallel)
+
+
+class TestOnlyTheClassifierMoved:
+    """The sweep's three stages are not the same kind of work.
+
+    Screening an article and decomposing it into testable rules are judgement
+    about what a provision requires, and stay where the judgement is. Applying
+    those rules to forty register lines is not, and it is eighty per cent of
+    the calls - so it is the one stage worth a faster model, and the only one
+    that moved.
+
+    What makes that trade safe here rather than everywhere: the model returns
+    labels, every figure is summed in Python from the rows it named, and the
+    rule reports how much of the register went unclassified. A weaker model
+    shows up as a smaller population with the shortfall stated, not as a
+    smaller number quietly.
+    """
+
+    def test_the_classifier_is_on_its_own_role(self):
+        import inspect
+
+        from app.ai import sweep
+
+        # _one_pass is where the batches are actually sent; apply_criteria is
+        # the loop around it that asks again for the lines nobody answered.
+        assert "role=ModelRole.CLASSIFICATION" in inspect.getsource(sweep._one_pass)
+
+    def test_the_retry_pass_uses_the_same_role(self):
+        """apply_criteria calls _one_pass again for the misses, so a line asked
+        about twice is asked of the same model both times - otherwise a
+        register's unanswered lines would be classified by something else."""
+        import inspect
+
+        source = inspect.getsource(__import__("app.ai.sweep", fromlist=["sweep"]).apply_criteria)
+        assert "_one_pass" in source
+        assert "role=" not in source, "the role belongs to _one_pass, not to its caller"
+
+    def test_screening_and_examination_still_reason(self):
+        """They take the default, which is audit reasoning."""
+        import inspect
+
+        from app.ai import sweep
+
+        assert "role: ModelRole = ModelRole.AUDIT_REASONING" in inspect.getsource(sweep._complete)
+        for stage in (sweep.screen, sweep.examine):
+            assert "role=ModelRole.CLASSIFICATION" not in inspect.getsource(stage)
+
+    def test_the_new_role_is_probed_like_the_others(self):
+        from app.llm.roles import GENERATION_ROLES
+
+        assert ModelRole.CLASSIFICATION in GENERATION_ROLES

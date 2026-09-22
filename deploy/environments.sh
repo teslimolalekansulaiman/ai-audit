@@ -58,6 +58,7 @@ case "${ENVIRONMENT}" in
     # it, nothing it returns is relied on, and every field it produces is
     # editable in the form before a case exists. It needs to return a JSON
     # object and that is the whole requirement.
+    CLASSIFY_MODEL=""
     DRAFTING_MODEL=""
     EMBEDDING_BASE_URL=""
     EMBEDDING_MODEL=bge-m3
@@ -177,6 +178,22 @@ case "${ENVIRONMENT}" in
     # could be used without a redeploy - so the day somebody uses it, this role
     # needs its temperature dropped or its model changed, and the symptom will
     # be every draft failing at once while the rest of the platform is fine.
+    # The largest phase of a round by call count: register lines against a
+    # provision's own criteria, forty at a time, amounts stripped before they
+    # are sent. Measured at 76 calls averaging nineteen seconds on the
+    # reasoning model - most of that spent thinking about a line that says
+    # "stationery" - which is four minutes of an eight-minute round.
+    #
+    # The model returns labels and nothing else. Every figure that follows is
+    # summed in Python from the rows it named, so a wrong label shows up as a
+    # wrong population rather than a wrong number, and the rule reports how
+    # much of the register it could not classify. That is what makes a faster
+    # model a reasonable trade here and not on the agents that reason.
+    #
+    # Watch the unclassified proportion after changing this. A cheap model
+    # failing on Arabic descriptions does not error - it mislabels, quietly,
+    # which is the failure rule 1 exists for.
+    CLASSIFY_MODEL=claude-sonnet-4-6
     DRAFTING_MODEL=claude-sonnet-4-6
     # Embeddings on the same gateway, which leaves nothing served locally and
     # so leaves no sidecar: 2 CPU and 2 GiB instead of 6 and 12, an image

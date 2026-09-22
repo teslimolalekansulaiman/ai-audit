@@ -32,6 +32,7 @@ class TestRoleResolution:
             llm_role_rag_generation_model="humain-rag",
             llm_role_report_generation_model="humain-writer",
             llm_role_sample_drafting_model="humain-small",
+            llm_role_classification_model="humain-fast",
             llm_embedding_model="humain-embed",
         )
         assert {role: settings.resolve_model(role).model for role in ModelRole} == {
@@ -40,6 +41,7 @@ class TestRoleResolution:
             ModelRole.RAG_GENERATION: "humain-rag",
             ModelRole.REPORT_GENERATION: "humain-writer",
             ModelRole.SAMPLE_DRAFTING: "humain-small",
+            ModelRole.CLASSIFICATION: "humain-fast",
             ModelRole.EMBEDDING: "humain-embed",
         }
 
@@ -54,6 +56,7 @@ class TestRoleResolution:
             ModelRole.RAG_GENERATION,
             ModelRole.REPORT_GENERATION,
             ModelRole.SAMPLE_DRAFTING,
+            ModelRole.CLASSIFICATION,
             ModelRole.EMBEDDING,
         }
         assert named == set(ModelRole), "a role was added; give it a variable above"

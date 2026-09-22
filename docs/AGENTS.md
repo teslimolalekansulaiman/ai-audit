@@ -37,7 +37,7 @@ in total, plus **2 embedding purposes** (§5).
 
 ---
 
-## 2. The six roles
+## 2. The seven roles
 
 A role is a *workload*, not a model. Nothing in the application names a model;
 the adapter layer resolves one (working rule 6).
@@ -48,6 +48,7 @@ the adapter layer resolves one (working rule 6).
 | `DOCUMENT_ANALYSIS_MODEL` | Comprehension of a document — reading registers, emails, replies |
 | `RAG_GENERATION_MODEL` | Answering from retrieved regulation, and nothing else |
 | `REPORT_GENERATION_MODEL` | Drafting prose an auditor will sign |
+| `CLASSIFICATION_MODEL` | Applying stated criteria to many short pieces of text |
 | `SAMPLE_DRAFTING_MODEL` | Inventing sample material for an auditor to edit |
 | `EMBEDDING_MODEL` | Vectors for the regulatory corpus |
 
@@ -90,13 +91,15 @@ From `deploy/environments.sh`, resolved through `resolve_model()`:
 | `DOCUMENT_ANALYSIS_MODEL` | `gpt-5` |
 | `RAG_GENERATION_MODEL` | `gpt-5` |
 | `REPORT_GENERATION_MODEL` | `gpt-5` |
-| `SAMPLE_DRAFTING_MODEL` | `gpt-5` |
+| `CLASSIFICATION_MODEL` | `claude-sonnet-4-6` |
+| `SAMPLE_DRAFTING_MODEL` | `claude-sonnet-4-6` |
 | `EMBEDDING_MODEL` | `gemini-embedding-2` @ 3072 |
 | Max output tokens | `3000` |
 | Fallback model | none |
 
-**All five generation roles share one model**, because none names its own and
-only `LLM_DEFAULT_MODEL` is set. That was not a decision until recently: the
+**Four of the six generation roles share one model.** Classification and
+sample drafting each name their own; the four that reason about an audit, read
+a document, answer from retrieved law or draft prose an auditor signs do not. That was not a decision until recently: the
 per-role variables were read by the settings and never reached the service, so
 naming a model for a role computed a value and discarded it. They are wired
 now, and splitting the roles is a line each in `environments.sh` — no agent
@@ -139,7 +142,6 @@ the call** (`app/llm/service.py:140`) — passing `tools` implies
 | `case_chat` | `ai/chat.py:224` | `case_chat` 1.1.0 | Answers an auditor's question about a case. Tool-calling; guarded, with one bounded retry on a rejected answer. |
 | `sweep-screening` | `ai/sweep.py:648` | `article_screening` 1.0.0 | Every article in the corpus, judged against what the file contains. |
 | `sweep-examination` | `ai/sweep.py:698` | `article_examination` 3.0.0 | Every rule an article states, and how each would be tested. |
-| `sweep-classification` | `ai/sweep.py:1104` | `line_classification` 1.1.0 | Criteria applied to register lines, in batches. |
 
 > Counting note: 15 rows, 14 distinct names — `challenger` is used at two call
 > sites and aggregates as one agent in `/api/llm/usage`.
@@ -169,13 +171,19 @@ the call** (`app/llm/service.py:140`) — passing `tools` implies
 > `prompt_version`, so its traces cannot be grouped by prompt version. Worth
 > fixing if prompt provenance matters for reranking.
 
-### 4.4 `SAMPLE_DRAFTING_MODEL` — 1 agent
+### 4.4 `CLASSIFICATION_MODEL` — 1 agent
+
+| Agent | Where | Prompt (ver) | What it does |
+|---|---|---|---|
+| `sweep-classification` | `ai/sweep.py` | `line_classification` 1.1.0 | Criteria applied to register lines, forty at a time, with the amounts stripped before they are sent. The largest phase of a round by call count. Returns labels only — every figure that follows is summed in Python from the rows it named, so a wrong label is a wrong population with the shortfall reported, not a wrong number. |
+
+### 4.5 `SAMPLE_DRAFTING_MODEL` — 1 agent
 
 | Agent | Where | Prompt (ver) | What it does |
 |---|---|---|---|
 | `case_draft` | `ai/agents.py` | `case_draft` 1.0.0 | Drafts a fictitious taxpayer and case for an auditor to review and edit. Declares `max_output_tokens=1500` — the only agent that bounds its own answer, because a dozen short fields stay a dozen short fields whatever a deployment configures. |
 
-### 4.5 `REPORT_GENERATION_MODEL` — 3 agents
+### 4.6 `REPORT_GENERATION_MODEL` — 3 agents
 
 | Agent | Where | Prompt (ver) | What it does |
 |---|---|---|---|

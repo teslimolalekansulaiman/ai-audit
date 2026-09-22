@@ -32,6 +32,22 @@ class ModelRole(StrEnum):
     #: briefly DOCUMENT_ANALYSIS, which was nearer but still untrue - drafting
     #: is not comprehension, and a deployment putting a long-context reader on
     #: that role would have been paying for context this never uses.
+    #: Applying criteria somebody else wrote to many short pieces of text.
+    #:
+    #: The register lines of a purchase book against a provision's own test,
+    #: forty at a time, with the amounts stripped out before they are sent. The
+    #: model returns labels; every figure that follows is summed in Python from
+    #: the rows it named, so a wrong label is visible as a wrong population and
+    #: not as a wrong number.
+    #:
+    #: Separate from DOCUMENT_ANALYSIS, which it superficially resembles. That
+    #: role reads whole documents - a PDF, every narrative in a case - and
+    #: wants context length. This sees forty short strings and wants
+    #: throughput: it is the largest phase of a round by call count, and on a
+    #: reasoning model most of each call is spent thinking about a line that
+    #: says "stationery". A deployment should be able to put a fast model here
+    #: without putting it on the agent that reads a fifty-page submission.
+    CLASSIFICATION = "CLASSIFICATION_MODEL"
     SAMPLE_DRAFTING = "SAMPLE_DRAFTING_MODEL"
     EMBEDDING = "EMBEDDING_MODEL"
 
@@ -42,5 +58,6 @@ GENERATION_ROLES: tuple[ModelRole, ...] = (
     ModelRole.DOCUMENT_ANALYSIS,
     ModelRole.RAG_GENERATION,
     ModelRole.REPORT_GENERATION,
+    ModelRole.CLASSIFICATION,
     ModelRole.SAMPLE_DRAFTING,
 )

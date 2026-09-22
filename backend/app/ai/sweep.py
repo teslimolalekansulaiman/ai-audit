@@ -545,18 +545,24 @@ async def _complete(
     case_ref: str,
     agent: str,
     fields: dict[str, Any],
+    role: ModelRole = ModelRole.AUDIT_REASONING,
 ) -> dict[str, Any]:
     """One model call, returning parsed JSON.
 
     The stand-in adapter is refused rather than absorbed. A sweep that recorded
     every article as screened because a placeholder answered would be the exact
     false pass this module exists to prevent, and it would be invisible.
+
+    The role is the caller's because the three stages are not the same kind of
+    work. Screening an article and decomposing it into testable rules are
+    judgement about what a provision requires; applying those rules to forty
+    register lines is not, and it is eighty per cent of the calls.
     """
     from ..llm.reading import why_not_an_object
     from .investigator import StandInError
 
     result = await llm.complete(
-        role=ModelRole.AUDIT_REASONING,
+        role=role,
         messages=template.render(case_id=case_ref, **fields),
         requires=requires(Capability.JSON_OUTPUT),
         json_output=True,
@@ -1160,6 +1166,13 @@ async def _one_pass(
                         f"{line.ref} | {line.counterparty} | {line.description}" for line in batch
                     ),
                 },
+                # The one stage that is not judgement about an audit: criteria
+                # somebody else wrote, applied to forty short strings with the
+                # amounts already taken out. It is eighty per cent of a sweep's
+                # calls and the largest phase of a round, and on a reasoning
+                # model most of each call is spent thinking about a line that
+                # says "stationery".
+                role=ModelRole.CLASSIFICATION,
             )
             for batch in batches
         ]
