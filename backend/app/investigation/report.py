@@ -73,6 +73,18 @@ FIELD_SOURCES: dict[str, str] = {
     "indicators": "outcome.indicators",
     "indicator response description": "outcome.indicator_outcomes",
     "primary source of evidence": "outcome.evidence_reviewed",
+    # What was asked for and never came, what the absence cost, and what the
+    # auditor decided about it. Registered here like every other field, so a
+    # department whose template calls these sections something else needs no
+    # code change - only a heading the parser can bind.
+    "information requested": "outcome.information_requested",
+    "information not provided": "outcome.information_not_provided",
+    "reminders issued": "outcome.reminders_issued",
+    "effect of information not provided": "outcome.non_response_effect",
+    "basis for proceeding": "outcome.basis_for_proceeding",
+    "treatment adopted": "outcome.treatment_adopted",
+    "penalty consideration": "outcome.penalty_consideration",
+    "cooperation references": "outcome.cooperation_references",
 }
 
 #: Used only if the supplied template file cannot be read, so a case is never
@@ -120,6 +132,46 @@ FALLBACK_SECTIONS: list[dict] = [
                 "source": "outcome.evidence_reviewed",
             },
             {"key": "correspondence", "label": "Correspondence issued", "source": "outcome.correspondence"},
+        ],
+    },
+    {
+        "key": "non_response",
+        "title": "Information requested and not provided",
+        # The one section whose heading is itself an assertion. See populate().
+        "omit_when_empty": True,
+        "guidance": (
+            "What was asked for and did not arrive, what that cost the audit, and the position "
+            "the auditor took. Omitted entirely where no such position was recorded."
+        ),
+        "fields": [
+            {"key": "requested", "label": "Requested", "source": "outcome.information_requested"},
+            {
+                "key": "not_provided",
+                "label": "Not provided",
+                "source": "outcome.information_not_provided",
+            },
+            {"key": "reminders", "label": "Reminders issued", "source": "outcome.reminders_issued"},
+            {
+                "key": "effect",
+                "label": "Effect on the audit",
+                "source": "outcome.non_response_effect",
+            },
+            {
+                "key": "basis",
+                "label": "Basis for proceeding",
+                "source": "outcome.basis_for_proceeding",
+            },
+            {"key": "treatment", "label": "Treatment adopted", "source": "outcome.treatment_adopted"},
+            {
+                "key": "penalty",
+                "label": "Penalty consideration",
+                "source": "outcome.penalty_consideration",
+            },
+            {
+                "key": "references",
+                "label": "References",
+                "source": "outcome.cooperation_references",
+            },
         ],
     },
     {
@@ -390,6 +442,33 @@ def _reconciliation_text(rows: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def _requested_text(determinations: list[dict]) -> str:
+    """What was asked for, when, and how long it has been outstanding."""
+    lines = []
+    for entry in determinations:
+        outstanding = len(entry.get("outstanding", []))
+        lines.append(
+            f"{outstanding} item(s) requested and not provided, {entry.get('days_elapsed', 0)} "
+            "calendar days after the request was issued."
+        )
+    return _bullets(lines)
+
+
+def _reminders_text(determinations: list[dict]) -> str:
+    """The reminders that went out, by date."""
+    lines = []
+    for entry in determinations:
+        sent = entry.get("reminders", [])
+        if not sent:
+            # Recorded rather than omitted. A determination reached without a
+            # reminder having gone out is a different audit from one reached
+            # after two, and the report must not read the same for both.
+            lines.append("No reminder is recorded as having been issued.")
+            continue
+        lines.extend(f"Reminder {r['number']} issued {r['sent_on']}." for r in sent)
+    return _bullets(lines)
+
+
 def _resolve(source: str, case: AuditCase, snapshot: dict, extras: dict, overrides: list[dict]) -> str:
     """The value for one template field, or "" when the case does not hold it."""
     counters = snapshot.get("counters") or {}
@@ -457,6 +536,45 @@ def _resolve(source: str, case: AuditCase, snapshot: dict, extras: dict, overrid
             + _carried_open_text(overrides)
         ),
         "outcome.regulatory": lambda: _bullets(snapshot.get("regulatory_summary", [])),
+        "outcome.information_requested": lambda: _requested_text(snapshot.get("non_response", [])),
+        "outcome.information_not_provided": lambda: _bullets(
+            [item for d in snapshot.get("non_response", []) for item in d.get("outstanding", [])]
+        ),
+        "outcome.reminders_issued": lambda: _reminders_text(snapshot.get("non_response", [])),
+        "outcome.non_response_effect": lambda: "\n\n".join(
+            d["effect"] for d in snapshot.get("non_response", []) if d.get("effect")
+        ),
+        "outcome.basis_for_proceeding": lambda: "\n\n".join(
+            d["basis"] for d in snapshot.get("non_response", []) if d.get("basis")
+        ),
+        "outcome.treatment_adopted": lambda: _bullets(
+            [
+                " - ".join(filter(None, (d.get("treatment_label"), d.get("treatment_note"))))
+                for d in snapshot.get("non_response", [])
+            ]
+        ),
+        "outcome.penalty_consideration": lambda: _bullets(
+            [
+                " - ".join(
+                    filter(
+                        None,
+                        (
+                            d.get("penalty_position_label"),
+                            d.get("penalty_limb_label"),
+                            d.get("penalty_note"),
+                        ),
+                    )
+                )
+                for d in snapshot.get("non_response", [])
+            ]
+        ),
+        "outcome.cooperation_references": lambda: _bullets(
+            [
+                " - ".join(filter(None, (c.get("reference"), c.get("title"))))
+                for d in snapshot.get("non_response", [])
+                for c in d.get("citations", [])
+            ]
+        ),
         # What was asked for and what came back, in one place.
         "outcome.documents": lambda: _bullets(extras.get("documents", [])),
         # The proposed measures, from the confirmed findings and nothing else.
@@ -506,6 +624,17 @@ def populate(
                     "guidance": guidance,
                 }
             )
+        if section.get("omit_when_empty") and not any(block["value"] for block in blocks):
+            # Dropped entirely rather than shown with a prompt under it.
+            #
+            # An empty section is normally an instruction: the case has nothing
+            # for "Conclusion", so the auditor writes one. A few sections are
+            # not like that. A heading reading "Information requested and not
+            # provided" over an auditor-input prompt states that there was a
+            # non-response and we have not described it yet, on an audit where
+            # everything asked for arrived on time. The heading itself is the
+            # assertion, so the heading goes.
+            continue
         sections.append(
             {
                 "key": section["key"],

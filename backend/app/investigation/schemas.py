@@ -25,8 +25,11 @@ from .enums import (
     HypothesisState,
     IssueOutcome,
     LifecycleTransition,
+    NonResponseTreatment,
     OutcomeStatus,
     ParseStatus,
+    PenaltyLimb,
+    PenaltyPosition,
     Priority,
     ProbeState,
     RecommendationStatus,
@@ -2382,6 +2385,110 @@ class DraftRequestBody(BaseModel):
     request_id: uuid.UUID
     due_at: date | None = None
     auditor_note: str = ""
+
+
+# ----------------------------------------- the decision at the end of the standard
+class ProvisionOut(Model):
+    """One provision, as the corpus returned it. Never composed here."""
+
+    topic: str
+    reference: str
+    title: str
+    text: str
+    citation_id: str
+
+
+class CostOut(Model):
+    """What the information not provided cost the audit.
+
+    Facts about the file, in checks rather than adjectives. "They did not
+    answer" is not something an auditor can weigh; "nine checks could not run,
+    and all nine needed only the purchase register" is.
+    """
+
+    checks_total: int
+    checks_not_run: int
+    waiting_on: list[dict]
+    #: True where nothing has been measured at all. Distinct from a round that
+    #: ran and found nothing blocked, which a zero would otherwise look like.
+    unmeasured: bool
+    #: The effect in one paragraph, as a limitation of the audit rather than a
+    #: failing of the taxpayer. Seeded for the auditor to edit.
+    statement: str
+
+
+class DecisionProspectOut(Model):
+    """Everything the day-60 screen shows, and nothing it decides."""
+
+    request_id: uuid.UUID
+    request_number: str
+    days_elapsed: int
+    items_asked: int
+    items_received: int
+    outstanding: list[str]
+    reminders: list[tuple[int, str]]
+    cost: CostOut
+    provisions: list[ProvisionOut]
+    #: Why no provision is shown, where none is. A screen that simply omitted
+    #: the section would read as "there is no such obligation".
+    provisions_note: str
+    already_decided: bool
+
+
+class RecordDeterminationBody(BaseModel):
+    """The position the auditor took at the end of the standard.
+
+    Nothing here has a default. A pre-selected treatment or penalty position is
+    the system making the decision quietly, and this is the one decision on a
+    case that has to be a person's.
+
+    There is no amount field, and there will not be one. Whether a penalty
+    arises is a characterisation; what it comes to follows a published
+    classification and a decision this platform is no part of.
+    """
+
+    #: Why it is reasonable to conclude now. Required, and never seeded: an
+    #: assessment has to state the basis on which it was calculated, and a
+    #: basis the platform wrote is not the auditor's.
+    basis: str = Field(min_length=1)
+    #: The narrative, seeded from the coverage figures and then edited. Empty
+    #: falls back to the derived sentence rather than to nothing.
+    effect: str = ""
+    treatment: NonResponseTreatment
+    treatment_note: str = ""
+    penalty_position: PenaltyPosition
+    #: Required only where a penalty is referred. Which limb applies, if any,
+    #: is the auditor's characterisation and the system proposes none.
+    penalty_limb: PenaltyLimb | None = None
+    penalty_note: str = ""
+    #: Citation ids the auditor ticked. Anything not actually retrieved is
+    #: dropped rather than stored: a reference in a report is a thing somebody
+    #: will look up.
+    citation_ids: list[str] = Field(default_factory=list)
+
+
+class DeterminationOut(Model):
+    """What was recorded, read back."""
+
+    id: uuid.UUID
+    request_id: uuid.UUID
+    days_elapsed: int
+    outstanding: list[str]
+    reminders: list[dict]
+    coverage: dict
+    effect: str
+    basis: str
+    treatment: NonResponseTreatment
+    treatment_label: str
+    treatment_note: str
+    penalty_position: PenaltyPosition
+    penalty_position_label: str
+    penalty_limb: PenaltyLimb | None
+    penalty_limb_label: str
+    penalty_note: str
+    citations: list[dict]
+    decided_by: str
+    decided_at: datetime
 
 
 class DraftReminderBody(BaseModel):

@@ -28,6 +28,9 @@ from . import schemas as S
 from . import service
 from .enums import (
     FINDING_STATUS_LABELS,
+    NON_RESPONSE_TREATMENT_LABELS,
+    PENALTY_LIMB_LABELS,
+    PENALTY_POSITION_LABELS,
     AuditorDecision,
     EventType,
     EvidenceStatus,
@@ -684,6 +687,37 @@ async def build(session: AsyncSession, case_id: uuid.UUID) -> S.OutcomeView:
     )
 
 
+async def _determinations(session: AsyncSession, case_id: uuid.UUID) -> list[dict]:
+    """Every position taken on a request nobody answered, frozen for the report."""
+    from . import determination
+
+    rows = await determination.for_case(session, case_id)
+    return [
+        {
+            "request_id": str(row.request_id),
+            "days_elapsed": row.days_elapsed,
+            "outstanding": row.outstanding or [],
+            "reminders": row.reminders or [],
+            "coverage": row.coverage or {},
+            "effect": row.effect,
+            "basis": row.basis,
+            "treatment": row.treatment.value,
+            "treatment_label": NON_RESPONSE_TREATMENT_LABELS[row.treatment],
+            "treatment_note": row.treatment_note,
+            "penalty_position": row.penalty_position.value,
+            "penalty_position_label": PENALTY_POSITION_LABELS[row.penalty_position],
+            "penalty_limb_label": (PENALTY_LIMB_LABELS[row.penalty_limb] if row.penalty_limb else ""),
+            "penalty_note": row.penalty_note,
+            # Only what the auditor ticked, and only what was retrieved. A
+            # reference in a report is a thing somebody will look up.
+            "citations": row.citations or [],
+            "decided_by": row.decided_by,
+            "decided_at": row.decided_at.isoformat(),
+        }
+        for row in rows
+    ]
+
+
 async def finalize(
     session: AsyncSession, case_id: uuid.UUID, payload: S.FinalizeBody
 ) -> tuple[InvestigationOutcome | None, list[S.FinalizeWarning]]:
@@ -736,6 +770,17 @@ async def finalize(
             "evidence_reviewed": view.evidence_reviewed,
             "regulatory_summary": view.regulatory_summary,
             "materiality": view.materiality,
+            # What the auditor decided about information that never arrived,
+            # frozen with everything else. Read live, a determination would show
+            # items that arrived after the decision as though they had been
+            # missing all along, and would silently rewrite the basis on which
+            # somebody concluded an audit.
+            #
+            # Empty is a real value and the common one. The report omits the
+            # section entirely rather than printing a heading with nothing
+            # under it, which would read as though there had been a
+            # non-response.
+            "non_response": await _determinations(session, case_id),
             "note": payload.note,
         },
         unresolved=[w.model_dump(mode="json") for w in view.warnings],

@@ -34,6 +34,7 @@ from ..investigation import (
     clocks,
     completeness,
     deductibility_service,
+    determination,
     docx_template,
     findings_page,
     hypothesis_service,
@@ -55,6 +56,9 @@ from ..investigation import report as report_service
 from ..investigation import schemas as S
 from ..investigation.breakdown import Figure
 from ..investigation.enums import (
+    NON_RESPONSE_TREATMENT_LABELS,
+    PENALTY_LIMB_LABELS,
+    PENALTY_POSITION_LABELS,
     AccountSource,
     ClassifiedBy,
     CorrespondenceType,
@@ -2193,6 +2197,159 @@ async def record_contact(
         raise HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail=reason)
     await session.commit()
     return await case_response_clocks(case_id, session)
+
+
+def _determination_out(row) -> S.DeterminationOut:
+    return S.DeterminationOut(
+        id=row.id,
+        request_id=row.request_id,
+        days_elapsed=row.days_elapsed,
+        outstanding=row.outstanding or [],
+        reminders=row.reminders or [],
+        coverage=row.coverage or {},
+        effect=row.effect,
+        basis=row.basis,
+        treatment=row.treatment,
+        treatment_label=NON_RESPONSE_TREATMENT_LABELS[row.treatment],
+        treatment_note=row.treatment_note,
+        penalty_position=row.penalty_position,
+        penalty_position_label=PENALTY_POSITION_LABELS[row.penalty_position],
+        penalty_limb=row.penalty_limb,
+        penalty_limb_label=PENALTY_LIMB_LABELS.get(row.penalty_limb, "") if row.penalty_limb else "",
+        penalty_note=row.penalty_note,
+        citations=row.citations or [],
+        decided_by=row.decided_by,
+        decided_at=row.decided_at,
+    )
+
+
+async def _corpus_for(session: AsyncSession, case):
+    """The regulatory corpus, resolved for this case's period.
+
+    Built at the edge, like every other retrieval on this platform. A screen
+    that cannot reach a corpus still opens; it shows no provisions and says
+    which source answered nothing, rather than composing one.
+    """
+    llm, _ = build_traced_llm_service()
+    return await rag_source.build(
+        session,
+        llm,
+        period_start=case.tax_period_from,
+        period_end=case.tax_period_to,
+        case_id=case.case_number,
+    )
+
+
+@router.get("/requests/{request_id}/decision", response_model=S.DecisionProspectOut)
+async def decision_prospect(
+    case_id: uuid.UUID,
+    request_id: uuid.UUID,
+    session: AsyncSession = Depends(get_session),
+):
+    """Everything the auditor needs to decide, and nothing decided for them.
+
+    The record, what is still outstanding, what the absence cost the audit, and
+    what the Regulations provide - retrieved rather than recited. No treatment
+    is recommended, no penalty is proposed and no amount is calculated.
+    """
+    case = await _require_case(session, case_id)
+    found, reason = await determination.prospect(
+        session, case_id, request_id, regulation=await _corpus_for(session, case)
+    )
+    if found is None:
+        raise HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail=reason)
+    return S.DecisionProspectOut(
+        request_id=found.request_id,
+        request_number=found.request_number,
+        days_elapsed=found.days_elapsed,
+        items_asked=found.items_asked,
+        items_received=found.items_received,
+        outstanding=list(found.outstanding),
+        reminders=[(n, d) for n, d in found.reminders],
+        cost=S.CostOut(
+            checks_total=found.cost.checks_total,
+            checks_not_run=found.cost.checks_not_run,
+            waiting_on=[
+                {"document": kind.value, "label": label, "checks": count}
+                for kind, label, count in found.cost.waiting_on
+            ],
+            unmeasured=found.cost.unmeasured,
+            statement=found.cost.statement(),
+        ),
+        provisions=[
+            S.ProvisionOut(
+                topic=p.topic,
+                reference=p.reference,
+                title=p.title,
+                text=p.text,
+                citation_id=p.citation_id,
+            )
+            for p in found.provisions
+        ],
+        provisions_note=found.provisions_note,
+        already_decided=found.already_decided,
+    )
+
+
+@router.post(
+    "/requests/{request_id}/determination",
+    response_model=S.DeterminationOut,
+    status_code=http_status.HTTP_201_CREATED,
+)
+async def record_determination(
+    case_id: uuid.UUID,
+    request_id: uuid.UUID,
+    payload: S.RecordDeterminationBody,
+    actor: Actor,
+    session: AsyncSession = Depends(get_session),
+):
+    """Records the position taken. It does not close the case.
+
+    The case keeps its status: recording what was decided about a request is
+    not the same act as concluding an audit, and the auditor moves the case on
+    themselves. Nothing here signs anything off and nothing creates a finding.
+    """
+    case = await _require_case(session, case_id)
+    row, reason = await determination.record(
+        session,
+        case_id,
+        request_id,
+        basis=payload.basis,
+        effect=payload.effect,
+        treatment=payload.treatment,
+        treatment_note=payload.treatment_note,
+        penalty_position=payload.penalty_position,
+        penalty_limb=payload.penalty_limb,
+        penalty_note=payload.penalty_note,
+        citation_ids=payload.citation_ids,
+        actor=actor,
+        regulation=await _corpus_for(session, case),
+    )
+    if row is None:
+        raise HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail=reason)
+    await service.record_event(
+        session,
+        case_id=case_id,
+        round_number=None,
+        event_type=EventType.CORRESPONDENCE_RECORDED,
+        title=f"Determination recorded on request {row.request_id}",
+        detail={
+            "treatment": row.treatment.value,
+            "penalty_position": row.penalty_position.value,
+            "days_elapsed": row.days_elapsed,
+            "checks_not_run": (row.coverage or {}).get("checks_not_run"),
+        },
+        actor=actor,
+    )
+    await session.commit()
+    return _determination_out(row)
+
+
+@router.get("/determinations", response_model=list[S.DeterminationOut])
+async def list_determinations(case_id: uuid.UUID, session: AsyncSession = Depends(get_session)):
+    """Every position recorded on this case."""
+    await _require_case(session, case_id)
+    return [_determination_out(row) for row in await determination.for_case(session, case_id)]
 
 
 @router.post(
