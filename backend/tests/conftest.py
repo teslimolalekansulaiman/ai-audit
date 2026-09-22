@@ -237,3 +237,42 @@ async def investigated(client, case_id, pack) -> str:
     response = await client.post(f"/api/cases/{case_id}/investigation/rounds", json={"trigger": "INITIAL"})
     assert response.status_code == 201, response.text
     return case_id
+
+
+#: Fixtures that mean a test reaches the database.
+#:
+#: Every one of them ends at ``clean_tables``, which truncates and is the
+#: expensive part; naming the ones above it as well makes the intent legible
+#: without having to trace the chain each time. pytest resolves the chain
+#: anyway - ``fixturenames`` holds what a test asks for *and* what those ask
+#: for - so a new fixture built on any of these is caught without being listed.
+_DATABASE_FIXTURES = frozenset(
+    {"database", "clean_tables", "_reset_engine", "session", "client", "case_id", "investigated"}
+)
+
+
+def pytest_collection_modifyitems(items):
+    """Marks the integration tests, from what they ask for rather than by hand.
+
+    The suite is two suites wearing one name. Around half the files touch a
+    real database - they upload workbooks, run rounds, and read back what was
+    stored - and they are most of the wall clock. The rest are arithmetic,
+    parsing and rule logic, and they finish in seconds.
+
+    Running them together means a change to a VAT calculation waits behind an
+    end-to-end round, which is how a suite stops being something anybody runs
+    while they work. Separated, ``pytest -m "not db"`` is the loop and the full
+    run is what happens before a push.
+
+    Derived rather than declared, and that is the whole point. A marker written
+    on a test by hand is correct until somebody adds a fixture to it, at which
+    point the test quietly runs against a database in a suite that claims not
+    to - or worse, is dropped from the fast run while still appearing to be in
+    it. Asking what the test actually requests cannot drift from what it does.
+
+    Nothing is excluded by default. The full suite is still the full suite; the
+    marker only makes the split selectable.
+    """
+    for item in items:
+        if _DATABASE_FIXTURES & set(getattr(item, "fixturenames", ())):
+            item.add_marker(pytest.mark.db)

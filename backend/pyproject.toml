@@ -86,6 +86,12 @@ markers = [
     # only meaningful with a real model configured. Excluded from the default
     # run so the suite stays deterministic: `pytest -m eval` opts in.
     "eval: measures investigation quality against a configured model",
+    # Applied by conftest from the fixtures a test asks for, never written on a
+    # test by hand. A marker somebody has to remember to add is a marker that
+    # goes stale the first time a test grows a database fixture, and the cost
+    # of that staleness is a test silently dropped from the fast run while
+    # appearing to be in it.
+    "db: reaches a real database, and so is integration rather than unit",
 ]
 addopts = "-m 'not eval'"
 filterwarnings = [

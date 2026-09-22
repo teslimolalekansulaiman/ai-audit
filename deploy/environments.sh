@@ -158,12 +158,26 @@ case "${ENVIRONMENT}" in
     READING_MODEL=""
     RAG_MODEL=""
     REPORT_MODEL=""
-    # The lightest model the platform is pointed at. It invents a fictitious
-    # taxpayer for the new-case form and nothing else: no taxpayer data reaches
-    # it, nothing it returns is relied on, and every field it produces is
-    # editable in the form before a case exists. It needs to return a JSON
-    # object and that is the whole requirement.
-    DRAFTING_MODEL=""
+    # The lightest model the gateway serves. It invents a fictitious taxpayer
+    # for the new-case form and nothing else: no taxpayer data reaches it,
+    # nothing it returns is relied on, and every field it produces is editable
+    # in the form before a case exists. It needs to return a JSON object and
+    # that is the whole requirement.
+    #
+    # A name the gateway is known to serve, rather than one guessed at from the
+    # model already configured. If the form ever reports that the model could
+    # not be reached, this is the line to change, and what the gateway serves
+    # settles it:
+    #   curl -s "$LLM_BASE_URL/v1/models" -H "Authorization: Bearer $KEY"
+    #
+    # One thing to know before anyone sets LLM_TEMPERATURE. Nothing sets one
+    # today, which is why a Claude model is safe on this role at all: those
+    # models reject a sampling temperature outright, and a call carrying one
+    # returns 400. The capability list declares `temperature` so the setting
+    # could be used without a redeploy - so the day somebody uses it, this role
+    # needs its temperature dropped or its model changed, and the symptom will
+    # be every draft failing at once while the rest of the platform is fine.
+    DRAFTING_MODEL=claude-sonnet-4-6
     # Embeddings on the same gateway, which leaves nothing served locally and
     # so leaves no sidecar: 2 CPU and 2 GiB instead of 6 and 12, an image
     # without gigabytes of weights in it, a build of minutes instead of tens
