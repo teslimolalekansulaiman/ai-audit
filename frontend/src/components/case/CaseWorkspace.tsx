@@ -1,6 +1,8 @@
+import { useState } from 'react'
 import { CASE_TABS, DEFAULT_CASE_TAB, isInvestigationTab, type TabKey } from '../../navigation'
 import type { AuditCase } from '../../types'
 import { StatusBadge } from '../StatusBadge'
+import { CaseChat, CaseChatButton } from '../investigation/CaseChat'
 import { InvestigationWorkspace } from '../investigation/InvestigationWorkspace'
 import { DetailsTab } from './DetailsTab'
 import { StatusTab } from './StatusTab'
@@ -34,6 +36,27 @@ export function CaseWorkspace({ auditCase, tab, onSelectTab, onCaseChanged }: Ca
   const investigating = isInvestigationTab(tab)
   const activeSection = investigating ? 'investigation' : tab
 
+  /**
+   * The copilot panel, open across every section of the case.
+   *
+   * Here rather than inside the investigation because the questions worth
+   * asking come up wherever the auditor happens to be - reading the case
+   * details, looking at a reconciliation, writing to the taxpayer - and a panel
+   * that only exists on one tab is one they have to navigate to, by which point
+   * they have left the thing that prompted the question.
+   *
+   * The composer's text lives here and not in the panel. `CaseChat` is written
+   * to be seeded: "ask about this issue" writes a question into the composer
+   * and opens the panel, rather than asking on the auditor's behalf, and the
+   * seed has to come from outside the panel for that to work.
+   *
+   * State is reset by the `key` on this component rather than by an effect
+   * watching the case id - see `App.tsx`. A half-typed question about one
+   * taxpayer must not be sitting in the box when the next case opens.
+   */
+  const [chatOpen, setChatOpen] = useState(false)
+  const [question, setQuestion] = useState('')
+
   return (
     <div className="mx-auto w-full max-w-[1200px] px-6 py-8 lg:px-8">
       <header className="flex flex-wrap items-start justify-between gap-4">
@@ -46,7 +69,10 @@ export function CaseWorkspace({ auditCase, tab, onSelectTab, onCaseChanged }: Ca
             {auditCase.taxType} desk audit · tax period {auditCase.taxPeriodFrom} to {auditCase.taxPeriodTo}
           </p>
         </div>
-        <StatusBadge status={auditCase.status} label={auditCase.statusLabel} />
+        <div className="flex shrink-0 items-center gap-3">
+          <CaseChatButton open={chatOpen} onToggle={() => setChatOpen((open) => !open)} />
+          <StatusBadge status={auditCase.status} label={auditCase.statusLabel} />
+        </div>
       </header>
 
       {/* The sidebar still groups the investigation first; this row leads with
@@ -89,6 +115,19 @@ export function CaseWorkspace({ auditCase, tab, onSelectTab, onCaseChanged }: Ca
           <StatusTab auditCase={auditCase} onCaseChanged={onCaseChanged} />
         )}
       </div>
+
+      {/* Round is left unset on purpose: the service reads that as the latest
+          round, which is what "where does this case stand" means. Pinning it to
+          a round the auditor happens to be viewing would answer questions about
+          a past one without saying so. */}
+      <CaseChat
+        caseId={auditCase.id}
+        round={null}
+        open={chatOpen}
+        question={question}
+        onQuestionChange={setQuestion}
+        onClose={() => setChatOpen(false)}
+      />
     </div>
   )
 }

@@ -580,6 +580,13 @@ function ReadingBlock({ shows }: { shows: FindingReading }) {
   return (
     <section className="space-y-3">
       <Block label="What is being read">
+        {/* The schedule's own column, and on rules 24 and 26 the only thing
+            separating them. */}
+        {shows.document ? (
+          <p className="mb-1.5 text-[11px] font-medium tracking-wide text-ink-faint uppercase">
+            {shows.document}
+          </p>
+        ) : null}
         <p className="text-ink">{shows.asking}</p>
         <p className="mt-1 text-xs text-ink-muted">
           Put to {shows.population || 'the population'}

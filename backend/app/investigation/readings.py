@@ -100,6 +100,24 @@ class ReadingRule:
         return self.row.number
 
     @property
+    def document(self) -> str:
+        """What the schedule applies this rule to, in the schedule's own words.
+
+        The column that tells two rules apart when their text does not. Rules
+        24 and 26 state the same test and the same action character for
+        character - "analyze whether the nature of imported purchases deducted
+        in the VAT return is related to the taxpayer's business activity" - and
+        differ only here: one is imports the border collected tax on, the other
+        imports cleared with the tax deferred to the return. Two different
+        populations and two different answers.
+
+        It was transcribed from the start and read by nothing, so the screen
+        showed the two rules as identical and an auditor reasonably concluded
+        one of them was a duplicate to be deleted.
+        """
+        return self.row.document
+
+    @property
     def instrument(self) -> str:
         return rule_schedule.INSTRUMENT if self.row.articles else ""
 
@@ -386,6 +404,7 @@ async def view(session, case_id) -> list:
             S.ReadingRuleOut(
                 number=rule.number,
                 title=rule.title,
+                document=rule.document,
                 instrument=rule.instrument,
                 article=rule.article,
                 rule_text=rule.rule_text,
