@@ -209,6 +209,21 @@ spec:
             # otherwise it is dropped before the call and the omission traced.
             - name: LLM_REASONING_EFFORT
               value: "${REASONING_EFFORT}"
+            # Audit reasoning. Blank: the default model serves it.
+            - name: LLM_ROLE_AUDIT_REASONING_MODEL
+              value: "${REASONING_MODEL}"
+            # Document analysis. Blank: the default model serves it.
+            - name: LLM_ROLE_DOCUMENT_ANALYSIS_MODEL
+              value: "${READING_MODEL}"
+            # Answering from retrieved regulation. Blank: the default model serves it.
+            - name: LLM_ROLE_RAG_GENERATION_MODEL
+              value: "${RAG_MODEL}"
+            # Drafting prose an auditor signs. Blank: the default model serves it.
+            - name: LLM_ROLE_REPORT_GENERATION_MODEL
+              value: "${REPORT_MODEL}"
+            # Inventing sample material. Blank: the default model serves it.
+            - name: LLM_ROLE_SAMPLE_DRAFTING_MODEL
+              value: "${DRAFTING_MODEL}"
             - name: LLM_CONTEXT_WINDOW
               value: "${CONTEXT_LENGTH}"
             - name: LLM_MAX_OUTPUT_TOKENS

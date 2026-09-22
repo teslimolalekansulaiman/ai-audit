@@ -31,6 +31,7 @@ class TestRoleResolution:
             llm_role_document_analysis_model="humain-vision",
             llm_role_rag_generation_model="humain-rag",
             llm_role_report_generation_model="humain-writer",
+            llm_role_sample_drafting_model="humain-small",
             llm_embedding_model="humain-embed",
         )
         assert {role: settings.resolve_model(role).model for role in ModelRole} == {
@@ -38,8 +39,24 @@ class TestRoleResolution:
             ModelRole.DOCUMENT_ANALYSIS: "humain-vision",
             ModelRole.RAG_GENERATION: "humain-rag",
             ModelRole.REPORT_GENERATION: "humain-writer",
+            ModelRole.SAMPLE_DRAFTING: "humain-small",
             ModelRole.EMBEDDING: "humain-embed",
         }
+
+    def test_every_role_is_covered_by_that(self):
+        """The test above names each role, so it fails when one is added - which
+        is what caught SAMPLE_DRAFTING. This says so out loud, because the
+        failure it produces reads as a broken assertion rather than as a
+        reminder that a new role needs a variable to reach it."""
+        named = {
+            ModelRole.AUDIT_REASONING,
+            ModelRole.DOCUMENT_ANALYSIS,
+            ModelRole.RAG_GENERATION,
+            ModelRole.REPORT_GENERATION,
+            ModelRole.SAMPLE_DRAFTING,
+            ModelRole.EMBEDDING,
+        }
+        assert named == set(ModelRole), "a role was added; give it a variable above"
 
     def test_role_override_json_sets_more_than_the_model(self):
         settings = humain(

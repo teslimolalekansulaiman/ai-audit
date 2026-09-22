@@ -37,6 +37,13 @@ const EMPTY: IngestMetadata = {
 const inputClass =
   'w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800 focus:border-brand-500 focus:ring-1 focus:ring-brand-500 focus:outline-none'
 
+const STATUSES = [
+  { value: 'ACTIVE', label: 'Active — in force' },
+  { value: 'DRAFT', label: 'Draft — not yet in force' },
+  { value: 'SUPERSEDED', label: 'Superseded — replaced by a later version' },
+  { value: 'REPEALED', label: 'Repealed — no longer law' },
+]
+
 function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
     <label className="block">
@@ -167,6 +174,14 @@ export function IngestPanel({ onIngested }: { onIngested: () => void }) {
                 onChange={(event) => set({ jurisdiction: event.target.value })}
               />
             </Field>
+            <Field label="Source URL" hint="Where this text was obtained. What a reviewer checks it against.">
+              <input
+                className={inputClass}
+                value={metadata.sourceUrl}
+                placeholder="https://zatca.gov.sa/..."
+                onChange={(event) => set({ sourceUrl: event.target.value })}
+              />
+            </Field>
             <Field label="Language" hint="Left blank, it is detected from the text.">
               <select
                 className={inputClass}
@@ -184,6 +199,19 @@ export function IngestPanel({ onIngested }: { onIngested: () => void }) {
                 value={metadata.version}
                 onChange={(event) => set({ version: event.target.value })}
               />
+            </Field>
+            <Field label="Status" hint="Only ACTIVE versions are preferred when matching a period.">
+              <select
+                className={inputClass}
+                value={metadata.status}
+                onChange={(event) => set({ status: event.target.value })}
+              >
+                {STATUSES.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
             </Field>
             <Field label="Supersedes version" hint="The version this one replaces, if any.">
               <input
@@ -217,6 +245,22 @@ export function IngestPanel({ onIngested }: { onIngested: () => void }) {
               />
             </Field>
           </div>
+
+          <label className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2.5 text-xs text-slate-600">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={metadata.authoritativeLanguage}
+              onChange={(event) => set({ authoritativeLanguage: event.target.checked })}
+            />
+            <span>
+              <span className="font-medium text-slate-800">This language governs.</span> Tick it for
+              the text that prevails where two languages of the same instrument disagree — in Saudi
+              Arabia, the Arabic. Both are stored and both are citable; this says which one settles a
+              reading, and nothing infers it, because which language governs is a property of the
+              instrument rather than of the file.
+            </span>
+          </label>
 
           <Field label="Notes" hint="Where the dates and the version label came from.">
             <textarea

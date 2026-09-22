@@ -10,6 +10,25 @@ import os
 TEST_DATABASE_URL = os.environ.get(
     "TEST_DATABASE_URL", "postgresql+psycopg://audit@127.0.0.1:55432/audit_test"
 )
+
+#: One database per xdist worker, and the suite does not work without it.
+#:
+#: Every test starts by emptying the tables it is about to use. Under `-n 4`
+#: that is four processes emptying the same tables while the other three are
+#: mid-test, so rows vanish underneath assertions and the failures move around
+#: between runs - which reads as flakiness and is not. Separate databases make
+#: the isolation the fixtures already assume actually true.
+#:
+#: Appended here rather than in the fixture because DATABASE_URL is read below
+#: at import time: app modules build their engine when they are imported, and a
+#: worker that decided its database later would already have connected to the
+#: wrong one. PYTEST_XDIST_WORKER is set by the plugin in each worker's
+#: environment before any of this runs, and is absent in a single-process run,
+#: which then uses the database it always did.
+_WORKER = os.environ.get("PYTEST_XDIST_WORKER", "")
+if _WORKER:
+    TEST_DATABASE_URL = f"{TEST_DATABASE_URL}_{_WORKER}"
+
 # Must be set before app modules import, since the engine is built at import time.
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 # The offline adapter keeps the API tests credential-free.
@@ -237,3 +256,42 @@ async def investigated(client, case_id, pack) -> str:
     response = await client.post(f"/api/cases/{case_id}/investigation/rounds", json={"trigger": "INITIAL"})
     assert response.status_code == 201, response.text
     return case_id
+
+
+#: Fixtures that mean a test reaches the database.
+#:
+#: Every one of them ends at ``clean_tables``, which truncates and is the
+#: expensive part; naming the ones above it as well makes the intent legible
+#: without having to trace the chain each time. pytest resolves the chain
+#: anyway - ``fixturenames`` holds what a test asks for *and* what those ask
+#: for - so a new fixture built on any of these is caught without being listed.
+_DATABASE_FIXTURES = frozenset(
+    {"database", "clean_tables", "_reset_engine", "session", "client", "case_id", "investigated"}
+)
+
+
+def pytest_collection_modifyitems(items):
+    """Marks the integration tests, from what they ask for rather than by hand.
+
+    The suite is two suites wearing one name. Around half the files touch a
+    real database - they upload workbooks, run rounds, and read back what was
+    stored - and they are most of the wall clock. The rest are arithmetic,
+    parsing and rule logic, and they finish in seconds.
+
+    Running them together means a change to a VAT calculation waits behind an
+    end-to-end round, which is how a suite stops being something anybody runs
+    while they work. Separated, ``pytest -m "not db"`` is the loop and the full
+    run is what happens before a push.
+
+    Derived rather than declared, and that is the whole point. A marker written
+    on a test by hand is correct until somebody adds a fixture to it, at which
+    point the test quietly runs against a database in a suite that claims not
+    to - or worse, is dropped from the fast run while still appearing to be in
+    it. Asking what the test actually requests cannot drift from what it does.
+
+    Nothing is excluded by default. The full suite is still the full suite; the
+    marker only makes the split selectable.
+    """
+    for item in items:
+        if _DATABASE_FIXTURES & set(getattr(item, "fixturenames", ())):
+            item.add_marker(pytest.mark.db)
