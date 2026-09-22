@@ -212,6 +212,9 @@ class RoundSummary(Model):
     started_at: datetime
     finished_at: datetime | None
     summary: dict
+    #: Seconds per phase, in the order they ran. Empty on a round that ran
+    #: before this was measured, which means not measured rather than instant.
+    phase_seconds: dict = {}
 
 
 class ReadingAnswer(Model):

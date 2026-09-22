@@ -205,6 +205,9 @@ export interface EvidenceDocument {
 export interface RoundSummary {
   id: string; roundNumber: number; trigger: string; status: string
   startedAt: string; finishedAt: string | null; summary: Record<string, string | number>
+  /** Seconds per phase, in the order they ran. Empty on a round that ran
+   *  before this was measured - which means not measured, not instant. */
+  phaseSeconds: Record<string, number>
 }
 
 export interface Readiness {
