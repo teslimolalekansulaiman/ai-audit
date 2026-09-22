@@ -286,6 +286,32 @@ class TestWhatItChases:
         standing = await clocks.for_case(session, uuid.UUID(str(case_id)))
         assert standing[0].state is ResponseState.FIRST_REMINDER_DUE
 
+    async def test_a_draft_for_one_request_does_not_discard_anothers(self, session, case_id):
+        # A case runs one clock per request. Superseding by rung alone would
+        # quietly throw away the letter still waiting to go on the first ask
+        # the moment the second ask reached the same rung.
+        first = await _sent_request(session, case_id, number="REQ-001", days_ago=25)
+        second = await _sent_request(session, case_id, number="REQ-002", days_ago=22)
+        one, _ = await service.draft_reminder(session, uuid.UUID(str(case_id)), first.id)
+        await session.commit()
+        two, _ = await service.draft_reminder(session, uuid.UUID(str(case_id)), second.id)
+        await session.commit()
+
+        await session.refresh(one)
+        assert one.status is CorrespondenceStatus.DRAFT, "the first request's draft still has to go out"
+        assert two.status is CorrespondenceStatus.DRAFT
+
+    async def test_redrafting_the_same_rung_replaces_its_own_draft(self, session, case_id):
+        request = await _sent_request(session, case_id)
+        one, _ = await service.draft_reminder(session, uuid.UUID(str(case_id)), request.id)
+        await session.commit()
+        two, _ = await service.draft_reminder(session, uuid.UUID(str(case_id)), request.id)
+        await session.commit()
+
+        await session.refresh(one)
+        assert one.status is CorrespondenceStatus.SUPERSEDED
+        assert two.version == 2
+
     async def test_it_hangs_off_the_request_it_chases(self, session, case_id):
         request = await _sent_request(session, case_id)
         record, _ = await service.draft_reminder(session, uuid.UUID(str(case_id)), request.id)

@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import and_, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -4505,10 +4505,16 @@ async def draft_reminder(
         request_id=request_id,
         due_at=due_at or standing.next_action_on,
         reminder_number=number,
-        # Superseding only an unsent draft of the same rung. The first reminder
-        # was sent and is part of what the taxpayer was told; a second draft
-        # does not replace it.
-        supersede_filter=Correspondence.reminder_number == number,
+        # Superseding only an unsent draft of the same rung on the same
+        # request. Two things it deliberately does not touch: the first
+        # reminder, which was sent and is part of what the taxpayer was told,
+        # and the same rung on another request - a case runs one clock per
+        # request, and drafting for the second ask must not quietly discard the
+        # letter still waiting to go on the first.
+        supersede_filter=and_(
+            Correspondence.reminder_number == number,
+            Correspondence.request_id == request_id,
+        ),
     )
     return record, ""
 
