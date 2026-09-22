@@ -31,8 +31,13 @@ class TestReferenceEndpoints:
             "DOCUMENTS_RECEIVED_ANALYSIS",
             "TECHNICAL_ASSESSMENT",
             "AUDIT_REPORT_CREATION",
+            # The end of the ladder, and last on purpose. Without it every
+            # completed audit sits at "Audit Report Creation" for the rest of
+            # time, and a finished case and one still being drafted are the
+            # same row in the caseload.
+            "CASE_CLOSED",
         ]
-        assert [item["step"] for item in body] == [1, 2, 3, 4, 5, 6]
+        assert [item["step"] for item in body] == [1, 2, 3, 4, 5, 6, 7]
         assert body[2]["label"] == "Auditor Requested Documents"
 
     async def test_team_roster_carries_titles_and_caseloads(self, client):
