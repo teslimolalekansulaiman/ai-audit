@@ -33,14 +33,12 @@ import re
 
 SRC = pathlib.Path(__file__).resolve().parents[2] / "frontend" / "src"
 
-#: Reachable from no other file, and known to be so.
-#:
-#: One entry, and it earns it by being superseded rather than unfinished.
-#: `IssuePanel` was the decision panel before `IssueDetailPanel` replaced it;
-#: what it offers is offered better elsewhere, and the file is a leftover rather
-#: than a feature waiting to be connected. Deleting it is a judgement for
-#: whoever owns that screen, so it is named here instead of quietly passing.
-SUPERSEDED: frozenset[str] = frozenset({"IssuePanel"})
+#: There is no allow-list, and that is deliberate. This rule carried one entry
+#: for a while - `IssuePanel`, the decision panel `IssueDetailPanel` replaced -
+#: and an exception for a file nobody would ever open again is how a guard
+#: turns into a list of the things it ignores. The file was deleted instead.
+#: A component that genuinely has to stay unreachable can re-argue for the
+#: mechanism; an empty set sitting here ready to be filled cannot.
 
 _EXPORTED = re.compile(r"^export function ([A-Z]\w*)", re.M)
 _NAMED_IMPORT = re.compile(r"import\s+(?:type\s+)?\{([^}]*)\}\s+from", re.S)
@@ -69,9 +67,7 @@ def _survey() -> tuple[dict[str, str], set[str]]:
 
 def test_every_component_that_fetches_is_rendered_by_something() -> None:
     exported, imported = _survey()
-    unreachable = {
-        name: where for name, where in exported.items() if name not in imported and name not in SUPERSEDED
-    }
+    unreachable = {name: where for name, where in exported.items() if name not in imported}
 
     assert unreachable == {}, (
         "these call the API and nothing renders them, so the endpoints behind "
