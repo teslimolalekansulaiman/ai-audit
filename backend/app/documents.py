@@ -1,7 +1,9 @@
-"""Evidence attached to a case.
+"""Evidence attached to a case: reading it back, and taking it off.
 
-Auditors attach the taxpayer's Excel workbooks here. Each upload is validated as
-a real workbook before it enters the evidence trail.
+Attaching happens in :mod:`app.investigation.ingestion`, which classifies every
+worksheet of every workbook as it arrives. There was a second, older route here
+that stored a file without looking inside it at all; it is gone, because a file
+whose contents nobody read is a file nobody can say is in the right place.
 """
 
 import uuid
@@ -9,49 +11,7 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .domain.documents import DocumentPack
-from .domain.spreadsheet import checksum, inspect_workbook
-from .models import AuditCase, CaseDocument
-from .services import ConflictError
-
-
-async def attach_document(
-    session: AsyncSession, case: AuditCase, *, filename: str, content_type: str, data: bytes
-) -> CaseDocument:
-    """Validates and stores one workbook. Raises on a non-workbook or a duplicate."""
-    info = inspect_workbook(filename, data)
-    digest = checksum(data)
-
-    # Scoped the way the index is: among documents that are still live, and
-    # only against ones facing the same way. A blank schedule that went out to
-    # the taxpayer and the same workbook coming back are one file by checksum
-    # and two different facts.
-    existing = await session.scalar(
-        select(CaseDocument).where(
-            CaseDocument.case_id == case.id,
-            CaseDocument.sha256 == digest,
-            CaseDocument.superseded_by.is_(None),
-            CaseDocument.pack != DocumentPack.OUTBOUND,
-        )
-    )
-    if existing is not None:
-        raise ConflictError(
-            f"'{existing.filename}' has already been attached to this case (identical contents)."
-        )
-
-    document = CaseDocument(
-        case_id=case.id,
-        filename=filename,
-        content_type=content_type or "application/octet-stream",
-        size_bytes=len(data),
-        sha256=digest,
-        sheet_names=list(info.sheet_names),
-        total_rows=info.total_rows,
-        data=data,
-    )
-    session.add(document)
-    await session.flush()
-    return document
+from .models import CaseDocument
 
 
 async def list_documents(session: AsyncSession, case_id: uuid.UUID) -> list[CaseDocument]:

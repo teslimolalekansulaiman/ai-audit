@@ -270,6 +270,15 @@ class SheetClassification:
     data_rows: int
     #: Runners-up, so the auditor can see what else it might have been.
     alternatives: tuple[tuple[DocumentKind, float], ...] = ()
+    #: Every kind this sheet's own contents support, at the same bar
+    #: :func:`check_consistency` measures a stated kind against.
+    #:
+    #: Carried here so the upload path can ask whether the card a file was
+    #: dropped on is supported without reading the workbook a second time, and
+    #: - more importantly - without a second scorer. Two scorers would
+    #: eventually disagree, and the disagreement would surface as the platform
+    #: objecting to a kind it had just proposed itself.
+    supports: frozenset[DocumentKind] = frozenset()
 
     @property
     def confident(self) -> bool:
@@ -333,6 +342,7 @@ def classify_sheet(name: str, rows: list[list[object]], *, position: int = 0) ->
 
     ranked = sorted(scores.items(), key=lambda entry: entry[1][0], reverse=True)
     best, (confidence, reason) = ranked[0]
+    supports = frozenset(kind for kind, (score, _) in scores.items() if score >= SUPPORTED)
     header_row = find_header_row(rows, best) if best in _REGISTERS else _concept_header_row(rows, best)
     data_rows = max(len(populated) - (0 if header_row is None else header_row + 1), 0)
     alternatives = tuple((kind, round(score, 2)) for kind, (score, _) in ranked[1:4] if score > 0.2)
@@ -352,6 +362,7 @@ def classify_sheet(name: str, rows: list[list[object]], *, position: int = 0) ->
             header_row=header_row,
             data_rows=data_rows,
             alternatives=alternatives,
+            supports=supports,
         )
 
     return SheetClassification(
@@ -363,6 +374,7 @@ def classify_sheet(name: str, rows: list[list[object]], *, position: int = 0) ->
         header_row=header_row,
         data_rows=data_rows,
         alternatives=alternatives,
+        supports=supports,
     )
 
 
@@ -570,6 +582,15 @@ class Consistency(StrEnum):
     #: Nothing to check against: no structural signature for this kind, or the
     #: sheet is too thin to say. Not a problem, and never blocks.
     UNVERIFIED = "UNVERIFIED"
+    #: There was something to check against, and the sheet does not support the
+    #: claim - without arguing for anything else either.
+    #:
+    #: Kept apart from UNVERIFIED because the two are the distinction this whole
+    #: engine is built on: one is "nothing was checked", the other is "it was
+    #: checked and found nothing". Reported as one, a VAT return dropped on the
+    #: sales register card is indistinguishable from a contract nobody can
+    #: check, and the first has to be answered while the second must not be.
+    UNSUPPORTED = "UNSUPPORTED"
     #: The structure positively argues for something else.
     CONTRADICTED = "CONTRADICTED"
 
@@ -586,7 +607,15 @@ class ConsistencyReport:
 
     @property
     def blocks(self) -> bool:
-        return self.verdict is Consistency.CONTRADICTED
+        """Whether this has to be answered rather than clicked past.
+
+        Both of the verdicts that looked. A contradiction names what the sheet
+        reads as instead; an unsupported claim names nothing, and is the weaker
+        objection - but it is still an objection, because the alternative is
+        filing a document on somebody's say-so about a file they have not
+        opened. Neither is a veto: an auditor overrules either by saying why.
+        """
+        return self.verdict in (Consistency.CONTRADICTED, Consistency.UNSUPPORTED)
 
     def as_dict(self) -> dict:
         return {
@@ -653,11 +682,32 @@ def check_consistency(name: str, rows: list[list[object]], stated: DocumentKind)
             Consistency.CONSISTENT, stated, own_reason or f"The sheet reads as {_name(stated)}."
         )
 
+    if not scores:
+        return ConsistencyReport(
+            Consistency.UNSUPPORTED,
+            stated,
+            (
+                f"This sheet could not be read as any document type the engine knows, so "
+                f"nothing in it says it is a {_name(stated)}. Record why it should be read "
+                f"as a {_name(stated)} anyway, or set the sheet aside."
+            ),
+        )
+
+    # What it does read as, weakly, rather than an assertion that it reads as
+    # nothing. A sheet scoring 0.25 as a VAT return is not silent about itself;
+    # it is just too quiet to act on, and telling the auditor "it does not read
+    # as anything else" when it does would be the platform misreporting its own
+    # evidence at the one moment somebody is relying on it.
+    if others:
+        closest = f"The strongest reading is {_name(others[0][0])}, too weak to act on: {others[0][2]}."
+    else:
+        closest = f"Its own strongest signal is too weak to act on: {own_reason}."
+
     return ConsistencyReport(
-        Consistency.UNVERIFIED,
+        Consistency.UNSUPPORTED,
         stated,
         (
-            f"The sheet does not clearly read as {_name(stated)}, but it does not "
-            "read as anything else either."
+            f"Nothing in this sheet's columns says it is a {_name(stated)}. {closest} "
+            f"Record why it should be read as a {_name(stated)} anyway, or choose another type."
         ),
     )

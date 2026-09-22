@@ -325,9 +325,32 @@ async def _slot(client, case_id, kind: str) -> dict:
     return next(s for s in response.json()["pack"] if s["document_kind"] == kind)
 
 
+async def _settle_held(client, case_id, kind: str) -> None:
+    """Files any sheet the upload held, the way an auditor would.
+
+    A file whose columns bind to nothing supports no kind, so the card it was
+    dropped on is not taken on trust - see
+    :mod:`app.investigation.ingestion`. These rows are deliberately unbindable,
+    which is the whole point of the screen under test, so the auditor says the
+    card was right and why, and the sheet goes on to the mapping question it
+    was always going to raise.
+    """
+    summary = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
+    for sheet in summary.get("unassigned", []):
+        response = await client.patch(
+            f"/api/cases/{case_id}/investigation/documents/sheets/{sheet['id']}",
+            json={
+                "document_kind": kind,
+                "override_reason": "Confirmed with the taxpayer; the columns are theirs to name.",
+            },
+        )
+        assert response.status_code == 200, response.text
+
+
 async def _open_sheet(client, case_id, kind: str) -> dict:
     rows, _, _ = OPEN_REQUIRED[kind]
     await _upload(client, case_id, kind, f"{kind.lower()}.xlsx", _book(rows))
+    await _settle_held(client, case_id, kind)
     await _confirm_sheets(client, case_id)
     view = await _mappings(client, case_id)
     return next((s for s in view["sheets"] if s["document_kind"] == kind), {})

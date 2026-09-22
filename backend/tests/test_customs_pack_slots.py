@@ -363,12 +363,19 @@ class TestTheReturnSlotSaysWhatItCouldNotRead:
         assert slot["parse_status"] == "PARSED", slot["parse_error"]
         assert "Widget levy recovered from agents" in slot["unmapped_columns"]
 
-    async def test_a_sheet_that_is_not_a_return_says_which_sheet_and_what_was_on_it(
-        self, client, case_id
-    ):
+    async def test_a_sheet_that_is_not_a_return_never_reaches_the_slot(self, client, case_id):
         """The wrong tab of a return workbook and a return the parser cannot
-        follow need opposite actions, and the message has to separate them."""
-        await _attach(
+        follow need opposite actions, and they are now separated a step earlier.
+
+        This used to be answered by the parse: the ledger tab was filed as the
+        return, the parser failed on it, and the slot explained the wreckage.
+        It is a better answer to not file it. Nothing in a sheet of account
+        balances says it is a VAT return, so the card it was dropped on is put
+        back to the auditor while it can still be corrected in one click -
+        rather than after a Critical has been raised against a population that
+        was never the return.
+        """
+        response = await _attach(
             client,
             case_id,
             _sheet(
@@ -381,10 +388,14 @@ class TestTheReturnSlotSaysWhatItCouldNotRead:
             ),
             kind="VAT_RETURN",
         )
-        slot = _slot(await _summary(client, case_id), "VAT_RETURN")
-        assert slot["parse_status"] == "FAILED"
-        assert "Cover" in slot["parse_error"]
-        assert "Revenue - trading" in slot["parse_error"]
+
+        sheet = response["detected"][0]
+        assert sheet["document_kind"] is None, "it must not be filed as the return"
+        assert "Filed as vat return" in sheet["reason"]
+        assert "trial balance" in sheet["reason"], "and it says what the sheet does read as"
+
+        summary = await _summary(client, case_id)
+        assert [held["sheet_name"] for held in summary["unassigned"]] == ["Cover"]
 
 
 #: A statement as a bank publishes one: a title block above the headers, the
