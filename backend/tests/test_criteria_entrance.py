@@ -22,13 +22,34 @@ from app.ai import sweep
 from app.ai.sweep import Criteria, Label, Line, apply_criteria, classify
 
 
+class _Batches(list):
+    """The batches a classifier sent, indexable as before, plus their roles.
+
+    A list subclass rather than a second fixture: every test here already reads
+    ``seen[0]["lines"]``, and the role is a property of the same call.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.roles: list = []
+
+
 @pytest.fixture
 def seen(monkeypatch):
-    """Every batch the classifier would have sent to a model."""
-    sent: list[dict] = []
+    """Every batch the classifier would have sent to a model, and to which role.
 
-    async def _complete(llm, template, *, case_ref, agent, fields):
+    The role is captured rather than ignored because it is now a decision. The
+    three sweep stages no longer share one model: screening an article and
+    decomposing it into rules are judgement about what a provision requires,
+    while applying those rules to forty register lines is not, and only the
+    last one moved. A batch sent to the reasoning model would be that decision
+    silently undone, and nothing else here would notice.
+    """
+    sent = _Batches()
+
+    async def _complete(llm, template, *, case_ref, agent, fields, role=None):
         sent.append(fields)
+        sent.roles.append(role)
         return {
             "lines": [
                 {"ref": ref, "label": "ENGAGES", "reason": "because"}
@@ -123,7 +144,7 @@ class TestNothingBetweenThemKnowsWhatALineMayBe:
     async def test_a_line_the_model_did_not_answer_for_is_unclear(self, monkeypatch):
         """Rule 2 at row granularity, and it must survive the new entrance."""
 
-        async def _complete(llm, template, *, case_ref, agent, fields):
+        async def _complete(llm, template, *, case_ref, agent, fields, role=None):
             return {"lines": []}
 
         monkeypatch.setattr(sweep, "_complete", _complete)
@@ -132,10 +153,31 @@ class TestNothingBetweenThemKnowsWhatALineMayBe:
         assert found[0].reason
 
     async def test_a_verdict_for_a_line_that_was_never_sent_is_dropped(self, monkeypatch):
-        async def _complete(llm, template, *, case_ref, agent, fields):
+        async def _complete(llm, template, *, case_ref, agent, fields, role=None):
             return {"lines": [{"ref": "GHOST", "label": "ENGAGES", "reason": "invented"}]}
 
         monkeypatch.setattr(sweep, "_complete", _complete)
         found = await apply_criteria(None, "CASE-1", ASKING, [line("A", "x")], ())
         assert [v.ref for v in found] == ["A"]
         assert found[0].label is Label.UNCLEAR
+
+
+class TestWhichModelTheLinesGoTo:
+    """The classifier's stage, and only the classifier's, is on its own role."""
+
+    async def test_every_batch_goes_to_the_classification_role(self, seen):
+        from app.llm import ModelRole
+
+        await apply_criteria(None, "CASE-1", ASKING, [line("A", "x"), line("B", "y")], ())
+        assert seen.roles
+        assert set(seen.roles) == {ModelRole.CLASSIFICATION}
+
+    async def test_the_second_pass_goes_to_the_same_one(self, seen):
+        """apply_criteria asks again for the lines nobody answered. A register's
+        hardest lines being classified by a different model than its easy ones
+        would be a difference nothing reports."""
+        from app.llm import ModelRole
+
+        await apply_criteria(None, "CASE-1", ASKING, [line(f"L{i}", "x") for i in range(60)], ())
+        assert len(seen.roles) >= 2, "more than one batch, so more than one call"
+        assert set(seen.roles) == {ModelRole.CLASSIFICATION}

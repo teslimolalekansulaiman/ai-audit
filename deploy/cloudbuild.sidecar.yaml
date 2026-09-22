@@ -166,6 +166,7 @@ substitutions:
   _RAG_MODEL: ''
   _REPORT_MODEL: ''
   _DRAFTING_MODEL: ''
+  _CLASSIFY_MODEL: ''
   # How many HTTP requests one instance takes at once. This is a web server
   # concurrency: the app container serves the frontend, the uploads and the REST
   # API, and starving those to protect the model would be the wrong trade.
@@ -346,6 +347,7 @@ steps:
       - 'RAG_MODEL=${_RAG_MODEL}'
       - 'REPORT_MODEL=${_REPORT_MODEL}'
       - 'DRAFTING_MODEL=${_DRAFTING_MODEL}'
+      - 'CLASSIFY_MODEL=${_CLASSIFY_MODEL}'
       - 'CONCURRENCY=${_CONCURRENCY}'
       - 'CONTEXT_LENGTH=${_CONTEXT_LENGTH}'
       - 'DB_SECRET=${_DB_SECRET}'

@@ -131,7 +131,28 @@ MAX_PROVISIONS = 4
 #: unbounded: the work is embarrassingly parallel and a platform is not, and
 #: seventy simultaneous requests is how a sweep turns into a rate-limit error
 #: that looks like an article finding nothing.
-CONCURRENCY = 6
+#:
+#: Twelve, and six was not a measurement - it was the number chosen when this
+#: was the only concurrent thing in the platform. Enrichment has since run
+#: twelve hypotheses at a time against the same gateway without a refusal, and
+#: the two never overlap: the sweep is a phase of the round and enrichment is
+#: the phase after it, so twelve here is not twelve on top of anything.
+#:
+#: It is the largest phase by far. Measured on one deployment, classification
+#: was 76 calls at nineteen seconds - thirteen waves and four minutes, against
+#: a round that must finish inside the platform's ten-minute request timeout.
+#: Halving the waves is most of the margin.
+#:
+#: Note what this does not change: each call to _in_parallel takes its own
+#: semaphore, so two stages run one after another each get twelve rather than
+#: sharing it. Raising this is the way to add concurrency; running two stages
+#: at once would add the same amount while also putting two writers on one
+#: session, which is a different and worse problem.
+#:
+#: If the gateway starts refusing, this is the number to lower, and the
+#: refusals will be visible as errors against AUDIT_REASONING_MODEL on
+#: /llm/usage rather than as articles that found nothing.
+CONCURRENCY = 12
 
 
 async def _in_parallel(jobs: Sequence[Awaitable[Any]], limit: int = CONCURRENCY) -> list[Any]:
@@ -524,18 +545,24 @@ async def _complete(
     case_ref: str,
     agent: str,
     fields: dict[str, Any],
+    role: ModelRole = ModelRole.AUDIT_REASONING,
 ) -> dict[str, Any]:
     """One model call, returning parsed JSON.
 
     The stand-in adapter is refused rather than absorbed. A sweep that recorded
     every article as screened because a placeholder answered would be the exact
     false pass this module exists to prevent, and it would be invisible.
+
+    The role is the caller's because the three stages are not the same kind of
+    work. Screening an article and decomposing it into testable rules are
+    judgement about what a provision requires; applying those rules to forty
+    register lines is not, and it is eighty per cent of the calls.
     """
     from ..llm.reading import why_not_an_object
     from .investigator import StandInError
 
     result = await llm.complete(
-        role=ModelRole.AUDIT_REASONING,
+        role=role,
         messages=template.render(case_id=case_ref, **fields),
         requires=requires(Capability.JSON_OUTPUT),
         json_output=True,
@@ -1139,6 +1166,13 @@ async def _one_pass(
                         f"{line.ref} | {line.counterparty} | {line.description}" for line in batch
                     ),
                 },
+                # The one stage that is not judgement about an audit: criteria
+                # somebody else wrote, applied to forty short strings with the
+                # amounts already taken out. It is eighty per cent of a sweep's
+                # calls and the largest phase of a round, and on a reasoning
+                # model most of each call is spent thinking about a line that
+                # says "stationery".
+                role=ModelRole.CLASSIFICATION,
             )
             for batch in batches
         ]
