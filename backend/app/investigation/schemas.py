@@ -2384,6 +2384,50 @@ class DraftRequestBody(BaseModel):
     auditor_note: str = ""
 
 
+class DraftReminderBody(BaseModel):
+    """Draft the reminder that is next due on one request.
+
+    No reminder number. Which rung is next is a fact the record already holds,
+    and a caller choosing it could ask for a second reminder before a first -
+    which is a letter the taxpayer can dispute on its face.
+
+    No item list either, for the reason the follow-up gives: what is
+    outstanding is measured, not chosen.
+    """
+
+    #: Defaults to the next rung's own date, so the letter and the standard
+    #: agree without anybody retyping either.
+    due_at: date | None = None
+    auditor_note: str = ""
+
+
+class GrantExtensionBody(BaseModel):
+    """Agree a later date with the taxpayer, and move every rung to match."""
+
+    until: date
+    #: Required. "Extended" with no account of it is not an audit trail, and
+    #: the question anybody asks afterwards is who agreed to this and why.
+    reason: str = Field(min_length=1)
+
+
+class DeferFlagBody(BaseModel):
+    """Stop the flag interrupting. It does not resolve anything."""
+
+    until: date
+    reason: str = Field(min_length=1)
+
+
+class RecordContactBody(BaseModel):
+    """A contact that happened outside the platform - a call, a visit."""
+
+    occurred_on: date
+    #: How, with whom, and what was agreed.
+    note: str = Field(min_length=1)
+    #: Applied as an extension where one was agreed. Where none was, the clock
+    #: is untouched: a call that settled no date has bought no time.
+    new_date: date | None = None
+
+
 class DraftFollowUpBody(BaseModel):
     """Draft a chase letter from what the completeness comparison found open.
 

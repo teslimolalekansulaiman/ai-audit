@@ -31,6 +31,7 @@ from ..investigation import (
     bank_accounts,
     breakdown,
     chat_service,
+    clocks,
     completeness,
     deductibility_service,
     docx_template,
@@ -80,6 +81,7 @@ from ..investigation.models import (
     TaxpayerRequest,
 )
 from ..investigation.questions import DEDUCTIBILITY_QUESTION_KEY
+from ..investigation.sla import Thresholds
 from ..llm import LLMService
 from ..models import AuditCase, CaseDocument
 from ..observability import build_traced_llm_service
@@ -2078,6 +2080,119 @@ async def confirm_asked_for(
         raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail=str(error)) from error
     letter = await session.get(Correspondence, correspondence_id)
     return ask_review.reading_out(letter, reading)
+
+
+# ---------------------------------------------- the response standard
+@router.get("/response", response_model=list[S.ResponseClockOut])
+async def case_response_clocks(case_id: uuid.UUID, session: AsyncSession = Depends(get_session)):
+    """Where the taxpayer stands on every request on this case, oldest first.
+
+    Every request, not the worst one. The caseload row shows the worst because
+    it has a single cell; the case has room to show that the opening ask is at
+    day 63 and the additional one raised last month is at day 22, and an
+    auditor looking at the case needs both.
+    """
+    await _require_case(session, case_id)
+    standard = Thresholds.configured()
+    described = standard.describe()
+    found = await clocks.for_case(session, case_id, thresholds=standard)
+    return [S.ResponseClockOut.of(clock, described) for clock in found]
+
+
+@router.post(
+    "/requests/{request_id}/reminder",
+    response_model=S.CorrespondenceOut,
+    status_code=http_status.HTTP_201_CREATED,
+)
+async def draft_reminder(
+    case_id: uuid.UUID,
+    request_id: uuid.UUID,
+    payload: S.DraftReminderBody,
+    session: AsyncSession = Depends(get_session),
+):
+    """Drafts the reminder next due on one request.
+
+    A draft, like every letter this platform composes. Nothing is sent: the
+    auditor edits it, approves it and sends it, and the rung is only satisfied
+    once that has happened.
+
+    The corpus is built here rather than inside the composer, because retrieval
+    is configured at the edge - and because a second reminder on a deployment
+    with no corpus is still a letter worth sending, simply without the
+    paragraph quoting the obligation.
+    """
+    case = await _require_case(session, case_id)
+    llm, _ = build_traced_llm_service()
+    regulation = await rag_source.build(
+        session,
+        llm,
+        period_start=case.tax_period_from,
+        period_end=case.tax_period_to,
+        case_id=case.case_number,
+    )
+    record, reason = await service.draft_reminder(
+        session,
+        case_id,
+        request_id,
+        due_at=payload.due_at,
+        auditor_note=payload.auditor_note,
+        regulation=regulation,
+    )
+    if record is None:
+        raise HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail=reason)
+    await session.commit()
+    return await service._correspondence_out(session, record)
+
+
+@router.post("/requests/{request_id}/extension", response_model=list[S.ResponseClockOut])
+async def grant_extension(
+    case_id: uuid.UUID,
+    request_id: uuid.UUID,
+    payload: S.GrantExtensionBody,
+    actor: Actor,
+    session: AsyncSession = Depends(get_session),
+):
+    """Agrees a later date, and moves every rung of the standard with it."""
+    await _require_case(session, case_id)
+    request, reason = await service.grant_extension(session, case_id, request_id, payload, actor)
+    if request is None:
+        raise HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail=reason)
+    await session.commit()
+    return await case_response_clocks(case_id, session)
+
+
+@router.post("/requests/{request_id}/defer", response_model=list[S.ResponseClockOut])
+async def defer_response_flag(
+    case_id: uuid.UUID,
+    request_id: uuid.UUID,
+    payload: S.DeferFlagBody,
+    actor: Actor,
+    session: AsyncSession = Depends(get_session),
+):
+    """Stops the flag interrupting until a date. It resolves nothing."""
+    await _require_case(session, case_id)
+    request, reason = await service.defer_response_flag(session, case_id, request_id, payload, actor)
+    if request is None:
+        raise HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail=reason)
+    await session.commit()
+    return await case_response_clocks(case_id, session)
+
+
+@router.post("/requests/{request_id}/contact", response_model=list[S.ResponseClockOut])
+async def record_contact(
+    case_id: uuid.UUID,
+    request_id: uuid.UUID,
+    payload: S.RecordContactBody,
+    actor: Actor,
+    session: AsyncSession = Depends(get_session),
+):
+    """Records a call or a visit, and any date it settled."""
+    await _require_case(session, case_id)
+    request, reason = await service.record_contact(session, case_id, request_id, payload, actor)
+    if request is None:
+        raise HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail=reason)
+    await session.commit()
+    return await case_response_clocks(case_id, session)
 
 
 @router.post(

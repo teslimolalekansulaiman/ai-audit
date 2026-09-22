@@ -235,6 +235,11 @@ class Clock:
     outstanding: int = 0
     total: int = 0
     reminders_sent: tuple[int, ...] = ()
+    #: Which reminder went out, and on what date. The numbers alone answer the
+    #: ladder; the dates are what the next letter has to quote back, and a
+    #: letter that cannot say "our reminder of 29 August" is one the taxpayer
+    #: cannot check against their own record.
+    reminders_on: tuple[tuple[int, date], ...] = ()
     extended_to: date | None = None
     extension_reason: str = ""
     snoozed_until: date | None = None
@@ -324,6 +329,7 @@ def clock(
             outstanding=facts.outstanding,
             total=facts.total,
             reminders_sent=reminders,
+            reminders_on=tuple(sorted(facts.reminder_dates.items())),
             due_on=facts.due_at,
             extended_to=facts.extension_until,
             extension_reason=facts.extension_reason,

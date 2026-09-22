@@ -18,6 +18,7 @@ taxpayer needs: what is being asked for, or what was found.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
@@ -141,6 +142,24 @@ class ChaseLine:
     #: file where it belongs, and a formal letter quoting a taxpayer's own email
     #: at them reads as an accusation rather than an acknowledgement.
     already_said: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class RetrievedProvision:
+    """A provision as the corpus returned it, ready to be quoted in a letter.
+
+    Carried in rather than looked up here, and never composed. A reference
+    written into this module would be a citation nobody retrieved, and article
+    numbering is the Board's to change: 64(1) and 64(2) were themselves amended
+    in 2024. Where the retrieval returns nothing, the caller passes nothing and
+    the letter simply has no such paragraph - which is the correct answer. An
+    issue is allowed to have no regulatory basis; it is not allowed to have one
+    we made up.
+    """
+
+    reference: str
+    text: str
+    citation_id: str = ""
 
 
 @dataclass(slots=True)
@@ -369,40 +388,19 @@ _ACKNOWLEDGED: dict[str, str] = {
 }
 
 
-def compose_completeness_follow_up(
-    case: CaseHeader,
-    lines: list[ChaseLine],
-    *,
-    due_at: date | None = None,
-    round_number: int | None = None,
-    auditor_note: str = "",
-) -> Draft:
-    """A follow-up asking only for what the record shows is still outstanding.
+def _chase_sections(lines: Sequence[ChaseLine]) -> list[str]:
+    """The outstanding items, in the three groups that ask different things.
 
-    Composed from the completeness comparison rather than from a request the
-    auditor has built by hand, which is what makes it worth having: the screen
-    already knows which three of eleven items have not arrived and which
-    schedule came back two columns short, and retyping that into a letter is
-    where a chase for something already received comes from.
-
-    Every sentence is still built from the case record. The two sections are
-    what the comparison measured; the acknowledgement lines are what the
-    taxpayer themselves told us, in our words rather than theirs. Nothing here
-    asserts a figure, a period or a regulation, because a completeness letter
-    has no business asserting any of them.
+    One builder for every letter that chases, because the groups are the point.
+    "You have not sent this" is wrong about the exchange when the taxpayer sent
+    a file and it was the return rather than the register, and a taxpayer who
+    did answer reads it as an accusation. A second copy of this logic in the
+    reminder composer would drift from this one, and the letter that drifts is
+    the one that goes out after two missed deadlines.
     """
-    period = _period_phrase(case)
     missing = [line for line in lines if line.reason is ChaseReason.NOT_RECEIVED]
     short = [line for line in lines if line.reason is ChaseReason.RETURNED_SHORT]
     misfiled = [line for line in lines if line.reason is ChaseReason.WRONG_DOCUMENT]
-
-    subject = f"Outstanding information - VAT audit {period}"
-
-    opening = (
-        f"Further to our previous correspondence in relation to the VAT audit for the period "
-        f"{period}, and having reviewed what has been received to date, the following items "
-        "remain outstanding."
-    )
 
     body: list[str] = []
     if missing:
@@ -445,6 +443,45 @@ def compose_completeness_follow_up(
                 body.append(f"   - {_ACKNOWLEDGED.get(line.already_said, '')}".rstrip(" -"))
             body.append("")
 
+    return body
+
+
+def compose_completeness_follow_up(
+    case: CaseHeader,
+    lines: list[ChaseLine],
+    *,
+    due_at: date | None = None,
+    round_number: int | None = None,
+    auditor_note: str = "",
+) -> Draft:
+    """A follow-up asking only for what the record shows is still outstanding.
+
+    Composed from the completeness comparison rather than from a request the
+    auditor has built by hand, which is what makes it worth having: the screen
+    already knows which three of eleven items have not arrived and which
+    schedule came back two columns short, and retyping that into a letter is
+    where a chase for something already received comes from.
+
+    Every sentence is still built from the case record. The two sections are
+    what the comparison measured; the acknowledgement lines are what the
+    taxpayer themselves told us, in our words rather than theirs. Nothing here
+    asserts a figure, a period or a regulation, because a completeness letter
+    has no business asserting any of them.
+    """
+    period = _period_phrase(case)
+    missing = [line for line in lines if line.reason is ChaseReason.NOT_RECEIVED]
+    short = [line for line in lines if line.reason is ChaseReason.RETURNED_SHORT]
+
+    subject = f"Outstanding information - VAT audit {period}"
+
+    opening = (
+        f"Further to our previous correspondence in relation to the VAT audit for the period "
+        f"{period}, and having reviewed what has been received to date, the following items "
+        "remain outstanding."
+    )
+
+    body = _chase_sections(lines)
+
     deadline = (
         f"Please provide the outstanding items by {due_at.isoformat()}."
         if due_at
@@ -484,6 +521,149 @@ def compose_completeness_follow_up(
             "returned_short": len(short),
             "round_number": round_number,
             "due_at": due_at.isoformat() if due_at else None,
+            "generator": "deterministic_template",
+        },
+    )
+
+
+#: What a reminder is called, by number. Two rather than a generated ordinal,
+#: because the standard has two rungs and a third reminder is not a thing this
+#: platform sends - at that point the auditor is asked to decide instead.
+_REMINDER_NAMES: dict[int, str] = {1: "Reminder", 2: "Second reminder"}
+
+
+def compose_reminder(
+    case: CaseHeader,
+    lines: list[ChaseLine],
+    *,
+    number: int,
+    request_number: str = "",
+    request_sent_on: date | None = None,
+    previous_reminders: Sequence[tuple[int, date]] = (),
+    due_at: date | None = None,
+    provisions: Sequence[RetrievedProvision] = (),
+    auditor_note: str = "",
+) -> Draft:
+    """A reminder against the service standard, chasing only what is still out.
+
+    The same three groups as the completeness follow-up, from the same builder,
+    because what is outstanding is the one thing a reminder must not get wrong.
+    A chase for a document that already arrived is the most damaging letter in
+    this process, and the list here is computed at the moment of drafting.
+
+    Two things separate this from a plain follow-up. It knows which rung of the
+    standard it is answering, so the letter can say that the first reminder went
+    out on a date and went unanswered - a fact the taxpayer can check and
+    dispute. And from the second rung it carries the taxpayer's obligation to
+    cooperate, quoted from what the retrieval returned.
+
+    Three rules the wording keeps:
+
+    * **Nothing implies the day counts came from the Regulations.** The letter
+      names dates, never intervals, because "you have had twenty days" next to a
+      quoted provision reads as a statutory deadline and there is not one.
+    * **The consequence is what the Regulations allow, not a threat.** The audit
+      may be concluded on the information available. No penalty is mentioned in
+      either reminder, because whether one arises is not settled by silence and
+      is not this letter's to assert.
+    * **A provision that was not retrieved does not appear.** Passing none
+      leaves the letter with no such paragraph at all, rather than a heading
+      over an apology.
+    """
+    if number not in _REMINDER_NAMES:
+        raise ValueError(
+            f"A reminder is the first or the second against the standard; got {number}. "
+            "Past the second rung the auditor decides rather than writes again."
+        )
+
+    period = _period_phrase(case)
+    name = _REMINDER_NAMES[number]
+    subject = f"{name} - outstanding information, VAT audit {period}"
+
+    reference = f"our information request {request_number}" if request_number else "our information request"
+    if request_sent_on:
+        reference += f" of {request_sent_on.isoformat()}"
+    earlier = [f"our reminder of {sent.isoformat()}" for _, sent in sorted(previous_reminders)]
+    opening = f"We refer to {reference}"
+    if earlier:
+        opening += " and to " + ", and to ".join(earlier)
+    opening += (
+        f", in relation to the VAT audit of {case.taxpayer_name} for the period {period}. "
+        "The following items remain outstanding."
+    )
+
+    blocks = [
+        Block("salutation", BlockKind.ASSERTION, f"Dear {case.taxpayer_name},"),
+        # An assertion, not framing: it states which letters went out and when,
+        # and the taxpayer is entitled to check those dates against their own
+        # record. A generator free to rephrase it is free to get them wrong.
+        Block("opening", BlockKind.ASSERTION, opening),
+        Block("items", BlockKind.ASSERTION, "\n".join(_chase_sections(lines)).rstrip()),
+        Block(
+            "trace",
+            BlockKind.FRAME,
+            "If any of the above has already been sent, please tell us when and how it was "
+            "sent and we will trace it at our end.",
+        ),
+    ]
+
+    if provisions:
+        quoted = ["Obligation to cooperate", ""]
+        for provision in provisions:
+            quoted.append(f"{provision.reference} - {provision.text}".strip(" -"))
+            quoted.append("")
+        blocks.append(Block("provisions", BlockKind.ASSERTION, "\n".join(quoted).rstrip()))
+
+    if auditor_note:
+        blocks.append(Block("auditor_note", BlockKind.ASSERTION, auditor_note))
+
+    blocks.append(
+        Block(
+            "deadline",
+            BlockKind.ASSERTION,
+            f"Please provide the outstanding items by {due_at.isoformat()}."
+            if due_at
+            else "Please provide the outstanding items without further delay.",
+        )
+    )
+
+    if number >= 2:
+        blocks.append(
+            Block(
+                "consequence",
+                BlockKind.ASSERTION,
+                "If no response is received, the audit may be concluded on the information available.",
+            )
+        )
+
+    blocks.extend(
+        [
+            Block(
+                "closing",
+                BlockKind.FRAME,
+                "Should any of the outstanding information be unavailable, please provide the "
+                "relevant explanation or supporting clarification.",
+            ),
+            Block("signature", BlockKind.ASSERTION, _signature(case)),
+        ]
+    )
+
+    return Draft(
+        subject=subject,
+        body=_render(blocks),
+        blocks=tuple(blocks),
+        provenance={
+            "composed_from": "response_standard",
+            "reminder_number": number,
+            "request_number": request_number,
+            "request_sent_on": request_sent_on.isoformat() if request_sent_on else None,
+            "previous_reminders": [sent.isoformat() for _, sent in sorted(previous_reminders)],
+            "outstanding": len(lines),
+            "due_at": due_at.isoformat() if due_at else None,
+            # Which provisions were quoted, by the id the corpus minted. Empty
+            # is a real value: it says the retrieval found nothing, which is
+            # different from nobody having asked.
+            "citations": [p.citation_id for p in provisions if p.citation_id],
             "generator": "deterministic_template",
         },
     )

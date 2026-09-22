@@ -3,13 +3,14 @@
 import asyncio
 import uuid
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
+from ..ai.regulation import RegulationSource, is_configured, null_source
 from ..domain.documents import (
     ATTACHABLE_KINDS,
     CORE_PACK,
@@ -34,6 +35,7 @@ from ..rules.rulebook import Phase, Rulebook, rulebook
 from ..rules.transactions import Comparison
 from ..rules.triangle import Triangle, triangle
 from . import (
+    clocks,
     completeness,
     deductibility_service,
     matching,
@@ -4291,30 +4293,21 @@ def _already_said(item: completeness.Asked) -> str:
     return next((stance for stance in _STANCE_PRIORITY if stance in stances), "")
 
 
-async def draft_completeness_follow_up(
-    session: AsyncSession,
-    case_id: uuid.UUID,
-    payload: S.DraftFollowUpBody,
-) -> tuple[Correspondence | None, str]:
-    """Composes a follow-up from what the completeness comparison found outstanding.
+def _chase_lines(result: completeness.Completeness) -> list[corr.ChaseLine]:
+    """What a chasing letter asks for, out of the completeness comparison.
 
-    Returns the draft and, where none was composed, the reason - which is a
-    real answer and the common one on a case where everything has arrived.
+    One builder for every letter that chases - the follow-up and both reminders
+    - because the one thing a reminder must never get wrong is what is still
+    outstanding. A second copy of this would drift from the first, and the
+    letter that drifts is the one that goes out after two missed deadlines
+    asking again for a register that arrived in August.
 
     Two states are deliberately never chased. An ask the checker could not
-    decide is one it says so about, and a letter written from the platform's own
-    uncertainty is one the auditor has to apologise for. An ask the taxpayer
-    answered in writing has been answered; whether the answer holds is the
+    decide is one it says so about, and a letter written from the platform's
+    own uncertainty is one the auditor has to apologise for. An ask the taxpayer
+    answered in writing has been answered; whether that answer holds is the
     audit, not a completeness chase.
     """
-    header = await _case_header(session, case_id)
-    if header is None:
-        return None, "This case has no taxpayer or period recorded, so no letter can be addressed."
-
-    result = await completeness.assess(session, case_id)
-    if result.not_run:
-        return None, result.not_run
-
     columns: dict[str, list[str]] = {}
     where: dict[str, str] = {}
     #: Asks something arrived against that turned out to be another document,
@@ -4373,6 +4366,333 @@ async def draft_completeness_follow_up(
                     already_said=_already_said(item),
                 )
             )
+
+    return lines
+
+
+#: What the second reminder asks the corpus for.
+#:
+#: A question about an obligation, never an article number. The provision that
+#: answers it is whatever the corpus holds for the period under audit, and a
+#: number written here would be a citation nobody looked up - the numbering is
+#: the Board's to change, and 64(1) and 64(2) were themselves amended in 2024.
+#: Where the retrieval answers nothing, the letter carries no such paragraph,
+#: which is the correct answer rather than a gap to be filled.
+COOPERATION_QUERY = (
+    "the taxable person's obligation to cooperate with an examination conducted by the "
+    "Authority, and to provide the information, records and accounting documents "
+    "requested during that examination"
+)
+
+#: How many provisions a reminder quotes. Two, because a letter that recites an
+#: entire article is one nobody reads, and the obligation is stated in two
+#: places - the duty itself, and the duty to hand over the files.
+_PROVISIONS_QUOTED = 2
+
+
+async def _cooperation_provisions(
+    regulation: RegulationSource | None,
+) -> list[corr.RetrievedProvision]:
+    """The obligation to cooperate, as the corpus states it.
+
+    Returns nothing where no corpus is configured, where the retrieval finds
+    nothing, or where a hit carries no reference to quote it under. All three
+    are the same answer to the letter: no such paragraph. Nothing is composed
+    from parts to fill the space.
+    """
+    source = regulation or null_source()
+    if not is_configured(source):
+        return []
+    hits = await source.search(COOPERATION_QUERY, top_k=_PROVISIONS_QUOTED)
+    return [
+        corr.RetrievedProvision(
+            reference=hit.reference,
+            text=hit.excerpt.strip(),
+            citation_id=hit.citation_id,
+        )
+        for hit in hits
+        if hit.reference and hit.excerpt.strip()
+    ]
+
+
+async def draft_reminder(
+    session: AsyncSession,
+    case_id: uuid.UUID,
+    request_id: uuid.UUID,
+    *,
+    due_at: date | None = None,
+    auditor_note: str = "",
+    regulation: RegulationSource | None = None,
+) -> tuple[Correspondence | None, str]:
+    """Drafts the reminder that is next due on one request.
+
+    The number is derived rather than asked for. An auditor cannot send a
+    second reminder before a first, and a screen that let them pick would make
+    that possible by mistyping; the next unsent rung is a fact the record
+    already holds. Past the second there is no third letter - the auditor is
+    asked to decide instead, which is the point of the standard.
+
+    Composed, never sent. It lands in the composer as a draft and travels the
+    approval path every other letter travels. Nothing in this platform puts a
+    letter in front of a taxpayer without a person approving it.
+
+    The deadline defaults to the next rung's own date, so the letter and the
+    standard agree without anybody retyping either.
+
+    Returns the draft and, where none was composed, the reason - which is a
+    real answer and says which of the four situations applies.
+    """
+    header = await _case_header(session, case_id)
+    if header is None:
+        return None, "This case has no taxpayer or period recorded, so no letter can be addressed."
+
+    request = await session.get(TaxpayerRequest, request_id)
+    if request is None or request.case_id != case_id:
+        return None, "That request is not on this case."
+
+    found = [c for c in await clocks.for_case(session, case_id) if c.request_id == request_id]
+    if not found:
+        return None, "That request has no response clock."
+    standing = found[0]
+
+    if standing.days is None:
+        # The clock could not run, and a reminder that cannot say what it is
+        # chasing against is one the taxpayer can dispute on its face.
+        return None, standing.reason
+
+    sent = set(standing.reminders_sent)
+    number = 1 if 1 not in sent else 2 if 2 not in sent else None
+    if number is None:
+        return None, (
+            "Both reminders have been sent on this request. What is left is the decision at the "
+            "end of the standard, which is the auditor's to make."
+        )
+
+    result = await completeness.assess(session, case_id)
+    if result.not_run:
+        return None, result.not_run
+    lines = _chase_lines(result)
+    if not lines:
+        return None, (
+            "Everything asked for on the record has arrived, and nothing came back short. "
+            "There is nothing outstanding to remind them of."
+        )
+
+    # The first reminder carries no regulatory reference, and this is where
+    # that is decided rather than in the composer. At day 20 the likeliest
+    # cause is a letter that reached the wrong mailbox; opening a first chase
+    # with a legal provision reads as a threat over an administrative slip, and
+    # spends the escalation that the second rung needs.
+    provisions = await _cooperation_provisions(regulation) if number >= 2 else []
+
+    draft = corr.compose_reminder(
+        header,
+        lines,
+        number=number,
+        request_number=request.request_number,
+        request_sent_on=standing.sent_on,
+        previous_reminders=standing.reminders_on,
+        due_at=due_at or standing.next_action_on,
+        provisions=provisions,
+        auditor_note=auditor_note,
+    )
+    record = await _store_draft(
+        session,
+        case_id=case_id,
+        kind=CorrespondenceType.FOLLOW_UP_REQUEST,
+        draft=draft,
+        round_number=None,
+        request_id=request_id,
+        due_at=due_at or standing.next_action_on,
+        reminder_number=number,
+        # Superseding only an unsent draft of the same rung. The first reminder
+        # was sent and is part of what the taxpayer was told; a second draft
+        # does not replace it.
+        supersede_filter=Correspondence.reminder_number == number,
+    )
+    return record, ""
+
+
+async def _request_on_case(
+    session: AsyncSession, case_id: uuid.UUID, request_id: uuid.UUID
+) -> TaxpayerRequest | None:
+    request = await session.get(TaxpayerRequest, request_id)
+    return request if request is not None and request.case_id == case_id else None
+
+
+async def grant_extension(
+    session: AsyncSession,
+    case_id: uuid.UUID,
+    request_id: uuid.UUID,
+    payload: S.GrantExtensionBody,
+    actor: str,
+) -> tuple[TaxpayerRequest | None, str]:
+    """Agrees a later date with the taxpayer, and moves every rung to match.
+
+    A taxpayer who asked for two more weeks and was given them is not a
+    non-responder. Escalating them anyway records nothing true, and eventually
+    produces a determination about a silence that never happened.
+
+    The reason is required beside the date. "Extended" with no account of it is
+    not an audit trail, and the one question anybody asks afterwards is who
+    agreed to this.
+    """
+    request = await _request_on_case(session, case_id, request_id)
+    if request is None:
+        return None, "That request is not on this case."
+    if request.sent_at is None:
+        return None, (
+            "This request carries no sent date, so there is no period to extend. Record when it "
+            "was sent first."
+        )
+    if payload.until <= datetime.now(UTC).date():
+        return None, "An extension has to run to a date in the future."
+
+    request.extension_until = payload.until
+    request.extension_reason = payload.reason.strip()
+    await record_event(
+        session,
+        case_id=case_id,
+        round_number=None,
+        event_type=EventType.CORRESPONDENCE_DRAFTED,
+        title=f"Extension granted on request {request.request_number} to {payload.until.isoformat()}",
+        detail={
+            "request_number": request.request_number,
+            "until": payload.until.isoformat(),
+            "reason": request.extension_reason,
+        },
+        actor=actor,
+    )
+    await session.flush()
+    return request, ""
+
+
+async def defer_response_flag(
+    session: AsyncSession,
+    case_id: uuid.UUID,
+    request_id: uuid.UUID,
+    payload: S.DeferFlagBody,
+    actor: str,
+) -> tuple[TaxpayerRequest | None, str]:
+    """Stops the flag interrupting, and changes nothing else.
+
+    Not an extension and not a resolution. The state is untouched, the case
+    keeps its place in the counts an audit manager reads, and the flag returns
+    on the date given - which is the whole of what the auditor agreed to when
+    they pressed "not now". A deferral that cleared the state would quietly
+    resolve the thing it was only postponing, and the case would disappear from
+    the screen that exists to stop that happening.
+    """
+    request = await _request_on_case(session, case_id, request_id)
+    if request is None:
+        return None, "That request is not on this case."
+    if payload.until <= datetime.now(UTC).date():
+        return None, "A deferral has to run to a date in the future."
+
+    request.snoozed_until = payload.until
+    request.snooze_reason = payload.reason.strip()
+    await record_event(
+        session,
+        case_id=case_id,
+        round_number=None,
+        event_type=EventType.CORRESPONDENCE_DRAFTED,
+        title=f"Response flag deferred on request {request.request_number} to {payload.until.isoformat()}",
+        detail={
+            "request_number": request.request_number,
+            "until": payload.until.isoformat(),
+            "reason": request.snooze_reason,
+            # Recorded so nobody reading the history later mistakes a deferral
+            # for a decision: the state it was deferred at is still the state.
+            "state_unchanged": True,
+        },
+        actor=actor,
+    )
+    await session.flush()
+    return request, ""
+
+
+async def record_contact(
+    session: AsyncSession,
+    case_id: uuid.UUID,
+    request_id: uuid.UUID,
+    payload: S.RecordContactBody,
+    actor: str,
+) -> tuple[TaxpayerRequest | None, str]:
+    """Records a contact that happened outside the platform.
+
+    A telephone call is most of how this process actually runs, and a case file
+    that holds only the letters is one where the auditor looks unresponsive and
+    the taxpayer looks silent. Stored as correspondence, because the question
+    the file has to answer is what has passed between us, and an answer split
+    across two tables is one somebody has to assemble.
+
+    Where a new date was agreed it is applied as an extension, because that is
+    what it is. Where none was, the clock is untouched: a call that did not
+    settle a date has not bought the taxpayer any time.
+    """
+    request = await _request_on_case(session, case_id, request_id)
+    if request is None:
+        return None, "That request is not on this case."
+
+    record = Correspondence(
+        case_id=case_id,
+        request_id=request_id,
+        kind=CorrespondenceType.TAXPAYER_REPLY,
+        status=CorrespondenceStatus.SENT,
+        origin=CorrespondenceOrigin.RECORDED,
+        sent_at=datetime.combine(payload.occurred_on, datetime.min.time(), tzinfo=UTC),
+        subject=f"Contact recorded - request {request.request_number}",
+        body=payload.note.strip(),
+        provenance={"recorded_by": actor, "channel": "outside_the_platform"},
+    )
+    session.add(record)
+
+    if payload.new_date is not None:
+        request.extension_until = payload.new_date
+        request.extension_reason = payload.note.strip()
+
+    await record_event(
+        session,
+        case_id=case_id,
+        round_number=None,
+        event_type=EventType.CORRESPONDENCE_RECORDED,
+        title=f"Contact recorded on request {request.request_number}",
+        detail={
+            "request_number": request.request_number,
+            "occurred_on": payload.occurred_on.isoformat(),
+            "new_date": payload.new_date.isoformat() if payload.new_date else None,
+        },
+        actor=actor,
+    )
+    await session.flush()
+    return request, ""
+
+
+async def draft_completeness_follow_up(
+    session: AsyncSession,
+    case_id: uuid.UUID,
+    payload: S.DraftFollowUpBody,
+) -> tuple[Correspondence | None, str]:
+    """Composes a follow-up from what the completeness comparison found outstanding.
+
+    Returns the draft and, where none was composed, the reason - which is a
+    real answer and the common one on a case where everything has arrived.
+
+    Two states are deliberately never chased. An ask the checker could not
+    decide is one it says so about, and a letter written from the platform's own
+    uncertainty is one the auditor has to apologise for. An ask the taxpayer
+    answered in writing has been answered; whether the answer holds is the
+    audit, not a completeness chase.
+    """
+    header = await _case_header(session, case_id)
+    if header is None:
+        return None, "This case has no taxpayer or period recorded, so no letter can be addressed."
+
+    result = await completeness.assess(session, case_id)
+    if result.not_run:
+        return None, result.not_run
+
+    lines = _chase_lines(result)
 
     if not lines:
         return None, (
@@ -4529,6 +4849,7 @@ async def _store_draft(
     request_id: uuid.UUID | None = None,
     outcome_id: uuid.UUID | None = None,
     due_at=None,
+    reminder_number: int | None = None,
 ) -> Correspondence:
     """Writes a new version, marking any earlier unapproved draft superseded."""
     previous = (
@@ -4580,6 +4901,7 @@ async def _store_draft(
         kind=kind,
         status=CorrespondenceStatus.DRAFT,
         round_number=round_number,
+        reminder_number=reminder_number,
         version=version,
         subject=draft.subject,
         body=composition.body,
