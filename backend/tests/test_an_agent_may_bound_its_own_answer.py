@@ -153,3 +153,37 @@ class TestTheDraftHasItsOwnRole:
         from app.llm.roles import GENERATION_ROLES
 
         assert ModelRole.EMBEDDING not in GENERATION_ROLES
+
+
+class TestTheSweepsBoundIsStated:
+    """The largest phase of a round, and the number that sets how long it takes.
+
+    Classification was measured at 76 calls averaging nineteen seconds. At six
+    at a time that is thirteen waves and about four minutes, inside a round
+    that has to finish before the platform's own request timeout kills it and
+    throws the work away.
+
+    Six was never measured - it was the number chosen when the sweep was the
+    only concurrent thing here. Enrichment has since run twelve against the
+    same gateway without a refusal, and the two never overlap, so twelve here
+    is not twelve on top of anything.
+    """
+
+    def test_the_sweep_runs_as_wide_as_enrichment(self):
+        from app.ai.sweep import CONCURRENCY
+        from app.investigation.service import HYPOTHESIS_CONCURRENCY
+
+        assert CONCURRENCY == HYPOTHESIS_CONCURRENCY, (
+            "the sweep and enrichment are separate phases against one gateway; "
+            "if one is safe at this width so is the other"
+        )
+
+    def test_each_stage_takes_its_own_gate(self):
+        """Which is why raising this is the way to add concurrency, and running
+        two stages at once is not: that would add the same width while putting
+        two writers on one session."""
+        import inspect
+
+        from app.ai import sweep
+
+        assert "limit: int = CONCURRENCY" in inspect.getsource(sweep._in_parallel)

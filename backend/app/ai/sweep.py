@@ -131,7 +131,28 @@ MAX_PROVISIONS = 4
 #: unbounded: the work is embarrassingly parallel and a platform is not, and
 #: seventy simultaneous requests is how a sweep turns into a rate-limit error
 #: that looks like an article finding nothing.
-CONCURRENCY = 6
+#:
+#: Twelve, and six was not a measurement - it was the number chosen when this
+#: was the only concurrent thing in the platform. Enrichment has since run
+#: twelve hypotheses at a time against the same gateway without a refusal, and
+#: the two never overlap: the sweep is a phase of the round and enrichment is
+#: the phase after it, so twelve here is not twelve on top of anything.
+#:
+#: It is the largest phase by far. Measured on one deployment, classification
+#: was 76 calls at nineteen seconds - thirteen waves and four minutes, against
+#: a round that must finish inside the platform's ten-minute request timeout.
+#: Halving the waves is most of the margin.
+#:
+#: Note what this does not change: each call to _in_parallel takes its own
+#: semaphore, so two stages run one after another each get twelve rather than
+#: sharing it. Raising this is the way to add concurrency; running two stages
+#: at once would add the same amount while also putting two writers on one
+#: session, which is a different and worse problem.
+#:
+#: If the gateway starts refusing, this is the number to lower, and the
+#: refusals will be visible as errors against AUDIT_REASONING_MODEL on
+#: /llm/usage rather than as articles that found nothing.
+CONCURRENCY = 12
 
 
 async def _in_parallel(jobs: Sequence[Awaitable[Any]], limit: int = CONCURRENCY) -> list[Any]:
