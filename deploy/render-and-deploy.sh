@@ -227,6 +227,10 @@ spec:
             # Applying criteria to register lines. Blank: the default serves it.
             - name: LLM_ROLE_CLASSIFICATION_MODEL
               value: "${CLASSIFY_MODEL}"
+            # Answering an auditor's question about a case, with the arithmetic
+            # recomputed and four guards over the answer. Blank: the default.
+            - name: LLM_ROLE_CASE_CHAT_MODEL
+              value: "${CHAT_MODEL}"
             - name: LLM_CONTEXT_WINDOW
               value: "${CONTEXT_LENGTH}"
             - name: LLM_MAX_OUTPUT_TOKENS

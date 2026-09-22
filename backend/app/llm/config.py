@@ -185,6 +185,7 @@ class LLMSettings(BaseSettings):
     llm_role_report_generation_model: str = ""
     llm_role_classification_model: str = ""
     llm_role_sample_drafting_model: str = ""
+    llm_role_case_chat_model: str = ""
     llm_embedding_model: str = ""
     llm_embedding_dimensions: int | None = None
     #: Texts per embedding request.
@@ -394,6 +395,7 @@ class LLMSettings(BaseSettings):
             ModelRole.REPORT_GENERATION: self.llm_role_report_generation_model,
             ModelRole.CLASSIFICATION: self.llm_role_classification_model,
             ModelRole.SAMPLE_DRAFTING: self.llm_role_sample_drafting_model,
+            ModelRole.CASE_CHAT: self.llm_role_case_chat_model,
             ModelRole.EMBEDDING: self.llm_embedding_model,
         }[role]
 

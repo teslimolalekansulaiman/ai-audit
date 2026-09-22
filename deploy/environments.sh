@@ -60,6 +60,7 @@ case "${ENVIRONMENT}" in
     # object and that is the whole requirement.
     CLASSIFY_MODEL=""
     DRAFTING_MODEL=""
+    CHAT_MODEL=""
     EMBEDDING_BASE_URL=""
     EMBEDDING_MODEL=bge-m3
     EMBEDDING_DIMENSIONS=""
@@ -214,6 +215,28 @@ case "${ENVIRONMENT}" in
     # which is the failure rule 1 exists for.
     CLASSIFY_MODEL=claude-sonnet-4-6
     DRAFTING_MODEL=claude-sonnet-4-6
+    # The auditor's own questions about a case, answered while they wait.
+    #
+    # The one place in this platform where latency is felt rather than waited
+    # out: a round is minutes an auditor walks away from, and a question is
+    # minutes they spend watching. It was on the reasoning role, which is the
+    # hypothesis calls' role - the same budget, and on a reasoning model the
+    # budget is the thinking allowance spent before a word is written. A
+    # one-line question about a figure was getting an audit hypothesis's worth
+    # of deliberation.
+    #
+    # Safe to put a faster model on here in a way it is not elsewhere, and the
+    # reason is structural rather than a judgement about the model. The
+    # arithmetic is recomputed in Python before the model is asked anything,
+    # and four guards run over what comes back: a figure not in the case, a
+    # figure described as something it is not, a citation resolving to
+    # nothing, an article number nobody retrieved. Each of those is caught and
+    # the answer is asked for again.
+    #
+    # Watch the guard-failure rate, not the speed. A model that trips a guard
+    # costs two calls and gains nothing, and the guards already report what
+    # they caught.
+    CHAT_MODEL=claude-sonnet-4-6
     # Embeddings on the same gateway, which leaves nothing served locally and
     # so leaves no sidecar: 2 CPU and 2 GiB instead of 6 and 12, an image
     # without gigabytes of weights in it, a build of minutes instead of tens

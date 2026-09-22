@@ -49,6 +49,33 @@ class ModelRole(StrEnum):
     #: without putting it on the agent that reads a fifty-page submission.
     CLASSIFICATION = "CLASSIFICATION_MODEL"
     SAMPLE_DRAFTING = "SAMPLE_DRAFTING_MODEL"
+    #: Answering an auditor's question about the case they are looking at.
+    #:
+    #: Its own role for a reason particular to how the chat is built rather
+    #: than to what it costs. Every other model-facing path here is trusted to
+    #: have got its answer right, and a weaker model on one of them fails
+    #: quietly. This one is not trusted: the arithmetic is recomputed in Python
+    #: before the model is asked anything, and four guards run over what comes
+    #: back - a figure that is not in the case, a figure described as something
+    #: it is not, a citation that resolves to nothing, an article number nobody
+    #: retrieved. A model that fabricates any of those is caught and made to
+    #: answer again.
+    #:
+    #: So this is the one workload where the cost of a weaker model is a retry
+    #: rather than a wrong answer an auditor acts on, and the deployment should
+    #: be able to say so.
+    #:
+    #: It was AUDIT_REASONING, which is the role the hypothesis calls use: the
+    #: same budget, and on a reasoning model the budget is the thinking
+    #: allowance spent before a word is written. A one-line question about a
+    #: figure was being given the deliberation of an audit hypothesis, with an
+    #: auditor watching the screen for it - which is the one place in this
+    #: platform where latency is felt rather than waited out.
+    #:
+    #: What to watch is the guard-failure rate, not the speed. A model that
+    #: trips a guard costs two calls and gains nothing, and the guards already
+    #: report what they caught.
+    CASE_CHAT = "CASE_CHAT_MODEL"
     EMBEDDING = "EMBEDDING_MODEL"
 
 
@@ -60,4 +87,5 @@ GENERATION_ROLES: tuple[ModelRole, ...] = (
     ModelRole.REPORT_GENERATION,
     ModelRole.CLASSIFICATION,
     ModelRole.SAMPLE_DRAFTING,
+    ModelRole.CASE_CHAT,
 )

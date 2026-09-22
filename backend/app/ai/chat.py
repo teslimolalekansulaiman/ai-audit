@@ -179,7 +179,7 @@ async def ask(
                 citations=_resolvable(payload.get("citations"), context),
                 tool_calls=tools.calls,
                 unanswered=bool(payload.get("answered") is False) or not body,
-                model=llm.model_for(ModelRole.AUDIT_REASONING).model,
+                model=llm.model_for(ModelRole.CASE_CHAT).model,
                 prompt_version=prompts.CASE_CHAT.version,
             )
         if attempt == 0:
@@ -195,7 +195,7 @@ async def ask(
         ),
         tool_calls=tools.calls,
         unanswered=True,
-        model=llm.model_for(ModelRole.AUDIT_REASONING).model,
+        model=llm.model_for(ModelRole.CASE_CHAT).model,
         prompt_version=prompts.CASE_CHAT.version,
     )
 
@@ -244,7 +244,13 @@ async def _complete(
     recent = list(history)[-HISTORY_TURNS:]
     try:
         result = await llm.complete(
-            role=ModelRole.AUDIT_REASONING,
+            # Its own role, not the one the hypothesis calls use. Both ask a
+            # model to reason about an audit, but everything this one says is
+            # checked before the auditor sees it - the arithmetic recomputed
+            # before the question is asked, and four guards over the answer -
+            # and a guard that catches a fabrication is what makes a faster
+            # model a retry rather than a wrong answer somebody acts on.
+            role=ModelRole.CASE_CHAT,
             messages=prompts.CASE_CHAT.render(
                 case_id=context.case.case_number,
                 context=json.dumps(context.as_prompt_dict(), default=str, ensure_ascii=False),
