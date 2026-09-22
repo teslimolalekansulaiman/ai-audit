@@ -37,6 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..domain.documents import DocumentKind
 from ..domain.gastat import activity_label
 from ..investigation.enums import (
+    CorrespondenceStatus,
     DatasetKind,
     FlagStatus,
     ProbeOutcome,
@@ -48,10 +49,14 @@ from ..investigation.enums import (
 from ..investigation.models import (
     AuditFlag,
     CaseProbe,
+    Correspondence,
+    CorrespondenceAskReading,
+    CorrespondenceReplyReading,
     Dataset,
     Finding,
     FlagDecision,
     FlagState,
+    Hypothesis,
     InvestigationRound,
     PackSheet,
     ProbeResult,
@@ -77,6 +82,14 @@ class RefKind(StrEnum):
     FINDING = "finding"
     REQUEST = "request"
     DOCUMENT = "doc"
+    #: A question the investigation is working, which outlives the round that
+    #: opened it and so carries no round in its reference.
+    HYPOTHESIS = "hypothesis"
+    #: One letter on the case file, in either direction.
+    LETTER = "letter"
+    #: One reading question - what is being asked of a population's wordings,
+    #: and how much of it an auditor has agreed.
+    READING = "reading"
 
 
 class Unit(StrEnum):
@@ -87,6 +100,37 @@ class Unit(StrEnum):
     SHARE = "SHARE"
     RATE = "RATE"
     NONE = "NONE"
+
+
+class Basis(StrEnum):
+    """What a MONEY figure measures. Stated by whatever produced it, never
+    inferred from the number or from the name of the field holding it.
+
+    ``Unit.MONEY`` says a figure is in riyals and stops there, and a snapshot
+    that says no more than that invites the one mistake an auditor cannot spot
+    from the outside: a consideration quoted as tax. Half a million riyals of
+    purchases and half a million riyals of VAT on purchases are the same token
+    in a prompt, and an assistant that calls the first one tax has multiplied
+    the taxpayer's exposure by roughly six and shown its working.
+
+    So the vocabulary separates them, and ``UNSTATED`` is a real answer rather
+    than a gap to be filled in later. A rule that sums ``amount_affected`` is
+    summing a VAT difference on one rule and a gross line total on the next;
+    neither the rule nor anything downstream knows which, and saying so is the
+    honest report. :func:`app.ai.guards.check_basis` is what makes the
+    distinction load-bearing: a figure the snapshot did not call tax cannot be
+    described as tax in an answer.
+    """
+
+    #: VAT itself.
+    TAX = "TAX"
+    #: Consideration, a taxable base, a turnover - the figure tax is charged on.
+    BASE = "BASE"
+    #: A residual, a difference or a flow: what a bridge did not close by, what
+    #: moved through an account. Neither tax nor the base it sits on.
+    MOVEMENT = "MOVEMENT"
+    #: Its producer did not say, so nothing may.
+    UNSTATED = "UNSTATED"
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,13 +194,27 @@ class Observation:
     statement: str
     value: Decimal | None = None
     unit: Unit = Unit.NONE
+    #: What ``value`` measures, where the unit is MONEY. Defaults to UNSTATED
+    #: so a builder that says nothing says nothing, rather than a figure
+    #: arriving as tax because nobody thought about it.
+    basis: Basis = Basis.UNSTATED
     anomalous: bool = False
     severity: Severity | None = None
     #: Named figures behind the value, pre-formatted. Never raw rows.
     detail: Mapping[str, str] = field(default_factory=dict)
+    #: What the named figures in ``detail`` measure, for the keys whose producer
+    #: knows. A key absent from here is UNSTATED - never read off its name,
+    #: because ``amount_affected`` is a VAT difference on one rule and a gross
+    #: line total on the next.
+    detail_basis: Mapping[str, Basis] = field(default_factory=dict)
     #: Document kinds that would help settle this observation, when known.
     needs: tuple[DocumentKind, ...] = ()
     dataset: DatasetKind | None = None
+
+    @property
+    def money_basis(self) -> Basis | None:
+        """The basis, where there is a money figure for it to describe."""
+        return self.basis if self.unit is Unit.MONEY and self.value is not None else None
 
     def as_dict(self) -> dict:
         return {
@@ -165,9 +223,11 @@ class Observation:
             "statement": self.statement,
             "value": _plain(self.value),
             "unit": self.unit.value,
+            "measures": basis.value if (basis := self.money_basis) else None,
             "anomalous": self.anomalous,
             "severity": self.severity.value if self.severity else None,
             "detail": dict(self.detail),
+            "detail_measures": {key: value.value for key, value in self.detail_basis.items()},
             "needs": [kind.value for kind in self.needs],
             "dataset": self.dataset.value if self.dataset else None,
         }
@@ -302,6 +362,184 @@ class FindingFacts:
 
 
 @dataclass(frozen=True, slots=True)
+class HypothesisFacts:
+    """One question the investigation is working, and where it has got to.
+
+    Not an :class:`Observation`, because a hypothesis is not a measured fact:
+    it has a state rather than a value, most of them are closed having found
+    nothing, and ``anomalous`` would be a claim about the taxpayer that no rule
+    made. It travels beside the observations for the same reason a finding
+    does - it can be cited, and the figure on it has to be legal to quote.
+
+    ``amount_at_stake`` carries its :class:`Basis` because the figure is read
+    out of whichever pocket the signal filled: a rule's VAT impact on one
+    question and a gross line total on the next. Quoting the second as tax
+    would overstate the exposure several times over, and nothing about the
+    number itself says which it is.
+    """
+
+    ref: EvidenceRef
+    origin: str
+    #: What the signal said, in the words of whatever raised it.
+    signal: str
+    #: The explanation being tested. Empty while nothing has proposed one.
+    statement: str
+    prediction: str
+    state: str
+    #: Why it is in that state, in the coordinator's words. A state with no
+    #: stated reason is unreviewable, and an assistant asked "why is this still
+    #: open" has nothing to answer from.
+    state_reason: str
+    evidence_grade: str
+    grade_reason: str
+    #: Document kinds that would settle it, so "what would close this" is
+    #: answerable without the model proposing documents of its own.
+    would_settle_it: tuple[DocumentKind, ...] = ()
+    amount_at_stake: Decimal | None = None
+    basis: Basis = Basis.UNSTATED
+    priority: str = ""
+    priority_reason: str = ""
+    opened_round: int = 0
+    settled: bool = False
+
+    def as_dict(self) -> dict:
+        return {
+            "ref": str(self.ref),
+            "origin": self.origin,
+            "signal": self.signal,
+            "statement": self.statement,
+            "prediction": self.prediction,
+            "state": self.state,
+            "state_reason": self.state_reason,
+            "evidence_grade": self.evidence_grade,
+            "grade_reason": self.grade_reason,
+            "would_settle_it": [kind.value for kind in self.would_settle_it],
+            "amount_at_stake": _plain(self.amount_at_stake),
+            "measures": self.basis.value if self.amount_at_stake is not None else None,
+            "priority": self.priority,
+            "priority_reason": self.priority_reason,
+            "opened_round": self.opened_round,
+            "settled": self.settled,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ReplyPoint:
+    """One thing the taxpayer's reply was read as saying, after confirmation.
+
+    The quotation is the taxpayer's own words, verified against the reply
+    before it was stored. It travels rather than the letter body for two
+    reasons: a reply is a document and documents do not go into snapshots, and
+    a paragraph an auditor has confirmed the reading of is a different kind of
+    evidence from one nobody has looked at.
+    """
+
+    ask: str
+    stance: str
+    quote: str
+
+
+@dataclass(frozen=True, slots=True)
+class LetterFacts:
+    """One letter on the case file, in whichever direction it travelled.
+
+    Only letters that actually went out or actually came in. A draft is a
+    proposal an auditor has not sent, and an assistant telling them the
+    taxpayer has been asked for something on the strength of one would be
+    reporting an event that did not happen.
+
+    What it was read as saying is carried only once an auditor has confirmed
+    that reading. ``read_unconfirmed`` says a reading exists and has not been
+    agreed, so the absence of items is never mistaken for a letter that asked
+    for nothing.
+    """
+
+    ref: EvidenceRef
+    kind: str
+    inbound: bool
+    subject: str
+    sent_at: datetime | None
+    round_number: int | None = None
+    #: What a confirmed reading says this letter asked for.
+    asked: tuple[str, ...] = ()
+    #: What a confirmed reading says this reply answers, and how.
+    answered: tuple[ReplyPoint, ...] = ()
+    #: Other things the reply raised that answer no ask, once confirmed.
+    notes: tuple[str, ...] = ()
+    #: A reading of this letter exists and nobody has agreed it yet.
+    read_unconfirmed: bool = False
+
+    def as_dict(self) -> dict:
+        return {
+            "ref": str(self.ref),
+            "kind": self.kind,
+            "direction": "from the taxpayer" if self.inbound else "to the taxpayer",
+            "subject": self.subject,
+            "sent": self.sent_at.isoformat() if self.sent_at else None,
+            "round_number": self.round_number,
+            "asked_for": list(self.asked),
+            "answers": [
+                {"ask": point.ask, "stance": point.stance, "quote": point.quote} for point in self.answered
+            ],
+            "also_said": list(self.notes),
+            "reading_not_confirmed": self.read_unconfirmed,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ReadingFacts:
+    """One reading question, and how much of it an auditor has settled.
+
+    A summary and never the wordings themselves. A register's distinct
+    descriptions are closer to rows than to computed results, and the rule this
+    module rests on is that rows are asked for through a tool - which returns a
+    bounded sample and records that it did - rather than shipped in a prompt.
+
+    ``confirmed`` against ``wordings`` is the load-bearing pair. A reading is a
+    model's proposal until an auditor agrees it, the comparison behind it is a
+    Critical-level one, and an assistant that reported a proposed
+    classification as the answer would be the confirm gate not existing.
+    """
+
+    ref: EvidenceRef
+    #: What each wording is being asked, in the question's own words.
+    asking: str
+    #: The rule this settles, so "what does agreeing this change" is answerable.
+    feeds: str
+    population: str
+    #: Distinct wordings an auditor has agreed, and distinct wordings still
+    #: waiting on one. Both are the services' own counts, read through the same
+    #: view the tab's badge reads: rule 22 has a rule this could not have
+    #: guessed - a deposit reading that names an account nobody has established
+    #: is outstanding even though the reading itself is agreed - and a tally
+    #: recomputed here would not know it. Their sum is not published as a
+    #: total for the same reason.
+    confirmed: int = 0
+    awaiting: int = 0
+    available: bool = True
+    #: Why there is nothing to read, when there is nothing to read.
+    unavailable_reason: str = ""
+
+    @property
+    def settled(self) -> bool:
+        """Nothing here is waiting on the auditor, and there was something to wait on."""
+        return self.available and self.awaiting == 0
+
+    def as_dict(self) -> dict:
+        return {
+            "ref": str(self.ref),
+            "asking": self.asking,
+            "feeds": self.feeds,
+            "population": self.population,
+            "confirmed_by_auditor": self.confirmed,
+            "awaiting_the_auditor": self.awaiting,
+            "available": self.available,
+            "unavailable_reason": self.unavailable_reason,
+            "settled": self.settled,
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class DecidedFlag:
     """A flag the auditor has already ruled on.
 
@@ -326,6 +564,16 @@ class CaseContext:
     requests: tuple[RequestFacts, ...] = ()
     findings: tuple[FindingFacts, ...] = ()
     decided: tuple[DecidedFlag, ...] = ()
+    hypotheses: tuple[HypothesisFacts, ...] = ()
+    letters: tuple[LetterFacts, ...] = ()
+    #: ``None`` where they were not gathered, which is not the same fact as no
+    #: question having anything outstanding. Counting them reads the registers
+    #: the questions are put to, so the callers with no use for them do not pay
+    #: for it - and the distinction is kept rather than flattened to an empty
+    #: tuple, because an empty list of reading questions in a prompt reads as
+    #: "nothing left to settle", which is the false pass this platform exists
+    #: to refuse.
+    readings: tuple[ReadingFacts, ...] | None = None
 
     # ------------------------------------------------------------- resolution
     def index(self) -> dict[str, Observation]:
@@ -341,6 +589,9 @@ class CaseContext:
         refs.update(str(record.ref) for record in self.requests)
         refs.update(str(record.ref) for record in self.findings)
         refs.update(str(record.ref) for record in self.decided)
+        refs.update(str(record.ref) for record in self.hypotheses)
+        refs.update(str(record.ref) for record in self.letters)
+        refs.update(str(record.ref) for record in self.readings or ())
         return frozenset(refs)
 
     def anomalies(self) -> tuple[Observation, ...]:
@@ -366,7 +617,54 @@ class CaseContext:
         for record in self.requests:
             _collect_number(seen, Decimal(record.items_total))
             _collect_number(seen, Decimal(record.items_outstanding))
+        for record in self.hypotheses:
+            _collect_number(seen, record.amount_at_stake)
+        for record in self.readings or ():
+            _collect_number(seen, Decimal(record.confirmed))
+            _collect_number(seen, Decimal(record.awaiting))
         return frozenset(seen)
+
+    def bases(self) -> dict[str, frozenset[Basis]]:
+        """Every money figure in the snapshot against what its producers say it
+        measures.
+
+        Keyed on the rendering rather than the value, so it lines up with the
+        tokens :mod:`app.ai.guards` reads out of model output - the same reason
+        :meth:`numbers` holds several renderings of one figure.
+
+        A figure stated in two places with two bases collects both, and the
+        guard treats that as tax being one lawful reading of it. That is the
+        right way round: the risk is a consideration described as tax, not a
+        tax figure described too cautiously.
+        """
+        found: dict[str, set[Basis]] = {}
+
+        def note(value: Decimal | None, basis: Basis) -> None:
+            if value is None:
+                return
+            renderings: set[str] = set()
+            _collect_number(renderings, value)
+            for text in renderings:
+                found.setdefault(text, set()).add(basis)
+
+        for observation in self.observations:
+            if observation.unit is Unit.MONEY:
+                note(observation.value, observation.basis)
+            for key, text in observation.detail.items():
+                # Only where the whole value is one figure. A composite string
+                # would spread one key's basis over every number in it, and the
+                # direction that gets wrong is the dangerous one.
+                figure = _single_figure(text)
+                if figure is not None:
+                    note(figure, observation.detail_basis.get(key, Basis.UNSTATED))
+        for finding in self.findings:
+            # The two are separate columns on a finding, which is the whole
+            # reason a finding can be quoted safely and a hypothesis cannot.
+            note(finding.vat_impact, Basis.TAX)
+            note(finding.amount, Basis.UNSTATED)
+        for question in self.hypotheses:
+            note(question.amount_at_stake, question.basis)
+        return {key: frozenset(value) for key, value in found.items()}
 
     # ---------------------------------------------------------------- payload
     def as_prompt_dict(self, *, observations: Sequence[Observation] | None = None) -> dict:
@@ -378,13 +676,15 @@ class CaseContext:
         works one cluster at a time and has no reason to carry the rest.
         """
         chosen = self.observations if observations is None else tuple(observations)
-        return {
+        payload = {
             "case": self.case.as_dict(),
             "round": self.round.as_dict() if self.round else None,
             "documents": self.documents.as_dict(),
             "observations": [observation.as_dict() for observation in chosen],
             "requests": [record.as_dict() for record in self.requests],
             "confirmed_findings": [record.as_dict() for record in self.findings],
+            "open_questions": [record.as_dict() for record in self.hypotheses],
+            "correspondence": [record.as_dict() for record in self.letters],
             "already_decided": [
                 {
                     "ref": str(record.ref),
@@ -395,6 +695,11 @@ class CaseContext:
                 for record in self.decided
             ],
         }
+        # Present only where they were gathered. An absent key is a question
+        # nobody asked; an empty list would be an answer nobody measured.
+        if self.readings is not None:
+            payload["readings"] = [record.as_dict() for record in self.readings]
+        return payload
 
 
 # --------------------------------------------------------------- construction
@@ -403,12 +708,20 @@ async def build(
     case_id: uuid.UUID,
     *,
     round_number: int | None = None,
+    readings: bool = False,
 ) -> CaseContext | None:
     """Assembles the snapshot for a case, pinned to one round.
 
     Pinned, not live: a capability reasoning about round 3 must see round 3's
     numbers, and the reason the request counter was wrong before was exactly
     this - datasets pinned to the round while requests read the present.
+
+    ``readings`` is off by default because counting them reads the registers
+    the questions are put to, which costs an order of magnitude more than
+    everything else here put together, and the investigator has no use for
+    them. The capability that answers an auditor's questions asks for them; the
+    rest leave :attr:`CaseContext.readings` at ``None``, which says they were
+    not gathered rather than that nothing is outstanding.
     """
     case = await session.get(AuditCase, case_id)
     if case is None:
@@ -448,6 +761,9 @@ async def build(
         requests=await _requests(session, case_id, as_at=as_at),
         findings=await _findings(session, case_id),
         decided=await _decided(session, case_id),
+        hypotheses=await _hypotheses(session, case_id),
+        letters=await _letters(session, case_id, as_at=as_at),
+        readings=await _readings(session, case_id) if readings else None,
     )
 
 
@@ -537,6 +853,11 @@ async def _rule_observations(session: AsyncSession, round_: InvestigationRound) 
                 anomalous=result.status in (RuleStatus.EXCEPTION, RuleStatus.WARNING),
                 severity=result.severity,
                 detail=detail,
+                # ``vat_impact`` is the one figure a rule states the meaning of.
+                # ``amount_affected`` is whatever that rule summed - a VAT
+                # difference on one, a gross line total on the next - so it
+                # goes without a basis rather than with a guessed one.
+                detail_basis={"vat_impact": Basis.TAX} if "vat_impact" in detail else {},
             )
         )
     return observations
@@ -573,6 +894,10 @@ async def _probe_observations(session: AsyncSession, round_: InvestigationRound)
                 statement=result.summary or probe.question,
                 value=result.measured,
                 unit=_probe_unit(spec.get("shape")),
+                # A probe's shape says it summed money; nothing in the spec
+                # says whether it summed tax or the consideration under it, so
+                # the basis stays UNSTATED and the guard keeps it out of any
+                # sentence calling it tax.
                 anomalous=result.status is ProbeOutcome.FLAGGED,
                 detail=detail,
                 needs=needs,
@@ -622,6 +947,12 @@ async def _reconciliation_observations(
                 statement=_reconciliation_sentence(record),
                 value=unexplained,
                 unit=Unit.MONEY,
+                # A residual, whatever the two sides measure. True of every
+                # bridge in the catalogue: the gap between a declared figure
+                # and a reconstructed one is neither the tax nor the base, and
+                # a bridge that compares two VAT control totals leaves a
+                # difference that is still a difference.
+                basis=Basis.MOVEMENT,
                 # The conclusion the runner already reached, not a second
                 # opinion about the same two figures. Testing ``!= 0`` here was
                 # exact-equality arithmetic standing where a tolerance belongs,
@@ -634,6 +965,7 @@ async def _reconciliation_observations(
                 # not evidence of anything; NOT_RUN never computed one.
                 anomalous=record.status is ReconciliationStatus.UNEXPLAINED,
                 detail=detail,
+                detail_basis={"unexplained": Basis.MOVEMENT},
             )
         )
     return observations
@@ -792,6 +1124,226 @@ async def _decided(session: AsyncSession, case_id: uuid.UUID) -> tuple[DecidedFl
     )
 
 
+async def _hypotheses(session: AsyncSession, case_id: uuid.UUID) -> tuple[HypothesisFacts, ...]:
+    """Every question opened on this case, settled or not.
+
+    Settled ones are carried rather than filtered out. "We looked at that and
+    it was the cancelled contract" is the most useful answer an assistant can
+    give, and dropping refuted questions would leave it re-raising work the
+    investigation has already done - which is how an assistant becomes noise.
+    """
+    records = (
+        (
+            await session.execute(
+                select(Hypothesis)
+                .where(Hypothesis.case_id == case_id)
+                .order_by(Hypothesis.created_at, Hypothesis.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    out = []
+    for record in records:
+        detail = {key: str(value) for key, value in (record.signal_detail or {}).items()}
+        out.append(
+            HypothesisFacts(
+                ref=EvidenceRef(RefKind.HYPOTHESIS, record.signal_key or str(record.id)),
+                origin=record.origin.value,
+                signal=record.signal_statement,
+                statement=record.statement,
+                prediction=record.prediction,
+                state=record.state.value,
+                state_reason=record.state_reason,
+                evidence_grade=record.evidence_grade.value if record.evidence_grade else "",
+                grade_reason=record.grade_reason,
+                would_settle_it=tuple(
+                    kind
+                    for kind in (_document_kind(name) for name in record.would_settle_it or [])
+                    if kind is not None
+                ),
+                amount_at_stake=record.amount_at_stake,
+                basis=_stake_basis(record.amount_at_stake, detail),
+                priority=record.priority.value if record.priority else "",
+                priority_reason=record.priority_reason,
+                opened_round=record.opened_round,
+                settled=record.settled_at is not None,
+            )
+        )
+    return tuple(out)
+
+
+#: What each pocket :func:`app.investigation.signals._amount_from` reads
+#: actually measures. A pocket absent from here has no basis to state: a rule's
+#: ``amount_affected`` is a VAT difference on one rule and a gross line total on
+#: the next, which is the same incompleteness the findings page reports as
+#: ``figures_unstated`` rather than guessing at.
+_POCKET_BASIS: Mapping[str, Basis] = {
+    "vat_impact": Basis.TAX,
+    "unexplained": Basis.MOVEMENT,
+}
+
+
+def _stake_basis(amount: Decimal | None, detail: Mapping[str, str]) -> Basis:
+    """Which pocket a hypothesis' figure came out of, and so what it measures.
+
+    Read back from the signal's own detail rather than stored beside the
+    figure, because the detail is what the signal recorded and the figure was
+    taken from it. Where more than one pocket holds the same number they have
+    to agree before anything is claimed: a figure that is the VAT impact on one
+    reading and a gross total on another is not tax, it is ambiguous, and
+    ``UNSTATED`` is what ambiguous means here.
+    """
+    if amount is None:
+        return Basis.UNSTATED
+
+    found = set()
+    for name, text in detail.items():
+        if _single_figure(text) == amount:
+            found.add(_POCKET_BASIS.get(name, Basis.UNSTATED))
+    return found.pop() if len(found) == 1 else Basis.UNSTATED
+
+
+async def _letters(
+    session: AsyncSession, case_id: uuid.UUID, *, as_at: datetime | None
+) -> tuple[LetterFacts, ...]:
+    """What has actually passed between the auditor and the taxpayer.
+
+    Drafts are excluded. A letter nobody sent is a proposal, and an assistant
+    reporting that the taxpayer has been asked for something on the strength of
+    one would be describing an event that did not happen.
+
+    What each was read as saying comes from the confirmed reading and never the
+    proposal beside it - the same rule the completeness comparison follows, for
+    the same reason. A reading nobody agreed is reported as unconfirmed rather
+    than quietly used, because an ask list that is silently a model's is one
+    nobody can audit.
+    """
+    query = select(Correspondence).where(
+        Correspondence.case_id == case_id,
+        Correspondence.status == CorrespondenceStatus.SENT,
+    )
+    if as_at is not None:
+        query = query.where(Correspondence.sent_at.is_not(None), Correspondence.sent_at <= as_at)
+    records = (
+        (await session.execute(query.order_by(Correspondence.sent_at, Correspondence.created_at)))
+        .scalars()
+        .all()
+    )
+    if not records:
+        return ()
+
+    ids = [record.id for record in records]
+    asks = {
+        reading.correspondence_id: reading
+        for reading in (
+            await session.execute(
+                select(CorrespondenceAskReading).where(CorrespondenceAskReading.correspondence_id.in_(ids))
+            )
+        )
+        .scalars()
+        .all()
+    }
+    replies = {
+        reading.correspondence_id: reading
+        for reading in (
+            await session.execute(
+                select(CorrespondenceReplyReading).where(
+                    CorrespondenceReplyReading.correspondence_id.in_(ids)
+                )
+            )
+        )
+        .scalars()
+        .all()
+    }
+
+    out = []
+    for record in records:
+        ask = asks.get(record.id)
+        reply = replies.get(record.id)
+        asked = tuple(
+            text
+            for item in (ask.confirmed_items or [] if ask else [])
+            if (text := str(item.get("what", "")).strip())
+        )
+        answered = tuple(
+            ReplyPoint(
+                ask=str(item.get("ask", "")),
+                stance=str(item.get("stance", "")),
+                quote=str(item.get("quote", "")),
+            )
+            for item in (reply.confirmed_items or [] if reply else [])
+        )
+        notes = tuple(
+            text
+            for item in (reply.confirmed_notes or [] if reply else [])
+            if (text := str(item.get("note", "")).strip())
+        )
+        out.append(
+            LetterFacts(
+                ref=EvidenceRef(RefKind.LETTER, str(record.id)),
+                kind=record.kind.value,
+                inbound=record.kind.inbound,
+                subject=record.subject,
+                sent_at=record.sent_at,
+                round_number=record.round_number,
+                asked=asked,
+                answered=answered,
+                notes=notes,
+                read_unconfirmed=any(
+                    reading is not None and reading.read and reading.confirmed_items is None
+                    for reading in (ask, reply)
+                ),
+            )
+        )
+    return tuple(out)
+
+
+async def _readings(session: AsyncSession, case_id: uuid.UUID) -> tuple[ReadingFacts, ...]:
+    """Each reading question with this case's counts, as the screen shows them.
+
+    Through the readings view rather than off the rows, so the snapshot and the
+    tab cannot disagree about how much is settled. Rule 22's deposits are
+    counted by a service of their own - a reading that names an account nobody
+    has established is outstanding even though the reading itself is agreed -
+    and a tally computed here would not know that.
+
+    A summary per question, never the wordings. Distinct descriptions off a
+    register are closer to rows than to results, and rows are asked for through
+    a tool that bounds them and records the call.
+    """
+    from ..investigation import readings as readings_module
+
+    try:
+        found = await readings_module.view(session, case_id)
+    except LookupError:
+        return ()
+
+    out = []
+    for rule in found:
+        for question in rule.questions:
+            out.append(
+                ReadingFacts(
+                    # Addressed the way the screen addresses it: by rule and
+                    # question together. The question key alone is not an
+                    # identity - rules 15 and 24 ask the same question of the
+                    # purchase register and of the imports the border taxed,
+                    # and one reference for both would silently merge two
+                    # populations with different answers and different counts.
+                    ref=EvidenceRef(RefKind.READING, f"{rule.number}.{question.key}"),
+                    asking=question.asking,
+                    feeds=question.feeds,
+                    population=question.population,
+                    confirmed=question.settled,
+                    awaiting=question.awaiting,
+                    available=question.available,
+                    unavailable_reason=question.unavailable_reason,
+                )
+            )
+    return tuple(out)
+
+
 async def open_flags(session: AsyncSession, round_id: uuid.UUID) -> list[tuple[FlagState, AuditFlag]]:
     """Flag states for a round, newest assessment first. Used by triage."""
     rows = (
@@ -823,6 +1375,22 @@ def _collect_number(seen: set[str], value: Decimal | None) -> None:
         seen.add(f"{value:,.2f}")
     except (ValueError, ArithmeticError):
         pass
+
+
+def _single_figure(text: str) -> Decimal | None:
+    """The value of a detail entry that is one figure and nothing else.
+
+    Returns None for anything composite. A basis names what one number
+    measures, and spreading a key's basis over every number inside a sentence
+    would attribute it to figures it was never about.
+    """
+    raw = (text or "").strip().replace(",", "")
+    if not raw:
+        return None
+    try:
+        return Decimal(raw)
+    except (ArithmeticError, ValueError):
+        return None
 
 
 def _collect_text(seen: set[str], text: str) -> None:

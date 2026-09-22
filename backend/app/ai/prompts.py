@@ -276,7 +276,7 @@ ADJUDICATOR = PromptTemplate(
 
 CASE_CHAT = PromptTemplate(
     name="case_chat",
-    version="1.1.0",
+    version="1.2.0",
     system_prompt=(
         f"{_AUDITOR_ROLE}\n\n{_ARITHMETIC_RULE}\n\n"
         "You are answering an auditor's question about one case, from the case "
@@ -290,6 +290,16 @@ CASE_CHAT = PromptTemplate(
         "and given it to you; your job is to explain why the two figures differ "
         "- a different basis, a different period, credit notes included or "
         "excluded, a rate applied to the wrong base.\n\n"
+        "Every money figure carries a 'measures' saying what it is: TAX is the "
+        "VAT itself, BASE is the consideration VAT is charged on, MOVEMENT is a "
+        "difference or a flow, and UNSTATED means nobody recorded which. Only a "
+        "TAX figure may be called VAT or tax. Describe an UNSTATED one as what "
+        "the case calls it - what is at stake, the amount affected - and say "
+        "that the case does not state whether it is tax.\n\n"
+        "A reading is a classification of a description that an auditor has "
+        "either agreed or not. Where wordings are still awaiting the auditor, "
+        "anything resting on that reading is provisional, and an answer that "
+        "leaves it out is telling them a question is settled when it is open.\n\n"
         "Answer in plain prose, briefly. Cite the references you relied on in a "
         "'citations' array. Never invent a reference.\n\n"
         "Return a JSON object with keys: answer, citations (array of "
@@ -441,6 +451,7 @@ ARTICLE_SCREENING = PromptTemplate(
         "Audit period: {period}\n\nWhat this case's file contains:\n{holdings}\n\nProvisions:\n{articles}"
     ),
 )
+
 
 def _probe_vocabulary() -> tuple[str, str]:
     """Which documents a probe may read and what each carries.

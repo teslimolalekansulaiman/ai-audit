@@ -11,6 +11,12 @@ agreeable. Asked to check a figure, one will often confirm it. So the figure is
 recomputed in exact decimal first, and the model is handed both numbers and left
 with the only job it is actually good at: explaining why they differ.
 
+**Quoting a figure correctly is not the same as describing it correctly.** The
+snapshot says what each money figure measures, and an answer that calls a
+consideration the tax is rejected even though every digit in it checks out.
+That failure is invisible by reading - the number is genuinely in the case -
+and it multiplies the taxpayer's exposure by roughly six.
+
 **"I don't have that" is a return value.** When nothing in the snapshot bears on
 the question, the refusal is produced without a model call. A prompt asking a
 model to admit ignorance is a request; this is a branch.
@@ -34,7 +40,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..llm import CallContext, Capability, LLMService, ModelRole, requires
 from . import prompts
 from .context import CaseContext, EvidenceRef
-from .guards import check_numbers, check_references
+from .guards import check_basis, check_numbers, check_references
 from .parsing import parse_object
 from .regulation import RegulationSource, null_source
 from .tools import Capability as ToolCapability
@@ -137,7 +143,11 @@ async def ask(
         allowed = [
             str(value) for call in tools.calls if call.ok and call.result for value in call.result.values()
         ]
-        report = check_numbers(body, context, extra=allowed).merge(check_references(body, context))
+        report = (
+            check_numbers(body, context, extra=allowed)
+            .merge(check_basis(body, context))
+            .merge(check_references(body, context))
+        )
         if report.clean:
             return Answer(
                 body=body,

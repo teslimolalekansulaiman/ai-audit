@@ -26,7 +26,7 @@ HISTORY_LIMIT = 20
 
 async def view(session: AsyncSession, case_id: uuid.UUID) -> S.ChatView:
     messages = await _history(session, case_id)
-    snapshot = await case_context.build(session, case_id)
+    snapshot = await case_context.build(session, case_id, readings=True)
     return S.ChatView(
         messages=[_out(message) for message in messages],
         suggestions=_suggestions(snapshot),
@@ -40,7 +40,7 @@ async def ask(
     llm: LLMService,
 ) -> S.ChatView | None:
     """Records the question, answers it, and records the answer."""
-    snapshot = await case_context.build(session, case_id, round_number=payload.round_number)
+    snapshot = await case_context.build(session, case_id, round_number=payload.round_number, readings=True)
     if snapshot is None:
         return None
 
