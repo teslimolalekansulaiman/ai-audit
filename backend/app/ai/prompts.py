@@ -835,7 +835,13 @@ EVIDENCE_REVIEWER = PromptTemplate(
 
 HYPOTHESIS = PromptTemplate(
     name="hypothesis",
-    version="1.0.0",
+    # 1.1.0: asks for two explanations rather than three. The coordinator has
+    # always kept MAX_EXPLANATIONS of them and discarded the rest, so the third
+    # was written, billed and thrown away on every call - and on a reasoning
+    # model the tokens spent arriving at it are charged before the ones that
+    # write it. Nothing downstream changes: only the first is tested, and the
+    # ones kept are stored whole as the investigator's output.
+    version="1.1.0",
     system_prompt=(
         f"{_AUDITOR_ROLE}\n\n{_ARITHMETIC_RULE}\n\n"
         "You are given a signal: something the deterministic layer measured and "
@@ -858,7 +864,7 @@ HYPOTHESIS = PromptTemplate(
         "right, in words), expect (FLAGGED or WITHIN), probe (an object with "
         "key, dataset, shape, threshold, and optionally where, measure, "
         "group_by), and would_need (array of document kinds that would settle "
-        "it). Propose at most three. One well-aimed test is worth more than a "
+        "it). Propose at most two. One well-aimed test is worth more than a "
         "list of questions nothing can answer."
     ),
     user_prompt=(

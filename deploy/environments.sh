@@ -146,17 +146,36 @@ case "${ENVIRONMENT}" in
     REASONING_EFFORT=""
     # A model per role, and blank means "whichever LLM_DEFAULT_MODEL is".
     #
-    # The five roles exist so a deployment can put a cheaper or longer-context
-    # model on reading and keep its strongest on the reasoning that produces
-    # findings. Nothing took that up, and it turned out nothing could: the
-    # per-role variables were read by the settings and never reached the
-    # service, so setting one computed a value and threw it away.
+    # The roles exist so a deployment can put a cheaper or longer-context model
+    # on the work that reads and keep its strongest on the reasoning that
+    # produces findings. For a long time nothing took that up, and it turned
+    # out nothing could: the per-role variables were read by the settings and
+    # never reached the service, so setting one computed a value and threw it
+    # away. The roles that are set below are only settable since that fix.
     #
     # Named here even while empty, because a variable passed empty replaces a
     # build's default rather than falling back to it - so the blank has to be
     # deliberate and visible rather than absent.
     REASONING_MODEL=""
-    READING_MODEL=""
+    # Reading, not reasoning. Six agents run on this role and three of them sit
+    # on a round's critical path: business_profile at 44.8s is the whole of the
+    # profile phase, description_sweep at 32.4s is the whole of the descriptions
+    # phase, and evidence_reviewer runs inside the question chain behind the
+    # hypothesis. Each one extracts, classifies or reads back what a document
+    # says - and each was paying a reasoning model's thinking budget to do it.
+    #
+    # Same model already serving CLASSIFY_MODEL and DRAFTING_MODEL below, where
+    # it has been measured at no truncations across the sample. Which is the
+    # only reason a name appears here: it is a model this gateway is known to
+    # serve, not one inferred from the one already configured.
+    #
+    # What to watch, and it is the same failure as the classifier's: a lighter
+    # model on a reading task does not error when it is out of its depth, it
+    # reads wrong. The profile is cross-checked against the register by
+    # business_divergence, which still reasons; the sweep reports its own
+    # unclassified proportion. Both of those are the instruments for this
+    # change, and a rise in either is the signal to put this back to "".
+    READING_MODEL=claude-sonnet-4-6
     RAG_MODEL=""
     REPORT_MODEL=""
     # The lightest model the gateway serves. It invents a fictitious taxpayer
