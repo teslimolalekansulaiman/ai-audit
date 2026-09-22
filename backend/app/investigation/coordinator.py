@@ -410,58 +410,87 @@ async def _work_one(
         Move(HypothesisState.TESTING, f"Testing: {chosen.prediction or chosen.statement}", actor=actor),
     )
 
-    # 2 - the engine. The model never supplies the figure.
-    async with db:
-        call = await _measure(tools, chosen)
-    tests = _measurements(call)
+    # The lawyer starts here rather than at the end, because what it needs
+    # exists here. It searches the corpus for `record.statement`, which was set
+    # two lines above; it does not read the probe, the reading, the challenge
+    # or the verdict, and it does not move the state - whether the taxpayer
+    # complied is a decision, and its output is an assessment on the file.
+    #
+    # Sequenced last, it added its own twenty-six seconds to every chain while
+    # nothing waited for it. Started here it runs beside the reviewer and the
+    # challenger and is finished before they are.
+    #
+    # Under the same lock as the probe: it reaches the corpus through the tool
+    # context's session, which serves one operation at a time.
+    async def lawyer() -> dict[str, Any] | None:
+        async with db:
+            return await _law(llm, record, tools, context)
 
-    # 3 - the evidence reviewer, on the records' own descriptions. A separate
-    # call to a separate role: this is reading a document, not judging an audit.
-    reading = await _read(llm, record, gathering, case_ref)
-    _persist_readings(session, record, reading, llm)
-    _store(
-        session,
-        record,
-        run,
-        SpecialistRole.EVIDENCE_REVIEWER,
-        llm,
-        prompts.EVIDENCE_REVIEWER,
-        {
-            "read": reading.read,
-            "reason": reading.reason,
-            "readings": [
-                {
-                    "reading": item.reading,
-                    "quote": item.quote,
-                    "locator": item.locator,
-                    "bearing": item.bearing,
-                }
-                for item in reading.readings
-            ],
-            "unquoted": reading.unquoted,
-            "misplaced": reading.misplaced,
-        },
-    )
+    law_task = asyncio.create_task(lawyer())
+    # Everything the lawyer outlives is guarded, because it outlives it.
+    # A chain that fails between here and the collection below would leave
+    # the task running: spending a call on a question already abandoned,
+    # and then logging an exception nobody retrieved. The gather above
+    # records the chain's own failure and would say nothing about this one.
+    try:
 
-    # 4 - the challenger, given only the claim and the evidence. Never the
-    # reasoning that produced the claim, so it has nothing to agree with.
-    challenge = await _challenge(llm, record, chosen, call, reading, context)
-    _store(session, record, run, SpecialistRole.CHALLENGER, llm, prompts.CHALLENGER, challenge)
+        # 2 - the engine. The model never supplies the figure.
+        async with db:
+            call = await _measure(tools, chosen)
+        tests = _measurements(call)
 
-    # 5 - the decision. Arithmetic over two enum values, plus the gate.
-    alternative = _unexcluded(challenge)
-    state, reason = _decide(expect=chosen.expect, call=call, alternative=alternative)
-    verdict = advance(record, Move(state, reason, actor=actor, tests=tests))
+        # 3 - the evidence reviewer, on the records' own descriptions. A separate
+        # call to a separate role: this is reading a document, not judging an audit.
+        reading = await _read(llm, record, gathering, case_ref)
+        _persist_readings(session, record, reading, llm)
+        _store(
+            session,
+            record,
+            run,
+            SpecialistRole.EVIDENCE_REVIEWER,
+            llm,
+            prompts.EVIDENCE_REVIEWER,
+            {
+                "read": reading.read,
+                "reason": reading.reason,
+                "readings": [
+                    {
+                        "reading": item.reading,
+                        "quote": item.quote,
+                        "locator": item.locator,
+                        "bearing": item.bearing,
+                    }
+                    for item in reading.readings
+                ],
+                "unquoted": reading.unquoted,
+                "misplaced": reading.misplaced,
+            },
+        )
 
-    _settle(record, tests=tests, alternative=alternative, context=context, verdict=verdict)
+        # 4 - the challenger, given only the claim and the evidence. Never the
+        # reasoning that produced the claim, so it has nothing to agree with.
+        challenge = await _challenge(llm, record, chosen, call, reading, context)
+        _store(session, record, run, SpecialistRole.CHALLENGER, llm, prompts.CHALLENGER, challenge)
 
-    # 6 - the VAT lawyer, and only where a corpus is actually connected. It
-    # reads what the retrieved provisions require against what is held; it does
-    # not move the state. Whether the taxpayer complied is a legal question and
-    # a legal answer here would be a conclusion nobody measured - so its output
-    # is an assessment on the file, for the auditor, and nothing more.
-    async with db:
-        law = await _law(llm, record, tools, context)
+        # 5 - the decision. Arithmetic over two enum values, plus the gate.
+        alternative = _unexcluded(challenge)
+        state, reason = _decide(expect=chosen.expect, call=call, alternative=alternative)
+        verdict = advance(record, Move(state, reason, actor=actor, tests=tests))
+
+        _settle(record, tests=tests, alternative=alternative, context=context, verdict=verdict)
+
+        # 6 - the VAT lawyer, started above and collected here. Only where a corpus
+        # is actually connected. It reads what the retrieved provisions require
+        # against what is held; it does not move the state. Whether the taxpayer
+        # complied is a legal question and a legal answer here would be a
+        # conclusion nobody measured - so its output is an assessment on the file,
+        # for the auditor, and nothing more. Which is also why it need not be
+        # waited for before the verdict: nothing in the decision reads it.
+    except BaseException:
+        law_task.cancel()
+        raise
+
+    law = await law_task
     if law is not None:
         _store(
             session,
