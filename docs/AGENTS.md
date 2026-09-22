@@ -37,7 +37,7 @@ in total, plus **2 embedding purposes** (§5).
 
 ---
 
-## 2. The seven roles
+## 2. The eight roles
 
 A role is a *workload*, not a model. Nothing in the application names a model;
 the adapter layer resolves one (working rule 6).
@@ -50,6 +50,7 @@ the adapter layer resolves one (working rule 6).
 | `REPORT_GENERATION_MODEL` | Drafting prose an auditor will sign |
 | `CLASSIFICATION_MODEL` | Applying stated criteria to many short pieces of text |
 | `SAMPLE_DRAFTING_MODEL` | Inventing sample material for an auditor to edit |
+| `CASE_CHAT_MODEL` | Answering an auditor's question about the case in front of them |
 | `EMBEDDING_MODEL` | Vectors for the regulatory corpus |
 
 `DOCUMENT_ANALYSIS` is separate from `AUDIT_REASONING` on purpose: a deployment
@@ -88,30 +89,41 @@ From `deploy/environments.sh`, resolved through `resolve_model()`:
 | Branch / service | `dev` → `eaudit-dev` |
 | Gateway | `https://pulse.deloitte.com` |
 | `AUDIT_REASONING_MODEL` | `gpt-5` |
-| `DOCUMENT_ANALYSIS_MODEL` | `gpt-5` |
+| `DOCUMENT_ANALYSIS_MODEL` | `claude-sonnet-4-6` |
 | `RAG_GENERATION_MODEL` | `gpt-5` |
 | `REPORT_GENERATION_MODEL` | `gpt-5` |
 | `CLASSIFICATION_MODEL` | `claude-sonnet-4-6` |
 | `SAMPLE_DRAFTING_MODEL` | `claude-sonnet-4-6` |
+| `CASE_CHAT_MODEL` | `claude-sonnet-4-6` |
 | `EMBEDDING_MODEL` | `gemini-embedding-2` @ 3072 |
-| Max output tokens | `3000` |
+| Max output tokens | `8000` |
 | Fallback model | none |
 
-**Four of the six generation roles share one model.** Classification and
-sample drafting each name their own; the four that reason about an audit, read
-a document, answer from retrieved law or draft prose an auditor signs do not. That was not a decision until recently: the
-per-role variables were read by the settings and never reached the service, so
-naming a model for a role computed a value and discarded it. They are wired
-now, and splitting the roles is a line each in `environments.sh` — no agent
-knows.
+**Four of the seven generation roles now name their own model.** Reading,
+classification, sample drafting and the case chat are on `claude-sonnet-4-6`;
+audit reasoning, retrieved-law answering and report drafting stay on the
+platform model. That was not a decision until recently: the per-role variables
+were read by the settings and never reached the service, so naming a model for
+a role computed a value and discarded it. They are wired now, and splitting a
+role is one line in `environments.sh` — no agent knows.
+
+The split follows what is checked rather than what is cheap. Classification
+returns labels and every figure after it is summed in Python from the rows it
+named; the chat's answer is guarded four ways before an auditor sees it;
+sample drafting touches no taxpayer. Reading is the one taken on latency
+alone, and its instruments are `business_divergence`, which still reasons and
+cross-checks the profile, and the sweep's own unclassified proportion.
 
 Two things worth knowing about the numbers above:
 
-- **`MAX_OUTPUT_TOKENS=3000` is a latency throttle as much as a budget.**
-  Against a reasoning model, thinking is spent from the same budget as the
-  answer. At 8000 an `AUDIT_REASONING` call averaged ~100 s. There is a floor
-  and it has been hit: at 400 the model returned an empty string having spent
-  the whole budget reasoning, which the platform reads as "no answer".
+- **`MAX_OUTPUT_TOKENS` bounds thinking as well as answering**, and the
+  thinking is spent first. Lowering it does not shorten answers, it removes
+  them: the call returns HTTP 200, `finish_reason: "length"` and an empty
+  string, which the platform reads as a model that would not answer. The floor
+  has been met twice — at 400, and at 3000 where 41 calls returned nothing at
+  all, 26% of them hypotheses. It is 8000 for that reason, and the right lever
+  for latency is to direct the thinking (`REASONING_EFFORT`) rather than to pay
+  for less room to do it in.
 - **Embeddings are bound to the model that produced them.** A corpus embedded
   under one model is not readable by another — the vectors do not convert, they
   stop matching. Changing the embedding model means re-ingesting the corpus.
@@ -125,7 +137,7 @@ the call** (`app/llm/service.py:140`) — passing `tools` implies
 `TOOL_CALLING`, `json_output=True` implies `JSON_OUTPUT` — so a blank
 `requires` is not a gap where the call implies what it needs.
 
-### 4.1 `AUDIT_REASONING_MODEL` — 13 agents
+### 4.1 `AUDIT_REASONING_MODEL` — 12 agents
 
 | Agent | Where | Prompt (ver) | What it does |
 |---|---|---|---|
@@ -139,11 +151,10 @@ the call** (`app/llm/service.py:140`) — passing `tools` implies
 | `adjudicator` | `ai/investigator.py:385` | `adjudicator` 1.0.0 | Writes the finding, checks it, grades it from the run's own record. |
 | `hypothesis` | `investigation/coordinator.py:527` | `hypothesis` 1.0.0 | The coordinator's own explanation step. |
 | `challenger` | `investigation/coordinator.py:613` | `challenger` 1.0.0 | Same name, second call site — argues the explanation is wrong. |
-| `case_chat` | `ai/chat.py:224` | `case_chat` 1.1.0 | Answers an auditor's question about a case. Tool-calling; guarded, with one bounded retry on a rejected answer. |
 | `sweep-screening` | `ai/sweep.py:648` | `article_screening` 1.0.0 | Every article in the corpus, judged against what the file contains. |
 | `sweep-examination` | `ai/sweep.py:698` | `article_examination` 3.0.0 | Every rule an article states, and how each would be tested. |
 
-> Counting note: 15 rows, 14 distinct names — `challenger` is used at two call
+> Counting note: 14 rows, 13 distinct names — `challenger` is used at two call
 > sites and aggregates as one agent in `/api/llm/usage`.
 
 ### 4.2 `DOCUMENT_ANALYSIS_MODEL` — 6 agents
@@ -183,7 +194,27 @@ the call** (`app/llm/service.py:140`) — passing `tools` implies
 |---|---|---|---|
 | `case_draft` | `ai/agents.py` | `case_draft` 1.0.0 | Drafts a fictitious taxpayer and case for an auditor to review and edit. Declares `max_output_tokens=1500` — the only agent that bounds its own answer, because a dozen short fields stay a dozen short fields whatever a deployment configures. |
 
-### 4.6 `REPORT_GENERATION_MODEL` — 3 agents
+### 4.6 `CASE_CHAT_MODEL` — 1 agent
+
+| Agent | Where | Prompt (ver) | What it does |
+|---|---|---|---|
+| `case_chat` | `ai/chat.py` | `case_chat` 1.1.0 | Answers an auditor's question about the case in front of them. Tool-calling and read-only, with one bounded retry on a rejected answer. |
+
+The only role whose output is checked before anybody sees it, and that is why
+it is a role. Arithmetic is recomputed in exact decimal *before* the model is
+asked anything — a model asked to check a figure will often simply agree — and
+four guards then run over the answer in Python: a figure that is not in the
+case, a figure described as something it is not, a citation resolving to
+nothing, an article number nobody retrieved. Each is caught and the answer is
+asked for again, once.
+
+So a deployment can trade capability for speed here and have the trade cost a
+retry rather than a wrong answer an auditor acts on. It cannot make that trade
+on `AUDIT_REASONING`, where nothing checks the result — which is exactly why
+the chat no longer shares that role. Watch the guard-failure rate rather than
+the latency: a model that trips a guard costs two calls and gains nothing.
+
+### 4.7 `REPORT_GENERATION_MODEL` — 3 agents
 
 | Agent | Where | Prompt (ver) | What it does |
 |---|---|---|---|
