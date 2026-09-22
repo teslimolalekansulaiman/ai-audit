@@ -357,6 +357,85 @@ class RequestStatus(StrEnum):
     CLOSED = "CLOSED"
 
 
+class NonResponseTreatment(StrEnum):
+    """What the auditor decided to do about a request nobody answered.
+
+    Four positions, and no default anywhere that offers them. A pre-selected
+    option is the system making the decision quietly, and this is the one
+    decision on the case that has to be a person's.
+    """
+
+    #: Conclude the audit on what was actually provided.
+    ASSESS_ON_AVAILABLE = "ASSESS_ON_AVAILABLE"
+    #: What was provided supports no change to the declared position.
+    NO_ADJUSTMENT = "NO_ADJUSTMENT"
+    #: Hand it on for the further measures available where a taxable person
+    #: does not cooperate by providing the information requested.
+    REFER_ADDITIONAL_MEASURES = "REFER_ADDITIONAL_MEASURES"
+    OTHER = "OTHER"
+
+
+NON_RESPONSE_TREATMENT_LABELS: dict[NonResponseTreatment, str] = {
+    NonResponseTreatment.ASSESS_ON_AVAILABLE: "Assess on the information available",
+    NonResponseTreatment.NO_ADJUSTMENT: "Conclude with no adjustment",
+    NonResponseTreatment.REFER_ADDITIONAL_MEASURES: "Refer for additional measures",
+    NonResponseTreatment.OTHER: "Other",
+}
+
+
+class PenaltyPosition(StrEnum):
+    """Whether a penalty is in play, as the auditor recorded it.
+
+    ``TO_BE_DETERMINED`` is a real answer and not a missing one. An auditor who
+    has not settled the point needs somewhere to say so; without it the only
+    way to save the determination would be to assert one of the other two.
+    """
+
+    NOT_APPLICABLE = "NOT_APPLICABLE"
+    TO_BE_DETERMINED = "TO_BE_DETERMINED"
+    #: Referred for a penalty to be considered. Never "imposed": nothing here
+    #: imposes anything, and no amount is computed anywhere in this platform.
+    REFERRED = "REFERRED"
+
+
+PENALTY_POSITION_LABELS: dict[PenaltyPosition, str] = {
+    PenaltyPosition.NOT_APPLICABLE: "Not applicable",
+    PenaltyPosition.TO_BE_DETERMINED: "To be determined",
+    PenaltyPosition.REFERRED: "Referred for penalty",
+}
+
+
+class PenaltyLimb(StrEnum):
+    """Which conduct the auditor characterised the non-response as.
+
+    Descriptions of conduct, not citations. The provision behind each is
+    retrieved from the corpus and shown beside it on the screen; where the
+    retrieval returns nothing the limb keeps its description and carries no
+    article number at all, because a number written into this file would be a
+    citation nobody looked up - and the numbering is the Board's to change.
+
+    Which limb applies, if any, is the auditor's characterisation. A silent
+    non-response and an active obstruction are not obviously the same thing,
+    and nothing here decides between them.
+    """
+
+    RECORDS_NOT_RETAINED = "RECORDS_NOT_RETAINED"
+    OFFICIALS_OBSTRUCTED = "OFFICIALS_OBSTRUCTED"
+    ANOTHER_PROVISION_BREACHED = "ANOTHER_PROVISION_BREACHED"
+
+
+PENALTY_LIMB_LABELS: dict[PenaltyLimb, str] = {
+    PenaltyLimb.RECORDS_NOT_RETAINED: ("Records not retained for the period prescribed in the Regulations"),
+    PenaltyLimb.OFFICIALS_OBSTRUCTED: (
+        "The Authority's employees prevented or obstructed in their official duties"
+    ),
+    PenaltyLimb.ANOTHER_PROVISION_BREACHED: (
+        "Another provision of the Law or the Regulations breached, including the "
+        "duty to cooperate with an examination and to provide the information requested"
+    ),
+}
+
+
 class AskKind(StrEnum):
     """What one item on a request to the taxpayer is asking for.
 

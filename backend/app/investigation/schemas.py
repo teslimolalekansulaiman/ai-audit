@@ -45,10 +45,82 @@ from .enums import (
     SignalOrigin,
     SpecialistRole,
 )
+from .sla import Clock, ResponseState
 
 
 class Model(BaseModel):
     model_config = ConfigDict(from_attributes=True)
+
+
+# ------------------------------------------- the response clock, on a request
+class ResponseClockOut(Model):
+    """Where one request stands against the service standard.
+
+    ``days`` is null wherever the clock could not run, and ``reason`` then says
+    why and ``field`` names what stopped it. A client that renders a null as
+    zero reports a request sent months ago as comfortably inside the standard,
+    which is the whole defect this shape exists to make impossible.
+    """
+
+    request_id: uuid.UUID
+    request_number: str
+    state: ResponseState
+    label: str
+    days: int | None
+    reason: str
+    field: str
+
+    sent_on: date | None
+    #: The date the letter itself gave the taxpayer, which the auditor may have
+    #: set to anything. Never conflated with the rungs below.
+    due_on: date | None
+    first_due_on: date | None
+    second_due_on: date | None
+    decision_due_on: date | None
+    next_action_on: date | None
+
+    outstanding: int
+    total: int
+    reminders_sent: list[int]
+    #: Whether this puts a job in front of the auditor, as against a wait.
+    actionable: bool
+
+    extended_to: date | None
+    extension_reason: str
+    #: Set only while the deferral is still running. The state is unaffected.
+    snoozed_until: date | None
+    snooze_reason: str
+
+    #: The standard in words, carried so no screen hard-codes the numbers and
+    #: so none of them can read as a period the Regulations laid down.
+    standard: str
+
+    @classmethod
+    def of(cls, clock: Clock, standard: str) -> "ResponseClockOut":
+        return cls(
+            request_id=clock.request_id,
+            request_number=clock.request_number,
+            state=clock.state,
+            label=clock.label,
+            days=clock.days,
+            reason=clock.reason,
+            field=clock.field,
+            sent_on=clock.sent_on,
+            due_on=clock.due_on,
+            first_due_on=clock.first_due_on,
+            second_due_on=clock.second_due_on,
+            decision_due_on=clock.decision_due_on,
+            next_action_on=clock.next_action_on,
+            outstanding=clock.outstanding,
+            total=clock.total,
+            reminders_sent=list(clock.reminders_sent),
+            actionable=clock.actionable,
+            extended_to=clock.extended_to,
+            extension_reason=clock.extension_reason,
+            snoozed_until=clock.snoozed_until,
+            snooze_reason=clock.snooze_reason,
+            standard=standard,
+        )
 
 
 # ------------------------------------------------------------ tab 1: data

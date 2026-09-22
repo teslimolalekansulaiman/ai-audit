@@ -11,6 +11,9 @@ from ..ai.agents import CaseDraftAgent
 from ..ai.case_draft import draft_case
 from ..db import get_session
 from ..domain.status import CaseStatus
+from ..investigation import clocks
+from ..investigation.schemas import ResponseClockOut
+from ..investigation.sla import ACTIONABLE, ResponseState, Thresholds
 from ..observability import build_traced_llm_service
 from ..schemas import (
     AuditCaseCreate,
@@ -24,15 +27,50 @@ from ..schemas import (
 router = APIRouter(prefix="/cases", tags=["cases"])
 
 
+async def _with_response(session: AsyncSession, cases: list) -> list[AuditCaseOut]:
+    """Attaches each case's response clock, in one pass over the whole list.
+
+    Batched deliberately. Asking per case turns one caseload screen into as
+    many round trips as it has rows, which is invisible on a developer's dozen
+    cases and unusable on a real officer's.
+    """
+    standard = Thresholds.configured()
+    headline = await clocks.headline(session, [case.id for case in cases], thresholds=standard)
+    described = standard.describe()
+    return [
+        services.serialize_case(
+            case,
+            ResponseClockOut.of(found, described) if (found := headline.get(case.id)) else None,
+        )
+        for case in cases
+    ]
+
+
 @router.get("", response_model=list[AuditCaseOut])
 async def list_cases(
     session: AsyncSession = Depends(get_session),
     status: CaseStatus | None = Query(default=None, description="Filter by workflow status"),
     search: str | None = Query(default=None, description="Match company, case number, TIN or VAT number"),
     officer: str | None = Query(default=None, description="Only cases assigned to this audit officer"),
+    response: ResponseState | None = Query(
+        default=None, description="Filter by where the taxpayer stands on the oldest open request"
+    ),
+    needs_action: bool = Query(
+        default=False,
+        description="Only cases where a reminder or a decision is due, as against waiting",
+    ),
 ) -> list[AuditCaseOut]:
     cases = await services.list_cases(session, status=status, search=search, officer=officer)
-    return [services.serialize_case(case) for case in cases]
+    serialized = await _with_response(session, cases)
+
+    # Filtered here rather than in SQL because the state is derived: there is
+    # no column to select on, and adding one would reintroduce exactly the
+    # staleness deriving it avoids.
+    if response is not None:
+        serialized = [case for case in serialized if case.response and case.response.state is response]
+    if needs_action:
+        serialized = [case for case in serialized if case.response and case.response.state in ACTIONABLE]
+    return serialized
 
 
 # Declared before /{case_id} so the literal path is not parsed as a UUID.
@@ -75,7 +113,7 @@ async def get_case(case_id: uuid.UUID, session: AsyncSession = Depends(get_sessi
     case = await services.get_case(session, case_id)
     if case is None:
         raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Audit case not found.")
-    return services.serialize_case(case)
+    return (await _with_response(session, [case]))[0]
 
 
 @router.post("", response_model=AuditCaseOut, status_code=http_status.HTTP_201_CREATED)
@@ -100,7 +138,7 @@ async def update_case_status(
         case = await services.update_status(session, case, payload.status, payload.note)
     except services.ConflictError as error:
         raise HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail=str(error)) from error
-    return services.serialize_case(case)
+    return (await _with_response(session, [case]))[0]
 
 
 @router.get("/{case_id}/removal", response_model=CaseRemovalOut)

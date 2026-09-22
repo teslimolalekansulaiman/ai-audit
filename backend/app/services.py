@@ -9,6 +9,7 @@ from .domain import team
 from .domain.case_number import next_case_number
 from .domain.ksa import normalise_digits
 from .domain.status import STATUS_LABELS, STATUS_ORDER, TAXPAYER_SIZE_LABELS, CaseStatus
+from .investigation.schemas import ResponseClockOut
 from .models import AuditCase, CaseStatusEvent, Taxpayer, TaxpayerActivity
 from .schemas import AuditCaseCreate, AuditCaseOut, AuditTeam, TaxpayerIn, TaxpayerOut
 
@@ -24,8 +25,15 @@ def days_since(moment: datetime) -> int:
     return max(0, (datetime.now(UTC).date() - moment.astimezone(UTC).date()).days)
 
 
-def serialize_case(case: AuditCase) -> AuditCaseOut:
-    """Builds the API representation, including server-computed fields."""
+def serialize_case(case: AuditCase, response: ResponseClockOut | None = None) -> AuditCaseOut:
+    """Builds the API representation, including server-computed fields.
+
+    ``response`` is passed in rather than looked up, because the caseload needs
+    every case's clock at once and a lookup here would make one screen fifty
+    round trips. A caller with nothing to pass leaves it out and the case
+    reports no response state, which is the honest answer for a case nobody has
+    written to - not a reassuring one.
+    """
     return AuditCaseOut(
         id=case.id,
         case_number=case.case_number,
@@ -46,6 +54,7 @@ def serialize_case(case: AuditCase) -> AuditCaseOut:
         created_at=case.created_at,
         last_status_update_at=case.last_status_update_at,
         days_since_status_update=days_since(case.last_status_update_at),
+        response=response,
         audited_before=case.audited_before,
         previous_findings=case.previous_findings,
         creation_reason=case.creation_reason,

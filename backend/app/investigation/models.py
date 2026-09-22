@@ -60,8 +60,11 @@ from .enums import (
     FlagStatus,
     HypothesisState,
     LifecycleTransition,
+    NonResponseTreatment,
     OutcomeStatus,
     ParseStatus,
+    PenaltyLimb,
+    PenaltyPosition,
     Priority,
     ProbeOrigin,
     ProbeOutcome,
@@ -882,6 +885,17 @@ class Correspondence(Base):
     #: distinguishes correspondence from a draft of it.
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     round_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    #: Which reminder against the standard this letter is: 1 at the first
+    #: threshold, 2 at the second. Null on everything that is not a reminder.
+    #:
+    #: Stated rather than inferred by counting the follow-ups on the request.
+    #: Counting was the obvious implementation and it is wrong: an auditor who
+    #: writes to the taxpayer about something else entirely - a clarification,
+    #: a correction to a template - produces a follow-up letter that would be
+    #: counted as the first reminder, and the rung it never satisfied falls
+    #: silent. The clock reads this column, so only a letter that says it is a
+    #: reminder can settle a reminder.
+    reminder_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
     subject: Mapped[str] = mapped_column(Text, nullable=False)
     body: Mapped[str] = mapped_column(Text, nullable=False)
@@ -1242,6 +1256,23 @@ class TaxpayerRequest(Base):
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
 
+    # ------------------------------------------- when the clock should not run
+    #: A date agreed with the taxpayer, and why. A taxpayer who asked for two
+    #: more weeks and was given them is not a non-responder; escalating them
+    #: anyway produces a record of nothing, and eventually a determination
+    #: about a silence that never happened. The reason is required beside the
+    #: date because "extended" with no account of it is not an audit trail.
+    extension_until: Mapped[date | None] = mapped_column(Date, nullable=True)
+    extension_reason: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+
+    #: Defers the interruption, and nothing else. The state is unchanged, the
+    #: case keeps its place in the counts an audit manager reads, and the flag
+    #: comes back on the date given - which is the whole of what the auditor
+    #: agreed to when they pressed "not now". A snooze that cleared the state
+    #: would quietly resolve the thing it was only postponing.
+    snoozed_until: Mapped[date | None] = mapped_column(Date, nullable=True)
+    snooze_reason: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+
     items: Mapped[list["RequestItem"]] = relationship(cascade="all, delete-orphan", lazy="selectin")
 
 
@@ -1299,6 +1330,84 @@ class RequestItem(Base):
     match_reason: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
     matched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     requires_auditor_review: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+
+
+class NonResponseDetermination(Base):
+    """What the auditor decided about a request the taxpayer did not answer.
+
+    A position, not a conclusion. Recording one does not close the case, does
+    not move its status, does not sign anything off and creates no finding; it
+    stops that request escalating and gives the report something true to say
+    about a hole in the evidence. The auditor moves the case on themselves.
+
+    Most of the columns are frozen copies rather than live lookups, because the
+    question the report answers is what was outstanding *when the decision was
+    taken*. A determination read against today's completeness would show items
+    that arrived afterwards as though they had been missing all along, and
+    would silently rewrite the basis on which somebody concluded an audit.
+
+    There is deliberately no amount column anywhere on this table. The Law sets
+    a ceiling; the amount follows a published classification of violations and
+    penalties and is imposed by a decision this platform is not part of. A
+    field here would invite a number nobody is entitled to compute, and a
+    number in a draft is a number that gets quoted.
+    """
+
+    __tablename__ = "non_response_determinations"
+    __table_args__ = (UniqueConstraint("request_id", name="uq_determination_request"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("audit_cases.id", ondelete="CASCADE"), index=True)
+    request_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("taxpayer_requests.id", ondelete="CASCADE"), index=True
+    )
+
+    # ------------------------------------------------ the record, as it stood
+    #: Calendar days from the request's sent date to the decision.
+    days_elapsed: Mapped[int] = mapped_column(Integer, nullable=False)
+    #: The items still outstanding, each as the letter described it.
+    outstanding: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
+    #: Reminder number and the date it went out.
+    reminders: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
+    #: What the coverage layer said the absence cost: which checks could not
+    #: run, and which document each of them was waiting on. Facts about the
+    #: file, and never rendered as findings against the taxpayer.
+    coverage: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+
+    # --------------------------------------------------- the auditor's words
+    #: The narrative, seeded from the coverage figures and then the auditor's.
+    effect: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    #: Why it is reasonable to conclude now. Required, and not seeded: an
+    #: assessment has to state the basis on which it was calculated, and a
+    #: basis the platform wrote is not the auditor's.
+    basis: Mapped[str] = mapped_column(Text, nullable=False)
+
+    treatment: Mapped[NonResponseTreatment] = mapped_column(
+        SAEnum(NonResponseTreatment, name="non_response_treatment"), nullable=False
+    )
+    treatment_note: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+
+    #: Independent of the treatment, because imposing a fine does not affect
+    #: collection of the tax due. They are not alternatives and the screen does
+    #: not present them as one question.
+    penalty_position: Mapped[PenaltyPosition] = mapped_column(
+        SAEnum(PenaltyPosition, name="penalty_position"), nullable=False
+    )
+    penalty_limb: Mapped[PenaltyLimb | None] = mapped_column(
+        SAEnum(PenaltyLimb, name="penalty_limb"), nullable=True
+    )
+    penalty_note: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+
+    #: Only the provisions the auditor ticked, as the retrieval returned them:
+    #: citation id, reference and title. Nothing is stored that was not
+    #: retrieved, so a corpus that answered nothing leaves this empty and the
+    #: report simply carries no references - which is the correct answer.
+    citations: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
+
+    decided_by: Mapped[str] = mapped_column(String(120), nullable=False)
+    decided_at: Mapped[datetime] = _now()
+    created_at: Mapped[datetime] = _now()
+    updated_at: Mapped[datetime] = _now()
 
 
 class EvidenceSubmission(Base):

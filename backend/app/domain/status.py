@@ -12,6 +12,14 @@ class CaseStatus(StrEnum):
     DOCUMENTS_RECEIVED_ANALYSIS = "DOCUMENTS_RECEIVED_ANALYSIS"
     TECHNICAL_ASSESSMENT = "TECHNICAL_ASSESSMENT"
     AUDIT_REPORT_CREATION = "AUDIT_REPORT_CREATION"
+    #: The end of the ladder, and the only thing it was missing.
+    #:
+    #: Without it every audit ever completed sits at "Audit Report Creation"
+    #: for the rest of time, so a finished case and one still being drafted
+    #: are the same row in the caseload and nobody can count either. Nothing
+    #: reaches it on its own: the investigation drives the six stages above,
+    #: and closing a case is a decision somebody makes.
+    CASE_CLOSED = "CASE_CLOSED"
 
 
 #: Display labels served to clients so wording lives in one place.
@@ -22,6 +30,7 @@ STATUS_LABELS: dict[CaseStatus, str] = {
     CaseStatus.DOCUMENTS_RECEIVED_ANALYSIS: "Documents Received - Analysis",
     CaseStatus.TECHNICAL_ASSESSMENT: "Technical Assessment",
     CaseStatus.AUDIT_REPORT_CREATION: "Audit Report Creation",
+    CaseStatus.CASE_CLOSED: "Closed",
 }
 
 #: Workflow order; index + 1 is the stage number shown in the UI.

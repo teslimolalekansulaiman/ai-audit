@@ -13,6 +13,7 @@ from .domain import ksa
 from .domain.documents import DocumentKind
 from .domain.gastat import unknown_codes
 from .domain.status import AssessmentKind, CaseStatus, PlaceOfAudit, TaxpayerSize, TaxType
+from .investigation.schemas import ResponseClockOut
 
 
 # --------------------------------------------------------------- reference data
@@ -188,7 +189,20 @@ class AuditCaseOut(BaseModel):
     created_at: datetime
     last_status_update_at: datetime
     #: Whole days elapsed since the last status change, computed server-side.
+    #:
+    #: A different clock from :attr:`response` below, and both are shown. This
+    #: one counts how long since anybody touched the case; that one counts how
+    #: long the taxpayer has had. A case can be quiet because the audit is
+    #: waiting on a register that is not overdue yet, and quiet because nobody
+    #: has looked at it since July, and one number cannot say which.
     days_since_status_update: int
+    #: Where the taxpayer stands on the request that is furthest down the
+    #: escalation, or ``None`` on a case where nothing has been asked for yet.
+    #:
+    #: Null is a state and must render as one - a dash, never a reassuring
+    #: badge. A case where no letter ever went out is not on time; there is
+    #: nothing for it to be on time for.
+    response: ResponseClockOut | None = None
     audited_before: bool
     previous_findings: str
     creation_reason: str

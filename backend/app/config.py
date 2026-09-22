@@ -40,6 +40,23 @@ class Settings(BaseSettings):
     # Echo SQL to the log. Useful while developing migrations.
     sql_echo: bool = False
 
+    # The department's service standard for a taxpayer's response, in calendar
+    # days from the date an information request was sent: when to draft a first
+    # reminder, a second, and when a decision falls due.
+    #
+    # Configuration rather than constants because they are *our* standard and
+    # not a statutory period. Nothing composed from them - no letter, badge or
+    # report section - may imply otherwise. Article 64(6)(a) of the VAT
+    # Implementing Regulations also says "twenty (20) days" and means the
+    # minimum notice the Authority gives before conducting an examination,
+    # which is a different thing and not a deadline for producing documents.
+    #
+    # Calendar days, because the platform holds no KSA holiday calendar and
+    # inventing one would be a fabrication. Whatever counts them says so.
+    sla_first_reminder_days: int = 20
+    sla_second_reminder_days: int = 40
+    sla_decision_days: int = 60
+
     @property
     def sync_database_url(self) -> str:
         """Alembic and the seed script run synchronously against the same database."""
