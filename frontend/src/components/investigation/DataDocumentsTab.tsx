@@ -58,7 +58,12 @@ export function DataDocumentsTab({
     try {
       const result = await investigationApi.uploadDocuments(caseId, documentKind, Array.from(files))
       setRejections(result.rejected)
-      setDetections(documentKind ? [] : result.detected)
+      // Dropping on a card says what the auditor expected, so the per-sheet
+      // readings are noise - except for the sheets that did not go in. Those
+      // are the whole point of the drop having been checked, and leaving them
+      // to be noticed further down the page is how a file ends up filed as
+      // something it is not.
+      setDetections(documentKind ? result.detected.filter((sheet) => !sheet.documentKind) : result.detected)
       onRefresh()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Upload failed.')
@@ -447,12 +452,23 @@ function DetectionReport({
   detections: SheetDetection[]
   onDismiss: () => void
 }) {
+  //: None of them went in, which happens when every sheet of a drop was held.
+  //: "3 sheets read" over three sheets nobody filed is the reassuring version
+  //: of what actually happened.
+  const held = detections.filter((sheet) => !sheet.documentKind).length
+  const allHeld = held === detections.length
   return (
-    <div className="mt-3 rounded-lg border border-slate-200 bg-white px-4 py-3">
+    <div
+      className={`mt-3 rounded-lg border px-4 py-3 ${
+        allHeld ? 'border-amber-200 bg-amber-50/70' : 'border-slate-200 bg-white'
+      }`}
+    >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-semibold text-slate-900">
-            {detections.length} sheet{detections.length === 1 ? '' : 's'} read
+          <p className={`text-sm font-semibold ${allHeld ? 'text-amber-900' : 'text-slate-900'}`}>
+            {allHeld
+              ? `${held} sheet${held === 1 ? '' : 's'} not filed — ${held === 1 ? 'it needs' : 'they need'} your decision`
+              : `${detections.length} sheet${detections.length === 1 ? '' : 's'} read`}
           </p>
           <ul className="mt-2 space-y-1.5">
             {detections.map((entry) => (

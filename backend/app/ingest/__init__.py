@@ -2,6 +2,7 @@
 
 from .classify import (
     CONFIDENT,
+    VERIFIABLE,
     SheetClassification,
     classify_sheet,
     classify_workbook,
@@ -21,6 +22,7 @@ from .workbook import read_sheet, sheet_names
 
 __all__ = [
     "CONFIDENT",
+    "VERIFIABLE",
     "REGISTER_FIELDS",
     "REQUIRED_FIELDS",
     "BoxValue",

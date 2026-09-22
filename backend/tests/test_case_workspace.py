@@ -38,7 +38,7 @@ async def case(client, case_payload):
 class TestDocumentUpload:
     async def test_attaches_multiple_workbooks_at_once(self, client, case):
         response = await client.post(
-            f"/api/cases/{case['id']}/documents",
+            f"/api/cases/{case['id']}/investigation/documents",
             files=[upload("returns.xlsx", RETURNS), upload("ledger.xlsx", LEDGER)],
         )
         assert response.status_code == 201
@@ -47,10 +47,16 @@ class TestDocumentUpload:
         assert body["rejected"] == []
 
     async def test_extracts_sheet_names_and_row_counts(self, client, case):
-        response = await client.post(
-            f"/api/cases/{case['id']}/documents", files=[upload("ledger.xlsx", LEDGER)]
+        """Read back off the case file rather than the upload's own reply.
+
+        The reply says what happened to each sheet; what the workbook holds is
+        a property of the document, and the list is where an auditor sees it.
+        """
+        await client.post(
+            f"/api/cases/{case['id']}/investigation/documents", files=[upload("ledger.xlsx", LEDGER)]
         )
-        document = response.json()["accepted"][0]
+
+        document = (await client.get(f"/api/cases/{case['id']}/documents")).json()[0]
         assert document["sheet_names"] == ["Sales Ledger", "Purchases"]
         assert document["total_rows"] == 2
         assert document["size_bytes"] > 0
@@ -58,7 +64,7 @@ class TestDocumentUpload:
     async def test_rejects_non_excel_without_discarding_the_batch(self, client, case):
         """One bad file must not cost the auditor the valid ones."""
         response = await client.post(
-            f"/api/cases/{case['id']}/documents",
+            f"/api/cases/{case['id']}/investigation/documents",
             files=[upload("returns.xlsx", RETURNS), upload("notes.txt", b"plain text", "text/plain")],
         )
         body = response.json()
@@ -73,19 +79,24 @@ class TestDocumentUpload:
     async def test_rejects_a_renamed_non_workbook(self, client, case):
         """The extension is not trusted; the file must actually open."""
         response = await client.post(
-            f"/api/cases/{case['id']}/documents", files=[upload("fake.xlsx", b"definitely not a workbook")]
+            f"/api/cases/{case['id']}/investigation/documents",
+            files=[upload("fake.xlsx", b"definitely not a workbook")],
         )
         assert response.json()["accepted"] == []
         assert "could not be opened" in response.json()["rejected"][0]["reason"]
 
     async def test_rejects_legacy_xls_with_guidance(self, client, case):
-        response = await client.post(f"/api/cases/{case['id']}/documents", files=[upload("old.xls", RETURNS)])
+        response = await client.post(
+            f"/api/cases/{case['id']}/investigation/documents", files=[upload("old.xls", RETURNS)]
+        )
         assert "Save it as .xlsx" in response.json()["rejected"][0]["reason"]
 
     async def test_rejects_the_same_workbook_twice(self, client, case):
-        await client.post(f"/api/cases/{case['id']}/documents", files=[upload("returns.xlsx", RETURNS)])
+        await client.post(
+            f"/api/cases/{case['id']}/investigation/documents", files=[upload("returns.xlsx", RETURNS)]
+        )
         response = await client.post(
-            f"/api/cases/{case['id']}/documents", files=[upload("copy.xlsx", RETURNS)]
+            f"/api/cases/{case['id']}/investigation/documents", files=[upload("copy.xlsx", RETURNS)]
         )
         assert response.json()["accepted"] == []
         assert "already been attached" in response.json()["rejected"][0]["reason"]
@@ -93,7 +104,9 @@ class TestDocumentUpload:
     async def test_identical_workbook_may_go_on_a_different_case(self, client, case, case_payload):
         import copy as copymod
 
-        await client.post(f"/api/cases/{case['id']}/documents", files=[upload("returns.xlsx", RETURNS)])
+        await client.post(
+            f"/api/cases/{case['id']}/investigation/documents", files=[upload("returns.xlsx", RETURNS)]
+        )
         other_payload = copymod.deepcopy(case_payload)
         other_payload["taxpayer"].update(
             {"name": "Hail Cement Co.", "tin": "3011111111", "vat_number": "301111111100103"}
@@ -101,13 +114,13 @@ class TestDocumentUpload:
         other = (await client.post("/api/cases", json=other_payload)).json()
 
         response = await client.post(
-            f"/api/cases/{other['id']}/documents", files=[upload("returns.xlsx", RETURNS)]
+            f"/api/cases/{other['id']}/investigation/documents", files=[upload("returns.xlsx", RETURNS)]
         )
         assert len(response.json()["accepted"]) == 1
 
     async def test_upload_to_unknown_case_is_404(self, client):
         response = await client.post(
-            "/api/cases/00000000-0000-0000-0000-000000000000/documents",
+            "/api/cases/00000000-0000-0000-0000-000000000000/investigation/documents",
             files=[upload("returns.xlsx", RETURNS)],
         )
         assert response.status_code == 404
@@ -115,14 +128,20 @@ class TestDocumentUpload:
 
 class TestDocumentLifecycle:
     async def test_lists_newest_first(self, client, case):
-        await client.post(f"/api/cases/{case['id']}/documents", files=[upload("first.xlsx", RETURNS)])
-        await client.post(f"/api/cases/{case['id']}/documents", files=[upload("second.xlsx", LEDGER)])
+        await client.post(
+            f"/api/cases/{case['id']}/investigation/documents", files=[upload("first.xlsx", RETURNS)]
+        )
+        await client.post(
+            f"/api/cases/{case['id']}/investigation/documents", files=[upload("second.xlsx", LEDGER)]
+        )
         listed = (await client.get(f"/api/cases/{case['id']}/documents")).json()
         assert [d["filename"] for d in listed] == ["second.xlsx", "first.xlsx"]
 
     async def test_downloads_the_original_bytes(self, client, case):
         created = (
-            await client.post(f"/api/cases/{case['id']}/documents", files=[upload("returns.xlsx", RETURNS)])
+            await client.post(
+                f"/api/cases/{case['id']}/investigation/documents", files=[upload("returns.xlsx", RETURNS)]
+            )
         ).json()["accepted"][0]
 
         response = await client.get(f"/api/cases/{case['id']}/documents/{created['id']}/download")
@@ -133,7 +152,8 @@ class TestDocumentLifecycle:
     async def test_download_sanitises_the_filename_header(self, client, case):
         created = (
             await client.post(
-                f"/api/cases/{case['id']}/documents", files=[upload('we"ird;name.xlsx', RETURNS)]
+                f"/api/cases/{case['id']}/investigation/documents",
+                files=[upload('we"ird;name.xlsx', RETURNS)],
             )
         ).json()["accepted"][0]
         response = await client.get(f"/api/cases/{case['id']}/documents/{created['id']}/download")
@@ -142,7 +162,9 @@ class TestDocumentLifecycle:
 
     async def test_deletes_a_document(self, client, case):
         created = (
-            await client.post(f"/api/cases/{case['id']}/documents", files=[upload("returns.xlsx", RETURNS)])
+            await client.post(
+                f"/api/cases/{case['id']}/investigation/documents", files=[upload("returns.xlsx", RETURNS)]
+            )
         ).json()["accepted"][0]
 
         assert (await client.delete(f"/api/cases/{case['id']}/documents/{created['id']}")).status_code == 204
@@ -150,7 +172,9 @@ class TestDocumentLifecycle:
 
     async def test_deleting_twice_is_404(self, client, case):
         created = (
-            await client.post(f"/api/cases/{case['id']}/documents", files=[upload("returns.xlsx", RETURNS)])
+            await client.post(
+                f"/api/cases/{case['id']}/investigation/documents", files=[upload("returns.xlsx", RETURNS)]
+            )
         ).json()["accepted"][0]
         await client.delete(f"/api/cases/{case['id']}/documents/{created['id']}")
         assert (await client.delete(f"/api/cases/{case['id']}/documents/{created['id']}")).status_code == 404

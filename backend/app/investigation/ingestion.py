@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..domain.documents import DocumentKind, ValidationStatus
 from ..domain.money import money, total
 from ..ingest import (
+    VERIFIABLE,
     classify_workbook,
     compatible,
     parse_customs_register,
@@ -231,11 +232,26 @@ async def attach_document(
     A stated kind is an *expectation*, not a reading: it comes from the pack
     card the file was dropped on, or from the request item it answers - which
     means the taxpayer chose the file and nobody on this side has looked at it.
-    Where it agrees with the detection, or the detection could not commit, the
-    expectation stands. Where it contradicts a confident reading the sheet is
-    held for a person, because one of the two is wrong and neither this function
-    nor the auditor's drop target knows which. Settling that silently either way
-    puts a whole population on the wrong side of the business without saying so.
+
+    So the expectation has to be supported by the sheet, not merely escape being
+    contradicted by it. Two things hold a sheet for a person:
+
+    * the detection is confident and reads it as something else, or
+    * the sheet's own columns say nothing that supports the card it was dropped
+      on, measured at the same bar :func:`check_consistency` uses.
+
+    The second is the one that used to pass. A VAT return whose tab is named
+    "Sheet1" reads as nothing in particular - the words "sales" and "purchases"
+    in its box descriptions score the two registers equally and neither wins -
+    so no confident reading contradicted the card and it was filed as a sales
+    register in silence. A weak detection protected nobody, which is the wrong
+    way round: a drop target is a guess about a file nobody has opened, and it
+    is exactly when the engine cannot see what a file is that the guess needs
+    checking rather than trusting.
+
+    Only where there was something to check against. A kind with no structural
+    signature - a contract, a payment confirmation - is filed as stated, because
+    inventing a shape for it would block legitimate uploads.
 
     Stating the kind *is* the choosing, so those sheets are confirmed here and
     are readable immediately - asking someone to confirm the type they just
@@ -251,11 +267,17 @@ async def attach_document(
         reason = found.reason
         if stated_kind is not None:
             contradicted = found.confident and not compatible(stated_kind, found.kind)
-            assigned = None if contradicted else (stated_kind if found.data_rows else None)
+            unsupported = stated_kind in VERIFIABLE and stated_kind not in found.supports
+            assigned = None if (contradicted or unsupported) else (stated_kind if found.data_rows else None)
             if contradicted:
                 reason = (
                     f"Filed as {_name(stated_kind)}, but reads as a {_name(found.kind)}: "
                     f"{found.reason}. Choose which it is."
+                )
+            elif unsupported:
+                reason = (
+                    f"Filed as {_name(stated_kind)}, but nothing in this sheet's columns says "
+                    f"it is one. {found.reason or 'No expected column matched.'}"
                 )
         else:
             assigned = found.kind if found.confident else None

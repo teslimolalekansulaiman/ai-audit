@@ -3,7 +3,7 @@
 import re
 import uuid
 
-from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi import status as http_status
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -11,15 +11,13 @@ from .. import documents, services
 from ..db import get_session
 from ..domain.documents import DocumentKind
 from ..domain.money import money
-from ..domain.spreadsheet import MAX_UPLOAD_BYTES, SpreadsheetError
+from ..domain.spreadsheet import SpreadsheetError
 from ..ingest.registers import parse_register
 from ..ingest.returns import parse_vat_return
 from ..ingest.workbook import read_sheet, sheet_names
 from ..schemas import (
     CaseDocumentOut,
     DocumentPreview,
-    DocumentRejection,
-    DocumentUploadResult,
     SheetPreview,
 )
 
@@ -47,42 +45,6 @@ async def list_case_documents(
         CaseDocumentOut.model_validate(row, from_attributes=True)
         for row in await documents.list_documents(session, case_id)
     ]
-
-
-@router.post("", response_model=DocumentUploadResult, status_code=http_status.HTTP_201_CREATED)
-async def upload_case_documents(
-    case_id: uuid.UUID,
-    files: list[UploadFile] = File(..., description="One or more .xlsx/.xlsm workbooks"),
-    session: AsyncSession = Depends(get_session),
-) -> DocumentUploadResult:
-    """Attaches workbooks, reporting each file's outcome separately.
-
-    A rejected file does not discard the rest of the batch - the auditor keeps
-    what was valid and sees exactly what failed and why.
-    """
-    case = await _require_case(session, case_id)
-
-    accepted: list[CaseDocumentOut] = []
-    rejected: list[DocumentRejection] = []
-
-    for upload in files:
-        filename = upload.filename or "unnamed"
-        try:
-            data = await upload.read()
-            if len(data) > MAX_UPLOAD_BYTES:
-                raise SpreadsheetError(
-                    f"'{filename}' exceeds the {MAX_UPLOAD_BYTES // (1024 * 1024)} MB limit."
-                )
-            document = await documents.attach_document(
-                session, case, filename=filename, content_type=upload.content_type or "", data=data
-            )
-            accepted.append(CaseDocumentOut.model_validate(document, from_attributes=True))
-        except (SpreadsheetError, services.ConflictError) as error:
-            rejected.append(DocumentRejection(filename=filename, reason=str(error)))
-        finally:
-            await upload.close()
-
-    return DocumentUploadResult(accepted=accepted, rejected=rejected)
 
 
 #: Rows returned to the viewer. A return is one screen; a register can be tens
@@ -195,9 +157,7 @@ async def preview_case_document(
         # The register names its own columns, and those names are what the
         # auditor reads in Excel. Ours are for the engine.
         labels = {
-            str(match.column_index): match.source_header
-            for match in register.matches
-            if match.source_header
+            str(match.column_index): match.source_header for match in register.matches if match.source_header
         }
 
     return DocumentPreview(
