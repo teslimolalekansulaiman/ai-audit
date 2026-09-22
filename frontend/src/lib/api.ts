@@ -17,6 +17,12 @@ import type {
   DocumentPreview,
   CaseStatus,
   DocumentUploadResult,
+  DecisionProspect,
+  PenaltyLimb,
+  PenaltyPosition,
+  ResponseClock,
+  ResponseState,
+  Treatment,
   LlmTrace,
   StatusEvent,
   GastatActivity,
@@ -51,6 +57,31 @@ interface WireTaxpayer {
   size_label: string
 }
 
+interface WireResponseClock {
+  request_id: string
+  request_number: string
+  state: ResponseState
+  label: string
+  days: number | null
+  reason: string
+  field: string
+  sent_on: string | null
+  due_on: string | null
+  first_due_on: string | null
+  second_due_on: string | null
+  decision_due_on: string | null
+  next_action_on: string | null
+  outstanding: number
+  total: number
+  reminders_sent: number[]
+  actionable: boolean
+  extended_to: string | null
+  extension_reason: string
+  snoozed_until: string | null
+  snooze_reason: string
+  standard: string
+}
+
 interface WireCase {
   id: string
   case_number: string
@@ -60,6 +91,7 @@ interface WireCase {
   created_at: string
   last_status_update_at: string
   days_since_status_update: number
+  response: WireResponseClock | null
   audited_before: boolean
   previous_findings: string
   creation_reason: string
@@ -174,6 +206,33 @@ function toTaxpayer(wire: WireTaxpayer): Taxpayer {
   }
 }
 
+export function toResponseClock(wire: WireResponseClock): ResponseClock {
+  return {
+    requestId: wire.request_id,
+    requestNumber: wire.request_number,
+    state: wire.state,
+    label: wire.label,
+    days: wire.days,
+    reason: wire.reason,
+    field: wire.field,
+    sentOn: wire.sent_on,
+    dueOn: wire.due_on,
+    firstDueOn: wire.first_due_on,
+    secondDueOn: wire.second_due_on,
+    decisionDueOn: wire.decision_due_on,
+    nextActionOn: wire.next_action_on,
+    outstanding: wire.outstanding,
+    total: wire.total,
+    remindersSent: wire.reminders_sent,
+    actionable: wire.actionable,
+    extendedTo: wire.extended_to,
+    extensionReason: wire.extension_reason,
+    snoozedUntil: wire.snoozed_until,
+    snoozeReason: wire.snooze_reason,
+    standard: wire.standard,
+  }
+}
+
 function toCase(wire: WireCase): AuditCase {
   return {
     id: wire.id,
@@ -184,6 +243,7 @@ function toCase(wire: WireCase): AuditCase {
     createdAt: wire.created_at,
     lastStatusUpdateAt: wire.last_status_update_at,
     daysSinceStatusUpdate: wire.days_since_status_update,
+    response: wire.response ? toResponseClock(wire.response) : null,
     auditedBefore: wire.audited_before,
     previousFindings: wire.previous_findings,
     creationReason: wire.creation_reason,
@@ -641,4 +701,159 @@ export const caseApi = {
       error: trace.error,
     }))
   },
+}
+
+
+/* ------------------------------------------------- the response standard */
+
+/**
+ * Every request's clock on one case, oldest first.
+ *
+ * Every request, not the worst one. The caseload row shows the worst because it
+ * has a single cell; the case has room to say that the opening ask is at day 63
+ * and the additional one raised last month is at day 22, and an auditor looking
+ * at the case needs both.
+ */
+export async function listResponseClocks(caseId: string): Promise<ResponseClock[]> {
+  const wire = await request<WireResponseClock[]>(`/cases/${caseId}/investigation/response`)
+  return wire.map(toResponseClock)
+}
+
+/** Drafts the reminder next due. Nothing is sent: it lands in the composer. */
+export async function draftReminder(caseId: string, requestId: string): Promise<void> {
+  await request(`/cases/${caseId}/investigation/requests/${requestId}/reminder`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  })
+}
+
+export async function grantExtension(
+  caseId: string,
+  requestId: string,
+  body: { until: string; reason: string },
+): Promise<ResponseClock[]> {
+  const wire = await request<WireResponseClock[]>(
+    `/cases/${caseId}/investigation/requests/${requestId}/extension`,
+    { method: 'POST', body: JSON.stringify(body) },
+  )
+  return wire.map(toResponseClock)
+}
+
+/** Defers the interruption. It resolves nothing and changes no state. */
+export async function deferResponseFlag(
+  caseId: string,
+  requestId: string,
+  body: { until: string; reason: string },
+): Promise<ResponseClock[]> {
+  const wire = await request<WireResponseClock[]>(
+    `/cases/${caseId}/investigation/requests/${requestId}/defer`,
+    { method: 'POST', body: JSON.stringify(body) },
+  )
+  return wire.map(toResponseClock)
+}
+
+export async function recordContact(
+  caseId: string,
+  requestId: string,
+  body: { occurredOn: string; note: string; newDate: string | null },
+): Promise<ResponseClock[]> {
+  const wire = await request<WireResponseClock[]>(
+    `/cases/${caseId}/investigation/requests/${requestId}/contact`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        occurred_on: body.occurredOn,
+        note: body.note,
+        new_date: body.newDate,
+      }),
+    },
+  )
+  return wire.map(toResponseClock)
+}
+
+interface WireDecision {
+  request_id: string
+  request_number: string
+  days_elapsed: number
+  items_asked: number
+  items_received: number
+  outstanding: string[]
+  reminders: [number, string][]
+  cost: {
+    checks_total: number
+    checks_not_run: number
+    waiting_on: { document: string; label: string; checks: number }[]
+    unmeasured: boolean
+    statement: string
+  }
+  provisions: { topic: string; reference: string; title: string; text: string; citation_id: string }[]
+  provisions_note: string
+  already_decided: boolean
+}
+
+/** What the decision screen shows. It recommends nothing. */
+export async function readDecision(caseId: string, requestId: string): Promise<DecisionProspect> {
+  const wire = await request<WireDecision>(
+    `/cases/${caseId}/investigation/requests/${requestId}/decision`,
+  )
+  return {
+    requestId: wire.request_id,
+    requestNumber: wire.request_number,
+    daysElapsed: wire.days_elapsed,
+    itemsAsked: wire.items_asked,
+    itemsReceived: wire.items_received,
+    outstanding: wire.outstanding,
+    reminders: wire.reminders,
+    cost: {
+      checksTotal: wire.cost.checks_total,
+      checksNotRun: wire.cost.checks_not_run,
+      waitingOn: wire.cost.waiting_on,
+      unmeasured: wire.cost.unmeasured,
+      statement: wire.cost.statement,
+    },
+    provisions: wire.provisions.map((one) => ({
+      topic: one.topic,
+      reference: one.reference,
+      title: one.title,
+      text: one.text,
+      citationId: one.citation_id,
+    })),
+    provisionsNote: wire.provisions_note,
+    alreadyDecided: wire.already_decided,
+  }
+}
+
+/**
+ * Records the position taken. It does not close the case.
+ *
+ * No amount is sent because none is asked for: whether a penalty arises is a
+ * characterisation, and what it comes to is settled elsewhere entirely.
+ */
+export async function recordDetermination(
+  caseId: string,
+  requestId: string,
+  body: {
+    basis: string
+    effect: string
+    treatment: Treatment
+    treatmentNote: string
+    penaltyPosition: PenaltyPosition
+    penaltyLimb: PenaltyLimb | null
+    penaltyNote: string
+    citationIds: string[]
+  },
+): Promise<void> {
+  await request(`/cases/${caseId}/investigation/requests/${requestId}/determination`, {
+    method: 'POST',
+    body: JSON.stringify({
+      basis: body.basis,
+      effect: body.effect,
+      treatment: body.treatment,
+      treatment_note: body.treatmentNote,
+      penalty_position: body.penaltyPosition,
+      penalty_limb: body.penaltyLimb,
+      penalty_note: body.penaltyNote,
+      citation_ids: body.citationIds,
+    }),
+  })
 }

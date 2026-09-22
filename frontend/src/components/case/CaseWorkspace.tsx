@@ -6,6 +6,7 @@ import { CaseChat, CaseChatButton } from '../investigation/CaseChat'
 import { InvestigationWorkspace } from '../investigation/InvestigationWorkspace'
 import { DetailsTab } from './DetailsTab'
 import { StatusTab } from './StatusTab'
+import { ResponsePanel } from './ResponsePanel'
 
 interface CaseWorkspaceProps {
   auditCase: AuditCase
@@ -74,6 +75,12 @@ export function CaseWorkspace({ auditCase, tab, onSelectTab, onCaseChanged }: Ca
           <StatusBadge status={auditCase.status} label={auditCase.statusLabel} />
         </div>
       </header>
+
+      {/* Where the taxpayer stands, above everything else on the case.
+          Absent entirely where nothing has been requested - there is no clock
+          to report, and a reassuring empty state here would be a pass on a
+          question nobody asked. */}
+      <ResponsePanel caseId={auditCase.id} />
 
       {/* The sidebar still groups the investigation first; this row leads with
           the case itself, which is the order an auditor reads them in. */}

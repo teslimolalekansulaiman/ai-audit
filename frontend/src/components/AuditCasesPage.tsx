@@ -1,7 +1,13 @@
 import { useMemo, useState } from 'react'
 import { useReference } from '../context/reference'
 import { normaliseDigits } from '../lib/ksa'
-import type { Auditor, AuditCase, CaseStatus } from '../types'
+import {
+  ACTIONABLE_RESPONSE_STATES,
+  type Auditor,
+  type AuditCase,
+  type CaseStatus,
+  type ResponseState,
+} from '../types'
 import { CaseTable } from './CaseTable'
 import { DeleteCaseModal } from './DeleteCaseModal'
 import { PlusIcon, SearchIcon } from './Icons'
@@ -22,6 +28,48 @@ interface AuditCasesPageProps {
 
 const ALL_STATUSES = 'all'
 
+/**
+ * The counts above the table, and what each one selects.
+ *
+ * An audit manager's first question is "what needs me today", and that is a
+ * number rather than a scroll. Every chip is a predicate over the response
+ * clock, because none of it is stored: the state is derived on every read.
+ */
+const CHIPS: { key: string; label: string; dot: string; match: (state: ResponseState) => boolean }[] = [
+  {
+    key: 'action',
+    label: 'Needs action',
+    dot: 'bg-slate-900',
+    match: (state) => ACTIONABLE_RESPONSE_STATES.includes(state),
+  },
+  {
+    key: 'reminder',
+    label: 'Reminder due',
+    dot: 'bg-amber-500',
+    match: (state) => state === 'FIRST_REMINDER_DUE' || state === 'SECOND_REMINDER_DUE',
+  },
+  {
+    key: 'decision',
+    label: 'Decision due',
+    dot: 'bg-rose-700',
+    match: (state) => state === 'DECISION_DUE',
+  },
+  {
+    key: 'partial',
+    label: 'Partial response',
+    dot: 'bg-sky-500',
+    match: (state) => state === 'PARTIAL',
+  },
+  {
+    // Not a job about the taxpayer - a gap in our own record, and one somebody
+    // has to fill in before the clock can say anything at all.
+    key: 'stopped',
+    label: 'Clock not running',
+    dot: 'bg-violet-500',
+    match: (state) => state === 'SENT_DATE_UNKNOWN',
+  },
+]
+
 export function AuditCasesPage({
   cases,
   isLoading,
@@ -35,14 +83,27 @@ export function AuditCasesPage({
   const { statuses, roster } = useReference()
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState<CaseStatus | typeof ALL_STATUSES>(ALL_STATUSES)
+  const [chip, setChip] = useState<string | null>(null)
   /** The case whose deletion is being confirmed; nothing is removed until it is. */
   const [removing, setRemoving] = useState<AuditCase | null>(null)
+
+  const counts = useMemo(() => {
+    const tally: Record<string, number> = {}
+    for (const entry of CHIPS) {
+      tally[entry.key] = cases.filter((one) => one.response && entry.match(one.response.state)).length
+    }
+    return tally
+  }, [cases])
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase()
     const digits = normaliseDigits(query)
+    const selected = CHIPS.find((entry) => entry.key === chip)
     return cases.filter((auditCase) => {
       if (status !== ALL_STATUSES && auditCase.status !== status) return false
+      // A case with no clock never matches a response filter. There is nothing
+      // to be on time for, so it is neither due nor waiting.
+      if (selected && !(auditCase.response && selected.match(auditCase.response.state))) return false
       if (!needle) return true
       return (
         auditCase.taxpayer.name.toLowerCase().includes(needle) ||
@@ -51,7 +112,7 @@ export function AuditCasesPage({
           (auditCase.taxpayer.tin.includes(digits) || auditCase.taxpayer.vatNumber.includes(digits)))
       )
     })
-  }, [cases, query, status])
+  }, [cases, query, status, chip])
 
   return (
     <div className="mx-auto w-full max-w-[1400px] px-6 py-8 lg:px-8">
@@ -89,10 +150,10 @@ export function AuditCasesPage({
         <select
           value={status}
           onChange={(event) => setStatus(event.target.value as CaseStatus | typeof ALL_STATUSES)}
-          aria-label="Filter by status"
+          aria-label="Filter by stage"
           className="field-input w-auto min-w-[210px]"
         >
-          <option value={ALL_STATUSES}>All statuses</option>
+          <option value={ALL_STATUSES}>All stages</option>
           {statuses.map((option) => (
             <option key={option.value} value={option.value}>
               {option.label}
@@ -105,6 +166,32 @@ export function AuditCasesPage({
             ? `${cases.length} ${cases.length === 1 ? 'case' : 'cases'}`
             : `${filtered.length} of ${cases.length} cases`}
         </p>
+      </div>
+
+      <div className="mt-3 flex flex-wrap gap-2">
+        {CHIPS.map((entry) => {
+          const total = counts[entry.key] ?? 0
+          const on = chip === entry.key
+          return (
+            <button
+              key={entry.key}
+              type="button"
+              // Pressed twice, it clears - so a chip that filters everything
+              // away is never a dead end.
+              onClick={() => setChip(on ? null : entry.key)}
+              aria-pressed={on}
+              className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+                on
+                  ? 'border-slate-900 bg-slate-900 text-white'
+                  : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
+              } ${total === 0 && !on ? 'opacity-50' : ''}`}
+            >
+              <span className={`h-1.5 w-1.5 rounded-full ${on ? 'bg-white' : entry.dot}`} />
+              {entry.label}
+              <span className="font-mono tabular-nums">{total}</span>
+            </button>
+          )
+        })}
       </div>
 
       <div className="mt-4">

@@ -1,4 +1,4 @@
-import { CASE_STATUSES, type CaseStatus } from '../types'
+import { CASE_STATUSES, type CaseStatus, type ResponseClock, type ResponseState } from '../types'
 
 /** One palette entry per workflow stage, ordered from intake to reporting. */
 const STATUS_STYLES: Record<CaseStatus, string> = {
@@ -8,6 +8,7 @@ const STATUS_STYLES: Record<CaseStatus, string> = {
   DOCUMENTS_RECEIVED_ANALYSIS: 'bg-cyan-50 text-cyan-800 ring-cyan-200',
   TECHNICAL_ASSESSMENT: 'bg-violet-50 text-violet-700 ring-violet-200',
   AUDIT_REPORT_CREATION: 'bg-brand-50 text-brand-700 ring-brand-200',
+  CASE_CLOSED: 'bg-slate-100 text-slate-500 ring-slate-200',
 }
 
 interface StatusBadgeProps {
@@ -34,6 +35,87 @@ export function SizeBadge({ label }: { label: string }) {
   return (
     <span className="inline-flex shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-slate-600 uppercase ring-1 ring-slate-200 ring-inset">
       {label}
+    </span>
+  )
+}
+
+/**
+ * Where the taxpayer stands, as one badge.
+ *
+ * Fill weight carries the urgency, not hue alone: a solid badge is a job the
+ * auditor has to do, a soft one is a wait. That distinction is the column's
+ * whole value to somebody scanning fifty rows, and it survives being printed
+ * in grey.
+ */
+const RESPONSE_STYLES: Record<ResponseState, string> = {
+  NONE: 'bg-slate-100 text-slate-500 ring-slate-200',
+  SENT_DATE_UNKNOWN: 'bg-violet-50 text-violet-700 ring-violet-200',
+  AWAITING: 'bg-slate-100 text-slate-600 ring-slate-200',
+  PARTIAL: 'bg-sky-50 text-sky-800 ring-sky-200',
+  FIRST_REMINDER_DUE: 'bg-amber-500 text-white ring-amber-500',
+  FIRST_REMINDER_SENT: 'bg-amber-50 text-amber-800 ring-amber-200',
+  SECOND_REMINDER_DUE: 'bg-rose-500 text-white ring-rose-500',
+  SECOND_REMINDER_SENT: 'bg-rose-50 text-rose-700 ring-rose-200',
+  DECISION_DUE: 'bg-rose-700 text-white ring-rose-700',
+  NON_RESPONSE_RECORDED: 'bg-white text-slate-600 ring-slate-300',
+  RECEIVED: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+}
+
+interface ResponseBadgeProps {
+  clock: ResponseClock | null
+  /** Shows the day count beside the badge. Off inside a crowded panel. */
+  withDays?: boolean
+}
+
+/**
+ * A case with no request shows a dash rather than a badge.
+ *
+ * Deliberately not "On time". A green badge on a case where no letter ever went
+ * out is a pass on a question nobody asked, and it is the one thing this column
+ * must never say.
+ */
+export function ResponseBadge({ clock, withDays = true }: ResponseBadgeProps) {
+  if (!clock) {
+    return (
+      <span className="font-mono text-sm text-slate-400" title="Nothing has been requested yet.">
+        —
+      </span>
+    )
+  }
+  const style = RESPONSE_STYLES[clock.state] ?? RESPONSE_STYLES.AWAITING
+  const fraction =
+    clock.state === 'PARTIAL' && clock.total ? ` · ${clock.total - clock.outstanding} of ${clock.total}` : ''
+  // The reason is on the badge itself where the clock could not run, so the
+  // auditor is never left to guess why a row shows no number.
+  const title = clock.days === null ? clock.reason : `${clock.standard}.`
+  return (
+    <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+      <span
+        className={`inline-flex items-center rounded-full px-2 py-1 text-[11px] font-semibold ring-1 ring-inset ${style}`}
+        title={title}
+      >
+        {clock.label}
+        {fraction}
+      </span>
+      {withDays && clock.days !== null ? (
+        <span className="font-mono text-xs tabular-nums text-slate-500">{clock.days}</span>
+      ) : null}
+      {clock.snoozedUntil ? (
+        <span
+          className="text-[10px] font-semibold tracking-wide text-slate-400 uppercase"
+          title={`Deferred until ${clock.snoozedUntil}. The state is unchanged.`}
+        >
+          deferred
+        </span>
+      ) : null}
+      {clock.extendedTo ? (
+        <span
+          className="text-[10px] font-semibold tracking-wide text-slate-400 uppercase"
+          title={`Extended to ${clock.extendedTo}. ${clock.extensionReason}`}
+        >
+          extended
+        </span>
+      ) : null}
     </span>
   )
 }

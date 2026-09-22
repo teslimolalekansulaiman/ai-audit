@@ -12,6 +12,7 @@ export const CASE_STATUSES = [
   'DOCUMENTS_RECEIVED_ANALYSIS',
   'TECHNICAL_ASSESSMENT',
   'AUDIT_REPORT_CREATION',
+  'CASE_CLOSED',
 ] as const
 
 export type CaseStatus = (typeof CASE_STATUSES)[number]
@@ -46,6 +47,122 @@ export interface AuditTeam {
   officer: string
 }
 
+/**
+ * Where the taxpayer stands on one information request.
+ *
+ * A different axis from {@link CaseStatus}, and deliberately so. The stage says
+ * where the audit has got to and only ever moves forward; this says whether the
+ * taxpayer has answered, moves both ways, and can be live at any stage - an
+ * additional request raised mid-investigation runs its own clock.
+ */
+export const RESPONSE_STATES = [
+  'NONE',
+  'SENT_DATE_UNKNOWN',
+  'AWAITING',
+  'PARTIAL',
+  'FIRST_REMINDER_DUE',
+  'FIRST_REMINDER_SENT',
+  'SECOND_REMINDER_DUE',
+  'SECOND_REMINDER_SENT',
+  'DECISION_DUE',
+  'NON_RESPONSE_RECORDED',
+  'RECEIVED',
+] as const
+
+export type ResponseState = (typeof RESPONSE_STATES)[number]
+
+/** The three rungs that put a job in front of the auditor, rather than a wait. */
+export const ACTIONABLE_RESPONSE_STATES: readonly ResponseState[] = [
+  'FIRST_REMINDER_DUE',
+  'SECOND_REMINDER_DUE',
+  'DECISION_DUE',
+]
+
+export interface ResponseClock {
+  requestId: string
+  requestNumber: string
+  state: ResponseState
+  label: string
+  /**
+   * Calendar days since the request went out, or null where the clock could
+   * not run. Never render null as zero: that reports a request sent months ago
+   * as comfortably inside the standard. {@link reason} says why, and
+   * {@link field} names what stopped it.
+   */
+  days: number | null
+  reason: string
+  field: string
+  sentOn: string | null
+  /** What the letter told the taxpayer, which the rungs below do not depend on. */
+  dueOn: string | null
+  firstDueOn: string | null
+  secondDueOn: string | null
+  decisionDueOn: string | null
+  nextActionOn: string | null
+  outstanding: number
+  total: number
+  remindersSent: number[]
+  actionable: boolean
+  extendedTo: string | null
+  extensionReason: string
+  /** Set only while a deferral is running. The state is unaffected by it. */
+  snoozedUntil: string | null
+  snoozeReason: string
+  /** The standard in words, so no screen hard-codes the day counts. */
+  standard: string
+}
+
+export type Treatment =
+  | 'ASSESS_ON_AVAILABLE'
+  | 'NO_ADJUSTMENT'
+  | 'REFER_ADDITIONAL_MEASURES'
+  | 'OTHER'
+
+export type PenaltyPosition = 'NOT_APPLICABLE' | 'TO_BE_DETERMINED' | 'REFERRED'
+
+/**
+ * Which conduct the auditor characterised the non-response as.
+ *
+ * Descriptions, not citations. The provision behind each is retrieved and shown
+ * beside it; where the corpus answers nothing the limb keeps its description
+ * and carries no article number, because a number written into the front end
+ * would be a citation nobody looked up.
+ */
+export type PenaltyLimb = 'RECORDS_NOT_RETAINED' | 'OFFICIALS_OBSTRUCTED' | 'ANOTHER_PROVISION_BREACHED'
+
+export interface RetrievedProvision {
+  topic: string
+  reference: string
+  title: string
+  text: string
+  citationId: string
+}
+
+/** What the absence cost the audit, in checks rather than adjectives. */
+export interface AbsenceCost {
+  checksTotal: number
+  checksNotRun: number
+  waitingOn: { document: string; label: string; checks: number }[]
+  /** True where nothing has been measured, which a zero would otherwise hide. */
+  unmeasured: boolean
+  statement: string
+}
+
+export interface DecisionProspect {
+  requestId: string
+  requestNumber: string
+  daysElapsed: number
+  itemsAsked: number
+  itemsReceived: number
+  outstanding: string[]
+  reminders: [number, string][]
+  cost: AbsenceCost
+  provisions: RetrievedProvision[]
+  /** Why no provision is shown, where none is. Silence would read as "there is no such obligation". */
+  provisionsNote: string
+  alreadyDecided: boolean
+}
+
 export interface AuditCase {
   id: string
   /** Audit case ID, shown as the case number, e.g. 'VAT-2026-00001'. */
@@ -56,8 +173,22 @@ export interface AuditCase {
   /** ISO timestamps. */
   createdAt: string
   lastStatusUpdateAt: string
-  /** Whole days since the last status change, computed by the server. */
+  /**
+   * Whole days since the last status change, computed by the server.
+   *
+   * A different clock from {@link response}, and both are shown. This counts
+   * how long since anybody touched the case; that counts how long the taxpayer
+   * has had. One number cannot say which.
+   */
   daysSinceStatusUpdate: number
+  /**
+   * Where the taxpayer stands on the request furthest down the escalation, or
+   * null where nothing has been asked for yet.
+   *
+   * Null is a state and renders as a dash. A case where no letter ever went out
+   * is not on time; there is nothing for it to be on time for.
+   */
+  response: ResponseClock | null
   auditedBefore: boolean
   previousFindings: string
   creationReason: string

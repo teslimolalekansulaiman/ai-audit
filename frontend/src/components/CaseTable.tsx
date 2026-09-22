@@ -2,11 +2,11 @@ import { useMemo, useState } from 'react'
 import { useReference } from '../context/reference'
 import { formatDate, formatDayCount } from '../lib/dates'
 import { formatTin, formatVatNumber } from '../lib/ksa'
-import type { AuditCase } from '../types'
+import type { AuditCase, ResponseState } from '../types'
 import { SortIcon, TrashIcon } from './Icons'
-import { SizeBadge, StatusBadge } from './StatusBadge'
+import { ResponseBadge, SizeBadge, StatusBadge } from './StatusBadge'
 
-type SortKey = 'caseNumber' | 'name' | 'status' | 'createdAt' | 'lastStatusUpdateAt' | 'age'
+type SortKey = 'caseNumber' | 'name' | 'status' | 'response' | 'createdAt' | 'lastStatusUpdateAt' | 'age'
 type SortDirection = 'asc' | 'desc'
 
 interface Column {
@@ -18,19 +18,44 @@ interface Column {
   numeric?: boolean
 }
 
+// Two columns where there was one, because the old Status column was doing two
+// jobs and could only do one of them honestly. Stage says where the audit has
+// got to and only moves forward; Response says whether the taxpayer has
+// answered, moves both ways, and can be live at any stage.
 const COLUMNS: Column[] = [
-  { key: 'caseNumber', label: 'Case number', width: '10%' },
-  { key: 'name', label: 'Company name', width: '22%' },
-  { key: null, label: 'TIN', width: '10%' },
-  { key: null, label: 'VAT registration no.', width: '13%' },
-  { key: 'status', label: 'Status', width: '15%' },
-  { key: 'createdAt', label: 'Created', width: '9%' },
-  { key: 'lastStatusUpdateAt', label: 'Last status update', width: '9%' },
-  { key: 'age', label: 'Days since update', width: '8%', numeric: true },
+  { key: 'caseNumber', label: 'Case no.', width: '7.5%' },
+  { key: 'name', label: 'Company', width: '19.5%' },
+  { key: null, label: 'TIN', width: '7.5%' },
+  { key: null, label: 'VAT reg. no.', width: '11%' },
+  { key: 'status', label: 'Stage', width: '14%' },
+  { key: 'response', label: 'Response', width: '16%' },
+  { key: 'createdAt', label: 'Created', width: '7.5%' },
+  { key: 'lastStatusUpdateAt', label: 'Last update', width: '12%' },
   // Deliberately unlabelled. A heading over one icon reads as a column of
   // data, and what is under it is an action on the row beside it.
-  { key: null, label: '', width: '4%' },
+  { key: null, label: '', width: '5%' },
 ]
+
+/**
+ * Sort position for a response state, quietest first.
+ *
+ * Mirrors the order the server ranks by, so sorting the column and reading the
+ * headline the server picked cannot disagree about which case is worse. A case
+ * with no clock sorts below everything: there is nothing to be on time for.
+ */
+const RESPONSE_RANK: Record<ResponseState, number> = {
+  NONE: 0,
+  RECEIVED: 1,
+  NON_RESPONSE_RECORDED: 2,
+  SENT_DATE_UNKNOWN: 3,
+  AWAITING: 4,
+  PARTIAL: 5,
+  FIRST_REMINDER_SENT: 6,
+  SECOND_REMINDER_SENT: 7,
+  FIRST_REMINDER_DUE: 8,
+  SECOND_REMINDER_DUE: 9,
+  DECISION_DUE: 10,
+}
 
 function sortValue(auditCase: AuditCase, key: SortKey): string | number {
   switch (key) {
@@ -40,6 +65,13 @@ function sortValue(auditCase: AuditCase, key: SortKey): string | number {
       return auditCase.taxpayer.name.toLowerCase()
     case 'status':
       return auditCase.statusLabel
+    case 'response':
+      // Rung first, then how long they have waited - so two cases on the same
+      // rung are split by the one that has been waiting longer, which is the
+      // one an auditor should see first.
+      return auditCase.response
+        ? RESPONSE_RANK[auditCase.response.state] * 100000 + (auditCase.response.days ?? 0)
+        : -1
     case 'createdAt':
       return auditCase.createdAt
     case 'lastStatusUpdateAt':
@@ -65,7 +97,9 @@ interface CaseTableProps {
 
 export function CaseTable({ cases, onOpenCase, onRemoveCase }: CaseTableProps) {
   const { activityByCode, activityLabel } = useReference()
-  const [sortKey, setSortKey] = useState<SortKey>('age')
+  // The response clock rather than days-since-update: that one counts the
+  // auditor's inactivity, and this one counts the taxpayer's.
+  const [sortKey, setSortKey] = useState<SortKey>('response')
   const [direction, setDirection] = useState<SortDirection>('desc')
 
   const sorted = useMemo(() => {
@@ -100,7 +134,7 @@ export function CaseTable({ cases, onOpenCase, onRemoveCase }: CaseTableProps) {
   return (
     <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[1180px] table-fixed border-collapse text-left text-sm">
+        <table className="w-full min-w-[1090px] table-fixed border-collapse text-left text-sm">
           <colgroup>
             {COLUMNS.map((column) => (
               <col key={column.label} style={{ width: column.width }} />
@@ -186,15 +220,20 @@ export function CaseTable({ cases, onOpenCase, onRemoveCase }: CaseTableProps) {
                   <td className="px-3 py-3">
                     <StatusBadge status={auditCase.status} label={auditCase.statusLabel} />
                   </td>
+                  <td className="px-3 py-3">
+                    <ResponseBadge clock={auditCase.response} />
+                  </td>
                   <td className="px-3 py-3 whitespace-nowrap text-slate-600">{formatDate(auditCase.createdAt)}</td>
                   <td className="px-3 py-3 whitespace-nowrap text-slate-600">
                     {formatDate(auditCase.lastStatusUpdateAt)}
-                  </td>
-                  <td className="px-3 py-3 text-right">
+                    {/* Days-since-update folded in rather than given a ninth
+                        column, keeping its existing tone. A different clock
+                        from the Response one: this counts our silence. */}
                     <span
-                      className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold whitespace-nowrap ring-1 ring-inset ${ageTone(age)}`}
+                      className={`ml-1.5 inline-flex rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums ring-1 ring-inset ${ageTone(age)}`}
+                      title={`${formatDayCount(age)} since the status last changed.`}
                     >
-                      {formatDayCount(age)}
+                      {age}d
                     </span>
                   </td>
                   <td className="px-3 py-3 text-right">
