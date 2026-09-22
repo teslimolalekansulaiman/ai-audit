@@ -62,6 +62,12 @@ SAMPLE_LIMIT = 25
 #: Exceptions returned for one rule, for the same reason.
 EXCEPTION_LIMIT = 25
 
+#: Distinct wordings returned from one reading question. A register that
+#: carries four hundred of them is answering a different question from the one
+#: being asked - the snapshot already says how many there are and how many an
+#: auditor has agreed; this is for looking at the ones being argued about.
+READING_LIMIT = 25
+
 #: Characters allowed in an arithmetic expression. Anything else is refused
 #: before parsing rather than sanitised, so there is nothing to get wrong.
 _EXPRESSION_CHARS = set("0123456789.+-*/() \t")
@@ -336,6 +342,79 @@ async def _rule_exceptions(ctx: ToolContext, args: dict[str, Any]) -> dict[str, 
                 "computed": {key: str(value) for key, value in (row.computed or {}).items()},
             }
             for row in rows
+        ],
+    }
+
+
+async def _reading_answers(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    """How individual wordings were read, and whether an auditor agreed.
+
+    The snapshot carries each reading question's counts and not its wordings: a
+    register's distinct descriptions are closer to rows than to results, and
+    rows are asked for here, bounded, with the call on the record.
+
+    ``confirmed`` travels on every row and is the reason this is worth a tool
+    at all. A reading is a model's classification until an auditor agrees it,
+    the comparisons behind these questions are Critical-level ones, and an
+    answer that reported a proposal as the reason a line was excluded would be
+    the confirm gate not existing.
+    """
+    from ..investigation import coherence, deductibility, reading_service, receipts_service
+    from ..investigation import readings as readings_module
+
+    number = str(args.get("rule_number") or "").strip()
+    key = str(args.get("question_key") or "").strip()
+    if not number or not key:
+        raise ToolError("rule_number and question_key are both required, as the readings tab shows them.")
+
+    rule = next((r for r in readings_module.rules() if r.number == number), None)
+    question = next((q for q in rule.questions if q.key == key), None) if rule is not None else None
+    if question is None:
+        raise ToolError(f"Rule {number} asks no question under {key!r}.")
+
+    try:
+        if question.population is None:
+            view = await receipts_service.view(ctx.session, ctx.case_id)
+        else:
+            criteria = (
+                await coherence.asked_of(ctx.session, ctx.case_id)
+                if key == coherence.COHERENCE_QUESTION_KEY
+                else deductibility.DEDUCTIBILITY_QUESTION
+            )
+            view = await reading_service.view(ctx.session, ctx.case_id, criteria, question.population)
+    except LookupError as error:
+        raise ToolError(str(error)) from error
+
+    rows = list(view.get("wordings") or [])
+    contains = str(args.get("contains") or "").strip().casefold()
+    if contains:
+        rows = [row for row in rows if contains in str(row.get("wording", "")).casefold()]
+    label = str(args.get("label") or "").strip()
+    if label:
+        rows = [row for row in rows if str(row.get("label", "")) == label]
+
+    limit = _bounded(args.get("limit"), default=10, ceiling=READING_LIMIT)
+    shown = rows[:limit]
+    return {
+        "rule_number": number,
+        "question_key": key,
+        "asking": question.asking,
+        "feeds": question.feeds,
+        "matched": len(rows),
+        "returned": len(shown),
+        "wordings": [
+            {
+                "wording": row.get("wording", ""),
+                "lines": row.get("lines"),
+                "amount": row.get("amount"),
+                "vat": row.get("vat"),
+                "label": row.get("label", ""),
+                "reason": row.get("reason", ""),
+                # Not a detail. Everything resting on an unconfirmed reading is
+                # provisional, and the row has to say so where it is read.
+                "confirmed_by_auditor": bool(row.get("confirmed")),
+            }
+            for row in shown
         ],
     }
 
@@ -629,6 +708,26 @@ _TOOLS: tuple[Tool, ...] = (
             "required": ["rule_code"],
         },
         handler=_rule_exceptions,
+        capabilities=frozenset({Capability.INVESTIGATOR, Capability.CHAT}),
+    ),
+    Tool(
+        name="reading_answers",
+        description=(
+            "Return how individual descriptions were read for one reading question - the "
+            "wording, what it was read as, why, and whether an auditor has agreed it."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "rule_number": {"type": "string", "description": "e.g. '22', as the tab shows it."},
+                "question_key": {"type": "string", "description": "e.g. 'RULE-22'."},
+                "contains": {"type": "string", "description": "Only wordings containing this text."},
+                "label": {"type": "string", "description": "Only wordings read as this answer."},
+                "limit": {"type": "integer", "maximum": READING_LIMIT},
+            },
+            "required": ["rule_number", "question_key"],
+        },
+        handler=_reading_answers,
         capabilities=frozenset({Capability.INVESTIGATOR, Capability.CHAT}),
     ),
     Tool(

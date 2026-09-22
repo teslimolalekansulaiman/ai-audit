@@ -6,11 +6,15 @@ exactly like a compliant one. So the properties that matter here are not
 requested. They are verified against the snapshot the model was given, and a
 failure is a rejection.
 
-Four things are checked:
+Five things are checked:
 
 * **Numbers.** Any figure in the output must appear in the case context. A model
   that arrives at a total by adding two of ours has produced a number nobody
   measured, and there is no way to tell that from a correct one by reading it.
+* **What a figure measures.** A figure quoted correctly can still be described
+  as the wrong thing. Consideration and the VAT on it are the same token in a
+  prompt, and calling the first one tax overstates the exposure roughly
+  sixfold while every number in the sentence checks out.
 * **References.** A citation must resolve. An unresolvable reference is not a
   small formatting problem; it is a claim of evidence that does not exist.
 * **Citations.** A regulatory reference is only allowed when a configured source
@@ -34,7 +38,7 @@ from enum import StrEnum
 from typing import Any
 
 from ..investigation.correspondence import internal_leaks
-from .context import CaseContext, EvidenceRef
+from .context import Basis, CaseContext, EvidenceRef, RefKind
 from .regulation import RegulationSource, is_configured
 
 #: Numbers below this are treated as prose rather than as figures. Counts of
@@ -76,15 +80,59 @@ _YEAR_RANGE = range(1900, 2200)
 #: pattern alone was case-sensitive, a model writing a reference in capitals
 #: was not examined at all - so an unresolvable one in the body of an answer
 #: passed the guard and reached the auditor looking exactly like a citation.
+#: Built from the vocabulary rather than typed out beside it. The kinds are a
+#: closed set on purpose, and a pattern that listed six of them while the enum
+#: held nine would not reject the other three - it would not examine them at
+#: all, which is how an unresolvable reference reaches an auditor looking
+#: exactly like a citation.
 _REF = re.compile(
-    r"\b(?:rule|probe|recon|flag|finding|request|doc):"
+    r"\b(?:" + "|".join(kind.value for kind in RefKind) + r"):"
     r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*(?:@r\d+)?",
+    re.IGNORECASE,
+)
+
+#: A figure, with the currency the platform writes in front of it.
+_AMOUNT = r"(?:SAR\s*)?(-?\d[\d,]*(?:\.\d+)?)"
+
+#: The words that name the tax itself rather than what it is charged on.
+_TAX_WORD = r"(?:VAT|output tax|input tax|tax)"
+
+#: The compounds where those words name a document or an identifier instead of
+#: an amount. "The VAT return is 1,500,000.00" is a figure off a return, not a
+#: figure of tax.
+#:
+#: A closed list, and an incomplete one: it holds the compounds this platform
+#: writes, and a phrasing it does not know will be examined as though the tax
+#: word stood alone. That fails towards rejecting a correct sentence rather
+#: than passing a wrong one, which is the direction to fail in - the model is
+#: told which figure was refused and gets one attempt to say it differently.
+_NOT_AN_AMOUNT = r"(?:return|registration|number|group|period|law|regulation|invoice|certificate|rate)"
+
+#: What may stand between the tax word and the figure: a few ordinary words of
+#: qualification - "at risk", "impact", "at stake on this question" - and never
+#: a digit or a sentence boundary, because the pattern has to stay an
+#: apposition rather than become a proximity test.
+_QUALIFIER = r"(?:\s+[A-Za-z][\w'-]*){0,5}"
+
+#: A figure being called the tax, in either order.
+#:
+#: The connectors are tight on purpose. "VAT was charged on invoices totalling
+#: 1,234,000.00" states a base and mentions the tax, and a pattern loose enough
+#: to join them would reject the ordinary sentence - which is the failure this
+#: module's own docstring warns about, a guard that rejects correct output
+#: being a guard somebody turns off.
+_AS_TAX = re.compile(
+    rf"{_TAX_WORD}\b(?!\s+{_NOT_AN_AMOUNT}\b){_QUALIFIER}\s*(?:of|is|was|are|were|:|=)\s*{_AMOUNT}"
+    rf"|{_AMOUNT}\s*(?:of|in)\s+{_TAX_WORD}\b",
     re.IGNORECASE,
 )
 
 
 class GuardKind(StrEnum):
     UNSOURCED_NUMBER = "UNSOURCED_NUMBER"
+    #: A figure the case holds, described as something the case does not say
+    #: it is. The number checks out; the sentence around it does not.
+    UNSTATED_BASIS = "UNSTATED_BASIS"
     UNKNOWN_REFERENCE = "UNKNOWN_REFERENCE"
     FABRICATED_CITATION = "FABRICATED_CITATION"
     INTERNAL_VOCABULARY = "INTERNAL_VOCABULARY"
@@ -144,6 +192,44 @@ def check_numbers(text: str, context: CaseContext, *, extra: Iterable[str] = ())
             Breach(
                 GuardKind.UNSOURCED_NUMBER,
                 f"'{token}' does not appear in the case data this was generated from.",
+            )
+        )
+    return GuardReport(tuple(breaches))
+
+
+def check_basis(text: str, context: CaseContext) -> GuardReport:
+    """Rejects a figure called the tax that the case never said was tax.
+
+    The failure this exists for passes every other guard. A hypothesis carries
+    what its signal put at stake, read out of whichever pocket the signal
+    filled - a rule's VAT impact on one question, a gross line total on the
+    next - and the figure is quoted exactly as the snapshot holds it. Nothing
+    about the number says which it is, so "the VAT at risk is 674,530.00" reads
+    as a measured statement and is a several-fold overstatement of the
+    taxpayer's exposure.
+
+    Only figures the snapshot holds are examined. One it does not hold is
+    :func:`check_numbers`' to reject, and reporting it twice would tell the
+    auditor two things went wrong when one did.
+    """
+    stated = context.bases()
+    breaches = []
+    for match in _AS_TAX.finditer(text):
+        # A percentage is a rate, not an amount: "VAT is 15%" is the standard
+        # rate being named, and it is neither a claim about a figure in this
+        # case nor something the snapshot could support or refuse.
+        if text[match.end() : match.end() + 1] == "%":
+            continue
+        token = next(group for group in match.groups() if group is not None)
+        found = stated.get(token) or stated.get(token.replace(",", ""))
+        if found is None or Basis.TAX in found:
+            continue
+        measures = ", ".join(sorted(basis.value for basis in found))
+        breaches.append(
+            Breach(
+                GuardKind.UNSTATED_BASIS,
+                f"'{token}' is described as tax, but the case holds it as {measures} - "
+                "no VAT figure in this case is that number.",
             )
         )
     return GuardReport(tuple(breaches))
@@ -252,6 +338,11 @@ def check_generated(
     text = payload if isinstance(payload, str) else json.dumps(payload, default=str)
 
     report = check_numbers(text, context, extra=extra_numbers)
+    # Here as well as on the conversational path, and for the stronger reason:
+    # what the investigator writes becomes a finding, and a finding becomes a
+    # letter to the taxpayer. A base figure called tax in a sentence whose
+    # every digit checks out is a claim nobody can catch by reading it.
+    report = report.merge(check_basis(text, context))
     report = report.merge(check_references(text, context))
     if source is not None:
         report = report.merge(check_citation(citation, source, citations_allowed))
