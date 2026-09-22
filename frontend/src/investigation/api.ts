@@ -35,6 +35,11 @@ const OPAQUE_KEYS = new Set([
   'metrics', 'computed', 'detail', 'summary', 'totals', 'shown', 'previous', 'readiness',
   'materiality', 'raw', 'mapping_confidence', 'provenance', 'traceability',
   'values',
+  // Seconds keyed by phase name, as the round recorded them. Every key today
+  // is a single word and would survive camelising untouched, which is exactly
+  // how this kind of bug waits: the first phase named with two words would be
+  // renamed here and read as undefined everywhere else.
+  'phase_seconds',
 ])
 
 function toCamel(key: string): string {

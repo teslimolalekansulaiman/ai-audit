@@ -1,5 +1,6 @@
 """The VAT investigation workspace API."""
 
+import logging
 import uuid
 from datetime import UTC, datetime
 
@@ -73,6 +74,7 @@ from ..investigation.models import (
     EvidenceSubmission,
     Finding,
     InvestigationEvent,
+    InvestigationRound,
     PackSheet,
     RequestItem,
     TaxpayerRequest,
@@ -82,6 +84,8 @@ from ..llm import LLMService
 from ..models import AuditCase, CaseDocument
 from ..observability import build_traced_llm_service
 from ..rag import source as rag_source
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/cases/{case_id}/investigation", tags=["investigation"])
 
@@ -632,6 +636,10 @@ async def run_investigation_round(
     # The screen polls this while the round runs. Started before the first
     # phase so a poll that arrives immediately sees work rather than nothing.
     progress.begin(case_id)
+    #: Bound inside the try, and read in the finally to store the timings on
+    #: it. Named here so the finally can tell "the round never got made" from
+    #: "the round is made and this failed later".
+    round_: InvestigationRound | None = None
     try:
         progress.step(case_id, "rules", "Running the validation rules and reconciling the registers")
         try:
@@ -660,11 +668,39 @@ async def run_investigation_round(
 
         progress.step(case_id, "finalise", "Recording the result on the case")
         await services.advance_status(session, case, "ROUND_COMPLETED")
+        # Stopped and stored here rather than only in the finally, because the
+        # response below is built from the round and a finally runs after it.
+        # Recorded there alone, every round would report its own timings as
+        # empty to the screen that just waited eight minutes for them.
+        #
+        # Both calls are safe to repeat: the stamp is taken once, so the finally
+        # recomputes the same durations rather than stretching the last phase
+        # over the time in between.
+        progress.finish(case_id)
+        round_.phase_seconds = progress.elapsed(case_id)
         return S.RoundSummary.model_validate(round_, from_attributes=True)
     finally:
         # In a finally: a round that failed must stop the screen waiting for it
         # just as surely as one that succeeded.
         progress.finish(case_id)
+        # And the durations onto the round, now that the last phase is closed.
+        #
+        # Guarded, because this is the one place in the round that exists only
+        # to describe it. A round is eight minutes of work an auditor is
+        # waiting on, and losing it to a failure while recording how long it
+        # took would be the instrument destroying the thing it measures. The
+        # timings are worth having and worth nothing by comparison, so they are
+        # dropped rather than raised - and the type is logged, never the
+        # message, which can quote a connection string back.
+        if round_ is not None:
+            try:
+                round_.phase_seconds = progress.elapsed(case_id)
+            except Exception as unmeasured:  # noqa: BLE001 - see above
+                logger.warning(
+                    "round_phases_unrecorded case=%s failure=%s",
+                    case_id,
+                    type(unmeasured).__name__,
+                )
 
 
 @router.delete("/rounds", response_model=dict)

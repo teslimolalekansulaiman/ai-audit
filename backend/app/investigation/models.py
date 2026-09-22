@@ -394,6 +394,21 @@ class InvestigationRound(Base):
     policy: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     #: Headline counts, so the timeline needs no aggregation query.
     summary: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    #: Seconds per phase, keyed as the progress steps are: rules, enrich,
+    #: profile, regulations, wordings, descriptions, totals, questions,
+    #: finalise. Written once when the round stops.
+    #:
+    #: Here rather than in a log because the question is always asked later and
+    #: about a particular round - this case against that one, round 2 against
+    #: round 1, a big register against a small one - and a log line answers it
+    #: only for whoever still has the log. It also makes "has the rules phase
+    #: got slower since we added twelve of them" one query over every round
+    #: ever run.
+    #:
+    #: Empty on every round that ran before this was recorded, and on any round
+    #: whose phases were not captured. Empty means not measured; it does not
+    #: mean instant, and nothing should average over it as though it were zero.
+    phase_seconds: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}", default=dict)
     notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
 
 
