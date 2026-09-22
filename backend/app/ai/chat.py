@@ -11,6 +11,12 @@ agreeable. Asked to check a figure, one will often confirm it. So the figure is
 recomputed in exact decimal first, and the model is handed both numbers and left
 with the only job it is actually good at: explaining why they differ.
 
+**A provision has to have been retrieved before it can be named.** The corpus
+is bound to the case's own audit period and the model can search it. What it
+cannot do is supply an article number from memory: asked about deduction, a
+model will produce one fluently and often wrongly, and every other guard passes
+it because the figures are real and the references resolve.
+
 **Quoting a figure correctly is not the same as describing it correctly.** The
 snapshot says what each money figure measures, and an answer that calls a
 consideration the tax is rejected even though every digit in it checks out.
@@ -40,7 +46,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..llm import CallContext, Capability, LLMService, ModelRole, requires
 from . import prompts
 from .context import CaseContext, EvidenceRef
-from .guards import check_basis, check_numbers, check_references
+from .guards import check_basis, check_numbers, check_references, check_regulation
 from .parsing import parse_object
 from .regulation import RegulationSource, null_source
 from .tools import Capability as ToolCapability
@@ -125,6 +131,23 @@ async def ask(
     # Exactly one. A loop that ran until something passed would be a filter
     # that hid invention rather than a guard that caught it, and the cleanest
     # answer it eventually produced would be the least examined.
+    # Everything the model was handed, as one string: the case, what the
+    # regulation tool returned, the auditor's own words and the conversation so
+    # far. A provision named in any of them is one somebody put in front of it;
+    # a provision named in none of them is one it supplied from memory.
+    #
+    # The auditor's question is in here deliberately. "Does Article 50 apply?"
+    # is a question about Article 50, and a guard that refused to let the answer
+    # say "Article 50" would fail at exactly the moment it is asked a
+    # regulatory question - which is the failure that gets guards turned off.
+    shown = "\n".join(
+        [
+            text,
+            "\n".join(turn.body for turn in history),
+            json.dumps(context.as_prompt_dict(), default=str, ensure_ascii=False),
+        ]
+    )
+
     correction = ""
     for attempt in range(2):
         payload = await _complete(llm, context, text, history, tools, correction=correction)
@@ -143,10 +166,12 @@ async def ask(
         allowed = [
             str(value) for call in tools.calls if call.ok and call.result for value in call.result.values()
         ]
+        retrieved = json.dumps([call.as_dict() for call in tools.calls], default=str, ensure_ascii=False)
         report = (
             check_numbers(body, context, extra=allowed)
             .merge(check_basis(body, context))
             .merge(check_references(body, context))
+            .merge(check_regulation(body, f"{shown}\n{retrieved}"))
         )
         if report.clean:
             return Answer(

@@ -237,6 +237,71 @@ async def _run_probe(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+#: The key a measured question is filed under. It is never filed: the spec
+#: needs a key to parse, and a fixed one makes it obvious in the tool record
+#: that nothing here reaches the catalogue.
+_UNSTORED_KEY = "asked-in-conversation"
+
+
+async def _measure(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    """Answers a question the rules do not already ask, and stores nothing.
+
+    The auditor asks whether something holds - every invoice above a threshold
+    carrying a supplier identifier, say - and no rule tests it. Sampling
+    twenty-five rows would answer a different question, and the model working
+    it out in its head would be the arithmetic rule 3 forbids. So the model
+    frames the question as a spec, the engine that runs every other probe
+    measures it exactly, and the model is handed the figure.
+
+    **Nothing is persisted.** :func:`app.probes.engine.execute` is already
+    pure - it takes a spec and a population and returns a measurement - and the
+    writing in ``run_probe`` lives in that handler, not in the engine. So this
+    keeps the property that makes chat safe to leave open: a conversation can
+    look at anything and change nothing. What survives is the
+    :class:`ToolCall`, which records the spec that ran and what it returned, so
+    a figure in an answer can be traced to the question that produced it.
+
+    A spec the parser will not accept is refused rather than approximated, and
+    a population the case does not hold comes back NOT_RUN carrying its reason.
+    Neither is turned into a zero: a question asked of a file nobody supplied
+    has not been answered.
+    """
+    from ..investigation.orchestrator import build_rule_context
+    from ..probes import engine
+
+    spec = args.get("spec")
+    if not isinstance(spec, dict):
+        raise ToolError("spec must be an object describing the question to measure.")
+
+    payload = {**spec, "key": _UNSTORED_KEY}
+    payload.setdefault("title", "Asked in conversation")
+    payload.setdefault("question", args.get("question", ""))
+    payload.setdefault("rationale", "")
+    try:
+        probe = Probe.from_json(payload)
+    except SpecError as error:
+        raise ToolError(str(error)) from error
+
+    rule_ctx = await build_rule_context(ctx.session, ctx.case_id, round_number=ctx.round_number or 0)
+    result = engine.execute(probe, rule_ctx)
+
+    return {
+        # What was actually measured, in the engine's words rather than the
+        # model's. An answer that quotes a figure has to be able to say which
+        # question produced it, and the model restating its own spec is not
+        # that - this is read back off the parsed probe.
+        "measured_question": probe.describe(),
+        "status": result.status.value,
+        "measured": _plain(result.measured),
+        "rows_matched": result.rows_matched,
+        "rows_evaluated": result.rows_evaluated,
+        "amount_matched": _plain(result.amount_matched),
+        "summary": result.summary,
+        "not_run_because": result.skipped_reason,
+        "stored": False,
+    }
+
+
 async def _sample_rows(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     """A bounded sample of register lines, for citing an example.
 
@@ -668,6 +733,32 @@ _TOOLS: tuple[Tool, ...] = (
         handler=_run_probe,
         capabilities=frozenset({Capability.INVESTIGATOR}),
         mutates=True,
+    ),
+    Tool(
+        name="measure",
+        description=(
+            "Answer a question about this case's documents that no rule already asks, by "
+            "describing it as a probe spec. The engine measures it exactly over the whole "
+            "population and returns the figure; nothing is stored. Use this instead of "
+            "sampling rows when the auditor asks whether something holds, and instead of "
+            "working any figure out yourself."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "spec": {
+                    "type": "object",
+                    "description": "The probe spec: dataset, shape, conditions, measure.",
+                },
+                "question": {
+                    "type": "string",
+                    "description": "The auditor's question, in their words.",
+                },
+            },
+            "required": ["spec"],
+        },
+        handler=_measure,
+        capabilities=frozenset({Capability.CHAT}),
     ),
     Tool(
         name="sample_rows",

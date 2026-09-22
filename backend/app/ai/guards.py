@@ -19,6 +19,10 @@ Five things are checked:
   small formatting problem; it is a claim of evidence that does not exist.
 * **Citations.** A regulatory reference is only allowed when a configured source
   returned it. With no source bound, any citation is fabricated by definition.
+* **Provisions named in prose.** The check above reads one reference on a
+  structured field. An answer is a paragraph, and a provision named inside one
+  is the same claim wearing different clothes: it will be read, followed and
+  quoted back to a taxpayer.
 * **Internal vocabulary.** Nothing the platform composes for a taxpayer may
   contain the language auditors use among themselves.
 
@@ -130,6 +134,8 @@ _AS_TAX = re.compile(
 
 class GuardKind(StrEnum):
     UNSOURCED_NUMBER = "UNSOURCED_NUMBER"
+    #: A provision named in prose that nothing in this conversation retrieved.
+    UNRETRIEVED_PROVISION = "UNRETRIEVED_PROVISION"
     #: A figure the case holds, described as something the case does not say
     #: it is. The number checks out; the sentence around it does not.
     UNSTATED_BASIS = "UNSTATED_BASIS"
@@ -194,6 +200,81 @@ def check_numbers(text: str, context: CaseContext, *, extra: Iterable[str] = ())
                 f"'{token}' does not appear in the case data this was generated from.",
             )
         )
+    return GuardReport(tuple(breaches))
+
+
+#: A provision as this platform writes one: `Article 53`, `Articles 49 and 50`.
+#:
+#: The form is the corpus's own. :func:`app.rag.citations.reference` composes
+#: every retrieved passage as `<document> - Article N(p)` whatever language the
+#: source text was in, because the Arabic ordinals are resolved to numbers at
+#: ingestion. So this reads the platform's output rather than imposing English
+#: on the regulation.
+#:
+#: Incomplete, and the limits are worth stating. A provision referred to by
+#: description rather than by number - "the registration article" - is not
+#: examined. Neither is a paragraph inside an article that was retrieved: the
+#: granularity here is the article, because that is what can be looked up. Nor
+#: is the interior of a range, so "Articles 24 to 26" checks the two ends.
+#:
+#: Three digits at most. Not a claim about how many articles an instrument has
+#: - that would be an assumption about one body of law - but a way of telling a
+#: provision from a year or an amount, because "Article 14, 2025 version" names
+#: one article and a date, and demanding that somebody retrieve Article 2025
+#: would reject a correct sentence.
+_NUM = r"(?<!\d)\d{1,3}[A-Za-z]?(?!\d)"
+_PROVISIONS = re.compile(
+    rf"\bArticles?\s+({_NUM}(?:\s*\([^)]{{1,12}}\))?"
+    rf"(?:\s*(?:,|and|&|to)\s*{_NUM}(?:\s*\([^)]{{1,12}}\))?)*)",
+    re.IGNORECASE,
+)
+_PARAGRAPH = re.compile(r"\([^)]*\)")
+_PROVISION_NUMBER = re.compile(_NUM)
+
+
+def provisions(text: str) -> frozenset[str]:
+    """Every article number a piece of text names.
+
+    Paragraphs are dropped before the numbers are read. Article 53(5) names one
+    provision; reading the 5 as a second one would have the guard demanding
+    that somebody retrieve Article 5 before its own corpus's reference format
+    could be quoted back.
+    """
+    found: set[str] = set()
+    for run in _PROVISIONS.findall(text or ""):
+        found.update(number.upper() for number in _PROVISION_NUMBER.findall(_PARAGRAPH.sub(" ", run)))
+    return frozenset(found)
+
+
+def check_regulation(text: str, shown: str) -> GuardReport:
+    """Rejects a provision the model was never shown.
+
+    ``shown`` is everything that reached it: the case snapshot, what the
+    regulation tool returned this turn, the auditor's own question and the
+    conversation so far. A provision the auditor names is theirs to name, and
+    rejecting the answer to *does Article 50 apply here?* would make the guard
+    useless at exactly the moment it is asked a regulatory question.
+
+    What is left is the failure worth catching. A model asked about deduction
+    will produce an article number without searching for one, fluently and with
+    the wrong number, and every other guard passes it: the figures are real,
+    the references resolve, and the citation check only ever looked at a
+    structured field the conversational path does not fill.
+
+    It catches a fabricated *citation*, not a fabricated *reading* of a real
+    one. Nothing here can tell whether the model has described Article 50
+    correctly - only whether anybody retrieved it. The prompt is what asks for
+    the search; this is what makes skipping it visible.
+    """
+    allowed = provisions(shown)
+    breaches = [
+        Breach(
+            GuardKind.UNRETRIEVED_PROVISION,
+            f"Article {number} is named, but nothing in this case or this "
+            "conversation retrieved it - so there is no text behind it.",
+        )
+        for number in sorted(provisions(text) - allowed)
+    ]
     return GuardReport(tuple(breaches))
 
 
@@ -337,7 +418,15 @@ def check_generated(
     """Runs every applicable check over one generated output."""
     text = payload if isinstance(payload, str) else json.dumps(payload, default=str)
 
+    # `check_citation` reads the one structured field a finding cites from.
+    # The statement beside it is prose, it becomes the paragraph a taxpayer
+    # reads, and an article named there is the same claim in a place the
+    # citation check never looks.
+    shown = json.dumps(context.as_prompt_dict(), default=str, ensure_ascii=False)
+    shown = "\n".join([shown, *(item for item in citations_allowed if item)])
+
     report = check_numbers(text, context, extra=extra_numbers)
+    report = report.merge(check_regulation(text, shown))
     # Here as well as on the conversational path, and for the stronger reason:
     # what the investigator writes becomes a finding, and a finding becomes a
     # letter to the taxpayer. A base figure called tax in a sentence whose
