@@ -100,6 +100,9 @@ function Workspace() {
           <ValidationRulesPage />
         ) : activeCase ? (
           <CaseWorkspace
+            /* Remounted per case, so the copilot panel and its half-typed
+               question do not survive into the next taxpayer's file. */
+            key={activeCase.id}
             auditCase={activeCase}
             tab={view.tab}
             onSelectTab={(tab) => openCase(activeCase.id, tab)}
