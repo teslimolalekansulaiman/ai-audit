@@ -10,6 +10,25 @@ import os
 TEST_DATABASE_URL = os.environ.get(
     "TEST_DATABASE_URL", "postgresql+psycopg://audit@127.0.0.1:55432/audit_test"
 )
+
+#: One database per xdist worker, and the suite does not work without it.
+#:
+#: Every test starts by emptying the tables it is about to use. Under `-n 4`
+#: that is four processes emptying the same tables while the other three are
+#: mid-test, so rows vanish underneath assertions and the failures move around
+#: between runs - which reads as flakiness and is not. Separate databases make
+#: the isolation the fixtures already assume actually true.
+#:
+#: Appended here rather than in the fixture because DATABASE_URL is read below
+#: at import time: app modules build their engine when they are imported, and a
+#: worker that decided its database later would already have connected to the
+#: wrong one. PYTEST_XDIST_WORKER is set by the plugin in each worker's
+#: environment before any of this runs, and is absent in a single-process run,
+#: which then uses the database it always did.
+_WORKER = os.environ.get("PYTEST_XDIST_WORKER", "")
+if _WORKER:
+    TEST_DATABASE_URL = f"{TEST_DATABASE_URL}_{_WORKER}"
+
 # Must be set before app modules import, since the engine is built at import time.
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 # The offline adapter keeps the API tests credential-free.
