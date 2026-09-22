@@ -77,6 +77,7 @@ from .models import (
     CorrespondenceAskReading,
     CorrespondenceAttachment,
     CorrespondenceReplyReading,
+    Dataset,
     PackSheet,
     RequestItem,
     TaxpayerRequest,
@@ -155,6 +156,17 @@ class GapCode(StrEnum):
     COLUMNS_REORDERED = "COLUMNS_REORDERED"
     SHEET_RENAMED = "SHEET_RENAMED"
     ARRIVED_UNASKED = "ARRIVED_UNASKED"
+    #: A file was put against this ask and its sheets read as something else.
+    #: Different from NOT_RECEIVED in the only way that matters to the letter:
+    #: they sent something, and asking again as though they sent nothing is how
+    #: a chase reads as an accusation to a taxpayer who did answer.
+    WRONG_KIND = "WRONG_KIND"
+    #: The file arrived, was the right kind, and the columns the canonical
+    #: schema requires are not in it.
+    #:
+    #: Measured against the schema rather than against a blank template, so it
+    #: reaches the files nobody sent a template for - which is most of them.
+    FIELDS_NOT_FOUND = "FIELDS_NOT_FOUND"
 
 
 #: The three comparisons this module draws, declared beside the code that draws
@@ -189,6 +201,34 @@ DECLARES: tuple[DeclaredCheck, ...] = (
         settled_by=("The schedule again, on the template that was sent",),
     ),
     DeclaredCheck(
+        code="COMP-KIND-001",
+        name="Received, but not the document that was asked for",
+        what_is_checked=(
+            "The document type each arrival was filed under, against what its worksheets "
+            "were actually read as."
+        ),
+        means=(
+            "They sent something and it is not what was requested - a return where the sales "
+            "register was asked for. The item is still outstanding, but a chase written as "
+            "though nothing arrived would be wrong about the exchange."
+        ),
+        settled_by=("The document that was asked for, or confirmation that this is it",),
+    ),
+    DeclaredCheck(
+        code="COMP-SCHEMA-001",
+        name="Returned without the columns the analysis needs",
+        what_is_checked=(
+            "The columns of every attached register, statement and listing against the "
+            "canonical fields the engine reads, whether or not a template was ever sent."
+        ),
+        means=(
+            "A required field no column could be bound to is a check that cannot run. It is "
+            "reported here rather than as a finding against the taxpayer, because it is a "
+            "property of the file."
+        ),
+        settled_by=("The same document carrying the missing column",),
+    ),
+    DeclaredCheck(
         code="COMP-UNASKED-001",
         name="Arrived without being asked for",
         what_is_checked="Documents attached to the case that answer none of the open requests.",
@@ -205,7 +245,10 @@ DECLARES: tuple[DeclaredCheck, ...] = (
 #: back whole, and chasing a taxpayer over the name of a tab is how a screen
 #: teaches an auditor to stop reading it. An added column is not one either -
 #: the taxpayer supplied more than was asked for, which is not a shortfall.
-_INCOMPLETE_CODES = frozenset({GapCode.COLUMNS_REMOVED, GapCode.SHEET_NOT_RETURNED})
+#: FIELDS_NOT_FOUND joins them: a register with no column anyone could read as
+#: the invoice date is a register the engine cannot test dates on, and that is
+#: the taxpayer's to fix rather than something to work around quietly.
+_INCOMPLETE_CODES = frozenset({GapCode.COLUMNS_REMOVED, GapCode.SHEET_NOT_RETURNED, GapCode.FIELDS_NOT_FOUND})
 
 
 def ask_key(source: AskSource, what: str) -> str:
@@ -702,6 +745,86 @@ def _label(kind: DocumentKind | None) -> str:
     return DOCUMENT_KIND_LABELS.get(kind, "an unnamed document") if kind else "an unnamed document"
 
 
+def _misfiled(kind: DocumentKind | None, arrivals: Sequence[Arrival]) -> tuple[Arrival, ...]:
+    """Files put against this kind whose sheets read as something else.
+
+    Both halves of :class:`Arrival` earn their keep here. What the upload said
+    a file was is a claim; what the sheets were settled as is a reading, and
+    the disagreement between them is the finding this reports.
+
+    An arrival whose sheets were never read at all is not one: `is_kind` falls
+    back to the stated kind precisely so that an unclassified attachment is not
+    called wrong on no evidence, and the same restraint applies here.
+    """
+    if kind is None:
+        return ()
+    return tuple(
+        arrival
+        for arrival in arrivals
+        if arrival.stated_kind is kind and arrival.read_kinds and kind not in arrival.read_kinds
+    )
+
+
+def _read_as(arrival: Arrival) -> str:
+    """What a misfiled arrival turned out to be, in an auditor's words."""
+    return ", ".join(sorted(_label(kind) for kind in arrival.read_kinds))
+
+
+async def _schema_gaps(session: AsyncSession, case_id: uuid.UUID, asked: Sequence[Asked]) -> list[Gap]:
+    """Required canonical fields no column of the attached file could be bound to.
+
+    Read off the dataset rather than recomputed. The mapper already records
+    what it could not bind when it parses, and a second opinion here would
+    eventually disagree with the mapping screen the auditor settles it on.
+
+    Against the schema, not against a template. The shape comparison beside
+    this one can only speak where a blank workbook went out, which is a
+    minority of documents on a minority of cases; every parsed file has a
+    canonical schema behind it, so this reaches the opening pack too.
+    """
+    rows = (
+        (
+            await session.execute(
+                select(Dataset).where(Dataset.case_id == case_id, Dataset.is_current.is_(True))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    by_kind = {item.document_kind: item for item in asked if item.document_kind is not None}
+
+    gaps: list[Gap] = []
+    for dataset in rows:
+        missing = [str(field) for field in (dataset.missing_fields or [])]
+        if not missing:
+            continue
+        # Dataset kinds are a subset of document kinds, sharing their names.
+        kind = DocumentKind(dataset.kind.value)
+        item = by_kind.get(kind)
+        gaps.append(
+            Gap(
+                code=GapCode.FIELDS_NOT_FOUND,
+                headline=(
+                    f"{_label(kind)}: {len(missing)} required column(s) could not be found in what "
+                    "was supplied"
+                ),
+                detail=(
+                    "Measured against the columns the analysis reads, not against a schedule we "
+                    "sent. Every check that needs one of these columns is held until it arrives."
+                ),
+                document_kind=kind,
+                evidence=tuple(_field_label(name) for name in missing),
+                ask_key=item.key if item is not None else "",
+            )
+        )
+    return gaps
+
+
+def _field_label(name: str) -> str:
+    """A canonical field name as a person would say it."""
+    return name.replace("_", " ")
+
+
 def _answers(kind: DocumentKind | None, arrivals: Sequence[Arrival]) -> tuple[str, ...]:
     """Filenames that answer an ask for one kind.
 
@@ -1190,11 +1313,47 @@ async def assess(session: AsyncSession, case_id: uuid.UUID) -> Completeness:
     # an ask is the opposite - somebody wrote it down - and suppressing a VAT
     # return an auditor did explicitly request would hide a real gap to enforce
     # a rule about a request they did not make.
+    # --- the columns the analysis needs, against every parsed file --------
+    schema_gaps = await _schema_gaps(session, case_id, asked)
+    gaps.extend(schema_gaps)
+    short_of_schema = {gap.ask_key for gap in schema_gaps if gap.ask_key}
+    if short_of_schema:
+        # The word an auditor reads and the gap it came from must not drift,
+        # which is why `incomplete` is carried on the ask rather than worked
+        # out on the screen. A file short of the schema arrived and is not
+        # whole, which is what INCOMPLETE means.
+        asked = [
+            replace(item, incomplete=True) if item.key in short_of_schema and item.arrived else item
+            for item in asked
+        ]
+
     for item in asked:
         if item.arrived or not item.checkable:
             continue
         if item.source is AskSource.TEMPLATE:
             continue  # already reported as its own gap, with the sheets named
+
+        # Something was put against this ask and turned out to be something
+        # else. Still outstanding, but not the same fact as silence, and a
+        # letter written from the wrong one is a letter an auditor apologises
+        # for to a taxpayer who did answer.
+        misfiled = _misfiled(item.document_kind, arrivals)
+        if misfiled:
+            gaps.append(
+                Gap(
+                    code=GapCode.WRONG_KIND,
+                    headline=(
+                        f"{misfiled[0].filename} was filed against this, and reads as {_read_as(misfiled[0])}"
+                    ),
+                    detail=(f"Asked for on {item.origin}. " if item.origin else "")
+                    + f"Nothing on the case reads as {_label(item.document_kind)}.",
+                    document_kind=item.document_kind,
+                    evidence=tuple(arrival.filename for arrival in misfiled),
+                    ask_key=item.key,
+                )
+            )
+            continue
+
         gaps.append(
             Gap(
                 code=GapCode.NOT_RECEIVED,

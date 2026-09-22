@@ -110,6 +110,14 @@ class ChaseReason(StrEnum):
     NOT_RECEIVED = "NOT_RECEIVED"
     #: It arrived, and it arrived short of the schedule that was sent.
     RETURNED_SHORT = "RETURNED_SHORT"
+    #: Something arrived against it and turned out to be a different document.
+    #:
+    #: A third sentence for the same reason the first two are separate. "You
+    #: have not sent this" is wrong about the exchange when they sent a file
+    #: and it was the return rather than the register, and a taxpayer who did
+    #: answer reads that as an accusation. Naming what arrived also saves the
+    #: round trip: they can see which file to replace.
+    WRONG_DOCUMENT = "WRONG_DOCUMENT"
 
 
 @dataclass(slots=True)
@@ -120,6 +128,10 @@ class ChaseLine:
     reason: ChaseReason
     #: Columns the returned schedule is missing, where that is the problem.
     columns: list[str] = field(default_factory=list)
+    #: For a WRONG_DOCUMENT line: the file that arrived, and what it reads as.
+    #: Named rather than described, so the taxpayer can find it on their side.
+    arrived: str = ""
+    reads_as: str = ""
     #: Which file and sheet it was found in, for a RETURNED_SHORT line.
     where: str = ""
     #: What the taxpayer already told us about this item, as a stance rather
@@ -382,6 +394,7 @@ def compose_completeness_follow_up(
     period = _period_phrase(case)
     missing = [line for line in lines if line.reason is ChaseReason.NOT_RECEIVED]
     short = [line for line in lines if line.reason is ChaseReason.RETURNED_SHORT]
+    misfiled = [line for line in lines if line.reason is ChaseReason.WRONG_DOCUMENT]
 
     subject = f"Outstanding information - VAT audit {period}"
 
@@ -414,6 +427,20 @@ def compose_completeness_follow_up(
                 if more > 0:
                     shown += f", and {more} further column(s)"
                 body.append(f"   - Columns not present in what was returned: {shown}")
+            if line.already_said:
+                body.append(f"   - {_ACKNOWLEDGED.get(line.already_said, '')}".rstrip(" -"))
+            body.append("")
+
+    if misfiled:
+        body.append("Received, but not the document requested")
+        body.append("")
+        for index, line in enumerate(misfiled, start=1):
+            body.append(f"{index}. {line.what}")
+            if line.arrived:
+                received = f"   - We received: {line.arrived}"
+                if line.reads_as:
+                    received += f", which reads as {line.reads_as}"
+                body.append(received)
             if line.already_said:
                 body.append(f"   - {_ACKNOWLEDGED.get(line.already_said, '')}".rstrip(" -"))
             body.append("")

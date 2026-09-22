@@ -333,7 +333,7 @@ function BasisLine({ view }: { view: CompletenessView }) {
 /** Differences that describe the shape of a file rather than its absence. */
 const SHAPE_CODES = new Set([
   'COLUMNS_REMOVED', 'COLUMNS_ADDED', 'COLUMNS_REORDERED', 'SHEET_RENAMED',
-  'SHEET_NOT_RETURNED', 'TEMPLATE_NOT_RETURNED',
+  'SHEET_NOT_RETURNED', 'TEMPLATE_NOT_RETURNED', 'FIELDS_NOT_FOUND',
 ])
 
 type ShapeTone = 'clean' | 'changed' | 'short' | 'gone' | 'unchecked' | 'none'
@@ -352,6 +352,8 @@ const GAP_LABELS: Record<string, string> = {
   COLUMNS_REORDERED: 'Columns reordered',
   SHEET_RENAMED: 'Sheet renamed',
   ARRIVED_UNASKED: 'Arrived unasked',
+  WRONG_KIND: 'Not the document asked for',
+  FIELDS_NOT_FOUND: 'Columns the analysis needs are missing',
 }
 
 const SHAPE_TONE: Record<ShapeTone, string> = {

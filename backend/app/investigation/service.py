@@ -959,9 +959,7 @@ async def reconciliation_view(
     shown = [entry for entry in entries if entry.kind not in waiting]
 
     # What the next round would conclude, on the readings agreed since this one.
-    _mark_what_a_round_would_change(
-        entries, ctx, await pending_round.agreed_since(session, case_id, round_)
-    )
+    _mark_what_a_round_would_change(entries, ctx, await pending_round.agreed_since(session, case_id, round_))
 
     # The three-way sits beside the bridges rather than replacing them: a bridge
     # explains one difference in full - declared, reconstructed, explained, what
@@ -4319,17 +4317,45 @@ async def draft_completeness_follow_up(
 
     columns: dict[str, list[str]] = {}
     where: dict[str, str] = {}
+    #: Asks something arrived against that turned out to be another document,
+    #: with the file named so the taxpayer can find it on their side.
+    misfiled: dict[str, tuple[str, str]] = {}
     for gap in result.gaps:
         if not gap.ask_key:
             continue
         if gap.code is completeness.GapCode.COLUMNS_REMOVED:
             columns.setdefault(gap.ask_key, []).extend(gap.evidence)
+        elif gap.code is completeness.GapCode.FIELDS_NOT_FOUND:
+            # The same sentence in the letter as a schedule that came back
+            # short, because to the taxpayer it is the same job: the file is
+            # there and a column the analysis needs is not in it. Where it was
+            # measured from is the auditor's business, and it is on the screen.
+            columns.setdefault(gap.ask_key, []).extend(gap.evidence)
         elif gap.code is completeness.GapCode.SHEET_NOT_RETURNED and gap.evidence:
             where.setdefault(gap.ask_key, gap.evidence[0])
+        elif gap.code is completeness.GapCode.WRONG_KIND and gap.evidence:
+            misfiled.setdefault(gap.ask_key, (gap.evidence[0], gap.headline))
 
     lines: list[corr.ChaseLine] = []
     for item in result.asked:
         if item.state is completeness.AskState.MISSING:
+            arrived = misfiled.get(item.key)
+            if arrived is not None:
+                filename, headline = arrived
+                lines.append(
+                    corr.ChaseLine(
+                        what=item.what,
+                        reason=corr.ChaseReason.WRONG_DOCUMENT,
+                        arrived=filename,
+                        # Read back off the headline the comparison wrote
+                        # rather than composed again here: two sentences for
+                        # one fact drift, and the screen and the letter would
+                        # then disagree about what the file turned out to be.
+                        reads_as=headline.partition("reads as ")[2],
+                        already_said=_already_said(item),
+                    )
+                )
+                continue
             lines.append(
                 corr.ChaseLine(
                     what=item.what,
