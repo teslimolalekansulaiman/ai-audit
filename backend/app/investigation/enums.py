@@ -1297,10 +1297,16 @@ class AliasSource(StrEnum):
 
     #: The name the case's own taxpayer record carries.
     REGISTRATION = "REGISTRATION"
-    #: The account holder a bank statement names.
-    STATEMENT_HOLDER = "STATEMENT_HOLDER"
-    #: A trade name an auditor established and entered.
+    #: A trade name an auditor established and entered, or a close name they
+    #: confirmed is the same entity. A judgement, and marked as one.
     AUDITOR = "AUDITOR"
+
+    # A bank statement's account holder would be the strongest source here -
+    # it is the bank's own record of whose account it is - and there is no
+    # value for it, because nothing parses one. A statement's header is
+    # unstructured and the ingest reads its rows; an enum member nobody can
+    # produce is a column declared and never filled, which reads on a screen
+    # as evidence the platform holds and does not.
 
 
 class OwnershipVerdict(StrEnum):

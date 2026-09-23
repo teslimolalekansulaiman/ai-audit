@@ -126,8 +126,8 @@ RECEIPT_QUESTION = Criteria(
 )
 
 
-def question_for(accounts: Iterable[str] = ()) -> Criteria:
-    """The deposit question, told which accounts the taxpayer is known to hold.
+def question_for(accounts: Iterable[str] = (), names: Iterable[str] = ()) -> Criteria:
+    """The deposit question, told who the taxpayer is and which accounts it holds.
 
     The first disqualifier - a movement between accounts the taxpayer itself
     holds - cannot be answered from a description. The reader needs the list,
@@ -136,13 +136,29 @@ def question_for(accounts: Iterable[str] = ()) -> Criteria:
     ignore the test. Seventy deposits saying "internal transfer" came back as
     consideration for a supply on exactly that.
 
-    The label does not change with the accounts. It is the storage key, and a
-    reading keyed on a list that grows every time an auditor confirms an
-    account would lose every answer already given.
+    The names are the other half of the same gap. An account list settles a
+    narrative that names an account. "TRANSFER TO ABC TRADING CO" names none,
+    and without knowing who the taxpayer is the reader cannot tell whether ABC
+    Trading is the taxpayer writing to itself or a customer paying an invoice -
+    so it was left to infer from the word "transfer", which is the taxpayer's
+    own word about the taxpayer's own money.
+
+    The label does not change with either. It is the storage key, and a reading
+    keyed on a list that grows every time an auditor confirms an account would
+    lose every answer already given.
     """
-    named = tuple(dict.fromkeys(reference for reference in accounts if reference))
-    established = (f"Accounts the taxpayer is established to hold: {', '.join(named)}.",) if named else ()
-    return replace(RECEIPT_QUESTION, established=established)
+    established: list[str] = []
+    held = tuple(dict.fromkeys(reference for reference in accounts if reference))
+    if held:
+        established.append(f"Accounts the taxpayer is established to hold: {', '.join(held)}.")
+    trading = tuple(dict.fromkeys(name for name in names if name))
+    if trading:
+        established.append(
+            "Names the taxpayer is established to trade under: "
+            f"{', '.join(trading)}. A counterparty that is none of these is not the taxpayer, "
+            "whatever the line calls the movement."
+        )
+    return replace(RECEIPT_QUESTION, established=tuple(established))
 
 
 #: Runs of whitespace, which are the only thing a fingerprint removes besides

@@ -37,10 +37,10 @@ from ..ai.sweep import apply_criteria
 from ..domain.money import quantise
 from ..llm.service import LLMService
 from ..models import AuditCase
-from . import bank_accounts, receipts
+from . import bank_accounts, ownership, receipts, taxpayer_names
 from .enums import DatasetKind, EventType
 from .models import BankLine, Dataset
-from .questions import EXCLUSION_LABELS, STATED_EXCLUSIONS
+from .questions import EXCLUSION_LABELS, INTERNAL_TRANSFER, STATED_EXCLUSIONS
 
 
 class Outcome(StrEnum):
@@ -119,6 +119,12 @@ async def _read(session: AsyncSession, llm: LLMService, case_id: uuid.UUID) -> d
     wordings = receipts.distinct(lines)
     question = receipts.RECEIPT_QUESTION_KEY
     established = await bank_accounts.known(session, case.taxpayer_id)
+    # The taxpayer's own name, adopted before the question is built rather than
+    # after it: a reader asked whether a counterparty is the taxpayer needs to
+    # have been told who the taxpayer is, and a first round that asked without
+    # it would store readings nothing could revise.
+    await taxpayer_names.adopt_from_registration(session, case.taxpayer_id)
+    trading = await taxpayer_names.known(session, case.taxpayer_id)
     held = await receipts.held_for(session, case.taxpayer_id, question)
     outstanding = receipts.unread(wordings, held)
     if not outstanding:
@@ -140,10 +146,10 @@ async def _read(session: AsyncSession, llm: LLMService, case_id: uuid.UUID) -> d
         verdicts = await apply_criteria(
             llm,
             str(case.case_number),
-            # Told which accounts the taxpayer is established to hold, so the
-            # first disqualifier is a test the reader can actually apply rather
-            # than one it can only ignore.
-            receipts.question_for(established.accounts),
+            # Told which accounts the taxpayer is established to hold and which
+            # names it trades under, so the first disqualifier is a test the
+            # reader can actually apply rather than one it can only ignore.
+            receipts.question_for(established.accounts, [a.name for a in trading.names.values()]),
             receipts.as_lines(outstanding),
             await receipts.activities(session, case.taxpayer_id),
         )
@@ -327,8 +333,23 @@ async def pending(session: AsyncSession, case_id: uuid.UUID) -> int:
     # "All settled" over five such accounts and three hundred and sixty-eight
     # million riyals that had been settled by nobody.
     accounts = await bank_accounts.known(session, case.taxpayer_id)
-    return waiting + len(
+    waiting += len(
         accounts.unknown(read.account_reference for read in held.readings.values() if read.account_reference)
+    )
+
+    # And every counterparty a claimed inter-account transfer named that nobody
+    # has established as the taxpayer. The same kind of decision as an
+    # unestablished account and for the same reason: until one is answered the
+    # deposits naming it sit in neither half of the comparison. Counting only
+    # the accounts left the half of the question an account reference cannot
+    # reach - a narrative naming a company and no account - waiting on nobody.
+    trading = await taxpayer_names.known(session, case.taxpayer_id)
+    return waiting + len(
+        trading.unknown(
+            read.counterparty_name
+            for read in held.readings.values()
+            if read.excluded_under == INTERNAL_TRANSFER and read.counterparty_name
+        )
     )
 
 
@@ -348,12 +369,23 @@ async def view(session: AsyncSession, case_id: uuid.UUID) -> dict:
     wordings = {wording.key: wording for wording in receipts.distinct(lines)}
     held = await receipts.held_for(session, case.taxpayer_id, receipts.RECEIPT_QUESTION_KEY)
     accounts = await bank_accounts.known(session, case.taxpayer_id)
+    trading = await taxpayer_names.known(session, case.taxpayer_id)
 
     rows = []
     for key, wording in wordings.items():
         read = held.readings.get(key)
         amount = sum((line.deposit_amount or Decimal("0.00")) for line in wording.rows)
         named = (read.account_reference if read else "") or ""
+        # Whether the other side of the movement is the taxpayer, checked
+        # against what is established rather than read off the word the line
+        # used. Only computed where the reading claims an inter-account
+        # transfer: every other exclusion stands on its own terms, and asking
+        # who a loan came from would be asking a question nothing turns on.
+        owner = (
+            ownership.read(read, accounts, trading)
+            if read is not None and read.excluded_under == INTERNAL_TRANSFER
+            else None
+        )
         rows.append(
             {
                 "key": key,
@@ -378,12 +410,36 @@ async def view(session: AsyncSession, case_id: uuid.UUID) -> dict:
                 # the screen: a claim of internal backed by an account the
                 # taxpayer holds, and one backed by nothing.
                 "account_established": bool(named) and accounts.holds(named),
+                # And the same question asked of a counterparty, which is the
+                # half an account reference could never answer. A narrative
+                # reading "TRANSFER TO ABC TRADING CO" names no account at all,
+                # so nothing checked it - and the deposit left the comparison on
+                # the strength of the word "transfer".
+                "counterparty_named": (read.counterparty_name if read else "") or "",
+                "ownership": owner.verdict.value if owner else "",
+                "ownership_basis": owner.basis if owner else "",
+                "ownership_resembles": owner.resembles if owner else "",
+                # The gate. An inter-account transfer nobody established does
+                # not leave the comparison: the exclusion is the taxpayer's own
+                # word about the taxpayer's own money until something checks it.
+                "exclusion_supported": bool(owner is None or owner.supports_exclusion),
             }
         )
 
     unknown = accounts.unknown(
         read.account_reference for read in held.readings.values() if read.account_reference
     )
+    # Counterparties a reading named that nobody has established as the
+    # taxpayer, and those close enough to an established name to be worth
+    # asking about. Two lists, because they are two different questions: the
+    # first is for the taxpayer, the second is for the auditor.
+    claimed = [
+        read
+        for read in held.readings.values()
+        if read.excluded_under == INTERNAL_TRANSFER and read.counterparty_name
+    ]
+    unknown_parties = trading.unknown(read.counterparty_name for read in claimed)
+    resembling = ownership.resembling_candidates(claimed, trading)
     return {
         "wordings": rows,
         "awaiting_review": sum(1 for row in rows if row["label"] and not row["confirmed"]),
@@ -400,4 +456,10 @@ async def view(session: AsyncSession, case_id: uuid.UUID) -> dict:
         # One question naming every account nobody has established, not one per
         # account: they are one cause and one thing to put to the taxpayer.
         "unknown_accounts": list(unknown),
+        "unknown_counterparties": list(unknown_parties),
+        # Offered to the auditor to confirm, never applied. A similarity score
+        # that took a deposit out of the comparison would be the keyword defect
+        # with an extra decimal place.
+        "resembling_counterparties": [{"named": named, "resembles": known} for named, known in resembling],
+        "names_established": [alias.name for alias in trading.names.values()],
     }

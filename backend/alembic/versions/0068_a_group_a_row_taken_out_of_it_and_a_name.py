@@ -40,9 +40,7 @@ _OVERRIDE_ACTION = postgresql.ENUM("EXCLUDE", "MOVE", name="override_action")
 _GROUP_DECISION = postgresql.ENUM(
     "CONFIRM_FINDING", "REQUEST_INFORMATION", "DISREGARD", name="group_decision"
 )
-_ALIAS_SOURCE = postgresql.ENUM(
-    "REGISTRATION", "STATEMENT_HOLDER", "AUDITOR", name="alias_source"
-)
+_ALIAS_SOURCE = postgresql.ENUM("REGISTRATION", "AUDITOR", name="alias_source")
 
 
 def upgrade() -> None:
@@ -106,9 +104,7 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.Column("note", sa.Text(), nullable=False, server_default=""),
-        sa.Column(
-            "members", postgresql.JSONB(astext_type=sa.Text()), nullable=False, server_default="[]"
-        ),
+        sa.Column("members", postgresql.JSONB(astext_type=sa.Text()), nullable=False, server_default="[]"),
         sa.Column(
             "recommendation_id",
             postgresql.UUID(as_uuid=True),
@@ -140,9 +136,7 @@ def upgrade() -> None:
         sa.Column("normalised", sa.String(length=255), nullable=False),
         sa.Column(
             "source",
-            postgresql.ENUM(
-                "REGISTRATION", "STATEMENT_HOLDER", "AUDITOR", name="alias_source", create_type=False
-            ),
+            postgresql.ENUM("REGISTRATION", "AUDITOR", name="alias_source", create_type=False),
             nullable=False,
         ),
         sa.Column("confirmed_by", sa.String(length=120), nullable=False, server_default=""),
