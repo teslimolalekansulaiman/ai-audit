@@ -1152,8 +1152,17 @@ class EvidenceRecommendation(Base):
     round_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("investigation_rounds.id", ondelete="CASCADE"), index=True
     )
-    flag_state_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("flag_states.id", ondelete="CASCADE"), index=True
+    #: The flag this was proposed for, where a flag proposed it.
+    #:
+    #: Nullable, because not every request traces to one. A request that comes
+    #: from a Readings group traces to a group - a population under a rule - and
+    #: the old column forced it onto whichever flag state the round happened to
+    #: hold first, which corrupted the trace it exists to preserve. Worse, on a
+    #: round with no flag states at all the request could not be created and the
+    #: call returned nothing: an auditor pressed "request information" on a
+    #: clean case and the platform did nothing and said nothing.
+    flag_state_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("flag_states.id", ondelete="CASCADE"), nullable=True, index=True
     )
     document_kind: Mapped[DocumentKind] = mapped_column(
         SAEnum(DocumentKind, name="document_kind"), nullable=False
@@ -2664,4 +2673,52 @@ class TaxpayerAlias(Base):
     normalised: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
     source: Mapped[AliasSource] = mapped_column(SAEnum(AliasSource, name="alias_source"), nullable=False)
     confirmed_by: Mapped[str] = mapped_column(String(120), nullable=False, server_default="")
+    created_at: Mapped[datetime] = _now()
+
+
+class ActivityProfileEntry(Base):
+    """One distinct description of a register, and the group it was placed in.
+
+    Rule 16's other half. The reading beside this one says which individual
+    lines an auditor would have to ask about; this says what the register looks
+    like, which is the thing they want first - twelve lines flagged out of four
+    hundred tells nobody whether the four hundred look like a retailer or a
+    contractor.
+
+    Keyed on the wording for the reason every reading is: a register repeats
+    itself, and two identical descriptions must not land in two groups.
+
+    **Per case rather than per taxpayer**, which is the one place this departs
+    from the readings. A reading answers what a phrase means, and a phrase does
+    not belong to a period. A profile is a statement about what a business did
+    in one, and carrying last year's grouping onto this year's register would
+    report the old shape over the new file.
+
+    No share is stored. Every figure the screen shows is summed from the rows on
+    read, so a grouping and the money beside it cannot drift - and so the model,
+    which is never shown an amount, cannot be the source of one.
+    """
+
+    __tablename__ = "activity_profile_entries"
+    __table_args__ = (
+        UniqueConstraint("case_id", "side", "fingerprint", name="uq_activity_profile_entry"),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("audit_cases.id", ondelete="CASCADE"), index=True)
+    #: SALES or PURCHASES. Text rather than an enum, like the response and
+    #: sufficiency columns it sits beside: the two registers are a property of
+    #: this module and a third would not need a migration to try out.
+    side: Mapped[str] = mapped_column(String(16), nullable=False)
+    fingerprint: Mapped[str] = mapped_column(String(512), nullable=False)
+    wording: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    #: What the reading called this group, in its own words. Empty where nothing
+    #: could place the description, which is a slice on the screen rather than a
+    #: silence - a profile that dropped what it could not read would report the
+    #: shape of the half of the register it happened to understand.
+    group_label: Mapped[str] = mapped_column(String(120), nullable=False, server_default="")
+    reason: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    model: Mapped[str] = mapped_column(String(120), nullable=False, server_default="")
+    prompt_version: Mapped[str] = mapped_column(String(32), nullable=False, server_default="")
+    trace_id: Mapped[uuid.UUID | None] = mapped_column(PgUUID(as_uuid=True), nullable=True)
     created_at: Mapped[datetime] = _now()

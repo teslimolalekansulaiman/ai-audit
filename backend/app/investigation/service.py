@@ -2380,7 +2380,11 @@ async def evidence_view(
 
     recommendations: list[S.RecommendationOut] = []
     for record in records:
-        state = await session.get(FlagState, record.flag_state_id)
+        state = (
+            await session.get(FlagState, record.flag_state_id)
+            if record.flag_state_id is not None
+            else None
+        )
         flag = await session.get(AuditFlag, state.flag_id) if state else None
         recommendations.append(
             S.RecommendationOut(
@@ -2795,6 +2799,14 @@ async def create_recommendation(
     if round_ is None:
         return None
 
+    # Not every ask traces to a flag. Some come from the auditor's judgement and
+    # some from a Readings group, which is a population under a rule rather than
+    # a flag - and the column is nullable so that those can say so.
+    #
+    # It used to fall back to whichever flag state the round happened to hold
+    # first, which put a request on the trace of an unrelated finding, and then
+    # to return nothing at all where the round held none: an auditor pressed the
+    # button on a clean case and the platform did nothing and said nothing.
     flag_state_id = None
     if payload.flag_id is not None:
         flag_state_id = await session.scalar(
@@ -2802,13 +2814,6 @@ async def create_recommendation(
             .where(FlagState.flag_id == payload.flag_id, FlagState.round_id == round_.id)
             .limit(1)
         )
-    if flag_state_id is None:
-        # Not every ask traces to a flag; some come from the auditor's judgement.
-        flag_state_id = await session.scalar(
-            select(FlagState.id).where(FlagState.round_id == round_.id).limit(1)
-        )
-    if flag_state_id is None:
-        return None
 
     record = EvidenceRecommendation(
         round_id=round_.id,
@@ -2920,7 +2925,11 @@ async def create_request(
     await session.flush()
 
     for record in approved:
-        state = await session.get(FlagState, record.flag_state_id)
+        state = (
+            await session.get(FlagState, record.flag_state_id)
+            if record.flag_state_id is not None
+            else None
+        )
         samples = [s.reference for s in record.samples]
         session.add(
             RequestItem(
