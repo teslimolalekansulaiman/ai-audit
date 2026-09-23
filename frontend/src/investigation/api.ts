@@ -2,7 +2,14 @@
 
 import { ApiError } from '../lib/api'
 import type {
+  ActivityProfiles,
+  ActivityProfilesRead,
+  CounterpartiesView,
   FindingsPage,
+  GroupDecisionResult,
+  GroupsResult,
+  ReadingGroups,
+  TaxpayerNameResult,
   AccountRoleWorkView,
   ReadingsView,
   ReadingWordingsView,
@@ -464,6 +471,92 @@ export const investigationApi = {
       body: JSON.stringify({ key: wording, label, reason }),
     })
   },
+  /**
+   * This question's rows, divided into the populations an auditor argues about.
+   *
+   * Derived on every read and never stored. A group is what the readings say
+   * it is; storing membership would create a second answer that drifts from
+   * the first, and the first is the one in the letter.
+   */
+  readingGroups(caseId: string, number: string, key: string): Promise<ReadingGroups> {
+    return request(`/cases/${caseId}/investigation/readings/${number}/${key}/groups`)
+  },
+
+  /**
+   * What the auditor decided about one population, over the rows still in it.
+   *
+   * The rule's own limits are enforced by the API, not by the buttons this
+   * screen draws: Article 49 raises an observation and never disallows, and a
+   * request to confirm a finding under it comes back refused.
+   */
+  decideGroup(
+    caseId: string, number: string, key: string, groupKey: string,
+    decision: string, note = '',
+  ): Promise<GroupDecisionResult> {
+    return request(
+      `/cases/${caseId}/investigation/readings/${number}/${key}`
+      + `/groups/${encodeURIComponent(groupKey)}/decision`,
+      { method: 'POST', body: JSON.stringify({ decision, note }) },
+    )
+  },
+
+  /**
+   * The auditor taking one transaction out of a decision.
+   *
+   * The half a reading cannot carry: eighteen catering lines may share a
+   * description word for word, and the seventeenth is the one with a contract
+   * behind it. The reason is required, here as in the database.
+   */
+  overrideRow(
+    caseId: string, number: string, key: string, rowId: string, reason: string,
+  ): Promise<GroupsResult> {
+    return request(
+      `/cases/${caseId}/investigation/readings/${number}/${key}/rows/${rowId}/override`,
+      { method: 'POST', body: JSON.stringify({ action: 'EXCLUDE', reason }) },
+    )
+  },
+
+  /** Puts a row back where the reading placed it. */
+  clearRowOverride(
+    caseId: string, number: string, key: string, rowId: string,
+  ): Promise<GroupsResult> {
+    return request(
+      `/cases/${caseId}/investigation/readings/${number}/${key}/rows/${rowId}/override`,
+      { method: 'DELETE' },
+    )
+  },
+
+  /**
+   * Both registers grouped by what their descriptions say, side by side.
+   *
+   * Deliberately not a comparison. A consultancy buys laptops and sells
+   * advice; a purchase description that does not appear in the sales profile
+   * was never a finding and is not one here.
+   */
+  activityProfile(caseId: string): Promise<ActivityProfiles> {
+    return request(`/cases/${caseId}/investigation/activity-profile`)
+  },
+
+  /** Groups whatever descriptions nobody has grouped. Cheap to call twice. */
+  readActivityProfile(caseId: string, side: string): Promise<ActivityProfilesRead> {
+    return request(`/cases/${caseId}/investigation/activity-profile/${side}/read`, {
+      method: 'POST',
+    })
+  },
+
+  /** Rule 22's second question: who paid, and whether the register knows them. */
+  counterparties(caseId: string): Promise<CounterpartiesView> {
+    return request(`/cases/${caseId}/investigation/counterparties`)
+  },
+
+  /** The auditor establishing a trading name as the taxpayer's own. */
+  addTaxpayerName(caseId: string, name: string): Promise<TaxpayerNameResult> {
+    return request(`/cases/${caseId}/investigation/taxpayer-names`, {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    })
+  },
+
   /**
    * Establishing an account as the taxpayer's on the auditor's own word.
    *

@@ -37,10 +37,37 @@ from ..ai.sweep import apply_criteria
 from ..domain.money import quantise
 from ..llm.service import LLMService
 from ..models import AuditCase
-from . import bank_accounts, ownership, receipts, taxpayer_names
-from .enums import DatasetKind, EventType
+from . import bank_accounts, group_store, ownership, reading_groups, receipts, taxpayer_names
+from .enums import DatasetKind, EventType, ReadingSource
 from .models import BankLine, Dataset
 from .questions import EXCLUSION_LABELS, INTERNAL_TRANSFER, STATED_EXCLUSIONS
+
+#: Where a claimed inter-account transfer goes when nobody has established the
+#: account or the name on the other side of it.
+#:
+#: Its own group rather than the exclusion it claims, because the two are
+#: opposite answers to rule 22's comparison: one is money the taxpayer moved
+#: between accounts an auditor holds statements for, and the other is a deposit
+#: explained by the word the narrative used. A heading reading "Inter-account
+#: transfers - 14 receipts, SAR 2.3m" over both would report the second as
+#: settled, which is the exclusion resting on its own claim that the ownership
+#: work exists to refuse.
+UNSUPPORTED_TRANSFER = "TRANSFER_NOT_ESTABLISHED"
+
+_GROUP_LABELS: dict[str, str] = {
+    **EXCLUSION_LABELS,
+    UNSUPPORTED_TRANSFER: "Claimed as an inter-account transfer, with the other side not established",
+}
+
+#: And what sort of group that is: one the rule still has to answer for.
+#:
+#: Said out loud because the fallback would say the opposite. A key the
+#: taxonomy did not produce is read there as a declared exclusion, which files
+#: it with the rows that are out of the comparison - and this is the one group
+#: that is still in it.
+_GROUP_KINDS: dict[str, reading_groups.Kind] = {
+    UNSUPPORTED_TRANSFER: reading_groups.Kind.ENGAGED,
+}
 
 
 class Outcome(StrEnum):
@@ -463,3 +490,74 @@ async def view(session: AsyncSession, case_id: uuid.UUID) -> dict:
         "resembling_counterparties": [{"named": named, "resembles": known} for named, known in resembling],
         "names_established": [alias.name for alias in trading.names.values()],
     }
+
+
+async def groups(session: AsyncSession, case_id: uuid.UUID) -> list[reading_groups.Group]:
+    """The credit side, divided the way rule 22 divides it.
+
+    The same lines :func:`view` lists one wording at a time, assembled into the
+    populations the auditor decides about. The wording stays the unit a reading
+    is settled in - two identical narratives must not get two answers - and the
+    group is the unit a taxpayer is written to about.
+
+    One thing this does that the generic taxonomy cannot: a reading claiming an
+    inter-account transfer is filed under that heading only where something
+    establishes the account or the name on the other side. Where nothing does,
+    the row is its own group, because rule 22's exclusion is a fact about the
+    taxpayer's accounts and not a fact about the word the narrative used.
+    """
+    case = await session.get(AuditCase, case_id)
+    if case is None:
+        raise LookupError("case not found")
+
+    lines = await _deposit_lines(session, case_id)
+    held = await receipts.held_for(session, case.taxpayer_id, receipts.RECEIPT_QUESTION_KEY)
+    accounts = await bank_accounts.known(session, case.taxpayer_id)
+    trading = await taxpayer_names.known(session, case.taxpayer_id)
+    overrides = await group_store.overrides_for(session, case_id, receipts.RECEIPT_QUESTION_KEY)
+
+    def member(line: BankLine, *, wording_key: str = "", reason: str = "") -> reading_groups.Member:
+        return reading_groups.Member(
+            row_id=line.id,
+            source_kind=ReadingSource.BANK_LINE.value,
+            # The statement's own row number. A bank line carries no invoice
+            # number, and a letter naming one would be naming something the
+            # taxpayer cannot look up.
+            reference=f"Row {line.row_number}",
+            occurred_on=line.transaction_date,
+            counterparty=(line.counterparty_ref or "").strip(),
+            description=(line.description or "").strip(),
+            amount=quantise(line.deposit_amount or Decimal("0.00")),
+            # A bank statement states no tax. Zero here is the absence of a
+            # figure rather than a computed one, and the screen shows the
+            # deposit alone.
+            tax=Decimal("0.00"),
+            wording_key=wording_key,
+            reason=reason,
+        )
+
+    members: list[tuple[reading_groups.Member, object | None]] = []
+    described: set[uuid.UUID] = set()
+    for wording in receipts.distinct(lines):
+        read = held.readings.get(wording.key)
+        for line in wording.rows:
+            described.add(line.id)
+            members.append((member(line, wording_key=wording.key, reason=read.reason if read else ""), read))
+    for line in lines:
+        if line.id in described:
+            continue
+        members.append((member(line, reason="The line carries no narrative, so nothing can read it."), None))
+
+    def regroup(key: str, reading: object | None) -> str:
+        if key != INTERNAL_TRANSFER or reading is None:
+            return key
+        return key if ownership.read(reading, accounts, trading).supports_exclusion else UNSUPPORTED_TRANSFER
+
+    return reading_groups.assemble(
+        receipts.RECEIPT_QUESTION,
+        members,
+        exclusions=_GROUP_LABELS,
+        overrides=overrides,
+        regroup=regroup,
+        kinds=_GROUP_KINDS,
+    )

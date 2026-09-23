@@ -1,0 +1,490 @@
+/**
+ * The populations a rule's readings make, and the decision taken over each.
+ *
+ * The screen under this one settles what a description means, one wording at a
+ * time. That is the right unit for a reading — two identical descriptions must
+ * not get two answers — and the wrong unit for everything that follows. An
+ * auditor's question is not "what does line forty say" but "how much of this
+ * register is hospitality, and what would take it back out", and a taxpayer is
+ * written to about a population rather than about a wording.
+ *
+ * Four things this has to get right, and each of them is a way for a screen to
+ * claim more than the evidence supports:
+ *
+ * **A classification is not a finding.** "Likely hospitality expenditure" is
+ * what the reading says; "input tax not deductible" is what an auditor decides
+ * after the taxpayer has answered. The heading is the first, the decision bar
+ * is the second, and the exception the provision states sits between them.
+ *
+ * **Group approval must not cost transaction-level control.** Eighteen
+ * catering lines sharing a description are one reading and eighteen
+ * transactions, and the seventeenth is the one with a contract behind it. Every
+ * row can be taken out with a reason, the figures follow the selection, and the
+ * classification is untouched — excluding a row says this decision is not about
+ * it, never that the words mean something else.
+ *
+ * **What the rule permits comes from the rule.** The buttons are drawn from
+ * what the API says this question offers. Article 49 raises an observation and
+ * never disallows, so rule 16 has no "confirm finding" — and the route refuses
+ * one regardless of what a screen draws.
+ *
+ * **What was not read is a population too.** Rows nobody classified and rows
+ * nobody could classify are groups with counts, not an omission. A page showing
+ * only what it understood reports a clean register over the half it never
+ * opened.
+ */
+
+import { useCallback, useEffect, useState } from 'react'
+import { ApiError } from '../../lib/api'
+import { investigationApi } from '../../investigation/api'
+import { sar } from '../../investigation/display'
+import type { GroupMember, ReadingGroup, ReadingGroups as GroupsView } from '../../investigation/types'
+import { formatDay } from '../../lib/format'
+import { Chip, Notice } from './primitives'
+
+/** What each kind of group is, for the chip beside its heading. */
+const KINDS: Record<string, { label: string; tone: string }> = {
+  ENGAGED: { label: 'Reached by the criteria', tone: 'bg-amber-50 text-amber-800 ring-amber-200' },
+  RESCUED: { label: 'An exception applies', tone: 'bg-sky-50 text-sky-700 ring-sky-200' },
+  ORDINARY: { label: 'Outside the criteria', tone: 'bg-slate-100 text-slate-600 ring-slate-200' },
+  UNSETTLED: { label: 'Not settled', tone: 'bg-violet-50 text-violet-700 ring-violet-200' },
+}
+
+/** What each decision is called, and what pressing it does. */
+const DECISIONS: Record<string, { label: string; effect: string }> = {
+  CONFIRM_FINDING: {
+    label: 'Confirm finding',
+    effect: 'Records the population as a finding over the transactions still selected.',
+  },
+  REQUEST_INFORMATION: {
+    label: 'Request information',
+    effect: 'Raises one request in the evidence plan, naming the transactions still selected.',
+  },
+  DISREGARD: {
+    label: 'Disregard',
+    effect: 'Records that this population needs nothing further, with your reason.',
+  },
+}
+
+/** Whether a wording is written right to left. Read off the text itself. */
+const RTL = /[؀-ۿݐ-ݿࢠ-ࣿﭐ-﷿ﹰ-﻿֐-׿]/
+
+/** How many rows to draw before the rest go behind a count. */
+const SHOWN = 12
+
+export function ReadingGroups({
+  caseId, number, question, onSettled,
+}: {
+  caseId: string
+  /** The rule asking. The same question is put to three populations, so the
+   *  rows cannot be found from the question key alone. */
+  number: string
+  question: string
+  onSettled?: () => void
+}) {
+  const [view, setView] = useState<GroupsView | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const load = useCallback(
+    () =>
+      investigationApi.readingGroups(caseId, number, question)
+        .then((got) => { setView(got); setError(null) })
+        .catch((cause: unknown) =>
+          setError(cause instanceof Error ? cause.message : 'Could not load the groups.')),
+    [caseId, number, question],
+  )
+
+  useEffect(() => { void load() }, [load])
+
+  const changed = useCallback(() => {
+    void load()
+    onSettled?.()
+  }, [load, onSettled])
+
+  if (error) return <p className="text-xs text-rose-700">{error}</p>
+  if (!view) return <p className="text-xs text-slate-500">Loading the populations…</p>
+  if (!view.available) {
+    /* Why there is nothing, rather than an empty page. A case with no bank
+       statement and a case whose every credit was explained look identical
+       otherwise, and only one of them is work finished. */
+    return <p className="text-xs text-slate-500">{view.reason}</p>
+  }
+
+  return (
+    <div className="space-y-2.5">
+      {view.groups.map((group) => (
+        <GroupCard
+          key={group.key}
+          group={group}
+          decisions={view.decisions}
+          caseId={caseId}
+          number={number}
+          question={question}
+          onChanged={changed}
+        />
+      ))}
+    </div>
+  )
+}
+
+function GroupCard({
+  group, decisions, caseId, number, question, onChanged,
+}: {
+  group: ReadingGroup
+  decisions: string[]
+  caseId: string
+  number: string
+  question: string
+  onChanged: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [all, setAll] = useState(false)
+  const kind = KINDS[group.kind] ?? KINDS.UNSETTLED
+  const rows = all ? group.members : group.members.slice(0, SHOWN)
+
+  return (
+    <section className="overflow-hidden rounded-lg border border-slate-200 bg-white">
+      <header className="px-4 py-3">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <span className="text-sm font-medium text-slate-900">{group.label}</span>
+            <Chip label={kind.label} tone={kind.tone} />
+            {/* The provision, where the group is one. Never inferred: a
+                heading with an article beside it that nobody transcribed is
+                the fabricated citation the platform refuses everywhere. */}
+            {group.citation ? (
+              <Chip label={group.citation} tone="bg-steel-50 text-steel-700 ring-steel-200" />
+            ) : null}
+          </div>
+          <div className="flex items-baseline gap-3 text-xs whitespace-nowrap text-slate-500">
+            <span>
+              {group.excluded > 0
+                ? `${group.selected} of ${group.total} transaction(s)`
+                : `${group.total} transaction(s)`}
+            </span>
+            {/* How many arguments this is, as distinct from how many rows.
+                Forty transactions carrying one wording were settled by a
+                single reading, and reviewing the group is reviewing it. */}
+            {group.wordings > 0 ? <span>{group.wordings} description(s)</span> : null}
+            <span className="font-mono tabular-nums text-slate-700">{sar(group.amount)}</span>
+          </div>
+        </div>
+
+        {/* What would empty this group, in the provision's own terms. A count
+            under a heading reads as a finding unless something says otherwise,
+            and this is the sentence that says otherwise. */}
+        {group.exception ? (
+          <p className="mt-1.5 border-l-2 border-sky-200 pl-2.5 text-[11px] leading-relaxed text-sky-900">
+            Unless: {group.exception}
+          </p>
+        ) : null}
+
+        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+          <button
+            type="button"
+            onClick={() => setOpen((was) => !was)}
+            className="font-medium text-steel-700 hover:text-steel-900"
+          >
+            {open ? 'Hide the transactions' : `Show the ${group.total} transaction(s)`}
+          </button>
+          {group.excluded > 0 ? (
+            <span className="text-slate-500">
+              {group.excluded} taken out of this decision by you
+            </span>
+          ) : null}
+        </div>
+
+        <Decided group={group} />
+      </header>
+
+      {open ? (
+        <div className="border-t border-slate-100">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-slate-50/70 text-[11px] text-slate-500">
+              <tr>
+                <th className="w-8 px-3 py-1.5 font-medium"><span className="sr-only">In</span></th>
+                <th className="px-2 py-1.5 font-medium">Reference</th>
+                <th className="px-2 py-1.5 font-medium">Date</th>
+                <th className="px-2 py-1.5 font-medium">Counterparty</th>
+                <th className="px-2 py-1.5 font-medium">Description</th>
+                <th className="px-2 py-1.5 text-right font-medium">Amount</th>
+                <th className="w-8 px-2 py-1.5"><span className="sr-only">Take out</span></th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {rows.map((member, index) => (
+                <Row
+                  key={member.rowId ?? `${group.key}-${index}`}
+                  member={member}
+                  caseId={caseId}
+                  number={number}
+                  question={question}
+                  onChanged={onChanged}
+                />
+              ))}
+            </tbody>
+          </table>
+          {group.members.length > SHOWN ? (
+            <button
+              type="button"
+              onClick={() => setAll((was) => !was)}
+              className="w-full border-t border-slate-100 px-3 py-1.5 text-[11px] font-medium text-steel-700 hover:bg-slate-50"
+            >
+              {all
+                ? 'Show fewer'
+                : `Show the remaining ${group.members.length - SHOWN} transaction(s)`}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* Only where a decision can be taken. There is nothing to confirm about
+          rows the criteria never reached and nothing to do about rows nobody
+          has read except read them, so those groups get no buttons at all. */}
+      {group.decidable ? (
+        <DecisionBar
+          group={group}
+          decisions={decisions}
+          caseId={caseId}
+          number={number}
+          question={question}
+          onChanged={onChanged}
+        />
+      ) : null}
+    </section>
+  )
+}
+
+/** What has been decided about a group, and what has moved since. */
+function Decided({ group }: { group: ReadingGroup }) {
+  if (!group.decision) return null
+  const named = DECISIONS[group.decision]?.label ?? group.decision
+  return (
+    <div className="mt-2 rounded-md bg-slate-50 px-3 py-2 text-[11px] leading-relaxed text-slate-600">
+      <span className="font-medium text-slate-800">{named}</span>
+      {group.decidedBy ? ` by ${group.decidedBy}` : null}
+      {group.decidedAt ? ` on ${formatDay(group.decidedAt)}` : null}
+      {group.decisionNote ? <span className="text-slate-500"> — {group.decisionNote}</span> : null}
+      {/* The request's own state, read from the evidence plan rather than kept
+          here. Two copies would be two approval states, and they would
+          disagree the first time either screen touched one. */}
+      {group.requestStatus ? (
+        <span className="ml-1 text-slate-500">
+          The request is {group.requestStatus.toLowerCase().replace(/_/g, ' ')} in the evidence plan.
+        </span>
+      ) : null}
+      {group.requestWithdrawn ? (
+        <span className="ml-1 text-amber-800">
+          The request it raised has been deleted from the evidence plan, and this decision still
+          stands.
+        </span>
+      ) : null}
+      {/* Rows that have moved since. Shown rather than absorbed: a finding
+          confirmed over seventeen is not a finding over nineteen. */}
+      {group.arrivedSince > 0 || group.goneSince > 0 ? (
+        <span className="ml-1 text-amber-800">
+          {group.arrivedSince > 0 ? `${group.arrivedSince} transaction(s) have arrived in this group ` : ''}
+          {group.arrivedSince > 0 && group.goneSince > 0 ? 'and ' : ''}
+          {group.goneSince > 0 ? `${group.goneSince} have left it ` : ''}
+          since the decision was taken. It covers the ones it was taken over.
+        </span>
+      ) : null}
+    </div>
+  )
+}
+
+/** One transaction, with everything its trace needs and the way back out. */
+function Row({
+  member, caseId, number, question, onChanged,
+}: {
+  member: GroupMember
+  caseId: string
+  number: string
+  question: string
+  onChanged: () => void
+}) {
+  const [asking, setAsking] = useState(false)
+  const [reason, setReason] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const out = member.excludedByAuditor
+
+  const take = async () => {
+    if (!member.rowId) return
+    setBusy(true)
+    setError(null)
+    try {
+      if (out) await investigationApi.clearRowOverride(caseId, number, question, member.rowId)
+      else await investigationApi.overrideRow(caseId, number, question, member.rowId, reason.trim())
+      setAsking(false)
+      setReason('')
+      onChanged()
+    } catch (cause) {
+      setError(cause instanceof ApiError ? cause.message : 'Could not record that.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <>
+      <tr className={out ? 'bg-slate-50/70 text-slate-400' : ''}>
+        <td className="px-3 py-1.5 align-top">
+          <span
+            aria-hidden
+            className={`inline-block h-2 w-2 rounded-full ${out ? 'bg-slate-300' : 'bg-steel-500'}`}
+          />
+        </td>
+        <td className="px-2 py-1.5 align-top font-mono text-[11px]">{member.reference || '—'}</td>
+        <td className="px-2 py-1.5 align-top whitespace-nowrap">
+          {member.occurredOn ? formatDay(member.occurredOn) : '—'}
+        </td>
+        <td className="max-w-[12rem] truncate px-2 py-1.5 align-top" title={member.counterparty}>
+          {member.counterparty || '—'}
+        </td>
+        <td
+          className="max-w-[20rem] px-2 py-1.5 align-top"
+          dir={RTL.test(member.description) ? 'rtl' : 'ltr'}
+        >
+          <span className="line-clamp-2">{member.description || '—'}</span>
+          {/* Why the reading put it here, in the reader's words. The evidence
+              behind the classification, beside the classification. */}
+          {member.reason ? (
+            <span className="mt-0.5 block text-[10px] leading-relaxed text-slate-400">
+              {member.reason}
+            </span>
+          ) : null}
+          {out && member.exclusionReason ? (
+            <span className="mt-0.5 block text-[10px] leading-relaxed text-slate-500 italic">
+              Taken out: {member.exclusionReason}
+            </span>
+          ) : null}
+        </td>
+        <td className="px-2 py-1.5 text-right align-top font-mono tabular-nums">
+          {sar(member.amount)}
+        </td>
+        <td className="px-2 py-1.5 text-right align-top">
+          <button
+            type="button"
+            disabled={!member.rowId || busy}
+            onClick={() => (out ? void take() : setAsking((was) => !was))}
+            className="text-[11px] font-medium text-steel-700 hover:text-steel-900 disabled:text-slate-300"
+          >
+            {out ? 'Put back' : 'Take out'}
+          </button>
+        </td>
+      </tr>
+      {asking && !out ? (
+        <tr className="bg-slate-50/70">
+          <td />
+          <td colSpan={6} className="px-2 py-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                value={reason}
+                onChange={(event) => setReason(event.target.value)}
+                placeholder="Why this transaction is not part of the decision"
+                className="min-w-0 flex-1 rounded-md border border-slate-300 px-2 py-1 text-xs"
+              />
+              <button
+                type="button"
+                /* Required, here as in the database. "Excluded" with no
+                   account of it is not an audit trail, and the row comes back
+                   in a report with nothing to say for itself. */
+                disabled={busy || !reason.trim()}
+                onClick={() => void take()}
+                className="rounded-md bg-steel-700 px-2.5 py-1 text-[11px] font-medium text-white disabled:bg-slate-300"
+              >
+                Take it out
+              </button>
+              <button
+                type="button"
+                onClick={() => { setAsking(false); setReason('') }}
+                className="text-[11px] text-slate-500 hover:text-slate-700"
+              >
+                Cancel
+              </button>
+            </div>
+            {error ? <p className="mt-1 text-[11px] text-rose-700">{error}</p> : null}
+          </td>
+        </tr>
+      ) : null}
+    </>
+  )
+}
+
+/**
+ * What the auditor may do about this population, and what each thing does.
+ *
+ * The set comes from the rule. A screen that drew three buttons where the
+ * provision raises an observation would be a rule enforced by a button, and
+ * the API refuses the decision anyway.
+ */
+function DecisionBar({
+  group, decisions, caseId, number, question, onChanged,
+}: {
+  group: ReadingGroup
+  decisions: string[]
+  caseId: string
+  number: string
+  question: string
+  onChanged: () => void
+}) {
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const decide = async (decision: string) => {
+    setBusy(decision)
+    setError(null)
+    try {
+      await investigationApi.decideGroup(caseId, number, question, group.key, decision, note.trim())
+      setNote('')
+      onChanged()
+    } catch (cause) {
+      setError(cause instanceof ApiError ? cause.message : 'Could not record that decision.')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  return (
+    <div className="border-t border-slate-100 bg-slate-50/50 px-4 py-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          value={note}
+          onChange={(event) => setNote(event.target.value)}
+          placeholder="What you want on the record, and in the letter"
+          className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+        />
+        {decisions.map((decision) => {
+          const named = DECISIONS[decision]
+          return (
+            <button
+              key={decision}
+              type="button"
+              title={named?.effect}
+              disabled={busy !== null}
+              onClick={() => void decide(decision)}
+              className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap disabled:opacity-50 ${
+                decision === 'DISREGARD'
+                  ? 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                  : 'bg-steel-700 text-white hover:bg-steel-800'
+              }`}
+            >
+              {busy === decision ? 'Recording…' : (named?.label ?? decision)}
+            </button>
+          )
+        })}
+      </div>
+      {/* What the decision would cover, stated before it is taken. A group of
+          eighteen where one is out is a decision about seventeen, and the
+          letter names those seventeen. */}
+      <p className="mt-1.5 text-[11px] text-slate-500">
+        {group.excluded > 0
+          ? `This covers the ${group.selected} transaction(s) still selected, ${sar(group.amount)}.`
+          : `This covers all ${group.total} transaction(s), ${sar(group.amount)}.`}
+      </p>
+      {error ? <Notice tone="warn">{error}</Notice> : null}
+    </div>
+  )
+}

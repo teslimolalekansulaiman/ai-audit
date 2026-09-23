@@ -13,6 +13,7 @@ from .. import services
 from ..ai import AccountRoleAgent, AskedForAgent, TaxpayerReplyAgent
 from ..ai.criteria import Label
 from ..db import get_session
+from ..domain import identity
 from ..domain.documents import (
     DOCUMENT_KIND_LABELS,
     DocumentKind,
@@ -26,6 +27,7 @@ from ..ingest.classify import check_consistency
 from ..ingest.workbook import read_sheet
 from ..investigation import (
     account_roles,
+    activity_profile,
     agent_service,
     ask_review,
     bank_accounts,
@@ -33,13 +35,17 @@ from ..investigation import (
     chat_service,
     clocks,
     completeness,
+    counterparty,
     deductibility_service,
     determination,
     docx_template,
     findings_page,
+    group_decisions,
+    group_store,
     hypothesis_service,
     mappings,
     progress,
+    reading_groups,
     reading_service,
     receipts,
     receipts_service,
@@ -47,6 +53,7 @@ from ..investigation import (
     reset,
     service,
     sweep_service,
+    taxpayer_names,
 )
 from ..investigation import outcome as outcome_service
 from ..investigation import (
@@ -60,10 +67,14 @@ from ..investigation.enums import (
     PENALTY_LIMB_LABELS,
     PENALTY_POSITION_LABELS,
     AccountSource,
+    AliasSource,
     ClassifiedBy,
     CorrespondenceType,
     EventType,
     FindingOrigin,
+    GroupDecision,
+    OverrideAction,
+    ReadingSource,
     ReconciliationKind,
     ReportStatus,
     RequestStatus,
@@ -1565,6 +1576,531 @@ async def relabel_one_reading(
         raise HTTPException(http_status.HTTP_404_NOT_FOUND, "no reading for that wording")
     await session.commit()
     return {"key": payload.key, "label": row.label, "confirmed": row.confirmed}
+
+
+# ------------------------------------------ readings, grouped into populations
+#
+# The second act. The routes above settle what a description means, one wording
+# at a time; these are where an auditor decides what to do about the population
+# those readings make - and where a row is taken out of that decision without
+# the reading being argued with.
+
+
+def _question_of(number: str, key: str):
+    """The rule and the question it asks under `key`, whatever its population.
+
+    Deliberately not :func:`_asking`. That one refuses a question with no
+    population because it goes on to run the generic reading service over it,
+    and rule 22's two questions have services of their own. A group is a group
+    whichever service produced it.
+    """
+    rule = next((r for r in readings_service.rules() if r.number == str(number)), None)
+    question = next((q for q in rule.questions if q.key == key), None) if rule is not None else None
+    if rule is None or question is None:
+        raise HTTPException(
+            http_status.HTTP_404_NOT_FOUND,
+            f"Rule {number} asks no question under {key!r}.",
+        )
+    return rule, question
+
+
+async def _groups_of(session, case_id: uuid.UUID, key: str, question):
+    """Every group of one question, from whichever service owns its rows."""
+    if key == receipts.RECEIPT_QUESTION_KEY:
+        return await receipts_service.groups(session, case_id)
+    if key == counterparty.COUNTERPARTY_QUESTION_KEY:
+        return await counterparty.groups(session, case_id)
+    from ..investigation import coherence, deductibility
+
+    criteria = (
+        await coherence.asked_of(session, case_id)
+        if key == coherence.COHERENCE_QUESTION_KEY
+        else deductibility.DEDUCTIBILITY_QUESTION
+    )
+    return await reading_service.groups(session, case_id, criteria, question.population)
+
+
+async def _why_empty(session, case_id: uuid.UUID, key: str, question) -> str:
+    """Why a question produced no groups at all.
+
+    Asked only when it produced none, and never guessed: a screen that drew an
+    empty page would report a case with no bank statement and a case whose every
+    credit was explained as the same thing.
+    """
+    if key == counterparty.COUNTERPARTY_QUESTION_KEY:
+        found = await counterparty.view(session, case_id)
+        return found.reason or found.population.reason
+    if key == receipts.RECEIPT_QUESTION_KEY:
+        return "No bank statement is attached to this case, so there are no credits to group."
+    return question.population.absent if question.population is not None else ""
+
+
+def _group_out(group, state: dict) -> S.ReadingGroupOut:
+    """One group and whatever has been decided about it, in one shape."""
+    held = state.get(group.key, {})
+    members = [str(row_id) for row_id in (held.get("members") or [])]
+    now = {str(m.row_id) for m in group.members if m.row_id is not None}
+    decided = set(members)
+    return S.ReadingGroupOut(
+        key=group.key,
+        label=group.label,
+        kind=group.kind.value,
+        decidable=reading_groups.decidable(group.kind),
+        exception=group.exception,
+        citation=group.citation,
+        total=group.total,
+        selected=len(group.selected),
+        excluded=len(group.excluded),
+        wordings=group.wordings,
+        amount=group.amount,
+        tax=group.tax,
+        members=[
+            S.GroupMemberOut(
+                row_id=m.row_id,
+                source_kind=m.source_kind,
+                reference=m.reference,
+                occurred_on=m.occurred_on,
+                counterparty=m.counterparty,
+                description=m.description,
+                amount=m.amount,
+                tax=m.tax,
+                wording_key=m.wording_key,
+                reason=m.reason,
+                excluded_by_auditor=m.excluded_by_auditor,
+                exclusion_reason=m.exclusion_reason,
+                moved_from=m.moved_from,
+            )
+            for m in group.members
+        ],
+        decision=held.get("decision", ""),
+        decision_note=held.get("note", ""),
+        decided_by=held.get("actor", ""),
+        decided_at=held.get("decided_at", ""),
+        recommendation_id=held.get("recommendation_id", ""),
+        request_status=held.get("request_status", ""),
+        request_withdrawn=bool(held.get("request_withdrawn")),
+        # What has moved since the decision was taken. Shown rather than
+        # absorbed: a finding confirmed over seventeen is not a finding over
+        # nineteen, and neither is it quietly still a finding over seventeen
+        # when two of them have gone.
+        arrived_since=len(now - decided) if held else 0,
+        gone_since=len(decided - now) if held else 0,
+    )
+
+
+@router.get("/readings/{number}/{key}/groups", response_model=S.ReadingGroupsOut)
+async def read_reading_groups(
+    case_id: uuid.UUID, number: str, key: str, session: AsyncSession = Depends(get_session)
+):
+    """This question's rows, divided into the populations an auditor argues about.
+
+    Derived on every read and never stored. A group is what the readings say it
+    is; storing membership would create a second answer that drifts from the
+    first, and the first is the one in the letter.
+    """
+    await _require_case(session, case_id)
+    rule, question = _question_of(number, key)
+    try:
+        groups = await _groups_of(session, case_id, key, question)
+    except LookupError as error:
+        raise HTTPException(http_status.HTTP_404_NOT_FOUND, str(error)) from error
+    state = await group_decisions.state_of(session, case_id, key)
+    return S.ReadingGroupsOut(
+        rule=rule.number,
+        question=key,
+        asking=question.asking,
+        # What this rule permits, from the rule. A screen that drew three
+        # buttons where the provision raises an observation would be a rule
+        # enforced by a button.
+        decisions=[item.value for item in question.decisions],
+        groups=[_group_out(group, state) for group in groups],
+        available=bool(groups),
+        reason="" if groups else await _why_empty(session, case_id, key, question),
+    )
+
+
+@router.post("/readings/{number}/{key}/groups/{group_key}/decision")
+async def decide_reading_group(
+    case_id: uuid.UUID,
+    number: str,
+    key: str,
+    group_key: str,
+    payload: S.GroupDecisionBody,
+    actor: Actor,
+    session: AsyncSession = Depends(get_session),
+):
+    """What the auditor decided about one population, over the rows still in it.
+
+    Three things are checked before anything is written, and each is a claim the
+    record would otherwise carry without support: that the rule offers this
+    decision at all, that the group is one a decision can be taken about, and
+    that the group still exists. None of them is a matter for the screen.
+    """
+    await _require_case(session, case_id)
+    rule, question = _question_of(number, key)
+    try:
+        decision = GroupDecision(payload.decision.strip().upper())
+    except ValueError as error:
+        raise HTTPException(
+            http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            f"{payload.decision!r} is not one of {', '.join(item.value for item in GroupDecision)}.",
+        ) from error
+    if decision not in question.decisions:
+        # The rule's own limit, enforced where the decision is written. Article
+        # 49 raises an observation and never disallows, and a request that
+        # arrived by any other route would record a finding the provision does
+        # not support.
+        raise HTTPException(
+            http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            f"Rule {rule.number} does not offer {decision.value} on this question. It offers "
+            f"{', '.join(item.value for item in question.decisions)}.",
+        )
+
+    try:
+        groups = await _groups_of(session, case_id, key, question)
+    except LookupError as error:
+        raise HTTPException(http_status.HTTP_404_NOT_FOUND, str(error)) from error
+    group = next((g for g in groups if g.key == group_key), None)
+    if group is None:
+        raise HTTPException(
+            http_status.HTTP_404_NOT_FOUND,
+            f"No group {group_key!r} under rule {rule.number}'s {key!r} question.",
+        )
+    if not reading_groups.decidable(group.kind):
+        raise HTTPException(
+            http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            f"{group.label!r} is not a population a decision can be taken about: "
+            "there is nothing to confirm about rows the criteria never reached, and nothing "
+            "to do about rows nobody has read except read them.",
+        )
+
+    try:
+        held, recommendation = await group_decisions.decide(
+            session,
+            case_id,
+            key,
+            group,
+            decision=decision,
+            note=payload.note.strip(),
+            actor=actor,
+            document_kind=payload.document_kind,
+            rule_number=rule.number,
+        )
+    except group_decisions.NoRoundYet as error:
+        # Not a fault, and not a five-hundred. The case has had no round, an
+        # evidence request belongs to one, and the remedy is a button away.
+        raise HTTPException(http_status.HTTP_409_CONFLICT, str(error)) from error
+    await session.commit()
+    state = await group_decisions.state_of(session, case_id, key)
+    return {
+        "group": _group_out(group, state),
+        "recommendation_id": str(recommendation.id) if recommendation is not None else "",
+        "decided_at": held.decided_at.isoformat() if held.decided_at else "",
+    }
+
+
+@router.post("/readings/{number}/{key}/rows/{row_id}/override")
+async def override_reading_row(
+    case_id: uuid.UUID,
+    number: str,
+    key: str,
+    row_id: uuid.UUID,
+    payload: S.RowOverrideBody,
+    actor: Actor,
+    session: AsyncSession = Depends(get_session),
+):
+    """The auditor taking one transaction out of a decision, or moving it.
+
+    The half a reading cannot carry. Eighteen catering lines may share a
+    description word for word, and the seventeenth is the one with a contract
+    behind it - so the reading stays the model's answer about the words and this
+    is the auditor's answer about a row, with their reason on the record.
+    """
+    await _require_case(session, case_id)
+    rule, question = _question_of(number, key)
+    reason = payload.reason.strip()
+    if not reason:
+        # Required, as it is in the database. "Excluded" with no account of it
+        # is not an audit trail, and the row comes back in a report with
+        # nothing to say for itself.
+        raise HTTPException(
+            http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "A row taken out of a decision needs a reason. It goes on the record beside the row.",
+        )
+    try:
+        action = OverrideAction(payload.action.strip().upper())
+    except ValueError as error:
+        raise HTTPException(
+            http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            f"{payload.action!r} is not one of {', '.join(item.value for item in OverrideAction)}.",
+        ) from error
+
+    try:
+        groups = await _groups_of(session, case_id, key, question)
+    except LookupError as error:
+        raise HTTPException(http_status.HTTP_404_NOT_FOUND, str(error)) from error
+    found = next(
+        (m for group in groups for m in group.members if m.row_id == row_id),
+        None,
+    )
+    if found is None:
+        raise HTTPException(
+            http_status.HTTP_404_NOT_FOUND,
+            f"Rule {rule.number}'s {key!r} question is not put to that row.",
+        )
+
+    to_group = payload.to_group.strip()
+    if action is OverrideAction.MOVE:
+        if key == counterparty.COUNTERPARTY_QUESTION_KEY:
+            # The group here is a party the file named, not a classification
+            # somebody chose. Moving a receipt to another payer's group would
+            # be asserting it came from them, which nothing in the file says.
+            raise HTTPException(
+                http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+                "A receipt is grouped by the counterparty the statement names, so there is no "
+                "group to move it to. Take it out of the decision instead, with the reason.",
+            )
+        if to_group not in {group.key for group in groups}:
+            raise HTTPException(
+                http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+                f"{to_group!r} is not a group this question produces.",
+            )
+
+    try:
+        source = ReadingSource(found.source_kind)
+    except ValueError as error:  # pragma: no cover - the member carries the enum's own value
+        raise HTTPException(http_status.HTTP_422_UNPROCESSABLE_ENTITY, str(error)) from error
+    await group_store.override(
+        session,
+        case_id,
+        key,
+        source_kind=source,
+        row_id=row_id,
+        action=action,
+        reason=reason,
+        to_group=to_group,
+        actor=actor,
+    )
+    await service.record_event(
+        session,
+        case_id=case_id,
+        event_type=EventType.EXCEPTION_DECIDED,
+        title=(
+            f"Row taken out of a decision: {found.reference or 'unreferenced row'}"
+            if action is OverrideAction.EXCLUDE
+            else f"Row moved to {to_group}: {found.reference or 'unreferenced row'}"
+        ),
+        detail={"question": key, "rule": rule.number, "reason": reason, "to_group": to_group},
+        actor=actor or "Auditor",
+    )
+    await session.commit()
+    groups = await _groups_of(session, case_id, key, question)
+    state = await group_decisions.state_of(session, case_id, key)
+    return {"groups": [_group_out(group, state) for group in groups]}
+
+
+@router.delete("/readings/{number}/{key}/rows/{row_id}/override")
+async def clear_reading_row_override(
+    case_id: uuid.UUID,
+    number: str,
+    key: str,
+    row_id: uuid.UUID,
+    session: AsyncSession = Depends(get_session),
+):
+    """Puts a row back where the reading placed it."""
+    await _require_case(session, case_id)
+    rule, question = _question_of(number, key)
+    changed = await group_store.clear_override(session, case_id, key, row_id)
+    if changed:
+        # Recorded, because putting a row back into a decision is as much a
+        # judgement as taking it out - and a trail that holds only the first
+        # half reads as a row still excluded.
+        await service.record_event(
+            session,
+            case_id=case_id,
+            event_type=EventType.EXCEPTION_DECIDED,
+            title="Row put back into a decision",
+            detail={"question": key, "rule": rule.number, "row": str(row_id)},
+            actor="Auditor",
+        )
+    await session.commit()
+    try:
+        groups = await _groups_of(session, case_id, key, question)
+    except LookupError as error:
+        raise HTTPException(http_status.HTTP_404_NOT_FOUND, str(error)) from error
+    state = await group_decisions.state_of(session, case_id, key)
+    return {"cleared": changed, "groups": [_group_out(group, state) for group in groups]}
+
+
+# ----------------------------------------------- what a taxpayer buys and sells
+@router.get("/activity-profile", response_model=S.ActivityProfilesOut)
+async def read_activity_profile(case_id: uuid.UUID, session: AsyncSession = Depends(get_session)):
+    """Both registers grouped by what their descriptions say, side by side.
+
+    Rule 16's other half. The reading beside it says which individual lines an
+    auditor would have to ask about; this says what the register looks like,
+    which is what they want first - twelve lines flagged out of four hundred
+    tells nobody whether the four hundred look like a retailer or a contractor.
+
+    Answers from what is stored and calls no model, for the reason every other
+    reading screen does.
+    """
+    await _require_case(session, case_id)
+    found = await activity_profile.both(session, case_id)
+    return S.ActivityProfilesOut(
+        sales=_profile_out(found["sales"]),
+        purchases=_profile_out(found["purchases"]),
+        note=found["note"],
+    )
+
+
+def _profile_out(profile) -> S.ActivityProfileOut:
+    return S.ActivityProfileOut(
+        side=profile.side.value,
+        slices=[
+            S.ActivitySliceOut(
+                label=item.label,
+                wordings=item.wordings,
+                lines=item.lines,
+                amount=item.amount,
+                tax=item.tax,
+                share=item.share,
+                placed=item.placed,
+            )
+            for item in profile.slices
+        ],
+        lines=profile.lines,
+        wordings=profile.wordings,
+        amount=profile.amount,
+        available=profile.available,
+        reason=profile.reason,
+    )
+
+
+@router.post("/activity-profile/{side}/read")
+async def read_activity_profile_side(
+    case_id: uuid.UUID, side: str, session: AsyncSession = Depends(get_session)
+):
+    """Groups whatever descriptions this register carries and nobody has grouped.
+
+    Cheap to call twice: a description that already sits in a group is not
+    re-grouped, so a second open groups nothing.
+    """
+    await _require_case(session, case_id)
+    try:
+        which = activity_profile.Side(side.strip().upper())
+    except ValueError as error:
+        raise HTTPException(
+            http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            f"{side!r} is not one of {', '.join(item.value for item in activity_profile.Side)}.",
+        ) from error
+    llm, _ = build_traced_llm_service()
+    try:
+        outcome = await activity_profile.read(session, llm, case_id, which)
+    except LookupError as error:
+        raise HTTPException(http_status.HTTP_404_NOT_FOUND, str(error)) from error
+    await session.commit()
+    found = await activity_profile.both(session, case_id)
+    return {
+        "outcome": outcome,
+        "sales": _profile_out(found["sales"]),
+        "purchases": _profile_out(found["purchases"]),
+        "note": found["note"],
+    }
+
+
+# ------------------------------------- receipts the sales register cannot place
+@router.get("/counterparties")
+async def read_counterparties(case_id: uuid.UUID, session: AsyncSession = Depends(get_session)):
+    """Rule 22's second question: who paid, and whether the register knows them.
+
+    Calls no model - the counterparty was read when the deposit was read, and
+    this is set membership over what the reading already produced and what the
+    register already holds. Which is also why it costs nothing to re-run.
+    """
+    await _require_case(session, case_id)
+    try:
+        found = await counterparty.view(session, case_id)
+    except LookupError as error:
+        raise HTTPException(http_status.HTTP_404_NOT_FOUND, str(error)) from error
+    return {
+        "ran": found.ran,
+        "reason": found.reason,
+        "customers": found.customers,
+        "population": {
+            "credits": found.population.credits,
+            "considered": found.population.considered,
+            "excluded": found.population.excluded,
+            "excluded_under": found.population.excluded_under,
+            "reason": found.population.reason,
+        },
+        "traced": [
+            {
+                "name": item.name,
+                "key": item.key,
+                "group_key": counterparty.group_key(item.key),
+                "state": item.state.value,
+                "customer": item.customer,
+                "basis": item.basis,
+                "received": str(item.received),
+                "count": item.count,
+                # Carried beside the receipts and never subtracted from them:
+                # one receipt settles several invoices and one invoice is paid
+                # in instalments, so a "difference" would be a number inviting
+                # the conclusion this check refuses to draw.
+                "invoiced": str(item.invoiced),
+                "invoices": item.invoices,
+                "receipts": [
+                    {
+                        "row_id": str(receipt.row_id) if receipt.row_id else "",
+                        "row_number": receipt.row_number,
+                        "described": receipt.described,
+                        "named": receipt.named,
+                        "amount": str(receipt.amount),
+                        "occurred_on": receipt.occurred_on.isoformat() if receipt.occurred_on else "",
+                    }
+                    for receipt in item.receipts
+                ],
+            }
+            for item in found.traced
+        ],
+    }
+
+
+@router.post("/taxpayer-names")
+async def add_taxpayer_name(
+    case_id: uuid.UUID,
+    payload: S.TaxpayerAliasBody,
+    actor: Actor,
+    session: AsyncSession = Depends(get_session),
+):
+    """The auditor establishing a trading name as the taxpayer's own.
+
+    The same shape as establishing an account, and for the same reason: an
+    exclusion resting on a name is only as good as the evidence for the name,
+    and this records that the evidence is their judgement rather than a document
+    the case holds.
+    """
+    case = await _require_case(session, case_id)
+    record = await taxpayer_names.remember(
+        session,
+        case.taxpayer_id,
+        payload.name,
+        source=AliasSource.AUDITOR,
+        by=actor,
+    )
+    await session.commit()
+    named = payload.name.strip()
+    return {
+        "name": named,
+        "added": record is not None,
+        # Two ways to add nothing, and they are not the same thing. A name
+        # already held is a no-op; a name with nothing identifying left after
+        # normalisation - "شركة", "LLC" - was refused, because a row for one
+        # would match every company at once.
+        "already_held": record is None and bool(identity.normalise(named)),
+        "not_a_name": bool(named) and not identity.normalise(named),
+    }
 
 
 @router.get("/purchases")

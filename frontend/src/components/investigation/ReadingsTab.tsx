@@ -36,6 +36,9 @@ import type { ComponentType } from 'react'
 import { investigationApi } from '../../investigation/api'
 import type { ReadingQuestion, ReadingRule, ReadingsView } from '../../investigation/types'
 import { StateNotice } from '../StateNotice'
+import { ActivityProfilePanel } from './ActivityProfile'
+import { CounterpartyIdentity } from './CounterpartyIdentity'
+import { ReadingGroups } from './ReadingGroups'
 import { ReceiptsReview } from './ReceiptsReview'
 import { WordingsPanel } from './WordingsPanel'
 import { Chip, Notice } from './primitives'
@@ -55,6 +58,24 @@ const PANELS: Record<
   ComponentType<{ caseId: string; onSettled?: () => void; bare?: boolean }>
 > = {
   'RULE-22': ReceiptsReview,
+}
+
+/**
+ * What a question shows above its populations, where it shows something.
+ *
+ * Both of these are the half of a rule that the readings were never going to
+ * produce. Rule 16's reading says which individual lines an auditor would have
+ * to ask about; what they want first is the shape of the register, because
+ * twelve lines flagged out of four hundred tells nobody whether the four
+ * hundred look like a retailer or a contractor. Rule 22's second question
+ * groups by the party rather than by the wording, and the identity work behind
+ * each - what was traced, what only resembles a customer, what the register
+ * was invoiced beside what the statement received - belongs above the groups
+ * rather than inside one.
+ */
+const CONTEXT: Record<string, ComponentType<{ caseId: string }>> = {
+  'RULE-16': ActivityProfilePanel,
+  'RULE-22-CP': CounterpartyIdentity,
 }
 
 export function ReadingsTab({
@@ -204,6 +225,7 @@ function QuestionBlock({
   only: boolean
 }) {
   const Panel = PANELS[question.key]
+  const Context = CONTEXT[question.key]
   return (
     <div className="border-t border-slate-100 first:border-t-0">
       <div className="px-5 pt-3">
@@ -232,21 +254,51 @@ function QuestionBlock({
         </p>
       </div>
 
-      <div className="px-5 py-4">
+      <div className="space-y-4 px-5 py-4">
         {!question.available ? (
           <p className="text-xs text-slate-500">{question.unavailableReason}</p>
-        ) : Panel ? (
-          /* bare: this card already draws the frame, names the rule and
-             cites the article, so the panel's own header would say the same
-             thing twice and put a card inside a card. */
-          <Panel caseId={caseId} onSettled={onSettled} bare />
         ) : (
-          <WordingsPanel
-            caseId={caseId}
-            number={rule.number}
-            question={question}
-            onSettled={onSettled}
-          />
+          <>
+            {/* What the rule needs said before its populations mean anything.
+                Rule 16's register shape; rule 22's identity work. */}
+            {Context ? <Context caseId={caseId} /> : null}
+
+            {/* The populations, and the decision over each. This is the unit a
+                taxpayer is written to about; the readings below it are the
+                unit a classification is settled in, and they are deliberately
+                not the same thing. */}
+            <ReadingGroups
+              caseId={caseId}
+              number={rule.number}
+              question={question.key}
+              onSettled={onSettled}
+            />
+
+            {/* The readings the groups were assembled from, folded away. An
+                auditor arrives to decide about a population and goes to the
+                wordings when they disagree with one - which is the order of
+                the work, and the reverse of the order the screen had. */}
+            <details className="rounded-lg border border-slate-200 bg-slate-50/50">
+              <summary className="cursor-pointer px-4 py-2 text-xs font-medium text-slate-700">
+                The readings these populations were assembled from
+              </summary>
+              <div className="border-t border-slate-200 bg-white px-4 py-3">
+                {Panel ? (
+                  /* bare: this card already draws the frame, names the rule
+                     and cites the article, so the panel's own header would say
+                     the same thing twice and put a card inside a card. */
+                  <Panel caseId={caseId} onSettled={onSettled} bare />
+                ) : (
+                  <WordingsPanel
+                    caseId={caseId}
+                    number={rule.number}
+                    question={question}
+                    onSettled={onSettled}
+                  />
+                )}
+              </div>
+            </details>
+          </>
         )}
       </div>
     </div>

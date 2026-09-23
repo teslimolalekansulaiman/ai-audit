@@ -2055,3 +2055,195 @@ export interface FindingsPage {
   counts: Record<string, number>
 }
 
+
+/* ---------------------------------- readings, grouped into populations ---- */
+
+/**
+ * One transaction under a group, with everything its trace needs.
+ *
+ * Every field the audit trail asks to be traceable about a row: what it is in
+ * the file, what the reading said about it, and what the auditor did with it.
+ * A screen showing the classification without the source row would be a
+ * conclusion nobody could check against the document it came from.
+ */
+export interface GroupMember {
+  rowId: string | null
+  /** Which table it came from. A row id alone is ambiguous across tables. */
+  sourceKind: string
+  /** What the file calls it — an invoice number, or the statement's row. */
+  reference: string
+  occurredOn: string | null
+  counterparty: string
+  description: string
+  amount: string
+  tax: string
+  /** The wording whose reading placed it here. Empty where the grouping is not
+   *  by wording — the counterparty question groups by the party. */
+  wordingKey: string
+  /** Why the reading put it here, in the reader's words. */
+  reason: string
+  /**
+   * The auditor's answer about this row, which is not the reading's answer
+   * about the words. Taking a row out removes it from the decision and from
+   * the figures; it does not claim the description means something else.
+   */
+  excludedByAuditor: boolean
+  exclusionReason: string
+  movedFrom: string
+}
+
+/** One population under one question, and what the auditor may do with it. */
+export interface ReadingGroup {
+  key: string
+  label: string
+  /** ENGAGED, RESCUED, ORDINARY or UNSETTLED. What the auditor is looking at,
+   *  as distinct from which provision it is. */
+  kind: string
+  /** Whether a decision may be taken about this group at all. From the API,
+   *  not from this screen: there is nothing to confirm about rows the criteria
+   *  never reached, and nothing to do about rows nobody has read. */
+  decidable: boolean
+  /** What the provision says would take this group back out. A heading with a
+   *  count beside it reads as a finding unless something on it says otherwise. */
+  exception: string
+  /** The provision this group is, where it is one. Never inferred. */
+  citation: string
+  total: number
+  selected: number
+  excluded: number
+  /** How many distinct descriptions the population is made of — whether forty
+   *  rows are forty arguments or one reading applied forty times. */
+  wordings: number
+  /** What the **selected** rows come to, never the population's total. */
+  amount: string
+  tax: string
+  members: GroupMember[]
+  /** What was decided, where anything was. Empty means undecided, which is not
+   *  the same as disregarded. */
+  decision: string
+  decisionNote: string
+  decidedBy: string
+  decidedAt: string
+  /** The request this raised, and its state in the central evidence plan. Read
+   *  from the recommendation and never copied, so there is one approval state. */
+  recommendationId: string
+  requestStatus: string
+  requestWithdrawn: boolean
+  /** Rows that have arrived in, or gone from, the group since the decision was
+   *  taken. Shown rather than absorbed: a finding confirmed over seventeen is
+   *  not a finding over nineteen. */
+  arrivedSince: number
+  goneSince: number
+}
+
+export interface ReadingGroups {
+  rule: string
+  question: string
+  asking: string
+  /** What the rule permits. Rule 16 raises an observation and never disallows,
+   *  so it offers no "confirm finding" — and the API refuses one anyway. */
+  decisions: string[]
+  groups: ReadingGroup[]
+  available: boolean
+  reason: string
+}
+
+export interface GroupDecisionResult {
+  group: ReadingGroup
+  recommendationId: string
+  decidedAt: string
+}
+
+export interface GroupsResult {
+  groups: ReadingGroup[]
+  cleared?: boolean
+}
+
+/* -------------------------------- what a taxpayer buys and what it sells --- */
+
+/** One group of a register, and what it comes to. */
+export interface ActivitySlice {
+  label: string
+  wordings: number
+  lines: number
+  amount: string
+  tax: string
+  /** Python's, from the rows. The model is never shown an amount and is never
+   *  asked for a share. */
+  share: number
+  /** Whether this is a group the reading named, or one of the two residues. */
+  placed: boolean
+}
+
+export interface ActivityProfile {
+  side: string
+  slices: ActivitySlice[]
+  lines: number
+  wordings: number
+  amount: string
+  available: boolean
+  reason: string
+}
+
+export interface ActivityProfiles {
+  sales: ActivityProfile
+  purchases: ActivityProfile
+  /** Written in Python. It is deliberately not a comparison. */
+  note: string
+}
+
+export interface ActivityProfilesRead extends ActivityProfiles {
+  outcome: Record<string, unknown>
+}
+
+/* ------------------------------ receipts the sales register cannot place --- */
+
+export interface TracedReceipt {
+  rowId: string
+  rowNumber: number
+  described: string
+  named: string
+  amount: string
+  occurredOn: string
+}
+
+export interface TracedCounterparty {
+  name: string
+  key: string
+  /** The key a decision about this party is filed under. */
+  groupKey: string
+  /** MATCHED, PARTIAL, UNMATCHED or NOT_READ. */
+  state: string
+  customer: string
+  basis: string
+  received: string
+  count: number
+  /** What the register says that customer was invoiced. Carried beside the
+   *  receipts and never subtracted from them. */
+  invoiced: string
+  invoices: number
+  receipts: TracedReceipt[]
+}
+
+export interface CounterpartyPopulation {
+  credits: number
+  considered: number
+  excluded: number
+  excludedUnder: Record<string, number>
+  reason: string
+}
+
+export interface CounterpartiesView {
+  ran: boolean
+  reason: string
+  customers: number
+  population: CounterpartyPopulation
+  traced: TracedCounterparty[]
+}
+
+export interface TaxpayerNameResult {
+  name: string
+  added: boolean
+  alreadyHeld: boolean
+  notAName: boolean
+}

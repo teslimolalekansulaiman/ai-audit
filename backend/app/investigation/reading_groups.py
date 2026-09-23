@@ -235,8 +235,16 @@ def key_of(reading: object | None, *, has_limbs: bool) -> str:
     return RESCUED if label is Label.EXCLUDED else ORDINARY
 
 
-def kind_of(key: str, question: Criteria | None = None) -> Kind:
-    """What sort of group a key is."""
+def kind_of(key: str, question: Criteria | None = None, kinds: dict[str, Kind] | None = None) -> Kind:
+    """What sort of group a key is.
+
+    ``kinds`` is consulted first and holds only keys a caller introduced. It is
+    the other half of ``assemble``'s ``regroup``: a key this module never
+    produced has no sort this module can derive, and the fallback below would
+    read it as a declared exclusion and file it with the settled rows.
+    """
+    if kinds and key in kinds:
+        return kinds[key]
     if key in (UNCLEAR, UNREAD):
         return Kind.UNSETTLED
     if key == RESCUED:
@@ -270,6 +278,8 @@ def assemble(
     overrides: dict[uuid.UUID, Override] | None = None,
     citations: Callable[[str], str] | None = None,
     exceptions: Callable[[str], str] | None = None,
+    regroup: Callable[[str, object | None], str] | None = None,
+    kinds: dict[str, Kind] | None = None,
 ) -> list[Group]:
     """Every group this population makes, worst first.
 
@@ -281,6 +291,17 @@ def assemble(
     A group with no members is not returned. A group with members all of whom
     the auditor excluded is, because a decision covering nothing is still a
     decision somebody should see they are about to take.
+
+    ``regroup`` is how a question states a distinction this module cannot know.
+    :func:`key_of` reads a reading's own answer, and that answer is sometimes not
+    the whole of where a row belongs: rule 22's inter-account transfer is an
+    exclusion the reading names and a claim about ownership somebody has to have
+    established, and filing an unestablished one under the settled heading would
+    show a population as explained on the strength of the word it used. The hook
+    takes the key and the reading and returns the key the caller wants, and it
+    runs before the auditor's overrides - their answer about a row is always the
+    last word. ``kinds`` says what the keys it introduces are, because nothing
+    here can derive that either.
     """
     overrides = overrides or {}
     has_limbs = bool(question.limb_keys)
@@ -288,6 +309,8 @@ def assemble(
 
     for member, reading in members:
         key = key_of(reading, has_limbs=has_limbs)
+        if regroup is not None:
+            key = regroup(key, reading) or key
         override = overrides.get(member.row_id) if member.row_id is not None else None
         moved_from = ""
         if override is not None and override.to_group:
@@ -312,7 +335,7 @@ def assemble(
         Group(
             key=key,
             label=label_for(key, question, exclusions) or key,
-            kind=kind_of(key, question),
+            kind=kind_of(key, question, kinds),
             members=tuple(rows),
             exception=exceptions(key) if exceptions else _exception_for(key),
             citation=citations(key) if citations else _citation_for(key),

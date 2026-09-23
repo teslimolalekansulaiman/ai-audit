@@ -3177,3 +3177,169 @@ class FindingsPageOut(Model):
     groups: list[FindingGroupOut] = []
     tax_at_risk: Decimal = Decimal(0)
     counts: dict[str, int] = {}
+
+
+# ------------------------------------------ readings, grouped into populations
+class GroupMemberOut(Model):
+    """One transaction under a group, with everything its trace needs.
+
+    Every field the brief asks to be traceable about a row: what it is in the
+    file, what the reading said about it, and what the auditor did with it. A
+    screen that showed the classification without the source row would be a
+    conclusion nobody could check against the document it came from.
+    """
+
+    row_id: uuid.UUID | None = None
+    #: Which table it came from, so an override names it unambiguously.
+    source_kind: str = ""
+    reference: str = ""
+    occurred_on: date | None = None
+    counterparty: str = ""
+    description: str = ""
+    amount: Decimal = Decimal(0)
+    tax: Decimal = Decimal(0)
+    #: The wording whose reading placed it here. Empty where the grouping is not
+    #: by wording - the counterparty question groups by the party.
+    wording_key: str = ""
+    #: Why the reading put it here, in the reader's words.
+    reason: str = ""
+    #: The auditor's answer about this row, which is not the reading's answer
+    #: about the words. Excluding a row takes it out of the decision and out of
+    #: the figures; it does not claim the description means something else.
+    excluded_by_auditor: bool = False
+    exclusion_reason: str = ""
+    moved_from: str = ""
+
+
+class ReadingGroupOut(Model):
+    """One population under one question, and what the auditor may do with it."""
+
+    key: str
+    label: str
+    #: ENGAGED, RESCUED, ORDINARY or UNSETTLED. What the auditor is looking at,
+    #: as distinct from which provision it is.
+    kind: str
+    #: Whether a decision may be taken about this group at all. Derived from the
+    #: kind rather than from the screen: there is nothing to confirm about a
+    #: population the criteria never reached, and nothing to do about one nobody
+    #: has read except read it.
+    decidable: bool = False
+    #: What the provision says would take this group back out. Empty where the
+    #: question states none, which is most groups.
+    exception: str = ""
+    #: The provision this group is, where it is one. Never inferred.
+    citation: str = ""
+    #: Identified, still selected, and taken out by the auditor. All three,
+    #: because a decision over seventeen of eighteen has to say so.
+    total: int = 0
+    selected: int = 0
+    excluded: int = 0
+    #: How many distinct descriptions the population is made of - whether forty
+    #: rows are forty arguments or one reading applied forty times.
+    wordings: int = 0
+    #: What the **selected** rows come to. Never the population's total: the
+    #: figure beside a heading is what the decision would be about.
+    amount: Decimal = Decimal(0)
+    tax: Decimal = Decimal(0)
+    members: list[GroupMemberOut] = []
+    #: What was decided, where anything was. Absent means undecided, which is
+    #: not the same as disregarded.
+    decision: str = ""
+    decision_note: str = ""
+    decided_by: str = ""
+    decided_at: str = ""
+    #: The request this raised, and its state in the central evidence plan. Read
+    #: from the recommendation and never copied, so there is one approval state.
+    recommendation_id: str = ""
+    request_status: str = ""
+    #: A request the auditor deleted from the plan while the decision stands.
+    request_withdrawn: bool = False
+    #: Rows that have arrived in, or gone from, the group since the decision was
+    #: taken. Shown rather than absorbed: a finding confirmed over seventeen is
+    #: not a finding over nineteen.
+    arrived_since: int = 0
+    gone_since: int = 0
+
+
+class ReadingGroupsOut(Model):
+    """Every group of one question, with what the rule permits over them."""
+
+    rule: str = ""
+    question: str = ""
+    asking: str = ""
+    #: What the rule's own action is, so a screen cannot offer a finding where
+    #: the provision raises an observation.
+    decisions: list[str] = []
+    groups: list[ReadingGroupOut] = []
+    #: Why there is nothing, where there is nothing. A question whose population
+    #: is not on the case says so rather than drawing an empty page.
+    available: bool = True
+    reason: str = ""
+
+
+class GroupDecisionBody(Model):
+    """What the auditor decided about one group."""
+
+    decision: str
+    note: str = ""
+    #: What the taxpayer is asked for, where the decision is to ask. Omitted
+    #: lets the question choose what settles it.
+    document_kind: DocumentKind | None = None
+
+
+class RowOverrideBody(Model):
+    """The auditor taking one row out of a decision, or moving it.
+
+    The reason is required on the API as it is in the database. "Excluded" with
+    no account of it is not an audit trail, and the row would come back in a
+    report with nothing to say for itself.
+    """
+
+    action: Literal["EXCLUDE", "MOVE"] = "EXCLUDE"
+    reason: str
+    #: Which group it was moved to, on a move. Must be a group the question
+    #: currently produces.
+    to_group: str = ""
+
+
+class ActivitySliceOut(Model):
+    """One group of a register, and what it comes to."""
+
+    label: str
+    wordings: int = 0
+    lines: int = 0
+    amount: Decimal = Decimal(0)
+    tax: Decimal = Decimal(0)
+    #: Python's, from the rows. The model is never shown an amount.
+    share: float = 0.0
+    #: Whether this is a group the reading named, or one of the two residues.
+    placed: bool = True
+
+
+class ActivityProfileOut(Model):
+    """One register, grouped by what its descriptions say."""
+
+    side: str
+    slices: list[ActivitySliceOut] = []
+    lines: int = 0
+    wordings: int = 0
+    amount: Decimal = Decimal(0)
+    available: bool = False
+    reason: str = ""
+
+
+class ActivityProfilesOut(Model):
+    """Both registers side by side, and what that leaves to the auditor."""
+
+    sales: ActivityProfileOut
+    purchases: ActivityProfileOut
+    #: Written in Python. A model-authored summary of two figures it did not
+    #: compute would be prose about arithmetic it never saw.
+    note: str = ""
+
+
+class TaxpayerAliasBody(Model):
+    """A trading name the auditor is establishing as the taxpayer's."""
+
+    name: str
+    note: str = ""

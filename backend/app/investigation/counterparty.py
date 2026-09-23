@@ -36,8 +36,10 @@ them would be a number inviting exactly the conclusion this refuses to draw.
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from dataclasses import dataclass, field
+from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -46,8 +48,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..domain import identity
 from ..domain.money import ZERO, quantise
 from ..models import AuditCase
-from . import bank_accounts, ownership, receipts, taxpayer_names
-from .enums import DatasetKind, MatchState
+from . import bank_accounts, group_store, ownership, reading_groups, receipts, taxpayer_names
+from .enums import DatasetKind, MatchState, ReadingSource
 from .models import BankLine, Dataset, RegisterRow
 from .questions import INTERNAL_TRANSFER
 
@@ -84,6 +86,7 @@ class Receipt:
     described: str
     named: str
     amount: Decimal = ZERO
+    occurred_on: date | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -300,6 +303,7 @@ async def view(session: AsyncSession, case_id: uuid.UUID) -> View:
                 described=line.description or "",
                 named=named,
                 amount=line.deposit_amount or ZERO,
+                occurred_on=line.transaction_date,
             )
         )
         answers.setdefault(bucket, (state, customer, basis))
@@ -452,14 +456,123 @@ async def pending(session: AsyncSession, case_id: uuid.UUID) -> int:
     return sum(1 for row in found.traced if row.state in (MatchState.UNMATCHED, MatchState.PARTIAL))
 
 
+#: The group a receipt naming nobody goes in.
+#:
+#: One group rather than one per receipt. A statement whose narratives carry no
+#: party is one limitation of one file, and forty headings saying so would bury
+#: the three counterparties that are the point of the check.
+UNNAMED = "CP-NOT-NAMED"
+
+#: How much of a counterparty's normalised name a group key carries before the
+#: digest. Enough to recognise it in the database, short enough that the key
+#: fits the column a decision is filed under.
+_KEY_ROOM = 44
+
+
+def group_key(key: str) -> str:
+    """A group key for one counterparty, bounded to what a decision row holds.
+
+    Derived from the normalised name rather than stored, so the same
+    counterparty is the same group on every read. The digest is what keeps two
+    long names that share their first forty-four characters apart; the name
+    itself is kept in front of it so somebody reading the table can tell whose
+    decision it is.
+    """
+    if not key:
+        return UNNAMED
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:8]
+    return f"CP-{key[:_KEY_ROOM]}-{digest}"
+
+
+#: What sort of group each match state makes.
+#:
+#: Unmatched and partial are both the population the observation is about: a
+#: name that merely resembles a customer is a question and not an answer, and
+#: filing it with the traced receipts would settle it on a similarity score.
+_KINDS: dict[MatchState, reading_groups.Kind] = {
+    MatchState.UNMATCHED: reading_groups.Kind.ENGAGED,
+    MatchState.PARTIAL: reading_groups.Kind.ENGAGED,
+    MatchState.MATCHED: reading_groups.Kind.ORDINARY,
+    MatchState.NOT_READ: reading_groups.Kind.UNSETTLED,
+}
+
+
+async def groups(session: AsyncSession, case_id: uuid.UUID) -> list[reading_groups.Group]:
+    """One group per counterparty, in the order an auditor works them.
+
+    The grouping axis is the party rather than the reading, which is what makes
+    this question different from every other one on the tab: the same narrative
+    can name two payers and two narratives can name one, so a group here is a
+    name and not a wording. Everything downstream is the same - the auditor
+    takes rows out, the decision covers what is left, the request names it.
+
+    Receipts whose narrative names nobody are collected into one group. They are
+    a property of the statement, not of a counterparty, and they cannot be
+    traced by anything until somebody supplies the name.
+    """
+    found = await view(session, case_id)
+    overrides = await group_store.overrides_for(session, case_id, COUNTERPARTY_QUESTION_KEY)
+
+    collected: dict[str, tuple[Traced, list[reading_groups.Member]]] = {}
+    for traced in found.traced:
+        key = group_key(traced.key)
+        held = collected.get(key)
+        rows = held[1] if held is not None else []
+        for receipt in traced.receipts:
+            override = overrides.get(receipt.row_id) if receipt.row_id is not None else None
+            rows.append(
+                reading_groups.Member(
+                    row_id=receipt.row_id,
+                    source_kind=ReadingSource.BANK_LINE.value,
+                    reference=f"Row {receipt.row_number}",
+                    occurred_on=receipt.occurred_on,
+                    counterparty=receipt.named,
+                    description=receipt.described,
+                    amount=quantise(receipt.amount),
+                    # A bank statement states no tax, and this check never
+                    # computes one: what a receipt would have carried is the
+                    # question the auditor is asking, not something to assert.
+                    tax=ZERO,
+                    reason=traced.basis,
+                    excluded_by_auditor=bool(override and override.excluded),
+                    exclusion_reason=override.reason if override else "",
+                )
+            )
+        if held is None:
+            collected[key] = (traced, rows)
+
+    groups = [
+        reading_groups.Group(
+            key=key,
+            label=traced.name or "Receipts whose narrative names no counterparty",
+            kind=_KINDS[traced.state],
+            members=tuple(rows),
+        )
+        for key, (traced, rows) in collected.items()
+    ]
+    # The same order the view uses, derived the same way: worst first, then by
+    # what rides on it.
+    order = {
+        reading_groups.Kind.ENGAGED: 0,
+        reading_groups.Kind.UNSETTLED: 1,
+        reading_groups.Kind.RESCUED: 2,
+        reading_groups.Kind.ORDINARY: 3,
+    }
+    groups.sort(key=lambda g: (order[g.kind], -abs(g.amount), g.label))
+    return groups
+
+
 __all__ = [
     "CHECK_CODE",
     "COUNTERPARTY_QUESTION_KEY",
+    "UNNAMED",
     "Customer",
     "Population",
     "Receipt",
     "Traced",
     "View",
+    "group_key",
+    "groups",
     "pending",
     "trace",
     "view",
