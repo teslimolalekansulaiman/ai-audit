@@ -626,7 +626,7 @@ async def _regulation_search(ctx: ToolContext, args: dict[str, Any]) -> dict[str
         return {
             "hits": [],
             "note": (
-                f"{ctx.regulation.describe()} returned nothing for this query. "
+                f"{ctx.regulation.subject()} returned nothing for this query. "
                 "State the issue without a regulatory reference."
             ),
         }

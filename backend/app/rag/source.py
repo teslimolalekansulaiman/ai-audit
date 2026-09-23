@@ -51,12 +51,30 @@ class CorpusRegulationSource:
         return self.loaded
 
     def describe(self) -> str:
+        """A clause, for standing on its own or after "but"."""
         if not self.loaded:
             return "No regulatory corpus is loaded"
+        return f"The regulatory corpus {self._holdings()}"
+
+    def subject(self) -> str:
+        """A noun phrase, for taking a verb - "... returned nothing".
+
+        Separate from :meth:`describe` because that one is a clause when
+        nothing is loaded, and a caller putting a verb after it produced "No
+        regulatory corpus is loaded returned nothing for the questions this
+        screen asks" on the one screen where an auditor reads it: the decision
+        on a taxpayer who did not answer, on an installation with no corpus,
+        which is every installation until somebody loads one.
+        """
+        if not self.loaded:
+            return "No regulatory corpus"
+        return f"The regulatory corpus {self._holdings()}"
+
+    def _holdings(self) -> str:
         documents = self.corpus.get("documents", 0)
         articles = self.corpus.get("articles", 0)
         languages = ", ".join(self.corpus.get("languages", ())) or "unknown"
-        return f"The regulatory corpus ({documents} document(s), {articles} article(s), {languages})"
+        return f"({documents} document(s), {articles} article(s), {languages})"
 
     async def search(self, query: str, *, top_k: int = 3) -> list[RegulationHit]:
         """Provisions relevant to ``query``, best first. May be empty."""

@@ -81,7 +81,9 @@ python -m venv .venv && . .venv/bin/activate
 pip install -e ".[dev]"
 
 alembic upgrade head        # create the schema
-python -m app.seed          # load 10 demo cases (--reset to wipe and reload)
+python -m app.seed          # load the demo cases this database is missing
+#                             --only "test case" for just the SLA scenarios,
+#                             --reset to wipe and reload
 uvicorn app.main:app --reload
 ```
 

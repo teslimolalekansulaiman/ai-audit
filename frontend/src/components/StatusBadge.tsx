@@ -14,17 +14,29 @@ const STATUS_STYLES: Record<CaseStatus, string> = {
 interface StatusBadgeProps {
   status: CaseStatus
   label: string
+  /** Lets the label break onto a second line. Off outside the caseload table. */
+  wrap?: boolean
 }
 
-export function StatusBadge({ status, label }: StatusBadgeProps) {
+/**
+ * A badge that cannot wrap and does not fit does not shrink or clip - it
+ * overflows, and in a table it overflows into the next column. "Auditor
+ * Requested Documents" is wider than the Stage column at the widths this
+ * caseload is actually read at, so it was being drawn across the Response
+ * badge beside it: two columns that read as out of step when they were only
+ * overlapping. Detail panels have the room and keep the single line.
+ */
+export function StatusBadge({ status, label, wrap = false }: StatusBadgeProps) {
   const style = STATUS_STYLES[status] ?? STATUS_STYLES.CASE_OPENED
   const step = CASE_STATUSES.indexOf(status) + 1
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[11px] font-medium whitespace-nowrap ring-1 ring-inset ${style}`}
+      className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[11px] font-medium ring-1 ring-inset ${
+        wrap ? 'text-left' : 'whitespace-nowrap'
+      } ${style}`}
       title={`Stage ${step} of ${CASE_STATUSES.length}`}
     >
-      <span className="h-1.5 w-1.5 rounded-full bg-current opacity-70" />
+      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-current opacity-70" />
       {label}
     </span>
   )

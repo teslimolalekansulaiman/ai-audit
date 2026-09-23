@@ -57,6 +57,9 @@ class _Corpus:
     def describe(self) -> str:
         return "the regulatory corpus"
 
+    def subject(self) -> str:
+        return "the regulatory corpus"
+
 
 class _Empty:
     configured = True
@@ -65,6 +68,9 @@ class _Empty:
         return []
 
     def describe(self) -> str:
+        return "the regulatory corpus"
+
+    def subject(self) -> str:
         return "the regulatory corpus"
 
 
@@ -179,6 +185,25 @@ class TestTheProvisionsAreRetrievedAndNeverRecited:
         found, _ = await determination.prospect(session, uuid.UUID(str(case_id)), request.id)
         assert found.provisions == ()
         assert found.provisions_note
+
+    async def test_the_note_is_a_sentence_when_there_is_no_corpus(self, session, case_id):
+        """The state every installation is in until somebody loads one.
+
+        The note names the source and then gives it a verb, and the source's
+        own description is a clause - so the sentence an auditor read on the
+        decision screen was "No regulatory corpus is loaded returned nothing
+        for the questions this screen asks".
+        """
+        from app.rag.source import CorpusRegulationSource
+
+        request = await _overdue(session, case_id)
+        unloaded = CorpusRegulationSource(session=None, llm=None, loaded=False, corpus={})
+        found, _ = await determination.prospect(
+            session, uuid.UUID(str(case_id)), request.id, regulation=unloaded
+        )
+
+        assert found.provisions_note.startswith("No regulatory corpus returned nothing")
+        assert "is loaded returned" not in found.provisions_note
 
 
 class TestRecordingAPosition:

@@ -289,7 +289,7 @@ async def prospect(
     if not found:
         source = regulation or null_source()
         note = (
-            f"{source.describe()} returned nothing for the questions this screen asks, so no "
+            f"{source.subject()} returned nothing for the questions this screen asks, so no "
             "provision is shown. None is composed here."
         )
 

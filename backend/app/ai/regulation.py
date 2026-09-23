@@ -67,7 +67,17 @@ class RegulationSource(Protocol):
         ...
 
     def describe(self) -> str:
-        """What this source is, for the note shown when it finds nothing."""
+        """What this source is, as a clause: "No regulation source is configured"."""
+        ...
+
+    def subject(self) -> str:
+        """The same thing as a noun phrase, for a sentence that gives it a verb.
+
+        Both forms exist because neither works in both positions. "but no
+        regulation source is configured" needs the clause; "... returned
+        nothing for this query" needs the phrase, and using the clause there
+        produces a sentence with two verbs and no punctuation between them.
+        """
         ...
 
 
@@ -79,6 +89,9 @@ class NullRegulationSource:
 
     def describe(self) -> str:
         return "No regulation source is configured"
+
+    def subject(self) -> str:
+        return "No regulation source"
 
     @property
     def configured(self) -> bool:

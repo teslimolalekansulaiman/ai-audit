@@ -18,7 +18,7 @@ if [ "${RUN_MIGRATIONS:-0}" = "1" ]; then
 fi
 
 if [ "${SEED_DEMO_DATA:-0}" = "1" ]; then
-    echo "Seeding demo data (skipped if already present)..."
+    echo "Seeding demo data (each case skipped if already present)..."
     python -m app.seed
 fi
 

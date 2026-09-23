@@ -1,9 +1,18 @@
-"""Demo dataset: ten VAT desk-audit cases across sectors, regions and stages.
+"""Demo dataset: VAT desk-audit cases across sectors, regions and stages.
 
 Dates are expressed as offsets from the day the seed runs, so the "days since
-last status update" column is meaningful on a freshly seeded database.
+last status update" column is meaningful on a freshly seeded database, and so
+a case seeded to sit at a reminder threshold still sits there tomorrow.
 
 Tax identifiers are structurally valid but fictitious.
+
+A spec may carry a ``response`` block, which seeds the request the taxpayer was
+sent and the reminders that chased it. Nothing about the response state is
+stored: the clock derives it from the dates below on every read, so a case
+seeded at 25 days shows the first reminder as due because it *is* 25 days old,
+not because anything wrote that state down. The three cases named for their
+scenario exist so that the three rungs of the standard are all on the caseload
+without anyone having to wait sixty days to see the last one.
 """
 
 from typing import Any
@@ -221,5 +230,169 @@ SEED_CASES: list[dict[str, Any]] = [
         # to sit with a large-taxpayer officer who also held case 4, which is the
         # crossing the roster now refuses.
         "officer": "Omar Al-Sudairi",
+    },
+    # ----------------------------------------------------------------------
+    # The three rungs of the response standard, one case each.
+    #
+    # Named for the scenario rather than for a plausible taxpayer, because that
+    # is what they are for: an auditor opening the caseload should be able to
+    # find the state they want to look at by reading the column, and a demo
+    # taxpayer called "Tabuk Cold Chain" would hide which of them is at day 63.
+    #
+    # The offsets are what produce the states. Nothing here names a state.
+    #
+    # All three sit with one officer on purpose. The caseload is scoped to the
+    # officer signed in, so three cases spread across three officers are each
+    # correct and together invisible - whoever opens the screen sees one rung
+    # and has to know to go looking for the other two.
+    {
+        "name": "First reminder test case",
+        "size": "MEDIUM",
+        "tin": "3021990847",
+        "branch": "001",
+        "phone": "+966503318842",
+        "address": "Al Murabba District, Riyadh 12613",
+        "email": "finance@firstremindertest.example",
+        "activity_codes": ["46"],
+        "status": "AUDITOR_REQUESTED_DOCUMENTS",
+        "created_days_ago": 32,
+        "updated_days_ago": 25,
+        "audited_before": False,
+        "previous_findings": "",
+        "creation_reason": "Risk-based selection: input VAT claimed materially above the sector benchmark for the period.",
+        "tax_period_from": "2024-01-01",
+        "tax_period_to": "2024-12-31",
+        "manager": "Sultan Al-Dossari",
+        "supervisor": "Hessa Al-Subaie",
+        "officer": "Mohammed Al-Balawi",
+        # Day 25 against a first threshold of 20, and nothing has chased it.
+        "response": {
+            "request_number": "REQ-001",
+            "sent_days_ago": 25,
+            "due_days_after_sending": 20,
+            "reminders_sent_days_ago": [],
+            "items": [
+                (
+                    "SALES_REGISTER",
+                    "Sales register for the audit period, one line per transaction, showing the VAT treatment of each.",
+                    "OUTSTANDING",
+                ),
+                (
+                    "PURCHASE_REGISTER",
+                    "Purchase register for the audit period, one line per transaction, showing the input VAT claimed on each.",
+                    "OUTSTANDING",
+                ),
+                ("VAT_RETURN", "Filed VAT returns for every period covered by the audit.", "OUTSTANDING"),
+                ("TRIAL_BALANCE", "Trial balance as at the end of the audit period.", "OUTSTANDING"),
+            ],
+        },
+    },
+    {
+        "name": "Second reminder test case",
+        "size": "SMALL",
+        "tin": "3048261375",
+        "branch": "001",
+        "phone": "+966557740291",
+        "address": "Prince Sultan Street, Al Rawdah District, Jeddah 23434",
+        "email": "accounts@secondremindertest.example",
+        "activity_codes": ["47"],
+        "status": "AUDITOR_REQUESTED_DOCUMENTS",
+        "created_days_ago": 52,
+        "updated_days_ago": 44,
+        "audited_before": False,
+        "previous_findings": "",
+        "creation_reason": "Declared output VAT does not reconcile to the e-invoicing submissions for the same periods.",
+        "tax_period_from": "2024-07-01",
+        "tax_period_to": "2025-06-30",
+        "manager": "Maha Al-Shehri",
+        "supervisor": "Yousef Al-Anazi",
+        "officer": "Mohammed Al-Balawi",
+        # Day 44 against a second threshold of 40, with the first reminder sent
+        # on day 21. Two of the six items came back after it, which is why this
+        # one also shows that a part-answered request does not stop the clock.
+        "response": {
+            "request_number": "REQ-001",
+            "sent_days_ago": 44,
+            "due_days_after_sending": 20,
+            "reminders_sent_days_ago": [23],
+            "items": [
+                ("VAT_RETURN", "Filed VAT returns for every period covered by the audit.", "RECEIVED"),
+                ("TRIAL_BALANCE", "Trial balance as at the end of the audit period.", "RECEIVED"),
+                (
+                    "SALES_REGISTER",
+                    "Sales register for the audit period, one line per transaction, showing the VAT treatment of each.",
+                    "OUTSTANDING",
+                ),
+                (
+                    "PURCHASE_REGISTER",
+                    "Purchase register for the audit period, one line per transaction, showing the input VAT claimed on each.",
+                    "OUTSTANDING",
+                ),
+                (
+                    "BANK_STATEMENT",
+                    "Bank statements for every account the business operated during the audit period.",
+                    "OUTSTANDING",
+                ),
+                (
+                    "GENERAL_LEDGER",
+                    "General ledger for the audit period, covering the output and input VAT accounts.",
+                    "OUTSTANDING",
+                ),
+            ],
+        },
+    },
+    {
+        "name": "Decision due test case",
+        "size": "MEDIUM",
+        "tin": "3073554192",
+        "branch": "002",
+        "phone": "+966544902617",
+        "address": "Industrial Area, Second Street, Dammam 32245",
+        "email": "tax@decisionduetest.example",
+        "activity_codes": ["46", "52"],
+        "status": "AUDITOR_REQUESTED_DOCUMENTS",
+        "created_days_ago": 70,
+        "updated_days_ago": 63,
+        "audited_before": True,
+        "previous_findings": "2022 audit: output VAT understated on supplies to a related party. Assessment issued and settled.",
+        "creation_reason": "Customs import values materially exceed the purchases declared in the VAT returns for the period.",
+        "tax_period_from": "2024-01-01",
+        "tax_period_to": "2024-12-31",
+        "manager": "Abdulrahman Al-Otaibi",
+        "supervisor": "Bandar Al-Zahrani",
+        "officer": "Mohammed Al-Balawi",
+        # Day 63, with both reminders sent - which is the only way the decision
+        # rung is reachable at all. A case at day 63 that nobody chased reports
+        # the first reminder as overdue, and seeding one would demonstrate the
+        # fairness rule rather than the decision.
+        "response": {
+            "request_number": "REQ-001",
+            "sent_days_ago": 63,
+            "due_days_after_sending": 20,
+            "reminders_sent_days_ago": [42, 22],
+            "items": [
+                (
+                    "SALES_REGISTER",
+                    "Sales register for the audit period, one line per transaction, showing the VAT treatment of each.",
+                    "OUTSTANDING",
+                ),
+                (
+                    "PURCHASE_REGISTER",
+                    "Purchase register for the audit period, one line per transaction, showing the input VAT claimed on each.",
+                    "OUTSTANDING",
+                ),
+                ("VAT_RETURN", "Filed VAT returns for every period covered by the audit.", "OUTSTANDING"),
+                (
+                    "BANK_STATEMENT",
+                    "Bank statements for every account the business operated during the audit period.",
+                    "OUTSTANDING",
+                ),
+                (
+                    "CUSTOMS_IMPORT",
+                    "Import declarations lodged in the name of the business during the audit period.",
+                    "OUTSTANDING",
+                ),
+            ],
+        },
     },
 ]

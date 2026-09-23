@@ -218,7 +218,7 @@ export function CaseTable({ cases, onOpenCase, onRemoveCase }: CaseTableProps) {
                     {formatVatNumber(auditCase.taxpayer.vatNumber)}
                   </td>
                   <td className="px-3 py-3">
-                    <StatusBadge status={auditCase.status} label={auditCase.statusLabel} />
+                    <StatusBadge status={auditCase.status} label={auditCase.statusLabel} wrap />
                   </td>
                   <td className="px-3 py-3">
                     <ResponseBadge clock={auditCase.response} />
