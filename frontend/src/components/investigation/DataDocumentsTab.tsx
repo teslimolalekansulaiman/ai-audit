@@ -12,6 +12,16 @@ import { CloseIcon, EyeIcon, SparkIcon, TrashIcon, UploadIcon } from '../Icons'
 import { StateNotice } from '../StateNotice'
 import { Chip, Figure } from './primitives'
 
+/**
+ * One figure column on the VAT return card: the heading and the number under it
+ * share a width, so a value always sits beneath the heading that names it.
+ *
+ * 104px holds the widest figure a return realistically carries - twelve mono
+ * digits with separators and a leading minus - and both headings above it.
+ */
+const RETURN_COLUMN =
+  'w-[104px] text-right text-[10px] font-semibold text-slate-400 uppercase'
+
 const STATUS_TONE: Record<string, string> = {
   NOT_UPLOADED: 'bg-slate-100 text-slate-500 ring-slate-200',
   UPLOADED: 'bg-sky-50 text-sky-700 ring-sky-200',
@@ -805,18 +815,38 @@ function PackCard({
                 are what an auditor reads a return for, and what a
                 reconciliation is checked against. */}
             {slot.returnBoxes.length > 0 ? (
-              slot.returnBoxes.map((box) => (
-                <div key={box.code} className="flex items-baseline justify-between gap-2">
-                  <span className="min-w-0 text-slate-500" dir="auto">
-                    <span className="mr-1 text-slate-400">{box.code}</span>
-                    {box.label}
-                  </span>
+              <>
+                {/* Two figures against every box, and until now neither said
+                    which it was. The columns are fixed rather than laid out by
+                    content for the same reason the headings exist: several
+                    boxes carry a tax figure and no value, and in a flex row
+                    that single number slid over into the other column - so the
+                    heading would have named the wrong one. A box that has no
+                    figure on one side now leaves that side empty. */}
+                <div className="flex items-baseline justify-between gap-2 border-b border-slate-100 pb-1">
+                  <span className="min-w-0" aria-hidden="true" />
                   <span className="flex shrink-0 items-baseline gap-3">
-                    {box.amount ? <Figure value={sar(box.amount)} className="text-xs" /> : null}
-                    {box.vat ? <Figure value={sar(box.vat)} className="text-xs" /> : null}
+                    <span className={RETURN_COLUMN}>Applied amount</span>
+                    <span className={RETURN_COLUMN}>VAT amount</span>
                   </span>
                 </div>
-              ))
+                {slot.returnBoxes.map((box) => (
+                  <div key={box.code} className="flex items-baseline justify-between gap-2">
+                    <span className="min-w-0 text-slate-500" dir="auto">
+                      <span className="mr-1 text-slate-400">{box.code}</span>
+                      {box.label}
+                    </span>
+                    <span className="flex shrink-0 items-baseline gap-3">
+                      <span className="w-[104px] text-right">
+                        {box.amount ? <Figure value={sar(box.amount)} className="text-xs" /> : null}
+                      </span>
+                      <span className="w-[104px] text-right">
+                        {box.vat ? <Figure value={sar(box.vat)} className="text-xs" /> : null}
+                      </span>
+                    </span>
+                  </div>
+                ))}
+              </>
             ) : (
               <>
                 {figuresFor(slot).map((figure) => (
