@@ -75,9 +75,23 @@ interface ResponseBadgeProps {
  * must never say.
  */
 export function ResponseBadge({ clock, withDays = true }: ResponseBadgeProps) {
-  if (!clock) {
+  // Nothing has gone to the taxpayer, and it does not matter to this column
+  // whether that is because no request exists or because one was drafted and
+  // never sent. Both were showing here - a dash for the first, a "Not
+  // requested" badge for the second - and a column carrying live clocks with
+  // two different renderings of the same non-event reads as though the rows
+  // were out of step with the stage beside them.
+  //
+  // The distinction is still on the tooltip, where it costs nothing and is
+  // worth something: a drafted request sitting unsent is a job. Inside the
+  // case, the strip still names it, because there the reader is looking at
+  // that one request rather than scanning fifty rows.
+  if (!clock || clock.state === 'NONE') {
     return (
-      <span className="font-mono text-sm text-slate-400" title="Nothing has been requested yet.">
+      <span
+        className="font-mono text-sm text-slate-400"
+        title={clock?.reason || 'Nothing has been requested yet.'}
+      >
         —
       </span>
     )
