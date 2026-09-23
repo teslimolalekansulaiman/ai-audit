@@ -26,6 +26,17 @@ shape the bank wordings already established:
 of categories in the criteria would be a list of the answers we happened to
 think of, and the line that does not fit one comes back clean.
 
+**And then, separately, which limb of Article 50 it engages.** That is not the
+category list this question refuses: the limbs are the article's own seven,
+transcribed, and they are asked *after* the positive question rather than in
+place of it - a line that engages nothing is never asked which limb it engaged,
+and a line that engages and fits no limb is filed as exactly that rather than
+forced under the nearest one. What they buy is a population an auditor can
+work. "Fourteen purchases may be restricted" is fourteen arguments about
+different provisions with different exceptions, presented as one; "two are
+employee medical cover, and the exception is a statutory obligation to provide
+it" is a question that can be put to the taxpayer in a sentence.
+
 **It is asked once per description.** A register repeats itself, and two
 identical descriptions cannot end up on opposite sides of the answer.
 
@@ -40,7 +51,8 @@ looked at, which is what the rule always claimed to do and did not.
 
 from __future__ import annotations
 
-from ..ai.criteria import Criteria
+from ..ai.criteria import Criteria, Engager
+from ..domain import article_50
 from .questions import DEDUCTIBILITY_QUESTION_KEY
 
 #: The key a reading is filed under is re-exported above rather than defined
@@ -75,4 +87,16 @@ DEDUCTIBILITY_QUESTION = Criteria(
         "all - a tax, a duty, a penalty, a bank charge, a payroll item, a transfer. Say in the "
         "reason what it appears to be.",
     ),
+    #: Article 50's own seven limbs, so a line that engages says which kind of
+    #: expenditure it is. Transcribed in :mod:`app.domain.article_50` and read
+    #: from there rather than written out again here: two copies of a provision
+    #: drift, and the one in the letter is the one that matters.
+    #:
+    #: They group; they do not decide. Every limb is qualified - by the
+    #: chapeau's re-supply exception, by a statutory obligation to provide the
+    #: service to employees, or by the definition of a restricted vehicle - and
+    #: none of those is answerable from a description. Which is the whole point
+    #: of the split: the limb says which argument the auditor is having, and
+    #: the invoice settles it.
+    engaging=tuple(Engager(limb.text, limb.key) for limb in article_50.LIMBS),
 )

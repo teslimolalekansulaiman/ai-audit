@@ -557,7 +557,15 @@ LINE_CLASSIFICATION = PromptTemplate(
     # Grouping exclusions on the reason instead produced three headings for one
     # thing, and no way to tell which of them the rule being applied actually
     # authorises.
-    version="1.3.0",
+    #
+    # 1.4.0 does the same on the other side of the answer: a question may name
+    # the limbs of its criteria, and a line that engages says which. Article 50
+    # blocks seven kinds of expenditure and states a different exception against
+    # several of them, so one heading over all of them is a population an
+    # auditor cannot work. It also asks for the counterparty a line names, so
+    # "transfer to ABC Trading" can be compared with who the taxpayer is rather
+    # than accepted on the word "transfer".
+    version="1.4.0",
     system_prompt=(
         f"{_AUDITOR_ROLE}\n\n{_SWEEP_DISCIPLINE}\n\n"
         "You are given criteria for one question, and a batch of transaction "
@@ -571,8 +579,8 @@ LINE_CLASSIFICATION = PromptTemplate(
         "depend on what it cost, and the platform will do the money afterwards "
         "from the lines you identify.\n\n"
         "Return a JSON object with key lines: an array of objects with keys ref "
-        "(copied exactly from the line), label, reason, names_account and "
-        "excluded_under.\n\n"
+        "(copied exactly from the line), label, reason, names_account, "
+        "names_counterparty, engaged_under and excluded_under.\n\n"
         "label is exactly one of:\n"
         "  ENGAGES     - what this line describes falls within the criteria, and "
         "none of the disqualifying facts is evident on the line.\n"
@@ -590,6 +598,24 @@ LINE_CLASSIFICATION = PromptTemplate(
         "Copy it; never complete it, correct it or infer one that is not "
         "written. It is not a figure and the platform does not compute with it - "
         "it is checked against what is already known.\n\n"
+        "names_counterparty is the other party the description names - who the "
+        "money went to or came from - copied exactly from it, or an empty "
+        "string where it names none. The same rule as names_account, and for "
+        "the same reason: copy what is written, never complete a name, correct "
+        "a spelling or supply one the line does not give. A description saying "
+        "only 'internal transfer' names no counterparty, and an empty string is "
+        "the correct answer.\n\n"
+        "engaged_under names which limb of the criteria the line engages, where "
+        "the criteria below are given as limbs with names in [brackets]. Use "
+        "one of those names exactly, or an empty string - for a line that does "
+        "not engage, one you could not decide, one an exception took out, and "
+        "one that engages the criteria while fitting none of the named limbs. "
+        "Choose one limb, not several: where a line engages two, name the one "
+        "its description supports best and say in reason that another also "
+        "applies. Never invent a name: one that is not in the list is "
+        "discarded, and a line forced under a limb that does not describe it is "
+        "worse than one left unplaced. Where the criteria below name no limbs, "
+        "leave it empty.\n\n"
         "excluded_under names which disqualifying fact took the line out, where "
         "the facts below are given with names in [brackets]. Use one of those "
         "names exactly, or an empty string - for a line that engages, for a "
@@ -613,6 +639,7 @@ LINE_CLASSIFICATION = PromptTemplate(
         "Question: {citation}\n"
         "What it is asking:\n{obligation}\n\n"
         "Criteria for a line to engage it:\n{criteria}\n\n"
+        "The limbs of those criteria, where they have more than one:\n{engaging}\n\n"
         "Facts that would take a line back out of scope:\n{disqualifying}\n\n"
         "What is already established, which the lines themselves do not say:\n"
         "{established}\n\n"

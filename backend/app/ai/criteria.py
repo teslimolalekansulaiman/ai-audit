@@ -65,6 +65,37 @@ class Disqualifier:
 
 
 @dataclass(frozen=True, slots=True)
+class Engager:
+    """One limb of the criteria a line may engage under, and a name for it.
+
+    The mirror of :class:`Disqualifier`, on the other side of the answer. A
+    disqualifier names why a line came out; this names which part of the
+    criteria it came in under.
+
+    It exists because some criteria are a list. Article 50 blocks the input tax
+    on seven kinds of expenditure and states an exception against several of
+    them separately, so "engages Article 50" is not one population an auditor
+    can work: the exception that rescues a hospitality line is a statutory
+    obligation to feed staff at the workplace, and the exception that rescues a
+    vehicle is that it carries more than ten people. One heading over both
+    hides which question each row is actually asking.
+
+    **The limbs belong to whatever is asking, never to this module.** There is
+    no list of what a line may be here, for the same reason there is no list of
+    exclusions: a vocabulary written in the engine is a vocabulary the next
+    provision does not fit. Article 50's limbs are the article's, transcribed
+    from it; a rule that has no limbs supplies none and its lines are grouped
+    by the answer alone.
+    """
+
+    #: The limb, in the words of whatever is asking.
+    fact: str
+    #: What to file a line under when this is the limb it engaged. Empty where
+    #: the caller does not group, which is most of them.
+    key: str = ""
+
+
+@dataclass(frozen=True, slots=True)
 class Criteria:
     """What a question asks of a line, in the words of whatever is asking.
 
@@ -102,6 +133,31 @@ class Criteria:
     #: where the caller has none - an absent list is not an empty one, and the
     #: criteria have to keep saying so.
     established: tuple[str, ...] = ()
+    #: The limbs of the criteria, where what is asking has more than one.
+    #:
+    #: Empty is the ordinary case and stays supported: a question with one test
+    #: has nothing to group by, and inventing limbs so the field could be
+    #: populated would be a taxonomy nobody wrote. Where they are given, a
+    #: verdict says which one it engaged and :attr:`limb_keys` is what that
+    #: answer is checked against.
+    engaging: tuple[Engager | str, ...] = ()
+
+    @property
+    def limbs(self) -> tuple[Engager, ...]:
+        """The limbs, however the caller wrote them."""
+        return tuple(limb if isinstance(limb, Engager) else Engager(limb) for limb in self.engaging)
+
+    @property
+    def limb_keys(self) -> tuple[str, ...]:
+        """The limbs a line may be filed under, in the order they were stated.
+
+        What a verdict's ``engaged_under`` is checked against, and the same
+        guarantee :attr:`keys` gives on the other side: a name that is not here
+        was invented and is dropped rather than stored. A line forced under a
+        limb that does not describe it is worse than one left unplaced, because
+        the letter that follows cites a provision the line does not engage.
+        """
+        return tuple(limb.key for limb in self.limbs if limb.key)
 
     @property
     def exceptions(self) -> tuple[Disqualifier, ...]:
@@ -157,6 +213,27 @@ class LineVerdict:
     #: the criteria named any and one applied. Always one of
     #: :attr:`Criteria.keys` - anything else was invented and is dropped.
     disqualifier: str = ""
+    #: Which of the criteria's named limbs this line engaged, where the criteria
+    #: named any. Always one of :attr:`Criteria.limb_keys` - anything else was
+    #: invented and is dropped.
+    #:
+    #: One limb, not several. A hotel bill for a corporate entertainment event
+    #: engages two of Article 50's, and the consequence is the same under
+    #: either - the input tax is blocked - so filing it under both would double
+    #: the population and the exposure and settle nothing. It is filed under one
+    #: and the reason names the other.
+    engaged_under: str = ""
+    #: The counterparty the description names, copied from it. Empty where it
+    #: names none.
+    #:
+    #: Read rather than parsed, for the reason :attr:`account_reference` is: a
+    #: pattern for "a company name" is a pattern for one language's company
+    #: names. The model copies what is written and Python compares it with what
+    #: is already established, which is membership rather than parsing - and
+    #: the comparison is what stops "transfer to ABC Trading" being accepted as
+    #: a movement between the taxpayer's own accounts on the strength of the
+    #: word "transfer".
+    counterparty_name: str = ""
     #: Whether anything ever answered for this line.
     #:
     #: False is still ``UNCLEAR``, because an unassessed line is unassessed. It

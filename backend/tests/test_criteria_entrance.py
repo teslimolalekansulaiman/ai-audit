@@ -107,6 +107,11 @@ class TestARuleReachesTheSameCode:
             "citation",
             "obligation",
             "criteria",
+            # The limbs of the criteria, where they have more than one. Both
+            # entrances render it because both build a Criteria and the limbs
+            # live on it - which is the point of the shared type, and the thing
+            # this test exists to keep true.
+            "engaging",
             "disqualifying",
             # Facts the caller already holds that the line does not state - the
             # accounts a taxpayer is known to hold, for instance. A

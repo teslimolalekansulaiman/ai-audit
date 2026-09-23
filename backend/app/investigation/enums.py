@@ -1228,3 +1228,96 @@ class SpecialistRole(StrEnum):
     #: Retrieves the regulatory position from the ingested corpus. Never states
     #: one that is not in it.
     VAT_LAWYER = "VAT_LAWYER"
+
+
+class GroupDecision(StrEnum):
+    """What an auditor decided about one population under one reading question.
+
+    Three, and they are not the reading's three. Agreeing that a description
+    means catering is a statement about words; deciding to raise a finding over
+    seventeen catering transactions is a statement about the taxpayer. They
+    were one act on the old screen and the second was never recorded, so a
+    round that had settled every reading still could not say what anyone had
+    decided to do about any of them.
+
+    Which of the three a question offers is the question's to declare. Rule 16
+    raises an observation and never disallows, so CONFIRM_FINDING is not on it -
+    enforced where the decision is written, not only on the screen that draws
+    the buttons.
+    """
+
+    #: The population is a finding, over the rows still selected.
+    CONFIRM_FINDING = "CONFIRM_FINDING"
+    #: Put it to the taxpayer. Creates one evidence request in the central plan,
+    #: and reads its state from there rather than keeping a second one.
+    REQUEST_INFORMATION = "REQUEST_INFORMATION"
+    #: Looked at, and not pursued. Recorded with a reason, because deciding not
+    #: to pursue a population is a decision somebody will want to read.
+    DISREGARD = "DISREGARD"
+
+
+class OverrideAction(StrEnum):
+    """What an auditor did to one row of a group.
+
+    The row-level half of a group decision. A reading is keyed on the wording
+    and applies to every row carrying it, which is what stops two identical
+    descriptions being answered differently - and which is exactly why one row
+    of eighteen cannot be argued with by changing the reading. This is where
+    that argument goes.
+    """
+
+    #: Out of this decision, and no other consequence. The classification is
+    #: untouched: the words still mean what the reading says they mean.
+    EXCLUDE = "EXCLUDE"
+    #: Filed under a different group. The auditor disagreeing about one row
+    #: rather than about the words.
+    MOVE = "MOVE"
+
+
+class ReadingSource(StrEnum):
+    """Which table a grouped row came from.
+
+    Carried because the row id alone is ambiguous across tables, and an override
+    that pointed at the wrong table would silently exclude somebody else's row.
+    """
+
+    REGISTER_ROW = "REGISTER_ROW"
+    BANK_LINE = "BANK_LINE"
+
+
+class AliasSource(StrEnum):
+    """How a name came to be established as the taxpayer's.
+
+    The same shape as :class:`AccountSource`, and for the same reason: an
+    exclusion that rests on a name matching the taxpayer is only as good as the
+    evidence for the name, and a reader checking a clean result is entitled to
+    know which. Registration and a statement's account holder are documents;
+    an auditor's own entry is a judgement they made.
+    """
+
+    #: The name the case's own taxpayer record carries.
+    REGISTRATION = "REGISTRATION"
+    #: The account holder a bank statement names.
+    STATEMENT_HOLDER = "STATEMENT_HOLDER"
+    #: A trade name an auditor established and entered.
+    AUDITOR = "AUDITOR"
+
+
+class OwnershipVerdict(StrEnum):
+    """Whether a counterparty is established to be the taxpayer itself.
+
+    Three, and the third is the one that matters. A description reading
+    "internal transfer" is the taxpayer's own word about the taxpayer's own
+    money, and taking a deposit out of the comparison against declared sales on
+    the strength of it is taking their word for it. Established means something
+    checked; not established means something checked and disagreed; unknown
+    means nothing could be checked, and it is neither of the other two.
+    """
+
+    #: The account is on the taxpayer's list, or the counterparty is one of the
+    #: names the taxpayer is established to trade under.
+    ESTABLISHED = "ESTABLISHED"
+    #: A counterparty was named and it is neither.
+    NOT_ESTABLISHED = "NOT_ESTABLISHED"
+    #: Nothing was named, so nothing could be compared.
+    UNKNOWN = "UNKNOWN"

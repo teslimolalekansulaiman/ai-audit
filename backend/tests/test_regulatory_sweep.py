@@ -171,12 +171,27 @@ class TestTheClassifierNeverSeesMoney:
             for k in keys.replace(" and ", ",").split(",")
             if re.sub(r"\(.*", "", k).strip()
         }
-        assert named == {"ref", "label", "reason", "names_account", "excluded_under"}, (
+        assert named == {
+            "ref",
+            "label",
+            "reason",
+            "names_account",
+            "names_counterparty",
+            "engaged_under",
+            "excluded_under",
+        }, (
             f"the classifier is asked to return {sorted(named)}. It may return what a line is, "
-            "why, a reference the line names, and which of the question's own declared "
-            "exclusions took it out - all of which are reading. Every figure is the "
-            "platform's to compute from the rows it names."
+            "why, a reference the line names, a counterparty the line names, which limb of the "
+            "question's criteria it engaged and which of their declared exclusions took it out - "
+            "all of which are reading. Every figure is the platform's to compute from the rows "
+            "it names."
         )
+        # And the two that were added last are reading in the same sense as the
+        # two beside them: a limb is a classification against criteria somebody
+        # else wrote, and a counterparty is a name copied out of a narrative.
+        # Neither is a quantity, and neither is computed with - the limb is
+        # checked against what the question declared, and the name against the
+        # names the taxpayer is established to trade under.
         # excluded_under is a name chosen from a list the question declared, so
         # anything outside it is discarded. It settles which heading a value
         # goes under; it never carries the value.

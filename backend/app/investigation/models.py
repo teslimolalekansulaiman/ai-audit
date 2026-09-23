@@ -42,6 +42,7 @@ from ..domain.documents import DocumentKind
 from .enums import (
     AccountSource,
     AgentRunStatus,
+    AliasSource,
     Applicability,
     AskKind,
     AuditorDecision,
@@ -58,10 +59,12 @@ from .enums import (
     FindingOrigin,
     FindingStatus,
     FlagStatus,
+    GroupDecision,
     HypothesisState,
     LifecycleTransition,
     NonResponseTreatment,
     OutcomeStatus,
+    OverrideAction,
     ParseStatus,
     PenaltyLimb,
     PenaltyPosition,
@@ -69,6 +72,7 @@ from .enums import (
     ProbeOrigin,
     ProbeOutcome,
     ProbeState,
+    ReadingSource,
     RecommendationOrigin,
     RecommendationStatus,
     ReconciliationKind,
@@ -2115,6 +2119,31 @@ class ReceiptReading(Base):
     #: thing. Stored rather than inferred by Python, because which exclusion
     #: applies is a reading of the description and no keyword list settles it.
     disqualifier: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    #: Which limb of the question's criteria this wording engaged, where the
+    #: criteria have more than one. Empty on everything that does not engage,
+    #: on a question with a single test, and on a wording that engages while
+    #: fitting no declared limb - which is a group of its own rather than a
+    #: silence, because a limb nobody could establish is a different fact from
+    #: a question that has no limbs.
+    #:
+    #: Article 50 blocks seven kinds of expenditure and states a different
+    #: exception against several of them. One heading over all seven is a
+    #: population an auditor cannot work: the argument that rescues a catering
+    #: line is a statutory obligation to feed staff at the workplace, and the
+    #: one that rescues a motor policy is that the vehicle carries eleven
+    #: people. Read from the description like the exclusion beside it, and
+    #: whitelisted against what the question declared for the same reason.
+    engaged_under: Mapped[str] = mapped_column(String(32), nullable=False, server_default="")
+    #: The counterparty the wording names, copied from it.
+    #:
+    #: The companion to :attr:`account_reference`, and it exists because that
+    #: column only answers half the question. A narrative reading "transfer to
+    #: ABC Trading Co." names no account at all, so nothing could check it -
+    #: and a deposit was taken out of the comparison against declared sales on
+    #: the strength of the word "transfer", which is the taxpayer's own word
+    #: about the taxpayer's own money. Copied by the reader, compared by Python
+    #: against the names the taxpayer is established to trade under.
+    counterparty_name: Mapped[str] = mapped_column(String(255), nullable=False, server_default="")
     model: Mapped[str] = mapped_column(String(120), nullable=False, default="")
     prompt_version: Mapped[str] = mapped_column(String(32), nullable=False, default="")
     trace_id: Mapped[uuid.UUID | None] = mapped_column(PgUUID(as_uuid=True), nullable=True)
@@ -2493,3 +2522,146 @@ class RegulatoryCandidate(Base):
     created_at: Mapped[datetime] = _now()
 
     sweep: Mapped[RegulatorySweep] = relationship(back_populates="candidates")
+
+
+class ReadingRowOverride(Base):
+    """The auditor's answer about one transaction, where the reading is about words.
+
+    A reading is keyed on the wording and applies to every row carrying it. That
+    is what stops two identical descriptions being answered differently, and it
+    is also why one row of eighteen cannot be argued with by changing the
+    reading: eighteen catering lines may share a description word for word, and
+    the seventeenth is the one with a contract behind it.
+
+    So this is the other half. The reading stays the model's answer about the
+    text; this is the auditor's answer about a row, and the two are kept apart
+    so neither can be mistaken for the other. Excluding a row does not claim the
+    description means something else - it says this decision is not about that
+    row, with the reason on the record.
+
+    **Per case, not per taxpayer.** The wording reading is held at taxpayer
+    level because a phrase does not belong to a period. A transaction does. The
+    contract that explains one catering invoice explains that invoice, and
+    carrying the exclusion into next year's register would exclude a row nobody
+    looked at.
+    """
+
+    __tablename__ = "reading_row_overrides"
+    __table_args__ = (
+        UniqueConstraint("case_id", "question", "source_row_id", name="uq_reading_row_override"),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("audit_cases.id", ondelete="CASCADE"), index=True)
+    #: Which reading question this is an override under. The same row can be
+    #: grouped by two questions - a purchase is read for Article 50 and again
+    #: for Article 49 - and an exclusion from one says nothing about the other.
+    question: Mapped[str] = mapped_column(String(64), nullable=False)
+    #: Which table the row lives in. The id alone is ambiguous across tables,
+    #: and an override pointing at the wrong one would silently exclude
+    #: somebody else's row.
+    source_kind: Mapped[ReadingSource] = mapped_column(
+        SAEnum(ReadingSource, name="reading_source"), nullable=False
+    )
+    source_row_id: Mapped[uuid.UUID] = mapped_column(PgUUID(as_uuid=True), nullable=False, index=True)
+    action: Mapped[OverrideAction] = mapped_column(
+        SAEnum(OverrideAction, name="override_action"), nullable=False
+    )
+    #: Where it was moved to, on a move. Empty on an exclusion.
+    to_group: Mapped[str] = mapped_column(String(64), nullable=False, server_default="")
+    #: Required. "Excluded" with no account of it is not an audit trail, and
+    #: this is the one place an auditor departs from what was read.
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    actor: Mapped[str] = mapped_column(String(120), nullable=False, server_default="")
+    created_at: Mapped[datetime] = _now()
+
+
+class ReadingGroupDecision(Base):
+    """What the auditor decided about one population, and over which rows.
+
+    The second of two acts, and it is not the first. Agreeing that a description
+    means catering is a statement about words; deciding to raise a finding over
+    seventeen catering transactions is a statement about the taxpayer. They were
+    one act on the old screen and the second was never recorded, so a case with
+    every reading settled still could not say what anybody had decided to do.
+
+    ``members`` is the traceability. A later round re-reads the register and the
+    group's membership changes; a decision that silently absorbed the new rows
+    would claim the auditor decided about transactions they never saw. The rows
+    it covered are frozen here, and what has arrived since is shown as having
+    arrived since.
+
+    ``recommendation_id`` is the whole of the request synchronisation. Where the
+    decision was to ask the taxpayer, the request lives in the central evidence
+    plan and this points at it - so there is one row and therefore one approval
+    state. A copy of the state here would be a second one, and the two would
+    disagree the first time either was approved from the other screen.
+    """
+
+    __tablename__ = "reading_group_decisions"
+    __table_args__ = (UniqueConstraint("case_id", "question", "group_key", name="uq_reading_group_decision"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("audit_cases.id", ondelete="CASCADE"), index=True)
+    question: Mapped[str] = mapped_column(String(64), nullable=False)
+    #: The limb, the exclusion, or one of the built-in group keys. Never a
+    #: label: a decision filed under wording would be orphaned the first time
+    #: the wording improved.
+    group_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    decision: Mapped[GroupDecision] = mapped_column(
+        SAEnum(GroupDecision, name="group_decision"), nullable=False
+    )
+    note: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    #: The rows the decision covered when it was taken, as source row ids.
+    members: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
+    #: The evidence request this produced, where it produced one. Nullable
+    #: because two of the three decisions produce none.
+    recommendation_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("evidence_recommendations.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    actor: Mapped[str] = mapped_column(String(120), nullable=False, server_default="")
+    decided_at: Mapped[datetime] = _now()
+    updated_at: Mapped[datetime] = _now()
+
+
+class TaxpayerAlias(Base):
+    """A name this taxpayer is established to trade under.
+
+    The companion to :class:`TaxpayerBankAccount`, and it exists because that
+    table answers only half the ownership question. A credit described as a
+    transfer from account 800008 can be checked against the accounts. A credit
+    described as "TRANSFER TO ABC TRADING CO" names no account at all, so
+    nothing could check it - and the deposit left the comparison against
+    declared sales on the strength of the word "transfer", which is the
+    taxpayer's own word about the taxpayer's own money.
+
+    With the names, the same information flips exactly as it does for accounts:
+
+        on the list       an evidenced exclusion, and the auditor can see why
+        not on the list   a description claiming internal that nothing supports.
+                          A question, not a quiet exclusion
+
+    Held at taxpayer level for the same reason the accounts are: a trading name
+    belongs to the business and the next period asks about the same names.
+
+    Nothing here transliterates. An entity writing itself in Arabic on one
+    statement and in English on the next is two rows, both established, rather
+    than one romanisation this platform invented - a transliteration convention
+    chosen here would be a convention imposed on every name that follows.
+    """
+
+    __tablename__ = "taxpayer_aliases"
+    __table_args__ = (UniqueConstraint("taxpayer_id", "normalised", name="uq_taxpayer_alias"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    taxpayer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("taxpayers.id", ondelete="CASCADE"), index=True)
+    #: The name as it was recorded, in whatever script it was written in.
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    #: The form two names are compared in. Held rather than computed on read,
+    #: so the comparison is an index lookup and so a change to the normaliser
+    #: is a migration somebody has to make deliberately rather than a silent
+    #: change to which deposits leave the comparison.
+    normalised: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    source: Mapped[AliasSource] = mapped_column(SAEnum(AliasSource, name="alias_source"), nullable=False)
+    confirmed_by: Mapped[str] = mapped_column(String(120), nullable=False, server_default="")
+    created_at: Mapped[datetime] = _now()

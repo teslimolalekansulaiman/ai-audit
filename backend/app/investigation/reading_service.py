@@ -33,7 +33,8 @@ from ..ai.investigator import StandInError
 from ..ai.sweep import apply_criteria
 from ..llm.service import LLMService
 from ..models import AuditCase
-from . import receipts
+from . import group_store, reading_groups, receipts
+from .enums import ReadingSource
 from .populations import Population, rows_of
 
 
@@ -228,6 +229,75 @@ async def view(session: AsyncSession, case_id: uuid.UUID, question: Criteria, po
     }
 
 
+async def groups(
+    session: AsyncSession,
+    case_id: uuid.UUID,
+    question: Criteria,
+    population: Population,
+) -> list[reading_groups.Group]:
+    """This population, divided the way the question divides it.
+
+    The same rows :func:`view` describes, assembled into the populations an
+    auditor argues about instead of the list of descriptions they are made of.
+    Both are kept: a reading is settled per wording, because that is what stops
+    two identical descriptions being answered differently, and a decision is
+    taken per group, because that is the unit the taxpayer is written to about.
+
+    The money is Python's, as everywhere: the reading says what a line is and
+    the rows say what it came to.
+    """
+    case = await session.get(AuditCase, case_id)
+    if case is None:
+        raise LookupError("case not found")
+
+    rows = await rows_of(session, case_id, population)
+    held = await receipts.held_for(session, case.taxpayer_id, question.label)
+    overrides = await group_store.overrides_for(session, case_id, question.label)
+
+    def member(row: object, *, wording_key: str = "", reason: str = "") -> reading_groups.Member:
+        money = population.money([row])
+        return reading_groups.Member(
+            row_id=getattr(row, "id", None),
+            source_kind=ReadingSource.REGISTER_ROW.value,
+            reference=str(getattr(row, "invoice_number", "") or ""),
+            occurred_on=getattr(row, "invoice_date", None),
+            counterparty=str(getattr(row, "counterparty_name", "") or ""),
+            description=str(getattr(row, "description", "") or ""),
+            amount=money.amount,
+            tax=money.tax,
+            wording_key=wording_key,
+            reason=reason,
+        )
+
+    members: list[tuple[reading_groups.Member, object | None]] = []
+    described: set[int] = set()
+    for wording in receipts.distinct(rows):
+        read = held.readings.get(wording.key)
+        for row in wording.rows:
+            described.add(id(row))
+            members.append(
+                (
+                    member(row, wording_key=wording.key, reason=read.reason if read else ""),
+                    read,
+                )
+            )
+
+    # Rows the register carries that describe nothing. Not unread - nothing
+    # could read them, and no amount of reading will - so they are shown as
+    # their own answer rather than counted as work waiting on somebody.
+    for row in rows:
+        if id(row) in described:
+            continue
+        members.append(
+            (
+                member(row, reason="The line carries no description, so nothing can read it."),
+                None,
+            )
+        )
+
+    return reading_groups.assemble(question, members, overrides=overrides)
+
+
 async def pending(
     session: AsyncSession, case_id: uuid.UUID, question: Criteria, population: Population
 ) -> int:
@@ -258,4 +328,4 @@ def _prompt_version() -> str:
     return prompts.LINE_CLASSIFICATION.version
 
 
-__all__ = ["Outcome", "pending", "run", "view"]
+__all__ = ["Outcome", "groups", "pending", "run", "view"]

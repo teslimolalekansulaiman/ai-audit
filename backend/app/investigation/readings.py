@@ -29,6 +29,7 @@ from functools import cache
 
 from ..domain import rule_schedule
 from . import populations
+from .enums import GroupDecision
 from .populations import Population
 from .questions import COHERENCE_QUESTION_KEY, DEDUCTIBILITY_QUESTION_KEY, RECEIPT_QUESTION_KEY
 
@@ -75,6 +76,18 @@ class Question:
     #: The check that consumes the answers.
     feeds: str
     answers: tuple[Answer, ...]
+    #: What an auditor may decide about a whole group of this question's rows.
+    #:
+    #: Declared here rather than on the screen that draws the buttons, and
+    #: enforced where the decision is written, because which of them a rule
+    #: offers is a property of the rule. Article 49 raises an observation and
+    #: never disallows, so rule 16 offers no CONFIRM_FINDING - and a screen that
+    #: knew this while the API did not would be a rule enforced by a button.
+    decisions: tuple[GroupDecision, ...] = (
+        GroupDecision.CONFIRM_FINDING,
+        GroupDecision.REQUEST_INFORMATION,
+        GroupDecision.DISREGARD,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -243,6 +256,13 @@ def rules() -> tuple[ReadingRule, ...]:
         population=populations.PURCHASES,
         feeds="An observation against Article 49, with the lines to put to the taxpayer",
         answers=_COHERENT,
+        # No finding. The rule's own action is to raise an observation, and a
+        # purchase that does not obviously relate to what a taxpayer sells has
+        # an explanation more often than not - a new site, a line of business
+        # not yet selling, a cost recharged to a related company. What the
+        # auditor can do is ask, and the answer comes back through the ordinary
+        # evidence route.
+        decisions=(GroupDecision.REQUEST_INFORMATION, GroupDecision.DISREGARD),
     )
 
     def imported(population: populations.Population) -> tuple[Question, ...]:

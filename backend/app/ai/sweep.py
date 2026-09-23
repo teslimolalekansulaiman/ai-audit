@@ -1134,6 +1134,7 @@ async def _one_pass(
     """
     by_ref = {line.ref: line for line in lines}
     declared = set(asking.keys)
+    limbs = set(asking.limb_keys)
     batches = [lines[start : start + size] for start in range(0, len(lines), size)]
     payloads = await _in_parallel(
         [
@@ -1146,6 +1147,17 @@ async def _one_pass(
                     "citation": asking.label,
                     "obligation": asking.obligation or "(not stated)",
                     "criteria": asking.criteria,
+                    # The limbs, in the same shape as the disqualifiers below
+                    # and for the same reason: a name in brackets is what the
+                    # verdict is checked against, and grouping on whatever
+                    # wording came back instead gives three headings for one
+                    # thing. Absent where a question has one test - and said so
+                    # out loud, because a blank section reads as an omission.
+                    "engaging": "\n".join(
+                        f"- [{limb.key}] {limb.fact}" if limb.key else f"- {limb.fact}"
+                        for limb in asking.limbs
+                    )
+                    or "(the criteria above have one limb - leave engaged_under empty)",
                     # Named facts carry their name, so a verdict can say which
                     # one applied rather than leaving the caller to group on
                     # whatever wording came back. Unnamed ones read as before.
@@ -1198,13 +1210,21 @@ async def _one_pass(
             # no category - which reports as an exclusion nobody has filed
             # rather than as one under a heading that does not exist.
             named = str(entry.get("excluded_under", "") or "").strip().upper()
+            # The same on the other side of the answer, with one addition: a
+            # limb is only meaningful on a line that engaged. A limb returned
+            # beside NOT_ENGAGED or UNCLEAR is a contradiction the model made,
+            # and storing it would put a row into an Article 50 group that the
+            # same verdict says Article 50 does not reach.
+            engaged = str(entry.get("engaged_under", "") or "").strip().upper()
             found[ref] = LineVerdict(
                 row_id=line.row_id,
                 ref=ref,
                 label=label,
                 reason=str(entry.get("reason", "")).strip(),
                 account_reference=str(entry.get("names_account", "") or "").strip(),
+                counterparty_name=str(entry.get("names_counterparty", "") or "").strip(),
                 disqualifier=named if named in declared else "",
+                engaged_under=(engaged if label is Label.ENGAGES and engaged in limbs else ""),
             )
     return found
 

@@ -212,6 +212,13 @@ class Reading:
     #: Empty for a wording that engages, one nobody could decide, one no
     #: declared exclusion fits, and one read before the question named any.
     disqualifier: str = ""
+    #: Which limb of the criteria it engaged, where the question named limbs.
+    #: Empty on everything that does not engage, and on a wording that engages
+    #: while fitting no declared limb.
+    engaged_under: str = ""
+    #: The counterparty the wording names, copied from it. Checked against the
+    #: names the taxpayer is established to trade under; never parsed.
+    counterparty_name: str = ""
     confirmed: bool = False
 
     @property
@@ -253,6 +260,31 @@ class Reading:
         line under a heading by reading this off a wording that engages.
         """
         return self.disqualifier if self.is_excluded else ""
+
+    @property
+    def engaged_limb(self) -> str:
+        """The limb this wording engaged, if it engaged one.
+
+        The mirror of :attr:`excluded_under`, and empty on anything that does
+        not engage for the same reason: a caller must not be able to file a
+        line under an Article 50 limb by reading a stale value off a wording
+        the same verdict says the article does not reach.
+        """
+        return self.engaged_under if self.engages else ""
+
+    @property
+    def reached_with_exception(self) -> bool:
+        """Reached by the criteria, and taken back out by one of their exceptions.
+
+        Kept apart from :attr:`is_excluded`, which folds this together with a
+        line the criteria never reached. That fold is right where the only
+        question is whether the line stays in a comparison, and wrong the
+        moment the answers are grouped for somebody to read: "hospitality, but
+        the employer is obliged to provide it" and "raw materials" are opposite
+        arguments, and a screen that puts both under one heading has hidden the
+        one worth reading.
+        """
+        return self.label is Label.EXCLUDED
 
 
 @dataclass(slots=True)
@@ -315,6 +347,8 @@ async def held_for(session: AsyncSession, taxpayer_id: uuid.UUID, question: str)
                 reason=row.reason,
                 account_reference=row.account_reference,
                 disqualifier=row.disqualifier,
+                engaged_under=row.engaged_under,
+                counterparty_name=row.counterparty_name,
                 confirmed=row.confirmed,
             )
             for row in rows
@@ -379,6 +413,8 @@ async def record(
         reason=getattr(verdict, "reason", ""),
         account_reference=getattr(verdict, "account_reference", ""),
         disqualifier=getattr(verdict, "disqualifier", "") or "",
+        engaged_under=getattr(verdict, "engaged_under", "") or "",
+        counterparty_name=getattr(verdict, "counterparty_name", "") or "",
         model=model,
         prompt_version=prompt_version,
         trace_id=trace_id,
@@ -439,6 +475,7 @@ async def relabel(
     by: str,
     reason: str = "",
     disqualifier: str | None = None,
+    engaged_under: str | None = None,
 ) -> ReceiptReading | None:
     """The auditor disagreeing with a reading, which is the point of showing it.
 
@@ -449,6 +486,11 @@ async def relabel(
     old one attached. Otherwise a wording moved from "financing" to "payment
     for a supply" would stay filed under financing, and the comparison would
     both count it and explain it away.
+
+    The limb is cleared the same way and for the same reason, on the other side
+    of the answer: a wording the auditor moves out of ENGAGES keeps no Article
+    50 limb, or the group would still hold a row the same reading now says the
+    article does not reach.
     """
     row = await session.scalar(
         select(ReceiptReading).where(
@@ -469,6 +511,13 @@ async def relabel(
             row.disqualifier = disqualifier
     else:
         row.disqualifier = ""
+    if label is Label.ENGAGES:
+        # Left alone when the caller says nothing, so agreeing a reading keeps
+        # the limb the model proposed; set when the auditor moves it.
+        if engaged_under is not None:
+            row.engaged_under = engaged_under
+    else:
+        row.engaged_under = ""
     row.confirmed = True
     row.confirmed_by = by
     row.confirmed_at = datetime.now(UTC)

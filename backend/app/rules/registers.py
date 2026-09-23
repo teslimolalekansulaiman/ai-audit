@@ -10,6 +10,7 @@ import re
 from collections import Counter, defaultdict
 from decimal import Decimal
 
+from ..domain import article_50
 from ..domain.documents import DocumentKind
 from ..domain.money import quantise
 from ..domain.money import total as sum_money
@@ -1081,23 +1082,42 @@ def blocked_input_vat(ctx: RuleContext) -> RuleOutcome:
     # not speak to. An auditor's confirmed verdict beats a word that happened to
     # appear in the same line, which is why the reading is asked for first even
     # where the list would have matched.
-    flagged: list[tuple[object, str]] = []
+    #
+    # Each flagged line carries the limb of Article 50 it engaged, so the
+    # exceptions group by the provision rather than arriving as one heap. A
+    # line the word list caught carries the residual and never a limb: a word
+    # that appeared in a description is not a regulatory classification, and
+    # showing it as one would put a citation in a letter that nothing read.
+    flagged: list[tuple[object, str, str]] = []
     classified = 0
     for row in described:
         read = ctx.reading(DEDUCTIBILITY_QUESTION_KEY, row.description)
         if read is not None and not getattr(read, "is_unclear", True):
             classified += 1
             if getattr(read, "engages", False):
-                flagged.append((row, getattr(read, "reason", "") or "read against the criteria"))
+                flagged.append(
+                    (
+                        row,
+                        getattr(read, "reason", "") or "read against the criteria",
+                        getattr(read, "engaged_limb", "") or article_50.UNPLACED,
+                    )
+                )
         elif _BLOCKED_HINTS.search(row.description or ""):
             classified += 1
-            flagged.append((row, _BY_WORD))
+            flagged.append((row, _BY_WORD, article_50.UNPLACED))
     unread = len(described) - classified
     metrics = {
         "descriptions": str(len(described)),
         "classified": str(classified),
         "not_classified": str(unread),
     }
+    # How the flagged population divides across the article. Counted here
+    # rather than left for a screen to derive, so the figure a rule reports and
+    # the figure a group shows cannot disagree.
+    for key in (*article_50.keys(), article_50.UNPLACED):
+        found = sum(1 for _, _, limb in flagged if limb == key)
+        if found:
+            metrics[f"limb_{key.lower()}"] = str(found)
 
     if not classified:
         return not_run(
@@ -1118,7 +1138,7 @@ def blocked_input_vat(ctx: RuleContext) -> RuleOutcome:
             **metrics,
         )
 
-    rows = [row for row, _ in flagged]
+    rows = [row for row, _, _ in flagged]
     return RuleOutcome(
         RuleStatus.WARNING,
         _and(
@@ -1135,6 +1155,14 @@ def blocked_input_vat(ctx: RuleContext) -> RuleOutcome:
                     "amount_excl_vat": str(r.amount_excl_vat),
                     "vat_charged": str(r.vat_charged),
                     "why_it_is_here": basis,
+                    # Which limb, and the citation that goes with it. Carried on
+                    # the row so a letter quotes the provision the line actually
+                    # engages rather than the article as a whole - and so the
+                    # exception that would rescue it can be named, since each
+                    # limb states a different one.
+                    "article_50_limb": limb,
+                    "article_50_limb_label": article_50.label_for(limb),
+                    "article_50_exception": (found.exception if (found := article_50.limb(limb)) else ""),
                     "status": "INDICATOR ONLY",
                 },
                 amount=r.amount_excl_vat,
@@ -1142,7 +1170,7 @@ def blocked_input_vat(ctx: RuleContext) -> RuleOutcome:
                 row_id=r.row_id,
                 dataset_id=view.dataset_id,
             )
-            for r, basis in flagged
+            for r, basis, limb in flagged
         ],
         amount_affected=sum_money(r.amount_excl_vat for r in rows),
         vat_impact=sum_money(r.vat_charged for r in rows),
