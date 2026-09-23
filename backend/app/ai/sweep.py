@@ -143,6 +143,13 @@ MAX_PROVISIONS = 4
 #: a round that must finish inside the platform's ten-minute request timeout.
 #: Halving the waves is most of the margin.
 #:
+#: That arithmetic counted the 76 as one pool, and for a long time they were
+#: not one: the reading stage awaited a provision at a time, so the pool was a
+#: provision's own line batches and the provisions were in series. A round took
+#: twenty minutes with this constant reading twelve, which is how the number
+#: here and the number on the clock came to disagree. The stage is one pool now,
+#: and the comment describes what happens.
+#:
 #: Note what this does not change: each call to _in_parallel takes its own
 #: semaphore, so two stages run one after another each get twelve rather than
 #: sharing it. Raising this is the way to add concurrency; running two stages
@@ -1088,6 +1095,36 @@ class Examination:
     measure: dict = field(default_factory=dict)
 
 
+@dataclass(frozen=True, slots=True)
+class _Reading:
+    """One provision's lines, gathered before anything is asked of a model.
+
+    The sweep's third stage was one loop that fetched the lines, called the
+    model and wrote the result, a provision at a time. Splitting it so the
+    calls can run together needs somewhere to hold what the fetch produced
+    until the answer comes back, and that is all this is.
+
+    ``order`` is the position the candidate would have had in a single pass.
+    Carried so that reordering the work does not reorder the output: two
+    candidates of equal value still come back in the order the articles state
+    them.
+    """
+
+    order: int
+    record: Coverage
+    chunk: RegulatoryChunk
+    plan: Examination
+    #: The article and rule, as a finding names them.
+    named: str
+    lines: Sequence[Line]
+    #: How many of the register's lines carried a description at all, against
+    #: how many of those this provision chose to read.
+    described: int
+    matched: int
+    #: Every row of the register, including the ones describing nothing.
+    population: int
+
+
 async def classify(
     llm: LLMService,
     case_ref: str,
@@ -1479,6 +1516,29 @@ async def run(
         [examine(llm, case_ref, by_citation[record.citation_id], record, held) for record in testable]
     )
 
+    # Stage three, in three passes over the same work, because only the middle
+    # one is a model call.
+    #
+    # It used to be one pass, and it was the round's whole cost. Every other
+    # stage here runs twelve at a time; this one awaited a provision, waited out
+    # its nineteen seconds and started the next - so thirty provisions was
+    # twenty minutes where the same calls in one pool are four. The note on
+    # CONCURRENCY has always described the parallel shape and counted the calls
+    # as one pool; this is the stage that partitioned them.
+    #
+    # The split is what makes it safe. The session is touched in the first and
+    # third passes only, both sequential and both in the articles' own order, so
+    # the ordering the database work relies on is unchanged. What now runs at
+    # once is the reading, which touches nothing.
+    #
+    # Each candidate keeps the position it would have had, so a sweep that
+    # produces two of equal value still reports them in the order the articles
+    # state them. Sorting by value alone would leave that to whichever pass
+    # happened to finish first.
+    readings: list[_Reading] = []
+    placed: list[tuple[int, Candidate]] = []
+    order = 0
+
     for record, plans in zip(testable, derived, strict=True):
         chunk = by_citation[record.citation_id]
         if not plans:
@@ -1506,7 +1566,8 @@ async def run(
                     record.reason = f"{record.reason} {named}: {measured}".strip()
                     continue
                 record.candidate = True
-                result.candidates.append(measured)
+                placed.append((order, measured))
+                order += 1
                 continue
 
             kind = _DATASETS.get(plan.dataset)
@@ -1526,46 +1587,70 @@ async def run(
             # Chosen rather than truncated: the first six hundred rows of a
             # register are an accident of how the file was sorted.
             lines, matched = choose(described, plan.criteria or "", plan.rule or "")
-            verdicts = await classify(llm, case_ref, chunk, record, plan, lines, held)
-            candidate = Candidate(
-                citation_id=chunk.citation_id,
-                article_number=chunk.article_number,
-                article_title=chunk.article_title,
-                document_code=chunk.document_code,
-                obligation=record.obligation,
-                rule=plan.rule,
-                criteria=plan.criteria,
-                dataset=plan.dataset,
-                population=population,
-                what_would_settle_it=plan.what_would_settle_it,
-                disqualifying_facts=plan.disqualifying_facts,
+            readings.append(
+                _Reading(
+                    order=order,
+                    record=record,
+                    chunk=chunk,
+                    plan=plan,
+                    named=named,
+                    lines=lines,
+                    described=len(described),
+                    matched=matched,
+                    population=population,
+                )
             )
-            candidate = await quantify(session, candidate, verdicts)
-            # Summed across the article's rules rather than overwritten: two
-            # rules read the register twice, and reporting one pass would say
-            # less was looked at than was.
-            record.lines_examined += candidate.lines_examined
-            record.lines_unclear += len(candidate.unclear)
+            order += 1
 
-            if len(described) > len(lines):
-                # What was read, how it was chosen, and what is therefore not
-                # covered. A partial pass that does not say it is partial reads
-                # as a clean article.
-                note = (
-                    f"{named}: {len(lines)} of {len(described)} described line(s) were read "
-                    f"(ceiling {MAX_LINES}), chosen against the provision's own criteria"
-                )
-                if matched:
-                    note += f", which {matched} line(s) matched"
-                result.notes.append(f"{note}. The remainder is unassessed, not clean.")
-            if population > len(described):
-                result.notes.append(
-                    f"{named}: {population - len(described)} line(s) of {population} carry no "
-                    "description and could not be classified either way."
-                )
-            if candidate.engaged:
-                record.candidate = True
-            result.candidates.append(candidate)
+    # The reading itself, all of it at once. This is the change.
+    read = await _in_parallel(
+        [classify(llm, case_ref, item.chunk, item.record, item.plan, item.lines, held) for item in readings]
+    )
+
+    for item, verdicts in zip(readings, read, strict=True):
+        record, chunk, plan = item.record, item.chunk, item.plan
+        candidate = Candidate(
+            citation_id=chunk.citation_id,
+            article_number=chunk.article_number,
+            article_title=chunk.article_title,
+            document_code=chunk.document_code,
+            obligation=record.obligation,
+            rule=plan.rule,
+            criteria=plan.criteria,
+            dataset=plan.dataset,
+            population=item.population,
+            what_would_settle_it=plan.what_would_settle_it,
+            disqualifying_facts=plan.disqualifying_facts,
+        )
+        candidate = await quantify(session, candidate, verdicts)
+        # Summed across the article's rules rather than overwritten: two
+        # rules read the register twice, and reporting one pass would say
+        # less was looked at than was.
+        record.lines_examined += candidate.lines_examined
+        record.lines_unclear += len(candidate.unclear)
+
+        if item.described > len(item.lines):
+            # What was read, how it was chosen, and what is therefore not
+            # covered. A partial pass that does not say it is partial reads
+            # as a clean article.
+            note = (
+                f"{item.named}: {len(item.lines)} of {item.described} described line(s) were read "
+                f"(ceiling {MAX_LINES}), chosen against the provision's own criteria"
+            )
+            if item.matched:
+                note += f", which {item.matched} line(s) matched"
+            result.notes.append(f"{note}. The remainder is unassessed, not clean.")
+        if item.population > item.described:
+            result.notes.append(
+                f"{item.named}: {item.population - item.described} line(s) of {item.population} carry no "
+                "description and could not be classified either way."
+            )
+        if candidate.engaged:
+            record.candidate = True
+        placed.append((item.order, candidate))
+
+    placed.sort(key=lambda pair: pair[0])
+    result.candidates.extend(candidate for _, candidate in placed)
 
     result.candidates.sort(key=lambda c: c.vat_at_risk, reverse=True)
     return result
