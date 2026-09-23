@@ -100,6 +100,11 @@ function Side({
   busy: boolean
   onRead: () => void
 }) {
+  /* Whether anything has actually been grouped, which is not whether there is
+     anything to draw: a register nobody has read draws one slice saying so, and
+     offering to "group what is new" over it would describe work nobody has
+     started as work nearly done. */
+  const grouped = profile.slices.some((slice) => slice.placed)
   return (
     <section className="overflow-hidden rounded-lg border border-slate-200 bg-white">
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/70 px-4 py-2.5">
@@ -118,7 +123,7 @@ function Side({
             onClick={onRead}
             className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
           >
-            {busy ? 'Grouping…' : profile.available ? 'Group what is new' : 'Group the descriptions'}
+            {busy ? 'Grouping…' : grouped ? 'Group what is new' : 'Group the descriptions'}
           </button>
         ) : null}
       </header>
@@ -154,7 +159,7 @@ function Side({
                   profile could not say rather than part of what it did. */}
               <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-slate-100">
                 <div
-                  className={`h-full rounded-full ${slice.placed ? 'bg-steel-500' : 'bg-slate-300'}`}
+                  className={`h-full rounded-full ${slice.placed ? 'bg-brand-500' : 'bg-slate-300'}`}
                   style={{ width: `${Math.min(slice.share, 100)}%` }}
                 />
               </div>

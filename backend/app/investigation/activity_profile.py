@@ -81,6 +81,16 @@ _ASKED: dict[Side, str] = {
 UNPLACED = "Could not be placed"
 UNDESCRIBED = "No description on the line"
 
+#: And a third, for wordings nothing has read at all.
+#:
+#: Split out after a screen showed a register nobody had grouped as 100% "could
+#: not be placed", which reads as a file nothing could make sense of rather than
+#: as work nobody has done yet. The two are the distinction the readings already
+#: draw between unread and unclear, and it is the same reason: a limit of the
+#: reading and a limit of the description need different things from an auditor,
+#: and only one of them is a button away.
+UNGROUPED = "Not yet grouped"
+
 
 @dataclass(frozen=True, slots=True)
 class Slice:
@@ -114,9 +124,7 @@ class Profile:
         return bool(self.slices)
 
 
-async def read(
-    session: AsyncSession, llm: LLMService, case_id: uuid.UUID, side: Side
-) -> dict:
+async def read(session: AsyncSession, llm: LLMService, case_id: uuid.UUID, side: Side) -> dict:
     """Groups whatever wordings this register carries and nobody has grouped.
 
     Once per wording, once per case, and never re-grouped: the discipline the
@@ -263,7 +271,10 @@ async def profile(session: AsyncSession, case_id: uuid.UUID, side: Side) -> Prof
     for wording in wordings:
         described += len(wording.rows)
         entry = held.get(wording.key)
-        label = (entry.group_label if entry else "").strip() or UNPLACED
+        if entry is None:
+            label = UNGROUPED
+        else:
+            label = (entry.group_label or "").strip() or UNPLACED
         buckets.setdefault(label, []).append(wording)
 
     undescribed = found.lines - described
@@ -287,7 +298,7 @@ async def profile(session: AsyncSession, case_id: uuid.UUID, side: Side) -> Prof
                 amount=quantise(money.amount),
                 tax=quantise(money.tax),
                 share=_share(money.amount, total),
-                placed=label != UNPLACED,
+                placed=label not in (UNPLACED, UNGROUPED),
             )
         )
     if undescribed:
@@ -305,7 +316,7 @@ async def profile(session: AsyncSession, case_id: uuid.UUID, side: Side) -> Prof
             )
         )
 
-    # Largest first, with the two residues last however large they are: they are
+    # Largest first, with the residues last however large they are: they are
     # what the profile could not say, and a screen that led with them would read
     # as a failure rather than as a limit stated.
     slices.sort(key=lambda s: (s.placed is False, -abs(s.amount)))
@@ -348,4 +359,14 @@ async def both(session: AsyncSession, case_id: uuid.UUID) -> dict:
     }
 
 
-__all__ = ["Profile", "Side", "Slice", "UNDESCRIBED", "UNPLACED", "both", "profile", "read"]
+__all__ = [
+    "UNDESCRIBED",
+    "UNGROUPED",
+    "UNPLACED",
+    "Profile",
+    "Side",
+    "Slice",
+    "both",
+    "profile",
+    "read",
+]

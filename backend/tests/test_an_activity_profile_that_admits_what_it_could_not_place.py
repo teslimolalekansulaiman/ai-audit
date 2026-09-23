@@ -165,9 +165,28 @@ class TestWhatItCouldNotPlace:
         )
         found = await activity_profile.profile(session, case.id, Side.SALES)
         by_label = {s.label: s for s in found.slices}
-        assert activity_profile.UNPLACED in by_label
-        assert by_label[activity_profile.UNPLACED].share == 50.0
-        assert by_label[activity_profile.UNPLACED].placed is False
+        assert activity_profile.UNGROUPED in by_label
+        assert by_label[activity_profile.UNGROUPED].share == 50.0
+        assert by_label[activity_profile.UNGROUPED].placed is False
+
+    async def test_not_yet_grouped_is_not_could_not_be_placed(self, session):
+        """The one a screenshot found, and the reason the third name exists.
+
+        A register nobody had grouped drew as 100% "could not be placed", which
+        reads as a file nothing could make sense of rather than as work nobody
+        has done - and the button beside it offered to "group what is new" over
+        a register where nothing was old.
+        """
+        case = await register(
+            session,
+            lines=[("Television", "5000.00"), ("Misc", "5000.00")],
+            grouped={"Television": ""},
+        )
+        found = await activity_profile.profile(session, case.id, Side.SALES)
+        labels = {s.label for s in found.slices}
+        # Read, and the description did not settle it; and never read at all.
+        assert activity_profile.UNPLACED in labels
+        assert activity_profile.UNGROUPED in labels
 
     async def test_a_row_with_no_description_is_a_different_slice(self, session):
         """One is a limit of the reading; the other a limit of the file, and
@@ -179,7 +198,7 @@ class TestWhatItCouldNotPlace:
         )
         found = await activity_profile.profile(session, case.id, Side.SALES)
         labels = {s.label for s in found.slices}
-        assert activity_profile.UNPLACED in labels
+        assert activity_profile.UNGROUPED in labels
         assert activity_profile.UNDESCRIBED in labels
 
     async def test_the_two_residues_come_last_however_large(self, session):
@@ -194,10 +213,10 @@ class TestWhatItCouldNotPlace:
         assert found.slices[0].label == "Electronics"
         assert found.slices[-1].placed is False
 
-    async def test_a_register_nobody_has_read_is_all_unplaced(self, session):
+    async def test_a_register_nobody_has_read_says_so(self, session):
         case = await register(session, lines=[("Television", "1000.00")])
         found = await activity_profile.profile(session, case.id, Side.SALES)
-        assert [s.label for s in found.slices] == [activity_profile.UNPLACED]
+        assert [s.label for s in found.slices] == [activity_profile.UNGROUPED]
 
     async def test_no_register_says_so_rather_than_showing_nothing(self, session):
         case = await register(session, lines=[("Television", "1000.00")])

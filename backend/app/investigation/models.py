@@ -2700,9 +2700,7 @@ class ActivityProfileEntry(Base):
     """
 
     __tablename__ = "activity_profile_entries"
-    __table_args__ = (
-        UniqueConstraint("case_id", "side", "fingerprint", name="uq_activity_profile_entry"),
-    )
+    __table_args__ = (UniqueConstraint("case_id", "side", "fingerprint", name="uq_activity_profile_entry"),)
 
     id: Mapped[uuid.UUID] = _pk()
     case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("audit_cases.id", ondelete="CASCADE"), index=True)

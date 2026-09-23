@@ -42,7 +42,7 @@ override is the auditor's answer about a row.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
@@ -207,12 +207,21 @@ def label_for(key: str, question: Criteria | None = None, exclusions: dict[str, 
     return ""
 
 
-def key_of(reading: object | None, *, has_limbs: bool) -> str:
+def key_of(reading: object | None, *, limbs: Collection[str] = ()) -> str:
     """Which group one reading puts its rows in.
 
     The whole taxonomy, in one function, so there is one answer to it. A screen
     that derived this and a rule that derived it separately would disagree the
     first time either changed.
+
+    ``limbs`` is what the question declares, not merely whether it declares
+    any. A stored reading carrying a limb the question no longer states is the
+    case that needs the difference: the sweep drops a limb a model invents, but
+    a limb that was real when the reading was written and has since been
+    renamed survives in the database, and a key nobody declares falls through
+    every branch below to the one that reads it as a declared exclusion. That
+    files a line the provision reached among the lines it did not, which is the
+    false pass one heading up.
     """
     if reading is None:
         return UNREAD
@@ -221,12 +230,14 @@ def key_of(reading: object | None, *, has_limbs: bool) -> str:
         return UNCLEAR
     if label is Label.ENGAGES:
         limb = getattr(reading, "engaged_limb", "") or ""
-        if limb:
+        if limb and limb in limbs:
             return limb
-        # A question with limbs whose reading named none is not the same as a
-        # question with no limbs at all. The first is a gap somebody can close
-        # by looking; the second is the question's shape.
-        return ENGAGED_UNPLACED if has_limbs else ENGAGED
+        # A question with limbs whose reading named none - or named one the
+        # question no longer states - is not the same as a question with no
+        # limbs at all. The first is a gap somebody can close by looking; the
+        # second is the question's shape. Either way the line engages, and it
+        # is filed where an auditor will see it rather than under its own key.
+        return ENGAGED_UNPLACED if limbs else ENGAGED
     # Not engaged, or reached and taken back out. A declared exclusion names the
     # group; without one, which of the two it is decides.
     named = getattr(reading, "disqualifier", "") or ""
@@ -304,11 +315,11 @@ def assemble(
     here can derive that either.
     """
     overrides = overrides or {}
-    has_limbs = bool(question.limb_keys)
+    limbs = frozenset(question.limb_keys)
     collected: dict[str, list[Member]] = {}
 
     for member, reading in members:
-        key = key_of(reading, has_limbs=has_limbs)
+        key = key_of(reading, limbs=limbs)
         if regroup is not None:
             key = regroup(key, reading) or key
         override = overrides.get(member.row_id) if member.row_id is not None else None

@@ -166,7 +166,7 @@ function RuleCard({
           {rule.article ? (
             <Chip
               label={`${rule.instrument}, ${rule.article}`}
-              tone="bg-steel-50 text-steel-700 ring-steel-200"
+              tone="bg-brand-50 text-brand-700 ring-brand-200"
             />
           ) : null}
           {waiting > 0 ? (

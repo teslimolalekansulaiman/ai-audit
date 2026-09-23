@@ -126,7 +126,7 @@ function Party({ party }: { party: TracedCounterparty }) {
         <button
           type="button"
           onClick={() => setOpen((was) => !was)}
-          className="mt-1.5 text-[11px] font-medium text-steel-700 hover:text-steel-900"
+          className="mt-1.5 text-[11px] font-medium text-brand-700 hover:text-brand-900"
         >
           {open ? 'Hide the receipts' : `Show the ${party.count} receipt(s)`}
         </button>

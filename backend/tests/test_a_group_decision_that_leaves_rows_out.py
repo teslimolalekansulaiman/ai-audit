@@ -62,20 +62,39 @@ def member(n, *, amount="100.00", tax="15.00", wording="w"):
     )
 
 
+#: The limbs the test question declares, as :func:`key_of` receives them.
+LIMBS = ("A50_HOSPITALITY", "A50_VEHICLE_FUEL")
+
+
 class TestWhichGroupAReadingPutsARowIn:
     def test_a_limb_names_the_group(self):
-        assert G.key_of(reading(Label.ENGAGES, limb="A50_HOSPITALITY"), has_limbs=True) == ("A50_HOSPITALITY")
+        assert G.key_of(reading(Label.ENGAGES, limb="A50_HOSPITALITY"), limbs=LIMBS) == ("A50_HOSPITALITY")
 
     def test_engaging_with_no_limb_is_its_own_group_not_a_silence(self):
         """A gap somebody can close by looking, and it has to be visible to be closed."""
-        assert G.key_of(reading(Label.ENGAGES), has_limbs=True) == G.ENGAGED_UNPLACED
+        assert G.key_of(reading(Label.ENGAGES), limbs=LIMBS) == G.ENGAGED_UNPLACED
+
+    def test_a_limb_the_question_no_longer_states_is_still_engaged(self):
+        """The one the screen found, and the worst of the three to get wrong.
+
+        The sweep drops a limb a model invents, so this is not that. It is a
+        limb that was real when the reading was written and has since been
+        renamed: the key survives in the database, nothing declares it any
+        more, and every branch of the taxonomy falls through to the one that
+        reads an unrecognised key as a declared exclusion. That filed a line
+        Article 50 reached among the lines it did not - a heading reading
+        "outside the criteria" over 128 transactions and SAR 2.8m of them.
+        """
+        stale = reading(Label.ENGAGES, limb="A50_RESTRICTED_VEHICLE")
+        assert G.key_of(stale, limbs=LIMBS) == G.ENGAGED_UNPLACED
+        assert G.kind_of(G.key_of(stale, limbs=LIMBS)) is G.Kind.ENGAGED
 
     def test_a_question_with_no_limbs_has_one_engaged_group(self):
-        assert G.key_of(reading(Label.ENGAGES), has_limbs=False) == G.ENGAGED
+        assert G.key_of(reading(Label.ENGAGES), limbs=()) == G.ENGAGED
 
     def test_a_declared_exclusion_names_the_group(self):
         assert (
-            G.key_of(reading(Label.NOT_ENGAGED, disqualifier="INTERNAL_TRANSFER"), has_limbs=False)
+            G.key_of(reading(Label.NOT_ENGAGED, disqualifier="INTERNAL_TRANSFER"), limbs=())
             == "INTERNAL_TRANSFER"
         )
 
@@ -86,12 +105,12 @@ class TestWhichGroupAReadingPutsARowIn:
         materials" are opposite arguments. One heading over both hides the one
         worth reading.
         """
-        assert G.key_of(reading(Label.EXCLUDED), has_limbs=True) == G.RESCUED
-        assert G.key_of(reading(Label.NOT_ENGAGED), has_limbs=True) == G.ORDINARY
+        assert G.key_of(reading(Label.EXCLUDED), limbs=LIMBS) == G.RESCUED
+        assert G.key_of(reading(Label.NOT_ENGAGED), limbs=LIMBS) == G.ORDINARY
 
     def test_unclear_and_unread_are_two_answers(self):
-        assert G.key_of(reading(Label.UNCLEAR), has_limbs=True) == G.UNCLEAR
-        assert G.key_of(None, has_limbs=True) == G.UNREAD
+        assert G.key_of(reading(Label.UNCLEAR), limbs=LIMBS) == G.UNCLEAR
+        assert G.key_of(None, limbs=LIMBS) == G.UNREAD
 
 
 class TestWhatAGroupSays:

@@ -153,7 +153,7 @@ function GroupCard({
                 heading with an article beside it that nobody transcribed is
                 the fabricated citation the platform refuses everywhere. */}
             {group.citation ? (
-              <Chip label={group.citation} tone="bg-steel-50 text-steel-700 ring-steel-200" />
+              <Chip label={group.citation} tone="bg-brand-50 text-brand-700 ring-brand-200" />
             ) : null}
           </div>
           <div className="flex items-baseline gap-3 text-xs whitespace-nowrap text-slate-500">
@@ -183,7 +183,7 @@ function GroupCard({
           <button
             type="button"
             onClick={() => setOpen((was) => !was)}
-            className="font-medium text-steel-700 hover:text-steel-900"
+            className="font-medium text-brand-700 hover:text-brand-900"
           >
             {open ? 'Hide the transactions' : `Show the ${group.total} transaction(s)`}
           </button>
@@ -208,7 +208,7 @@ function GroupCard({
                 <th className="px-2 py-1.5 font-medium">Counterparty</th>
                 <th className="px-2 py-1.5 font-medium">Description</th>
                 <th className="px-2 py-1.5 text-right font-medium">Amount</th>
-                <th className="w-8 px-2 py-1.5"><span className="sr-only">Take out</span></th>
+                <th className="w-20 px-2 py-1.5"><span className="sr-only">Take out</span></th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -228,7 +228,7 @@ function GroupCard({
             <button
               type="button"
               onClick={() => setAll((was) => !was)}
-              className="w-full border-t border-slate-100 px-3 py-1.5 text-[11px] font-medium text-steel-700 hover:bg-slate-50"
+              className="w-full border-t border-slate-100 px-3 py-1.5 text-[11px] font-medium text-brand-700 hover:bg-slate-50"
             >
               {all
                 ? 'Show fewer'
@@ -332,7 +332,7 @@ function Row({
         <td className="px-3 py-1.5 align-top">
           <span
             aria-hidden
-            className={`inline-block h-2 w-2 rounded-full ${out ? 'bg-slate-300' : 'bg-steel-500'}`}
+            className={`inline-block h-2 w-2 rounded-full ${out ? 'bg-slate-300' : 'bg-brand-500'}`}
           />
         </td>
         <td className="px-2 py-1.5 align-top font-mono text-[11px]">{member.reference || '—'}</td>
@@ -368,7 +368,7 @@ function Row({
             type="button"
             disabled={!member.rowId || busy}
             onClick={() => (out ? void take() : setAsking((was) => !was))}
-            className="text-[11px] font-medium text-steel-700 hover:text-steel-900 disabled:text-slate-300"
+            className="text-[11px] font-medium whitespace-nowrap text-brand-700 hover:text-brand-900 disabled:text-slate-300"
           >
             {out ? 'Put back' : 'Take out'}
           </button>
@@ -392,7 +392,7 @@ function Row({
                    in a report with nothing to say for itself. */
                 disabled={busy || !reason.trim()}
                 onClick={() => void take()}
-                className="rounded-md bg-steel-700 px-2.5 py-1 text-[11px] font-medium text-white disabled:bg-slate-300"
+                className="rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white disabled:bg-slate-300"
               >
                 Take it out
               </button>
@@ -468,7 +468,7 @@ function DecisionBar({
               className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap disabled:opacity-50 ${
                 decision === 'DISREGARD'
                   ? 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-                  : 'bg-steel-700 text-white hover:bg-steel-800'
+                  : 'bg-slate-900 text-white hover:bg-slate-700'
               }`}
             >
               {busy === decision ? 'Recording…' : (named?.label ?? decision)}
