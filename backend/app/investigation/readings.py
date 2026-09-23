@@ -29,6 +29,7 @@ from functools import cache
 
 from ..domain import rule_schedule
 from . import populations
+from .counterparty import COUNTERPARTY_QUESTION_KEY
 from .enums import GroupDecision
 from .populations import Population
 from .questions import COHERENCE_QUESTION_KEY, DEDUCTIBILITY_QUESTION_KEY, RECEIPT_QUESTION_KEY
@@ -194,6 +195,41 @@ _COHERENT = (
     ),
 )
 
+#: What an auditor says about one payer, and what it does.
+#:
+#: Worded without the compound noun for the other side of a transaction: the
+#: neutrality guard matches substrings, and that word ends in one of the terms
+#: it bans - a term on the list because a register full of gifts and parties is
+#: what proved a keyword list had been tuned to one file. Loosening a guard to
+#: admit one word costs more than choosing another word.
+#:
+#: The three labels every reading question uses, and not the match states. Those
+#: are what the tracing found - the machine's axis, like the exclusion a deposit
+#: was filed under - and putting them here would have made the auditor's answer
+#: and the machine's answer one thing. It would also have lost the third: every
+#: question on this platform has to offer a way to say it could not be told,
+#: because a vocabulary that cannot express doubt reports a false pass.
+_TRACED = (
+    Answer(
+        "ENGAGES",
+        "Ask the taxpayer about it",
+        "Joins the observation, with the receipts from this name under it. Nothing is assessed "
+        "by this: a receipt nobody can trace is as likely to be financing or a refund as a sale.",
+    ),
+    Answer(
+        "NOT_ENGAGED",
+        "Traced to a customer",
+        "Counted as examined and traced. The two figures are shown side by side and never "
+        "netted: one receipt settles several invoices, and one invoice is paid in instalments.",
+    ),
+    Answer(
+        "UNCLEAR",
+        "Could not tell",
+        "Counted neither way. A customer resembling the name is not the same customer, and the "
+        "statement naming nobody is not a receipt that failed to trace.",
+    ),
+)
+
 _DEPOSITS = (
     Answer(
         "ENGAGES",
@@ -305,6 +341,30 @@ def rules() -> tuple[ReadingRule, ...]:
                     feeds="The deposits-against-sales bridge on the Reconciliation tab",
                     answers=_DEPOSITS,
                 ),
+                # The second question, and it is a question under rule 22 rather
+                # than a rule of its own because the schedule has twenty-seven
+                # rules and all twenty-seven numbers are taken. A twenty-eighth
+                # would be a rule the approved document does not contain.
+                #
+                # Being a question also buys the sequencing for nothing: it is
+                # put only to what the first question left in, so an owner's
+                # funding never reaches it and a transfer resting on the word
+                # "internal" does.
+                Question(
+                    key=COUNTERPARTY_QUESTION_KEY,
+                    asking="Whether a receipt left in the comparison can be traced to a customer",
+                    population=None,
+                    feeds=(
+                        "An observation naming the payers the sales register does not know, with "
+                        "the receipts from each under it"
+                    ),
+                    answers=_TRACED,
+                    # No finding. A receipt from a customer the register does not
+                    # know needs an explanation, and the explanation is as often
+                    # financing, a refund or a reimbursement as it is a sale
+                    # nobody declared.
+                    decisions=(GroupDecision.REQUEST_INFORMATION, GroupDecision.DISREGARD),
+                ),
             ),
         ),
         ReadingRule(
@@ -380,14 +440,23 @@ async def view(session, case_id) -> list:
     something an auditor can act on; a rule quietly absent is a coverage claim
     nobody can check.
     """
-    from . import coherence, deductibility, reading_service, receipts_service
+    from . import coherence, counterparty, deductibility, reading_service, receipts_service
     from . import schemas as S
 
     found = []
     for rule in rules():
         asked = []
         for question in rule.questions:
-            if question.population is None:
+            if question.key == COUNTERPARTY_QUESTION_KEY:
+                # Its population is derived from what the first question left
+                # in, not read from a document, so it has no wordings and its
+                # own count. Routed by key rather than by "has no population",
+                # which both of rule 22's questions answer the same way.
+                traced = await counterparty.view(session, case_id)
+                held = {"wordings": [{"key": row.key} for row in traced.traced]}
+                outstanding = await counterparty.pending(session, case_id)
+                absent = traced.reason or "No bank statement is attached to this case."
+            elif question.population is None:
                 # A question with a service of its own. Rule 22's deposits
                 # carry accounts and a regime the generic runner knows nothing
                 # about, so it keeps its own view and its own count.
@@ -408,7 +477,7 @@ async def view(session, case_id) -> list:
                     population=(
                         question.population.label
                         if question.population is not None
-                        else "Bank statement credit descriptions"
+                        else _bank_population(question.key)
                     ),
                     available=bool(wordings),
                     unavailable_reason="" if wordings else absent,
@@ -434,6 +503,18 @@ async def view(session, case_id) -> list:
             )
         )
     return found
+
+
+def _bank_population(key: str) -> str:
+    """What a bank-side question is put to, in words.
+
+    Two questions of one statement, and they are not put to the same thing: the
+    first reads every credit's narrative, the second is put only to the credits
+    the first one left unexplained.
+    """
+    if key == COUNTERPARTY_QUESTION_KEY:
+        return "Bank credits the deposit readings left in the comparison"
+    return "Bank statement credit descriptions"
 
 
 async def _criteria(session, case_id, key: str, coherence, deductibility):

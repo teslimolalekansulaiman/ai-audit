@@ -1327,3 +1327,28 @@ class OwnershipVerdict(StrEnum):
     NOT_ESTABLISHED = "NOT_ESTABLISHED"
     #: Nothing was named, so nothing could be compared.
     UNKNOWN = "UNKNOWN"
+
+
+class MatchState(StrEnum):
+    """Whether a bank counterparty could be traced to the sales register.
+
+    Four, and the fourth is the one a three-state answer would have hidden. A
+    receipt whose narrative names nobody is not unmatched - nothing was looked
+    for - and reporting it beside the receipts that were looked for and not
+    found would inflate the population the auditor has to explain.
+
+    None of them is a finding. An unmatched receipt is a receipt that needs an
+    explanation, and the explanation is as likely to be financing, a refund or a
+    reimbursement as it is to be a sale nobody declared.
+    """
+
+    #: The counterparty is a customer in the register, or the narrative quotes
+    #: an invoice the register holds.
+    MATCHED = "MATCHED"
+    #: A customer resembles it closely enough to be worth asking about, and no
+    #: more than that.
+    PARTIAL = "PARTIAL"
+    #: A counterparty was read, and the register holds nothing like it.
+    UNMATCHED = "UNMATCHED"
+    #: The narrative named nobody, so there was nothing to look for.
+    NOT_READ = "NOT_READ"
