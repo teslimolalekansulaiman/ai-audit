@@ -110,17 +110,20 @@ class TestTheBoundsAreWhatThePoolCanCarry:
     """
 
     def test_citations_stay_within_the_pool(self):
+        """The bound moved when the citation path did, and the arithmetic did
+        not: establishing a basis retrieves, so it holds the same two
+        connections per call that the tag search it replaced did."""
         from sqlalchemy.pool import AsyncAdaptedQueuePool
 
         from app.db import engine
-        from app.investigation.service import CITATION_CONCURRENCY
+        from app.investigation.basis_service import CONCURRENCY
 
         pool = engine.pool
         if not isinstance(pool, AsyncAdaptedQueuePool):
             pytest.skip("a pool without a ceiling cannot be exceeded")
         ceiling = pool.size() + pool._max_overflow
-        assert 1 + 2 * CITATION_CONCURRENCY <= ceiling, (
-            f"{CITATION_CONCURRENCY} retrievals want {1 + 2 * CITATION_CONCURRENCY} "
+        assert 1 + 2 * CONCURRENCY <= ceiling, (
+            f"{CONCURRENCY} retrievals want {1 + 2 * CONCURRENCY} "
             f"connections against a ceiling of {ceiling}; raise the pool, not just "
             "the semaphore"
         )

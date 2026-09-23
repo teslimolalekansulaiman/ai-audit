@@ -21,6 +21,7 @@ trade-off: an invented basis is worse than an admitted gap.
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -102,10 +103,19 @@ async def run(
     top_k: int = 5,
     rerank: bool | None = None,
     path: Path | None = None,
+    cases: Sequence[Case] | None = None,
 ) -> dict[str, Any]:
-    """Scores every case and returns the metrics with the per-case detail."""
+    """Scores every case and returns the metrics with the per-case detail.
+
+    ``cases`` runs a set the caller built instead of the file's. The platform's
+    own checks are a benchmark nobody had run: forty-eight of them carry an
+    article somebody wrote down, so retrieval over them is right or wrong in a
+    way that can be counted rather than argued about. They are derived from the
+    registries on every run, so they cannot drift from the checks they measure -
+    which is the one thing a file of cases cannot promise.
+    """
     settings = get_rag_settings()
-    cases = load_cases(path)
+    cases = list(cases) if cases is not None else load_cases(path)
     if categories:
         cases = [case for case in cases if case.category in categories]
 

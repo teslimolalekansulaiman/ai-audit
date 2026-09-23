@@ -410,7 +410,7 @@ class TestContextAndGrounding:
 
     async def test_a_citation_that_was_not_retrieved_cannot_reach_an_answer(self):
         """The last gate. A plausible identifier the model produced is still invented."""
-        kept, rejected = answering._validate_citations(
+        kept, rejected = answering.validate_citations(
             ["REAL_ART1_AR_V1", "MADE_UP_ART99_AR_V1"], ("REAL_ART1_AR_V1",)
         )
         assert kept == ["REAL_ART1_AR_V1"]

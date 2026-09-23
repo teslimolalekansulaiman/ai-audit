@@ -35,6 +35,7 @@ from ..rules.rulebook import Phase, Rulebook, rulebook
 from ..rules.transactions import Comparison
 from ..rules.triangle import Triangle, triangle
 from . import (
+    basis_service,
     clocks,
     completeness,
     deductibility_service,
@@ -2381,9 +2382,7 @@ async def evidence_view(
     recommendations: list[S.RecommendationOut] = []
     for record in records:
         state = (
-            await session.get(FlagState, record.flag_state_id)
-            if record.flag_state_id is not None
-            else None
+            await session.get(FlagState, record.flag_state_id) if record.flag_state_id is not None else None
         )
         flag = await session.get(AuditFlag, state.flag_id) if state else None
         recommendations.append(
@@ -2926,9 +2925,7 @@ async def create_request(
 
     for record in approved:
         state = (
-            await session.get(FlagState, record.flag_state_id)
-            if record.flag_state_id is not None
-            else None
+            await session.get(FlagState, record.flag_state_id) if record.flag_state_id is not None else None
         )
         samples = [s.reference for s in record.samples]
         session.add(
@@ -3414,64 +3411,6 @@ async def flag_status_counts(session: AsyncSession, case_id: uuid.UUID) -> dict[
 #: be visible as errors against AUDIT_REASONING_MODEL rather than as silence.
 HYPOTHESIS_CONCURRENCY = 12
 
-#: And for the retrieval beside it. The ceiling that matters here is not the
-#: gateway's but the connection pool's, because unlike a hypothesis this work
-#: holds a database session for the length of the call.
-#:
-#: Four, and the arithmetic is the reason. The pool is SQLAlchemy's default -
-#: five connections with ten of overflow, fifteen in all, and a thirty second
-#: wait before it gives up. A round in flight wants: the round's own session,
-#: one per retrieval held from the embedding through the vector search, and one
-#: more per retrieval opened alongside it by the trace sink, which writes the
-#: embedding's trace in a session of its own. That is 1 + n + n, so eight
-#: retrievals ask for seventeen against a ceiling of fifteen - before the
-#: hypotheses land, and they land together, having started together with
-#: similar latencies. Four asks for nine and leaves room for that burst.
-#:
-#: Raising this means raising the pool with it, not just the semaphore.
-CITATION_CONCURRENCY = 4
-
-
-async def _citations(llm, rows, *, period_start, period_end, case_number: str) -> dict[uuid.UUID, list[dict]]:
-    """The regulatory passages for every flag, fetched at the same time.
-
-    Retrieval is read-only - an embedding of the flag's tags, then a vector
-    search - so the calls are independent and none of them writes. What stops
-    them sharing the round's session is not safety of the data but of the
-    connection: an ``AsyncSession`` serves one operation at a time, and
-    overlapping reads on one would interleave on a single cursor. So each task
-    takes its own, and the round's session is left alone for the writes.
-
-    Worth doing even though this is the cheap half. Sequentially it is a second
-    or two per flag, which on a wide case is another half minute spent waiting
-    on work that could all have happened at once.
-    """
-    from ..db import SessionLocal
-    from ..investigation.flags import DEFINITIONS_BY_CODE
-    from . import regulatory as reg
-
-    gate = asyncio.Semaphore(CITATION_CONCURRENCY)
-
-    async def fetch(state, flag) -> tuple[uuid.UUID, list[dict]]:
-        definition = DEFINITIONS_BY_CODE.get(flag.flag_code)
-        if not (definition and definition.regulatory_tags):
-            return state.id, []
-        async with gate:
-            try:
-                async with SessionLocal() as reading:
-                    return state.id, await reg.retrieve_for_tags(
-                        reading,
-                        llm,
-                        definition.regulatory_tags,
-                        period_start=period_start,
-                        period_end=period_end,
-                        case_reference=case_number,
-                    )
-            except Exception:  # noqa: BLE001 - never fall back to model memory
-                return state.id, []
-
-    return dict(await asyncio.gather(*(fetch(state, flag) for state, flag in rows)))
-
 
 async def _hypotheses(
     agent, rows, *, case_id: uuid.UUID, case_number: str
@@ -3539,8 +3478,8 @@ async def enrich_round(
     because an audit must not depend on a model being reachable.
     """
     from ..ai import FlagHypothesisAgent
-    from ..investigation.flags import DEFINITIONS_BY_CODE
     from . import regulatory as reg
+    from .enums import Applicability
 
     narratives = citations = 0
     agent = FlagHypothesisAgent(llm)
@@ -3552,12 +3491,24 @@ async def enrich_round(
     corpus_name = await reg.corpus_name(session) or ""
 
     # Both at once, because neither reads the other: a hypothesis explains what
-    # a flag measured and a citation is retrieved from the flag's own tags. Run
-    # in turn, the retrieval's half-minute is spent after the hypotheses have
-    # finished; run together it disappears inside them.
-    hypotheses, retrieved = await asyncio.gather(
+    # a flag measured, and which provision founds the flag is a fact about the
+    # flag rather than about this case. Run in turn, the second's time is spent
+    # after the hypotheses have finished; run together it disappears inside them.
+    #
+    # And the second is free after the first round. A basis is established once
+    # against a corpus version and read back afterwards, so a case whose flags
+    # have all been asked about pays nothing - which is also what stops two
+    # rounds over identical evidence citing differently.
+    hypotheses, bases = await asyncio.gather(
         _hypotheses(agent, rows, case_id=case_id, case_number=case_number),
-        _citations(llm, rows, period_start=period_start, period_end=period_end, case_number=case_number),
+        basis_service.ensure(
+            session,
+            llm,
+            [flag.flag_code for _, flag in rows],
+            period_start=period_start,
+            period_end=period_end,
+            case_reference=case_number,
+        ),
     )
 
     for index, (state, flag) in enumerate(rows, start=1):
@@ -3568,8 +3519,6 @@ async def enrich_round(
             done=index,
             total=total_flags,
         )
-        definition = DEFINITIONS_BY_CODE.get(flag.flag_code)
-
         content, trace_id = hypotheses[state.id]
         # An empty hypothesis is a model that did not answer in the shape
         # the prompt asked for. A narrative row carrying nothing renders as
@@ -3596,28 +3545,43 @@ async def enrich_round(
             )
             narratives += 1
 
-        if definition and definition.regulatory_tags:
-            try:
-                for passage in retrieved[state.id]:
-                    session.add(
-                        RegulatoryCitation(
-                            flag_state_id=state.id,
-                            source_document=passage["source_document"],
-                            article=passage["article"],
-                            citation_id=passage.get("citation_id", ""),
-                            extract=passage["extract"],
-                            relevance=f"Retrieved for: {', '.join(definition.regulatory_tags)}",
-                            applicability=passage["applicability"],
-                            retrieval_score=Decimal(str(round(passage["score"], 4))),
-                            corpus_name=corpus_name,
-                            corpus_version=passage.get("corpus_version", ""),
-                            language=passage.get("language", ""),
-                            paragraph=passage.get("paragraph", ""),
-                        )
-                    )
-                    citations += 1
-            except Exception:  # noqa: BLE001 - never fall back to model memory
-                pass
+        # The provision this flag is founded on, established rather than
+        # ranked. What stood here retrieved the top two passages for the flag's
+        # topic words and wrote both onto it as its article; nothing read them
+        # against the flag, so a passage sharing vocabulary with it was cited
+        # as readily as the provision governing it.
+        #
+        # `basis.establish` puts the same corpus the same question through the
+        # same pipeline and then does the step that was missing: something
+        # reads what came back and answers whether it founds the check. Only
+        # what survives that is cited, and where nothing does the flag says so.
+        answer = bases.get(flag.flag_code) or {}
+        for provision in answer.get("provisions", []):
+            session.add(
+                RegulatoryCitation(
+                    flag_state_id=state.id,
+                    source_document=provision.get("document", ""),
+                    article=provision.get("article", ""),
+                    citation_id=provision.get("citation_id", ""),
+                    extract=provision.get("extract", ""),
+                    # What it was established on, not what it was searched for.
+                    relevance=answer.get("reason", ""),
+                    # Still the first rung, and deliberately. What has been
+                    # established is that this provision founds the check - not
+                    # that this taxpayer's evidence meets it. Those are the two
+                    # confidences `app.rag.answering` exists to keep apart: an
+                    # article can be the right one and say nothing at all about
+                    # whether it was complied with. Climbing to SUPPORTED here
+                    # would answer the audit from a retrieval.
+                    applicability=Applicability.POTENTIALLY_APPLICABLE,
+                    retrieval_score=None,
+                    corpus_name=corpus_name,
+                    corpus_version=provision.get("corpus_version", ""),
+                    language=provision.get("language", ""),
+                    paragraph=provision.get("paragraph", ""),
+                )
+            )
+            citations += 1
 
     await session.flush()
     return {"narratives": narratives, "citations": citations}

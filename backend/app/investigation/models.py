@@ -2720,3 +2720,56 @@ class ActivityProfileEntry(Base):
     prompt_version: Mapped[str] = mapped_column(String(32), nullable=False, server_default="")
     trace_id: Mapped[uuid.UUID | None] = mapped_column(PgUUID(as_uuid=True), nullable=True)
     created_at: Mapped[datetime] = _now()
+
+
+class CheckBasis(Base):
+    """Which provision founds one check, established once against a corpus version.
+
+    Not per case and not per round. Which article founds PR-BLK-001 has the same
+    answer whichever taxpayer is being audited, and establishing it per round is
+    how two runs over identical evidence came to cite differently - the defect
+    this table exists to end. It is established once, read back afterwards, and
+    re-established only when the corpus resolves to a different version.
+
+    **A row is written whichever way it went.** A check the regulations do not
+    found gets a row saying so, with the reason, because "no provision founds
+    this" is an answer an auditor needs and is not the same as nobody having
+    looked. A missing row means unestablished; a row with ``verdict`` other than
+    FOUNDS means established as having none.
+
+    **The auditor's answer outranks the retrieved one.** ``overridden_*`` carries
+    a judgement somebody made and signed, and where it is set it is what the
+    screens print. Retrieval proposes; a person decides; and which of the two a
+    reader is looking at is on the row rather than inferred.
+    """
+
+    __tablename__ = "check_bases"
+    __table_args__ = (UniqueConstraint("code", "version_key", name="uq_check_basis"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    #: What the platform files the check under - a rule id, a reconciliation
+    #: key, a flag code, a schedule rule number.
+    code: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    #: Which family it belongs to, so a screen can ask for its own.
+    surface: Mapped[str] = mapped_column(String(32), nullable=False)
+    #: A digest of the corpus versions the answer was reached against. Two
+    #: periods that resolve to the same versions share a basis; one that
+    #: resolves differently gets its own, because the law may have changed.
+    version_key: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    verdict: Mapped[str] = mapped_column(String(24), nullable=False)
+    #: The whole answer, as :meth:`app.investigation.basis.Basis.as_dict` writes
+    #: it: the provisions with their citation identifiers and effective dates,
+    #: the requirement, the reason, the retrieval grade and what it rested on.
+    detail: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    model: Mapped[str] = mapped_column(String(120), nullable=False, server_default="")
+    prompt_version: Mapped[str] = mapped_column(String(32), nullable=False, server_default="")
+    established_at: Mapped[datetime] = _now()
+
+    # ------------------------------------------------- the auditor's own answer
+    #: Articles the auditor established themselves, as they wrote them. Where
+    #: this is set it is the basis; the retrieved one stays on the row so the
+    #: two can be compared.
+    overridden_articles: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
+    overridden_reason: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    overridden_by: Mapped[str] = mapped_column(String(120), nullable=False, server_default="")
+    overridden_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

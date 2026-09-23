@@ -134,6 +134,38 @@ REGULATORY_ASSESSMENT = PromptTemplate(
     ),
 )
 
+REGULATORY_BASIS = PromptTemplate(
+    name="regulatory_basis",
+    version="1.0.0",
+    system_prompt=(
+        f"{_AUDITOR_ROLE}\n\n{_GROUNDING_RULES}\n\n"
+        "You are given one check this platform performs and the regulatory "
+        "extracts retrieved for it. Decide whether any of those extracts is the "
+        "provision the check is founded on - the rule that makes what it looks "
+        "for a requirement.\n\n"
+        "This is a question about the check, not about any taxpayer. You are not "
+        "deciding whether anybody complied, and there is no case in front of "
+        "you. Do not describe evidence, amounts or outcomes.\n\n"
+        "Return a JSON object with keys: verdict (exactly one of FOUNDS, "
+        "UNRELATED), requirement (what the provision requires, in its own terms, "
+        "or empty), reason (one or two sentences saying why it founds the check "
+        "or why nothing given does), and citations (array of citation "
+        "identifiers, copied exactly).\n\n"
+        "Answer FOUNDS only where an extract states the requirement the check "
+        "tests. An extract that shares vocabulary with the check, or that "
+        "concerns the same document or the same tax without imposing the "
+        "requirement, is UNRELATED - and saying so is the useful answer, not a "
+        "failure. Where you answer FOUNDS, cite every extract you relied on and "
+        "nothing else."
+    ),
+    user_prompt=(
+        "The check: {code} - {title}\n"
+        "What it tests: {asks}\n"
+        "What it is put to: {population}\n\n"
+        "Regulatory extracts retrieved for it:\n{context}"
+    ),
+)
+
 AUDIT_REPORT = PromptTemplate(
     name="audit_report",
     version="1.0.0",

@@ -240,7 +240,7 @@ def grade_assessment(
 
 
 # ------------------------------------------------------------------ answering
-def _validate_citations(raw: object, allowed: tuple[str, ...]) -> tuple[list[str], list[str]]:
+def validate_citations(raw: object, allowed: tuple[str, ...]) -> tuple[list[str], list[str]]:
     """Keeps the identifiers that were retrieved; reports the rest.
 
     This is the last gate before a citation reaches an auditor. A model that
@@ -259,7 +259,7 @@ def _validate_citations(raw: object, allowed: tuple[str, ...]) -> tuple[list[str
     return list(dict.fromkeys(kept)), list(dict.fromkeys(rejected))
 
 
-async def _complete(
+async def complete_grounded(
     llm: LLMService,
     template,
     *,
@@ -268,6 +268,13 @@ async def _complete(
     fields: dict,
     sources: tuple[str, ...] = (),
 ):
+    """One grounded call, with the identifiers it was given on the trace.
+
+    Public because it is the shape every grounded call takes, not only this
+    module's two: what a model may cite is recorded beside what it answered, so
+    a citation stored on a finding can be checked later against what could
+    possibly have produced it.
+    """
     result = await llm.complete(
         role=ModelRole.RAG_GENERATION,
         messages=template.render(**fields),
@@ -324,7 +331,7 @@ async def answer(
         reply.text = NO_SUPPORT
         return reply
 
-    payload, model = await _complete(
+    payload, model = await complete_grounded(
         llm,
         prompts.REGULATORY_RAG,
         case_id=request.case_id,
@@ -344,7 +351,7 @@ async def answer(
         )
         return reply
 
-    kept, rejected = _validate_citations(payload.get("citations"), package.citation_ids)
+    kept, rejected = validate_citations(payload.get("citations"), package.citation_ids)
     reply.text = str(payload.get("answer") or "").strip() or NO_SUPPORT
     reply.answered = bool(payload.get("answered", True)) and bool(kept)
     reply.citations = kept
@@ -407,7 +414,7 @@ async def assess(
         )
         return outcome
 
-    payload, model = await _complete(
+    payload, model = await complete_grounded(
         llm,
         prompts.REGULATORY_ASSESSMENT,
         case_id=request.case_id,
@@ -433,7 +440,7 @@ async def assess(
         )
         return outcome
 
-    kept, rejected = _validate_citations(payload.get("citations"), package.citation_ids)
+    kept, rejected = validate_citations(payload.get("citations"), package.citation_ids)
     outcome.issue = str(payload.get("issue") or request.query)
     outcome.regulatory_requirement = str(payload.get("regulatory_requirement") or "")
     outcome.assessment = str(payload.get("assessment") or "")
