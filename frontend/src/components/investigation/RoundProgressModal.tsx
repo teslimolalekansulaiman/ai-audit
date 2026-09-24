@@ -83,8 +83,15 @@ export function RoundProgressModal({ caseId, trigger, error, onClose }: Props) {
                   : 'Running the follow-up investigation'}
             </h2>
             <p className="mt-0.5 text-sm text-slate-500">
+              {/* It used to say "Nothing was recorded against the case", which
+                  was true when the round was a single transaction: anything
+                  that stopped it rolled the whole thing back. The round now
+                  commits each phase as it finishes, so that sentence became a
+                  false one - and the worse direction to be wrong in, because an
+                  auditor told nothing was saved re-runs work that was. What is
+                  on the case is what the list below ticked off. */}
               {error
-                ? 'Nothing was recorded against the case.'
+                ? 'It stopped part-way through. What it recorded before stopping is still on the case.'
                 : 'The checks are quick. Explaining each finding, reading the regulations against the file and reading the registers each take model calls, so those are the slow parts.'}
             </p>
           </div>
@@ -94,44 +101,62 @@ export function RoundProgressModal({ caseId, trigger, error, onClose }: Props) {
           <p className="mt-4 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700">
             {error}
           </p>
-        ) : (
-          <ol className="mt-5 space-y-3">
-            {steps.length === 0 ? (
-              <li className="flex items-center gap-3 text-sm text-slate-500">
-                <Spinner />
-                Starting.
-              </li>
-            ) : null}
+        ) : null}
 
-            {steps.map((step, index) => {
-              const isCurrent = index === steps.length - 1 && progress?.running !== false
-              return (
-                <li key={step.key} className="flex items-start gap-3 text-sm">
-                  {isCurrent ? (
-                    <Spinner />
-                  ) : (
-                    <span
-                      aria-hidden="true"
-                      className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-[10px] font-bold text-emerald-700"
-                    >
-                      ✓
-                    </span>
-                  )}
-                  <span className={`min-w-0 ${isCurrent ? 'text-slate-900' : 'text-slate-500'}`}>
-                    {step.label}
-                    {/* Only where the phase repeats: a count on a single
-                        operation would imply progress nobody measured. */}
-                    {step.total > 0 ? (
-                      <span className="ml-1 font-medium text-slate-500">
-                        — {step.done} of {step.total}
-                      </span>
-                    ) : null}
+        {/* Shown on the way through and after it stops, because the question
+            an auditor has changes but the answer does not: which phases ran.
+            The error branch used to replace this list with one sentence, so a
+            round that died in its last phase looked exactly like one that died
+            in its first - and with each phase now committing as it finishes,
+            that list is the record of what survived. */}
+        <ol className={steps.length === 0 && error ? 'hidden' : 'mt-5 space-y-3'}>
+          {steps.length === 0 && !error ? (
+            <li className="flex items-center gap-3 text-sm text-slate-500">
+              <Spinner />
+              Starting.
+            </li>
+          ) : null}
+
+          {steps.map((step, index) => {
+            const last = index === steps.length - 1
+            const stopped = last && !!error
+            const isCurrent = last && !error && progress?.running !== false
+            return (
+              <li key={step.key} className="flex items-start gap-3 text-sm">
+                {isCurrent ? (
+                  <Spinner />
+                ) : (
+                  <span
+                    aria-hidden="true"
+                    className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
+                      stopped ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'
+                    }`}
+                  >
+                    {stopped ? '×' : '✓'}
                   </span>
-                </li>
-              )
-            })}
-          </ol>
-        )}
+                )}
+                <span
+                  className={`min-w-0 ${isCurrent || stopped ? 'text-slate-900' : 'text-slate-500'}`}
+                >
+                  {step.label}
+                  {/* Only where the phase repeats: a count on a single
+                      operation would imply progress nobody measured. */}
+                  {step.total > 0 ? (
+                    <span className="ml-1 font-medium text-slate-500">
+                      — {step.done} of {step.total}
+                    </span>
+                  ) : null}
+                  {/* The phase it stopped in did not finish, so it did not
+                      commit. Saying so is the difference between the list
+                      being a record and being a guess. */}
+                  {stopped ? (
+                    <span className="ml-1 font-medium text-rose-700">— stopped here</span>
+                  ) : null}
+                </span>
+              </li>
+            )
+          })}
+        </ol>
 
         {steps.length > 0 && current?.total ? (
           <div className="mt-5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
