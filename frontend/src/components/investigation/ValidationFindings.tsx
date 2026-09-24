@@ -546,13 +546,16 @@ function CheckDetail({
  * offered no way to act, so the auditor had to leave, find the right tab and
  * re-describe what they had just read.
  *
- * Two routes, and the split is deliberate. Asking is the common one and lands
- * in the same letter as every other ask on the case. Taking it further opens a
- * question against the check rather than writing a finding here: a finding is
- * a conclusion, and this screen has reported figures, not tested an
- * explanation. The question goes where the confirm gate already lives, and
- * meets the challenger and the auditor's own decision on the way - which is
- * what confirming from here would have skipped.
+ * Three routes. Asking lands in the same letter as every other ask on the
+ * case. Confirming writes the finding from what the check already states -
+ * its name, what it found, the figures it measured and the limitations that
+ * qualify it - so the finding says what the check said rather than a sentence
+ * composed on the way, which is the version nobody can trace back to the rows.
+ *
+ * The period is the one field left empty. The check does not know what period
+ * a finding covers, and filling it with the audit period would be a guess this
+ * screen has no basis for - so it goes to the Findings tab for the auditor,
+ * along with everything else they may want to change.
  */
 function CheckDecision({
   caseId,
@@ -567,18 +570,43 @@ function CheckDecision({
   const [raised, setRaised] = useState<string | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
 
-  async function pursue() {
+  async function confirm() {
     setBusy(true)
     setProblem(null)
     try {
-      await investigationApi.raiseHypothesis(
-        caseId,
-        `${result.ruleCode}: ${result.summary || result.ruleName}`,
-      )
-      setRaised('Opened as a question on the Investigation panel, where it can be confirmed.')
+      await investigationApi.addFinding(caseId, {
+        // Every field here is copied from the check. Nothing is composed: a
+        // finding written from a check should say what the check said, and a
+        // sentence invented on the way is one nobody can trace back to the
+        // rows it came from.
+        title: result.ruleName,
+        statement: result.summary,
+        status: 'CONFIRMED',
+        category: result.category || null,
+        rationale: result.whatIsChecked,
+        amount: result.amountAffected,
+        vatImpact: result.vatImpact,
+        // The check does not know the finding's period. Left for the auditor
+        // rather than filled with the audit period, which would be a guess
+        // this screen has no basis for.
+        periodFrom: null,
+        periodTo: null,
+        relatedReference: result.ruleCode,
+        relatedDocumentId: null,
+        regulatoryReference: '',
+        regulationVersionId: null,
+        regulationArticle: '',
+        // What the file's own limitations say about it, carried across. A
+        // Critical qualified by an anonymised register is one fact and its
+        // artefact, and the finding has to arrive carrying both.
+        supportingEvidence: result.qualifiedBy,
+        attachmentDocumentIds: [],
+        auditorComment: '',
+      })
+      setRaised('Recorded as a confirmed finding. It is on the Findings tab, where it can be edited.')
       onActed()
     } catch (cause) {
-      setProblem(cause instanceof Error ? cause.message : 'The question was not opened.')
+      setProblem(cause instanceof Error ? cause.message : 'The finding was not recorded.')
     } finally {
       setBusy(false)
     }
@@ -595,9 +623,9 @@ function CheckDecision({
           type="button"
           className="btn-secondary py-1.5 text-xs"
           disabled={busy || raised !== null}
-          onClick={() => void pursue()}
+          onClick={() => void confirm()}
         >
-          {busy ? 'Opening…' : 'Take this further'}
+          {busy ? 'Recording…' : 'Confirm as a finding'}
         </button>
       </div>
       {raised ? (
