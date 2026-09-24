@@ -299,7 +299,7 @@ function NetPosition({ side, reading, caseId, round }: {
 }
 
 /** One half of the return: the consideration, and the tax charged on it. */
-function Side({ caseId, round, side }: {
+export function Side({ caseId, round, side }: {
   caseId: string
   round: number | null
   side: ReconciliationSide

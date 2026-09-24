@@ -1,40 +1,63 @@
 /**
- * Option B: everything the round produced, in one rail and one panel.
+ * Option B: the four analysis screens as one rail and one panel.
  *
- * The five analysis sections are the engines — Validation checks each line,
- * Reconciliation puts documents against each other, Completeness says how much
- * was reached, Readings settles what the file's own words mean, Investigation
- * opens questions of its own. All five are the same act: something was
- * noticed, here is what it rests on, what do you want to do about it. Working
- * them as five screens made an auditor assemble one case out of five pages.
+ * What this replaces, and why it was wrong.
  *
- * So this is one page with all six groups in the rail — the five, plus limits
- * of the file, which carry no severity at all. The panel holds one item and
- * **leads with the recommendation**: an auditor reading a row wants to know
- * what to do and why before they read the evidence for it, and a decision
- * panel at the bottom of a long page is one they scroll past.
+ * The first version of this page fetched a single endpoint that assembled a
+ * *summary* of everything the round produced - a rule's counts, twelve rows of
+ * a validation cause, a reconciliation's corners - and rendered that. It read
+ * as the same page as the four sections and it was not: a reading showed
+ * "55 awaiting you" and no way to settle one; a check showed its rows and no
+ * way to confirm it; an enquiry showed its prediction and none of the tool
+ * calls behind it; and the four buttons under "Recommended" were decoration
+ * with no handler on any of them. An auditor could read the case here and
+ * could not work it, which is worse than a second screen - it is a screen that
+ * looks like the first one and quietly does less.
  *
- * Only the middle block of the panel changes with the group. Rows for a
- * validation cause, the figures either side for a reconciliation, a coverage
- * bar for completeness, the question and its answers for a reading, the case
- * either way for an enquiry. Everything around it is the same every time,
- * which is what makes the page learnable rather than six pages in a coat.
+ * So this page no longer summarises anything. The rail is built from the same
+ * views the four sections fetch, and the panel renders **the section's own
+ * component** for whatever the rail selected: `RuleCard` for a reading, the
+ * validation screen's `DecisionDetail` / `CheckDetail` / `ObservationDetail`,
+ * `Side` for a reconciliation, `IssueDetailPanel` and `QuestionDetail` for the
+ * investigation. Everything an auditor can do on those screens - agree a
+ * reading, decide a cause, confirm a check as a finding, ask the taxpayer -
+ * they can do here, because it is the same code doing it.
  *
- * Nothing here decides anything. The severity, the recommended action and the
- * grouping are all computed on the server from what the round recorded, and
- * this renders them. It is added beside the five sections rather than
- * replacing them, so both can be worked on a real case before anybody commits.
+ * That is also what keeps the two from drifting. A second renderer for a
+ * validation check would be a second set of figures to keep true; there is one,
+ * and this page borrows it.
+ *
+ * Three things are the page's own:
+ *
+ *   the rail        one grammar for a box, whatever produced it
+ *   the order       scope first, then the verdicts - rule 2, on screen
+ *   the one button  finish the review, at the top, drafting the one letter
+ *
+ * Nothing here decides anything or computes any figure. Severity, exposure and
+ * the recommended action are all derived on the server from what the round
+ * recorded, and every one of them arrives on the view the section already uses.
  */
 
-import { useEffect, useMemo, useState } from 'react'
-import type { ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import { count, humanise, sar } from '../../investigation/display'
 import type {
-  FindingComparison, FindingCoverage, FindingEnquiry, FindingGrade, FindingItem,
-  FindingLimitation, FindingReading, FindingRows, FindingsPage,
+  DocumentKindOption, EvidenceView, ExceptionLogView, FlagRow, FlagsView, Hypothesis,
+  InvestigationView, ReadingRule, ReadingsView, Recommendation, ReconciliationSide,
+  ReconciliationView, SpecException, ValidationView,
 } from '../../investigation/types'
 import { StateNotice } from '../StateNotice'
+import { AskTaxpayer } from './AskTaxpayer'
+import { ColumnMapping } from './ColumnMapping'
+import { IssueDetailPanel } from './IssueDetailPanel'
+import { QuestionDetail } from './QuestionsPanel'
+import { ReviewProgress } from './InvestigationSection'
+import { RuleCard } from './ReadingsTab'
+import { Side } from './ReconciliationTab'
+import { CompletenessPanel } from './ValidationTab'
+import { CheckDetail, DecisionDetail, ObservationDetail } from './ValidationFindings'
+import { observationUnder, validationGroups } from './validationRail'
+import type { ValidationRow } from './validationRail'
 
 /** Words, not icons. The rail carries no colour blocks at all. */
 const SEVERITY_WORD: Record<string, string> = {
@@ -45,113 +68,237 @@ const SEVERITY_WORD: Record<string, string> = {
   INFO: 'text-slate-500',
 }
 
-/** What the four recommended actions are called on a button. */
-const ACTION_LABEL: Record<string, string> = {
-  CONFIRM_FINDING: 'Confirm as a finding',
-  NOT_A_FINDING: 'Not a finding',
-  ASK_FOR_DOCUMENT: 'Ask for a document',
-  ASK_FOR_INFORMATION: 'Ask for information',
-  AWAIT_REPLY: 'Already asked — waiting',
+/**
+ * One thing on the rail, and what the panel renders for it.
+ *
+ * Discriminated by what produced it rather than by what it looks like, because
+ * the panel's job is to hand it back to the component that knows how to draw
+ * it. A box carries no rendering of its own beyond the rail row.
+ */
+type Box =
+  | { kind: 'reading'; id: string; rule: ReadingRule }
+  | { kind: 'scope'; id: string }
+  | { kind: 'validation'; id: string; row: ValidationRow }
+  | { kind: 'comparison'; id: string; side: ReconciliationSide }
+  | { kind: 'issue'; id: string; flag: FlagRow }
+  | { kind: 'question'; id: string; hypothesis: Hypothesis }
+
+/** A run of boxes under one heading. Several of these make a section. */
+interface Rung {
+  key: string
+  label: string
+  /** The count, or whatever else the heading says about the run. */
+  note: string
+  boxes: Box[]
 }
 
-/** The auditor's four, in the order the panel offers them. */
-const ACTIONS = ['ASK_FOR_INFORMATION', 'ASK_FOR_DOCUMENT', 'CONFIRM_FINDING', 'NOT_A_FINDING']
-
-const STATE_LABEL: Record<string, string> = {
-  TO_DECIDE: 'to decide',
-  ASKED: 'asked, waiting',
-  DECIDED: 'decided',
+/** One of the four engines, and every box it produced. */
+interface Section {
+  key: string
+  label: string
+  blurb: string
+  rungs: Rung[]
 }
 
-export function OptionBFindings({ caseId, round }: { caseId: string; round: number | null }) {
-  // One piece of state carrying what it was fetched for, rather than three
-  // cleared synchronously when the case or round changes. Clearing inside the
-  // effect starts a second render before the first has painted, and leaves the
-  // previous case's page on screen for a frame if the clear is ever forgotten.
-  // Comparing the key instead makes "stale" a derived fact.
-  const key = `${caseId}:${round ?? ''}`
+/** How a box reads on the rail: one grammar, whatever produced it. */
+interface Line {
+  title: string
+  reference: string
+  under: string
+  figure: string
+  /** The word at the end. Null where the source grades nothing. */
+  severity: string | null
+  /** What kind of thing it is, in a word. */
+  what: string
+}
+
+export function OptionBFindings({
+  caseId,
+  round,
+  validation,
+  exceptions,
+  reconciliation,
+  flags,
+  questions,
+  evidence,
+  kindOptions = [],
+  onRefresh,
+  onGoToCorrespondence,
+  onGoToFindings,
+}: {
+  caseId: string
+  round: number | null
+  /*
+   * The six views the tab already loaded, passed down rather than fetched
+   * again.
+   *
+   * Not only to save six requests. The exception log *re-runs the rulebook*
+   * and writes its findings, so two callers asking for it at the same moment
+   * race each other into a unique-constraint violation and one of them gets a
+   * 500. Fetching it here made this page the second caller every time it was
+   * opened, because the tab's own load runs whichever section is showing.
+   */
+  validation: ValidationView | null
+  exceptions: ExceptionLogView | null
+  reconciliation: ReconciliationView | null
+  flags: FlagsView | null
+  questions: InvestigationView | null
+  evidence: EvidenceView | null
+  /** For the document picker behind "ask for a document" on an issue. Held by
+   *  the workspace already, so it is passed rather than fetched again. */
+  kindOptions?: DocumentKindOption[]
+  onRefresh: () => void
+  /** Where the letter the review drafts is read, and where a decided issue is
+   *  written up. Both are what an auditor does next once the review is done. */
+  onGoToCorrespondence?: () => void
+  onGoToFindings?: () => void
+}) {
+  // One piece of state carrying which case it was fetched for, rather than one
+  // cleared synchronously when the case changes. Comparing the case id makes
+  // "stale" a derived fact, so the previous case's readings can never be on
+  // screen for a frame because somebody forgot a clear.
   const [loaded, setLoaded] = useState<{
-    key: string
-    page: FindingsPage | null
+    forCase: string
+    readings: ReadingsView | null
     error: string | null
-  }>({ key: '', page: null, error: null })
+  }>({ forCase: '', readings: null, error: null })
   const [picked, setPicked] = useState<string | null>(null)
+  /** Bumped by anything that settles a reading, to fetch them again. */
+  const [generation, setGeneration] = useState(0)
 
+  // The one view the tab does not already hold. Nothing here swallows a
+  // rejection into an empty view: a null renders as "Loading", so a failed
+  // fetch would sit there claiming to still be working - the screen's version
+  // of a check reporting nothing because it never looked.
   useEffect(() => {
     let live = true
     investigationApi
-      .findingsPage(caseId, round)
-      .then((value) => live && setLoaded({ key, page: value, error: null }))
+      .readings(caseId)
+      .then((readings) => live && setLoaded({ forCase: caseId, readings, error: null }))
       .catch((cause: unknown) => {
         if (!live) return
         const message = cause instanceof Error ? cause.message : 'Could not build the page.'
-        setLoaded({ key, page: null, error: message })
+        setLoaded({ forCase: caseId, readings: null, error: message })
       })
     return () => {
       live = false
     }
-  }, [caseId, round, key])
+  }, [caseId, generation])
 
-  const fresh = loaded.key === key
-  const page = fresh ? loaded.page : null
+  const fresh = loaded.forCase === caseId
   const error = fresh ? loaded.error : null
+  const readings = fresh ? loaded.readings : null
+  // Memoised on the seven, not rebuilt every render: it is what the rail is
+  // derived from, and a new object each time makes that derivation run on
+  // every keystroke in a composer three components down.
+  const views = useMemo<Views | null>(
+    () =>
+      readings && validation && exceptions && reconciliation && flags && questions && evidence
+        ? { readings, validation, exceptions, reconciliation, flags, questions, evidence }
+        : null,
+    [readings, validation, exceptions, reconciliation, flags, questions, evidence],
+  )
 
-  const flat = useMemo(() => (page?.groups ?? []).flatMap((group) => group.items), [page])
-  // Falling back to the first item is also what recovers from a stale
+  /* Anything recorded from the panel changes what the rail says about it - a
+     settled reading, a decided cause, a confirmed check - so the readings are
+     fetched again and the tab is told, which reloads the six it holds. The tab
+     badges come from the same call: an auditor who settles twenty readings and
+     watches the counts stay put concludes nothing was recorded. */
+  const recorded = useCallback(() => {
+    setGeneration((value) => value + 1)
+    onRefresh()
+  }, [onRefresh])
+
+  const sections = useMemo(() => (views === null ? [] : assemble(views)), [views])
+  const flat = useMemo(() => sections.flatMap((s) => s.rungs.flatMap((r) => r.boxes)), [sections])
+  // Falling back to the first box is also what recovers from a stale
   // selection: a key from the previous round names nothing in this one.
-  const current = flat.find((item) => item.key === picked) ?? flat[0] ?? null
+  const current = flat.find((box) => box.id === picked) ?? flat[0] ?? null
 
   if (error) return <StateNotice tone="error" title="Could not load" message={error} />
-  if (page === null) {
+  if (views === null) {
     return <StateNotice tone="loading" title="Building the page" message="Reading what this round produced." />
   }
 
+  const decided = views.flags.flags.filter((flag) => flag.status !== 'OPEN').length
+
   return (
     <div className="space-y-3">
-      <Header page={page} />
+      {/* The one button that ends the review, at the top of the page the
+          review is done on. It used to be halfway down the Investigation
+          section, under however many issues that case happened to have. */}
+      <ReviewProgress
+        caseId={caseId}
+        reload={decided + generation}
+        onCompleted={recorded}
+        onGoToCorrespondence={onGoToCorrespondence}
+        onGoToFindings={onGoToFindings}
+      />
+
+      <Header views={views} boxes={flat.length} />
 
       {flat.length === 0 ? (
         <StateNotice
           tone="empty"
           title="Nothing has been analysed yet"
-          message="Attach the taxpayer's documents and run a round. Every group below stays on the rail whether or not it has anything in it, so an empty one means the checks found nothing rather than that they were never offered."
+          message="Attach the taxpayer's documents and run a round. Every section below stays on the rail whether or not it has anything in it, so an empty one means the checks found nothing rather than that they were never offered."
         />
       ) : (
         <div className="flex flex-col gap-4 lg:flex-row">
-          <nav className="w-full shrink-0 overflow-hidden rounded-xl border border-sand-rule bg-white lg:w-[27rem]">
-            {page.groups.map((group) => (
-              <div key={group.source}>
+          <nav className="w-full shrink-0 overflow-hidden rounded-xl border border-sand-rule bg-white lg:sticky lg:top-4 lg:max-h-[calc(100vh-6rem)] lg:w-[27rem] lg:overflow-y-auto">
+            {sections.map((section) => (
+              <div key={section.key}>
                 <div className="border-y border-sand-rule bg-sand-soft px-4 py-2 first:border-t-0">
                   <div className="flex items-baseline justify-between gap-3">
                     <span className="text-[11px] font-semibold tracking-wider text-ink-soft uppercase">
-                      {group.label}
+                      {section.label}
                     </span>
                     <span className="font-mono text-[11px] text-ink-muted">
-                      {group.items.length === 0
-                        ? 'nothing'
-                        : Number(group.taxAtRisk) > 0
-                          ? `${count(group.items.length)} · SAR ${sar(group.taxAtRisk)}`
-                          : count(group.items.length)}
+                      {count(section.rungs.reduce((n, rung) => n + rung.boxes.length, 0))}
                     </span>
                   </div>
-                  <p className="mt-0.5 text-[11px] leading-snug text-ink-faint">{group.blurb}</p>
+                  <p className="mt-0.5 text-[11px] leading-snug text-ink-faint">{section.blurb}</p>
                 </div>
-                <ul>
-                  {group.items.map((item) => (
-                    <RailRow
-                      key={item.key}
-                      item={item}
-                      selected={item.key === current?.key}
-                      onPick={() => setPicked(item.key)}
-                    />
-                  ))}
-                </ul>
+                {section.rungs.map((rung) => (
+                  <div key={rung.key}>
+                    {/* A sub-heading only where the section has more than one
+                        run under it. On a section with one it would repeat the
+                        heading above it. */}
+                    {section.rungs.length > 1 ? (
+                      <div className="flex items-baseline justify-between gap-3 bg-white px-4 pt-2.5 pb-1">
+                        <span className="text-[10.5px] font-semibold tracking-wide text-ink-muted">
+                          {rung.label}
+                        </span>
+                        <span className="font-mono text-[10.5px] text-ink-faint">{rung.note}</span>
+                      </div>
+                    ) : null}
+                    <ul>
+                      {rung.boxes.map((box) => (
+                        <RailRow
+                          key={box.id}
+                          box={box}
+                          selected={box.id === current?.id}
+                          onPick={() => setPicked(box.id)}
+                        />
+                      ))}
+                    </ul>
+                  </div>
+                ))}
               </div>
             ))}
           </nav>
 
-          <div className="min-w-0 flex-1 rounded-xl border border-sand-rule bg-white p-6">
-            {current === null ? null : <Panel item={current} />}
+          <div className="min-w-0 flex-1">
+            {current === null ? null : (
+              <Panel
+                caseId={caseId}
+                round={round}
+                box={current}
+                views={views}
+                kindOptions={kindOptions}
+                onRecorded={recorded}
+              />
+            )}
           </div>
         </div>
       )}
@@ -159,52 +306,179 @@ export function OptionBFindings({ caseId, round }: { caseId: string; round: numb
   )
 }
 
-/** What the page is about, and the three buttons that open work of their own. */
-function Header({ page }: { page: FindingsPage }) {
-  const unstated = page.counts.figuresUnstated ?? 0
-  return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h2 className="text-sm font-semibold text-ink">Findings</h2>
-          <p className="mt-0.5 text-xs text-ink-muted">
-            {count(page.counts.toDecide ?? 0)} to decide · {count(page.counts.asked ?? 0)} asked ·{' '}
-            {count(page.counts.decided ?? 0)} decided
-            {page.roundNumber ? ` · round ${page.roundNumber}` : ''}
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[11px] font-semibold tracking-wider text-ink-faint uppercase">
-            Tax in question
-          </span>
-          <span className="font-mono text-base font-semibold text-ink tabular-nums">
-            SAR {sar(page.taxAtRisk)}
-          </span>
-        </div>
-      </div>
+/** Everything the four sections read, fetched once for the page. */
+interface Views {
+  readings: ReadingsView
+  validation: ValidationView
+  exceptions: ExceptionLogView
+  reconciliation: ReconciliationView
+  flags: FlagsView
+  questions: InvestigationView
+  evidence: EvidenceView
+}
 
-      {/*
-        Said on the page rather than left for somebody to work out. The exposure
-        axis of the grade can only run on a figure whose units are stated, and
-        most rules do not state them — so most of this page is graded on
-        certainty alone. A page that hid that would be claiming a precision the
-        engine has not got.
-      */}
-      {unstated > 0 ? (
-        <p className="rounded-lg bg-sand-soft px-3 py-2 text-xs text-ink-soft">
-          {count(unstated)} item(s) carry a figure the rule that raised it did not say the units of.
-          They are shown and they are not read as a share of the period's tax, so their severity
-          rests on what was established rather than on how much.
+/**
+ * The rail, from the same views the four sections render.
+ *
+ * Order is the argument. Scope comes first inside Validation because a verdict
+ * is only ever a statement about the columns that were there to read, and a
+ * screen that puts "how far this round reached" last has already invited the
+ * reading it exists to prevent.
+ */
+function assemble(views: Views): Section[] {
+  const sections: Section[] = []
+
+  const rules = views.readings.rules
+  if (rules.length > 0) {
+    sections.push({
+      key: 'readings',
+      label: 'Readings',
+      blurb: 'Rules that reach their answer by reading the file’s own words. Each waits on you.',
+      rungs: [{
+        key: 'rules',
+        label: 'Rules',
+        note: count(rules.length),
+        boxes: rules.map((rule) => ({ kind: 'reading', id: `r:${rule.number}`, rule })),
+      }],
+    })
+  }
+
+  const live = (views.exceptions.issues ?? []).filter((issue) => issue.stillPresent)
+  // Every verdict on one rail, because this page's separation is by engine
+  // rather than by outcome: what passed and what could not run are two of the
+  // three things a check can say, and a page that files them behind a tab is a
+  // page where a green screen and an untested column look the same.
+  const groups = validationGroups(
+    views.validation.sections,
+    live,
+    views.exceptions.observations ?? [],
+    'all',
+  )
+  // Scope leads, because a verdict is only ever a statement about the columns
+  // that were there to read - and it is a box rather than a banner so it can
+  // carry the full panel the validation screen folds away. Absent where there
+  // is nothing to say: an empty scope box would be its own false pass.
+  const rungs: Rung[] = []
+  const scope = views.validation.completeness
+  if (scope.datasets.length > 0 || scope.checksTotal > 0) {
+    rungs.push({
+      key: 'scope',
+      label: 'How far this round reached',
+      note: `${count(scope.checksRan)} of ${count(scope.checksTotal)} ran`,
+      boxes: [{ kind: 'scope', id: 'v:scope' }],
+    })
+  }
+  for (const group of groups) {
+    rungs.push({
+      key: `v:${group.key}`,
+      label: group.label,
+      // What reached a verdict, out of what is listed. The validation screen
+      // says "4 of 13" because its tab already fixed the verdict; here every
+      // verdict is on one rail, so a group where nothing ran has to say so -
+      // "5 of 0" is the arithmetic of a screen that has lost track of which
+      // number is which.
+      note: group.key === 'decisions'
+        ? `${count(group.rows.length)} open`
+        : group.ran === 0
+          ? 'none ran'
+          : group.ran === group.rows.length
+            ? `${count(group.ran)} ran`
+            : `${group.ran} of ${count(group.rows.length)} ran`,
+      boxes: group.rows.map((row) => ({ kind: 'validation', id: `v:${row.id}`, row })),
+    })
+  }
+  if (rungs.length > 0) {
+    sections.push({
+      key: 'validation',
+      label: 'Validation',
+      blurb: 'Every check this round ran, line by line: what did not pass, what passed, what could not.',
+      rungs,
+    })
+  }
+
+  // The net position is off this page for the same reason it is off the
+  // reconciliation tab: it nets a sales difference against a purchase one and
+  // presents the result as a comparison, which it is not.
+  const halves = (views.reconciliation.sides ?? []).filter((side) => side.side !== 'OVERVIEW')
+  if (halves.length > 0) {
+    sections.push({
+      key: 'reconciliation',
+      label: 'Reconciliation',
+      blurb: 'What the return declares, against what the documents support. One box per comparison.',
+      rungs: [{
+        key: 'sides',
+        label: 'Comparisons',
+        note: count(halves.length),
+        boxes: halves.map((side) => ({ kind: 'comparison', id: `x:${side.side}`, side })),
+      }],
+    })
+  }
+
+  const investigation: Rung[] = []
+  if (views.flags.flags.length > 0) {
+    investigation.push({
+      key: 'issues',
+      label: 'Issues to decide',
+      note: count(views.flags.flags.length),
+      boxes: views.flags.flags.map((flag) => ({ kind: 'issue', id: `f:${flag.flagId}`, flag })),
+    })
+  }
+  if (views.questions.hypotheses.length > 0) {
+    investigation.push({
+      key: 'questions',
+      label: 'Extra observations',
+      note: count(views.questions.hypotheses.length),
+      boxes: views.questions.hypotheses.map((hypothesis) => ({
+        kind: 'question', id: `q:${hypothesis.id}`, hypothesis,
+      })),
+    })
+  }
+  if (investigation.length > 0) {
+    sections.push({
+      key: 'investigation',
+      label: 'Investigation',
+      blurb: 'One row per cause, however many checks fired on it — and what no check looks for.',
+      rungs: investigation,
+    })
+  }
+
+  return sections
+}
+
+/** What the page is about, before any of it. */
+function Header({ views, boxes }: { views: Views; boxes: number }) {
+  const exposure = views.flags.flags.reduce(
+    (total, flag) => total + Math.abs(Number(flag.vatImpact ?? 0)), 0,
+  )
+  const waiting = views.readings.rules.reduce(
+    (sum, rule) => sum + rule.questions.reduce((n, question) => n + question.awaiting, 0), 0,
+  )
+
+  return (
+    <div className="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <h2 className="text-sm font-semibold text-ink">Findings</h2>
+        <p className="mt-0.5 text-xs text-ink-muted">
+          {count(boxes)} item(s) across the four sections · {count(views.flags.flags.length)}{' '}
+          issue(s) to decide · {count(waiting)} reading(s) awaiting you
+          {views.validation.roundNumber ? ` · round ${views.validation.roundNumber}` : ''}
         </p>
-      ) : null}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-[11px] font-semibold tracking-wider text-ink-faint uppercase">
+          VAT under review
+        </span>
+        <span className="font-mono text-base font-semibold text-ink tabular-nums">
+          {exposure > 0 ? `SAR ${sar(String(exposure))}` : 'not calculable'}
+        </span>
+      </div>
     </div>
   )
 }
 
 /** One row. No icon, no colour block — the severity is a word at the end. */
-function RailRow({
-  item, selected, onPick,
-}: { item: FindingItem; selected: boolean; onPick: () => void }) {
+function RailRow({ box, selected, onPick }: { box: Box; selected: boolean; onPick: () => void }) {
+  const line = reads(box)
   return (
     <li>
       <button
@@ -215,472 +489,310 @@ function RailRow({
           selected ? 'bg-teal-soft' : 'bg-white hover:bg-sand-paper'
         }`}
       >
-        <span className="block text-[13px] font-medium text-ink">{item.title}</span>
+        <span className="block text-[13px] font-medium text-ink">{line.title}</span>
         <span className="mt-1 flex items-baseline gap-2">
-          {item.atStake ? (
+          {line.figure ? (
             <span className="font-mono text-[11.5px] font-semibold text-ink-soft tabular-nums">
-              SAR {sar(item.atStake)}
+              SAR {line.figure}
             </span>
           ) : null}
-          <span className="font-mono text-[10.5px] text-ink-faint">{item.reference}</span>
+          <span className="truncate font-mono text-[10.5px] text-ink-faint">
+            {line.reference}
+            {line.under ? ` · ${line.under}` : ''}
+          </span>
           <span className="flex-1" />
-          <span className="text-[10px] font-semibold tracking-wider text-ink-faint uppercase">
-            {item.kind === 'OBSERVATION' ? 'Observation' : item.kind === 'FINDING' ? 'Finding' : 'Signal'}
+          <span className="shrink-0 text-[10px] font-semibold tracking-wider text-ink-faint uppercase">
+            {line.what}
           </span>
-          <span
-            className={`text-[10px] font-bold tracking-wider uppercase ${
-              item.grade.severity ? SEVERITY_WORD[item.grade.severity] : 'text-ink-faint'
-            }`}
-          >
-            {item.grade.severity ?? 'not graded'}
-          </span>
+          {line.severity ? (
+            <span
+              className={`shrink-0 text-[10px] font-bold tracking-wider uppercase ${
+                SEVERITY_WORD[line.severity] ?? 'text-ink-faint'
+              }`}
+            >
+              {line.severity}
+            </span>
+          ) : null}
         </span>
       </button>
     </li>
   )
 }
 
-/** The panel: what it is, what to do, the evidence, and why it is graded so. */
-function Panel({ item }: { item: FindingItem }) {
-  return (
-    <div className="space-y-5">
-      <div className="flex items-start justify-between gap-5">
-        <div className="min-w-0">
-          <p className="text-[10.5px] font-bold tracking-wider text-teal-ink uppercase">
-            {humanise(item.source)} · {item.kind === 'OBSERVATION' ? 'observation' : item.kind.toLowerCase()} ·{' '}
-            {STATE_LABEL[item.state] ?? humanise(item.state)}
-          </p>
-          <h3 className="mt-1 text-lg font-semibold text-ink">{item.title}</h3>
-          {item.subtitle ? <p className="mt-1 text-sm text-ink-muted">{item.subtitle}</p> : null}
-        </div>
-        <div className="shrink-0 text-right">
-          <div className="font-mono text-[11px] text-ink-faint">{item.reference}</div>
-          <div
-            className={`mt-1 text-[11px] font-bold tracking-wider uppercase ${
-              item.grade.severity ? SEVERITY_WORD[item.grade.severity] : 'text-ink-faint'
-            }`}
-          >
-            {item.grade.severity ?? 'not graded'}
-          </div>
-        </div>
-      </div>
-
-      {/* The decision leads. An auditor wants to know what to do and why
-          before they read the evidence for it, not after a table. */}
-      {item.advice ? <Recommended item={item} /> : null}
-
-      <Figures item={item} />
-
-      {item.shows ? <Shows shows={item.shows} /> : null}
-
-      <div className="grid gap-4 lg:grid-cols-2">
-        {item.settlesIt.length > 0 ? (
-          <Block label="What would settle it">
-            <ul className="list-disc space-y-1 pl-4">
-              {item.settlesIt.map((line) => (
-                <li key={line}>{line}</li>
-              ))}
-            </ul>
-            {item.documents.length > 0 ? (
-              <p className="mt-2 text-xs text-ink-muted">
-                Documents that would answer it: {item.documents.join(', ')}.
-              </p>
-            ) : null}
-          </Block>
-        ) : null}
-        <Why grade={item.grade} />
-      </div>
-    </div>
-  )
-}
-
-/** The recommended action, its reason, and the four buttons. */
-function Recommended({ item }: { item: FindingItem }) {
-  const advice = item.advice
-  if (advice === null) return null
-  const waiting = advice.action === 'AWAIT_REPLY'
-
-  return (
-    <div className="rounded-xl border border-teal-200 bg-teal-soft px-5 py-4">
-      <div className="flex flex-wrap items-baseline gap-2">
-        <span className="text-[10.5px] font-bold tracking-wider text-teal-ink uppercase">
-          {waiting ? 'Nothing to do yet' : 'Recommended'}
-        </span>
-        <span className="text-sm font-semibold text-ink">{ACTION_LABEL[advice.action] ?? advice.action}</span>
-      </div>
-      <p className="mt-1.5 text-[13px] leading-relaxed text-ink-soft">{advice.because}</p>
-
-      <div className="mt-3 flex flex-wrap gap-2">
-        {ACTIONS.map((action) => (
-          <button
-            key={action}
-            type="button"
-            className={`rounded-lg px-3.5 py-2 text-[13px] font-semibold transition ${
-              action === advice.action
-                ? 'bg-teal-ink text-white hover:bg-ink'
-                : 'border border-slate-300 bg-white text-ink-soft hover:bg-slate-50'
-            }`}
-          >
-            {ACTION_LABEL[action]}
-          </button>
-        ))}
-      </div>
-    </div>
-  )
-}
-
-/** The figure, and what it measures — never a bare number. */
-function Figures({ item }: { item: FindingItem }) {
-  const { grade } = item
-  if (item.atStake === null && grade.coverage === null) return null
-
-  const measures =
-    item.measures === 'tax'
-      ? 'tax in question'
-      : item.measures === 'base'
-        ? 'consideration, not the tax on it'
-        : item.measures === 'movement'
-          ? 'a movement in the books'
-          : 'units not stated by the rule'
-
-  return (
-    <div className="flex flex-wrap gap-3">
-      {item.atStake !== null ? (
-        <Tile label={measures} value={`SAR ${sar(item.atStake)}`} />
-      ) : null}
-      {grade.share !== null ? <Tile label="share of net VAT" value={`${grade.share}%`} /> : null}
-      {grade.coverage !== null ? (
-        <Tile label="of the population read" value={`${grade.coverage}%`} />
-      ) : null}
-    </div>
-  )
-}
-
-function Tile({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="min-w-[10rem] flex-1 rounded-lg border border-sand-rule bg-sand-paper px-4 py-2.5">
-      <div className="text-[10.5px] font-semibold tracking-wider text-ink-faint uppercase">{label}</div>
-      <div className="mt-0.5 font-mono text-lg font-semibold text-ink tabular-nums">{value}</div>
-    </div>
-  )
-}
-
-/** Why it is graded the way it is, in the grade's own words. */
-function Why({ grade }: { grade: FindingGrade }) {
-  return (
-    <Block label={grade.severity ? `Why this is ${humanise(grade.severity)}` : 'Why this is not graded'}>
-      {grade.ungradedBecause ? <p className="mb-2 text-ink">{grade.ungradedBecause}</p> : null}
-      <ul className="space-y-1">
-        {grade.because.map((line) => (
-          <li key={line}>{line}</li>
-        ))}
-      </ul>
-    </Block>
-  )
-}
-
-function Block({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <section className="rounded-xl border border-sand-rule bg-sand-paper px-5 py-4">
-      <h4 className="text-[10.5px] font-bold tracking-wider text-ink-faint uppercase">{label}</h4>
-      <div className="mt-2 text-[13px] leading-relaxed text-ink-soft">{children}</div>
-    </section>
-  )
-}
-
-/** The one part that changes with the group. */
-function Shows({ shows }: { shows: NonNullable<FindingItem['shows']> }) {
-  switch (shows.kind) {
-    case 'ROWS':
-      return <RowsBlock shows={shows} />
-    case 'COMPARISON':
-      return <ComparisonBlock shows={shows} />
-    case 'COVERAGE':
-      return <CoverageBlock shows={shows} />
-    case 'READING':
-      return <ReadingBlock shows={shows} />
-    case 'ENQUIRY':
-      return <EnquiryBlock shows={shows} />
-    case 'LIMITATION':
-      return <LimitationBlock shows={shows} />
+/** How each source's box reads on the one rail. */
+function reads(box: Box): Line {
+  switch (box.kind) {
+    case 'reading': {
+      const awaiting = box.rule.questions.reduce((n, question) => n + question.awaiting, 0)
+      const blocked = box.rule.questions.every((question) => !question.available)
+      return {
+        title: `Rule ${box.rule.number} — ${box.rule.title}`,
+        reference: box.rule.article || box.rule.instrument || 'no provision recorded',
+        under: blocked
+          ? 'waiting on a document'
+          : awaiting > 0
+            ? `${count(awaiting)} awaiting you`
+            : 'agreed',
+        figure: '',
+        severity: null,
+        what: 'Reading',
+      }
+    }
+    case 'scope':
+      return {
+        title: 'How far this round reached',
+        reference: 'scope',
+        under: 'what each file supplied, and the column mapping',
+        figure: '',
+        severity: null,
+        what: 'Scope',
+      }
+    case 'validation':
+      return validationLine(box.row)
+    case 'comparison': {
+      const gap = box.side.unexplainedVat === null ? null : Number(box.side.unexplainedVat)
+      return {
+        title: box.side.label,
+        reference: `${count(box.side.entries.length)} comparison(s)`,
+        // A magnitude beside the word, the way the side's own chip states it:
+        // which way it points is in the reading on the panel, and
+        // "SAR -27,000.00 difference" reads as a negative difference rather
+        // than as a direction.
+        under: gap === null
+          ? 'nothing to compare'
+          : Math.abs(gap) < 1
+            ? 'reconciles'
+            : 'difference',
+        figure: gap === null || Math.abs(gap) < 1 ? '' : sar(String(Math.abs(gap))),
+        severity: null,
+        what: 'Comparison',
+      }
+    }
+    case 'issue':
+      return {
+        title: box.flag.title,
+        reference: box.flag.flagCode,
+        under: `${count(box.flag.recordsAffected)} record(s) · ${humanise(box.flag.status)}`,
+        figure: box.flag.vatImpact ? sar(box.flag.vatImpact) : '',
+        severity: box.flag.severity,
+        what: 'Issue',
+      }
+    case 'question':
+      return {
+        title: box.hypothesis.statement || box.hypothesis.signalStatement,
+        reference: humanise(box.hypothesis.origin),
+        under: humanise(box.hypothesis.state),
+        figure: box.hypothesis.amountAtStake ? sar(box.hypothesis.amountAtStake) : '',
+        // A priority is not a severity, and the rail says so by leaving the
+        // column empty rather than borrowing the word. An observation is a
+        // reason to look; nothing has been established about it.
+        severity: null,
+        what: 'Observation',
+      }
   }
 }
 
-/** Validation: the transactions it is about, named rather than counted. */
-function RowsBlock({ shows }: { shows: FindingRows }) {
-  if (shows.rows.length === 0) return null
-  return (
-    <section className="overflow-hidden rounded-xl border border-sand-rule">
-      <div className="flex items-baseline justify-between gap-3 border-b border-sand-rule bg-sand-soft px-4 py-2">
-        <span className="text-[10.5px] font-bold tracking-wider text-ink-faint uppercase">
-          The transactions it is about
-        </span>
-        <span className="font-mono text-[11px] text-ink-muted">
-          {shows.rows.length < shows.total
-            ? `${count(shows.rows.length)} of ${count(shows.total)}`
-            : count(shows.total)}
-        </span>
-      </div>
-      <div className="overflow-x-auto">
-        <table className="w-full text-[12.5px]">
-          <thead className="bg-white">
-            <tr>
-              {shows.columns.map((column) => (
-                <th
-                  key={column}
-                  scope="col"
-                  className="px-4 py-2 text-left text-[10px] font-semibold tracking-wider text-ink-faint uppercase"
-                >
-                  {column}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-sand-rule/60">
-            {shows.rows.map((row, index) => (
-              <tr key={`${row[1] ?? ''}-${index}`} className="bg-white">
-                {row.map((cell, cellIndex) => (
-                  <td
-                    key={cellIndex}
-                    className={`px-4 py-2 text-ink-soft ${
-                      cellIndex === row.length - 1 ? 'text-right font-mono tabular-nums' : ''
-                    }`}
-                  >
-                    {cell}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </section>
-  )
+function validationLine(row: ValidationRow): Line {
+  if (row.kind === 'decision') {
+    return {
+      title: row.issue.headline,
+      reference: row.issue.ruleId,
+      under: `${count(row.issue.count)} transaction(s)`,
+      figure: row.issue.exposure ? sar(row.issue.exposure) : '',
+      severity: row.issue.severity,
+      what: 'Cause',
+    }
+  }
+  if (row.kind === 'observation') {
+    return {
+      title: row.observation.statement,
+      reference: humanise(row.observation.kind),
+      under: observationUnder(row.observation),
+      figure: '',
+      // A property of the file carries no severity, because it is not about
+      // the taxpayer. Rule 2b, on the rail.
+      severity: null,
+      what: 'About the file',
+    }
+  }
+  const notRun = row.result.status === 'NOT_RUN'
+  const passed = row.result.status === 'PASSED' || row.result.status === 'PASS_WITH_TOLERANCE'
+  return {
+    title: row.result.ruleName,
+    reference: row.result.ruleCode,
+    under: notRun
+      ? 'did not run'
+      : `${row.group} · ${count(row.result.recordsEvaluated)} row(s) read`,
+    figure: row.result.vatImpact ? sar(row.result.vatImpact) : '',
+    // A pass and a check that could not look both say "not graded", and the
+    // word beside them says which. Severity is only ever about a failure.
+    severity: notRun || passed ? null : row.result.severity,
+    what: notRun ? 'Did not run' : passed ? 'Passed' : 'Did not pass',
+  }
 }
 
-/** Reconciliation: the figures either side, and what separates them. */
-function ComparisonBlock({ shows }: { shows: FindingComparison }) {
-  return (
-    <section className="space-y-3">
-      <div className="flex flex-wrap items-stretch gap-3">
-        {shows.corners.map((corner) => (
-          <div
-            key={corner.label}
-            className="min-w-[12rem] flex-1 rounded-xl border border-sand-rule bg-white px-4 py-3"
-          >
-            <div className="text-[10.5px] font-semibold tracking-wider text-ink-faint uppercase">
-              {corner.label}
-            </div>
-            <div className="mt-1 font-mono text-lg font-semibold text-ink tabular-nums">
-              {corner.figure === null ? '—' : `SAR ${sar(corner.figure)}`}
-            </div>
-            {corner.source ? <div className="text-[11px] text-ink-faint">{corner.source}</div> : null}
-          </div>
-        ))}
-      </div>
+/**
+ * The selected box, drawn by the section that owns it.
+ *
+ * Every branch here hands off. Nothing in this file renders a figure, a
+ * verdict or a decision control of its own: the components below are the ones
+ * the four sections render, and that is the whole point of the page.
+ */
+function Panel({
+  caseId, round, box, views, kindOptions, onRecorded,
+}: {
+  caseId: string
+  round: number | null
+  box: Box
+  views: Views
+  kindOptions: DocumentKindOption[]
+  onRecorded: () => void
+}) {
+  switch (box.kind) {
+    case 'reading':
+      return <RuleCard rule={box.rule} caseId={caseId} onSettled={onRecorded} />
 
-      {shows.edges.map((edge) => (
-        <div
-          key={`${edge.left}-${edge.right}`}
-          className={`rounded-xl border px-4 py-3 ${
-            edge.within ? 'border-teal-200 bg-teal-soft' : 'border-rose-200 bg-rose-50'
-          }`}
-        >
-          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <span
-              className={`text-[10.5px] font-bold tracking-wider uppercase ${
-                edge.within ? 'text-teal-ink' : 'text-rose-700'
-              }`}
-            >
-              {edge.within ? 'Agrees' : 'Difference'}
-            </span>
-            <span
-              className={`font-mono text-base font-semibold tabular-nums ${
-                edge.within ? 'text-teal-ink' : 'text-rose-800'
-              }`}
-            >
-              {edge.difference === null ? 'nothing to compare' : `SAR ${sar(edge.difference)}`}
-            </span>
-            {Number(edge.explained) !== 0 ? (
-              <span className="text-[12.5px] text-ink-soft">
-                of which SAR {sar(edge.explained)} is already accounted for
-              </span>
+    case 'scope':
+      // No card around these: both draw their own, and a card inside a card
+      // says "two separate objects" twice about one.
+      return (
+        <div className="space-y-4">
+          <CompletenessPanel
+            completeness={views.validation.completeness}
+            roundNumber={views.validation.roundNumber}
+          />
+          <ColumnMapping caseId={caseId} onSettled={onRecorded} />
+          {/* The checks that could not run are the one place on this page
+              where the next act is always the same: ask for the document that
+              would let them. It joins the same letter as every other ask. */}
+          <div className="rounded-xl border border-sand-rule bg-white px-5 py-4">
+            <p className="mb-2 text-[11px] font-semibold tracking-wider text-ink-muted uppercase">
+              What would open the checks that could not run
+            </p>
+            <AskTaxpayer
+              caseId={caseId}
+              subject={`Round ${views.validation.roundNumber} — checks that could not run for want of data`}
+              onAsked={onRecorded}
+            />
+          </div>
+        </div>
+      )
+
+    case 'validation':
+      return (
+        <div className="rounded-xl border border-sand-rule bg-white p-6">
+          <ValidationBox
+            caseId={caseId}
+            row={box.row}
+            exceptions={views.exceptions}
+            onRecorded={onRecorded}
+          />
+        </div>
+      )
+
+    case 'comparison':
+      return <Side caseId={caseId} round={round} side={box.side} />
+
+    case 'issue':
+      return (
+        <div className="overflow-hidden rounded-xl border border-sand-rule">
+          <IssueDetailPanel
+            key={box.flag.flagId}
+            caseId={caseId}
+            round={round}
+            flag={box.flag}
+            reassessment={(views.flags.reassessments ?? [])
+              .find((entry) => entry.flagId === box.flag.flagId)}
+            requests={requestsFor(views.evidence, box.flag)}
+            kindOptions={kindOptions}
+            // Nothing to close: the rail is the list, and the panel is always
+            // showing one of it. Kept on the props because the same component
+            // is a drawer on the Investigation section.
+            onClose={() => {}}
+            onDecided={onRecorded}
+            inline
+          />
+        </div>
+      )
+
+    case 'question':
+      return (
+        <div className="overflow-hidden rounded-xl border border-sand-rule bg-white">
+          {/* QuestionDetail is the open half of a row whose closed half
+              carried the statement and the chips, so the statement is put
+              back above it rather than lost with the row. */}
+          <div className="px-4 py-3">
+            <p className="text-sm text-slate-900">
+              {box.hypothesis.statement || box.hypothesis.signalStatement}
+            </p>
+            {box.hypothesis.statement ? (
+              <p className="mt-0.5 text-xs text-slate-500">
+                Raised from: {box.hypothesis.signalStatement}
+              </p>
             ) : null}
           </div>
-          {edge.note ? <p className="mt-1 text-[12.5px] text-ink-soft">{edge.note}</p> : null}
+          <QuestionDetail
+            key={box.hypothesis.id}
+            caseId={caseId}
+            hypothesis={box.hypothesis}
+            kindOptions={kindOptions}
+            onDecided={onRecorded}
+            onRefresh={onRecorded}
+          />
         </div>
-      ))}
+      )
+  }
+}
 
-      {shows.means ? (
-        <Block label={shows.measures ? `What it means · measures ${shows.measures}` : 'What it means'}>
-          <p>{shows.means}</p>
-          {shows.explains.length > 0 ? (
-            <ul className="mt-2 list-disc space-y-1 pl-4">
-              {shows.explains.map((line) => (
-                <li key={line}>{line}</li>
-              ))}
-            </ul>
-          ) : null}
-        </Block>
-      ) : null}
-    </section>
+/** The validation screen's own three panels, chosen the way it chooses them. */
+function ValidationBox({
+  caseId, row, exceptions, onRecorded,
+}: {
+  caseId: string
+  row: ValidationRow
+  exceptions: ExceptionLogView
+  onRecorded: () => void
+}) {
+  if (row.kind === 'decision') {
+    // The rows under a cause are the exception rows themselves, indexed the
+    // way the validation screen indexes them, so opening one costs no fetch.
+    const members = new Map<string, SpecException>(
+      exceptions.exceptions.map((found) => [found.id, found]),
+    )
+    return (
+      <DecisionDetail
+        caseId={caseId}
+        issue={row.issue}
+        members={members}
+        onDecided={onRecorded}
+      />
+    )
+  }
+  if (row.kind === 'observation') {
+    return (
+      <ObservationDetail
+        caseId={caseId}
+        group={row.group}
+        observation={row.observation}
+        onAsked={onRecorded}
+      />
+    )
+  }
+  return (
+    <CheckDetail
+      caseId={caseId}
+      group={row.group}
+      result={row.result}
+      onActed={onRecorded}
+    />
   )
 }
 
-/** Completeness: what the checks reached, and what the gap cost. */
-function CoverageBlock({ shows }: { shows: FindingCoverage }) {
-  const reached = shows.reached === null ? null : Number(shows.reached)
-  return (
-    <section className="space-y-3">
-      {reached !== null ? (
-        <div className="flex h-8 overflow-hidden rounded-lg border border-sand-rule">
-          <div
-            className="flex items-center justify-center bg-teal text-[11.5px] font-semibold text-white"
-            style={{ width: `${Math.max(reached, 0)}%` }}
-          >
-            {reached >= 18 ? `reached — ${reached}%` : ''}
-          </div>
-          <div className="flex flex-1 items-center justify-center bg-rose-100 text-[11.5px] font-semibold text-rose-800">
-            {100 - reached >= 18 ? `not reached — ${(100 - reached).toFixed(1)}%` : ''}
-          </div>
-        </div>
-      ) : null}
-
-      {shows.lines.length > 0 ? (
-        <Block label="What the round had to work with">
-          <dl className="space-y-1">
-            {shows.lines.map(([label, value]) => (
-              <div key={label} className="flex items-baseline justify-between gap-4">
-                <dt>{label}</dt>
-                <dd className="font-mono font-semibold text-ink tabular-nums">{value}</dd>
-              </div>
-            ))}
-          </dl>
-        </Block>
-      ) : null}
-
-      {shows.cost.length > 0 ? (
-        <Block label="Checks the gap cost">
-          <ul className="space-y-1">
-            {shows.cost.map(([code, name]) => (
-              <li key={code} className="flex gap-2">
-                <span className="font-mono text-[11px] text-ink-faint">{code}</span>
-                <span>{name}</span>
-              </li>
-            ))}
-          </ul>
-        </Block>
-      ) : null}
-    </section>
-  )
-}
-
-/** Readings: what the rule asks, and how much of it is settled. */
-function ReadingBlock({ shows }: { shows: FindingReading }) {
-  return (
-    <section className="space-y-3">
-      <Block label="What is being read">
-        {/* The schedule's own column, and on rules 24 and 26 the only thing
-            separating them. */}
-        {shows.document ? (
-          <p className="mb-1.5 text-[11px] font-medium tracking-wide text-ink-faint uppercase">
-            {shows.document}
-          </p>
-        ) : null}
-        <p className="text-ink">{shows.asking}</p>
-        <p className="mt-1 text-xs text-ink-muted">
-          Put to {shows.population || 'the population'}
-          {shows.feeds ? `, and feeds ${shows.feeds}` : ''}.
-        </p>
-        {shows.article ? (
-          <p className="mt-1 text-xs text-ink-muted">
-            {shows.instrument}
-            {shows.instrument && shows.article ? ' · ' : ''}
-            {shows.article}
-          </p>
-        ) : null}
-      </Block>
-
-      {shows.unavailableReason ? (
-        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[12.5px] text-amber-900">
-          Nothing can be read here yet: {shows.unavailableReason}
-        </div>
-      ) : (
-        <div className="flex flex-wrap gap-3">
-          <Tile label="wordings settled" value={count(shows.settled)} />
-          <Tile label="still awaiting you" value={count(shows.awaiting)} />
-        </div>
-      )}
-
-      {shows.answers.length > 0 ? (
-        <Block label="What you can say, and what each answer does">
-          <ul className="space-y-1.5">
-            {shows.answers.map((answer) => (
-              <li key={answer.value}>
-                <span className="font-medium text-ink">{answer.label}</span>
-                {answer.effect ? <span className="text-ink-muted"> — {answer.effect}</span> : null}
-              </li>
-            ))}
-          </ul>
-        </Block>
-      ) : null}
-    </section>
-  )
-}
-
-/** Investigation: the case for it, against it, and what is left open. */
-function EnquiryBlock({ shows }: { shows: FindingEnquiry }) {
-  return (
-    <section className="space-y-3">
-      {shows.prediction ? (
-        <Block label="What it predicts">
-          <p>{shows.prediction}</p>
-        </Block>
-      ) : null}
-      {shows.legs.length > 0 ? (
-        <Block label="What would settle it either way">
-          <ul className="space-y-1.5">
-            {shows.legs.map((leg) => (
-              <li key={leg.text} className="flex gap-3">
-                <span className="w-16 shrink-0 text-[10px] font-bold tracking-wider text-ink-faint uppercase">
-                  {leg.stance.toLowerCase()}
-                </span>
-                <span>{leg.text}</span>
-              </li>
-            ))}
-          </ul>
-        </Block>
-      ) : null}
-      {shows.stateReason ? (
-        <Block label={`Where it stands · ${humanise(shows.state)}`}>
-          <p>{shows.stateReason}</p>
-        </Block>
-      ) : null}
-    </section>
-  )
-}
-
-/** A limit of the file. Amber, never rose: this is not about the taxpayer. */
-function LimitationBlock({ shows }: { shows: FindingLimitation }) {
-  return (
-    <section className="rounded-xl border border-amber-200 bg-amber-50 px-5 py-4">
-      <h4 className="text-[10.5px] font-bold tracking-wider text-amber-800 uppercase">
-        A property of {shows.document || 'the file'}, not of the taxpayer
-      </h4>
-      <p className="mt-2 text-[13px] leading-relaxed text-amber-900">{shows.consequence}</p>
-      {shows.covers > 0 ? (
-        <p className="mt-2 text-xs text-amber-800">
-          It reaches {count(shows.covers)} row(s).{' '}
-          {shows.suppresses
-            ? 'Findings on those rows are withheld rather than explained: they would be correct about the export and say nothing about the taxpayer.'
-            : 'The figures are carried through unchanged; this explains how to read them.'}
-        </p>
-      ) : null}
-      {shows.qualifies.length > 0 ? (
-        <p className="mt-2 text-xs text-amber-800">
-          It qualifies: {shows.qualifies.join(', ')}.
-        </p>
-      ) : null}
-    </section>
-  )
+/** The evidence requests raised for one issue, indexed the way the section does. */
+function requestsFor(evidence: EvidenceView, flag: FlagRow): Recommendation[] {
+  return (evidence.recommendations ?? []).filter((recommendation) => {
+    const issues = recommendation.issues ?? []
+    if (issues.length > 0) return issues.some((issue) => issue.flagCode === flag.flagCode)
+    return recommendation.flagCode === flag.flagCode
+  })
 }

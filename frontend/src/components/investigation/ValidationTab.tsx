@@ -146,7 +146,7 @@ export function ValidationTab({
  * is the same sentence, and an auditor reading it twice on two screens starts
  * wondering which of the two is the current one.
  */
-function CompletenessPanel({
+export function CompletenessPanel({
   completeness, roundNumber,
 }: { completeness: Completeness; roundNumber: number }) {
   const [showGaps, setShowGaps] = useState(false)

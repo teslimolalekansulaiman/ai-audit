@@ -324,35 +324,6 @@ function QuestionRow({
   onDecided: () => void
   onRefresh: () => void
 }) {
-  const [reason, setReason] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  //: Which ask composer is open, and what the last one became. Without the
-  //  second, pressing the button looks like it did nothing.
-  const [asking, setAsking] = useState<AskKind | null>(null)
-  const [asked, setAsked] = useState<string | null>(null)
-
-  async function decide(state: HypothesisState) {
-    if (!reason.trim()) {
-      setError('Say why. A decision nobody can account for later is not one anybody can defend.')
-      return
-    }
-    setBusy(true)
-    setError(null)
-    try {
-      await investigationApi.decideHypothesis(caseId, hypothesis.id, state, reason.trim())
-      setReason('')
-      onDecided()
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'That could not be recorded.')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const settled = hypothesis.state === 'CONFIRMED' || hypothesis.state === 'DISMISSED'
-  const refused = hypothesis.history.filter((move) => !move.applied)
-
   return (
     <li className="rounded-lg border border-slate-200 bg-white">
       <button
@@ -400,211 +371,272 @@ function QuestionRow({
       </button>
 
       {isOpen ? (
-        <div className="space-y-3 border-t border-slate-200 px-4 py-3">
-          <Field label="Where it stands">{hypothesis.stateReason}</Field>
-          {hypothesis.prediction ? (
-            <Field label="What was predicted, before the test ran">{hypothesis.prediction}</Field>
-          ) : null}
-          {hypothesis.gradeReason ? (
-            <Field label="How well evidenced">{hypothesis.gradeReason}</Field>
-          ) : null}
-          {hypothesis.wouldSettleIt.length > 0 ? (
-            <Field label="What would settle it">
-              {hypothesis.wouldSettleIt.map((kind) => documentLabel(kind)).join(', ')}
-            </Field>
-          ) : null}
-          {hypothesis.signalRefs.length > 0 ? (
-            <Field label="Measured from">
-              <span className="font-mono text-[11px]">{hypothesis.signalRefs.join(', ')}</span>
-            </Field>
-          ) : null}
-
-          {/* A provision applied without the exceptions it states produces
-              findings that are wrong, so they are shown on the question rather
-              than left on the regulatory screen the auditor may not open. */}
-          {detail(hypothesis, 'exceptions_the_provision_states') ? (
-            <Field label="Exceptions this provision itself states">
-              {detail(hypothesis, 'exceptions_the_provision_states')}
-            </Field>
-          ) : null}
-
-          {detail(hypothesis, 'article') ? (
-            <Field label="Provision">
-              {detail(hypothesis, 'article')}
-              {detail(hypothesis, 'criteria') ? ` — ${detail(hypothesis, 'criteria')}` : ''}
-            </Field>
-          ) : null}
-
-          {/* The taxpayer's own references for the lines the provision reaches.
-              A question that names them can be put to the taxpayer as it
-              stands; one that only counts them sends the auditor back to the
-              register to work out which rows were meant. */}
-          {detail(hypothesis, 'lines') ? (
-            <Field label="Lines engaged">
-              <span className="font-mono text-[11px] leading-relaxed">
-                {detail(hypothesis, 'lines')}
-              </span>
-            </Field>
-          ) : null}
-
-          {/* Which columns the amount and the tax figure were summed from. A
-              provision can engage the books, the bank or a customs declaration
-              as readily as an invoice line, and those state their money in
-              different columns - so the figure beside the question means
-              something different depending on where it came from. It also says
-              where the population carries no VAT column at all, which is the
-              case a bare 0.00 would otherwise read as tax measured at nothing. */}
-          {detail(hypothesis, 'figures_summed_from') ? (
-            <Field label="Figures summed from">
-              {detail(hypothesis, 'figures_summed_from')}
-            </Field>
-          ) : null}
-
-          {detail(hypothesis, 'would_settle_it') ? (
-            <Field label="What would settle it">{detail(hypothesis, 'would_settle_it')}</Field>
-          ) : null}
-
-          {hypothesis.observations.length > 0 ? (
-            <div>
-              <p className="text-xs font-medium text-slate-700">
-                Read in the records' own descriptions
-              </p>
-              <ul className="mt-1.5 space-y-1.5">
-                {hypothesis.observations.map((observation) => (
-                  <li
-                    key={observation.id}
-                    className="rounded-md border border-slate-200 bg-slate-50/60 p-2"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <p className="text-xs text-slate-800">{observation.reading}</p>
-                      <Chip
-                        label={humanise(observation.bearing)}
-                        tone={BEARING_TONE[observation.bearing] ?? BEARING_TONE.NEUTRAL}
-                      />
-                    </div>
-                    {/* The quotation and the row it was read in, so an auditor
-                        can go and check rather than take the reading on trust. */}
-                    <p className="mt-1 font-mono text-[11px] text-slate-500">
-                      “{observation.quote}” — {observation.locator}
-                    </p>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
-
-          {hypothesis.assessments.length > 0 ? (
-            <div>
-              <p className="text-xs font-medium text-slate-700">What each specialist said</p>
-              <ul className="mt-1.5 space-y-1">
-                {hypothesis.assessments.map((assessment) => (
-                  <li key={assessment.id} className="text-xs text-slate-600">
-                    <span className="font-medium text-slate-800">
-                      {SPECIALIST_LABEL[assessment.specialist] ?? humanise(assessment.specialist)}
-                    </span>
-                    {assessment.disposition ? ` — ${assessment.disposition}` : ''}
-                    <span className="ml-1 text-slate-400">
-                      ({assessment.model || assessment.modelRole})
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
-
-          {refused.length > 0 ? (
-            <div>
-              <p className="text-xs font-medium text-slate-700">Moves that were refused</p>
-              <ul className="mt-1 space-y-1">
-                {refused.map((move, index) => (
-                  <li key={`${move.at}-${index}`} className="text-xs text-slate-500">
-                    <span className="font-medium">{humanise(move.toState)}</span> — {move.reason}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
-
-          {settled ? (
-            <p className="text-xs text-slate-500">
-              {humanise(hypothesis.state)} by {hypothesis.settledBy || 'an auditor'}.
-            </p>
-          ) : (
-            <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3">
-              <label
-                className="block text-xs font-medium text-slate-700"
-                htmlFor={`reason-${hypothesis.id}`}
-              >
-                Your decision, and why
-              </label>
-              <textarea
-                id={`reason-${hypothesis.id}`}
-                value={reason}
-                onChange={(event) => setReason(event.target.value)}
-                rows={2}
-                className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                placeholder="Confirmed against the contract file."
-              />
-              {error ? <p className="mt-1 text-xs text-rose-600">{error}</p> : null}
-              {/* The same four actions an issue carries. Where an observation
-                  came from says nothing about what can be done with it, and a
-                  panel that only offered "confirm" or "dismiss" sent an auditor
-                  who wanted to ask the taxpayer something to another screen to
-                  do it — which is how the ask lost its link to the thing that
-                  prompted it. */}
-              <div className="mt-2 flex flex-wrap justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => decide('CONFIRMED')}
-                  disabled={busy}
-                  className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-rose-500 disabled:opacity-50"
-                >
-                  Confirm as a finding
-                </button>
-                <button
-                  type="button"
-                  onClick={() => decide('DISMISSED')}
-                  disabled={busy}
-                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-white disabled:opacity-50"
-                >
-                  Not a finding
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAsking(asking === 'INFORMATION' ? null : 'INFORMATION')}
-                  disabled={busy}
-                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-white disabled:opacity-50"
-                >
-                  Ask for information
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAsking(asking === 'DOCUMENT' ? null : 'DOCUMENT')}
-                  disabled={busy}
-                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-white disabled:opacity-50"
-                >
-                  Ask for a document
-                </button>
-              </div>
-
-              {asking ? (
-                <ObservationAsk
-                  caseId={caseId}
-                  askKind={asking}
-                  kindOptions={kindOptions}
-                  subject={hypothesis.statement}
-                  onCancel={() => setAsking(null)}
-                  onAsked={(message) => { setAsking(null); setAsked(message); onRefresh() }}
-                  onError={setError}
-                />
-              ) : null}
-
-              {asked ? <p className="mt-2 text-xs text-emerald-700">{asked}</p> : null}
-            </div>
-          )}
-        </div>
+        <QuestionDetail
+          caseId={caseId}
+          hypothesis={hypothesis}
+          kindOptions={kindOptions}
+          onDecided={onDecided}
+          onRefresh={onRefresh}
+        />
       ) : null}
     </li>
+  )
+}
+
+/**
+ * What an observation says, and the decision that closes it.
+ *
+ * Lifted out of the row it used to be the open half of, because the findings
+ * page shows one observation beside a rail rather than under a header that
+ * toggles it. Same component either way: a second copy of the four decision
+ * buttons and the ask composer is a second copy that drifts.
+ */
+export function QuestionDetail({
+  caseId,
+  hypothesis,
+  kindOptions,
+  onDecided,
+  onRefresh,
+}: {
+  caseId: string
+  hypothesis: Hypothesis
+  kindOptions: DocumentKindOption[]
+  onDecided: () => void
+  onRefresh: () => void
+}) {
+  const [reason, setReason] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  //: Which ask composer is open, and what the last one became. Without the
+  //  second, pressing the button looks like it did nothing.
+  const [asking, setAsking] = useState<AskKind | null>(null)
+  const [asked, setAsked] = useState<string | null>(null)
+
+  async function decide(state: HypothesisState) {
+    if (!reason.trim()) {
+      setError('Say why. A decision nobody can account for later is not one anybody can defend.')
+      return
+    }
+    setBusy(true)
+    setError(null)
+    try {
+      await investigationApi.decideHypothesis(caseId, hypothesis.id, state, reason.trim())
+      setReason('')
+      onDecided()
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'That could not be recorded.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const settled = hypothesis.state === 'CONFIRMED' || hypothesis.state === 'DISMISSED'
+  const refused = hypothesis.history.filter((move) => !move.applied)
+
+  return (
+    <div className="space-y-3 border-t border-slate-200 px-4 py-3">
+      <Field label="Where it stands">{hypothesis.stateReason}</Field>
+      {hypothesis.prediction ? (
+        <Field label="What was predicted, before the test ran">{hypothesis.prediction}</Field>
+      ) : null}
+      {hypothesis.gradeReason ? (
+        <Field label="How well evidenced">{hypothesis.gradeReason}</Field>
+      ) : null}
+      {hypothesis.wouldSettleIt.length > 0 ? (
+        <Field label="What would settle it">
+          {hypothesis.wouldSettleIt.map((kind) => documentLabel(kind)).join(', ')}
+        </Field>
+      ) : null}
+      {hypothesis.signalRefs.length > 0 ? (
+        <Field label="Measured from">
+          <span className="font-mono text-[11px]">{hypothesis.signalRefs.join(', ')}</span>
+        </Field>
+      ) : null}
+
+      {/* A provision applied without the exceptions it states produces
+          findings that are wrong, so they are shown on the question rather
+          than left on the regulatory screen the auditor may not open. */}
+      {detail(hypothesis, 'exceptions_the_provision_states') ? (
+        <Field label="Exceptions this provision itself states">
+          {detail(hypothesis, 'exceptions_the_provision_states')}
+        </Field>
+      ) : null}
+
+      {detail(hypothesis, 'article') ? (
+        <Field label="Provision">
+          {detail(hypothesis, 'article')}
+          {detail(hypothesis, 'criteria') ? ` — ${detail(hypothesis, 'criteria')}` : ''}
+        </Field>
+      ) : null}
+
+      {/* The taxpayer's own references for the lines the provision reaches.
+          A question that names them can be put to the taxpayer as it
+          stands; one that only counts them sends the auditor back to the
+          register to work out which rows were meant. */}
+      {detail(hypothesis, 'lines') ? (
+        <Field label="Lines engaged">
+          <span className="font-mono text-[11px] leading-relaxed">
+            {detail(hypothesis, 'lines')}
+          </span>
+        </Field>
+      ) : null}
+
+      {/* Which columns the amount and the tax figure were summed from. A
+          provision can engage the books, the bank or a customs declaration
+          as readily as an invoice line, and those state their money in
+          different columns - so the figure beside the question means
+          something different depending on where it came from. It also says
+          where the population carries no VAT column at all, which is the
+          case a bare 0.00 would otherwise read as tax measured at nothing. */}
+      {detail(hypothesis, 'figures_summed_from') ? (
+        <Field label="Figures summed from">
+          {detail(hypothesis, 'figures_summed_from')}
+        </Field>
+      ) : null}
+
+      {detail(hypothesis, 'would_settle_it') ? (
+        <Field label="What would settle it">{detail(hypothesis, 'would_settle_it')}</Field>
+      ) : null}
+
+      {hypothesis.observations.length > 0 ? (
+        <div>
+          <p className="text-xs font-medium text-slate-700">
+            Read in the records' own descriptions
+          </p>
+          <ul className="mt-1.5 space-y-1.5">
+            {hypothesis.observations.map((observation) => (
+              <li
+                key={observation.id}
+                className="rounded-md border border-slate-200 bg-slate-50/60 p-2"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <p className="text-xs text-slate-800">{observation.reading}</p>
+                  <Chip
+                    label={humanise(observation.bearing)}
+                    tone={BEARING_TONE[observation.bearing] ?? BEARING_TONE.NEUTRAL}
+                  />
+                </div>
+                {/* The quotation and the row it was read in, so an auditor
+                    can go and check rather than take the reading on trust. */}
+                <p className="mt-1 font-mono text-[11px] text-slate-500">
+                  “{observation.quote}” — {observation.locator}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {hypothesis.assessments.length > 0 ? (
+        <div>
+          <p className="text-xs font-medium text-slate-700">What each specialist said</p>
+          <ul className="mt-1.5 space-y-1">
+            {hypothesis.assessments.map((assessment) => (
+              <li key={assessment.id} className="text-xs text-slate-600">
+                <span className="font-medium text-slate-800">
+                  {SPECIALIST_LABEL[assessment.specialist] ?? humanise(assessment.specialist)}
+                </span>
+                {assessment.disposition ? ` — ${assessment.disposition}` : ''}
+                <span className="ml-1 text-slate-400">
+                  ({assessment.model || assessment.modelRole})
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {refused.length > 0 ? (
+        <div>
+          <p className="text-xs font-medium text-slate-700">Moves that were refused</p>
+          <ul className="mt-1 space-y-1">
+            {refused.map((move, index) => (
+              <li key={`${move.at}-${index}`} className="text-xs text-slate-500">
+                <span className="font-medium">{humanise(move.toState)}</span> — {move.reason}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {settled ? (
+        <p className="text-xs text-slate-500">
+          {humanise(hypothesis.state)} by {hypothesis.settledBy || 'an auditor'}.
+        </p>
+      ) : (
+        <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+          <label
+            className="block text-xs font-medium text-slate-700"
+            htmlFor={`reason-${hypothesis.id}`}
+          >
+            Your decision, and why
+          </label>
+          <textarea
+            id={`reason-${hypothesis.id}`}
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            rows={2}
+            className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            placeholder="Confirmed against the contract file."
+          />
+          {error ? <p className="mt-1 text-xs text-rose-600">{error}</p> : null}
+          {/* The same four actions an issue carries. Where an observation
+              came from says nothing about what can be done with it, and a
+              panel that only offered "confirm" or "dismiss" sent an auditor
+              who wanted to ask the taxpayer something to another screen to
+              do it — which is how the ask lost its link to the thing that
+              prompted it. */}
+          <div className="mt-2 flex flex-wrap justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => decide('CONFIRMED')}
+              disabled={busy}
+              className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-rose-500 disabled:opacity-50"
+            >
+              Confirm as a finding
+            </button>
+            <button
+              type="button"
+              onClick={() => decide('DISMISSED')}
+              disabled={busy}
+              className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-white disabled:opacity-50"
+            >
+              Not a finding
+            </button>
+            <button
+              type="button"
+              onClick={() => setAsking(asking === 'INFORMATION' ? null : 'INFORMATION')}
+              disabled={busy}
+              className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-white disabled:opacity-50"
+            >
+              Ask for information
+            </button>
+            <button
+              type="button"
+              onClick={() => setAsking(asking === 'DOCUMENT' ? null : 'DOCUMENT')}
+              disabled={busy}
+              className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-white disabled:opacity-50"
+            >
+              Ask for a document
+            </button>
+          </div>
+
+          {asking ? (
+            <ObservationAsk
+              caseId={caseId}
+              askKind={asking}
+              kindOptions={kindOptions}
+              subject={hypothesis.statement}
+              onCancel={() => setAsking(null)}
+              onAsked={(message) => { setAsking(null); setAsked(message); onRefresh() }}
+              onError={setError}
+            />
+          ) : null}
+
+          {asked ? <p className="mt-2 text-xs text-emerald-700">{asked}</p> : null}
+        </div>
+      )}
+    </div>
   )
 }
 

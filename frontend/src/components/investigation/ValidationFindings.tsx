@@ -32,24 +32,15 @@ import type {
   ConsolidatedIssue, DocumentObservation, RuleResult, SpecException, ValidationSection,
 } from '../../investigation/types'
 import { ObservationRow } from './DocumentObservations'
+import { observationUnder, validationGroups } from './validationRail'
+import type { ValidationGroup, ValidationRow } from './validationRail'
 import { AskTaxpayer } from './AskTaxpayer'
 import { IssueDecision } from './IssueDecision'
 
 type Tab = 'open' | 'passed' | 'notRun'
 
-/** A cause awaiting a decision, a fact about a file, or one check's verdict. */
-type Row =
-  | { kind: 'decision'; id: string; issue: ConsolidatedIssue }
-  | { kind: 'observation'; id: string; group: string; observation: DocumentObservation }
-  | { kind: 'check'; id: string; group: string; result: RuleResult }
-
-interface Group {
-  key: string
-  label: string
-  /** How many of this group's checks ran at all, for "4 of 13". */
-  ran: number
-  rows: Row[]
-}
+type Row = ValidationRow
+type Group = ValidationGroup
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'open', label: 'What did not pass' },
@@ -77,11 +68,6 @@ const SEVERITY_CHIP: Record<string, string> = {
   INFO: 'bg-slate-100 text-ink-soft',
 }
 
-function belongs(status: string, tab: Tab): boolean {
-  if (tab === 'notRun') return status === 'NOT_RUN'
-  if (tab === 'passed') return status === 'PASSED' || status === 'PASS_WITH_TOLERANCE'
-  return status === 'WARNING' || status === 'EXCEPTION'
-}
 
 export function ValidationFindings({
   caseId,
@@ -110,79 +96,10 @@ export function ValidationFindings({
   const [tab, setTab] = useState<Tab>('open')
   const [picked, setPicked] = useState<string | null>(null)
 
-  const groups = useMemo<Group[]>(() => {
-    const built: Group[] = []
-    // The causes first, and only where a decision is actually outstanding.
-    // They are the one thing on this screen that gates sign-off.
-    if (tab === 'open' && issues.length > 0) {
-      built.push({
-        key: 'decisions',
-        label: 'Needs your decision',
-        ran: issues.length,
-        rows: issues.map((issue) => ({ kind: 'decision', id: `i:${issue.key}`, issue })),
-      })
-    }
-    const placed = new Set<DocumentObservation>()
-    for (const section of sections) {
-      // Pinned above the checks rather than sorted in among them. An
-      // observation qualifies what is beneath it, and one read after a list of
-      // identifier failures is one read too late.
-      //
-      // On every tab, because it qualifies a pass as much as a failure - a
-      // register nobody could test on a field reads green on that field, and
-      // that is the reading this exists to prevent.
-      const about: Row[] = observations
-        .filter((observation) => observation.document === section.documentKind)
-        .map((observation) => {
-          placed.add(observation)
-          return {
-            kind: 'observation',
-            id: `o:${section.key}:${observation.kind}`,
-            group: section.label,
-            observation,
-          }
-        })
-      const rows: Row[] = [
-        ...about,
-        ...section.results
-          .filter((result) => belongs(result.status, tab))
-          .map((result) => ({
-            kind: 'check' as const,
-            id: `c:${section.key}:${result.ruleCode}`,
-            group: section.label,
-            result,
-          })),
-      ]
-      if (rows.length === 0) continue
-      built.push({
-        key: section.key,
-        label: section.label,
-        // Checks only. An observation is not a check, and counting it would
-        // make "4 of 14" a figure that means neither one thing nor the other.
-        ran: section.results.length - section.notRun,
-        rows,
-      })
-    }
-    // Anything about a file with no section of its own - the VAT return carries
-    // no rule category any more, so its observations would otherwise vanish.
-    // Silence here is the false pass rule 2b exists to prevent, so they get a
-    // group rather than a banner.
-    const homeless = observations.filter((observation) => !placed.has(observation))
-    if (homeless.length > 0) {
-      built.push({
-        key: 'about-the-files',
-        label: 'About the files',
-        ran: 0,
-        rows: homeless.map((observation) => ({
-          kind: 'observation',
-          id: `o:loose:${observation.document}:${observation.kind}`,
-          group: 'About the files',
-          observation,
-        })),
-      })
-    }
-    return built
-  }, [sections, issues, observations, tab])
+  const groups = useMemo<Group[]>(
+    () => validationGroups(sections, issues, observations, tab),
+    [sections, issues, observations, tab],
+  )
 
   const flat = useMemo(() => groups.flatMap((group) => group.rows), [groups])
   // Falling back to the first row is also what changes tab: a selection made
@@ -276,13 +193,17 @@ export function ValidationFindings({
                 onDecided={onDecided}
               />
             ) : current.kind === 'observation' ? (
-              <ObservationDetail group={current.group} observation={current.observation} />
+              <ObservationDetail
+                caseId={caseId}
+                group={current.group}
+                observation={current.observation}
+                onAsked={onDecided}
+              />
             ) : (
               <CheckDetail
                 caseId={caseId}
                 group={current.group}
                 result={current.result}
-                tab={tab}
                 onActed={onDecided}
               />
             )}
@@ -367,7 +288,7 @@ function RailRow({ row, selected, onPick }: { row: Row; selected: boolean; onPic
 }
 
 /** A cause, and the judgement that closes it. */
-function DecisionDetail({
+export function DecisionDetail({
   caseId,
   issue,
   members,
@@ -445,21 +366,22 @@ function DecisionDetail({
 }
 
 /** One check's verdict, read against what it actually looked at. */
-function CheckDetail({
+export function CheckDetail({
   caseId,
   group,
   result,
-  tab,
   onActed,
 }: {
   caseId: string
   group: string
   result: RuleResult
-  tab: Tab
   onActed: () => void
 }) {
-  const passed = tab === 'passed'
-  const notRun = tab === 'notRun'
+  // Read off the verdict rather than off the tab the row was filed under. The
+  // two always agreed here, and could not on a page whose separation is by
+  // engine rather than by outcome - where one rail carries all three at once.
+  const passed = result.status === 'PASSED' || result.status === 'PASS_WITH_TOLERANCE'
+  const notRun = result.status === 'NOT_RUN'
   const metrics = Object.entries(result.metrics ?? {})
 
   return (
@@ -711,30 +633,14 @@ function Caveats({ reasons }: { reasons: string[] }) {
   )
 }
 
-/**
- * What an observation costs, in the grammar the rail already speaks.
- *
- * A row under a check reads "55 row(s) read". An observation's equivalent is
- * how much of the population it takes out of reach, and which checks it
- * reaches - because a withheld check that does not report how much it could
- * not assess is indistinguishable from one that looked and found nothing.
- */
-function observationUnder(observation: DocumentObservation): string {
-  if (observation.suppresses && observation.covers > 0) {
-    const named = observation.qualifies.length > 0
-      ? ` on ${observation.qualifies.join(', ')}`
-      : ''
-    return `${count(observation.covers)} row(s) withheld${named}`
-  }
-  return 'about this file, not the taxpayer'
-}
-
 /** The full statement, in the panel the rail opens into. */
-function ObservationDetail({
-  group, observation,
+export function ObservationDetail({
+  caseId, group, observation, onAsked,
 }: {
+  caseId: string
   group: string
   observation: DocumentObservation
+  onAsked?: () => void
 }) {
   return (
     <div className="space-y-3">
@@ -746,6 +652,13 @@ function ObservationDetail({
         This is a fact about the document, established before any check judged its contents.
         It is not a finding against the taxpayer and nothing here is assessed.
       </p>
+      {/* There is nothing to decide here and there is something to ask. A
+          register whose identifiers were replaced before it was sent is the
+          one thing on this screen the taxpayer can straightforwardly fix, and
+          the checks it withholds stay withheld until they do. */}
+      <div className="border-t border-sand-rule pt-4">
+        <AskTaxpayer caseId={caseId} subject={observation.statement} onAsked={onAsked} />
+      </div>
     </div>
   )
 }

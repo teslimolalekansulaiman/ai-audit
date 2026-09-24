@@ -183,7 +183,26 @@ export function AnalysisTab({
       {/* Added beside the five above, not in place of any of them. It reads
           from the same services and decides nothing they have not decided, so
           both can be worked on a real case before anybody commits to one. */}
-      {section === 'optionb' ? <OptionBFindings caseId={caseId} round={round} /> : null}
+      {/* Given the views this tab already loaded rather than loading its own.
+          Six fewer requests, and - because asking for the exception log re-runs
+          the rulebook and writes what it finds - no second caller racing the
+          first into a unique-constraint violation. */}
+      {section === 'optionb' ? (
+        <OptionBFindings
+          caseId={caseId}
+          round={round}
+          validation={validation}
+          exceptions={exceptions}
+          reconciliation={reconciliation}
+          flags={flags}
+          questions={questions}
+          evidence={evidence}
+          kindOptions={kindOptions}
+          onRefresh={() => { setDecided((n) => n + 1); onRefresh() }}
+          onGoToCorrespondence={onGoToCorrespondence}
+          onGoToFindings={onGoToFindings}
+        />
+      ) : null}
 
       {section === 'investigation' ? (
         !hasRounds ? (

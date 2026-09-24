@@ -1,3 +1,4 @@
+import { Fragment } from 'react'
 import { sar } from '../../investigation/display'
 import { DASH, STROKE, toneOf } from './edgeTone'
 import type { ReconciliationSide, Triangle } from '../../investigation/types'
@@ -269,8 +270,11 @@ export function QuestionGrid({ question }: { question: string }) {
         <span className="text-center text-slate-400">tax agrees</span>
         <span className="text-center text-slate-400">tax differs</span>
         {[0, 1].map((row) => (
-          <>
-            <span key={`label-${row}`} className="self-center pr-1 text-right text-slate-400">
+          // Keyed on the fragment, not on the first span inside it: a bare
+          // fragment in a list has no identity, so React re-created both rows
+          // on every render and warned about it on the console.
+          <Fragment key={row}>
+            <span className="self-center pr-1 text-right text-slate-400">
               base {row === 0 ? 'agrees' : 'differs'}
             </span>
             {cells
@@ -294,7 +298,7 @@ export function QuestionGrid({ question }: { question: string }) {
                   </span>
                 )
               })}
-          </>
+          </Fragment>
         ))}
       </div>
     </div>

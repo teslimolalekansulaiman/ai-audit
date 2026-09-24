@@ -147,7 +147,7 @@ export function ReadingsTab({
   )
 }
 
-function RuleCard({
+export function RuleCard({
   rule, caseId, onSettled,
 }: {
   rule: ReadingRule

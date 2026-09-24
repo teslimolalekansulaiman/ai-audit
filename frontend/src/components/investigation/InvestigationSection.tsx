@@ -233,7 +233,7 @@ export function InvestigationSection({
  * letter drafted from a partial review carries whatever asks happen to exist
  * and reads to the taxpayer exactly like one written after a full pass.
  */
-function ReviewProgress({
+export function ReviewProgress({
   caseId, reload, onCompleted, onGoToCorrespondence, onGoToFindings,
 }: {
   caseId: string

@@ -37,6 +37,7 @@ export function IssueDetailPanel({
   kindOptions = [],
   onClose,
   onDecided,
+  inline = false,
 }: {
   caseId: string
   round: number | null
@@ -46,10 +47,20 @@ export function IssueDetailPanel({
   kindOptions?: DocumentKindOption[]
   onClose: () => void
   onDecided: () => void
+  /**
+   * Rendered as the right-hand side of a page rather than over one.
+   *
+   * The findings page selects an issue on a rail and shows it beside the rail;
+   * there is nothing to dismiss and nothing behind it to dim, and freezing the
+   * document's scroll would freeze the rail. Everything below the frame - the
+   * figures, the evidence, the tool calls, the decision - is the same either
+   * way, which is the point of it being a flag rather than a second component.
+   */
+  inline?: boolean
 }) {
   const [detail, setDetail] = useState<FlagDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
-  useModalDismiss(onClose)
+  useModalDismiss(onClose, !inline)
 
   useEffect(() => {
     let cancelled = false
@@ -64,16 +75,22 @@ export function IssueDetailPanel({
 
   const outcome = reassessment?.outcome
 
-  return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-sm">
-      <div className="absolute inset-0" onClick={onClose} aria-hidden="true" />
+  const body = (
       <aside
-        role="dialog"
-        aria-modal="true"
+        role={inline ? undefined : 'dialog'}
+        aria-modal={inline ? undefined : true}
         aria-label={flag.title}
-        className="relative flex h-full w-full max-w-2xl flex-col overflow-y-auto bg-slate-50 shadow-2xl"
+        className={
+          inline
+            ? 'relative flex w-full flex-col bg-slate-50'
+            : 'relative flex h-full w-full max-w-2xl flex-col overflow-y-auto bg-slate-50 shadow-2xl'
+        }
       >
-        <header className="sticky top-0 z-10 border-b border-slate-200 bg-white px-6 py-4">
+        <header
+          className={`border-b border-slate-200 bg-white px-6 py-4 ${
+            inline ? '' : 'sticky top-0 z-10'
+          }`}
+        >
           <div className="flex items-start justify-between gap-4">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
@@ -93,14 +110,16 @@ export function IssueDetailPanel({
               <h2 className="mt-1.5 text-base font-semibold text-slate-900">{flag.title}</h2>
               <p className="mt-1 text-sm text-slate-600">{flag.observation}</p>
             </div>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close"
-              className="shrink-0 rounded-lg p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
-            >
-              <CloseIcon />
-            </button>
+            {inline ? null : (
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close"
+                className="shrink-0 rounded-lg p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+              >
+                <CloseIcon />
+              </button>
+            )}
           </div>
 
           {/* The figures in a strip of their own rather than loose in a row of
@@ -367,8 +386,17 @@ export function IssueDetailPanel({
           reassessment={reassessment}
           kindOptions={kindOptions}
           onDecided={onDecided}
+          inline={inline}
         />
       </aside>
+  )
+
+  if (inline) return body
+
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-sm">
+      <div className="absolute inset-0" onClick={onClose} aria-hidden="true" />
+      {body}
     </div>
   )
 }
@@ -382,13 +410,16 @@ export function IssueDetailPanel({
  * because a person said so.
  */
 function Decision({
-  caseId, flag, reassessment, kindOptions, onDecided,
+  caseId, flag, reassessment, kindOptions, onDecided, inline = false,
 }: {
   caseId: string
   flag: FlagRow
   reassessment?: Reassessment
   kindOptions: DocumentKindOption[]
   onDecided: () => void
+  /** In a page the panel does not scroll on its own, so a sticky bar would
+   *  follow the whole document and sit over whatever is beneath it. */
+  inline?: boolean
 }) {
   const [busy, setBusy] = useState<AuditorDecisionKind | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -427,7 +458,9 @@ function Decision({
   }
 
   return (
-    <div className="sticky bottom-0 border-t border-slate-200 bg-white px-6 py-4">
+    <div
+      className={`border-t border-slate-200 bg-white px-6 py-4 ${inline ? '' : 'sticky bottom-0'}`}
+    >
       {error ? (
         <p className="mb-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
           {error}
