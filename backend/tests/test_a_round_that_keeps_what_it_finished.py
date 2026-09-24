@@ -235,3 +235,29 @@ class TestWhatSurvivesAFailureAfterwards:
 
         profiles = await session.scalar(select(func.count()).select_from(BusinessProfile))
         assert profiles == 1
+
+    async def test_it_records_where_the_time_went(self, client, with_pack, session, monkeypatch):
+        """The one thing a failed round is asked for, and the one it dropped.
+
+        The round times every phase and stored the result on itself - in the
+        `finally`, on an object whose transaction the failing request then
+        rolled back. So the rounds that completed could say where their minutes
+        went and the ones that died could not, which is backwards: "it stopped
+        after ten minutes" and "it spent eight of them screening the corpus"
+        are different facts, and only the second says what to do about it.
+        """
+
+        async def boom(*args, **kwargs):
+            raise RuntimeError("the request was killed here")
+
+        monkeypatch.setattr(hypothesis_service.coordinator, "run", boom)
+
+        with pytest.raises(RuntimeError):
+            await _round(client, with_pack)
+
+        round_ = await session.scalar(select(InvestigationRound))
+        assert round_ is not None
+        assert round_.phase_seconds, "a failed round recorded nothing about its own cost"
+        # And the phases it actually reached, named. A dict of one key would
+        # pass the line above while saying nothing about where the time went.
+        assert "rules" in round_.phase_seconds

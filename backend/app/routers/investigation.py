@@ -726,6 +726,15 @@ async def run_investigation_round(
         if round_ is not None:
             try:
                 round_.phase_seconds = progress.elapsed(case_id)
+                # Committed here rather than left to the dependency, because
+                # the dependency only commits when the request succeeded - and
+                # a round that failed is the one whose timings somebody
+                # actually wants. "It stopped after ten minutes" and "it spent
+                # eight of them screening the corpus" are different facts, and
+                # only the second says what to do about it. Writing them was
+                # already free of everything else: the round itself committed
+                # phases ago.
+                await session.commit()
             except Exception as unmeasured:  # noqa: BLE001 - see above
                 logger.warning(
                     "round_phases_unrecorded case=%s failure=%s",

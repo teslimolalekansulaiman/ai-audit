@@ -146,6 +146,14 @@ export function RoundProgressModal({ caseId, trigger, error, onClose }: Props) {
                       — {step.done} of {step.total}
                     </span>
                   ) : null}
+                  {/* What the phase cost. The round has measured this all
+                      along and handed it only to the row it stores, so the
+                      screen an auditor watches for eight minutes could not say
+                      which phase the eight minutes was. Under five seconds it
+                      is noise and reads as clutter, so it is left off. */}
+                  {step.seconds >= 5 ? (
+                    <span className="ml-1 tabular-nums text-slate-400">{spent(step.seconds)}</span>
+                  ) : null}
                   {/* The phase it stopped in did not finish, so it did not
                       commit. Saying so is the difference between the list
                       being a record and being a guess. */}
@@ -182,6 +190,19 @@ export function RoundProgressModal({ caseId, trigger, error, onClose }: Props) {
       </div>
     </div>
   )
+}
+
+/**
+ * A phase's duration, in the units a person reading it thinks in.
+ *
+ * Minutes once it is past one, because "8m 12s" is a number an auditor can act
+ * on and "492s" is one they have to divide first - and the phases this exists
+ * to expose are the ones measured in minutes.
+ */
+function spent(seconds: number): string {
+  if (seconds < 60) return `${Math.round(seconds)}s`
+  const minutes = Math.floor(seconds / 60)
+  return `${minutes}m ${String(Math.round(seconds - minutes * 60)).padStart(2, '0')}s`
 }
 
 function Spinner() {

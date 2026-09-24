@@ -73,7 +73,24 @@ class RoundProgress:
     finished: float | None = None
 
     def as_dict(self) -> dict[str, object]:
-        return {"running": self.running, "steps": [step.as_dict() for step in self.steps]}
+        """What the polling screen reads, with how long each phase has taken.
+
+        The durations were computed here already and handed only to the caller
+        storing them on the round - which meant the screen an auditor watches
+        for eight minutes could not say which of the phases the eight minutes
+        was, and a round that failed never stored them at all. The same numbers
+        go to the screen now, live: a phase climbing is the answer to "is this
+        working or stuck", and the phase it stopped in is the answer to "why
+        was that slow".
+
+        Summed by key, as :meth:`seconds` computes it, so a phase that ran
+        twice reports what it cost in total rather than only its last visit.
+        """
+        spent = self.seconds()
+        return {
+            "running": self.running,
+            "steps": [{**step.as_dict(), "seconds": spent.get(step.key, 0.0)} for step in self.steps],
+        }
 
     def seconds(self) -> dict[str, float]:
         """How long each phase took, in the order they ran.

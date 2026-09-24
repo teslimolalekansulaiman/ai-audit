@@ -81,6 +81,8 @@ export interface RoundStep {
   key: string; label: string
   /** Set only where a phase repeats over a known number of items. */
   done: number; total: number
+  /** How long this phase has taken, climbing while it is the one running. */
+  seconds: number
 }
 
 export interface RoundProgress {
