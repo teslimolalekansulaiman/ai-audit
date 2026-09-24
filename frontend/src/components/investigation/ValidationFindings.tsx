@@ -26,11 +26,13 @@
  */
 
 import { useMemo, useState } from 'react'
+import { investigationApi } from '../../investigation/api'
 import { count, humanise, sar } from '../../investigation/display'
 import type {
   ConsolidatedIssue, DocumentObservation, RuleResult, SpecException, ValidationSection,
 } from '../../investigation/types'
 import { ObservationRow } from './DocumentObservations'
+import { AskTaxpayer } from './AskTaxpayer'
 import { IssueDecision } from './IssueDecision'
 
 type Tab = 'open' | 'passed' | 'notRun'
@@ -276,7 +278,13 @@ export function ValidationFindings({
             ) : current.kind === 'observation' ? (
               <ObservationDetail group={current.group} observation={current.observation} />
             ) : (
-              <CheckDetail group={current.group} result={current.result} tab={tab} />
+              <CheckDetail
+                caseId={caseId}
+                group={current.group}
+                result={current.result}
+                tab={tab}
+                onActed={onDecided}
+              />
             )}
           </div>
         </div>
@@ -424,13 +432,32 @@ function DecisionDetail({
           Your decision
         </p>
         <IssueDecision caseId={caseId} issue={issue} onDecided={onDecided} />
+        {/* Beside the statuses rather than among them, because they answer
+            different questions. A status says how far along this issue is; an
+            ask is a thing to do about it, and an issue can be In progress
+            precisely because something was asked. */}
+        <div className="mt-3">
+          <AskTaxpayer caseId={caseId} subject={issue.headline} onAsked={onDecided} />
+        </div>
       </div>
     </div>
   )
 }
 
 /** One check's verdict, read against what it actually looked at. */
-function CheckDetail({ group, result, tab }: { group: string; result: RuleResult; tab: Tab }) {
+function CheckDetail({
+  caseId,
+  group,
+  result,
+  tab,
+  onActed,
+}: {
+  caseId: string
+  group: string
+  result: RuleResult
+  tab: Tab
+  onActed: () => void
+}) {
   const passed = tab === 'passed'
   const notRun = tab === 'notRun'
   const metrics = Object.entries(result.metrics ?? {})
@@ -503,6 +530,85 @@ function CheckDetail({ group, result, tab }: { group: string; result: RuleResult
             ))}
           </dl>
         </div>
+      ) : null}
+
+      <CheckDecision caseId={caseId} result={result} onActed={onActed} />
+    </div>
+  )
+}
+
+/**
+ * What an auditor can do about a check, which until now was nothing.
+ *
+ * The panel read a check out and stopped. Every figure an auditor needs to act
+ * was on it - PR-DSC-001 saying the description column states nothing on all
+ * twenty-two lines, carrying the whole value of the register - and the screen
+ * offered no way to act, so the auditor had to leave, find the right tab and
+ * re-describe what they had just read.
+ *
+ * Two routes, and the split is deliberate. Asking is the common one and lands
+ * in the same letter as every other ask on the case. Taking it further opens a
+ * question against the check rather than writing a finding here: a finding is
+ * a conclusion, and this screen has reported figures, not tested an
+ * explanation. The question goes where the confirm gate already lives, and
+ * meets the challenger and the auditor's own decision on the way - which is
+ * what confirming from here would have skipped.
+ */
+function CheckDecision({
+  caseId,
+  result,
+  onActed,
+}: {
+  caseId: string
+  result: RuleResult
+  onActed: () => void
+}) {
+  const [busy, setBusy] = useState(false)
+  const [raised, setRaised] = useState<string | null>(null)
+  const [problem, setProblem] = useState<string | null>(null)
+
+  async function pursue() {
+    setBusy(true)
+    setProblem(null)
+    try {
+      await investigationApi.raiseHypothesis(
+        caseId,
+        `${result.ruleCode}: ${result.summary || result.ruleName}`,
+      )
+      setRaised('Opened as a question on the Investigation panel, where it can be confirmed.')
+      onActed()
+    } catch (cause) {
+      setProblem(cause instanceof Error ? cause.message : 'The question was not opened.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="border-t border-sand-rule pt-4">
+      <p className="mb-2 text-[11px] font-semibold tracking-wider text-ink-muted uppercase">
+        Your decision
+      </p>
+      <AskTaxpayer caseId={caseId} subject={`${result.ruleCode} — ${result.ruleName}`} onAsked={onActed} />
+      <div className="mt-2">
+        <button
+          type="button"
+          className="btn-secondary py-1.5 text-xs"
+          disabled={busy || raised !== null}
+          onClick={() => void pursue()}
+        >
+          {busy ? 'Opening…' : 'Take this further'}
+        </button>
+      </div>
+      {raised ? (
+        <p className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+          {raised}
+        </p>
+      ) : null}
+      {problem ? (
+        <p className="mt-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+          {problem}
+        </p>
       ) : null}
     </div>
   )

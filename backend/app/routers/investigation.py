@@ -2537,13 +2537,20 @@ async def complete_issue_review(
 ) -> S.ReviewCompletedOut:
     """Finishes the review and drafts one letter from every ask accumulated.
 
-    Refuses while any issue has no decision, and names what is left. Drafting
-    from a partial review would produce a letter indistinguishable from one
-    written after a full pass, carrying only the asks that happened to exist.
+    Refuses while any issue has no decision, and names what is left - unless
+    the auditor says to go anyway. Drafting from a partial review produces a
+    letter indistinguishable from one written after a full pass, carrying only
+    the asks that happened to exist, and the auditor is the one who can tell
+    whether that is what they meant.
+
+    So the refusal is a first answer rather than the only one: the screen puts
+    the names in front of them and asks, and `even_though_undecided` is what
+    comes back when they have read the list. What it is not is a way to lose
+    the fact - the count goes onto the event either way.
     """
     await _require_case(session, case_id)
     result = await service.complete_review(session, case_id, payload)
-    if not result.status.can_complete:
+    if not result.status.can_complete and not payload.even_though_undecided:
         raise HTTPException(
             status_code=http_status.HTTP_409_CONFLICT,
             detail=result.status.blocked_reason or "The review is not finished.",

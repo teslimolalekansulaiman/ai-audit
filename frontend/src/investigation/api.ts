@@ -790,17 +790,22 @@ export const investigationApi = {
 
   /**
    * Finishes the review and drafts one letter from every ask accumulated.
+   *
    * Refuses while any issue has no decision, and the error names what is left.
+   * `evenThoughUndecided` is the auditor having read that list and chosen to
+   * draft anyway - the count of what was outstanding is recorded either way,
+   * so the choice is visible afterwards rather than erased by it.
    */
   completeReview(
     caseId: string,
-    payload: { dueAt?: string | null; auditorNote?: string } = {},
+    payload: { dueAt?: string | null; auditorNote?: string; evenThoughUndecided?: boolean } = {},
   ): Promise<ReviewCompleted> {
     return request(`/cases/${caseId}/investigation/review-complete`, {
       method: 'POST',
       body: JSON.stringify({
         due_at: payload.dueAt ?? null,
         auditor_note: payload.auditorNote ?? '',
+        even_though_undecided: payload.evenThoughUndecided ?? false,
       }),
     })
   },

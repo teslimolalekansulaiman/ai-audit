@@ -5,6 +5,7 @@ import type {
   Breakdown, HeldCause, LineComparison, MatchState, Provisional,
   Reconciliation, ReconciliationSide, ReconciliationView, Unlock,
 } from '../../investigation/types'
+import { AskTaxpayer } from './AskTaxpayer'
 import { ChevronIcon } from '../Icons'
 import { StateNotice } from '../StateNotice'
 import { ExceptionLog } from './ExceptionLog'
@@ -718,6 +719,14 @@ function Level({ caseId, round, entry }: {
           </ul>
         </div>
       ) : null}
+
+      {/* A difference the file cannot close is one the taxpayer may be able to
+          explain, and until now this screen could state the residual and offer
+          nothing to do about it. The ask joins the case's one pending request
+          rather than starting a letter of its own. */}
+      <div className="mt-3 border-t border-slate-200 pt-3">
+        <AskTaxpayer caseId={caseId} subject={`${entry.kind} — ${entry.label}`} />
+      </div>
     </div>
   )
 }

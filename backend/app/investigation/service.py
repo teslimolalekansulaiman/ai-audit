@@ -3195,9 +3195,14 @@ async def complete_review(
     drafts no letter. That is not a failure and it must not read as one: there
     is no letter because there is nothing to ask, which is the best outcome a
     round can have.
+
+    ``even_though_undecided`` is the auditor overruling the refusal, having
+    been shown what is outstanding. It is not a way round the check: what was
+    undecided is counted onto the event either way, so a letter sent over four
+    open issues can be told apart afterwards from one sent over none.
     """
     status = await review_status(session, case_id)
-    if not status.can_complete:
+    if not status.can_complete and not payload.even_though_undecided:
         return S.ReviewCompletedOut(status=status)
 
     request = await session.scalar(
@@ -3214,7 +3219,14 @@ async def complete_review(
                 round_number=None,
                 event_type=EventType.DECISION_RECORDED,
                 title="Issue review completed with nothing to ask",
-                detail={"issues": str(status.total), "confirmed": str(status.confirmed)},
+                detail={
+                    "issues": str(status.total),
+                    "confirmed": str(status.confirmed),
+                    # Counted whichever way it went. A review finished over
+                    # open issues is a different record from one finished over
+                    # none, and the difference has to survive the click.
+                    "undecided": str(len(status.undecided)),
+                },
                 actor="Auditor",
             )
         )
@@ -3244,6 +3256,7 @@ async def complete_review(
                 "issues": str(status.total),
                 "documents": str(status.pending_documents),
                 "questions": str(status.pending_questions),
+                "undecided": str(len(status.undecided)),
             },
             actor="Auditor",
         )

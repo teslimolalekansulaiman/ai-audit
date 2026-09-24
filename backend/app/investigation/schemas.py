@@ -1933,6 +1933,21 @@ class CompleteReviewBody(BaseModel):
     due_at: date | None = None
     #: The auditor's own words, placed in the letter unedited.
     auditor_note: str = ""
+    #: Set where the auditor was shown what is still undecided and chose to
+    #: draft anyway.
+    #:
+    #: The refusal used to be absolute, and the button that triggers it was
+    #: disabled until it would pass - so an auditor mid-review saw a greyed-out
+    #: control and no statement of what was holding it. A screen that will not
+    #: say why it is refusing teaches nothing; one that names what is
+    #: outstanding and asks whether to go anyway leaves the judgement where it
+    #: belongs, which is with the person who has been reading the file.
+    #:
+    #: What it does not do is make the outstanding items disappear. They are
+    #: counted onto the event, so a letter drafted over four undecided issues is
+    #: distinguishable afterwards from one drafted over none - which is the
+    #: whole of what the refusal was protecting.
+    even_though_undecided: bool = False
 
 
 class ReviewCompletedOut(Model):

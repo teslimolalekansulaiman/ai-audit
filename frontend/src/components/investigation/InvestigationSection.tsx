@@ -248,6 +248,8 @@ function ReviewProgress({
   const [dismissed, setDismissed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  /** Open while the auditor is being asked about what they have not decided. */
+  const [asking, setAsking] = useState(false)
 
   useEffect(() => {
     let live = true
@@ -261,16 +263,32 @@ function ReviewProgress({
 
   const pending = status.pendingDocuments + status.pendingQuestions
 
-  async function finish() {
+  async function finish(evenThoughUndecided = false) {
     setBusy(true); setError(null)
     try {
-      setDone(await investigationApi.completeReview(caseId))
+      setDone(await investigationApi.completeReview(caseId, { evenThoughUndecided }))
+      setAsking(false)
       onCompleted()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'The review was not completed.')
     } finally {
       setBusy(false)
     }
+  }
+
+  /**
+   * Pressed with something still undecided: say what, and ask.
+   *
+   * The button used to be disabled until the review would pass, which is the
+   * worst of both - an auditor mid-review saw a greyed-out control, no
+   * statement of what was holding it, and nothing they could press to find
+   * out. The refusal was right and the way it was delivered was not. Now it
+   * names them and the auditor decides, which is where a judgement about
+   * whether they have read enough of the file belongs.
+   */
+  function press() {
+    if (status && status.undecided.length > 0) { setAsking(true); return }
+    void finish()
   }
 
   return (
@@ -300,8 +318,8 @@ function ReviewProgress({
         <button
           type="button"
           className="btn-primary py-1.5 text-xs"
-          disabled={busy || done !== null || !status.canComplete}
-          onClick={() => void finish()}
+          disabled={busy || done !== null}
+          onClick={press}
         >
           {done ? 'Review complete' : busy ? 'Finishing…' : 'Review is done'}
         </button>
@@ -319,6 +337,55 @@ function ReviewProgress({
         <p className="mt-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
           {error}
         </p>
+      ) : null}
+
+      {/* What is undecided, put to the auditor before the letter is drafted.
+          Named rather than counted, for the same reason the line above names
+          them: "four are undecided" sends somebody back through every card
+          looking for which four. */}
+      {asking && status.undecided.length > 0 ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="undecided-title"
+            className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl"
+          >
+            <h2 id="undecided-title" className="text-lg font-semibold text-slate-900">
+              {count(status.undecided.length)} still without a decision
+            </h2>
+            <p className="mt-1 text-sm text-slate-600">
+              The letter drafts from the asks you have held, whatever is left undecided. These
+              would not be in it.
+            </p>
+            <ul className="mt-3 max-h-48 space-y-1.5 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-3">
+              {status.undecided.map((item) => (
+                <li key={item.flagId} className="flex items-start gap-2 text-xs">
+                  <span className="font-mono text-[11px] text-slate-400">{item.flagCode}</span>
+                  <span className="min-w-0 text-slate-700">{item.title}</span>
+                </li>
+              ))}
+            </ul>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                className="btn-secondary py-1.5 text-xs"
+                disabled={busy}
+                onClick={() => setAsking(false)}
+              >
+                No, go back
+              </button>
+              <button
+                type="button"
+                className="btn-primary py-1.5 text-xs"
+                disabled={busy}
+                onClick={() => void finish(true)}
+              >
+                {busy ? 'Drafting…' : 'Yes, draft the email'}
+              </button>
+            </div>
+          </div>
+        </div>
       ) : null}
 
       {/* Rendered rather than returned in place of the card: the counts behind

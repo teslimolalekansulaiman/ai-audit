@@ -126,6 +126,42 @@ class TestFinishingTheReview:
         assert "no decision" in detail
         assert "finished review" in detail
 
+    async def test_the_auditor_can_overrule_the_refusal_having_seen_the_list(self, client, investigated):
+        """The refusal is a first answer, not the only one.
+
+        Refusing outright, from a button that was disabled until it would pass,
+        is the worst of both: an auditor mid-review saw a greyed-out control and
+        no statement of what was holding it. The names go in front of them and
+        the judgement is theirs - they are the one who has read the file.
+        """
+        await _decide_all(client, investigated, skip=1)
+
+        response = await client.post(
+            f"/api/cases/{investigated}/investigation/review-complete",
+            json={"even_though_undecided": True},
+        )
+
+        assert response.status_code == 200, response.text
+
+    async def test_what_was_undecided_is_recorded_rather_than_erased(self, client, investigated):
+        """Overruling the refusal must not lose what it was refusing about.
+
+        A letter drafted over four open issues has to be distinguishable
+        afterwards from one drafted over none, which is the whole of what the
+        refusal was protecting. The choice is the auditor's; the record of it
+        is not optional.
+        """
+        await _decide_all(client, investigated, skip=1)
+        await client.post(
+            f"/api/cases/{investigated}/investigation/review-complete",
+            json={"even_though_undecided": True},
+        )
+
+        timeline = (await client.get(f"/api/cases/{investigated}/investigation/timeline")).json()
+        completions = [entry for entry in timeline["entries"] if "review completed" in entry["title"].lower()]
+        assert completions, "finishing the review recorded nothing"
+        assert completions[0]["detail"]["undecided"] == "1"
+
     async def test_the_status_names_the_undecided_rather_than_counting_them(self, client, investigated):
         """Four are undecided sends an auditor back through twenty-one cards."""
         await _decide_all(client, investigated, skip=2)
@@ -245,9 +281,7 @@ class TestAnAskThatBelongsToNoIssue:
     async def test_it_settles_no_issue_because_it_is_about_none(self, client, investigated):
         """Nothing is decided by it. An ask that quietly marked an unrelated
         issue as answered would be worse than no ask at all."""
-        before = (
-            await client.get(f"/api/cases/{investigated}/investigation/review-status")
-        ).json()
+        before = (await client.get(f"/api/cases/{investigated}/investigation/review-status")).json()
         await client.post(
             f"/api/cases/{investigated}/investigation/ask",
             json={"ask_kind": "INFORMATION", "question": "Something nobody checked."},
@@ -279,16 +313,8 @@ class TestAnAskThatBelongsToNoIssue:
             json={"ask_kind": "INFORMATION", "question": "Who are the three largest suppliers?"},
         )
         await _decide_all(client, investigated)
-        body = (
-            await client.post(
-                f"/api/cases/{investigated}/investigation/review-complete", json={}
-            )
-        ).json()
+        body = (await client.post(f"/api/cases/{investigated}/investigation/review-complete", json={})).json()
         assert body["items_drafted"] == 1
-        letters = (
-            await client.get(f"/api/cases/{investigated}/investigation/correspondence")
-        ).json()
-        drafted = next(
-            letter for letter in letters["items"] if letter["id"] == body["correspondence_id"]
-        )
+        letters = (await client.get(f"/api/cases/{investigated}/investigation/correspondence")).json()
+        drafted = next(letter for letter in letters["items"] if letter["id"] == body["correspondence_id"])
         assert "Who are the three largest suppliers?" in drafted["body"]

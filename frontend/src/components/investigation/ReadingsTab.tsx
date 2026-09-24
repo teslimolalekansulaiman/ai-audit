@@ -38,6 +38,7 @@ import type { ReadingQuestion, ReadingRule, ReadingsView } from '../../investiga
 import { StateNotice } from '../StateNotice'
 import { ActivityProfilePanel } from './ActivityProfile'
 import { CounterpartyIdentity } from './CounterpartyIdentity'
+import { AskTaxpayer } from './AskTaxpayer'
 import { ReadingGroups } from './ReadingGroups'
 import { ReceiptsReview } from './ReceiptsReview'
 import { WordingsPanel } from './WordingsPanel'
@@ -210,6 +211,18 @@ function RuleCard({
           only={rule.questions.length === 1}
         />
       ))}
+
+      {/* A reading the auditor cannot settle from the file is one the taxpayer
+          can. The ask joins the same pending request as every other on the
+          case and leaves in the one letter, so asking here costs the taxpayer
+          no extra email. */}
+      <div className="border-t border-slate-200 px-5 py-4">
+        <AskTaxpayer
+          caseId={caseId}
+          subject={`Rule ${rule.number} — ${rule.title}`}
+          onAsked={onSettled}
+        />
+      </div>
     </section>
   )
 }
