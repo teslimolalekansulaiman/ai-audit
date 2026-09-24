@@ -290,7 +290,8 @@ async def run(
         # below are written for exactly that.
         failures = [item for item in worked if isinstance(item, BaseException)]
         outcome.worked.extend(
-            record_ for record_, item in zip(queue, worked, strict=True)
+            record_
+            for record_, item in zip(queue, worked, strict=True)
             if not isinstance(item, BaseException)
         )
         if failures and not outcome.worked:
@@ -420,11 +421,26 @@ async def _work_one(
     # nothing waited for it. Started here it runs beside the reviewer and the
     # challenger and is finished before they are.
     #
-    # Under the same lock as the probe: it reaches the corpus through the tool
-    # context's session, which serves one operation at a time.
+    # The lock covers the search and stops at it. The search reaches the corpus
+    # through the tool context's session, which serves one operation at a time;
+    # reading what came back is a model call, and it is held to the same rule
+    # as every other model call in this chain.
+    #
+    # It was not, and that was the whole of this phase's cost. The lock wrapped
+    # both halves, so six lawyers queued behind one another through six model
+    # calls - six chains written to run at once, waiting on a lock held by
+    # something that had stopped touching the database.
+    #
+    # The probe below takes the same lock and is not, in practice, delayed by
+    # this: each chain acquires it for its own measurement before its own
+    # lawyer task is ever scheduled, so the probes get in first and are over in
+    # milliseconds. That is an ordering accident rather than a guarantee, which
+    # is a second reason for the lock to cover no model call - the arrangement
+    # that makes it harmless is not one anything here states or tests.
     async def lawyer() -> dict[str, Any] | None:
         async with db:
-            return await _law(llm, record, tools, context)
+            retrieved = await _searched(tools, record)
+        return await _read_the_law(llm, record, context, retrieved)
 
     law_task = asyncio.create_task(lawyer())
     # Everything the lawyer outlives is guarded, because it outlives it.
@@ -433,7 +449,6 @@ async def _work_one(
     # and then logging an exception nobody retrieved. The gather above
     # records the chain's own failure and would say nothing about this one.
     try:
-
         # 2 - the engine. The model never supplies the figure.
         async with db:
             call = await _measure(tools, chosen)
@@ -715,11 +730,37 @@ async def _challenge(
     return payload or {}
 
 
-async def _law(
+async def _searched(tools: ToolContext, record: Hypothesis) -> list[dict] | None:
+    """What the corpus returned for this question, or None where it cannot answer.
+
+    The database half of the VAT lawyer, and the only half that belongs under
+    the round's lock. Split from the reading below rather than kept with it
+    because the two need opposite things: this one touches the shared session
+    and must not overlap another question's, and the one below is a model call
+    that must.
+
+    None is "there was no search": no corpus connected, or the search itself
+    did not come back. An empty list is the opposite and the distinction is
+    the whole of rule 2 - the corpus was searched and had nothing to say about
+    this question, which is a finding about the corpus and worth recording.
+    Collapsing the two would report an unsearched question as one the law does
+    not reach.
+    """
+    if not is_configured(tools.regulation):
+        return None
+
+    query = record.statement or record.signal_statement
+    hits = await invoke(tools, ToolCapability.INVESTIGATOR, "regulation_search", {"query": query})
+    if not hits.ok or not hits.result:
+        return None
+    return list(hits.result.get("hits", []))
+
+
+async def _read_the_law(
     llm: LLMService,
     record: Hypothesis,
-    tools: ToolContext,
     context: CaseContext,
+    retrieved: list[dict] | None,
 ) -> dict[str, Any] | None:
     """What the retrieved regulation requires, or nothing at all.
 
@@ -730,16 +771,12 @@ async def _law(
     produce a plausible article number every time.
 
     Nothing is hardcoded here - no article, no rate, no example. What the law
-    says arrives from the corpus through retrieval or it does not arrive.
+    says arrives from the corpus through retrieval or it does not arrive. That
+    is why the extracts are a parameter: this cannot reach the corpus itself,
+    so it cannot answer without having been given something to answer from.
     """
-    if not is_configured(tools.regulation):
+    if retrieved is None:
         return None
-
-    query = record.statement or record.signal_statement
-    hits = await invoke(tools, ToolCapability.INVESTIGATOR, "regulation_search", {"query": query})
-    if not hits.ok or not hits.result:
-        return None
-    retrieved = list(hits.result.get("hits", []))
     if not retrieved:
         return {
             "answered": False,
