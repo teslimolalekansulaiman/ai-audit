@@ -37,6 +37,18 @@ type FigureName = 'declared' | 'reconstructed' | 'explained' | 'unexplained'
  * The rule exceptions sit below all of it. They are how the engine found the
  * difference; the bridges are the difference.
  */
+/**
+ * Two cards an auditor asked to be taken off this tab.
+ *
+ * Both are switches rather than deletions. Neither was wrong about its figures
+ * - the net position nets correctly and the unlocks list is accurate - and the
+ * objection to each was about what the screen is for rather than about whether
+ * the number is right. That is the kind of decision that gets revisited, so it
+ * costs one line to revisit rather than a revert.
+ */
+const SHOW_NET_POSITION = false
+const SHOW_UNLOCKS = false
+
 export function ReconciliationTab({ caseId, round, view, onClassifyAccounts }: {
   caseId: string
   round: number | null
@@ -73,8 +85,19 @@ export function ReconciliationTab({ caseId, round, view, onClassifyAccounts }: {
     <div className="space-y-6">
       {sides.length === 0 ? null : (
         <div className="space-y-4">
-          {/* 1 - The answer. */}
-          {overview ? (
+          {/* 1 - The net tax position, withdrawn.
+
+              It states one netted figure over the whole return, and read beside
+              the sides it nets it looks like a comparison in its own right -
+              which it is not. A sales difference and a purchase difference of
+              the same size cancel to zero here, and the card then says the net
+              tax declared is what the documents support while two populations
+              underneath it disagree.
+
+              The comparison still runs and is still stored. What is withdrawn
+              is the card presenting it as an answer, and `SHOW_NET_POSITION` is
+              the one line that brings it back. */}
+          {SHOW_NET_POSITION && overview ? (
             <NetPosition side={overview} reading={view.netReading} caseId={caseId} round={round} />
           ) : null}
 
@@ -84,12 +107,17 @@ export function ReconciliationTab({ caseId, round, view, onClassifyAccounts }: {
             <Side key={side.side} caseId={caseId} round={round} side={side} />
           ))}
 
-          {/* 4 - What one more document would open. Thin on purpose: the
-                 comparisons waiting on an upload never became rows above, and
-                 this is the whole of what the screen says about them. "Eight
-                 did not run" is not something an auditor can act on; "the
-                 trial balance buys you seven" is. */}
-          <Unlocks unlocks={view.unlocks} />
+          {/* 4 - What one more document would open, withdrawn.
+
+              It answers a question the auditor is not asking on this screen -
+              which uploads would buy which comparisons - and it answers it at
+              length, with four documents and nineteen comparison names under a
+              tab whose subject is the comparisons that ran. What the screen is
+              for is reading the differences in front of it.
+
+              Withdrawn rather than deleted: `Unlocks` and the data behind it
+              are intact, and `SHOW_UNLOCKS` brings it back. */}
+          {SHOW_UNLOCKS ? <Unlocks unlocks={view.unlocks} /> : null}
 
           {/* 5 - The caveats and the rules behind the figures, kept in full
                  and folded away. */}
@@ -534,13 +562,21 @@ function LineComparisonPanel({ comparison }: { comparison: LineComparison | null
   )
 }
 
-/** What a level measures, above its four figures. */
+/**
+ * What a level measures, above its four figures.
+ *
+ * "Consideration" is the law's word for the money a supply is made for, and it
+ * was chosen so the screen matched the wording of the return. It does not
+ * survive contact with the pair it labels: an auditor reading two rows needs to
+ * know at a glance which is the money and which is the tax on it, and one of
+ * them being called "consideration" is exactly what stops that being obvious.
+ */
 const MEASURE_LABELS: Record<string, string> = {
-  tax: 'Tax', base: 'Consideration', movement: 'Movement',
+  tax: 'VAT', base: 'Amount', movement: 'Movement',
 }
 
 /**
- * One level of a side — the consideration, the tax on it, or a movement.
+ * One level of a side — the amount, the VAT on it, or a movement.
  *
  * Four figures across, in the order the reconciliation is argued: what was
  * declared, what the documents reconstruct, how much of the gap has a known
@@ -631,7 +667,7 @@ function Level({ caseId, round, entry }: {
     <div>
       <div className="flex flex-wrap items-center gap-2 px-5 pt-3">
         <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium tracking-wide text-slate-600 uppercase">
-          {MEASURE_LABELS[entry.measures] ?? 'Consideration'}
+          {MEASURE_LABELS[entry.measures] ?? 'Amount'}
         </span>
         <span className="text-xs font-medium text-slate-700">{entry.label}</span>
       </div>

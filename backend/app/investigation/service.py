@@ -1358,13 +1358,19 @@ _HEADLINE: dict[ReconciliationSide, ReconciliationKind] = {
 #: catalogue declares rather than in the order the round happened to store.
 _CATALOGUE_ORDER: dict[ReconciliationKind, int] = {spec.kind: index for index, spec in enumerate(CATALOGUE)}
 
-#: Named as the return names them. "Output tax" and "input tax" are the terms
-#: the law and the form use; an auditor reading a finding should meet the same
-#: words there as on the return in front of them.
+#: Named for what the comparison puts side by side, in plain words.
+#:
+#: They used to be named as the return names them - "output tax", "input tax",
+#: "the consideration" - on the reasoning that an auditor should meet the same
+#: words here as on the form in front of them. An auditor reading the screen
+#: said the opposite: the labels obscured which of the two rows was the money
+#: and which was the tax on it, which is the only thing the pair is there to
+#: separate. The return's own wording has not been lost; it is on the source
+#: line under each figure, where it says which box the number came from.
 _SIDE_LABELS: dict[ReconciliationSide, str] = {
     ReconciliationSide.OVERVIEW: "Net tax position",
-    ReconciliationSide.SALES: "Taxable supplies and the output tax on them",
-    ReconciliationSide.PURCHASES: "Taxable purchases and the input tax on them",
+    ReconciliationSide.SALES: "Sales: the total, and the VAT on it",
+    ReconciliationSide.PURCHASES: "Purchases: the total, and the VAT on them",
     ReconciliationSide.BORDER: "Goods across the border",
     ReconciliationSide.BOOKS: "The books against the declaration",
     ReconciliationSide.CASH: "The money as the bank recorded it",
@@ -1373,10 +1379,10 @@ _SIDE_LABELS: dict[ReconciliationSide, str] = {
 #: What each bridge is called, in the words the return and the law use.
 _BRIDGE_LABELS: dict[ReconciliationKind, str] = {
     ReconciliationKind.NET_VAT: "Net tax due or reclaimable",
-    ReconciliationKind.SALES: "Value of taxable supplies",
-    ReconciliationKind.OUTPUT_VAT: "Output tax",
-    ReconciliationKind.PURCHASE: "Value of taxable purchases",
-    ReconciliationKind.INPUT_VAT: "Deductible input tax",
+    ReconciliationKind.SALES: "Total sales, excluding VAT",
+    ReconciliationKind.OUTPUT_VAT: "VAT charged on sales",
+    ReconciliationKind.PURCHASE: "Total purchases, excluding VAT",
+    ReconciliationKind.INPUT_VAT: "VAT paid on purchases",
     ReconciliationKind.IMPORT_VAT_VS_RETURN: "Import VAT at the border",
     ReconciliationKind.IMPORTS_PAID_VS_RETURN: "Imports with VAT paid at customs",
     ReconciliationKind.IMPORTS_DEFERRED_VS_RETURN: "Imports with VAT deferred to the return",
@@ -1655,21 +1661,21 @@ def _reading(side: ReconciliationSide, entries: list[S.ReconciliationOut]) -> st
     tax_differs = abs(tax.unexplained) >= _NOISE
 
     if not base_differs and not tax_differs:
-        diagnosis = "The consideration and the tax on it both agree with the return."
+        diagnosis = "The total and the VAT on it both agree with the return."
     elif base_differs and not tax_differs:
         diagnosis = (
-            "The consideration differs while the tax on it agrees, which is what a "
+            "The total differs while the VAT on it agrees, which is what a "
             "classification difference looks like: the same money declared under different "
             "boxes rather than money missing."
         )
     elif tax_differs and not base_differs:
         diagnosis = (
-            "The tax differs while the consideration agrees, which points at the rate applied "
+            "The VAT differs while the total agrees, which points at the rate applied "
             "rather than at the population - the same supplies, taxed differently."
         )
     else:
         diagnosis = (
-            "Both the consideration and the tax on it differ, which points at the population "
+            "Both the total and the VAT on it differ, which points at the population "
             "rather than at how it was treated: lines the return counts and the register does "
             "not, or the reverse."
         )
