@@ -74,7 +74,8 @@ async def store(
                 lines_unclear=item.lines_unclear,
                 produced_candidate=item.candidate,
                 text_truncated=item.truncated,
-                evidence_fingerprint=item.fingerprint,
+                evidence_premise=item.premise,
+                evidence_holdings=sorted(item.holds) if item.holds is not None else None,
                 carried_forward=item.carried_forward,
             )
         )
@@ -112,14 +113,81 @@ async def store(
     return record
 
 
+def _verdicts(rows: list[dict] | None, label: engine.Label) -> list[engine.LineVerdict]:
+    """Stored line verdicts, back in the shape the candidate carries them in.
+
+    The label is supplied by the caller rather than read off the row, because
+    the row does not carry one. Which of the three lists a line is in is what
+    says whether it engaged, was excluded or could not be decided, and storing
+    the label beside it would be a second answer to the same question that could
+    disagree with the first.
+    """
+    return [
+        engine.LineVerdict(
+            row_id=uuid.UUID(row["row_id"]) if str(row.get("row_id") or "None") != "None" else None,
+            ref=str(row.get("ref") or ""),
+            label=label,
+            reason=str(row.get("reason") or ""),
+        )
+        for row in rows or []
+    ]
+
+
+async def last_findings(session: AsyncSession, case_id: uuid.UUID) -> dict[str, list[engine.Candidate]]:
+    """What the last sweep found, by article, for a carried verdict to bring along.
+
+    A verdict carried forward skips the examination and the reading, and those
+    are what produce a candidate - so a sweep that carries the verdict and not
+    the candidate records the article as examined and produces nothing from it.
+    Only the latest sweep's candidates are ever read, so the question would
+    leave the case with nothing saying it had.
+    """
+    sweep = await latest(session, case_id)
+    if sweep is None:
+        return {}
+    rows = (
+        (await session.execute(select(RegulatoryCandidate).where(RegulatoryCandidate.sweep_id == sweep.id)))
+        .scalars()
+        .all()
+    )
+    found: dict[str, list[engine.Candidate]] = {}
+    for row in rows:
+        found.setdefault(row.citation_id, []).append(
+            engine.Candidate(
+                citation_id=row.citation_id,
+                article_number=row.article_number,
+                article_title=row.article_title,
+                document_code=row.document_code,
+                obligation=row.obligation,
+                rule=row.rule,
+                criteria=row.criteria,
+                dataset=row.dataset,
+                engaged=_verdicts(row.engaged_rows, engine.Label.ENGAGES),
+                excluded=_verdicts(row.excluded_rows, engine.Label.EXCLUDED),
+                unclear=_verdicts(row.unclear_rows, engine.Label.UNCLEAR),
+                lines_examined=row.lines_examined,
+                population=row.population,
+                amount=row.amount,
+                vat_at_risk=row.vat_at_risk,
+                valued_on=row.valued_on,
+                what_would_settle_it=row.what_would_settle_it,
+                measurement=row.measurement,
+                measured=row.measured,
+                probe_key=row.probe_key,
+                disqualifying_facts=tuple(row.disqualifying_facts or ()),
+            )
+        )
+    return found
+
+
 async def last_verdicts(session: AsyncSession, case_id: uuid.UUID) -> dict[str, engine.Coverage]:
     """What the last sweep concluded about each article, to be reused or not.
 
     The decision about whether a verdict still stands is the sweep's - see
-    `engine.reusable` - so this reads without judging. What it does refuse to
-    hand back is a verdict that was itself carried forward *and* never had a
-    fingerprint: those are pre-migration rows, and a verdict cannot be carried
-    forward when what it rested on was never recorded.
+    `engine.reusable` - so this reads without judging. What it does hand back
+    unchanged is the pre-migration row: no premise and no holdings recorded,
+    which the sweep reads as a verdict that cannot be carried forward because
+    what it rested on is unknown.
     """
     sweep = await latest(session, case_id)
     if sweep is None:
@@ -148,7 +216,8 @@ async def last_verdicts(session: AsyncSession, case_id: uuid.UUID) -> dict[str, 
         found.lines_unclear = row.lines_unclear
         found.candidate = row.produced_candidate
         found.truncated = row.text_truncated
-        found.fingerprint = row.evidence_fingerprint
+        found.premise = row.evidence_premise
+        found.holds = frozenset(row.evidence_holdings) if row.evidence_holdings is not None else None
         out[row.citation_id] = found
     return out
 

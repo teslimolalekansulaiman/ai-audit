@@ -39,13 +39,35 @@ def holdings(**kwargs) -> Holdings:
     return Holdings(**{**base, **kwargs})
 
 
-def verdict(kind: Verdict, fingerprint: str = "") -> Coverage:
+def verdict(kind: Verdict, against: Holdings | None = None) -> Coverage:
+    """One stored verdict, reached against a file and a taxpayer.
+
+    `against` is the holdings it was screened against; None stands for a row
+    written before either was recorded, which is re-screened rather than
+    carried on an unknown.
+    """
     found = Coverage(
         citation_id="IR-Art-50", article_number=50, article_title="Input tax", document_code="IR"
     )
     found.verdict = kind
-    found.fingerprint = fingerprint
+    if against is not None:
+        found.premise = against.premise()
+        found.holds = against.holds()
     return found
+
+
+#: The file gaining a document it did not have. The case this whole split
+#: exists for: it is the normal workflow, and it used to re-screen everything.
+def arrived() -> Holdings:
+    return holdings(
+        datasets=("PURCHASE_REGISTER", "BANK_STATEMENT"),
+        fields_with_data={
+            "PURCHASE_REGISTER": ("description", "amount_excl_vat"),
+            "BANK_STATEMENT": ("description",),
+        },
+        row_counts={"PURCHASE_REGISTER": 412, "BANK_STATEMENT": 88},
+        checksums=("abc123", "bank9"),
+    )
 
 
 class TestRelevanceIsJudgedOnTheWholeArticle:
@@ -108,46 +130,102 @@ class TestTheScreenerKnowsTheBusiness:
         assert "not established" in described
 
 
-class TestAVerdictIsReAskedOnlyWhenWhatItRestedOnChanged:
-    def test_the_fingerprint_is_the_input_the_screener_saw(self):
-        """Hashing what it was shown, rather than listing what a verdict
-        depends on, means there is no list to forget to update."""
-        assert holdings().fingerprint() == holdings().fingerprint()
+class TestAVerdictIsReAskedOnlyWhenTheNewEvidenceCouldChangeIt:
+    """The sweep's cache, and the eight minutes it used to cost every round.
 
-    def test_a_replaced_file_changes_it_even_at_the_same_row_count(self):
-        assert holdings().fingerprint() != holdings(checksums=("different",)).fingerprint()
+    A verdict used to turn on one digest of the whole file, so any upload
+    invalidated all of them but the articles that impose nothing. Uploading a
+    document and running a round is the normal workflow, so that was close to
+    every round: 132 articles screened again, and every testable one examined
+    and read against the register again, to reach the same answer about the 131
+    the new document had nothing to do with.
 
-    def test_a_new_document_changes_it(self):
-        more = holdings(datasets=("PURCHASE_REGISTER", "TRIAL_BALANCE"), checksums=("abc123", "tb1"))
-        assert holdings().fingerprint() != more.fingerprint()
+    What a new document can do runs one way only, and the two verdicts that
+    turn on the file move in opposite directions under it. That is the whole of
+    the fix, and these say it in both directions.
+    """
 
-    def test_a_changed_business_reading_changes_it(self):
-        assert holdings().fingerprint() != holdings(trades_in="Something else").fingerprint()
+    def test_the_premise_is_the_taxpayer_and_not_the_file(self):
+        assert holdings().premise() == holdings(row_counts={"PURCHASE_REGISTER": 9999}).premise()
+        assert holdings().premise() != holdings(trades_in="Something else").premise()
+        assert holdings().premise() != holdings(activities=("64190",)).premise()
+
+    def test_the_period_is_in_the_premise(self):
+        """It is shown to the screener as its own field and was in no digest.
+
+        The old one-digest version claimed immunity from rot because it hashed
+        "what the screener is shown" - which was only true while everything the
+        screener is shown was in one place, and the period never was.
+        """
+        assert holdings().premise() != holdings(period_end=date(2025, 6, 30)).premise()
+
+    def test_the_holdings_are_a_set_so_growth_is_visible(self):
+        assert holdings().holds() < arrived().holds()
+
+    def test_a_replaced_file_is_not_growth_even_at_the_same_row_count(self):
+        swapped = holdings(checksums=("different",))
+        assert not holdings().holds() <= swapped.holds()
 
     def test_an_article_that_imposes_nothing_is_never_asked_again(self):
         """It was judged on the article alone. No document anybody uploads
-        later makes a definition testable."""
-        assert reusable(verdict(Verdict.NO_OBLIGATION, "old"), "new")
+        later makes a definition testable, and no change of taxpayer does."""
+        assert reusable(verdict(Verdict.NO_OBLIGATION), arrived().premise(), arrived().holds())
+
+    def test_a_testable_verdict_survives_a_new_document(self):
+        """The one that was costing the eight minutes.
+
+        "This file holds something the obligation could be tested against"
+        cannot be made false by another document arriving.
+        """
+        assert reusable(verdict(Verdict.TESTABLE, holdings()), arrived().premise(), arrived().holds())
 
     def test_an_untestable_verdict_is_re_asked_when_a_document_arrives(self):
-        """The one that new evidence flips, and the whole reason reuse cannot
-        simply cache everything."""
-        assert not reusable(verdict(Verdict.NOT_TESTABLE, "old"), "new")
+        """And the one that must not survive it.
 
-    def test_an_untestable_verdict_stands_while_the_file_is_the_same(self):
-        assert reusable(verdict(Verdict.NOT_TESTABLE, "same"), "same")
+        "Nothing held can confirm or deny this" is exactly what a new document
+        flips, which is why reuse cannot simply cache everything.
+        """
+        assert not reusable(verdict(Verdict.NOT_TESTABLE, holdings()), arrived().premise(), arrived().holds())
 
-    def test_a_testable_verdict_stands_while_the_file_is_the_same(self):
-        assert reusable(verdict(Verdict.TESTABLE, "same"), "same")
+    def test_a_testable_verdict_is_re_asked_when_a_document_goes(self):
+        """The other direction, and the reason this is a subset test rather
+        than a count. What it was testable against may be what was removed."""
+        assert not reusable(verdict(Verdict.TESTABLE, arrived()), holdings().premise(), holdings().holds())
+
+    def test_an_untestable_verdict_survives_a_document_going(self):
+        """Fewer documents cannot make an untestable article testable."""
+        assert reusable(verdict(Verdict.NOT_TESTABLE, arrived()), holdings().premise(), holdings().holds())
+
+    def test_both_stand_while_nothing_changes(self):
+        for kind in (Verdict.TESTABLE, Verdict.NOT_TESTABLE):
+            assert reusable(verdict(kind, holdings()), holdings().premise(), holdings().holds())
+
+    def test_a_different_business_re_asks_both(self):
+        """Who the taxpayer is moves a verdict either way.
+
+        An article about financial services weighed against a construction
+        company is a different question from the same article weighed against a
+        bank, and neither answer is evidence about the other - so this is
+        checked before the direction the file moved in.
+        """
+        other = holdings(trades_in="Deposit taking and lending")
+        for kind in (Verdict.TESTABLE, Verdict.NOT_TESTABLE):
+            assert not reusable(verdict(kind, holdings()), other.premise(), other.holds())
+
+    def test_a_replaced_register_re_asks_a_testable_verdict(self):
+        swapped = holdings(checksums=("different",))
+        assert not reusable(verdict(Verdict.TESTABLE, holdings()), swapped.premise(), swapped.holds())
 
     def test_a_verdict_with_nothing_recorded_is_re_asked(self):
         """A verdict cannot be carried forward when what it rested on is
         unknown, which is every row written before this was stored."""
-        assert not reusable(verdict(Verdict.TESTABLE, ""), "same")
+        assert not reusable(verdict(Verdict.TESTABLE), holdings().premise(), holdings().holds())
 
     def test_an_article_never_screened_is_screened(self):
-        assert not reusable(None, "same")
-        assert not reusable(verdict(Verdict.NOT_SCREENED, "same"), "same")
+        assert not reusable(None, holdings().premise(), holdings().holds())
+        assert not reusable(
+            verdict(Verdict.NOT_SCREENED, holdings()), holdings().premise(), holdings().holds()
+        )
 
 
 class TestAMeasurableRuleReachesTheEngine:

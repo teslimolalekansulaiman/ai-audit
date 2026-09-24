@@ -2436,15 +2436,25 @@ class ArticleCoverage(Base):
     #: True where the article's text was cut for the screening call, so the
     #: record never implies more was read than was.
     text_truncated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    #: A digest of exactly what the screener was shown when it reached this
-    #: verdict - the documents, the columns carrying data, the row counts, the
-    #: file checksums and what the business appears to do. A later round that
-    #: would show it the same thing does not ask again.
+    #: Who the taxpayer was when this verdict was reached: a digest of the
+    #: registered activity, what the registers show the business doing, and the
+    #: period. A change to any of it re-asks every verdict, because an article
+    #: weighed against one business is not evidence about another.
     #:
-    #: Hashing the input rather than listing what the verdict depends on is what
-    #: keeps this honest: there is no list to forget to update when the screener
-    #: is told something new.
-    evidence_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False, server_default="")
+    #: This and the column below used to be one digest of the whole file, which
+    #: meant a case that gained a bank statement re-screened all 132 articles to
+    #: reach the same answer about the 131 the statement had nothing to do with.
+    #: Separating them is what lets a verdict be carried in the direction the
+    #: new evidence cannot flip. See `app.ai.sweep.reusable`.
+    evidence_premise: Mapped[str] = mapped_column(String(64), nullable=False, server_default="")
+    #: What the file held when this verdict was reached: one digest per document
+    #: and per file checksum. A set rather than a hash, because the question
+    #: asked of it is whether the file only grew, and a hash cannot answer that.
+    #:
+    #: NULL where it was never recorded, which is every row written before this
+    #: column existed and is not the same fact as a case holding nothing. Those
+    #: are re-screened rather than carried on an unknown.
+    evidence_holdings: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     #: True where this verdict was carried forward rather than re-asked. Shown,
     #: because "we decided this again today" and "we decided this in round one
     #: and nothing has changed since" are different claims.

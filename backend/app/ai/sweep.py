@@ -242,16 +242,58 @@ class Holdings:
     #: different one with the same number of rows.
     checksums: tuple[str, ...] = ()
 
-    def fingerprint(self) -> str:
-        """A digest of everything a screening verdict rests on.
+    def premise(self) -> str:
+        """Who this taxpayer is, digested. Any change re-asks everything.
 
-        Hashing what the screener is actually shown, rather than naming the
-        things a verdict depends on, is what keeps this from rotting. There is
-        no list to forget to update: the day the screener is told something
-        new, the fingerprint changes because `describe` changed.
+        The half of the screener's input that can move a verdict in either
+        direction. A business that sells construction services one round and
+        financial services the next is a different question put to every
+        article, and a verdict reached against the first answers nothing about
+        the second.
+
+        The period is in here although :meth:`describe` does not carry it,
+        because :func:`screen` shows it to the model as its own field. It was
+        outside the digest entirely, which is the rot the old one-digest
+        version claimed to be immune to: "hash what the screener is shown" is
+        only true while what it is shown is all in one place, and it was not.
         """
-        material = self.describe() + "\n" + "\n".join(sorted(self.checksums))
+        material = "\n".join(
+            [
+                "activities: " + ", ".join(self.activities),
+                "trades in: " + self.trades_in,
+                f"period: {self.period_start} to {self.period_end}",
+            ]
+        )
         return hashlib.sha256(material.encode()).hexdigest()[:32]
+
+    def holds(self) -> frozenset[str]:
+        """One digest per thing the file contains, as a set rather than a hash.
+
+        A set because the question asked of it is not "is this the same file"
+        but "did this file only grow", and that is a comparison a hash cannot
+        answer. What a new document can do to a verdict runs one way only, and
+        :func:`reusable` is what reads the direction.
+
+        Two kinds of token, and both are needed. A document contributes what it
+        is, how much of it there is and which of its columns carry data, which
+        is what the screener was told. Its checksum contributes separately, so
+        a file replaced by a different one of the same shape drops a token and
+        adds one rather than looking unchanged - the case the old digest was
+        built to catch, kept.
+        """
+        documents = {
+            self._token(
+                name,
+                str(self.row_counts.get(name, 0)),
+                ",".join(self.fields_with_data.get(name, ())),
+            )
+            for name in self.datasets
+        }
+        return frozenset(documents | {self._token("file", checksum) for checksum in self.checksums})
+
+    @staticmethod
+    def _token(*parts: str) -> str:
+        return hashlib.sha256("|".join(parts).encode()).hexdigest()[:16]
 
     def describe(self) -> str:
         """The case as the screener is told it: what it does, then what it holds.
@@ -404,10 +446,14 @@ class Coverage:
     #: because "article 50 was examined" means something different when it
     #: carries four requirements and one of them was untestable.
     provisions: int = 0
-    #: What this verdict was reached against, so a later round can tell whether
-    #: it still stands. Empty on a verdict reached before this was recorded,
-    #: which is re-screened rather than assumed to hold.
-    fingerprint: str = ""
+    #: Who the taxpayer was when this verdict was reached. Empty on a verdict
+    #: reached before this was recorded, which is re-screened rather than
+    #: assumed to hold.
+    premise: str = ""
+    #: What the file held when this verdict was reached, as the set of things
+    #: in it. ``None`` where it was never recorded - which is not the same as
+    #: an empty file, and is re-screened.
+    holds: frozenset[str] | None = None
     #: True where the verdict was carried forward rather than asked again.
     carried_forward: bool = False
     lines_examined: int = 0
@@ -617,29 +663,53 @@ def _article_text(chunk: RegulatoryChunk) -> tuple[str, bool]:
     )
 
 
-def reusable(stored: Coverage | None, fingerprint: str) -> bool:
+def reusable(stored: Coverage | None, premise: str, holds: frozenset[str]) -> bool:
     """Whether a verdict stands without being asked again.
 
-    Two kinds of answer, and they depend on different things.
+    Three kinds of answer, and each depends on something different.
 
-    An article that imposes no testable obligation on a taxpayer - a definition,
-    a power conferred on the Authority, procedure between other parties - was
-    judged on the article alone. No document anybody uploads later makes it
-    testable, so it never needs re-screening.
+    **An article that imposes no obligation** - a definition, a power conferred
+    on the Authority, procedure between other parties - was judged on the
+    article alone. No document anybody uploads makes a definition testable, and
+    no change of taxpayer does either, so it is never asked twice.
 
-    Everything else was judged against the file. "Imposes something and nothing
-    held can test it" is exactly the verdict a new document flips, so it stands
-    only while the file is the one it was judged against.
+    **A testable verdict** says this file holds something the obligation could
+    be tested against. Uploading another document cannot take that away, so it
+    stands while nothing has been *removed*. Only a file that shrank or was
+    replaced can make it wrong.
 
-    A verdict with no fingerprint was reached before any of this was recorded.
-    It is re-screened, because a verdict cannot be carried forward when what it
-    rested on is unknown.
+    **An untestable verdict** says the opposite: it imposes something, and
+    nothing held can confirm or deny it. That is precisely what a new document
+    flips, so it stands only while nothing has *arrived*.
+
+    The two run in opposite directions and that is the whole of the fix. The
+    verdict used to turn on one digest of the entire file, so any upload
+    invalidated both - and a case that gained a bank statement paid to screen,
+    examine and re-read all 132 articles to reach the same answer about the
+    131 the bank statement had nothing to do with. Eight minutes, on the normal
+    workflow of uploading a document and running a round.
+
+    Both are read against an unchanged premise, which is checked first. Who the
+    taxpayer is moves a verdict either way: an article about financial services
+    weighed against a construction company is a different question from the same
+    article weighed against a bank, and neither answer is evidence about the
+    other.
+
+    A verdict with nothing recorded about what it rested on is re-screened. It
+    cannot be carried forward when what it stood on is unknown, and that covers
+    every row written before this was stored.
     """
     if stored is None or stored.verdict is Verdict.NOT_SCREENED:
         return False
     if stored.verdict is Verdict.NO_OBLIGATION:
         return True
-    return bool(stored.fingerprint) and stored.fingerprint == fingerprint
+    if not stored.premise or stored.holds is None:
+        return False
+    if stored.premise != premise:
+        return False
+    if stored.verdict is Verdict.TESTABLE:
+        return stored.holds <= holds
+    return holds <= stored.holds
 
 
 async def screen(
@@ -658,17 +728,23 @@ async def screen(
     An article whose last verdict still stands is not asked about again. On a
     second round where nothing was uploaded that is the whole corpus, and the
     pass costs nothing - which is what lets this run on every round instead of
-    waiting behind a button.
+    waiting behind a button. Where a document *was* uploaded it is the articles
+    the document could not have changed, which :func:`reusable` decides.
     """
     period = _period(held)
-    fingerprint = held.fingerprint()
+    premise = held.premise()
+    holds = held.holds()
     carried = previous or {}
 
     out: dict[str, Coverage] = {}
     pending: list[RegulatoryChunk] = []
     for chunk in articles:
         stored = carried.get(chunk.citation_id)
-        if reusable(stored, fingerprint):
+        if reusable(stored, premise, holds):
+            # Carried with what it was reached against, not with what it is
+            # being carried into. Re-stamping it here would make a verdict
+            # from three rounds ago look as though it had been asked today,
+            # and the next round would carry it forward on that.
             kept = replace(stored, carried_forward=True)
             out[chunk.citation_id] = kept
             continue
@@ -677,7 +753,8 @@ async def screen(
             article_number=chunk.article_number,
             article_title=chunk.article_title,
             document_code=chunk.document_code,
-            fingerprint=fingerprint,
+            premise=premise,
+            holds=holds,
         )
         pending.append(chunk)
 
@@ -1468,12 +1545,21 @@ async def run(
     document_codes: tuple[str, ...] = (),
     only_articles: tuple[int, ...] = (),
     previous: dict[str, Coverage] | None = None,
+    found_before: dict[str, list[Candidate]] | None = None,
 ) -> SweepResult:
     """Work the corpus against one case's file, article by article.
 
     ``only_articles`` narrows the sweep for a targeted re-run - an auditor
     asking "look at 50 again with the new register" - and never widens it. It
     does not change what any article means; it changes how many are read.
+
+    ``previous`` is what the last sweep concluded and ``found_before`` is what
+    it found, and they belong together. A verdict carried forward skips the
+    examination and the reading, which is where its candidates came from, so a
+    sweep given the verdicts without the candidates reports the article as
+    examined and produces nothing from it - and since only the latest sweep is
+    read, the question disappears off the case. Handed both, a carried verdict
+    arrives with its findings intact.
     """
     result = SweepResult()
     held = await holdings(session, case_id)
@@ -1512,6 +1598,17 @@ async def run(
         for record in result.coverage
         if record.verdict is Verdict.TESTABLE and not record.carried_forward
     ]
+
+    # And what the carried ones found, brought across with them. Skipping the
+    # examination and the reading is the saving; producing nothing from the
+    # article as a result was a bug, and a quiet one - the coverage row says
+    # the article was examined and produced a candidate, and only the latest
+    # sweep's candidates are ever read, so the question left the case without
+    # anything recording that it had.
+    kept = found_before or {}
+    for record in result.coverage:
+        if record.carried_forward:
+            result.candidates.extend(kept.get(record.citation_id, ()))
     derived = await _in_parallel(
         [examine(llm, case_ref, by_citation[record.citation_id], record, held) for record in testable]
     )
