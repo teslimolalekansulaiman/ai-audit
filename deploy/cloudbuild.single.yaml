@@ -132,6 +132,22 @@ steps:
           MODEL_ENV="$$MODEL_ENV,DEV_ACTOR=${_DEV_ACTOR}"
         fi
 
+        # --timeout is an hour because an investigation round is a request that
+        # runs for minutes, not milliseconds. It screens the regulatory corpus
+        # against the file, reads the bank deposits and the purchase
+        # descriptions, sweeps the registers and then reasons about every signal
+        # it raised - each of those is model calls, and on a first round against
+        # a corpus nothing has been screened against, the regulatory pass alone
+        # has taken eight minutes. At the old 600s a round that did all of it
+        # was killed mid-flight and answered 504.
+        #
+        # The ceiling is not the fix and is not treated as one. What made the
+        # timeout fatal was that the round committed once at the very end, so
+        # being killed discarded every model call it had paid for - including
+        # the sweep's own record, which is what would have made the retry cheap.
+        # That is fixed in app/investigation/hypothesis_service.py, where each
+        # phase commits as it finishes. This number only has to be larger than a
+        # round that is now allowed to keep its work.
         gcloud run deploy "${_SERVICE}" \
           --image "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:${SHORT_SHA}" \
           --region "${_REGION}" \
@@ -144,7 +160,7 @@ steps:
           $$SA_FLAG \
           --cpu 1 --memory 2Gi --concurrency 40 \
           --min-instances 0 --max-instances "${_MAX_INSTANCES}" \
-          --timeout 600 --quiet
+          --timeout 3600 --quiet
 
   # Set here because the operator may lack run.services.setIamPolicy while the
   # build identity holds it. Reported rather than fatal: a refused grant is

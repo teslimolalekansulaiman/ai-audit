@@ -17,7 +17,9 @@ on a population, and a report is entitled to say which.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 
 from sqlalchemy import func, select
@@ -431,6 +433,52 @@ async def _purchases_pass(session: AsyncSession, case_id: uuid.UUID, llm: LLMSer
         )
 
 
+#: The reading passes that do not depend on one another, each with the label it
+#: contributes to the one progress step they share.
+#:
+#: A list rather than three call sites, so a pass added here cannot be added to
+#: the work and left out of what the screen says is happening.
+_APART: tuple[tuple[Callable[[AsyncSession, uuid.UUID, LLMService], Awaitable[None]], str], ...] = (
+    (_regulatory_pass, "the regulations"),
+    (_receipts_pass, "the bank deposits"),
+    (_purchases_pass, "the purchase descriptions"),
+)
+
+
+async def _apart(
+    case_id: uuid.UUID,
+    llm: LLMService,
+    run: Callable[[AsyncSession, uuid.UUID, LLMService], Awaitable[None]],
+) -> None:
+    """One pass, on a session of its own, committed the moment it finishes.
+
+    Two separate reasons, and conflating them is how this gets undone later.
+
+    **A session serves one operation at a time.** Three passes sharing the
+    round's session would interleave their statements on one connection. That
+    is not slow, it is wrong, and it is wrong in the way that shows up under
+    load and never in a test that runs them one after another.
+
+    **A pass that has finished has finished.** The round used to commit once,
+    at the very end, so a request killed before then discarded every model call
+    it had paid for. On a first round that is eight minutes of regulatory
+    screening - and among what it discarded was the sweep's own coverage
+    record, which is the thing that would have made the next attempt cost
+    nothing. A round that loses the work that would have made its retry cheap
+    cannot converge, and that is what a request timeout turned into: not a slow
+    round, a round that could never finish however many times it was run.
+
+    Failure is contained the same way it already was. Each pass records what it
+    could not do and returns; a session that throws before its commit takes
+    only its own work with it, and the other two still land.
+    """
+    from ..db import SessionLocal
+
+    async with SessionLocal() as apart:
+        await run(apart, case_id, llm)
+        await apart.commit()
+
+
 async def _enquire(
     session: AsyncSession,
     case_id: uuid.UUID,
@@ -488,20 +536,34 @@ async def investigate(
     progress.step(case_id, "profile", "Working out what this business does")
     profile = await business_service.build(session, case_id=case_id, context=snapshot, llm=llm)
 
-    # Work the corpus against the file before anything reads the signals, so a
-    # provision that reaches this case is raised in the same pass as everything
-    # else. It is given the profile above, which is what lets it tell an article
-    # about financial services from one that bears on this taxpayer.
-    progress.step(case_id, "regulations", "Reading the regulations against this file")
-    await _regulatory_pass(session, case_id, llm)
+    # Committed before anything below starts, and not as tidiness. The
+    # regulatory pass reads this profile back out of the database rather than
+    # re-deriving it - `app.ai.sweep._trades_in` - and it is about to run on a
+    # session of its own, which cannot see a row still sitting in this one's
+    # transaction. An uncommitted profile here is a sweep screening every
+    # article against a taxpayer it has been told nothing about.
+    await session.commit()
 
-    # And read the credit side of any bank statement, once per distinct wording.
-    # Nothing it produces counts yet - the comparisons that use it wait on an
-    # auditor agreeing the readings - so this is the pass that puts the review
-    # in front of them rather than one that changes a figure.
-    progress.step(case_id, "wordings", "Reading the bank deposits and the purchase descriptions")
-    await _receipts_pass(session, case_id, llm)
-    await _purchases_pass(session, case_id, llm)
+    # Then the three passes that read rather than measure. None of them depends
+    # on the other two: the corpus is worked against the file, the credit side
+    # of the bank statement is read once per distinct wording, and the purchase
+    # descriptions are classified. They ran one after another for no better
+    # reason than that they were written one after another, and on a real case
+    # that was eight minutes of regulatory screening followed by two more of
+    # reading - ten minutes of wall clock for what is almost entirely waiting
+    # on a model to answer.
+    #
+    # The label names all three because one step now covers all three, and
+    # `progress.seconds` attributes a phase's whole duration to its key: three
+    # keys starting at the same moment would report two of them as having taken
+    # no time, which is a worse answer than one honest number.
+    named = [label for _, label in _APART]
+    progress.step(
+        case_id,
+        "reading",
+        "Reading " + (f"{', '.join(named[:-1])} and {named[-1]}" if len(named) > 1 else named[0]),
+    )
+    await asyncio.gather(*(_apart(case_id, llm, run) for run, _ in _APART))
 
     # Then read the registers against it. This is the only source that can
     # raise a question on a file where every deterministic check passes, and it
@@ -594,7 +656,11 @@ async def investigate(
         },
         actor=actor,
     )
-    await session.flush()
+    # Committed rather than flushed. Everything this round was going to write
+    # is written by here, and the caller has a response to build and a status
+    # to advance before its own commit - both of which are work that can fail,
+    # and neither of which is a reason to lose the questions this just opened.
+    await session.commit()
 
     panel = await view(session, case_id, round_number)
     panel.note = note

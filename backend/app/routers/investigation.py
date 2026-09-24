@@ -667,8 +667,22 @@ async def run_investigation_round(
             # instead of recorded.
             raise HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail=str(limit)) from limit
 
+        # The deterministic half is safe here, before a single model is called.
+        #
+        # This whole route used to be one transaction, so a failure anywhere
+        # below - or a request the platform killed for running too long, which
+        # is what actually happened - took the rules, the reconciliations and
+        # the flags down with it. Those cost seconds and are the half an
+        # auditor can act on without any model at all, and there was never a
+        # reason for them to depend on the half that takes minutes.
+        await session.commit()
+
         llm, sink = build_traced_llm_service()
         await service.enrich_round(session, case_id, round_, llm, sink, case.case_number)
+        # And again, for the same reason: explaining every finding and
+        # establishing its regulatory basis is model work that has now been
+        # paid for, and the reading below is a great deal more of it.
+        await session.commit()
 
         # Everything that reads rather than measures, in the same round. It used
         # to sit behind its own button on the Investigation screen, which meant
