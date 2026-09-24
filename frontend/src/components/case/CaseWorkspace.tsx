@@ -58,6 +58,16 @@ export function CaseWorkspace({ auditCase, tab, onSelectTab, onCaseChanged }: Ca
   const [chatOpen, setChatOpen] = useState(false)
   const [question, setQuestion] = useState('')
 
+  /**
+   * Which round the investigation is reading, `null` for the latest.
+   *
+   * Here rather than inside the investigation because the case history offers
+   * "open round snapshot" and the history is on Status history - outside the
+   * investigation entirely. A pin set from there has to survive the move to
+   * the investigation tab, which it cannot if the investigation owns it.
+   */
+  const [pinnedRound, setPinnedRound] = useState<number | null>(null)
+
   return (
     <div className="mx-auto w-full max-w-[1200px] px-6 py-8 lg:px-8">
       <header className="flex flex-wrap items-start justify-between gap-4">
@@ -115,11 +125,19 @@ export function CaseWorkspace({ auditCase, tab, onSelectTab, onCaseChanged }: Ca
             auditPeriod={{ from: auditCase.taxPeriodFrom, to: auditCase.taxPeriodTo }}
             tab={tab}
             onSelectTab={onSelectTab}
+            pinnedRound={pinnedRound}
+            onPinRound={setPinnedRound}
           />
         ) : tab === 'details' ? (
           <DetailsTab auditCase={auditCase} />
         ) : (
-          <StatusTab auditCase={auditCase} onCaseChanged={onCaseChanged} />
+          <StatusTab
+            auditCase={auditCase}
+            onCaseChanged={onCaseChanged}
+            // The history's round snapshots: pin the round, then go to the
+            // analysis, which is what a snapshot is for reading.
+            onOpenRound={(round) => { setPinnedRound(round); onSelectTab('analysis') }}
+          />
         )}
       </div>
 

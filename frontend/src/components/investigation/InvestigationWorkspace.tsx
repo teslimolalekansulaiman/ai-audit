@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
-import type {
-  EvidenceView, InvestigationSummary, OutcomeView, TimelineEntry,
-} from '../../investigation/types'
+import type { EvidenceView, InvestigationSummary, OutcomeView } from '../../investigation/types'
 import {
   DEFAULT_ANALYSIS_SECTION, DEFAULT_DOCUMENT_SECTION, DEFAULT_FINDINGS_SECTION,
   DOCUMENT_SECTIONS, FINDINGS_SECTIONS, INVESTIGATION_TABS,
@@ -17,7 +15,6 @@ import { RecordTaxpayerReply } from './CompletenessReplies'
 import { RoundProgressModal } from './RoundProgressModal'
 import { DataDocumentsTab } from './DataDocumentsTab'
 import { FindingsTab } from './FindingsTab'
-import { HistoryTab } from './HistoryTab'
 import { JourneyStrip } from './JourneyStrip'
 import { ReportTab } from './ReportTab'
 import { RequestTracking } from './RequestTracking'
@@ -33,6 +30,17 @@ interface Props {
   auditPeriod: { from: string; to: string }
   tab: InvestigationTabKey
   onSelectTab: (tab: InvestigationTabKey) => void
+  /**
+   * Which round every screen here is reading, `null` for the latest.
+   *
+   * Owned by the case rather than by this component, because the case history
+   * offers "open round snapshot" and that lives on the Status history tab -
+   * one level up and outside the investigation. State held here could not be
+   * set from there without an effect reaching across two components, and the
+   * pin would be lost the moment the auditor left the tab anyway.
+   */
+  pinnedRound: number | null
+  onPinRound: (round: number | null) => void
 }
 
 /**
@@ -53,26 +61,24 @@ interface Props {
  * at round 2 is looking at round 2 everywhere, and having each screen carry
  * its own selector made that a thing to remember.
  */
-export function InvestigationWorkspace({ caseId, auditPeriod, tab, onSelectTab }: Props) {
+export function InvestigationWorkspace({
+  caseId, auditPeriod, tab, onSelectTab, pinnedRound, onPinRound,
+}: Props) {
   const [summary, setSummary] = useState<InvestigationSummary | null>(null)
   const [outcome, setOutcome] = useState<OutcomeView | null>(null)
   const [evidence, setEvidence] = useState<EvidenceView | null>(null)
-  const [timeline, setTimeline] = useState<TimelineEntry[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [reload, setReload] = useState(0)
   const [isRunning, setIsRunning] = useState(false)
   /** The round the progress modal is reporting on, and how it ended. */
   const [runningTrigger, setRunningTrigger] = useState<'INITIAL' | 'ENHANCED' | null>(null)
   const [runError, setRunError] = useState<string | null>(null)
-  const [historyOpen, setHistoryOpen] = useState(false)
   const [section, setSection] = useState<AnalysisSectionKey>(DEFAULT_ANALYSIS_SECTION)
   /** Documents holds two: what we asked for, and what came back. */
   const [documentSection, setDocumentSection] =
     useState<DocumentSectionKey>(DEFAULT_DOCUMENT_SECTION)
   const [findingsSection, setFindingsSection] =
     useState<FindingsSectionKey>(DEFAULT_FINDINGS_SECTION)
-  /** null means "latest"; a number pins every tab to that round. */
-  const [pinnedRound, setPinnedRound] = useState<number | null>(null)
 
   /**
    * Where an auditor goes to say what the trial balance accounts are for.
@@ -164,7 +170,7 @@ export function InvestigationWorkspace({ caseId, auditPeriod, tab, onSelectTab }
       setRunningTrigger(trigger)
       try {
         await investigationApi.runRound(caseId, trigger)
-        setPinnedRound(null)
+        onPinRound(null)
         setRunningTrigger(null)
         refresh()
       } catch (cause) {
@@ -177,7 +183,7 @@ export function InvestigationWorkspace({ caseId, auditPeriod, tab, onSelectTab }
         setIsRunning(false)
       }
     },
-    [caseId, refresh],
+    [caseId, refresh, onPinRound],
   )
 
   const clearAnalysis = useCallback(async () => {
@@ -185,23 +191,14 @@ export function InvestigationWorkspace({ caseId, auditPeriod, tab, onSelectTab }
     setError(null)
     try {
       await investigationApi.clearAnalysis(caseId)
-      setPinnedRound(null)
+      onPinRound(null)
       refresh()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'The analysis could not be cleared.')
     } finally {
       setIsRunning(false)
     }
-  }, [caseId, refresh])
-
-  const openHistory = useCallback(() => {
-    setHistoryOpen(true)
-    if (timeline === null) {
-      investigationApi.timeline(caseId)
-        .then((view) => setTimeline(view.entries))
-        .catch(() => setTimeline([]))
-    }
-  }, [caseId, timeline])
+  }, [caseId, refresh, onPinRound])
 
   if (error && !summary) {
     return <StateNotice tone="error" title="Investigation unavailable" message={error}
@@ -266,20 +263,19 @@ export function InvestigationWorkspace({ caseId, auditPeriod, tab, onSelectTab }
           })}
         </nav>
 
+        {/* No "History" link here any more. It opened a drawer holding every
+            event on the case, which is the same question the Status history
+            tab answers - and the two disagreed about what a history is: the
+            drawer had the uploads, the rounds and the flags and none of the
+            stage transitions, the tab had the transitions and none of the
+            rest. They are one list on that tab now. */}
         <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={openHistory}
-            className="text-xs text-slate-500 transition hover:text-slate-800"
-          >
-            History
-          </button>
           {hasRounds ? (
             <label className="flex items-center gap-2 text-xs text-slate-600">
               Round
               <select
                 value={pinnedRound ?? ''}
-                onChange={(event) => setPinnedRound(event.target.value ? Number(event.target.value) : null)}
+                onChange={(event) => onPinRound(event.target.value ? Number(event.target.value) : null)}
                 className="field-input w-auto py-1 text-xs"
                 aria-label="Investigation round"
               >
@@ -425,30 +421,6 @@ export function InvestigationWorkspace({ caseId, auditPeriod, tab, onSelectTab }
         </div>
       ) : null}
 
-      {/* History is reachable from every tab and is a destination on none of
-          them: it answers "when did that happen", which is a question asked
-          while looking at something else. */}
-      {historyOpen ? (
-        <div className="fixed inset-0 z-40 flex justify-end bg-slate-900/20"
-             onClick={() => setHistoryOpen(false)}>
-          <div className="h-full w-full max-w-xl overflow-y-auto bg-white p-6 shadow-xl"
-               onClick={(event) => event.stopPropagation()}>
-            <div className="mb-4 flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-slate-900">Investigation history</h2>
-              <button type="button" onClick={() => setHistoryOpen(false)}
-                      className="text-xs text-slate-500 hover:text-slate-800">Close</button>
-            </div>
-            {timeline === null ? (
-              <StateNotice tone="loading" title="Loading" message="Fetching the timeline." />
-            ) : (
-              <HistoryTab entries={timeline} onOpenRound={(value) => {
-                setPinnedRound(value)
-                setHistoryOpen(false)
-              }} />
-            )}
-          </div>
-        </div>
-      ) : null}
     </div>
   )
 }

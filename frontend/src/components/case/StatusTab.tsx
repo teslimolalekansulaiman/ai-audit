@@ -1,19 +1,38 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useReference } from '../../context/reference'
 import { api, caseApi } from '../../lib/api'
-import { formatDateTime } from '../../lib/format'
+import { investigationApi } from '../../investigation/api'
+import type { TimelineEntry } from '../../investigation/types'
 import { CASE_STATUSES, type AuditCase, type CaseStatus, type StatusEvent } from '../../types'
+import { CaseHistory } from '../investigation/HistoryTab'
 import { StateNotice } from '../StateNotice'
 import { StatusBadge } from '../StatusBadge'
 
 interface StatusTabProps {
   auditCase: AuditCase
   onCaseChanged: (updated: AuditCase) => void
+  /**
+   * Pins the investigation to a round and goes there.
+   *
+   * The history carries round snapshots, and this is the only screen that
+   * offers them now - the drawer that used to was the second history this tab
+   * replaces. Optional, so the tab still renders where nothing can route.
+   */
+  onOpenRound?: (round: number) => void
 }
 
-export function StatusTab({ auditCase, onCaseChanged }: StatusTabProps) {
-  const { statuses, statusLabel } = useReference()
+export function StatusTab({ auditCase, onCaseChanged, onOpenRound }: StatusTabProps) {
+  const { statuses } = useReference()
   const [history, setHistory] = useState<StatusEvent[]>([])
+  /**
+   * Everything that happened inside the case, beside the stages it moved
+   * through. Two records, one history: see `CaseHistory`.
+   *
+   * A failure here is not allowed to take the stage transitions down with it.
+   * They are the thing this tab has always shown, and an empty screen because
+   * a second fetch failed would be worse than the two screens it replaces.
+   */
+  const [events, setEvents] = useState<TimelineEntry[] | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
@@ -38,6 +57,19 @@ export function StatusTab({ auditCase, onCaseChanged }: StatusTabProps) {
       .finally(() => {
         if (!cancelled) setIsLoading(false)
       })
+    return () => {
+      cancelled = true
+    }
+  }, [auditCase.id, attempt])
+
+  useEffect(() => {
+    let cancelled = false
+    investigationApi
+      .timeline(auditCase.id)
+      .then((view) => { if (!cancelled) setEvents(view.entries) })
+      // An empty list rather than a null, so the history renders the stages it
+      // does have instead of waiting forever on a call that already failed.
+      .catch(() => { if (!cancelled) setEvents([]) })
     return () => {
       cancelled = true
     }
@@ -120,25 +152,18 @@ export function StatusTab({ auditCase, onCaseChanged }: StatusTabProps) {
         <StateNotice tone="loading" title="Loading history" message="Fetching the transition trail." />
       ) : (
         <section className="rounded-xl border border-slate-200 bg-white px-5 py-4">
-          <h3 className="text-sm font-semibold text-slate-900">Transition history</h3>
-          <ol className="mt-4 space-y-0">
-            {history.map((event, index) => (
-              <li key={`${event.changedAt}-${index}`} className="relative flex gap-4 pb-5 last:pb-0">
-                {index < history.length - 1 ? (
-                  <span className="absolute top-3 left-[5px] h-full w-px bg-slate-200" aria-hidden="true" />
-                ) : null}
-                <span className="relative mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full bg-brand-600 ring-4 ring-brand-50" />
-                <div className="min-w-0">
-                  <p className="text-sm font-medium text-slate-900">
-                    {event.fromStatus ? `${statusLabel(event.fromStatus)} → ` : ''}
-                    {statusLabel(event.toStatus)}
-                  </p>
-                  <p className="text-xs text-slate-500">{formatDateTime(event.changedAt)}</p>
-                  {event.note ? <p className="mt-1 text-sm text-slate-600">{event.note}</p> : null}
-                </div>
-              </li>
-            ))}
-          </ol>
+          <h3 className="text-sm font-semibold text-slate-900">Case history</h3>
+          <p className="mt-0.5 text-xs text-slate-500">
+            Every stage this case moved through and everything that happened inside it — uploads,
+            rounds, flags, regulatory sweeps, evidence requests and letters — oldest first.
+          </p>
+          <div className="mt-4">
+            {events === null ? (
+              <StateNotice tone="loading" title="Loading history" message="Fetching what happened on this case." />
+            ) : (
+              <CaseHistory events={events} statuses={history} onOpenRound={onOpenRound} />
+            )}
+          </div>
         </section>
       )}
     </div>

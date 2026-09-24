@@ -1072,7 +1072,17 @@ export interface AssessmentView {
 
 export interface TimelineEntry {
   id: string; roundNumber: number | null; eventType: string; title: string
-  detail: Record<string, string | number>; actor: string; occurredAt: string
+  /**
+   * Whatever the event recorded about itself. Open, because what a document
+   * upload records is not what a regulatory sweep records.
+   *
+   * `unknown`, not `string | number`. It was declared as scalars and the
+   * events have always carried nested values - a list of the sheets a workbook
+   * held, the guard's verdict on a drafted letter - so the screen printed
+   * `[object Object]` where the truth was one string interpolation away. A
+   * type that promises more than the wire delivers is how that goes unnoticed.
+   */
+  detail: Record<string, unknown>; actor: string; occurredAt: string
 }
 
 /* -------------------------------------------------- taxpayer correspondence */
