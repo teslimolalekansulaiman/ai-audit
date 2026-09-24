@@ -3,6 +3,8 @@
 import { ApiError } from '../lib/api'
 import type {
   ActivityProfiles,
+  CheckWithBasis,
+  ChecksView,
   ActivityProfilesRead,
   CounterpartiesView,
   FindingsPage,
@@ -471,6 +473,43 @@ export const investigationApi = {
       body: JSON.stringify({ key: wording, label, reason }),
     })
   },
+  /**
+   * Every check the platform runs, with the provision that founds it.
+   *
+   * Not under a case: which article founds a check is the same answer
+   * whichever taxpayer is being audited. Reads only — it establishes nothing,
+   * so opening the screen costs no model call.
+   */
+  checks(surface?: string): Promise<ChecksView> {
+    const query = surface ? `?surface=${encodeURIComponent(surface)}` : ''
+    return request(`/checks${query}`)
+  },
+
+  check(code: string): Promise<CheckWithBasis> {
+    return request(`/checks/${encodeURIComponent(code)}`)
+  },
+
+  /**
+   * Searches the regulations for whatever has no basis yet, and records it.
+   *
+   * A model call per check that has none, so it is something somebody presses
+   * rather than something a page load does. Expensive once, free afterwards —
+   * the answer is kept against the corpus version.
+   */
+  establishBases(surface?: string): Promise<ChecksView> {
+    const query = surface ? `?surface=${encodeURIComponent(surface)}` : ''
+    return request(`/checks/basis${query}`, { method: 'POST' })
+  },
+
+  /** The auditor establishing the provision themselves. It outranks what was
+   *  retrieved and does not erase it. */
+  overrideBasis(code: string, articles: string[], reason: string): Promise<CheckWithBasis> {
+    return request(`/checks/${encodeURIComponent(code)}/basis/override`, {
+      method: 'POST',
+      body: JSON.stringify({ articles, reason }),
+    })
+  },
+
   /**
    * This question's rows, divided into the populations an auditor argues about.
    *

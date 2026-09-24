@@ -3343,3 +3343,97 @@ class TaxpayerAliasBody(Model):
 
     name: str
     note: str = ""
+
+
+# ------------------------------------- which provision founds a check, and how
+class BasisProvisionOut(Model):
+    """One provision cited as founding a check.
+
+    Carries its own identifier and effective dates so a reader can resolve it
+    back to a page of a specific version rather than take the reference on
+    trust. A citation nobody can resolve is a claim, not a reference.
+
+    Named apart from :class:`ProvisionOut`, which is a provision as the corpus
+    returned it for a question. The difference is the dates: a basis has to say
+    which version was in force, because a provision that did not govern the
+    period does not found a check over it.
+    """
+
+    citation_id: str = ""
+    article: str = ""
+    document: str = ""
+    document_code: str = ""
+    extract: str = ""
+    effective_from: str = ""
+    effective_to: str = ""
+
+
+class CheckBasisOut(Model):
+    """What founds one check, or the reason nothing does."""
+
+    subject: str
+    #: FOUNDS, UNRELATED, NOT_FOUND, NO_CORPUS or NO_MODEL. The last three are
+    #: all "no basis" for different reasons, and an auditor does something
+    #: different about each.
+    verdict: str = ""
+    established: bool = False
+    #: The one line a screen prints: the articles, or "No regulatory basis
+    #: established". Never blank.
+    sentence: str = ""
+    articles: list[str] = []
+    #: What the cited provisions require, in their own terms.
+    requirement: str = ""
+    #: Why it founds the check, or why nothing does.
+    reason: str = ""
+    #: DECLARED (somebody wrote it down), RETRIEVED (found in the corpus and
+    #: read against the check), AUDITOR (overruled), or NOT_ESTABLISHED.
+    #: Where an article came from is what a reader needs in order to judge it.
+    source: str = ""
+    #: How well the corpus answered. Never how sure a model is that the
+    #: taxpayer broke the rule - those are different things and the second is
+    #: not established here at all.
+    retrieval_confidence: str = ""
+    confidence_basis: str = ""
+    provisions: list[BasisProvisionOut] = []
+    #: Identifiers a model produced that were never retrieved. Shown because a
+    #: model reaching for one is worth seeing, not swallowing.
+    rejected_citations: list[str] = []
+    notes: list[str] = []
+    model: str = ""
+    prompt_version: str = ""
+    instrument: str = ""
+    overridden_by: str = ""
+    overridden_at: str = ""
+    #: What retrieval had said, where an auditor overruled it. Both stay, so a
+    #: reader can see that somebody disagreed and with what.
+    retrieved: dict = {}
+
+
+class CheckOut(Model):
+    """One check the platform runs, with what founds it."""
+
+    code: str
+    surface: str
+    title: str
+    #: What it tests, completing "whether ...".
+    asks: str
+    population: str = ""
+    basis: CheckBasisOut
+
+
+class ChecksView(Model):
+    """Every check on a surface, and how many of them rest on anything."""
+
+    checks: list[CheckOut] = []
+    #: Counted rather than left to be scrolled for. A surface where nothing is
+    #: established is a fact about the platform that should be visible without
+    #: reading a hundred rows.
+    established: int = 0
+    total: int = 0
+
+
+class BasisOverrideBody(Model):
+    """The auditor's own answer about which provision founds a check."""
+
+    articles: list[str]
+    reason: str

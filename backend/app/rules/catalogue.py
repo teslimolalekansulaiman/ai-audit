@@ -595,6 +595,22 @@ def _grouped(entries: list[tuple[set[str], CatalogueCheck]]) -> tuple[CatalogueG
     return tuple(groups)
 
 
+def every_check() -> tuple[CatalogueCheck, ...]:
+    """Every check the platform declares, each once, whatever family it is in.
+
+    :func:`catalogue` groups by document and repeats a check that reads two;
+    :func:`families` splits by family. This is the flat set, which is what a
+    caller asking "does each of these rest on a provision?" needs - a question
+    that must not be answerable for one family and silent for another, because
+    that is how the wrong articles went unnoticed on one screen while another
+    had none at all.
+    """
+    found: dict[str, CatalogueCheck] = {}
+    for _, check in _everything():
+        found.setdefault(check.code, check)
+    return tuple(found.values())
+
+
 def families() -> list[CatalogueFamily]:
     """Every check the platform can run, by family and then by document."""
     entries = _everything()

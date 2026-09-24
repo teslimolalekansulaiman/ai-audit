@@ -96,16 +96,26 @@ class TestNoCitationComesFromSimilarityAlone:
 
 
 class TestEveryCheckAnswersOneWayOrTheOther:
-    def test_every_surface_is_catalogued(self):
-        """A surface nobody catalogued is a surface whose articles nobody can
-        check, which is how this went unnoticed."""
+    def test_every_check_the_platform_declares_is_catalogued(self):
+        """Read from the platform's own catalogue, not re-derived beside it.
+
+        A second enumeration drifts, and a check missing from one of them is a
+        check whose basis nobody can ask about. The first attempt at this
+        counted 132 by walking four registries by hand and missed ninety-three -
+        including PR-BLK-001, which is the rule the whole Article 50 screen
+        rests on.
+        """
+        from app.rules.catalogue import every_check
+
+        catalogued = {check.code for check in checks.catalogue()}
+        for check in every_check():
+            assert check.code in catalogued, f"{check.code} runs and has no basis to ask about"
+        assert "PR-BLK-001" in catalogued
+
+    def test_the_surfaces_add_up(self):
         counted = {surface: len(checks.by_surface(surface)) for surface in basis_store.SURFACES}
-        assert counted == {
-            "VALIDATION": 63,
-            "RECONCILIATION": 27,
-            "INVESTIGATION": 15,
-            "READINGS": 27,
-        }, counted
+        assert sum(counted.values()) == len(checks.catalogue())
+        assert all(count for count in counted.values()), counted
 
     def test_every_check_asks_a_question_about_a_requirement(self):
         """Not a bag of topic words. "input tax, non-deductible, blocked
@@ -117,9 +127,8 @@ class TestEveryCheckAnswersOneWayOrTheOther:
             assert len(check.asks) > 3, f"{check.code} asks nothing: {check.asks!r}"
 
     def test_a_check_with_no_declared_article_says_so(self):
-        """The 63 validation rules and the 15 flags carry none, and each one
-        records that rather than leaving an empty column to be read as an
-        oversight."""
+        """The validation rules and the flags carry none, and each records that
+        rather than leaving an empty column to be read as an oversight."""
         for surface in ("VALIDATION", "INVESTIGATION"):
             for check in checks.by_surface(surface):
                 assert not check.has_declared_basis, check.code
@@ -135,6 +144,29 @@ class TestEveryCheckAnswersOneWayOrTheOther:
         rule15 = checks.by_code("SCHEDULE-15")
         assert rule15.declared_numbers == (50,)
         assert "rule schedule" in rule15.declared_source.lower()
+
+    def test_a_flag_is_never_founded_on_its_own_topic_words(self):
+        """The trap in the catalogue this reads from.
+
+        `CatalogueCheck.regulatory_tags` carries articles for a reconciliation
+        and topic words for a flag - the same field, two meanings. A caller that
+        read it as articles either way would report ZERO-VAT-TREATMENT as
+        founded on "zero rated, exempt, export, evidence", which is the original
+        defect wearing a different hat.
+        """
+        from app.rules.catalogue import every_check
+
+        tagged = {c.code: c.regulatory_tags for c in every_check() if c.source == "investigation"}
+        assert tagged, "no flags in the catalogue means this guard is testing nothing"
+        for code, tags in tagged.items():
+            check = checks.by_code(code)
+            assert check is not None, code
+            assert check.declared == (), f"{code} took its topic words {tags} as articles"
+
+    def test_a_reconciliations_articles_do_survive(self):
+        """The other half: reading the field carefully is not reading it never."""
+        sales = checks.by_code("SALES")
+        assert sales is not None and sales.declared_numbers == (14,)
 
     def test_a_declared_article_reads_the_same_whichever_way_it_was_written(self):
         """The schedule writes "Article 50" and the reconciliation catalogue
@@ -229,3 +261,125 @@ class TestABasisBelongsToTheCheck:
         found = await basis_service.ensure(session, None, ["NOT-A-CHECK"])
         assert found["NOT-A-CHECK"]["established"] is False
         assert found["NOT-A-CHECK"]["sentence"] == basis.NOT_ESTABLISHED
+
+
+class TestTheBasisReachesTheApi:
+    """A basis nobody can see is a basis that changes nothing."""
+
+    async def test_every_check_is_listed_with_what_founds_it(self, client):
+        got = await client.get("/api/checks")
+        assert got.status_code == 200, got.text
+        body = got.json()
+        assert body["total"] == len(checks.catalogue())
+        assert len(body["checks"]) == body["total"]
+        assert all(row["basis"]["sentence"] for row in body["checks"]), "a blank basis says nothing"
+
+    async def test_a_surface_can_be_asked_for_on_its_own(self, client):
+        got = await client.get("/api/checks", params={"surface": "VALIDATION"})
+        body = got.json()
+        assert body["total"] == len(checks.by_surface("VALIDATION"))
+        assert {row["surface"] for row in body["checks"]} == {"VALIDATION"}
+
+    async def test_a_surface_nobody_has_is_refused(self, client):
+        got = await client.get("/api/checks", params={"surface": "ACCOUNTING"})
+        assert got.status_code == 422
+
+    async def test_the_declared_ones_come_back_declared(self, client):
+        got = await client.get("/api/checks/SCHEDULE-15")
+        body = got.json()
+        assert body["basis"]["source"] == "DECLARED"
+        assert body["basis"]["articles"] == ["Article 50"]
+        assert body["basis"]["established"] is True
+
+    async def test_the_rest_say_they_are_not_established(self, client):
+        got = await client.get("/api/checks/PR-BLK-001")
+        body = got.json()
+        assert body["basis"]["established"] is False
+        assert body["basis"]["sentence"] == basis.NOT_ESTABLISHED
+        assert body["basis"]["source"] == "NOT_ESTABLISHED"
+
+    async def test_listing_them_calls_no_model(self, client, monkeypatch):
+        """Two hundred and fifty-two checks on a page load must not be two
+        hundred and fifty-two model calls charged to whoever opened it first."""
+        import app.llm.service as llm_service
+
+        async def refuse(*args, **kwargs):  # pragma: no cover - must not run
+            raise AssertionError("listing the checks reached a model")
+
+        monkeypatch.setattr(llm_service.LLMService, "complete", refuse, raising=False)
+        assert (await client.get("/api/checks")).status_code == 200
+
+    async def test_a_check_nobody_has_is_a_404(self, client):
+        assert (await client.get("/api/checks/NOT-A-CHECK")).status_code == 404
+
+
+class TestTheAuditorsOwnAnswer:
+    async def test_the_schedules_answer_is_not_overruled_from_a_screen(self, client):
+        """A platform that let it be would hold two answers to a question the
+        approved document already settles."""
+        got = await client.post(
+            "/api/checks/SCHEDULE-15/basis/override",
+            json={"articles": ["Article 33"], "reason": "I think it is 33."},
+        )
+        assert got.status_code == 409
+        assert "approved document" in got.json()["detail"]
+
+    async def test_an_article_with_no_reason_is_refused(self, client):
+        got = await client.post(
+            "/api/checks/PR-BLK-001/basis/override",
+            json={"articles": ["Article 50"], "reason": "  "},
+        )
+        assert got.status_code == 422
+        assert "reason" in got.json()["detail"].lower()
+
+    async def test_naming_no_article_is_refused(self, client):
+        """Leaving it unestablished is a real answer, and it is not this."""
+        got = await client.post(
+            "/api/checks/PR-BLK-001/basis/override",
+            json={"articles": [], "reason": "Nothing founds it."},
+        )
+        assert got.status_code == 422
+
+    async def test_there_must_be_something_to_overrule(self, client):
+        """An override is a judgement about what retrieval found, and on a
+        check nothing has been established for there is no retrieval to judge."""
+        got = await client.post(
+            "/api/checks/PR-BLK-001/basis/override",
+            json={"articles": ["Article 50"], "reason": "Article 50 restricts it."},
+        )
+        assert got.status_code == 409
+        assert "Establish one first" in got.json()["detail"]
+
+    async def test_an_override_outranks_retrieval_and_keeps_it(self, session):
+        """Both stay on the row, so a reader can see that somebody disagreed
+        and with what."""
+        from app.investigation import basis_store
+
+        key = basis_store.version_key(["v1"])
+        retrieved = basis.Basis(
+            subject="PR-BLK-001",
+            verdict=basis.Verdict.FOUNDS,
+            provisions=(
+                basis.Provision(
+                    citation_id="VAT_IR-33",
+                    reference="Article 33",
+                    document_title="Implementing Regulations",
+                    document_code="VAT_IR",
+                    extract="...",
+                ),
+            ),
+        )
+        await basis_store.remember(session, retrieved, surface="VALIDATION", key=key)
+        row = await basis_store.override(
+            session,
+            "PR-BLK-001",
+            key,
+            articles=["Article 50"],
+            reason="Article 33 is about exports. Article 50 is the restriction.",
+            by="auditor@example.invalid",
+        )
+        shown = basis_store.read(row, "PR-BLK-001")
+        assert shown["source"] == "AUDITOR"
+        assert shown["articles"] == ["Article 50"]
+        assert shown["retrieved"]["articles"] == ["Article 33"]
+        assert shown["overridden_by"] == "auditor@example.invalid"

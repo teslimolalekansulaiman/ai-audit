@@ -62,6 +62,39 @@ async def key_for(session: AsyncSession, *, period_start: date | None, period_en
     return basis_store.version_key(resolution.version_ids)
 
 
+async def read_all(
+    session: AsyncSession,
+    codes: Sequence[str] | None = None,
+    *,
+    period_start: date | None = None,
+    period_end: date | None = None,
+) -> dict[str, dict]:
+    """What is already established, and nothing more.
+
+    The read path, and it is separate from :func:`ensure` on purpose. A screen
+    listing a hundred and thirty-two checks must not establish a hundred and
+    thirty-two bases because somebody opened it: that is a model call per check
+    behind a page load, charged to whoever happened to look first. A check
+    nobody has asked about reads as not established, which is true and is what
+    the screen should say.
+
+    Establishing is something a round does, or something an auditor asks for.
+    """
+    wanted = list(dict.fromkeys(codes)) if codes is not None else [c.code for c in checks.catalogue()]
+    if not wanted:
+        return {}
+    key = await key_for(session, period_start=period_start, period_end=period_end)
+    held = await basis_store.held(session, key, codes=wanted)
+    found: dict[str, dict] = {}
+    for code in wanted:
+        check = checks.by_code(code)
+        if check is not None and check.has_declared_basis:
+            found[code] = _declared(check)
+            continue
+        found[code] = basis_store.read(held.get(code), code)
+    return found
+
+
 async def ensure(
     session: AsyncSession,
     llm: LLMService,
@@ -202,4 +235,4 @@ async def for_case(
     )
 
 
-__all__ = ["CONCURRENCY", "ensure", "for_case", "key_for"]
+__all__ = ["CONCURRENCY", "ensure", "for_case", "key_for", "read_all"]

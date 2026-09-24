@@ -1,5 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { api } from '../lib/api'
+import { investigationApi } from '../investigation/api'
+import type { CheckBasis } from '../investigation/types'
+import { RegulatoryBasis } from './investigation/RegulatoryBasis'
 import type {
   CheckFamily,
   Execution,
@@ -43,6 +46,27 @@ export function ValidationRulesPage() {
   // checks in it, per tab - is derived while rendering instead of written back
   // into state by an effect that would render twice to say the same thing.
   const [open, setOpen] = useState<Map<string, boolean>>(new Map())
+  /* Which provision founds each check, by code. Read-only and free: the route
+     establishes nothing, so opening this page is not two hundred and fifty
+     model calls charged to whoever looked first. What is not established reads
+     as not established, which is true. */
+  const [bases, setBases] = useState<Map<string, CheckBasis>>(new Map())
+  const [establishing, setEstablishing] = useState(false)
+  const established = [...bases.values()].filter((basis) => basis.established).length
+
+  const loadBases = useCallback(
+    () =>
+      investigationApi.checks()
+        .then((got) => setBases(new Map(got.checks.map((row) => [row.code, row.basis]))))
+        .catch(() => {
+          /* A basis that cannot be read is not a reason to hide the rules. The
+             rows draw without it and say nothing about an article, which is
+             what an unestablished basis looks like anyway. */
+        }),
+    [],
+  )
+
+  useEffect(() => { void loadBases() }, [loadBases])
 
   useEffect(() => {
     let cancelled = false
@@ -152,11 +176,38 @@ export function ValidationRulesPage() {
 
             <BadgeLegend />
 
+            {/* The model call, behind something somebody presses. Establishing
+                a basis searches the regulations once per check and keeps the
+                answer against the corpus version, so this is expensive once and
+                free afterwards - and it must never be what a page load does. */}
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={establishing}
+                onClick={() => {
+                  setEstablishing(true)
+                  void investigationApi.establishBases()
+                    .then((got) => setBases(new Map(got.checks.map((r) => [r.code, r.basis]))))
+                    .catch(() => { /* the rows keep whatever they had */ })
+                    .finally(() => setEstablishing(false))
+                }}
+                className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-slate-700 disabled:opacity-40"
+              >
+                {establishing ? 'Searching the regulations\u2026' : 'Establish the regulatory basis'}
+              </button>
+              <span className="text-[11px] text-slate-500">
+                {established} of {bases.size} check(s) rest on a provision. Searching asks the
+                loaded regulations about the rest and reads what comes back against each check;
+                the answer is kept, so this costs nothing the second time.
+              </span>
+            </div>
+
             <div className="mt-3 space-y-3">
               {shown.groups.map((group) => (
                 <DocumentGroup
                   key={group.documentKind}
                   group={group}
+                  bases={bases}
                   isOpen={isOpen(group)}
                   onToggle={() => toggle(`${active}:${group.documentKind}`, isOpen(group))}
                 />
@@ -209,8 +260,13 @@ function BadgeLegend() {
 }
 
 function DocumentGroup({
-  group, isOpen, onToggle,
-}: { group: ValidationRuleGroup; isOpen: boolean; onToggle: () => void }) {
+  group, bases, isOpen, onToggle,
+}: {
+  group: ValidationRuleGroup
+  bases: Map<string, CheckBasis>
+  isOpen: boolean
+  onToggle: () => void
+}) {
   const empty = group.rules.length === 0
 
   // A group with nothing to open is not a control. Rendering it as a disabled
@@ -252,12 +308,18 @@ function DocumentGroup({
         </span>
       </button>
 
-      {isOpen ? <RuleTable rules={group.rules} /> : null}
+      {isOpen ? <RuleTable rules={group.rules} bases={bases} /> : null}
     </section>
   )
 }
 
-function RuleTable({ rules }: { rules: ValidationRule[] }) {
+function RuleTable({
+  rules,
+  bases,
+}: {
+  rules: ValidationRule[]
+  bases: Map<string, CheckBasis>
+}) {
   return (
     <div className="overflow-x-auto border-t border-slate-200">
       <table className="w-full min-w-[980px] text-left text-xs">
@@ -271,14 +333,16 @@ function RuleTable({ rules }: { rules: ValidationRule[] }) {
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100">
-          {rules.map((rule) => <RuleRow key={rule.code} rule={rule} />)}
+          {rules.map((rule) => (
+            <RuleRow key={rule.code} rule={rule} basis={bases.get(rule.code)} />
+          ))}
         </tbody>
       </table>
     </div>
   )
 }
 
-function RuleRow({ rule }: { rule: ValidationRule }) {
+function RuleRow({ rule, basis }: { rule: ValidationRule; basis?: CheckBasis }) {
   return (
     <tr className={`align-top ${rule.active ? '' : 'bg-amber-50/40'}`}>
       <td className="px-5 py-2.5">
@@ -289,6 +353,17 @@ function RuleRow({ rule }: { rule: ValidationRule }) {
         <span className="mt-1 flex flex-wrap items-center gap-1">
           <ExecutionChip execution={rule.execution} />
           <SourceChip source={rule.source} />
+        </span>
+        {/* Which provision founds it, or that none is established. Never
+            blank: a rule card showing no article said nothing about whether it
+            had one, and an auditor reading it could not tell an unfounded check
+            from one nobody had asked about. */}
+        <span className="mt-1.5 block">
+          {basis ? (
+            <RegulatoryBasis basis={basis} compact />
+          ) : (
+            <span className="text-xs text-slate-400 italic">Regulatory basis not loaded</span>
+          )}
         </span>
         {rule.alsoRequires.length > 0 ? (
           /* "Needs" and "applies to" are different claims. A reconciliation

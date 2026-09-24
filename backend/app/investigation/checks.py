@@ -96,96 +96,103 @@ class Check:
 def _readings() -> list[Check]:
     """The schedule's own rules, with the articles it records against them.
 
-    Eight of the twenty-seven carry no article. That is the schedule's answer
+    Five of the twenty-seven carry no article. That is the schedule's answer
     and it is kept: a rule left without one is not a rule whose article nobody
     has got around to finding.
+
+    They are here rather than in the platform's catalogue because they are not
+    the platform's checks - they are the document the platform is written to,
+    and their articles are the measurement everything else is scored against.
     """
     from ..domain import rule_schedule
 
-    found = []
-    for row in rule_schedule.schedule():
-        found.append(
-            Check(
-                code=f"SCHEDULE-{row.number}",
-                surface=READINGS,
-                title=f"Rule {row.number} - {row.document}",
-                asks=_clause(row.rule),
-                population=row.document,
-                declared=tuple(row.articles),
-                instrument=rule_schedule.INSTRUMENT,
-                declared_source=rule_schedule.SOURCE,
-                notes=(() if row.articles else ("The schedule records no article against this rule.",)),
-            )
+    return [
+        Check(
+            code=f"SCHEDULE-{row.number}",
+            surface=READINGS,
+            title=f"Rule {row.number} - {row.document}",
+            asks=_clause(row.rule),
+            population=row.document,
+            declared=tuple(row.articles),
+            instrument=rule_schedule.INSTRUMENT,
+            declared_source=rule_schedule.SOURCE,
+            notes=(() if row.articles else ("The schedule records no article against this rule.",)),
         )
-    return found
+        for row in rule_schedule.schedule()
+    ]
 
 
-def _reconciliations() -> list[Check]:
-    """The comparisons, with the articles their catalogue declares."""
+@cache
+def _reconciliation_articles() -> dict[str, tuple[str, ...]]:
+    """The articles each reconciliation declares, read from its own catalogue.
+
+    Deliberately not from ``CatalogueCheck.regulatory_tags``, although a
+    reconciliation's articles do arrive there. That field means two different
+    things: articles for a reconciliation and topic words for a flag, and a
+    caller that read it as articles either way would report ZERO-VAT-TREATMENT
+    as founded on "zero rated, exempt, export, evidence".
+    """
     from ..rules.recon_catalogue import CATALOGUE
 
     items = CATALOGUE if isinstance(CATALOGUE, dict) else dict(enumerate(CATALOGUE))
-    found = []
-    for key, spec in items.items():
-        code = f"RECON-{key}" if isinstance(key, int) else f"RECON-{key}"
-        found.append(
-            Check(
-                code=code,
-                surface=RECONCILIATION,
-                title=spec.title,
-                asks=_clause(spec.why or spec.title),
-                population=spec.title,
-                declared=tuple(spec.legal or ()),
-                instrument="Implementing Regulations",
-                declared_source="app.rules.recon_catalogue, the 'legal' field on each specification",
-            )
-        )
+    found: dict[str, tuple[str, ...]] = {}
+    for spec in items.values():
+        kind = getattr(spec.kind, "value", str(spec.kind))
+        found[kind] = tuple(spec.legal or ())
+        found[spec.title] = tuple(spec.legal or ())
     return found
 
 
-def _validation() -> list[Check]:
-    """The rulebook's checks. None of them carries an article.
+#: Which family of the platform's catalogue lands on which surface here.
+#:
+#: Completeness is folded into validation: a check on whether the file is whole
+#: is still a check an auditor reads on the validation screen, and giving it a
+#: surface of its own would put one row on a page by itself.
+_SURFACES: dict[str, str] = {
+    "VALIDATION": VALIDATION,
+    "COMPLETENESS": VALIDATION,
+    "RECONCILIATION": RECONCILIATION,
+    "INVESTIGATION": INVESTIGATION,
+}
 
-    Said out loud rather than left as an empty column: the rulebook states a
-    formula, a tolerance and a severity, and no provision at all - so every one
-    of these is a check whose regulatory basis has to come from somewhere else
-    or be reported as absent.
+
+def _platform() -> list[Check]:
+    """Every check the platform declares, from its own catalogue.
+
+    Read from :func:`app.rules.catalogue.every_check` rather than re-derived
+    from the registries behind it. A second enumeration would drift from the
+    All Rules screen, and a check missing from one of them is a check whose
+    basis nobody can ask about - which is how this went unnoticed in the first
+    place.
     """
-    from ..rules.rulebook import rulebook
+    from ..rules.catalogue import every_check
 
-    return [
-        Check(
-            code=rule.id,
-            surface=VALIDATION,
-            title=f"{rule.domain}: {rule.id}",
-            asks=_clause(rule.formula or rule.domain),
-            population=", ".join(rule.required_documents or ()),
-            notes=("The rulebook records no article against this check.",),
+    articles = _reconciliation_articles()
+    found = []
+    for check in every_check():
+        family = getattr(check.family, "value", str(check.family))
+        surface = _SURFACES.get(family, VALIDATION)
+        declared = articles.get(check.code, ()) if check.source == "reconciliation" else ()
+        found.append(
+            Check(
+                code=check.code,
+                surface=surface,
+                title=check.name or check.what_is_checked or check.code,
+                asks=_clause(check.expected_condition or check.what_is_checked or check.code),
+                population=", ".join(check.also_requires or ()),
+                declared=declared,
+                instrument="Implementing Regulations" if declared else "",
+                declared_source=(
+                    "app.rules.recon_catalogue, the 'legal' field on each specification" if declared else ""
+                ),
+                notes=(
+                    ()
+                    if declared
+                    else (f"No article is recorded against this check in the {check.source} registry.",)
+                ),
+            )
         )
-        for rule in rulebook().rules
-    ]
-
-
-def _investigation() -> list[Check]:
-    """The flags. None carries an article either, and one used to appear to.
-
-    ``regulatory_tags`` is not a basis and never was - it is what the old path
-    searched on. It is deliberately not carried into ``declared``: a bag of
-    topic words is a query, and treating it as a recorded answer is the error
-    this whole module exists to undo.
-    """
-    from .flags import FLAG_DEFINITIONS
-
-    return [
-        Check(
-            code=definition.code,
-            surface=INVESTIGATION,
-            title=definition.title,
-            asks=_clause(definition.why_flagged or definition.observation or definition.title),
-            notes=("No article has been recorded against this flag.",),
-        )
-        for definition in FLAG_DEFINITIONS
-    ]
+    return found
 
 
 def _clause(text: str) -> str:
@@ -211,7 +218,7 @@ def _clause(text: str) -> str:
 @cache
 def catalogue() -> tuple[Check, ...]:
     """Every check on every surface, in the order the surfaces are worked."""
-    return tuple(_validation() + _reconciliations() + _investigation() + _readings())
+    return tuple(_platform() + _readings())
 
 
 def by_surface(surface: str) -> tuple[Check, ...]:

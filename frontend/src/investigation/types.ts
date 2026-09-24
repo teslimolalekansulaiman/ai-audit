@@ -2247,3 +2247,72 @@ export interface TaxpayerNameResult {
   alreadyHeld: boolean
   notAName: boolean
 }
+
+/* --------------------------- which provision founds a check, and how ------ */
+
+/** One provision cited as founding a check. */
+export interface BasisProvision {
+  citationId: string
+  article: string
+  document: string
+  documentCode: string
+  extract: string
+  effectiveFrom: string
+  effectiveTo: string
+}
+
+/**
+ * What founds one check, or the reason nothing does.
+ *
+ * `sentence` is never blank: it is the articles, or "No regulatory basis
+ * established". A blank field reads as an oversight, and the whole point of
+ * this shape is that a check with no basis says so.
+ */
+export interface CheckBasis {
+  subject: string
+  /** FOUNDS, UNRELATED, NOT_FOUND, NO_CORPUS or NO_MODEL. The last three are
+   *  all "no basis" for different reasons, and an auditor does something
+   *  different about each. */
+  verdict: string
+  established: boolean
+  sentence: string
+  articles: string[]
+  /** What the cited provisions require, in their own terms. */
+  requirement: string
+  /** Why it founds the check, or why nothing does. */
+  reason: string
+  /** DECLARED, RETRIEVED, AUDITOR or NOT_ESTABLISHED. Where an article came
+   *  from is what a reader needs in order to judge it. */
+  source: string
+  /** How well the corpus answered. Never how sure a model is that the taxpayer
+   *  broke the rule — those are different things. */
+  retrievalConfidence: string
+  confidenceBasis: string
+  provisions: BasisProvision[]
+  /** Identifiers a model produced that were never retrieved. */
+  rejectedCitations: string[]
+  notes: string[]
+  model: string
+  promptVersion: string
+  instrument: string
+  overriddenBy: string
+  overriddenAt: string
+  /** What retrieval had said, where an auditor overruled it. */
+  retrieved: { articles?: string[]; verdict?: string; reason?: string }
+}
+
+export interface CheckWithBasis {
+  code: string
+  surface: string
+  title: string
+  asks: string
+  population: string
+  basis: CheckBasis
+}
+
+export interface ChecksView {
+  checks: CheckWithBasis[]
+  /** Counted rather than left to be scrolled for. */
+  established: number
+  total: number
+}

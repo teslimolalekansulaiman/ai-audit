@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from .config import get_settings
-from .routers import assessments, cases, documents, investigation, llm, rag, reference
+from .routers import assessments, cases, checks, documents, investigation, llm, rag, reference
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
@@ -45,6 +45,7 @@ app.add_middleware(
 )
 
 app.include_router(cases.router, prefix=settings.api_prefix)
+app.include_router(checks.router, prefix=settings.api_prefix)
 app.include_router(reference.router, prefix=settings.api_prefix)
 app.include_router(documents.router, prefix=settings.api_prefix)
 app.include_router(assessments.router, prefix=settings.api_prefix)
