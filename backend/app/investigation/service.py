@@ -2966,14 +2966,25 @@ async def create_request(
 
 
 async def update_request_status(
-    session: AsyncSession, request_id: uuid.UUID, status: RequestStatus
+    session: AsyncSession,
+    request_id: uuid.UUID,
+    status: RequestStatus,
+    *,
+    when: datetime | None = None,
 ) -> TaxpayerRequest | None:
+    """Moves a request to a state, recording the move.
+
+    ``when`` is the moment it actually went out, for the caller that knows it.
+    Recording an email sent last Tuesday and stamping the request with today
+    would start the response clock three days late, and the clock is what the
+    reminders and the whole service standard are measured against.
+    """
     request = await session.get(TaxpayerRequest, request_id)
     if request is None:
         return None
     request.status = status
     if status is RequestStatus.SENT and request.sent_at is None:
-        request.sent_at = datetime.now(UTC)
+        request.sent_at = when or datetime.now(UTC)
         session.add(
             InvestigationEvent(
                 case_id=request.case_id,
@@ -3348,15 +3359,43 @@ async def ask_about_flag(
         )
 
     request = await pending_request(session, case_id)
-    item = RequestItem(
-        request_id=request.id,
-        flag_id=flag_id,
-        ask_kind=payload.ask_kind,
-        document_kind=payload.document_kind,
-        description=payload.question.strip(),
-        status=RequestItemStatus.OUTSTANDING,
+    wanted = payload.question.strip()
+
+    # The same ask, made twice, is one ask.
+    #
+    # An auditor working down the findings meets the same missing register
+    # behind four of them and presses the same button on each, which is the
+    # right thing to do - the ask belongs to every one of those findings. What
+    # it must not do is put the sentence into the letter four times. The
+    # taxpayer reads "Trial Balance - the trial balance for the period" three
+    # times in one list, which reads as carelessness and invites the reply that
+    # asks us which one we meant.
+    #
+    # Identical only: same kind, same document, same words. Two *different*
+    # sentences about the same register stay two lines, because the words are
+    # the auditor's and folding them together would send a request neither of
+    # them made. Rule 4's "one issue per cause" as it reaches the taxpayer -
+    # and the same reason: a list that repeats itself hides the items that do
+    # not repeat.
+    already = await session.scalar(
+        select(RequestItem).where(
+            RequestItem.request_id == request.id,
+            RequestItem.ask_kind == payload.ask_kind,
+            RequestItem.document_kind == payload.document_kind,
+            func.lower(func.trim(RequestItem.description)) == wanted.lower(),
+        )
     )
-    session.add(item)
+    item = already
+    if item is None:
+        item = RequestItem(
+            request_id=request.id,
+            flag_id=flag_id,
+            ask_kind=payload.ask_kind,
+            document_kind=payload.document_kind,
+            description=wanted,
+            status=RequestItemStatus.OUTSTANDING,
+        )
+        session.add(item)
 
     if flag is not None:
         state = await session.scalar(
@@ -3875,6 +3914,19 @@ async def _link_outbound(
     return rejected
 
 
+#: States that already mean the taxpayer has the request. Recording another
+#: letter about one of these - a reminder, a correction - must not restate when
+#: it went out or walk its progress backwards.
+_REACHED_THE_TAXPAYER: frozenset[RequestStatus] = frozenset(
+    {
+        RequestStatus.SENT,
+        RequestStatus.PARTIALLY_RECEIVED,
+        RequestStatus.RECEIVED,
+        RequestStatus.CLOSED,
+    }
+)
+
+
 async def record_sent_correspondence(
     session: AsyncSession,
     case_id: uuid.UUID,
@@ -3934,6 +3986,28 @@ async def record_sent_correspondence(
         )
         session.add(record)
         await session.flush()
+
+    # The ask reached the taxpayer when the email did.
+    #
+    # Nothing used to say so. The request stayed at APPROVED however many
+    # letters carrying it went out, and everything downstream reads the
+    # request's state rather than the letter's: the completeness comparison
+    # counts an unsent request's items as not asked for, the response clock
+    # runs from `sent_at`, and the reminders hang off the clock. So an auditor
+    # who did exactly the right thing - finish the review, send the letter,
+    # record it - was told by the chase that "everything asked for on the
+    # record has arrived", which was not true and was not even a claim about
+    # the taxpayer: nothing had been counted. That is the false pass the
+    # engine refuses one layer down, arriving through the letters instead.
+    #
+    # Only forwards, and only from the letter that carries the request. A
+    # reminder on a request already sent says nothing new about when it went,
+    # and a request the taxpayer has already answered is not un-answered by
+    # another letter about it.
+    if record.request_id is not None:
+        carried = await session.get(TaxpayerRequest, record.request_id)
+        if carried is not None and carried.status not in _REACHED_THE_TAXPAYER:
+            await update_request_status(session, carried.id, RequestStatus.SENT, when=record.sent_at)
 
     rejected = await _link_outbound(session, record, files)
     await record_event(
@@ -4186,10 +4260,20 @@ async def draft_request_letter(
     if header is None:
         return None
 
+    # Grouped by what is being asked for, then by what was said about it.
+    #
+    # The order was the item's uuid, which is random - so two asks about the
+    # same register, made a minute apart, landed at opposite ends of the list
+    # and the taxpayer read the letter as a jumble. There is no created_at on
+    # the row to sort by, and this is the ordering the reader wants anyway: a
+    # letter asking for three things about the purchase register says so in one
+    # place. It is stable, which the uuid ordering was not.
     items = (
         (
             await session.execute(
-                select(RequestItem).where(RequestItem.request_id == request.id).order_by(RequestItem.id)
+                select(RequestItem)
+                .where(RequestItem.request_id == request.id)
+                .order_by(RequestItem.document_kind, RequestItem.description, RequestItem.id)
             )
         )
         .scalars()

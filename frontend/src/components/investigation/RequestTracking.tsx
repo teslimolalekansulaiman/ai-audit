@@ -56,7 +56,21 @@ export function RequestTracking({
             </>
           }
           action={
-            request.status === 'DRAFT' ? (
+            /*
+              The fallback for a letter that went out without being recorded.
+
+              Recording the letter is what sends the request now, so the normal
+              path never needs this. It was offered only on a DRAFT request,
+              which is the one state where it can never be wanted - a request
+              is DRAFT while the auditor is still adding to it, and finishing
+              the review moves it to APPROVED in the same act that drafts the
+              letter. So the control existed on the one screen and the one
+              state where nobody could reach it, and a request emailed outside
+              the platform stayed unsent for good: the completeness comparison
+              does not count an unsent request's items, and the response clock
+              has nothing to run from.
+            */
+            request.status === 'DRAFT' || request.status === 'APPROVED' ? (
               <button type="button" className="btn-secondary py-1 text-xs"
                       onClick={() => act(() => investigationApi.updateRequest(caseId, request.id, 'SENT'), request.id)}>
                 Mark as sent
