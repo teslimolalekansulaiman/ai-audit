@@ -1532,16 +1532,30 @@ async def ask_for_one_reading(
 
     Cheap to call twice: a wording that already carries an answer is not
     re-read, so a second open reads nothing.
+
+    The run's own outcome rides back with the view. It always existed and never
+    left this function: the caller got the readings and no word about the
+    attempt, so a register that could not be read and one nobody had asked
+    about drew the same empty screen - "Not yet read", 78 transactions, and
+    nothing to say whether a model had answered badly, answered not at all, or
+    never been called. Three faults in three different places, and the screen
+    reported them identically.
     """
     await _require_case(session, case_id)
     question, criteria = await _asking(session, case_id, number, key)
     llm, _ = build_traced_llm_service()
     try:
-        await reading_service.run(session, llm, case_id, criteria, question.population)
+        outcome = await reading_service.run(session, llm, case_id, criteria, question.population)
         view = await reading_service.view(session, case_id, criteria, question.population)
     except LookupError as error:
         raise HTTPException(http_status.HTTP_404_NOT_FOUND, str(error)) from error
     await session.commit()
+    view["reading"] = {
+        "outcome": str(outcome.get("outcome", "")),
+        "reason": str(outcome.get("reason", "")),
+        "read": int(outcome.get("read", 0) or 0),
+        "outstanding": int(outcome.get("outstanding", 0) or 0),
+    }
     return view
 
 

@@ -62,6 +62,13 @@ class Limb:
     #: The article's own paragraph letter.
     paragraph: str
     #: What an auditor reads on the group heading.
+    #:
+    #: Deliberately not :attr:`text`. The article's own sentence is what the
+    #: classifier is given and what the citation points at, and it is the wrong
+    #: thing to put on a heading somebody scans nine of: "Insurance or
+    #: healthcare services provided to the employees of the taxable person and
+    #: their dependants" is a provision, and "Employee insurance & healthcare"
+    #: is a population. Both are here so neither has to do the other's job.
     label: str
     #: The limb as the article states it, in the form the classifier is given.
     text: str
@@ -133,7 +140,7 @@ LIMBS: tuple[Limb, ...] = (
     Limb(
         key="A50_ENTERTAINMENT",
         paragraph="a",
-        label="Entertainment, sporting or cultural services",
+        label="Entertainment, sports & cultural",
         text=(
             "Any form of entertainment, sporting or cultural services, or attendance at "
             "events of an entertainment character."
@@ -143,14 +150,14 @@ LIMBS: tuple[Limb, ...] = (
     Limb(
         key="A50_HOSPITALITY",
         paragraph="b",
-        label="Hospitality and catering of food and drink",
+        label="Catering, food & hospitality",
         text="Hospitality services and the catering of food and beverages.",
         exception=(f"{_STATUTORY_OBLIGATION} at the workplace, or {RESUPPLY_EXCEPTION}"),
     ),
     Limb(
         key="A50_EMPLOYEE_COVER",
         paragraph="c",
-        label="Insurance or healthcare for employees and their dependants",
+        label="Employee insurance & healthcare",
         text=(
             "Insurance or healthcare services provided to the employees of the taxable "
             "person and their dependants."
@@ -160,14 +167,14 @@ LIMBS: tuple[Limb, ...] = (
     Limb(
         key="A50_VEHICLE_ACQUISITION",
         paragraph="d",
-        label="Purchase or lease of restricted vehicles",
+        label="Restricted motor vehicles — purchase or lease",
         text="The purchase or lease of a restricted vehicle.",
         exception=_VEHICLE_EXCEPTION,
     ),
     Limb(
         key="A50_VEHICLE_UPKEEP",
         paragraph="e",
-        label="Insurance, repair, modification or maintenance of restricted vehicles",
+        label="Restricted motor vehicles — insurance, repair & maintenance",
         text=(
             "Insurance on a restricted vehicle, or carrying out any repair, modification, "
             "maintenance or other similar service on one."
@@ -177,14 +184,14 @@ LIMBS: tuple[Limb, ...] = (
     Limb(
         key="A50_VEHICLE_FUEL",
         paragraph="f",
-        label="Fuel used in restricted vehicles",
+        label="Restricted motor vehicles — fuel",
         text="The supply of fuel used in a restricted vehicle.",
         exception=_VEHICLE_EXCEPTION,
     ),
     Limb(
         key="A50_NON_BUSINESS",
         paragraph="g",
-        label="Personal use, or purposes other than the activity's",
+        label="Private / non-business goods & services",
         text=(
             "Any goods or services designated for personal use, or for any purposes other "
             "than the purposes of the economic activity."

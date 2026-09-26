@@ -113,11 +113,6 @@ export function WordingsPanel({
   const [view, setView] = useState<ReadingWordingsView | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  /** Whether a reading is in flight. Its own state, because "nothing has read
-   *  these yet" and "something is reading them right now" are different
-   *  sentences and the panel used to show neither — it showed nothing at all,
-   *  for as long as the model took. */
-  const [reading, setReading] = useState(false)
   const [opened, setOpened] = useState<Record<string, boolean>>({})
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
 
@@ -133,21 +128,15 @@ export function WordingsPanel({
 
   useEffect(() => { void load() }, [load])
 
-  // Draw first, then ask for a reading. Opening the screen still triggers it —
-  // a review panel with a button to fill it is a worse version of the same
-  // trip — but the panel no longer waits on a model to appear at all.
-  useEffect(() => {
-    if (view === null || view.unread === 0 || reading) return
-    setReading(true)
-    investigationApi.askForReading(caseId, number, question.key)
-      .then(setView)
-      .catch(() => { /* the view carries the reason; the panel is already drawn */ })
-      .finally(() => setReading(false))
-    // Deliberately keyed on the case and the question, not on the view: a
-    // reading that answered nothing must not trigger a second one on the view
-    // it just returned.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [caseId, number, question.key, view !== null])
+  // The reading is asked for by the groups above this panel, not here.
+  //
+  // It used to fire from this component's own mount, and this component lives
+  // inside a collapsed `<details>` underneath the populations it produces —
+  // so the one thing that starts the analysis was hidden beneath the thing
+  // that displays its results, and its failures were caught and discarded:
+  // `.catch(() => {})` with a comment saying the view carried the reason. The
+  // view did carry it, inside the panel nobody had opened. What an auditor saw
+  // was a single group reading "Not yet read", 78 transactions, no reason.
 
   const grouped = useMemo(() => {
     const found: Record<string, ReadingWording[]> = {}
@@ -194,7 +183,6 @@ export function WordingsPanel({
 
       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
         <span>{view.wordings.length} distinct description(s)</span>
-        {reading ? <Chip label="reading them now" tone={TONES['']} /> : null}
       </div>
 
       {/* The question being answered, and what answering it buys — said once,

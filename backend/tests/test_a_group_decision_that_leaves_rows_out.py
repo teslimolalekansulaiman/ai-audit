@@ -118,7 +118,7 @@ class TestWhatAGroupSays:
         """A heading with a count beside it reads as a finding unless something
         on it says otherwise. This is that something."""
         [group] = G.assemble(QUESTION, [(member(1), reading(Label.ENGAGES, limb="A50_HOSPITALITY"))])
-        assert group.label == "Hospitality and catering of food and drink"
+        assert group.label == "Catering, food & hospitality"
         assert "obliges" in group.exception
         assert group.citation == "Implementing Regulations, Article 50(1)(b)"
 

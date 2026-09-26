@@ -84,17 +84,58 @@ export function ReadingGroups({
 }) {
   const [view, setView] = useState<GroupsView | null>(null)
   const [error, setError] = useState<string | null>(null)
+  /** What the last attempt to read this population came to, if one was made.
+   *  Its own state because "nobody has asked yet", "asking now" and "asked and
+   *  no model answered" are three different sentences, and the screen used to
+   *  have one for all three: "Not yet read". */
+  const [run, setRun] = useState<{ busy: boolean; reason: string } | null>(null)
 
   const load = useCallback(
     () =>
       investigationApi.readingGroups(caseId, number, question)
-        .then((got) => { setView(got); setError(null) })
-        .catch((cause: unknown) =>
-          setError(cause instanceof Error ? cause.message : 'Could not load the groups.')),
+        .then((got) => { setView(got); setError(null); return got })
+        .catch((cause: unknown) => {
+          setError(cause instanceof Error ? cause.message : 'Could not load the groups.')
+          return null
+        }),
     [caseId, number, question],
   )
 
   useEffect(() => { void load() }, [load])
+
+  /* Ask for the reading from here, where its result is shown.
+   *
+   * It used to fire from the wordings panel, which sits collapsed underneath
+   * these groups — so the analysis was started by a component nobody had
+   * opened, and when it failed the failure was caught and dropped. A register
+   * of 78 transactions and 67 descriptions then drew exactly one group, "Not
+   * yet read", with nothing on the screen to say whether a model had answered
+   * badly, answered not at all, or never been called.
+   *
+   * Keyed on the case and the question rather than on the view: a reading that
+   * answered nothing must not trigger a second one on the view it just
+   * returned. */
+  useEffect(() => {
+    if (view === null || run !== null) return
+    const unread = view.groups.find((group) => group.key === 'UNREAD')
+    if (!unread || unread.total === 0) return
+    setRun({ busy: true, reason: '' })
+    investigationApi.askForReading(caseId, number, question)
+      .then((got) => {
+        setRun({ busy: false, reason: got.reading?.read ? '' : (got.reading?.reason ?? '') })
+        return load()
+      })
+      .catch((cause: unknown) =>
+        setRun({
+          busy: false,
+          reason:
+            cause instanceof Error
+              ? cause.message
+              : 'The reading could not be started, and nothing said why.',
+        }),
+      )
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [caseId, number, question, view !== null])
 
   const changed = useCallback(() => {
     void load()
@@ -112,6 +153,23 @@ export function ReadingGroups({
 
   return (
     <div className="space-y-2.5">
+      {/* What the reading is doing, above the populations it produces.
+          Never silent: an auditor looking at one group called "Not yet read"
+          has to be able to tell a model that is still working from one that
+          answered unreadably from one that was never connected, and the three
+          are fixed in three different places. */}
+      {run?.busy ? (
+        <p className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-800">
+          Reading the descriptions now. This calls a model once for every distinct wording, so a
+          register with many of them takes a while; the groups fill in when it finishes.
+        </p>
+      ) : null}
+      {run && !run.busy && run.reason ? (
+        <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          {run.reason}
+        </p>
+      ) : null}
+
       {view.groups.map((group) => (
         <GroupCard
           key={group.key}
@@ -432,6 +490,15 @@ function DecisionBar({
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  /** The decision pressed and not yet confirmed.
+   *
+   *  A group decision is the bulk one: it lands on every transaction still
+   *  selected, which on a large population is a hundred rows settled by one
+   *  click. It asks first, and the question names the count — a confirmation
+   *  that does not say how many it covers is a confirmation of nothing. */
+  const [pending, setPending] = useState<string | null>(null)
+
+  const covered = group.excluded > 0 ? group.selected : group.total
 
   const decide = async (decision: string) => {
     setBusy(decision)
@@ -439,6 +506,7 @@ function DecisionBar({
     try {
       await investigationApi.decideGroup(caseId, number, question, group.key, decision, note.trim())
       setNote('')
+      setPending(null)
       onChanged()
     } catch (cause) {
       setError(cause instanceof ApiError ? cause.message : 'Could not record that decision.')
@@ -464,7 +532,7 @@ function DecisionBar({
               type="button"
               title={named?.effect}
               disabled={busy !== null}
-              onClick={() => void decide(decision)}
+              onClick={() => { setError(null); setPending(decision) }}
               className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap disabled:opacity-50 ${
                 decision === 'DISREGARD'
                   ? 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
@@ -476,6 +544,39 @@ function DecisionBar({
           )
         })}
       </div>
+
+      {/* Asked before it is applied, with the number it applies to. The
+          auditor keeps every row afterwards: a group decision is where the
+          population lands, not a lock on the transactions under it. */}
+      {pending ? (
+        <div className="mt-2 rounded-md border border-slate-300 bg-white px-3 py-2">
+          <p className="text-xs text-slate-800">
+            {DECISIONS[pending]?.label ?? pending} for all {covered} transaction(s),{' '}
+            {sar(group.amount)}?
+          </p>
+          <p className="mt-0.5 text-[11px] text-slate-500">
+            {DECISIONS[pending]?.effect} Any one of them can still be reopened afterwards.
+          </p>
+          <div className="mt-2 flex gap-2">
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => void decide(pending)}
+              className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700 disabled:opacity-50"
+            >
+              {busy ? 'Recording…' : `Yes, for all ${covered}`}
+            </button>
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => setPending(null)}
+              className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : null}
       {/* What the decision would cover, stated before it is taken. A group of
           eighteen where one is out is a decision about seventeen, and the
           letter names those seventeen. */}

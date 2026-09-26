@@ -76,7 +76,7 @@ _BUILT_IN_LABELS: dict[str, str] = {
     ENGAGED_UNPLACED: article_50.UNPLACED_LABEL,
     RESCUED: "Reached by the criteria, but an exception applies",
     ORDINARY: "Ordinary business input",
-    UNCLEAR: "Could not tell from the description",
+    UNCLEAR: "Could not determine",
     UNREAD: "Not yet read",
 }
 
