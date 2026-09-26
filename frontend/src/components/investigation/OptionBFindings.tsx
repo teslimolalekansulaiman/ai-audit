@@ -57,6 +57,7 @@ import { Side } from './ReconciliationTab'
 import { CompletenessPanel } from './ValidationTab'
 import { CheckDetail, DecisionDetail, ObservationDetail } from './ValidationFindings'
 import { observationUnder, validationGroups } from './validationRail'
+import type { ValidationFilter } from './validationRail'
 import type { ValidationRow } from './validationRail'
 
 /** Words, not icons. The rail carries no colour blocks at all. */
@@ -98,7 +99,33 @@ interface Section {
   label: string
   blurb: string
   rungs: Rung[]
+  /** Whether this section is filtered by what its checks concluded.
+   *
+   *  Only validation is. Reconciliation, the investigation and the readings
+   *  each produce one kind of thing, and a toggle over them would be three
+   *  controls where one is needed. */
+  lens?: boolean
 }
+
+/**
+ * The three things a check can say, as the rail's own filter.
+ *
+ * The same three the validation screen separates, in the same order and the
+ * same words, because an auditor moving between the two screens is answering
+ * one question and should not have to learn it twice.
+ */
+const LENS_VERB: Record<ValidationFilter, string> = {
+  open: 'did not pass',
+  passed: 'passed',
+  notRun: 'did not run',
+  all: 'listed',
+}
+
+const LENSES: { id: ValidationFilter; label: string; tone: string }[] = [
+  { id: 'open', label: 'What did not pass', tone: 'bg-coral-soft text-coral-ink' },
+  { id: 'passed', label: 'What passed', tone: 'bg-teal-soft text-teal-ink' },
+  { id: 'notRun', label: 'What did not run', tone: 'bg-sand-soft text-ink-soft' },
+]
 
 /** How a box reads on the rail: one grammar, whatever produced it. */
 interface Line {
@@ -209,7 +236,28 @@ export function OptionBFindings({
     onRefresh()
   }, [onRefresh])
 
-  const sections = useMemo(() => (views === null ? [] : assemble(views)), [views])
+  const [lens, setLens] = useState<ValidationFilter>('open')
+  const sections = useMemo(
+    () => (views === null ? [] : assemble(views, lens)),
+    [views, lens],
+  )
+
+  /* All three counts, whichever one is being shown.
+   *
+   * Read off the section totals rather than off the filtered rail, because the
+   * rail only holds what the lens admits and these have to say what the lens
+   * is hiding. A toggle whose labels counted only the visible rows would report
+   * "did not run 0" on the tab that exists to stop exactly that reading. */
+  const lensTotals = useMemo<Record<ValidationFilter, number>>(() => {
+    const parts = views?.validation.sections ?? []
+    const open = (views?.exceptions.issues ?? []).filter((issue) => issue.stillPresent).length
+    return {
+      open: parts.reduce((n, s) => n + s.warnings + s.exceptions, 0) + open,
+      passed: parts.reduce((n, s) => n + s.passed, 0),
+      notRun: parts.reduce((n, s) => n + s.notRun, 0),
+      all: 0,
+    }
+  }, [views])
   const flat = useMemo(() => sections.flatMap((s) => s.rungs.flatMap((r) => r.boxes)), [sections])
   // Falling back to the first box is also what recovers from a stale
   // selection: a key from the previous round names nothing in this one.
@@ -258,7 +306,41 @@ export function OptionBFindings({
                     </span>
                   </div>
                   <p className="mt-0.5 text-[11px] leading-snug text-ink-faint">{section.blurb}</p>
+
+                  {/* Which verdict the rail is showing, and what the other two
+                      hold. The counts are the point: a page may put "did not
+                      run" off the default view, and may not let an auditor
+                      forget there are 79 of them. */}
+                  {section.lens ? (
+                    <div className="mt-2 flex gap-1 rounded-lg bg-white p-0.5">
+                      {LENSES.map((entry) => (
+                        <button
+                          key={entry.id}
+                          type="button"
+                          onClick={() => setLens(entry.id)}
+                          aria-pressed={lens === entry.id}
+                          className={`flex flex-1 items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-[11px] transition ${
+                            lens === entry.id
+                              ? 'border border-sand-rule bg-sand-soft font-semibold text-ink'
+                              : 'border border-transparent font-medium text-ink-muted hover:text-ink'
+                          }`}
+                        >
+                          <span className="truncate">{entry.label}</span>
+                          <span
+                            className={`rounded-full px-1.5 py-px font-mono text-[10px] font-medium ${entry.tone}`}
+                          >
+                            {lensTotals[entry.id]}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
                 </div>
+                {section.lens && section.rungs.length === 0 ? (
+                  <p className="px-4 py-3 text-[11px] text-ink-muted">
+                    No check on this round falls under that view.
+                  </p>
+                ) : null}
                 {section.rungs.map((rung) => (
                   <div key={rung.key}>
                     {/* A sub-heading only where the section has more than one
@@ -325,7 +407,7 @@ interface Views {
  * screen that puts "how far this round reached" last has already invited the
  * reading it exists to prevent.
  */
-function assemble(views: Views): Section[] {
+function assemble(views: Views, lens: ValidationFilter): Section[] {
   const sections: Section[] = []
 
   const rules = views.readings.rules
@@ -344,15 +426,23 @@ function assemble(views: Views): Section[] {
   }
 
   const live = (views.exceptions.issues ?? []).filter((issue) => issue.stillPresent)
-  // Every verdict on one rail, because this page's separation is by engine
-  // rather than by outcome: what passed and what could not run are two of the
-  // three things a check can say, and a page that files them behind a tab is a
-  // page where a green screen and an untested column look the same.
+  // One verdict at a time, the way the validation screen already reads.
+  //
+  // Every verdict at once was the original argument: this page's separation is
+  // by engine rather than by outcome, and a screen that files "did not run"
+  // behind a tab is a screen where a clean register and an untested column look
+  // the same. That is rule 2, and it is right - but the rail it produced was
+  // 102 rows of which 79 said DID NOT RUN, and the nine that needed a decision
+  // were somewhere inside it. A page nobody can start does not prevent a false
+  // pass either.
+  //
+  // So the lens filters the rows and the counts stay on it, all three, always.
+  // Off the default view is fine. Absent is not.
   const groups = validationGroups(
     views.validation.sections,
     live,
     views.exceptions.observations ?? [],
-    'all',
+    lens,
   )
   // Scope leads, because a verdict is only ever a statement about the columns
   // that were there to read - and it is a box rather than a banner so it can
@@ -372,27 +462,31 @@ function assemble(views: Views): Section[] {
     rungs.push({
       key: `v:${group.key}`,
       label: group.label,
-      // What reached a verdict, out of what is listed. The validation screen
-      // says "4 of 13" because its tab already fixed the verdict; here every
-      // verdict is on one rail, so a group where nothing ran has to say so -
-      // "5 of 0" is the arithmetic of a screen that has lost track of which
-      // number is which.
+      // What the rows under this heading are, in the lens's own words.
+      //
+      // It used to say "4 of 13 ran", which was right when the rail carried
+      // every verdict at once and is wrong now: `ran` counts the whole
+      // section while the rows are only what the lens admits, so the two
+      // numbers stopped being about the same population. Under a lens there
+      // is one verdict to report and the count of it is the whole note; the
+      // three totals live on the toggle above.
       note: group.key === 'decisions'
         ? `${count(group.rows.length)} open`
-        : group.ran === 0
-          ? 'none ran'
-          : group.ran === group.rows.length
-            ? `${count(group.ran)} ran`
-            : `${group.ran} of ${count(group.rows.length)} ran`,
+        : `${count(group.rows.length)} ${LENS_VERB[lens]}`,
       boxes: group.rows.map((row) => ({ kind: 'validation', id: `v:${row.id}`, row })),
     })
   }
-  if (rungs.length > 0) {
+  // Shown whenever the round produced checks at all, even where the lens
+  // admits none of them. A section that vanished under one verdict would take
+  // its own toggle with it, and an auditor who switched to "what passed" on a
+  // case with no passes would be left with no way back.
+  if (rungs.length > 0 || views.validation.sections.length > 0) {
     sections.push({
       key: 'validation',
       label: 'Validation',
-      blurb: 'Every check this round ran, line by line: what did not pass, what passed, what could not.',
+      blurb: 'Every check this round ran. One verdict at a time — the counts below hold the rest.',
       rungs,
+      lens: true,
     })
   }
 
