@@ -338,6 +338,9 @@ export interface NewCasePayload {
   auditedBefore: boolean
   previousFindings: string
   creationReason: string
+  /** The day the case was opened, which is not always the day it was typed in.
+   *  Every clock on the case counts from here. Never in the future. */
+  createdOn: string
   taxPeriodFrom: string
   taxPeriodTo: string
   team: AuditTeam

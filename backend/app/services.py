@@ -1,6 +1,6 @@
 """Business logic for audit cases, sitting between the routers and the ORM."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -168,7 +168,19 @@ async def _upsert_taxpayer(session: AsyncSession, payload: TaxpayerIn) -> Taxpay
 
 async def create_case(session: AsyncSession, payload: AuditCaseCreate) -> AuditCase:
     """Registers the taxpayer, opens the case and records the opening event."""
-    case_number = payload.case_number or await allocate_case_number(session)
+    # When the case was opened, which is not always when somebody typed it in.
+    # Midnight on the day given, because a day is what was given: inventing an
+    # hour would be inventing precision the auditor did not supply.
+    opened = (
+        datetime.now(UTC)
+        if payload.created_on is None
+        else datetime.combine(payload.created_on, time.min, tzinfo=UTC)
+    )
+    # Numbered for the year it was opened in, not the year it was typed in. A
+    # case opened in December and registered in January is a December case, and
+    # VAT-2026-00001 sitting above a 2025 opening date is the first thing
+    # anybody reading the caseload would query.
+    case_number = payload.case_number or await allocate_case_number(session, opened.year)
 
     duplicate = await session.scalar(select(AuditCase.id).where(AuditCase.case_number == case_number))
     if duplicate is not None:
@@ -189,7 +201,7 @@ async def create_case(session: AsyncSession, payload: AuditCaseCreate) -> AuditC
             f"An auditor holds one segment or the other, never both."
         )
 
-    now = datetime.now(UTC)
+    now = opened
 
     case = AuditCase(
         case_number=case_number,

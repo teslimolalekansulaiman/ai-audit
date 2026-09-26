@@ -5,7 +5,7 @@ constraints enforce exactly the same ZATCA rules.
 """
 
 import uuid
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
@@ -137,6 +137,17 @@ class AuditCaseCreate(BaseModel):
     tax_period_from: date
     tax_period_to: date
     team: AuditTeam
+    #: The day the case was opened. Today where it is not given.
+    #:
+    #: A real one is not always registered the day it was opened - a case
+    #: raised on Sunday and entered on Tuesday is two days old, not none - and
+    #: every clock on the case counts from here: how long it has been open, and
+    #: what the caseload screen sorts by.
+    #:
+    #: Never in the future. A case opened tomorrow is a negative number of days
+    #: old, and the age calculation floors at zero, so it would read as opened
+    #: today and say nothing about being wrong.
+    created_on: date | None = None
 
     @field_validator("case_number")
     @classmethod
@@ -156,6 +167,8 @@ class AuditCaseCreate(BaseModel):
     def _check_case(self) -> "AuditCaseCreate":
         if self.tax_period_to < self.tax_period_from:
             raise ValueError("Tax period end must fall on or after the start date.")
+        if self.created_on is not None and self.created_on > datetime.now(UTC).date():
+            raise ValueError("A case cannot be opened on a date that has not arrived yet.")
         if self.audited_before and not self.previous_findings.strip():
             raise ValueError("Record what the previous audit found.")
         if not self.audited_before:

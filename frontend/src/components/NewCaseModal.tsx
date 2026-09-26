@@ -31,6 +31,7 @@ interface FormState {
   auditedBefore: 'yes' | 'no' | ''
   previousFindings: string
   creationReason: string
+  createdOn: string
   taxPeriodFrom: string
   taxPeriodTo: string
   manager: string
@@ -53,6 +54,11 @@ const EMPTY_FORM: FormState = {
   auditedBefore: '',
   previousFindings: '',
   creationReason: '',
+  // Today, so the form opens ready to submit and the common case needs no
+  // thought. Editable because the day a case was opened is not always the day
+  // somebody typed it in - one raised on Sunday and entered on Tuesday is two
+  // days old, and every clock on the case counts from here.
+  createdOn: new Date().toISOString().slice(0, 10),
   taxPeriodFrom: '',
   taxPeriodTo: '',
   manager: '',
@@ -149,6 +155,13 @@ export function NewCaseModal({ onCreate, onClose }: NewCaseModalProps) {
     }
     if (!form.creationReason.trim()) next.creationReason = 'Case creation reason is required.'
 
+    if (!form.createdOn) next.createdOn = 'The date the case was opened is required.'
+    else if (form.createdOn > new Date().toISOString().slice(0, 10)) {
+      // The server refuses it too. A case opened tomorrow is a negative number
+      // of days old, and the age calculation floors at zero - so it would read
+      // as opened today and say nothing about being wrong.
+      next.createdOn = 'A case cannot be opened on a date that has not arrived yet.'
+    }
     if (!form.taxPeriodFrom) next.taxPeriodFrom = 'Period start is required.'
     if (!form.taxPeriodTo) next.taxPeriodTo = 'Period end is required.'
     else if (form.taxPeriodFrom && !isRangeValid(form.taxPeriodFrom, form.taxPeriodTo)) {
@@ -195,6 +208,7 @@ export function NewCaseModal({ onCreate, onClose }: NewCaseModalProps) {
         auditedBefore: form.auditedBefore === 'yes',
         previousFindings: form.auditedBefore === 'yes' ? form.previousFindings.trim() : '',
         creationReason: form.creationReason.trim(),
+        createdOn: form.createdOn,
         taxPeriodFrom: form.taxPeriodFrom,
         taxPeriodTo: form.taxPeriodTo,
         team: { manager: form.manager, supervisor: form.supervisor, officer: form.officer },
@@ -588,6 +602,23 @@ export function NewCaseModal({ onCreate, onClose }: NewCaseModalProps) {
                   onChange={(event) => update('creationReason', event.target.value)}
                   placeholder="e.g. Risk-based selection: input VAT deduction ratio above sector benchmark."
                   className={`field-input resize-y ${errors.creationReason ? 'field-input-error' : ''}`}
+                />
+              </Field>
+
+              <Field
+                label="Case opened on"
+                htmlFor="field-createdOn"
+                error={errors.createdOn}
+                hint="Today unless the case was opened earlier. Everything counts from this date."
+                required
+              >
+                <input
+                  id="field-createdOn"
+                  type="date"
+                  max={new Date().toISOString().slice(0, 10)}
+                  value={form.createdOn}
+                  onChange={(event) => update('createdOn', event.target.value)}
+                  className={`field-input ${errors.createdOn ? 'field-input-error' : ''}`}
                 />
               </Field>
 

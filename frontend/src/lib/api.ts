@@ -271,6 +271,7 @@ function fromNewCase(payload: NewCasePayload) {
     audited_before: payload.auditedBefore,
     previous_findings: payload.previousFindings,
     creation_reason: payload.creationReason,
+    created_on: payload.createdOn,
     tax_period_from: payload.taxPeriodFrom,
     tax_period_to: payload.taxPeriodTo,
     team: payload.team,
