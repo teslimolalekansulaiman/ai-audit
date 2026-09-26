@@ -669,6 +669,17 @@ class SheetMappingOut(Model):
     failure: str | None = None
     bindings: list[FieldBindingOut] = []
     needs_confirmation: list[FieldBindingOut] = []
+    #: How many layouts for this document kind have ever been confirmed.
+    #:
+    #: The difference between the two reasons this screen appears, which it could
+    #: not previously state. Nothing stored means a file of a shape nobody has
+    #: answered for - a first quarter, a new client, a new accounting system.
+    #: Something stored that this header row did not match means the layout has
+    #: moved since it was answered, which is the case the whole fingerprint
+    #: exists to catch and the one worth a second look before answering: a column
+    #: inserted or reordered is exactly what silently corrupts a quarter of
+    #: analysis.
+    known_layouts: int = 0
 
 
 class MappingWorkView(Model):
@@ -727,6 +738,21 @@ class AccountRoleWorkView(Model):
     total: int = 0
     confirmed: int = 0
     outstanding: int = 0
+    #: What the outstanding ones are, which one figure cannot say. A chart
+    #: carried forward from this taxpayer's last case and a chart nobody has
+    #: ever looked at both read as "all of them still to confirm", and only one
+    #: of those is a review.
+    #:
+    #: carried    settled on an earlier case for this taxpayer, waiting to be
+    #:            accepted onto this one
+    #: proposed   read from the file's account type column or by the model, and
+    #:            never confirmed by anybody
+    #: unproposed nothing proposed it at all. A question from scratch
+    #:
+    #: The three sum to ``outstanding``.
+    carried: int = 0
+    proposed: int = 0
+    unproposed: int = 0
     #: Confirmed, and confirmed as nobody being able to tell. A real answer and
     #: a limitation every figure drawn from the books has to carry.
     unclassified: int = 0

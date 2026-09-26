@@ -51,6 +51,23 @@ const SOURCE_TONE: Record<string, string> = {
 const CONFIRMED_TONE = 'bg-brand-50 text-brand-700 ring-brand-200'
 const NEUTRAL_TONE = 'bg-slate-100 text-slate-600 ring-slate-200'
 
+/**
+ * What the outstanding accounts are, rather than only how many.
+ *
+ * One figure could not say, and the way it could not is why this screen read as
+ * the platform having forgotten something. A hundred accounts carried forward
+ * from this taxpayer's last case and a hundred nobody has ever decided produce
+ * the same sentence; the first is a click and the second is an afternoon.
+ */
+function outstandingReads(view: AccountRoleWorkView): string {
+  const parts: string[] = []
+  if (view.carried > 0)
+    parts.push(`${count(view.carried)} carried over from an earlier case for this taxpayer`)
+  if (view.proposed > 0) parts.push(`${count(view.proposed)} proposed here for the first time`)
+  if (view.unproposed > 0) parts.push(`${count(view.unproposed)} with nothing proposed`)
+  return parts.length > 0 ? parts.join(', ') : 'none of them proposed'
+}
+
 export function AccountRoles({ caseId, onSettled }: { caseId: string; onSettled?: () => void }) {
   const [view, setView] = useState<AccountRoleWorkView | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -117,6 +134,7 @@ export function AccountRoles({ caseId, onSettled }: { caseId: string; onSettled?
   if (view === null || view.total === 0) return null
 
   const settled = view.outstanding === 0
+  const waiting = Object.keys(pending).length
 
   return (
     <Panel
@@ -124,7 +142,7 @@ export function AccountRoles({ caseId, onSettled }: { caseId: string; onSettled?
       subtitle={
         settled
           ? `All ${count(view.total)} account(s) settled.`
-          : `${count(view.outstanding)} of ${count(view.total)} account(s) still to confirm.`
+          : `${count(view.outstanding)} of ${count(view.total)} account(s) still to confirm — ${outstandingReads(view)}.`
       }
     >
       <div className="space-y-4 px-5 py-4">
@@ -134,6 +152,14 @@ export function AccountRoles({ caseId, onSettled }: { caseId: string; onSettled?
           proposals below are read from the account&apos;s code and name and are not relied on
           until you confirm them. What you confirm is remembered for this taxpayer&apos;s future
           cases; an account renamed under the same code comes back.
+          {view.carried > 0 ? (
+            <>
+              {' '}
+              Anything marked <span className="font-medium text-slate-700">Confirmed before</span>{' '}
+              is already filled in from an earlier case — accepting the screen as it stands
+              records those unchanged.
+            </>
+          ) : null}
         </p>
 
         {view.unclassified > 0 ? (
@@ -159,20 +185,33 @@ export function AccountRoles({ caseId, onSettled }: { caseId: string; onSettled?
           ))}
         </div>
 
-        <div className="flex items-center justify-between gap-3 border-t border-slate-200 pt-3">
+        {/*
+          Sticky, because the alternative was what it used to be: one action at
+          the foot of four hundred rows, so accepting a chart that was right
+          meant scrolling past every row of it to reach the button — and editing
+          row 387 meant scrolling the other way to save it.
+        */}
+        <div
+          className="sticky bottom-0 -mx-5 flex items-center justify-between gap-3 border-t
+                     border-slate-200 bg-white/95 px-5 py-3 backdrop-blur"
+        >
           <p className="text-[11px] text-slate-500">
-            {Object.keys(pending).length === 0
+            {waiting === 0
               ? 'Nothing left to record.'
-              : `${count(Object.keys(pending).length)} account(s) would be recorded.`}
+              : `${count(waiting)} account(s) would be recorded.`}
           </p>
           <button
             type="button"
-            disabled={saving || Object.keys(pending).length === 0}
+            disabled={saving || waiting === 0}
             onClick={() => void save(pending)}
             className="rounded bg-slate-900 px-3 py-1.5 text-xs font-medium text-white
                        disabled:cursor-not-allowed disabled:bg-slate-300"
           >
-            {saving ? 'Recording…' : 'Confirm these roles'}
+            {saving
+              ? 'Recording…'
+              : waiting === view.outstanding && waiting > 1
+                ? `Accept all ${count(waiting)} and confirm`
+                : `Confirm ${count(waiting)} account(s)`}
           </button>
         </div>
       </div>

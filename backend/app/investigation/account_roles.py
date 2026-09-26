@@ -407,18 +407,53 @@ async def work_view(
         total=counts["accounts"],
         confirmed=counts["confirmed"],
         outstanding=counts["outstanding"],
+        carried=counts["carried"],
+        proposed=counts["proposed"],
+        unproposed=counts["unproposed"],
         unclassified=counts["unclassified"],
     )
 
 
 async def readiness(session: AsyncSession, case_id: uuid.UUID) -> dict[str, int]:
-    """How much of the chart has been settled, for the screen and the gate."""
+    """How much of the chart has been settled, and what the rest of it is.
+
+    One figure for what is outstanding is not enough, and the way it is not
+    enough is the failure this codebase refuses everywhere else: a hundred
+    accounts nobody has ever decided and a hundred the auditor settled last
+    quarter, sitting filled in and waiting for a click, produce the same
+    sentence. The first is a review; the second is a formality. An auditor who
+    cannot tell them apart reads "100 of 100 still to confirm" as the platform
+    having forgotten what they told it.
+
+    So what is outstanding is reported by where its proposal came from:
+
+        carried     confirmed on an earlier case for this taxpayer, against the
+                    same account name. Their own past decision, waiting to be
+                    accepted onto this case rather than asked again
+        proposed    read from the file's own account type column, or by the
+                    model, and never confirmed by anybody
+        unproposed  nothing proposed it at all - no memory, no stated type, and
+                    no reading. The only ones that are a question from scratch
+
+    The three sum to ``outstanding``, and the gate still reads that one figure:
+    a carried role is not a confirmed role, because nobody confirmed it here.
+    """
     rows = await session.execute(select(CaseAccountRole).where(CaseAccountRole.case_id == case_id))
     accounts = list(rows.scalars())
     confirmed = [row for row in accounts if row.confirmed_role is not None]
+    open_rows = [row for row in accounts if row.confirmed_role is None]
+    carried = [row for row in open_rows if row.proposed_from is RoleSource.REMEMBERED]
+    proposed = [
+        row
+        for row in open_rows
+        if row.proposed_from is not RoleSource.REMEMBERED and row.proposed_role is not None
+    ]
     return {
         "accounts": len(accounts),
         "confirmed": len(confirmed),
-        "outstanding": len(accounts) - len(confirmed),
+        "outstanding": len(open_rows),
+        "carried": len(carried),
+        "proposed": len(proposed),
+        "unproposed": len(open_rows) - len(carried) - len(proposed),
         "unclassified": len([row for row in confirmed if row.confirmed_role is AccountRole.UNCLASSIFIED]),
     }

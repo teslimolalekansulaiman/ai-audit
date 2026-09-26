@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..domain.documents import DocumentKind
@@ -31,14 +31,24 @@ from ..ingest.mapper import FieldBinding, Mapping, apply_confirmation
 from ..ingest.profiles import remember
 from ..models import CaseDocument
 from . import schemas as S
-from .models import PackSheet
+from .models import MappingProfile, PackSheet
 
 
 async def pending(session: AsyncSession, case_id: uuid.UUID) -> S.MappingWorkView:
-    """Every sheet with a binding an auditor still has to settle."""
+    """Every sheet with a binding an auditor still has to settle.
+
+    Each one carries how many layouts of its kind have been confirmed before,
+    because that is what separates the two reasons this screen appears and the
+    screen could not previously tell them apart. A file of a shape nobody has
+    ever answered for is an ordinary first question. A file whose kind has
+    stored layouts that this header row missed is a layout that has *moved* -
+    the case the fingerprint exists to catch, and the one where the answer
+    wants checking rather than repeating.
+    """
     sheets = await _sheets(session, case_id)
     outstanding = []
     settled = 0
+    known: dict[DocumentKind | None, int] = {}
     for sheet, filename in sheets:
         mapping = Mapping.from_dict(sheet.mapping or {})
         if mapping is None:
@@ -46,8 +56,29 @@ async def pending(session: AsyncSession, case_id: uuid.UUID) -> S.MappingWorkVie
         if mapping.complete:
             settled += 1
             continue
-        outstanding.append(_out(sheet, filename, mapping))
+        kind = _kind(sheet)
+        if kind not in known:
+            known[kind] = await _layouts_for(session, kind)
+        outstanding.append(_out(sheet, filename, mapping, known_layouts=known[kind]))
     return S.MappingWorkView(sheets=outstanding, settled=settled)
+
+
+async def _layouts_for(session: AsyncSession, kind: DocumentKind | None) -> int:
+    """How many header rows of this kind an auditor has confirmed, ever.
+
+    Not scoped to the case or the taxpayer, because a layout is not theirs: a
+    practice sends the same export for every client on the same accounting
+    system, and that is the whole reason confirming one is worth remembering.
+    """
+    if kind is None:
+        return 0
+    return (
+        await session.scalar(
+            select(func.count())
+            .select_from(MappingProfile)
+            .where(MappingProfile.document_kind == kind)
+        )
+    ) or 0
 
 
 async def confirm(
@@ -157,7 +188,9 @@ def _binding(binding, purposes: dict[str, str]) -> S.FieldBindingOut:
     return S.FieldBindingOut.model_validate({**binding.as_dict(), "purpose": purposes.get(binding.field, "")})
 
 
-def _out(sheet: PackSheet, filename: str, mapping: Mapping) -> S.SheetMappingOut:
+def _out(
+    sheet: PackSheet, filename: str, mapping: Mapping, *, known_layouts: int = 0
+) -> S.SheetMappingOut:
     """One sheet's binding, with what is open stated separately from what is not.
 
     The candidates travel with each open field so the auditor picks a column
@@ -184,6 +217,7 @@ def _out(sheet: PackSheet, filename: str, mapping: Mapping) -> S.SheetMappingOut
         failure=mapping.failure(),
         bindings=[_binding(b, purposes) for b in mapping.bindings],
         needs_confirmation=[_binding(b, purposes) for b in _open(mapping)],
+        known_layouts=known_layouts,
     )
 
 

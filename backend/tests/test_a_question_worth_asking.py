@@ -85,17 +85,36 @@ class TestAFieldNothingReadsIsNotAskedAbout:
 
 
 class TestTheFieldSaysWhatItIsFor:
-    def test_the_obscure_bank_fields_explain_themselves(self):
-        """A field name and a row of the file's own headings is a puzzle. The
-        four an auditor could not be expected to know are the four that carry a
-        sentence."""
+    """Every column that can be asked about, not only the ones with odd names.
+
+    This used to assert the opposite - that exactly four bank fields carried a
+    sentence, being "the four an auditor could not be expected to know". The axis
+    was wrong, and an auditor found the wrong end of it: they were asked to bind
+    `Customer vatin` between two Arabic headings, a name nobody would call
+    obscure, and could not tell why they were being asked or what saying "this
+    file does not carry it" would cost.
+
+    Obscurity was never the question. The copy only ever renders on a field the
+    mapper could not settle, and there what an auditor needs is not what the
+    column is called but what turns on getting it wrong - which is as unobvious
+    for a transaction date as for a Dr/Cr marker. So the requirement moved to
+    every mappable column of a kind that has a mapping screen, and is enforced in
+    tests/test_a_count_says_what_it_is_counting.py where the rest of that screen's
+    behaviour is pinned.
+
+    What is kept here is the other half, which that rule cannot state: the four
+    that are genuinely obscure have to explain the specific thing that makes them
+    so, rather than passing the length check with a generality.
+    """
+
+    def test_the_obscure_bank_fields_still_explain_what_makes_them_obscure(self):
         purposes = {f.name: f.purpose for f in schema_for(DocumentKind.BANK_STATEMENT) if f.purpose}
-        assert set(purposes) == {
-            "direction",
-            "counterparty_ref",
-            "opening_balance",
-            "closing_balance",
-        }
+        for name in ("direction", "counterparty_ref", "opening_balance", "closing_balance"):
+            assert name in purposes, f"{name} lost the sentence that made it answerable"
+        assert "one column with a Dr/Cr marker" in purposes["direction"]
+        assert "traced to the payment that answers it" in purposes["counterparty_ref"]
+        assert "walked from one end of the period to the other" in purposes["opening_balance"]
+        assert "the walk has to arrive at" in purposes["closing_balance"]
 
     def test_the_direction_sentence_says_why_a_statement_might_not_have_one(self):
         purpose = next(f.purpose for f in schema_for(DocumentKind.BANK_STATEMENT) if f.name == "direction")

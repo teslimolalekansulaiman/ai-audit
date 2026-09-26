@@ -349,9 +349,39 @@ _SHARED_LINE_TYPE = (
 def _trade_fields() -> tuple[CanonicalField, ...]:
     """The three above, as fields. One definition, both registers."""
     return (
-        _f("quantity", FieldType.QUANTITY, *_SHARED_QUANTITY, expected=False),
-        _f("unit_of_measure", FieldType.TEXT, *_SHARED_UNIT, expected=False),
-        _f("line_type", FieldType.TEXT, *_SHARED_LINE_TYPE, expected=False),
+        _f(
+            "quantity",
+            FieldType.QUANTITY,
+            *_SHARED_QUANTITY,
+            expected=False,
+            purpose=(
+                "How much the line is for, where the register says. With the unit and the net "
+                "it makes a unit price, which is what lets the same thing at two different "
+                "prices be noticed at all."
+            ),
+        ),
+        _f(
+            "unit_of_measure",
+            FieldType.TEXT,
+            *_SHARED_UNIT,
+            expected=False,
+            purpose=(
+                "What the quantity is counted in. A quantity with no unit cannot be "
+                "compared between two lines, so this column is what makes the quantity "
+                "worth reading."
+            ),
+        ),
+        _f(
+            "line_type",
+            FieldType.TEXT,
+            *_SHARED_LINE_TYPE,
+            expected=False,
+            purpose=(
+                "Whether the row is an invoice, a credit note or a debit note, where the "
+                "register labels it. A negative amount and a credit note are not the same "
+                "fact, and a file that labels its rows does not have to be read by sign."
+            ),
+        ),
     )
 
 
@@ -369,14 +399,33 @@ SALES_FIELDS: tuple[CanonicalField, ...] = (
         "tax invoice number",
         "رقم الفاتورة",
         need=Need.REQUIRED,
+        purpose=(
+            "What identifies the invoice. Two entries for one invoice and two invoices "
+            "cannot be told apart without it, and a finding that names no invoice is one "
+            "the taxpayer cannot check."
+        ),
     ),
-    _f("invoice_date", FieldType.DATE, *_SHARED_DATE, need=Need.REQUIRED),
+    _f(
+        "invoice_date",
+        FieldType.DATE,
+        *_SHARED_DATE,
+        need=Need.REQUIRED,
+        purpose=(
+            "When the supply was invoiced. Everything that turns on timing reads this - "
+            "whether a line falls inside the period under audit, and how the register's "
+            "activity is spread across the months of it."
+        ),
+    ),
     _f(
         "customer_name",
         FieldType.TEXT,
         *_party_aliases("customer", _NAME_WORDS),
         "اسم العميل",
         stored_as="counterparty_name",
+        purpose=(
+            "Who was supplied. What lets sales be grouped by customer, and what a finding "
+            "has to name before the taxpayer can look the transaction up."
+        ),
     ),
     _f(
         "customer_vatin",
@@ -385,6 +434,12 @@ SALES_FIELDS: tuple[CanonicalField, ...] = (
         "vat registration number",
         "الرقم الضريبي للعميل",
         stored_as="counterparty_tax_id",
+        purpose=(
+            "The customer's VAT registration, where the register carries one. It is what a "
+            "registration check runs against, and what separates a sale to a registered "
+            "business from one to a consumer. A register without it is not a failing "
+            "register - the checks that need it decline and say which column stopped them."
+        ),
     ),
     # Not a column of the register template in use: the sheets the platform is
     # given carry the invoice, the parties and the figures, and nothing else.
@@ -395,9 +450,35 @@ SALES_FIELDS: tuple[CanonicalField, ...] = (
         FieldType.CATEGORY,
         *_SHARED_CATEGORY,
         expected=False,
+        purpose=(
+            "The treatment the taxpayer put on the line: standard rated, zero rated, exempt "
+            "or out of scope. Where it is stated, the treatment can be tested against the "
+            "VAT actually charged. Where it is absent the arithmetic alone still narrows a "
+            "line to the lawful answers, which is weaker and is reported as the weaker "
+            "basis."
+        ),
     ),
-    _f("vat_rate", FieldType.RATE, *_SHARED_RATE, expected=False),
-    _f("net_consideration", FieldType.MONEY, *_SHARED_NET, need=Need.REQUIRED, stored_as="amount_excl_vat"),
+    _f(
+        "vat_rate",
+        FieldType.RATE,
+        *_SHARED_RATE,
+        expected=False,
+        purpose=(
+            "The rate the taxpayer applied, where they state it as a rate rather than "
+            "leaving it to be derived from the figures."
+        ),
+    ),
+    _f(
+        "net_consideration",
+        FieldType.MONEY,
+        *_SHARED_NET,
+        need=Need.REQUIRED,
+        stored_as="amount_excl_vat",
+        purpose=(
+            "The consideration before VAT. The base every rate and every total on the line "
+            "is checked against."
+        ),
+    ),
     _f(
         "output_vat",
         FieldType.MONEY,
@@ -413,8 +494,22 @@ SALES_FIELDS: tuple[CanonicalField, ...] = (
         "ضريبة القيمة المضافة",
         need=Need.REQUIRED,
         stored_as="vat_charged",
+        purpose=(
+            "The VAT charged on the line. Without it there is no output tax on the register "
+            "to test, whatever else the file carries."
+        ),
     ),
-    _f("gross_amount", FieldType.MONEY, *_SHARED_GROSS, need=Need.REQUIRED, stored_as="total_incl_vat"),
+    _f(
+        "gross_amount",
+        FieldType.MONEY,
+        *_SHARED_GROSS,
+        need=Need.REQUIRED,
+        stored_as="total_incl_vat",
+        purpose=(
+            "The total the customer was invoiced. It closes the line's arithmetic: net plus "
+            "VAT against what was actually billed."
+        ),
+    ),
     _f(
         "payment_status",
         FieldType.CATEGORY,
@@ -425,6 +520,11 @@ SALES_FIELDS: tuple[CanonicalField, ...] = (
         "paid status",
         "حالة السداد",
         expected=False,
+        purpose=(
+            "Whether the invoice was settled, where the register says so. What separates an "
+            "invoice merely unpaid from one written off, and neither can be examined on a "
+            "file that does not say."
+        ),
     ),
     # Beyond the spec's list, and load-bearing: it is the only thing that
     # identifies a credit note. The sign cannot do it, because both conventions
@@ -442,6 +542,11 @@ SALES_FIELDS: tuple[CanonicalField, ...] = (
         "adjusted invoice",
         "رقم الفاتورة الأصلية",
         expected=False,
+        purpose=(
+            "The invoice a credit note reverses. Without it a reversal cannot be traced to "
+            "the sale it reverses - and a credit note pointing at no invoice is itself "
+            "worth asking about."
+        ),
     ),
     _f(
         "description",
@@ -452,6 +557,11 @@ SALES_FIELDS: tuple[CanonicalField, ...] = (
         "narrative",
         "particulars",
         *_ar_of("بيان", "وصف", "تفاصيل", "شرح", "معلومات"),
+        purpose=(
+            "What was supplied, in the taxpayer's own words. The only column that says what "
+            "a transaction was rather than what it amounted to, so every question about the "
+            "nature of a supply is put to this one."
+        ),
     ),
     # In the e-invoice, never in an export of one.
     _f("qr_code", FieldType.TEXT, "qr code", "qr", availability=Availability.NOT_IN_REGISTER),
@@ -485,14 +595,32 @@ PURCHASE_FIELDS: tuple[CanonicalField, ...] = (
         "رقم الفاتورة",
         need=Need.REQUIRED,
         stored_as="invoice_number",
+        purpose=(
+            "The supplier's own invoice number - what the deduction on this line is claimed "
+            "against, and what the taxpayer would be asked to produce."
+        ),
     ),
-    _f("invoice_date", FieldType.DATE, *_SHARED_DATE, need=Need.REQUIRED),
+    _f(
+        "invoice_date",
+        FieldType.DATE,
+        *_SHARED_DATE,
+        need=Need.REQUIRED,
+        purpose=(
+            "When the purchase was invoiced. What decides whether the input tax falls in "
+            "the period it was claimed in, and how long after the supply the deduction was "
+            "taken."
+        ),
+    ),
     _f(
         "vendor_name",
         FieldType.TEXT,
         *_party_aliases("vendor", _NAME_WORDS),
         "اسم المورد",
         stored_as="counterparty_name",
+        purpose=(
+            "Who supplied. What lets purchases be grouped by supplier, and what a finding "
+            "has to name before the taxpayer can find the invoice."
+        ),
     ),
     _f(
         "vendor_vatin",
@@ -500,6 +628,12 @@ PURCHASE_FIELDS: tuple[CanonicalField, ...] = (
         *_party_aliases("vendor", _ID_WORDS),
         "الرقم الضريبي للمورد",
         stored_as="counterparty_tax_id",
+        purpose=(
+            "The supplier's VAT registration, where the register carries one. Input tax is "
+            "deductible on a supply from a registered supplier, so this is the column a "
+            "deduction's supporting registration is tested against. Without it those checks "
+            "decline and name the absence."
+        ),
     ),
     # Not a column of the register template in use: the sheets the platform is
     # given carry the invoice, the parties and the figures, and nothing else.
@@ -510,8 +644,20 @@ PURCHASE_FIELDS: tuple[CanonicalField, ...] = (
         FieldType.CATEGORY,
         *_SHARED_CATEGORY,
         expected=False,
+        purpose=(
+            "The treatment the taxpayer put on the purchase. Where it is stated it can be "
+            "tested against the VAT claimed; where it is absent the figures alone are a "
+            "weaker basis, and the weaker basis is reported as one."
+        ),
     ),
-    _f("net_consideration", FieldType.MONEY, *_SHARED_NET, need=Need.REQUIRED, stored_as="amount_excl_vat"),
+    _f(
+        "net_consideration",
+        FieldType.MONEY,
+        *_SHARED_NET,
+        need=Need.REQUIRED,
+        stored_as="amount_excl_vat",
+        purpose=("The consideration before VAT - the base the input tax on the line is checked against."),
+    ),
     _f(
         "input_vat",
         FieldType.MONEY,
@@ -527,8 +673,22 @@ PURCHASE_FIELDS: tuple[CanonicalField, ...] = (
         "ضريبة القيمة المضافة",
         need=Need.REQUIRED,
         stored_as="vat_charged",
+        purpose=(
+            "The VAT the taxpayer is claiming back on this line. The figure every deduction "
+            "test is about, so a register without it supports none of them."
+        ),
     ),
-    _f("gross_amount", FieldType.MONEY, *_SHARED_GROSS, need=Need.REQUIRED, stored_as="total_incl_vat"),
+    _f(
+        "gross_amount",
+        FieldType.MONEY,
+        *_SHARED_GROSS,
+        need=Need.REQUIRED,
+        stored_as="total_incl_vat",
+        purpose=(
+            "The total the supplier invoiced. It closes the line's arithmetic: net plus VAT "
+            "against what was actually paid."
+        ),
+    ),
     # Not a column of the register template in use. Declared so a rule needing
     # it reports that it did not run, rather than treating an absent value as
     # a clean one: an unclaimed blocked-VAT column reads as nothing blocked.
@@ -543,6 +703,11 @@ PURCHASE_FIELDS: tuple[CanonicalField, ...] = (
         "vat recoverable",
         "قابل للخصم",
         expected=False,
+        purpose=(
+            "Whether the taxpayer themselves treated the input tax as recoverable, where "
+            "the register says. It is their own position on the line, which is what a "
+            "question about restricted expenditure is put against."
+        ),
     ),
     _f(
         "non_recoverable_amount",
@@ -554,6 +719,10 @@ PURCHASE_FIELDS: tuple[CanonicalField, ...] = (
         "non deductible vat",
         "الضريبة غير القابلة للخصم",
         expected=False,
+        purpose=(
+            "How much of the VAT the taxpayer did not claim, where the register separates "
+            "it from what they did."
+        ),
     ),
     _f(
         "gl_account",
@@ -566,12 +735,26 @@ PURCHASE_FIELDS: tuple[CanonicalField, ...] = (
         "cost centre",
         "الحساب",
         expected=False,
+        purpose=(
+            "Which account the purchase was posted to. What ties a line in the register to "
+            "the books, and what lets purchases be grouped by what they were bought for "
+            "rather than by who sold them."
+        ),
     ),
     # Not a column of the register template in use: the sheets the platform is
     # given carry the invoice, the parties and the figures, and nothing else.
     # Declared so a rule needing it reports that it did not run, rather than
     # passing on evidence the file never held.
-    _f("vat_rate", FieldType.RATE, *_SHARED_RATE, expected=False),
+    _f(
+        "vat_rate",
+        FieldType.RATE,
+        *_SHARED_RATE,
+        expected=False,
+        purpose=(
+            "The rate the taxpayer applied, where they state it as a rate rather than "
+            "leaving it to be derived from the figures."
+        ),
+    ),
     _f(
         "original_invoice_number",
         FieldType.TEXT,
@@ -581,6 +764,10 @@ PURCHASE_FIELDS: tuple[CanonicalField, ...] = (
         "credit note against",
         "رقم الفاتورة الأصلية",
         expected=False,
+        purpose=(
+            "The invoice a credit note reverses. Without it a reversal cannot be traced to "
+            "the purchase it reverses."
+        ),
     ),
     _f(
         "description",
@@ -591,6 +778,12 @@ PURCHASE_FIELDS: tuple[CanonicalField, ...] = (
         "narrative",
         "particulars",
         *_ar_of("بيان", "وصف", "تفاصيل", "شرح", "معلومات"),
+        purpose=(
+            "What was bought, in the taxpayer's own words. Whether expenditure is "
+            "deductible is a question about what it was for, so it is put to this column "
+            "and to no other - which is why a register without it leaves those questions "
+            "untestable rather than passed."
+        ),
     ),
     *_trade_fields(),
 )
@@ -607,6 +800,11 @@ BANK_FIELDS: tuple[CanonicalField, ...] = (
         "booking date",
         *_ar_of("تاريخ"),
         need=Need.REQUIRED,
+        purpose=(
+            "When the money moved. What places a deposit inside or outside the period under "
+            "audit, and what lets a receipt be lined up against the invoice it might be "
+            "paying."
+        ),
     ),
     _f(
         "description",
@@ -619,6 +817,11 @@ BANK_FIELDS: tuple[CanonicalField, ...] = (
         "reference",
         *_ar_of("بيان", "وصف", "تفاصيل", "شرح", "معلومات"),
         need=Need.REQUIRED,
+        purpose=(
+            "What the bank wrote against the movement. The only thing on a statement that "
+            "says what a deposit was for, so whether a credit is payment for a supply is a "
+            "question put to this column."
+        ),
     ),
     _f(
         "counterparty_ref",
@@ -655,6 +858,10 @@ BANK_FIELDS: tuple[CanonicalField, ...] = (
         "دائن",
         "الدائن",
         "مبلغ الإيداع",
+        purpose=(
+            "Money in. The population every question about undeclared receipts is asked of, "
+            "so a statement whose credits cannot be identified supports none of them."
+        ),
     ),
     _f(
         "withdrawal_amount",
@@ -669,6 +876,10 @@ BANK_FIELDS: tuple[CanonicalField, ...] = (
         "مدين",
         "المدين",
         "مبلغ السحب",
+        purpose=(
+            "Money out. Needed to walk the account from its opening balance to its closing "
+            "one, which is what shows no movement has been left out of the file."
+        ),
     ),
     # Beyond the spec's list, and load-bearing. Plenty of banks export one
     # amount column with the direction beside it; without reading that column,
@@ -706,6 +917,11 @@ BANK_FIELDS: tuple[CanonicalField, ...] = (
         "closing balance",
         "ledger balance",
         "الرصيد",
+        purpose=(
+            "The balance after each movement, where the statement carries one. It makes the "
+            "walk checkable line by line rather than only end to end, so a gap can be "
+            "located instead of merely detected."
+        ),
     ),
     _f(
         "opening_balance",
@@ -757,6 +973,10 @@ TRIAL_BALANCE_FIELDS: tuple[CanonicalField, ...] = (
         "رقم الحساب",
         "الرقم",
         need=Need.REQUIRED,
+        purpose=(
+            "The account's code. It is the identity a classification is remembered against, "
+            "so a chart settled on one case does not have to be settled again on the next."
+        ),
     ),
     _f(
         "account_name",
@@ -770,9 +990,26 @@ TRIAL_BALANCE_FIELDS: tuple[CanonicalField, ...] = (
         "الاسم",
         "البيان",
         need=Need.REQUIRED,
+        purpose=(
+            "What the taxpayer calls the account. Read with the code to establish what the "
+            "account holds - and a name that has changed under a code that has not is what "
+            "sends an earlier classification back to be looked at, because a rename usually "
+            "means the account now holds something else."
+        ),
     ),
     _f(
-        "account_type", FieldType.CATEGORY, "account type", "type", "classification", "category", "نوع الحساب"
+        "account_type",
+        FieldType.CATEGORY,
+        "account type",
+        "type",
+        "classification",
+        "category",
+        "نوع الحساب",
+        purpose=(
+            "The class the taxpayer's own system puts the account in. Their assertion about "
+            "their own books: worth reading as evidence, and not a substitute for the "
+            "classification an auditor confirms."
+        ),
     ),
     _f(
         "opening_debit",
@@ -784,6 +1021,11 @@ TRIAL_BALANCE_FIELDS: tuple[CanonicalField, ...] = (
         "الرصيد الافتتاحي مدين",
         "رصيد افتتاحي مدين",
         "الرصيد الإفتتاحي مدين",
+        purpose=(
+            "The account's balance at the start of the period, on the debit side. With the "
+            "movement and the closing balance it lets the account be walked from one end of "
+            "the period to the other instead of its closing figure being taken on trust."
+        ),
     ),
     _f(
         "opening_credit",
@@ -795,6 +1037,11 @@ TRIAL_BALANCE_FIELDS: tuple[CanonicalField, ...] = (
         "الرصيد الافتتاحي دائن",
         "رصيد افتتاحي دائن",
         "الرصيد الإفتتاحي دائن",
+        purpose=(
+            "The account's balance at the start of the period, on the credit side. The "
+            "other half of the opening position, for a trial balance that presents the two "
+            "in separate columns."
+        ),
     ),
     _f(
         "period_debit",
@@ -807,6 +1054,11 @@ TRIAL_BALANCE_FIELDS: tuple[CanonicalField, ...] = (
         "الحركة مدين",
         "حركة مدين",
         "مدين",
+        purpose=(
+            "What moved through the account during the period, on the debit side. The "
+            "figure a register's own total is compared against when the books and the "
+            "transaction listing are put side by side."
+        ),
     ),
     _f(
         "period_credit",
@@ -819,6 +1071,7 @@ TRIAL_BALANCE_FIELDS: tuple[CanonicalField, ...] = (
         "الحركة دائن",
         "حركة دائن",
         "دائن",
+        purpose=("What moved through the account during the period, on the credit side."),
     ),
     _f(
         "closing_debit",
@@ -831,6 +1084,11 @@ TRIAL_BALANCE_FIELDS: tuple[CanonicalField, ...] = (
         "الرصيد النهائي مدين",
         "الرصيد الختامي مدين",
         "رصيد نهائي مدين",
+        purpose=(
+            "The balance the account ends the period at, on the debit side. What the "
+            "opening balance and the movement have to arrive at, and the figure a return is "
+            "reconciled back to."
+        ),
     ),
     _f(
         "closing_credit",
@@ -843,6 +1101,7 @@ TRIAL_BALANCE_FIELDS: tuple[CanonicalField, ...] = (
         "الرصيد النهائي دائن",
         "الرصيد الختامي دائن",
         "رصيد نهائي دائن",
+        purpose=("The balance the account ends the period at, on the credit side."),
     ),
 )
 
@@ -880,6 +1139,10 @@ _CUSTOMS_FIELDS: tuple[CanonicalField, ...] = (
         "رقم البيان",
         "رقم البيان الجمركي",
         need=Need.REQUIRED,
+        purpose=(
+            "What identifies the customs declaration. The reference a movement is traced "
+            "by, and what the taxpayer would be asked to produce for it."
+        ),
     ),
     # A declaration is numbered twice by some systems: provisionally when it is
     # lodged and finally when it clears. Both identify the same movement, and a
@@ -894,6 +1157,10 @@ _CUSTOMS_FIELDS: tuple[CanonicalField, ...] = (
         "preliminary number",
         "lodgement number",
         "الرقم المبدئي",
+        purpose=(
+            "The number some systems give a declaration when it is lodged, before the one "
+            "it clears under. Both name the same movement, so either will match it."
+        ),
     ),
     _f(
         "declaration_date",
@@ -908,6 +1175,10 @@ _CUSTOMS_FIELDS: tuple[CanonicalField, ...] = (
         "تاريخ البيان",
         "تاريخ الاستيراد",
         "تاريخ التصدير",
+        purpose=(
+            "When the declaration was lodged or cleared. What decides the period an import "
+            "or export falls in, and therefore the return it belongs to."
+        ),
     ),
     # The same date in the calendar the declaration was filed under. Kept as
     # text and never converted: a Hijri date is not a Gregorian one, and turning
@@ -923,6 +1194,11 @@ _CUSTOMS_FIELDS: tuple[CanonicalField, ...] = (
         "التاريخ الهجري",
         "تاريخ هجري",
         "هجري",
+        purpose=(
+            "The same date in the calendar the declaration was filed under, kept as the "
+            "file wrote it. Never converted: turning a Hijri date into a Gregorian one "
+            "would be either a conversion nobody asked for or a year six centuries out."
+        ),
     ),
     # "Importer/exporter" is one column on a real declaration, and the file
     # heads it exactly that way. Stored under a name that does not pick a side.
@@ -942,6 +1218,10 @@ _CUSTOMS_FIELDS: tuple[CanonicalField, ...] = (
         "اسم المستورد",
         "اسم المستورد المصدر",
         "اسم المصدر",
+        purpose=(
+            "The importer or exporter named on the declaration - one column on a real "
+            "declaration, whichever direction it is. What ties the movement to a party."
+        ),
     ),
     _f(
         "trader_vatin",
@@ -955,6 +1235,11 @@ _CUSTOMS_FIELDS: tuple[CanonicalField, ...] = (
         "consignee vat number",
         "الرقم الضريبي للمستورد",
         "الرقم الضريبي للمصدر",
+        purpose=(
+            "The trader's VAT registration on the declaration. What matches a customs "
+            "movement to the taxpayer whose return is under audit, rather than to a "
+            "similarly named party."
+        ),
     ),
     _f(
         "origin_country",
@@ -965,6 +1250,10 @@ _CUSTOMS_FIELDS: tuple[CanonicalField, ...] = (
         "source country",
         "بلد المنشأ",
         "دولة المنشأ",
+        purpose=(
+            "Where the goods came from. What distinguishes an import from a movement inside "
+            "the customs union, and the two are not taxed the same way."
+        ),
     ),
     _f(
         "destination_country",
@@ -974,6 +1263,10 @@ _CUSTOMS_FIELDS: tuple[CanonicalField, ...] = (
         "destination",
         "دولة المقصد",
         "بلد المقصد",
+        purpose=(
+            "Where the goods went. On an export it is what an entitlement to zero rating "
+            "turns on, so a declaration without it leaves that untested."
+        ),
     ),
     _f(
         "item_description",
@@ -989,6 +1282,10 @@ _CUSTOMS_FIELDS: tuple[CanonicalField, ...] = (
         "البيان",
         "الوصف",
         stored_as="description",
+        purpose=(
+            "What was declared, in the declaration's own words. The only column that says "
+            "what moved rather than what it was worth."
+        ),
     ),
     _f(
         "hs_code",
@@ -1001,6 +1298,10 @@ _CUSTOMS_FIELDS: tuple[CanonicalField, ...] = (
         "commodity code",
         "رمز النظام المنسق",
         "البند الجمركي",
+        purpose=(
+            "The tariff classification of the goods. What the rate applied to them follows "
+            "from, and what lets the same goods be recognised across declarations."
+        ),
     ),
     _f(
         "invoice_quantity",
@@ -1013,6 +1314,10 @@ _CUSTOMS_FIELDS: tuple[CanonicalField, ...] = (
         "كمية الفاتورة",
         "الكمية",
         "عدد الطرود",
+        purpose=(
+            "How much was declared. With the value it gives a unit value, which is what "
+            "lets the same goods declared twice at different values be noticed."
+        ),
     ),
     # What the invoice behind the declaration was written in. Recorded, not
     # acted on: the value column beside it is already stated in riyals, and
@@ -1025,6 +1330,11 @@ _CUSTOMS_FIELDS: tuple[CanonicalField, ...] = (
         "currency",
         "عملة الفاتورة",
         "العملة",
+        purpose=(
+            "The currency the supplier invoiced in. Without it a figure cannot be told from "
+            "the same figure in another currency, and a comparison against the register "
+            "would be arithmetic on two different units."
+        ),
     ),
     _f(
         "gross_weight",
@@ -1033,8 +1343,22 @@ _CUSTOMS_FIELDS: tuple[CanonicalField, ...] = (
         "total weight",
         "الوزن القائم",
         "الوزن الإجمالي",
+        purpose=(
+            "The declared weight including packaging. Read with the net weight and the "
+            "quantity, it is what makes one declaration comparable with another for the "
+            "same goods."
+        ),
     ),
-    _f("net_weight", FieldType.QUANTITY, "net weight", "الوزن الصافي"),
+    _f(
+        "net_weight",
+        FieldType.QUANTITY,
+        "net weight",
+        "الوزن الصافي",
+        purpose=(
+            "The declared weight of the goods themselves. The figure a shipment's size is "
+            "compared on when the quantity is stated in units that differ between files."
+        ),
+    ),
     _f(
         "customs_value",
         FieldType.MONEY,
@@ -1054,6 +1378,10 @@ _CUSTOMS_FIELDS: tuple[CanonicalField, ...] = (
         "القيمة بالريال",
         "القيمة الجمركية",
         need=Need.REQUIRED,
+        purpose=(
+            "The value customs assessed the goods at. The base the duty and the import VAT "
+            "on the declaration are worked out from."
+        ),
     ),
 )
 
@@ -1073,6 +1401,10 @@ IMPORT_FIELDS: tuple[CanonicalField, ...] = (
         "tariff amount",
         "الرسوم الجمركية",
         "الرسوم",
+        purpose=(
+            "The duty assessed on the declaration. Part of what the import VAT is charged "
+            "on, so it has to be separable from the VAT itself rather than summed with it."
+        ),
     ),
     # The field a return's recoverable input VAT on imports is checked against.
     # Absent from plenty of customs exports, which is exactly why it is declared:
@@ -1089,6 +1421,10 @@ IMPORT_FIELDS: tuple[CanonicalField, ...] = (
         "الضريبة",
         "ضريبة القيمة المضافة",
         "الضريبة عند الاستيراد",
+        purpose=(
+            "The VAT charged at import. The figure a deduction claimed on the purchase "
+            "register is compared against, and the whole point of reading the declaration."
+        ),
     ),
 )
 

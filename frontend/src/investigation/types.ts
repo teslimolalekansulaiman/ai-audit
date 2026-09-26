@@ -331,6 +331,12 @@ export interface SheetMapping {
   failure: string | null
   bindings: FieldBinding[]
   needsConfirmation: FieldBinding[]
+  /**
+   * How many layouts of this document kind have ever been confirmed. None means
+   * a shape nobody has answered for; some means this header row missed them all,
+   * so a column has moved since the layout was settled.
+   */
+  knownLayouts: number
 }
 
 export interface MappingWorkView {
@@ -371,6 +377,15 @@ export interface AccountRoleWorkView {
   total: number
   confirmed: number
   outstanding: number
+  /**
+   * What the outstanding ones are. A chart carried forward from this taxpayer's
+   * last case and one nobody has ever looked at both read as "all of them still
+   * to confirm", and only one of those is a review. The three sum to
+   * `outstanding`.
+   */
+  carried: number
+  proposed: number
+  unproposed: number
   /** Confirmed as nobody being able to tell. A real answer and a limitation. */
   unclassified: number
 }

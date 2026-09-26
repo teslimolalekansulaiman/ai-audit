@@ -45,6 +45,20 @@ export function ColumnMapping({ caseId, onSettled }: { caseId: string; onSettled
     }
   }, [caseId, runs])
 
+  /*
+   * The sheets whose kind has stored layouts that this header row missed.
+   *
+   * The two reasons this screen appears, which it could not previously tell
+   * apart. Nothing stored is an ordinary first question — a new client, a new
+   * quarter, a new accounting system. Something stored that missed means the
+   * layout has moved, which is the case the header-row hash exists to catch and
+   * the one where the answer wants checking rather than repeating.
+   */
+  const moved = useMemo(
+    () => (view === null ? [] : view.sheets.filter((sheet) => sheet.knownLayouts > 0)),
+    [view],
+  )
+
   if (error) return <Notice tone="warn">{error}</Notice>
   if (view === null || view.sheets.length === 0) return null
 
@@ -63,6 +77,20 @@ export function ColumnMapping({ caseId, onSettled }: { caseId: string; onSettled
           header row, so the same export will not be asked about again — and one whose columns have
           moved will be.
         </p>
+        {/*
+          Two readings, and nothing here decides between them: a layout belongs to
+          an export rather than to a taxpayer, so a stored one may be a different
+          firm's file entirely. Saying "a column has moved" would be inventing the
+          more alarming of the two. The fact is stated and the auditor decides.
+        */}
+        {moved.length > 0 ? (
+          <Notice tone="warn">
+            {count(moved.length)} of these sheet(s) are a document type whose layout has been
+            confirmed before, and their header rows match none of those. Either this is a
+            different export, or a column has been renamed, inserted or reordered since — worth
+            reading the headers against what you expect before answering.
+          </Notice>
+        ) : null}
         {view.sheets.map((sheet) => (
           <SheetCard
             key={sheet.sheetId}
