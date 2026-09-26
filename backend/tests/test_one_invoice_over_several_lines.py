@@ -88,7 +88,7 @@ class TestWhatIsStillAnError:
         ]
         outcome = outcome_of(case(sales=rows), "DUP-001")
         assert outcome.status is RuleStatus.EXCEPTION
-        assert "disagree about its date" in outcome.failures[0].description
+        assert "give different values for its date" in outcome.failures[0].description
 
     def test_a_differing_customer_is_not_read_as_a_conflict(self):
         """An invoice does have one customer, and the test still cannot use it.
@@ -127,7 +127,7 @@ class TestWhatIsStillAnError:
         ]
         outcome = outcome_of(case(sales=rows), "DUP-001")
         assert outcome.status is RuleStatus.EXCEPTION
-        assert "appears 2 times" in outcome.failures[0].description
+        assert "is recorded 2 times" in outcome.failures[0].description
 
 
 class TestWhatTheRegisterCannotSettle:

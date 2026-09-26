@@ -1057,7 +1057,7 @@ _register_rules(DatasetKind.PURCHASE_REGISTER, "PR", "purchase", Severity.MEDIUM
 @rule(
     RuleSpec(
         "PR-BLK-001",
-        "Purchases suggesting non-deductible input VAT",
+        "Purchases whose description suggests the input VAT is blocked",
         RuleCategory.PURCHASE,
         frozenset({DatasetKind.PURCHASE_REGISTER}),
         Severity.MEDIUM,
@@ -1181,7 +1181,7 @@ def blocked_input_vat(ctx: RuleContext) -> RuleOutcome:
 @rule(
     RuleSpec(
         "PR-IMP-001",
-        "Zero-VAT purchases that may be imports",
+        "Purchases carrying no VAT that may in fact be imports",
         RuleCategory.PURCHASE,
         frozenset({DatasetKind.PURCHASE_REGISTER}),
         Severity.INFO,

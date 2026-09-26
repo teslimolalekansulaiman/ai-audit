@@ -139,9 +139,7 @@ class BridgeSource:
 #: What each bridge is made of. One table, read by the builders below and by
 #: the breakdown that lets an auditor open any of these figures.
 BRIDGE_SOURCES: dict[ReconciliationKind, BridgeSource] = {
-    ReconciliationKind.SALES: BridgeSource(
-        DatasetKind.SALES_REGISTER, "amount_excl_vat", ("total_sales",)
-    ),
+    ReconciliationKind.SALES: BridgeSource(DatasetKind.SALES_REGISTER, "amount_excl_vat", ("total_sales",)),
     ReconciliationKind.OUTPUT_VAT: BridgeSource(
         DatasetKind.SALES_REGISTER,
         "vat_charged",

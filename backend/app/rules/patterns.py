@@ -105,7 +105,7 @@ def _pattern_rules(kind: DatasetKind, prefix: str, side: str, counterparty: str)
     @rule(
         RuleSpec(
             f"{prefix}-DAY-001",
-            f"{side} run continuously, against this register's own rhythm",
+            f"{side} do not stop for a stretch this register cannot explain",
             RuleCategory.PATTERN,
             frozenset({kind}),
             Severity.MEDIUM,
@@ -287,7 +287,7 @@ def _pattern_rules(kind: DatasetKind, prefix: str, side: str, counterparty: str)
     @rule(
         RuleSpec(
             f"{prefix}-RND-001",
-            f"{side} amounts are not disproportionately round",
+            f"{side} amounts are not unusually often round numbers",
             RuleCategory.PATTERN,
             frozenset({kind}),
             Severity.MEDIUM,
@@ -600,7 +600,7 @@ def _pattern_rules(kind: DatasetKind, prefix: str, side: str, counterparty: str)
     @rule(
         RuleSpec(
             f"{prefix}-ONE-001",
-            f"Single-transaction {counterparty}s do not carry disproportionate value",
+            f"No {counterparty} with a single transaction carries an outsized amount",
             RuleCategory.PATTERN,
             frozenset({kind}),
             Severity.MEDIUM,

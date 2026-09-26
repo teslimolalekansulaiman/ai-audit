@@ -10,7 +10,7 @@ from .registry import ExceptionRecord, RuleContext, RuleOutcome, RuleSpec, not_r
 @rule(
     RuleSpec(
         "AN-RAT-001",
-        "Effective output VAT rate",
+        "Output VAT as a share of sales, against the standard rate",
         RuleCategory.ANALYTICAL,
         frozenset({DatasetKind.VAT_RETURN}),
         Severity.INFO,
@@ -38,7 +38,7 @@ def effective_output_rate(ctx: RuleContext) -> RuleOutcome:
 @rule(
     RuleSpec(
         "AN-RAT-002",
-        "Purchases as a share of sales",
+        "Purchases as a share of sales, against the sector",
         RuleCategory.ANALYTICAL,
         frozenset({DatasetKind.VAT_RETURN}),
         Severity.INFO,
@@ -63,7 +63,7 @@ def purchase_ratio(ctx: RuleContext) -> RuleOutcome:
 @rule(
     RuleSpec(
         "AN-ZRO-001",
-        "Concentration of zero-VAT sales",
+        "How much of the zero-VAT sales sits with one customer",
         RuleCategory.ANALYTICAL,
         frozenset({DatasetKind.SALES_REGISTER}),
         Severity.MEDIUM,
@@ -107,7 +107,7 @@ def zero_vat_concentration(ctx: RuleContext) -> RuleOutcome:
 @rule(
     RuleSpec(
         "AN-REF-001",
-        "Refund position",
+        "Whether the period claims a refund rather than paying tax",
         RuleCategory.ANALYTICAL,
         frozenset({DatasetKind.VAT_RETURN}),
         Severity.MEDIUM,

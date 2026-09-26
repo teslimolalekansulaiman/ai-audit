@@ -30,7 +30,7 @@ from ...investigation.enums import DatasetKind
 from ..engine import Failure, Outcome, failures, not_run, passed
 from ..registry import BankLineView, BankView, RegisterView, RowView, RuleContext
 from ..rulebook import SpecRule, implements
-from .support import described, money_or_zero
+from .support import described, money_or_zero, sar
 
 ZERO = Decimal("0.00")
 
@@ -86,6 +86,13 @@ def bank_rec_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
     expected = gross - outstanding - refunds
 
     difference = deposits - expected
+    # Which way the gap runs changes what it means, and it is arithmetic, so the
+    # sentence says it rather than leaving the reader to subtract two figures.
+    direction = (
+        "banked that the sales do not account for"
+        if difference > 0
+        else "of expected receipts that never reached this account"
+    )
     metrics = {
         "deposits": str(deposits),
         "gross sales": str(gross),
@@ -100,11 +107,14 @@ def bank_rec_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
         [
             Failure(
                 description=(
-                    f"Deposits of {deposits} against expected receipts of {expected} "
-                    f"({gross} gross sales, less {outstanding} outstanding on credit, less "
-                    f"{refunds} refunded) - a difference of {abs(difference)}. Advances received "
-                    "and collections of prior-period invoices would also appear here and are not "
-                    "in the attached documents."
+                    "The money banked does not agree with what the sales register says was "
+                    f"collected. Deposits total {sar(deposits)}, while the register implies receipts "
+                    f"of {sar(expected)} — {sar(gross)} of gross sales, less {sar(outstanding)} still "
+                    f"outstanding on credit, less {sar(refunds)} refunded. That leaves "
+                    f"{sar(abs(difference))} {direction}. Two ordinary receipts would land in this "
+                    "account and are in none of the attached documents: advances, and collections of "
+                    "invoices raised before this period. Either could close the gap, and neither can "
+                    "be confirmed from what is here."
                 ),
                 evidence_ref="Bank statement - total deposits",
                 amount_sar=abs(difference),
@@ -144,9 +154,13 @@ def bank_rec_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
     found = [
         Failure(
             description=(
-                f"Deposit of {line.deposit_amount} on "
+                f"Deposit of {sar(line.deposit_amount)} on "
                 f"{line.transaction_date.isoformat() if line.transaction_date else 'an unstated date'} "
-                f"({line.description or 'no narration'}) ties to no invoice in the sales register."
+                "ties to no invoice in the sales register. Its narration reads "
+                f'"{line.description or "nothing at all"}". Money in the bank normally answers to a '
+                "sale, so a receipt no invoice accounts for still has a source somewhere — an "
+                "advance, a transfer between the taxpayer's own accounts, a loan, or a sale that "
+                "was never recorded."
             ),
             evidence_ref=line.reference,
             amount_sar=line.deposit_amount,
@@ -194,10 +208,13 @@ def bank_rec_003(ctx: RuleContext, rule: SpecRule) -> Outcome:
         found.append(
             Failure(
                 description=(
-                    f"Deposit of {line.deposit_amount} on "
+                    f"Deposit of {sar(line.deposit_amount)} on "
                     f"{line.transaction_date.isoformat() if line.transaction_date else 'an unstated date'} "
-                    f"is above the {threshold} materiality threshold with no matching invoice and no "
-                    f"explanation in the narration ({line.description or 'none given'})."
+                    "is large enough to matter and nothing accounts for it. It is above the "
+                    f"{sar(threshold)} materiality threshold set for this case, no invoice in the "
+                    f"sales register matches it, and its narration ({line.description or 'none given'}) "
+                    "names no other source. A receipt this size with nothing behind it is carried as "
+                    "undeclared revenue until the taxpayer accounts for it."
                 ),
                 evidence_ref=line.reference,
                 amount_sar=line.deposit_amount,
@@ -255,10 +272,14 @@ def bank_rec_004(ctx: RuleContext, rule: SpecRule) -> Outcome:
         found.append(
             Failure(
                 description=(
-                    f"Card settlement of {line.deposit_amount} on "
-                    f"{line.transaction_date.isoformat()} covers no sale in the preceding "
-                    f"{CARD_SETTLEMENT_DAYS} days; the nearest is {nearest.reference} dated "
-                    f"{nearest.invoice_date.isoformat()}, {abs(lag)} day(s) away."
+                    f"Card settlement of {sar(line.deposit_amount)} on "
+                    f"{line.transaction_date.isoformat()} covers no sale the register records. An "
+                    f"acquirer pays out in batches within {CARD_SETTLEMENT_DAYS} days of the sales "
+                    "it collects, so a settlement should sit just after the sales behind it; here "
+                    "the register holds no sale at all in that window, and the nearest one is "
+                    f"{nearest.reference} dated {nearest.invoice_date.isoformat()}, {abs(lag)} "
+                    "day(s) away. Either the sales in this batch are missing from the register, or "
+                    "the settlement belongs to a different period from the one it was banked in."
                 ),
                 evidence_ref=line.reference,
                 amount_sar=line.deposit_amount,
@@ -317,9 +338,12 @@ def bank_rec_010(ctx: RuleContext, rule: SpecRule) -> Outcome:
         found.append(
             Failure(
                 description=(
-                    f"Invoice {row.reference} of {row.total_incl_vat} dated "
-                    f"{row.invoice_date.isoformat()} is unpaid at the period end with no matching "
-                    "receipt on the bank statement."
+                    f"Invoice {row.reference} for {sar(row.total_incl_vat)}, dated "
+                    f"{row.invoice_date.isoformat()}, was never collected. The register marks it "
+                    "unpaid at the period end, and no receipt on the bank statement matches it. An "
+                    "invoice that is neither paid nor still owed was raised and then went away, "
+                    "which is what a cancelled sale with no credit note looks like — so either a "
+                    "receivable is still carrying it, or the sale did not stand."
                 ),
                 evidence_ref=row.reference,
                 amount_sar=row.total_incl_vat,
@@ -367,10 +391,12 @@ def bank_rec_011(ctx: RuleContext, rule: SpecRule) -> Outcome:
         found.append(
             Failure(
                 description=(
-                    f"Deposit of {line.deposit_amount} on "
+                    f"Deposit of {sar(line.deposit_amount)} on "
                     f"{line.transaction_date.isoformat() if line.transaction_date else 'an unstated date'} "
-                    f"matches no sale and the narration ({line.description or 'none given'}) names "
-                    "no other source."
+                    "has nothing behind it. No sale in the register matches the amount, and the "
+                    f"narration ({line.description or 'none given'}) names no other source either — "
+                    "not a loan, a transfer between the taxpayer's own accounts, a refund or an "
+                    "injection of capital. Every receipt has a source, and this one is unstated."
                 ),
                 evidence_ref=line.reference,
                 amount_sar=line.deposit_amount,
@@ -408,6 +434,9 @@ def bank_rec_012(ctx: RuleContext, rule: SpecRule) -> Outcome:
     paid = sum((money_or_zero(line.withdrawal_amount) for line in refunds), ZERO)
 
     difference = credited - paid
+    gap = (
+        "credited than was ever refunded" if difference > 0 else "refunded than the credit notes account for"
+    )
     if rule.tolerance.allows(difference, abs(credited)):
         return passed(len(notes), credited=str(credited), refunded=str(paid))
 
@@ -415,9 +444,12 @@ def bank_rec_012(ctx: RuleContext, rule: SpecRule) -> Outcome:
         [
             Failure(
                 description=(
-                    f"{len(notes)} credit note(s) worth {credited} were issued but {paid} was "
-                    f"refunded through the bank - a difference of {abs(difference)}. A credit note "
-                    "settled by offset against a later invoice would also appear this way."
+                    "The credit notes issued and the money refunded do not agree. "
+                    f"{len(notes)} credit note(s) worth {sar(credited)} were raised, and {sar(paid)} "
+                    f"left the bank as a refund — {sar(abs(difference))} more {gap}. A credit note "
+                    "reverses a supply and takes the output VAT down with it, so the money normally "
+                    "goes back; where it did not, the VAT came down without the sale being undone. "
+                    "A note settled by offset against a later invoice would also read this way."
                 ),
                 evidence_ref="Bank statement - refunds against credit notes",
                 amount_sar=abs(difference),
@@ -478,9 +510,12 @@ def bank_gl_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
         [
             Failure(
                 description=(
-                    f"The cash book ({names}) closes at {book} against a bank balance of {closing} - "
-                    f"a difference of {abs(difference)} that deposits in transit, outstanding "
-                    "cheques and bank errors would have to account for."
+                    "The cash book does not agree with the bank. The ledger's bank account(s) "
+                    f"({names}) close at {sar(book)}, while the statement's closing balance is "
+                    f"{sar(closing)} — a difference of {sar(abs(difference))}. The two are brought "
+                    "together by deposits in transit, cheques not yet presented and bank errors, so "
+                    "that is what those items would have to come to; whatever they do not cover is "
+                    "an entry one side has and the other does not."
                 ),
                 evidence_ref=names,
                 amount_sar=abs(difference),
@@ -554,9 +589,12 @@ def bank_gl_003(ctx: RuleContext, rule: SpecRule) -> Outcome:
         [
             Failure(
                 description=(
-                    f"{len(charges)} bank charge or interest line(s) totalling {total} appear on the "
-                    "statement, and the trial balance holds no bank charges, interest or commission "
-                    "account they could have been posted to."
+                    "The bank's own charges were never posted to the ledger. The statement carries "
+                    f"{len(charges)} charge or interest line(s) totalling {sar(total)}, and the "
+                    "trial balance holds no bank charges, interest or commission account they could "
+                    "have gone to. The bank takes its fees whether or not anyone records them, so "
+                    "each of these is an expense the books are missing, and some of them carry "
+                    "recoverable VAT."
                 ),
                 evidence_ref="Bank statement - charges and interest",
                 amount_sar=total,
@@ -604,13 +642,25 @@ def cut_003(ctx: RuleContext, rule: SpecRule) -> Outcome:
             continue
         if matched.invoice_date is not None and matched.invoice_date <= ctx.period_to:
             continue
+        # A register need not date every row, and the sentence used to assert
+        # that the matched invoice was "also dated after the period end" - a
+        # claim about a date the file never gave. What is known is that it is
+        # not inside the period; that is what it now says.
+        sale_dated = (
+            f"dated {matched.invoice_date.isoformat()}"
+            if matched.invoice_date is not None
+            else "which the register gives no date for"
+        )
         found.append(
             Failure(
                 description=(
-                    f"A deposit of {line.deposit_amount} on {line.transaction_date.isoformat()}, "
-                    f"after the period end {ctx.period_to.isoformat()}, matches invoice "
-                    f"{matched.reference} which is also dated after the period end - so the receipt "
-                    "is not a timing difference against a period sale."
+                    f"A deposit of {sar(line.deposit_amount)} on "
+                    f"{line.transaction_date.isoformat()} is dated after this period ends on "
+                    f"{ctx.period_to.isoformat()}, and so is the sale behind it: invoice "
+                    f"{matched.reference}, {sale_dated}. Cash arriving after the period end for an "
+                    "invoice raised inside it is an ordinary timing difference; this is not one, "
+                    "because the invoice does not fall in the period either. Counting the sale here "
+                    "pulls the next period's revenue into this return."
                 ),
                 evidence_ref=line.reference,
                 amount_sar=line.deposit_amount,

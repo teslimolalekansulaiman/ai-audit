@@ -171,9 +171,7 @@ def _walks(ctx: RuleContext) -> RuleOutcome:
     testable = [
         account
         for account in view.accounts
-        if _opening(account) is not None
-        and _closing(account) is not None
-        and _movement(account) is not None
+        if _opening(account) is not None and _closing(account) is not None and _movement(account) is not None
     ]
     if not testable:
         return not_run(

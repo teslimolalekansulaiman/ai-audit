@@ -311,17 +311,35 @@ export function DecisionDetail({
         title={issue.headline}
       />
 
+      {/*
+        Labelled in words an auditor uses, not in the platform's own.
+
+        "Exposure / Transactions / Stating an amount 3 of 3" was three labels
+        and two of them meant nothing to the reader. "Exposure" is a term of
+        art nobody agreed on; the figure is the VAT the issue puts in question.
+        "Stating an amount 3 of 3" is a ratio whose numerator and denominator
+        both need explaining, and when the two are equal it says nothing at all
+        - so it is shown only when they differ, and then as the fact it is:
+        some of these rows carry no figure, so the total is lower than the
+        issue really is.
+      */}
       <Figures
         entries={[
-          ['Exposure', issue.exposure ? sar(issue.exposure) : 'not priced'],
-          ['Transactions', String(issue.count)],
-          ['Stating an amount', `${issue.priced} of ${issue.count}`],
+          ['VAT in question', issue.exposure ? sar(issue.exposure) : 'none calculable'],
+          ['Transactions affected', String(issue.count)],
+          ...(issue.priced < issue.count
+            ? [['Of those, carrying a figure', `${issue.priced} of ${issue.count}`] as [string, string]]
+            : []),
         ]}
       />
 
-      {issue.example ? <Block label="One of them">{issue.example}</Block> : null}
+      {issue.example ? (
+        <Block label="What it looks like on one transaction">{issue.example}</Block>
+      ) : null}
       <Caveats reasons={issue.qualifiedBy} />
-      {issue.remediation ? <Block label="What would settle it">{issue.remediation}</Block> : null}
+      {issue.remediation ? (
+        <Block label="What would resolve it">{issue.remediation}</Block>
+      ) : null}
 
       {issue.requiredDocuments.length > 0 ? (
         <p className="text-xs text-ink-muted">
@@ -331,9 +349,14 @@ export function DecisionDetail({
 
       {rows.length > 0 ? (
         <div className="overflow-hidden rounded-lg border border-sand-rule">
-          <p className="border-b border-sand-rule bg-sand-paper px-3 py-1.5 text-[11px] font-medium tracking-wide text-ink-muted uppercase">
-            Affected transactions
-          </p>
+          <div className="border-b border-sand-rule bg-sand-paper px-3 py-1.5">
+            <p className="text-[11px] font-medium tracking-wide text-ink-muted uppercase">
+              Every transaction this was found on
+            </p>
+            <p className="mt-0.5 text-[11px] normal-case text-ink-faint">
+              The reference, what the check found on that row, and the amount it puts in question.
+            </p>
+          </div>
           <ul className="max-h-64 divide-y divide-sand-rule/60 overflow-y-auto">
             {rows.map((row) => (
               <li key={row.id} className="flex items-start gap-3 px-3 py-2">
@@ -406,8 +429,8 @@ export function CheckDetail({
             ['Rows examined', String(result.recordsEvaluated)],
             passed
               ? ['Rows it took issue with', '0']
-              : ['Rows it names', String(result.recordsAffected)],
-            ['VAT in question', result.vatImpact ? sar(result.vatImpact) : 'not priced'],
+              : ['Rows it took issue with', String(result.recordsAffected)],
+            ['VAT in question', result.vatImpact ? sar(result.vatImpact) : 'none calculable'],
           ]}
           lead={passed}
         />

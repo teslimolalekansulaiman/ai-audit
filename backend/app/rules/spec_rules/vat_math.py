@@ -38,6 +38,7 @@ from .support import (
     is_zero_rated,
     lawful_rates,
     money_or_zero,
+    sar,
 )
 
 
@@ -75,9 +76,12 @@ def vat_math_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
         found.append(
             Failure(
                 description=(
-                    f"Invoice {row.reference}: {row.amount_excl_vat} net plus {row.vat_charged} "
-                    f"VAT is {row.amount_excl_vat + row.vat_charged}, but the total reads "
-                    f"{row.total_incl_vat}."
+                    f"Invoice {row.reference} does not add up. The line shows "
+                    f"{sar(row.amount_excl_vat)} before VAT and {sar(row.vat_charged)} of VAT, "
+                    f"which come to {sar(row.amount_excl_vat + row.vat_charged)}, but the total "
+                    f"on the line reads {sar(row.total_incl_vat)} — "
+                    f"{sar(abs(difference))} more than the parts. One of the three figures on "
+                    "this line is wrong."
                 ),
                 evidence_ref=row.reference,
                 amount_sar=abs(difference),
@@ -114,8 +118,10 @@ def vat_math_003(ctx: RuleContext, rule: SpecRule) -> Outcome:
         found.append(
             Failure(
                 description=(
-                    f"Invoice {row.reference} is zero rated as '{row.supply_category}' "
-                    f"but carries {charged} of output VAT."
+                    f"Invoice {row.reference} is labelled '{row.supply_category}' in the register, "
+                    f"which is a zero-rated supply, yet the line charges "
+                    f"{sar(charged)} of VAT. A zero-rated supply carries no VAT, so either the "
+                    "label is wrong or the VAT was charged in error."
                 ),
                 evidence_ref=row.reference,
                 amount_sar=abs(charged),
@@ -145,8 +151,10 @@ def vat_math_004(ctx: RuleContext, rule: SpecRule) -> Outcome:
         found.append(
             Failure(
                 description=(
-                    f"Invoice {row.reference} is exempt as '{row.supply_category}' "
-                    f"but carries {charged} of output VAT."
+                    f"Invoice {row.reference} is labelled '{row.supply_category}' in the register, "
+                    f"which is an exempt supply, yet the line charges {sar(charged)} of VAT. An "
+                    "exempt supply carries no VAT, so either the label is wrong or the VAT was "
+                    "charged in error."
                 ),
                 evidence_ref=row.reference,
                 amount_sar=abs(charged),
@@ -234,9 +242,11 @@ def vat_math_011(ctx: RuleContext, rule: SpecRule) -> Outcome:
         found.append(
             Failure(
                 description=(
-                    f"Purchase {row.reference} reads as {reason} "
-                    f"('{row.description or row.supply_category}') but {claimed} of input VAT "
-                    "appears recoverable."
+                    f"Purchase {row.reference} is described as "
+                    f"'{row.description or row.supply_category}', which reads as {reason}. The "
+                    f"regulations block input VAT on these, but the line claims {sar(claimed)} "
+                    "as recoverable. Either the description does not match what was bought, or "
+                    "the VAT should not have been claimed."
                 ),
                 evidence_ref=row.reference,
                 amount_sar=abs(claimed),
@@ -296,10 +306,29 @@ def vat_math_012(ctx: RuleContext, rule: SpecRule) -> Outcome:
             continue
 
         stated = row.counterparty_tax_id
-        problem = "names no supplier VAT number" if not stated else f"gives '{stated}', which is not valid"
+        # Said in full rather than as "which is not valid". The reader is being
+        # asked to act on this line, and "gives '121212', which is not valid"
+        # tells them neither what 121212 is nor what a valid one looks like -
+        # so there is nothing in the sentence they can check against the
+        # invoice in front of them.
+        problem = (
+            "but the register names no VAT number for the supplier"
+            if not stated
+            else (
+                f"but the supplier's VAT number is shown as '{stated}'. A Saudi VAT "
+                "registration number is 15 digits, beginning and ending with 3, so this is not "
+                "one"
+            )
+        )
         found.append(
             Failure(
-                description=(f"Purchase {row.reference} claims {claimed} of input VAT but {problem}."),
+                description=(
+                    f"Purchase {row.reference} from "
+                    f"{row.counterparty_name or 'a supplier the register does not name'} claims "
+                    f"{sar(claimed)} of input VAT, {problem}. Input VAT is deductible only on a "
+                    "valid tax invoice, and a tax invoice must carry the supplier's registration "
+                    "number, so as it stands this claim is not supported."
+                ),
                 evidence_ref=row.reference,
                 amount_sar=claimed,
                 detail=described(
@@ -345,8 +374,11 @@ def vat_math_013(ctx: RuleContext, rule: SpecRule) -> Outcome:
         found.append(
             Failure(
                 description=(
-                    f"Purchase {row.reference} marks {row.non_recoverable_amount} as "
-                    f"non-recoverable against only {row.vat_charged} of input VAT."
+                    f"Purchase {row.reference} sets aside "
+                    f"{sar(row.non_recoverable_amount)} as non-recoverable, but the line was only "
+                    f"charged {sar(row.vat_charged)} of VAT in the first place — "
+                    f"{sar(excess)} more is marked non-recoverable than exists. The two figures "
+                    "cannot both be right."
                 ),
                 evidence_ref=row.reference,
                 amount_sar=excess,
@@ -417,9 +449,11 @@ def _rate_check(view: RegisterView, rule: SpecRule, direction: str) -> Outcome:
             found.append(
                 Failure(
                     description=(
-                        f"{row.reference}: {direction} VAT of {row.vat_charged} against a taxable "
-                        f"amount of {row.amount_excl_vat}, where {expected * Decimal('100')}% "
-                        f"gives {computed}."
+                        f"Invoice {row.reference} does not carry the VAT its own stated rate "
+                        f"produces. It charges {sar(row.vat_charged)} of {direction} VAT on "
+                        f"{sar(row.amount_excl_vat)}, where the "
+                        f"{expected * Decimal('100'):.0f}% rate the register states for this "
+                        f"line gives {sar(computed)} — a difference of {sar(abs(difference))}."
                     ),
                     evidence_ref=row.reference,
                     amount_sar=abs(difference),
@@ -438,19 +472,20 @@ def _rate_check(view: RegisterView, rule: SpecRule, direction: str) -> Outcome:
             continue
 
         derived += 1
-        agrees = consistent_rate(
-            row.amount_excl_vat, row.vat_charged, lawful, rule.tolerance.allows
-        )
+        agrees = consistent_rate(row.amount_excl_vat, row.vat_charged, lawful, rule.tolerance.allows)
         if agrees is not None:
             continue
         at_standard = quantise(row.amount_excl_vat * expected)
         found.append(
             Failure(
                 description=(
-                    f"{row.reference}: {direction} VAT of {row.vat_charged} on a taxable amount "
-                    f"of {row.amount_excl_vat} is neither the standard rate, which gives "
-                    f"{at_standard}, nor nil. The file states no treatment for this line, so "
-                    f"which of the two it should have carried is unresolved."
+                    f"Invoice {row.reference} carries VAT at neither of the two rates it lawfully "
+                    f"could. It charges {sar(row.vat_charged)} of {direction} VAT on "
+                    f"{sar(row.amount_excl_vat)}. The register does not say how this supply was "
+                    "treated, and a supply is standard rated, zero rated, exempt or outside the "
+                    f"scope — so the VAT is either {sar(at_standard)} at the standard rate, or "
+                    "nothing at all. It is neither, and nothing in the file says which it should "
+                    "have been."
                 ),
                 evidence_ref=row.reference,
                 amount_sar=abs(row.vat_charged - at_standard),

@@ -105,9 +105,7 @@ class TestWhatTheFileSupplied:
 
     def test_an_absence_carries_the_checks_it_cost(self):
         outcomes = {"VAT-MATH-013": not_run("no split stated", "non_recoverable_amount")}
-        document = covered(
-            purchase_view([row()], missing=["non_recoverable_amount"]), outcomes
-        )
+        document = covered(purchase_view([row()], missing=["non_recoverable_amount"]), outcomes)
         entry = next(f for f in document.fields if f.name == "non_recoverable_amount")
         assert entry.costs == ("VAT-MATH-013",)
 
@@ -187,8 +185,8 @@ class TestRateWithoutAStatedTreatment:
             ]
         )
         description = fires(ctx, "VAT-MATH-010").failures[0].description
-        assert "unresolved" in description
-        assert "states no treatment" in description
+        assert "nothing in the file says which it should have been" in description
+        assert "does not say how this supply was treated" in description
 
     def test_a_stated_treatment_is_still_tested_against_that_treatment(self):
         ctx = case(purchases=[row(vat_charged=Decimal("120.00"), total_incl_vat=Decimal("1120.00"))])
@@ -271,16 +269,12 @@ class TestTheAuditPeriod:
         return asyncio.run(_audit_period(Session(), uuid.uuid4(), vat_return))
 
     def test_it_comes_from_the_case_when_no_return_is_attached(self):
-        opened = SimpleNamespace(
-            tax_period_from=date(2025, 4, 1), tax_period_to=date(2025, 6, 30)
-        )
+        opened = SimpleNamespace(tax_period_from=date(2025, 4, 1), tax_period_to=date(2025, 6, 30))
         assert self._resolve(opened, None) == (date(2025, 4, 1), date(2025, 6, 30))
 
     def test_the_case_is_the_authority_even_when_a_return_states_its_own(self):
         """A return covering a different span is a finding, not a redefinition."""
-        opened = SimpleNamespace(
-            tax_period_from=date(2025, 4, 1), tax_period_to=date(2025, 6, 30)
-        )
+        opened = SimpleNamespace(tax_period_from=date(2025, 4, 1), tax_period_to=date(2025, 6, 30))
         declared = SimpleNamespace(period_from=date(2025, 1, 1), period_to=date(2025, 3, 31))
         assert self._resolve(opened, declared) == (date(2025, 4, 1), date(2025, 6, 30))
 
@@ -317,9 +311,9 @@ class TestNeutrality:
         from app.ingest.canonical import schema_for
         from app.rules import coverage as module
 
-        declared = {
-            field.name for kind in DocumentKind for field in schema_for(kind)
-        } | {field.column for kind in DocumentKind for field in schema_for(kind)}
+        declared = {field.name for kind in DocumentKind for field in schema_for(kind)} | {
+            field.column for kind in DocumentKind for field in schema_for(kind)
+        }
         literals = {
             node.value
             for node in ast.walk(ast.parse(inspect.getsource(module)))
@@ -336,7 +330,8 @@ class TestNeutrality:
         subscripts = [
             node
             for node in ast.walk(ast.parse(inspect.getsource(module)))
-            if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant)
+            if isinstance(node, ast.Subscript)
+            and isinstance(node.slice, ast.Constant)
             and isinstance(node.slice.value, int)
         ]
         assert not subscripts, "a row read by column position is a row read from one file"
@@ -423,9 +418,7 @@ class TestAFieldTheRowsDoNotCarry:
         assert set(views) == set(_SOURCES), "a document type gained a source without a view here"
         unreadable = {
             kind: sorted(
-                f.name
-                for f in schema_for(kind)
-                if f.mappable and f.column not in view.__annotations__
+                f.name for f in schema_for(kind) if f.mappable and f.column not in view.__annotations__
             )
             for kind, view in views.items()
         }

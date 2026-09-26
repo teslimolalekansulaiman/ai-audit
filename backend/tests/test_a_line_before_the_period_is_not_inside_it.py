@@ -105,7 +105,7 @@ class TestTheSentenceThatWasNotTrue:
             ]
         )
         for failure in found.failures:
-            assert "inside the period" not in failure.description
+            assert "inside this return period" not in failure.description
 
 
 class TestTheOtherDirectionIsNotTheSameQuestion:
@@ -145,7 +145,7 @@ class TestTheOtherDirectionIsNotTheSameQuestion:
         """It used to say "outside it" for both, which is the word that made
         the two indistinguishable."""
         found = outcome([line("A", date(2025, 2, 10), "Retainer for December 2024")])
-        assert "names 2024-12 - before it" in found.failures[0].description
+        assert "the supply took place in 2024-12 — before the period began" in found.failures[0].description
 
     def test_a_register_of_prepayments_alone_passes_rather_than_firing(self):
         found = outcome([line("A", date(2025, 2, 10), "Annual cover from August 2025")])
@@ -171,13 +171,13 @@ class TestWhatTheRuleWasBuiltToFind:
         """The deferred tax point. This is the finding the rule exists for."""
         found = outcome([line("A", date(2025, 2, 10), "Retainer for December 2024")])
         assert found.status is RuleStatus.EXCEPTION
-        assert "names 2024-12" in found.failures[0].description
-        assert "inside the period" in found.failures[0].description, "and here it is true"
+        assert "the supply took place in 2024-12" in found.failures[0].description
+        assert "inside this return period" in found.failures[0].description, "and here it is true"
 
     def test_an_invoice_after_the_period_ends_still_fires(self):
         found = outcome([line("A", date(2025, 5, 2), "Consulting")])
         assert found.status is RuleStatus.EXCEPTION
-        assert "after the period end" in found.failures[0].description
+        assert "falls after this return period ends" in found.failures[0].description
 
     def test_an_in_period_invoice_for_an_in_period_supply_passes(self):
         found = outcome([line("A", date(2025, 2, 10), "Retainer for February 2025")])

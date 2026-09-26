@@ -60,19 +60,32 @@ for index, names in enumerate(
 
 #: Units a duration can be stated in. Also bounded and also not a judgement.
 _UNITS: dict[str, str] = {
-    "day": "day", "days": "day", "يوم": "day", "أيام": "day", "ايام": "day",
-    "week": "week", "weeks": "week", "أسبوع": "week", "اسبوع": "week",
-    "month": "month", "months": "month", "شهر": "month", "أشهر": "month", "شهور": "month",
-    "year": "year", "years": "year", "سنة": "year", "سنوات": "year", "عام": "year",
+    "day": "day",
+    "days": "day",
+    "يوم": "day",
+    "أيام": "day",
+    "ايام": "day",
+    "week": "week",
+    "weeks": "week",
+    "أسبوع": "week",
+    "اسبوع": "week",
+    "month": "month",
+    "months": "month",
+    "شهر": "month",
+    "أشهر": "month",
+    "شهور": "month",
+    "year": "year",
+    "years": "year",
+    "سنة": "year",
+    "سنوات": "year",
+    "عام": "year",
 }
 
 _PERCENT = re.compile(r"(\d{1,3}(?:\.\d+)?)\s*%")
 _DURATION = re.compile(r"(\d{1,4})\s*(" + "|".join(sorted(_UNITS, key=len, reverse=True)) + r")\b", re.I)
 _ISO_DATE = re.compile(r"\b(\d{4})-(\d{1,2})-(\d{1,2})\b")
 _DMY_DATE = re.compile(r"\b(\d{1,2})[-/](\d{1,2})[-/](\d{4})\b")
-_MONTH_YEAR = re.compile(
-    r"(" + "|".join(sorted(_MONTHS, key=len, reverse=True)) + r")\s*/?\s*(\d{4})?", re.I
-)
+_MONTH_YEAR = re.compile(r"(" + "|".join(sorted(_MONTHS, key=len, reverse=True)) + r")\s*/?\s*(\d{4})?", re.I)
 #: A document reference the narrative actually gives: "#12345", "no. 4471".
 _REFERENCE = re.compile(r"#\s*([A-Za-z0-9][\w\-/]*)")
 #: A reference the narrative announces and then does not give: "#", "# -".

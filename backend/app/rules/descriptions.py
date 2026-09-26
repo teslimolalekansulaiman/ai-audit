@@ -314,7 +314,7 @@ def install() -> None:
         rule(
             RuleSpec(
                 f"{prefix}-DSC-001",
-                f"{noun} lines say what the transaction was",
+                f"Every {noun.lower()} line describes what was bought or sold",
                 category,
                 frozenset({kind}),
                 Severity.MEDIUM,
@@ -327,7 +327,7 @@ def install() -> None:
     rule(
         RuleSpec(
             "BNK-DSC-001",
-            "Transactions say what the movement was",
+            "Every bank line describes what the money was for",
             RuleCategory.BANK,
             frozenset({DatasetKind.BANK_STATEMENT}),
             Severity.MEDIUM,

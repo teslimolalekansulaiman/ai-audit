@@ -98,7 +98,7 @@ class TestWhatTheIssueSays:
         issue = consolidate(rows)[0]
         assert issue.count == 78
         assert issue.priced == 3
-        assert "on the 3 that state one" in issue.headline()
+        assert "on the 3 that state an amount" in issue.headline()
 
     def test_amounts_are_summed_as_magnitudes(self):
         """An understatement and an overstatement are two problems, not one smaller one."""

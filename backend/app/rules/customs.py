@@ -1191,7 +1191,7 @@ def _register(direction: Direction) -> None:
     rule(
         RuleSpec(
             direction.code("STR-001"),
-            f"The {direction.noun} register is the shape the engine reads",
+            f"The {direction.noun} register carries the columns the checks need",
             direction.category,
             direction.requires,
             Severity.MEDIUM,
@@ -1296,7 +1296,7 @@ def _register(direction: Direction) -> None:
     rule(
         RuleSpec(
             direction.code("HS-001"),
-            "Commodity codes are the shape a commodity code takes",
+            "Commodity codes are the right length and all digits",
             direction.category,
             direction.requires,
             Severity.LOW,
@@ -1327,7 +1327,7 @@ def _register(direction: Direction) -> None:
     rule(
         RuleSpec(
             direction.code("FX-001"),
-            "How much of the register was invoiced abroad",
+            "How much of the register was invoiced to a customer abroad",
             direction.category,
             direction.requires,
             Severity.LOW,
@@ -1392,7 +1392,7 @@ rule(
 rule(
     RuleSpec(
         "IMP-ZRO-001",
-        "How much of the import register states no tax at the border",
+        "How much of the import register shows no tax paid at the border",
         RuleCategory.IMPORTS,
         IMPORTS.requires,
         Severity.MEDIUM,

@@ -36,6 +36,7 @@ from .support import (
     is_standard_rated,
     is_zero_rated,
     money_or_zero,
+    sar,
 )
 
 ZERO = Decimal("0.00")
@@ -106,10 +107,13 @@ def vat_math_022(ctx: RuleContext, rule: SpecRule) -> Outcome:
         [
             Failure(
                 description=(
-                    f"The return declares {net} net VAT due. Its own boxes give "
-                    f"{output} output less {inputs} input, adjusted by {corrections} of prior-period "
-                    f"corrections and {carried} carried forward, which is {expected} - a difference "
-                    f"of {abs(difference)}."
+                    "The return's own boxes do not add up to the net VAT it declares. It declares "
+                    f"{sar(net)} due, while the boxes give {sar(output)} of output VAT less "
+                    f"{sar(inputs)} of input VAT, adjusted by {sar(corrections)} of prior-period "
+                    f"corrections and {sar(carried)} of credit carried forward — {sar(expected)}, "
+                    f"which is {sar(abs(difference))} away from the figure declared. Every one of "
+                    "those figures is on the same form, so this is an addition error on the return "
+                    "itself rather than a disagreement between two documents."
                 ),
                 evidence_ref="VAT return - net VAT due",
                 amount_sar=abs(difference),
@@ -164,9 +168,13 @@ def vat_math_023(ctx: RuleContext, rule: SpecRule) -> Outcome:
         [
             Failure(
                 description=(
-                    f"Reverse-charge output VAT of {accounted} across {len(output_lines)} line(s) does "
-                    f"not equal the {deducted} deducted as input across {len(input_lines)} line(s); "
-                    f"they differ by {abs(difference)}."
+                    "The two halves of the reverse charge do not cancel. The sales register "
+                    f"accounts for {sar(accounted)} of reverse-charge output VAT across "
+                    f"{len(output_lines)} line(s), and the purchase register deducts {sar(deducted)} "
+                    f"as input across {len(input_lines)} line(s) — {sar(abs(difference))} apart. On "
+                    "a fully recoverable import the buyer accounts for the VAT and deducts the same "
+                    "amount, so both entries come from one transaction and should be identical; a "
+                    "gap means one side was posted and the other was not."
                 ),
                 evidence_ref="Reverse charge - self-accounting",
                 amount_sar=abs(difference),
@@ -290,10 +298,13 @@ def rec_out_004(ctx: RuleContext, rule: SpecRule) -> Outcome:
         [
             Failure(
                 description=(
-                    f"The return declares {stated} of output VAT, which matches the register before "
-                    f"credit notes ({gross}) rather than after them ({net_of_notes}). "
-                    f"{len(notes)} credit note(s) worth {credited} of VAT appear not to have reduced "
-                    "the declared output."
+                    "The credit notes issued never came off the output VAT declared. The return "
+                    f"declares {sar(stated)}, which is what the register comes to before credit "
+                    f"notes ({sar(gross)}) rather than after them ({sar(net_of_notes)}), and the "
+                    f"{len(notes)} note(s) in the register carry {sar(credited)} of VAT between "
+                    "them. A credit note reduces the output VAT of the period it is issued in, so "
+                    "on these figures the return over-declares by that amount and more tax was paid "
+                    "over than was due."
                 ),
                 evidence_ref="VAT return - output VAT against credit notes",
                 amount_sar=credited,
@@ -368,8 +379,13 @@ def rec_inp_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
             found.append(
                 Failure(
                     description=(
-                        f"Purchase {row.reference} marks {amount} of VAT non-recoverable yet still "
-                        f"leaves {claimed} in the recoverable claim."
+                        f"Purchase {row.reference} says part of its input VAT is blocked and leaves "
+                        f"the line in the claim anyway. It marks {sar(amount)} as non-recoverable, "
+                        "but the line itself is not marked non-recoverable, so "
+                        f"{sar(claimed)} of VAT on it still counts towards the recoverable claim. "
+                        "Blocked VAT is not deductible at all — it becomes part of the cost of what "
+                        "was bought — so it belongs in an expense or asset account, and the "
+                        "register has to say which of the two this line is."
                     ),
                     evidence_ref=row.reference,
                     amount_sar=claimed,
@@ -425,9 +441,13 @@ def rec_inp_003(ctx: RuleContext, rule: SpecRule) -> Outcome:
         [
             Failure(
                 description=(
-                    f"The register incurred {incurred} of input VAT, of which {recoverable} is "
-                    f"recoverable and {non_recoverable} is not - together {recoverable + non_recoverable}, "
-                    f"leaving {abs(difference)} in neither column."
+                    "Some of the input VAT on the purchase register is in neither column. The "
+                    f"register incurred {sar(incurred)} of input VAT; {sar(recoverable)} of it is "
+                    f"marked recoverable and {sar(non_recoverable)} is marked not, which together "
+                    f"come to {sar(recoverable + non_recoverable)} and leave "
+                    f"{sar(abs(difference))} unaccounted for. Every riyal of input VAT is one or "
+                    "the other, so an amount in neither is input VAT gone missing without either "
+                    "total looking wrong on its own."
                 ),
                 evidence_ref="Purchase register - input VAT split",
                 amount_sar=abs(difference),
@@ -485,15 +505,17 @@ def rec_inp_004(ctx: RuleContext, rule: SpecRule) -> Outcome:
         [
             Failure(
                 description=(
-                    f"The return accounts for {accounted} of reverse-charge output VAT but the "
-                    f"purchase register deducts {deducted} against it, a difference of "
-                    f"{abs(difference)}."
+                    "The reverse charge on the return does not cancel against the register. The "
+                    f"return accounts for {sar(accounted)} of reverse-charge output VAT, while the "
+                    f"purchase register deducts {sar(deducted)} of input against it — "
+                    f"{sar(abs(difference))} apart. Both entries are made from one import: the "
+                    "buyer accounts for the VAT and deducts the same amount, so on a fully "
+                    "recoverable import they cancel exactly, and a gap means one side was posted "
+                    "and the other was not."
                 ),
                 evidence_ref="VAT return - reverse charge",
                 amount_sar=abs(difference),
-                detail=described(
-                    [("accounted on return", accounted), ("deducted on register", deducted)]
-                ),
+                detail=described([("accounted on return", accounted), ("deducted on register", deducted)]),
             )
         ],
         1,
@@ -559,9 +581,13 @@ def _rollup(
         [
             Failure(
                 description=(
-                    f"{label} declared on the return is {declared}, {direction} the {computed} "
-                    f"{source} adds up to - {'under' if understated else 'over'}-declared by "
-                    f"{abs(difference)} (tolerance {rule.tolerance.limit(abs(computed))})."
+                    f"{label} on the return does not agree with {source}. The return declares "
+                    f"{sar(declared)}, {direction} the {sar(computed)} {source} adds up to, so the "
+                    f"return is {sar(abs(difference))} "
+                    f"{'under' if understated else 'over'}-declared. A difference up to "
+                    f"{sar(rule.tolerance.limit(abs(computed)))} would be rounding and this is past "
+                    "that, so either the return was filed from figures other than these, or the "
+                    "register is not the whole population behind it."
                 ),
                 evidence_ref=f"VAT return - {label.lower()}",
                 amount_sar=abs(difference),
@@ -677,9 +703,7 @@ def _unlabelled_note(register: RegisterView) -> dict[str, str]:
     if not unlabelled:
         return {}
     value = sum((money_or_zero(row.vat_charged) for row in unlabelled), ZERO)
-    return {
-        "unlabelled_lines": f"{len(unlabelled)} line(s) carrying {value} of VAT state no supply category"
-    }
+    return {"unlabelled_lines": f"{len(unlabelled)} line(s) carrying {value} of VAT state no supply category"}
 
 
 def _is_reverse_charge(row) -> bool:

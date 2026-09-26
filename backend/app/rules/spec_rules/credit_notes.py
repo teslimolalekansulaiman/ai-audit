@@ -22,7 +22,7 @@ from ..engine import Failure, Outcome, failures, not_run, passed
 from ..registers import sits_against
 from ..registry import RegisterView, RowView, RuleContext
 from ..rulebook import SpecRule, implements
-from .support import described, money_or_zero
+from .support import described, money_or_zero, sar
 
 ZERO = Decimal("0.00")
 
@@ -56,10 +56,12 @@ def cn_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
         found.append(
             Failure(
                 description=(
-                    f"Credit note {note.reference} references invoice "
-                    f"{note.original_invoice_number or '(none given)'}, which is not in the sales "
-                    "register. It may belong to an earlier period, which the taxpayer should "
-                    "evidence."
+                    f"Credit note {note.reference} reduces output VAT against an invoice that is "
+                    "not here. It references invoice "
+                    f"{note.original_invoice_number or 'no invoice at all'}, and the sales register "
+                    "holds no invoice by that number. A credit note reverses a supply, so there has "
+                    "to be a supply for it to reverse; the invoice may sit in an earlier period's "
+                    "register, and that is the thing to establish before the reduction stands."
                 ),
                 evidence_ref=note.reference,
                 amount_sar=abs(money_or_zero(note.vat_charged)),
@@ -119,9 +121,12 @@ def cn_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
         found.append(
             Failure(
                 description=(
-                    f"{len(against)} credit note(s) totalling {total} are set against invoice "
-                    f"{invoice.reference}, which was raised for {gross} - {excess} more than the "
-                    "invoice they reduce."
+                    f"Invoice {invoice.reference} has been credited for more than it was ever "
+                    f"raised for. {len(against)} credit note(s) totalling {sar(total)} are set "
+                    f"against it, and the invoice itself came to {sar(gross)} — {sar(excess)} more "
+                    "credited than charged. A supply can be reversed at most once, so the excess "
+                    "reduces output VAT on a sale that was never made: either a note is set against "
+                    "the wrong invoice, or one of them is a duplicate."
                 ),
                 evidence_ref=invoice.reference,
                 amount_sar=excess,
@@ -170,12 +175,19 @@ def cn_003(ctx: RuleContext, rule: SpecRule) -> Outcome:
         if start <= note.invoice_date <= end:
             continue
         where = "before" if note.invoice_date < start else "after"
+        moved = (
+            "forward into a period it has not reached"
+            if where == "after"
+            else "back into a period it has already left"
+        )
         found.append(
             Failure(
                 description=(
-                    f"Credit note {note.reference} is dated {note.invoice_date.isoformat()}, "
-                    f"{where} the return period {start.isoformat()} to {end.isoformat()}, but "
-                    "appears in this period's register."
+                    f"Credit note {note.reference} reduces the wrong period's VAT. It is dated "
+                    f"{note.invoice_date.isoformat()}, {where} the return period "
+                    f"{start.isoformat()} to {end.isoformat()}, yet it appears in this period's "
+                    "register. A credit note belongs to the period its own tax point falls in, so "
+                    f"taking it here moves the reduction — and the tax it saves — {moved}."
                 ),
                 evidence_ref=note.reference,
                 amount_sar=abs(money_or_zero(note.vat_charged)),
@@ -260,9 +272,12 @@ def cut_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
         found.append(
             Failure(
                 description=(
-                    f"Invoice {row.reference} is dated {row.invoice_date.isoformat()}, {where} the "
-                    f"return period {start.isoformat()} to {end.isoformat()}. A prior-period "
-                    "adjustment would explain it; nothing in the register says so."
+                    f"Invoice {row.reference} is in the wrong period's register. It is dated "
+                    f"{row.invoice_date.isoformat()}, {where} the return period "
+                    f"{start.isoformat()} to {end.isoformat()}, and the return it was filed with "
+                    "covers only those dates. VAT is declared in the period its tax point falls "
+                    "in, so on its own date this sale belongs in another return. A prior-period "
+                    "adjustment would explain it, and nothing in the register says it is one."
                 ),
                 evidence_ref=row.reference,
                 amount_sar=row.total_incl_vat,
@@ -326,9 +341,12 @@ def cut_004(ctx: RuleContext, rule: SpecRule) -> Outcome:
         found.append(
             Failure(
                 description=(
-                    f"Invoice {row.reference} is dated {row.invoice_date.isoformat()}, before the "
-                    f"period beginning {start.isoformat()}, and is not recorded as paid - so no tax "
-                    "point in this period justifies including it."
+                    f"Invoice {row.reference} has no tax point in this period to sit on. It is "
+                    f"dated {row.invoice_date.isoformat()}, before the period beginning "
+                    f"{start.isoformat()}, and the register does not record it as paid. The tax "
+                    "point is the earliest of the invoice, the payment and the supply, so an "
+                    "invoice raised before the period and paid in none of it has no trigger inside "
+                    "these dates — and belongs in the earlier return."
                 ),
                 evidence_ref=row.reference,
                 amount_sar=row.total_incl_vat,

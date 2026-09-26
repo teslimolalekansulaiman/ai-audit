@@ -27,6 +27,7 @@ from .support import (
     is_standard_rated,
     is_zero_rated,
     registers,
+    sar,
     side,
     vatin_valid,
 )
@@ -63,7 +64,10 @@ def data_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
             found.append(
                 Failure(
                     description=(
-                        f"{label.capitalize()} line {row.reference} is missing {', '.join(absent)}."
+                        f"{label.capitalize()} line {row.reference} leaves "
+                        f"{', '.join(absent)} empty. These are fields every line has to carry "
+                        "for the checks that read them to run, so this line is outside anything "
+                        "that depends on them."
                     ),
                     evidence_ref=row.reference,
                     amount_sar=row.total_incl_vat,
@@ -96,7 +100,11 @@ def data_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
     )
     found = [
         Failure(
-            description=f"The return box for {label} is not populated.",
+            description=(
+                f"The VAT return leaves the '{label}' box empty. A mandatory box left blank is "
+                "not the same as a nil return — nothing on the form says the figure is zero, so "
+                "the return as filed does not state it at all."
+            ),
             evidence_ref=label,
             detail={"box": key},
         )
@@ -127,8 +135,11 @@ def data_004(ctx: RuleContext, rule: SpecRule) -> Outcome:
         [
             Failure(
                 description=(
-                    f"The trial balance does not balance: debits of {ledger.total_debits} "
-                    f"against credits of {ledger.total_credits}, a difference of {difference}."
+                    "The trial balance does not balance. Debits come to "
+                    f"{sar(ledger.total_debits)} and credits to {sar(ledger.total_credits)}, "
+                    f"leaving {sar(abs(difference))} unaccounted for. A trial balance that does "
+                    "not balance means at least one journal entry is incomplete, and every "
+                    "figure drawn from these accounts is unreliable until it is found."
                 ),
                 evidence_ref="trial balance",
                 amount_sar=abs(difference),
@@ -167,8 +178,11 @@ def data_010(ctx: RuleContext, rule: SpecRule) -> Outcome:
             found.append(
                 Failure(
                     description=(
-                        f"The {party} VAT number on {row.reference} "
-                        f"('{row.counterparty_tax_id}') is not a valid KSA VAT registration number."
+                        f"Line {row.reference} gives the {party}'s VAT number as "
+                        f"'{row.counterparty_tax_id}'. A Saudi VAT registration number is 15 "
+                        "digits beginning and ending with 3, so this is not one — the number is "
+                        "either mistyped or belongs to something else, and as it stands the "
+                        f"{party} on this line cannot be identified."
                     ),
                     evidence_ref=row.reference,
                     amount_sar=row.vat_charged,
@@ -204,8 +218,11 @@ def data_011(ctx: RuleContext, rule: SpecRule) -> Outcome:
                 Failure(
                     description=(
                         f"{label.capitalize()} line {row.reference} is dated "
-                        f"{row.invoice_date.isoformat()}, outside the plausible range "
-                        f"{lower.isoformat()} to {upper.isoformat()}."
+                        f"{row.invoice_date.isoformat()}. Nothing in this audit should be dated "
+                        f"outside {lower.isoformat()} to {upper.isoformat()}, so this date is "
+                        "almost certainly a typing or format error rather than the real date of "
+                        "the supply — which matters, because the date decides which return the "
+                        "line belongs in."
                     ),
                     evidence_ref=row.reference,
                     amount_sar=row.total_incl_vat,
@@ -225,8 +242,11 @@ def data_011(ctx: RuleContext, rule: SpecRule) -> Outcome:
             found.append(
                 Failure(
                     description=(
-                        f"Bank line {line.reference} is dated {line.transaction_date.isoformat()}, "
-                        f"outside the plausible range."
+                        f"Bank line {line.reference} is dated "
+                        f"{line.transaction_date.isoformat()}, far outside the period this audit "
+                        "covers. A statement line dated years from the period is a parsing or "
+                        "typing error, and it will not match anything in the registers while it "
+                        "stands."
                     ),
                     evidence_ref=line.reference,
                     amount_sar=line.deposit_amount or line.withdrawal_amount,
@@ -255,9 +275,7 @@ def data_013(ctx: RuleContext, rule: SpecRule) -> Outcome:
     evaluated = 0
 
     attached = registers(ctx, rule)
-    if attached and all(
-        row.supply_category is None for _, view in attached for row in view.rows
-    ):
+    if attached and all(row.supply_category is None for _, view in attached for row in view.rows):
         return not_run(
             "No line in the attached register(s) states how its supply was treated, so no rate "
             "can be compared against the treatment it belongs to. The rates themselves are "
@@ -280,8 +298,10 @@ def data_013(ctx: RuleContext, rule: SpecRule) -> Outcome:
                 found.append(
                     Failure(
                         description=(
-                            f"{row.reference} is standard rated but carries a rate of "
-                            f"{_percent(stated)} rather than {_percent(expected)}."
+                            f"Line {row.reference} is labelled standard rated, which is "
+                            f"{_percent(expected)}, but the rate stated on the line is "
+                            f"{_percent(stated)}. A standard-rated supply carries the standard "
+                            "rate, so either the label or the rate is wrong."
                         ),
                         evidence_ref=row.reference,
                         amount_sar=row.vat_charged,
@@ -297,8 +317,10 @@ def data_013(ctx: RuleContext, rule: SpecRule) -> Outcome:
                 found.append(
                     Failure(
                         description=(
-                            f"{row.reference} is {treatment} but carries a rate of "
-                            f"{_percent(stated)} rather than nil."
+                            f"Line {row.reference} is labelled {treatment}, which carries no "
+                            f"VAT at all, but the line states a rate of {_percent(stated)}. "
+                            "Either the label is wrong or VAT was applied to a supply that "
+                            "should not have carried any."
                         ),
                         evidence_ref=row.reference,
                         amount_sar=row.vat_charged,
@@ -327,9 +349,12 @@ def data_014(ctx: RuleContext, rule: SpecRule) -> Outcome:
             found.append(
                 Failure(
                     description=(
-                        f"{label.capitalize()} line {row.reference} does not add up: "
-                        f"{row.amount_excl_vat} net plus {row.vat_charged} VAT is "
-                        f"{row.amount_excl_vat + row.vat_charged}, not {row.total_incl_vat}."
+                        f"{label.capitalize()} line {row.reference} does not add up. The line "
+                        f"shows {sar(row.amount_excl_vat)} before VAT and "
+                        f"{sar(row.vat_charged)} of VAT, which come to "
+                        f"{sar(row.amount_excl_vat + row.vat_charged)}, but the total on the "
+                        f"line reads {sar(row.total_incl_vat)} — a difference of "
+                        f"{sar(abs(difference))}. One of the three figures is wrong."
                     ),
                     evidence_ref=row.reference,
                     amount_sar=abs(difference),
@@ -375,7 +400,11 @@ def data_020(ctx: RuleContext, rule: SpecRule) -> Outcome:
             continue
         found.append(
             Failure(
-                description=f"Invoice {row.reference} lacks {', '.join(absent)}.",
+                description=(
+                    f"Invoice {row.reference} does not carry {', '.join(absent)}. A tax invoice "
+                    "has to show these, and one that does not is not a valid tax invoice — which "
+                    "matters to the customer, who cannot deduct the VAT on it."
+                ),
                 evidence_ref=row.reference,
                 amount_sar=row.total_incl_vat,
                 detail=described([("missing", ", ".join(absent))]),
@@ -409,8 +438,10 @@ def data_021(ctx: RuleContext, rule: SpecRule) -> Outcome:
         found.append(
             Failure(
                 description=(
-                    f"Invoice {row.reference} names the customer '{row.counterparty_name}' "
-                    "but carries no customer VAT number."
+                    f"Invoice {row.reference} is made out to '{row.counterparty_name}' but "
+                    "gives no VAT number for them. A sale to a registered business has to show "
+                    "the customer's VAT number; without it the invoice reads as a sale to a "
+                    "consumer, and the customer cannot deduct the VAT."
                 ),
                 evidence_ref=row.reference,
                 amount_sar=row.total_incl_vat,

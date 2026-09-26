@@ -105,7 +105,7 @@ class TestFormatAndRange:
 
     def test_data_010_rejects_a_malformed_one(self):
         outcome = _fires(_both([_row(counterparty_tax_id="12345")], [_row("PI-1")]), "DATA-010", 1)
-        assert "not a valid KSA VAT registration number" in outcome.failures[0].description
+        assert "15 digits beginning and ending with 3" in outcome.failures[0].description
 
     def test_data_010_does_not_fire_on_an_absent_vatin(self):
         """A retail sale genuinely has none; DATA-021 asks that question."""
@@ -116,7 +116,7 @@ class TestFormatAndRange:
 
     def test_data_011_catches_a_misparsed_date(self):
         outcome = _fires(_both([_row(invoice_date=date(1899, 12, 30))], [_row("PI-1")]), "DATA-011", 1)
-        assert "outside the plausible range" in outcome.failures[0].description
+        assert "Nothing in this audit should be dated outside" in outcome.failures[0].description
 
     def test_data_011_allows_a_prior_period_line(self):
         """A register legitimately carries a prior-period credit note."""
@@ -171,9 +171,7 @@ class TestInvoiceCompleteness:
         register was checked and was fine, when no line carried a customer at
         all.
         """
-        outcome = _outcome(
-            _sales([_row(counterparty_name=None, counterparty_tax_id=None)]), "DATA-021"
-        )
+        outcome = _outcome(_sales([_row(counterparty_name=None, counterparty_tax_id=None)]), "DATA-021")
         assert outcome.status is RuleStatus.NOT_RUN
         assert "nothing was tested" in outcome.skipped_reason
 
@@ -363,7 +361,7 @@ class TestInputVat:
 
     def test_vat_math_012_fires_when_the_supplier_is_unidentified(self):
         outcome = _fires(_purchases([_row("PI-1", counterparty_tax_id=None)]), "VAT-MATH-012", 1)
-        assert "names no supplier VAT number" in outcome.failures[0].description
+        assert "names no VAT number for the supplier" in outcome.failures[0].description
         assert outcome.failures[0].amount_sar == Decimal("150.00")
 
     def test_vat_math_013_needs_the_split_to_be_stated(self):
@@ -384,7 +382,7 @@ class TestSequence:
     def test_seq_001_reports_a_gap_as_one_finding_not_many(self):
         rows = [_row(f"INV-{n:04d}") for n in (1, 2, 6)]
         outcome = _fires(_sales(rows), "SEQ-001", 1)
-        assert "3 invoice number(s) absent" in outcome.failures[0].description
+        assert "skips 3 number(s)" in outcome.failures[0].description
 
     def test_seq_001_does_not_compare_across_series(self):
         """Two branches numbering independently are not a gap in each other."""
@@ -410,10 +408,8 @@ class TestSequence:
         rows = [_row("INV-0012", invoice_date=date(2025, 1, 5))]
         rows += [_row(f"INV-{n:04d}", invoice_date=date(2025, 2, n)) for n in range(1, 12)]
         outcome = _fires(_sales(rows), "SEQ-002", 1)
-        assert outcome.failures[0].evidence_ref == "INV-0012", [
-            f.evidence_ref for f in outcome.failures
-        ]
-        assert "out of step" in outcome.failures[0].description
+        assert outcome.failures[0].evidence_ref == "INV-0012", [f.evidence_ref for f in outcome.failures]
+        assert "does not fit its date" in outcome.failures[0].description
 
     def test_a_register_with_no_parseable_series_is_not_a_pass(self):
         rows = [_row("A/B/C"), _row("X-Y-Z")]
@@ -434,7 +430,7 @@ class TestSequence:
             _row("INV-0002", invoice_date=date(2025, 1, 10)),
         ]
         outcome = _fires(_sales(rows), "SEQ-003", 1)
-        assert "out of step" in outcome.failures[0].description
+        assert "earlier than its place in the numbering" in outcome.failures[0].description
         assert outcome.failures[0].evidence_ref in {"INV-0001", "INV-0002"}, "one invoice, named"
 
     def test_a_handful_of_inversions_are_listed_one_by_one(self):
@@ -453,12 +449,11 @@ class TestSequence:
         register and bury every other finding on the screen.
         """
         rows = [
-            _row(f"INV-{n:04d}", invoice_date=date(2025, 1, 1) + timedelta(days=60 - n))
-            for n in range(1, 61)
+            _row(f"INV-{n:04d}", invoice_date=date(2025, 1, 1) + timedelta(days=60 - n)) for n in range(1, 61)
         ]
         outcome = _fires(_sales(rows), "SEQ-003", 1)
         failure = outcome.failures[0]
-        assert "does not run in step" in failure.description
+        assert "do not follow" in failure.description
         assert "Examples:" in failure.description
         assert failure.evidence_ref == "INV- series"
         assert int(failure.detail["out of order"]) >= 20
@@ -470,7 +465,7 @@ class TestDuplicates:
 
     def test_dup_001_catches_a_repeated_number(self):
         outcome = _fires(_sales([_row("INV-0001"), _row("INV-0001")]), "DUP-001", 1)
-        assert "appears 2 times" in outcome.failures[0].description
+        assert "is recorded 2 times" in outcome.failures[0].description
 
     def test_dup_002_keys_on_more_than_the_number(self):
         """Two suppliers legitimately use the same invoice number."""
@@ -503,7 +498,7 @@ class TestCutOff:
     def test_cut_002_catches_a_line_after_the_period_end(self):
         late = _row(invoice_date=date(2025, 4, 15))
         outcome = _fires(_both([late], [_row("PI-1")]), "CUT-002", 1)
-        assert "after the period end" in outcome.failures[0].description
+        assert "falls after this return period ends" in outcome.failures[0].description
 
     def test_cut_005_requires_an_invoice_behind_a_claim(self):
         _clean(_purchases([_row("PI-1")]), "CUT-005")
@@ -536,8 +531,8 @@ class TestWhatTheDescriptionSays:
         """Dated inside the quarter, described as being for the month before it."""
         rows = [_row("INV-1", invoice_date=date(2025, 1, 8), description="Mobile bill for December 2024")]
         outcome = _fires(_sales(rows), "CUT-002", 1)
-        assert "names 2024-12" in outcome.failures[0].description
-        assert "tax point follows the supply" in outcome.failures[0].description
+        assert "the supply took place in 2024-12" in outcome.failures[0].description
+        assert "VAT is due in the period the supply happened" in outcome.failures[0].description
 
     def test_cut_002_leaves_a_period_inside_the_quarter_alone(self):
         rows = [_row("INV-1", invoice_date=date(2025, 2, 8), description="Mobile bill for January 2025")]
@@ -558,11 +553,9 @@ class TestWhatTheDescriptionSays:
 
     def test_the_same_reading_works_in_arabic(self):
         """None of this is vocabulary: the structure is the same in any language."""
-        rows = [
-            _row("VCH-1", invoice_date=date(2025, 1, 8), description="سداد فاتورة جوال لشهر ديسمبر 2024")
-        ]
+        rows = [_row("VCH-1", invoice_date=date(2025, 1, 8), description="سداد فاتورة جوال لشهر ديسمبر 2024")]
         outcome = _fires(_sales(rows), "CUT-002", 1)
-        assert "names 2024-12" in outcome.failures[0].description
+        assert "the supply took place in 2024-12" in outcome.failures[0].description
 
 
 class TestNothingPassesWithoutData:

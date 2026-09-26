@@ -26,7 +26,15 @@ from ...investigation.enums import DatasetKind
 from ..engine import Failure, Outcome, failures, not_run, passed
 from ..registry import LedgerAccountView, LedgerView, RegisterView, RuleContext
 from ..rulebook import SpecRule, implements
-from .support import described, is_exempt, is_out_of_scope, is_standard_rated, is_zero_rated, money_or_zero
+from .support import (
+    described,
+    is_exempt,
+    is_out_of_scope,
+    is_standard_rated,
+    is_zero_rated,
+    money_or_zero,
+    sar,
+)
 
 ZERO = Decimal("0.00")
 
@@ -119,9 +127,7 @@ def rec_gl_003(ctx: RuleContext, rule: SpecRule) -> Outcome:
     output = ledger.find(*OUTPUT_VAT_WORDS)
     inputs = ledger.find(*INPUT_VAT_WORDS)
     classified = {id(account) for account in output + inputs}
-    payable = [
-        account for account in ledger.find(*CONTROL_WORDS) if id(account) not in classified
-    ]
+    payable = [account for account in ledger.find(*CONTROL_WORDS) if id(account) not in classified]
     if not payable:
         return _no_account(ledger, "VAT payable / VAT control", ("vat payable", "vat control"))
     if not output and not inputs:
@@ -151,9 +157,13 @@ def rec_gl_003(ctx: RuleContext, rule: SpecRule) -> Outcome:
         [
             Failure(
                 description=(
-                    f"The VAT payable account closes at {balance}, where {output_total} of output "
-                    f"less {input_total} of input less {settled} settled gives {expected} - a "
-                    f"difference of {abs(difference)}."
+                    "The VAT payable account does not hold what the ledger's own VAT movements "
+                    f"come to. It closes at {sar(balance)}, while {sar(output_total)} of output VAT "
+                    f"less {sar(input_total)} of input VAT less {sar(settled)} paid over to ZATCA "
+                    f"gives {sar(expected)} — {sar(abs(difference))} apart. These are accounts "
+                    "closed off against each other inside one ledger, so the balance is the "
+                    "arithmetic of the other three; a gap is an entry posted to the control "
+                    "account that none of them explains."
                 ),
                 evidence_ref=_names(payable),
                 amount_sar=abs(difference),
@@ -311,9 +321,13 @@ def rec_exp_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
         [
             Failure(
                 description=(
-                    f"Expenditure of {booked} is closer to the register's cost including recoverable "
-                    f"VAT ({with_vat}) than excluding it ({expected}), which is the shape of "
-                    f"{recoverable} of input VAT both reclaimed and carried as a cost."
+                    "Input VAT looks to have been reclaimed and charged to expenses as well. The "
+                    f"expense accounts moved {sar(booked)}, which is closer to what the purchase "
+                    f"register costs including recoverable VAT ({sar(with_vat)}) than to what it "
+                    f"costs excluding it ({sar(expected)}) — and {sar(recoverable)} of input VAT "
+                    "was claimed on that register. VAT reclaimed from ZATCA is not a cost of the "
+                    "business, so carrying it in expenses as well counts it twice: expenditure is "
+                    "overstated and profit understated by that amount."
                 ),
                 evidence_ref=_names(accounts),
                 amount_sar=recoverable,
@@ -357,9 +371,7 @@ def _output_accounts(ledger: LedgerView) -> tuple[list[LedgerAccountView], dict[
     accounts = ledger.find(*OUTPUT_VAT_WORDS)
     if accounts:
         return accounts, {}
-    control = [
-        account for account in ledger.find(*CONTROL_WORDS) if not account.matches(*INPUT_VAT_WORDS)
-    ]
+    control = [account for account in ledger.find(*CONTROL_WORDS) if not account.matches(*INPUT_VAT_WORDS)]
     if not control:
         return [], {}
     return control, {
@@ -425,8 +437,12 @@ def _compare(
         [
             Failure(
                 description=(
-                    f"{label} in the ledger ({_names(accounts)}) moved {ledger_figure}, against "
-                    f"{register_figure} per {register} - a difference of {abs(difference)}.{tail}"
+                    f"{label} in the ledger does not agree with {register}. The account(s) "
+                    f"{_names(accounts)} moved {sar(ledger_figure)} over the period, against "
+                    f"{sar(register_figure)} on the register — {sar(abs(difference))} apart. The "
+                    "ledger and the register record the same transactions from two directions, so "
+                    "a difference is either a posting the register does not carry or a line the "
+                    f"ledger never received.{tail}"
                 ),
                 evidence_ref=_names(accounts),
                 amount_sar=abs(difference),

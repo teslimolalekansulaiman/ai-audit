@@ -43,9 +43,7 @@ _EXEMPT = re.compile(_EDGE.format(r"(?:exempt|معفى|معفاة)"), re.IGNOREC
 _OUT_OF_SCOPE = re.compile(
     _EDGE.format(r"(?:out[\s\-]?of[\s\-]?scope|not[\s\-]?applicable|n/?a)"), re.IGNORECASE
 )
-_STANDARD = re.compile(
-    _EDGE.format(r"(?:standard[\s\-]?rated|standard|15\s?%|أساسي)"), re.IGNORECASE
-)
+_STANDARD = re.compile(_EDGE.format(r"(?:standard[\s\-]?rated|standard|15\s?%|أساسي)"), re.IGNORECASE)
 
 #: Purchases blocked from recovery under the KSA regulations.
 _BLOCKED = re.compile(
@@ -122,6 +120,25 @@ def is_blocked_expense(description: str | None, category: str | None = None) -> 
 
 def money_or_zero(value: Decimal | None) -> Decimal:
     return value if value is not None else Decimal("0.00")
+
+
+def sar(value: Decimal | int | float | None) -> str:
+    """A figure the way an auditor writes one: the currency, and separated thousands.
+
+    Every figure in every finding goes through this. `226874.78` in the middle
+    of a sentence is a number the reader has to count the digits of before they
+    know whether it is two hundred thousand or two million, and a screen full of
+    them is a screen nobody checks the magnitude of. `SAR 226,874.78` is read at
+    a glance, which is the whole job of a figure in a sentence.
+    """
+    if value is None:
+        return "SAR 0.00"
+    return f"SAR {Decimal(str(value)):,.2f}"
+
+
+def count_of(value: int) -> str:
+    """A count with separated thousands, for the same reason."""
+    return f"{value:,}"
 
 
 def described(values: Iterable[tuple[str, object]]) -> dict[str, str]:

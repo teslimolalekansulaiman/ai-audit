@@ -60,8 +60,11 @@ def seq_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
             found.append(
                 Failure(
                     description=(
-                        f"{missing} invoice number(s) absent from the '{prefix or 'unprefixed'}' "
-                        f"series: {label}."
+                        f"The '{prefix or 'unprefixed'}' invoice series skips {missing} "
+                        f"number(s): {label}. Invoice numbers run without gaps, so each missing "
+                        "number is an invoice that was either issued and left out of this "
+                        "register, or cancelled — and a cancellation should have evidence "
+                        "behind it."
                     ),
                     evidence_ref=label,
                     detail=described(
@@ -99,10 +102,19 @@ def seq_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
         value=lambda item: item[0],
         subject="numbering",
         against="the order the invoices were dated",
+        # Said as two facts the reader can check against the register in front
+        # of them, rather than as "out of step, numbered near 4" - which names
+        # no comparison the reader can make and no reason it matters.
+        # The fault first, then the two facts behind it. The cause's headline
+        # is this sentence's first clause, so a sentence opening with "is
+        # numbered 6 and dated 2025-04-16" produces a headline stating two
+        # facts and no fault.
         one=lambda row, number, neighbour: (
-            f"Invoice {row.reference} dated {row.invoice_date.isoformat()} carries number "
-            f"{number}, out of step with the invoices dated around it, which are numbered "
-            f"near {neighbour}."
+            f"Invoice {row.reference} carries a number that does not fit its date. It is "
+            f"numbered {number} and dated {row.invoice_date.isoformat()}, while the invoices "
+            f"issued around that date are numbered near {neighbour}. Numbers normally climb as "
+            "the dates do; one that jumps or goes back usually means a second series sharing "
+            "the same prefix, or an invoice written up after the event."
         ),
     )
 
@@ -127,8 +139,10 @@ def seq_003(ctx: RuleContext, rule: SpecRule) -> Outcome:
         subject="dating",
         against="the order the invoices were numbered",
         one=lambda row, date_, neighbour: (
-            f"Invoice {row.reference} is dated {date_.isoformat()}, out of step with the "
-            f"invoices numbered around it, which are dated near {neighbour.isoformat()}."
+            f"Invoice {row.reference} is dated earlier than its place in the numbering. It is "
+            f"dated {date_.isoformat()}, while the invoices numbered either side of it are "
+            f"dated around {neighbour.isoformat()}. A number issued later carrying an earlier "
+            "date is what back-dating looks like in a register."
         ),
     )
 
@@ -179,8 +193,11 @@ def dup_004(ctx: RuleContext, rule: SpecRule) -> Outcome:
     found = [
         Failure(
             description=(
-                f"Credit note {rows[0].reference} against {rows[0].original_invoice_number} "
-                f"appears {len(rows)} times."
+                f"Credit note {rows[0].reference}, issued against invoice "
+                f"{rows[0].original_invoice_number}, is recorded {len(rows)} times in the "
+                f"register. Only one of them is the credit note; the other "
+                f"{len(rows) - 1} reduce the output VAT a second time for a supply that was only "
+                "credited once."
             ),
             evidence_ref=rows[0].reference,
             amount_sar=money_or_zero(rows[0].vat_charged) * (len(rows) - 1),
@@ -253,8 +270,10 @@ def cut_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
                     Failure(
                         description=(
                             f"{label.capitalize()} line {row.reference} is dated "
-                            f"{row.invoice_date.isoformat()}, after the period end "
-                            f"{ctx.period_to.isoformat()}."
+                            f"{row.invoice_date.isoformat()}, which falls after this return "
+                            f"period ends on {ctx.period_to.isoformat()}. It belongs in the next "
+                            "period's return, so including it here moves tax into the wrong "
+                            "period."
                         ),
                         evidence_ref=row.reference,
                         amount_sar=row.total_incl_vat,
@@ -296,9 +315,11 @@ def cut_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
                 Failure(
                     description=(
                         f"{label.capitalize()} line {row.reference} is dated "
-                        f"{row.invoice_date.isoformat()}, inside the period, but its description "
-                        f"names {outside} - before it. The tax point follows the supply, not "
-                        "the date the document was raised."
+                        f"{row.invoice_date.isoformat()}, inside this return period, but its own "
+                        f"description says the supply took place in {outside} — before the "
+                        "period began. VAT is due in the period the supply happened, not the "
+                        "period the paperwork was raised, so on the face of the description this "
+                        "belongs in an earlier return."
                     ),
                     evidence_ref=row.reference,
                     amount_sar=row.total_incl_vat,
@@ -594,12 +615,13 @@ def _ordering_check(view: RegisterView, *, by, inverted, value, subject: str, ag
         found.append(
             Failure(
                 description=(
-                    f"The '{prefix or 'unprefixed'}' series does not run in step with "
-                    f"{against}: {len(breaks)} of {len(ordered)} invoices "
-                    f"({share:.0%}) are out of order. At this scale the {subject} does not track "
-                    f"issue order at all, which is a property of the whole file rather than of any "
-                    f"one invoice - the export may simply be sorted differently. Examples: "
-                    f"{examples}."
+                    f"In the '{prefix or 'unprefixed'}' series, {len(breaks):,} of "
+                    f"{len(ordered):,} invoices ({share:.0%}) do not follow "
+                    f"{against}. At that scale this is not a list of individual invoices to look "
+                    f"at — the {subject} does not track the order of issue at all, which is a "
+                    "fact about how this register was produced rather than about any one "
+                    "invoice. The most likely explanation is that the export is simply sorted or "
+                    f"numbered some other way. Examples: {examples}."
                 ),
                 evidence_ref=f"{prefix or 'unprefixed'} series",
                 detail=described(
@@ -699,8 +721,11 @@ def _duplicate_check(view: RegisterView, key, singular, label: str) -> Outcome:
     found = [
         Failure(
             description=(
-                f"{label.capitalize()} {rows[0].reference} appears on {len(rows)} rows that "
-                f"disagree about its {_listed(list(disagrees))}, so they are not lines of one {label}."
+                f"{label.capitalize()} {rows[0].reference} appears on {len(rows)} rows, and those "
+                f"rows give different values for its {_listed(list(disagrees))}. One "
+                f"{label} has one of each, so these are not several lines of the same "
+                f"{label} — they are different {label}s carrying the same reference, which means "
+                "the reference identifies nothing."
             ),
             evidence_ref=rows[0].reference,
             amount_sar=_beyond_the_first(rows),
@@ -720,8 +745,10 @@ def _duplicate_check(view: RegisterView, key, singular, label: str) -> Outcome:
         found.extend(
             Failure(
                 description=(
-                    f"{label.capitalize()} {rows[0].reference} appears {len(rows)} times, "
-                    f"identical in every field (rows {', '.join(str(r.row_number) for r in rows)})."
+                    f"{label.capitalize()} {rows[0].reference} is recorded {len(rows)} times. "
+                    "The copies are identical in every field — same date, same party, same "
+                    f"amounts (rows {', '.join(str(r.row_number) for r in rows)}) — so only one "
+                    f"of them can be a real {label}, and the rest count the same tax twice."
                 ),
                 evidence_ref=rows[0].reference,
                 amount_sar=_beyond_the_first(rows),

@@ -39,7 +39,12 @@ SAMPLE = 20
 #: The row-specific parts of a description, replaced to leave the cause behind.
 #: Order matters: quoted values before bare numbers, or the quotes survive.
 _VARIABLE = (
-    (re.compile(r"'[^']*'"), "'…'"),
+    # Not preceded by a word character, or the apostrophe in "supplier's"
+    # opens a quote that runs to the next real one and swallows the sentence
+    # between them. "the supplier's VAT number is shown as '121212'" became
+    # "the supplier'…'" - and because the grouping key is built from this
+    # text, two different faults could collapse into one cause.
+    (re.compile(r"(?<!\w)'[^']*'"), "'…'"),
     (re.compile(r"\b\d[\d,]*\.\d{2}\b"), "…"),
     (re.compile(r"\b\d{4}-\d{2}-\d{2}\b"), "…"),
     (re.compile(r"\b\d+(?:\.\d+)?%"), "…%"),
@@ -137,21 +142,41 @@ class ConsolidatedIssue:
         return self.members[0].description if self.members else ""
 
     def headline(self) -> str:
-        """The line to read first: what went wrong, over how much of the file.
+        """The line to read first: what went wrong, then over how much of the file.
 
-        A single affected transaction keeps its own sentence - generalising
-        "invoice SI-0042" into an ellipsis loses the only thing that made it
-        findable. A group leads with the scale, because that is the fact that
-        decides whether it is looked at first.
+        What went wrong, in that order, because the alternative was tried and
+        does not work. The headline used to read "Input VAT: 3 transactions
+        carrying SAR 642,749.56" - the *domain* and the scale, and nothing at
+        all about the fault. An auditor scanning the rail saw a column of
+        category names and figures and had to open each one to learn what it
+        was about, which is the opposite of what a headline is for.
+
+        The cause already has a sentence: the rule's own, with the row-specific
+        parts generalised away, which is precisely "what these rows have in
+        common". Its first sentence is the fault; the rest is the explanation,
+        and that belongs in the panel rather than on a rail row. So the
+        headline is that first sentence, and the scale follows it.
+
+        A single affected transaction still keeps its own sentence unaltered -
+        generalising "invoice SI-0042" into an ellipsis loses the only thing
+        that made it findable.
         """
         if self.count == 1:
             return self.members[0].description
+
         where = f"{self.count} transactions"
         if self.priced and self.exposure:
-            where += f" carrying SAR {self.exposure:,.2f}"
+            where += f", SAR {self.exposure:,.2f}"
             if self.priced < self.count:
-                where += f" (on the {self.priced} that state one)"
-        return f"{self.domain}: {where}."
+                where += f" on the {self.priced} that state an amount"
+
+        fault = _first_sentence(self.description)
+        if not fault:
+            # Nothing generalised down to a readable clause, so the old shape
+            # is still the honest answer: the domain and the scale, and no
+            # claim about a fault the sentence could not carry.
+            return f"{self.domain}: {where}."
+        return f"{fault} ({where})"
 
 
 def consolidate(exceptions: list[SpecException]) -> list[ConsolidatedIssue]:
@@ -200,6 +225,30 @@ def consolidate(exceptions: list[SpecException]) -> list[ConsolidatedIssue]:
         )
     )
     return issues
+
+
+#: Where one sentence ends and the next begins: a full stop with whitespace or
+#: the end of the text after it. That alone is enough - the stop inside
+#: "226,874.78" is followed by a digit, so it never matches.
+_SENTENCE_END = re.compile(r"\.(?:\s|$)")
+
+
+def _first_sentence(text: str) -> str:
+    """The fault, out of a sentence that also explains it.
+
+    Every finding says what the row shows, then what was expected, then what
+    follows. The first of those three is the headline; a rail row carrying all
+    three is a paragraph in a list, which nobody reads.
+    """
+    stripped = (text or "").strip()
+    if not stripped:
+        return ""
+    match = _SENTENCE_END.search(stripped)
+    first = stripped[: match.start()] if match else stripped
+    first = first.strip().rstrip(".").strip()
+    # A clause with nothing left in it but placeholders says less than the
+    # domain does, so the caller falls back rather than printing "… claims …".
+    return "" if first.replace("…", "").strip(" ',-") == "" else first
 
 
 def generalise(description: str, evidence_ref: str = "") -> str:
