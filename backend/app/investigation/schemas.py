@@ -3218,6 +3218,11 @@ class GroupMemberOut(Model):
     wording_key: str = ""
     #: Why the reading put it here, in the reader's words.
     reason: str = ""
+    #: What the auditor decided about this transaction, where they worked the
+    #: group row by row. Empty on a row nobody has answered, which is not the
+    #: same as one answered "could not determine" - the first is work not
+    #: started and the second is work finished that needs the taxpayer.
+    verdict: str = ""
     #: The auditor's answer about this row, which is not the reading's answer
     #: about the words. Excluding a row takes it out of the decision and out of
     #: the figures; it does not claim the description means something else.
@@ -3249,6 +3254,13 @@ class ReadingGroupOut(Model):
     total: int = 0
     selected: int = 0
     excluded: int = 0
+    #: What the auditor has decided across this population, by verdict. Only
+    #: what somebody answered: a row nobody has reached is absent rather than
+    #: counted, because the group already says how many it holds and a residual
+    #: reached by subtraction cannot be mistaken for an answer.
+    tally: dict[str, int] = {}
+    #: Transactions carrying a verdict, however the auditor reached it.
+    answered: int = 0
     #: How many distinct descriptions the population is made of - whether forty
     #: rows are forty arguments or one reading applied forty times.
     wordings: int = 0
@@ -3310,11 +3322,16 @@ class RowOverrideBody(Model):
     report with nothing to say for itself.
     """
 
-    action: Literal["EXCLUDE", "MOVE"] = "EXCLUDE"
-    reason: str
+    action: Literal["EXCLUDE", "MOVE", "DECIDE"] = "EXCLUDE"
+    #: Required on an exclusion and a move, optional on a decision - the verdict
+    #: is itself the account of a decision, and making an auditor type one for
+    #: each of twelve rows would buy nothing and cost the review.
+    reason: str = ""
     #: Which group it was moved to, on a move. Must be a group the question
     #: currently produces.
     to_group: str = ""
+    #: What the auditor decided about this transaction, on a decision.
+    verdict: Literal["CONFIRMED", "NOT_A_FINDING", "ASK_TAXPAYER", "UNDETERMINED"] | None = None
 
 
 class ActivitySliceOut(Model):

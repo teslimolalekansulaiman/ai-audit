@@ -1272,6 +1272,57 @@ class OverrideAction(StrEnum):
     #: Filed under a different group. The auditor disagreeing about one row
     #: rather than about the words.
     MOVE = "MOVE"
+    #: Answered. The auditor looked at this transaction and reached one of the
+    #: four verdicts below, which is a different act from taking a row out of a
+    #: decision: excluding says this decision is not about that row, and
+    #: deciding says what the row is.
+    DECIDE = "DECIDE"
+
+
+class RowVerdict(StrEnum):
+    """The auditor's answer about one transaction, once they have looked at it.
+
+    The other half of a group decision, and the half an auditor spends their
+    day on: a population of twelve is approved together where it is all one
+    argument, and worked row by row where it is not. Both, on the same group -
+    eight confirmed in bulk, two not findings, one to ask about, one they still
+    cannot settle.
+
+    :attr:`UNDETERMINED` is deliberately not the same thing as the reading's
+    own "could not determine", and the two must never be added together. The
+    reading's is a statement about a description that does not say enough, and
+    it is work nobody has started. This one is an auditor who has read the
+    description, the amount and the counterparty and still cannot settle it,
+    which is work finished that now needs the taxpayer. A screen showing "12
+    could not determine" over both would be unreadable, and the second is the
+    one that needs a letter.
+    """
+
+    #: A finding, on this row. It stays in the population a finding is about.
+    CONFIRMED = "CONFIRMED"
+    #: Looked at and cleared. Out of the finding, and the reason is on it.
+    NOT_A_FINDING = "NOT_A_FINDING"
+    #: The auditor wants the taxpayer's answer before deciding.
+    ASK_TAXPAYER = "ASK_TAXPAYER"
+    #: Looked at, and still not settled from what is in the file.
+    UNDETERMINED = "UNDETERMINED"
+
+
+#: The verdicts that take a row out of the finding the group would raise.
+#:
+#: Only the first keeps it in. The other three are all "not a finding yet", for
+#: three different reasons, and a bulk confirm that swept them back in would
+#: overwrite the row-by-row work an auditor had just done.
+VERDICTS_OUT: frozenset[RowVerdict] = frozenset(
+    {RowVerdict.NOT_A_FINDING, RowVerdict.ASK_TAXPAYER, RowVerdict.UNDETERMINED}
+)
+
+ROW_VERDICT_LABELS: dict[RowVerdict, str] = {
+    RowVerdict.CONFIRMED: "Confirmed",
+    RowVerdict.NOT_A_FINDING: "Not a finding",
+    RowVerdict.ASK_TAXPAYER: "Ask the taxpayer",
+    RowVerdict.UNDETERMINED: "Could not determine",
+}
 
 
 class ReadingSource(StrEnum):

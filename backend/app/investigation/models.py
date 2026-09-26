@@ -83,6 +83,7 @@ from .enums import (
     RoleSource,
     RoundStatus,
     RoundTrigger,
+    RowVerdict,
     RuleCategory,
     RuleStatus,
     Severity,
@@ -2588,6 +2589,16 @@ class ReadingRowOverride(Base):
     )
     #: Where it was moved to, on a move. Empty on an exclusion.
     to_group: Mapped[str] = mapped_column(String(64), nullable=False, server_default="")
+    #: What the auditor decided about this transaction, on a DECIDE. Null on an
+    #: exclusion and on a move, which are not answers about the row - they are
+    #: statements about which decision it belongs to.
+    #:
+    #: Three of the four take the row out of the finding the group would raise,
+    #: so the exclusion an auditor already had is what carries them. The verdict
+    #: says which of the three it is, because "cleared it", "waiting on the
+    #: taxpayer" and "still cannot tell" are three different states of a case
+    #: and only the first is finished.
+    verdict: Mapped[RowVerdict | None] = mapped_column(SAEnum(RowVerdict, name="row_verdict"), nullable=True)
     #: Required. "Excluded" with no account of it is not an audit trail, and
     #: this is the one place an auditor departs from what was read.
     reason: Mapped[str] = mapped_column(Text, nullable=False)

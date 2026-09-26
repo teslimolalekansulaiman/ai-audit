@@ -28,7 +28,7 @@ from datetime import UTC, datetime
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .enums import GroupDecision, OverrideAction, ReadingSource
+from .enums import VERDICTS_OUT, GroupDecision, OverrideAction, ReadingSource, RowVerdict
 from .models import ReadingGroupDecision, ReadingRowOverride
 from .reading_groups import Override
 
@@ -58,9 +58,17 @@ async def overrides_for(
     return {
         row.source_row_id: Override(
             row_id=row.source_row_id,
-            excluded=row.action is OverrideAction.EXCLUDE,
+            # A verdict of anything but "confirmed" takes the row out of the
+            # finding as surely as an exclusion does, and for the same reason:
+            # the group's decision covers the rows still selected, and a row
+            # the auditor cleared, parked on the taxpayer or could not settle
+            # is not one a finding is raised over. Which of the three it is
+            # lives in the verdict, so the exclusion never has to carry it.
+            excluded=row.action is OverrideAction.EXCLUDE
+            or (row.verdict is not None and row.verdict in VERDICTS_OUT),
             reason=row.reason,
             to_group=row.to_group,
+            verdict=row.verdict.value if row.verdict is not None else "",
         )
         for row in rows
     }
@@ -76,6 +84,7 @@ async def override(
     action: OverrideAction,
     reason: str,
     to_group: str = "",
+    verdict: RowVerdict | None = None,
     actor: str = "",
 ) -> ReadingRowOverride:
     """Records one row override, replacing any the auditor already made.
@@ -103,6 +112,11 @@ async def override(
     held.action = action
     held.reason = reason
     held.to_group = to_group if action is OverrideAction.MOVE else ""
+    # Cleared on anything that is not a decision. An auditor who answered a row
+    # and then simply took it out of this decision has withdrawn the answer,
+    # and a verdict surviving that would keep reporting a judgement nobody
+    # currently holds.
+    held.verdict = verdict if action is OverrideAction.DECIDE else None
     held.actor = actor
     await session.flush()
     return held

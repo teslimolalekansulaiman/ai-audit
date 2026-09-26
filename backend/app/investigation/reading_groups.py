@@ -131,6 +131,11 @@ class Member:
     exclusion_reason: str = ""
     #: Where the auditor moved it from, where they moved it.
     moved_from: str = ""
+    #: What the auditor decided about this transaction, where they worked the
+    #: group row by row. Empty on a row nobody has answered - which is not the
+    #: same as a row answered "could not determine", and the tally keeps them
+    #: apart because only the second is work somebody has done.
+    verdict: str = ""
 
     @property
     def selected(self) -> bool:
@@ -178,6 +183,26 @@ class Group:
     @property
     def tax(self) -> Decimal:
         return quantise(sum((m.tax for m in self.selected), ZERO))
+
+    @property
+    def tally(self) -> dict[str, int]:
+        """What the auditor has decided across this population, by verdict.
+
+        Only what somebody answered. A row nobody has reached is absent rather
+        than counted as undecided: the group already says how many transactions
+        it holds, and a residual derived by subtraction cannot be mistaken for
+        an answer the way a heading reading "4 undecided" can.
+        """
+        found: dict[str, int] = {}
+        for member in self.members:
+            if member.verdict:
+                found[member.verdict] = found.get(member.verdict, 0) + 1
+        return found
+
+    @property
+    def answered(self) -> int:
+        """Transactions carrying a verdict, however the auditor reached it."""
+        return sum(1 for member in self.members if member.verdict)
 
     @property
     def wordings(self) -> int:
@@ -279,6 +304,11 @@ class Override:
     excluded: bool = False
     reason: str = ""
     to_group: str = ""
+    #: The verdict, where the auditor reached one. Three of the four also set
+    #: ``excluded``, because a row cleared, parked on the taxpayer or still
+    #: unsettled is not a row a finding is raised over - the verdict says which
+    #: of the three it is, and the exclusion is what keeps it out of the money.
+    verdict: str = ""
 
 
 def assemble(
@@ -338,6 +368,7 @@ def assemble(
                 excluded_by_auditor=override.excluded,
                 exclusion_reason=override.reason,
                 moved_from=moved_from,
+                verdict=override.verdict,
             )
         )
         collected.setdefault(key, []).append(placed)

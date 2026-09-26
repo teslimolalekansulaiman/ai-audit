@@ -66,6 +66,7 @@ from ..investigation.enums import (
     NON_RESPONSE_TREATMENT_LABELS,
     PENALTY_LIMB_LABELS,
     PENALTY_POSITION_LABELS,
+    ROW_VERDICT_LABELS,
     AccountSource,
     AliasSource,
     ClassifiedBy,
@@ -79,6 +80,7 @@ from ..investigation.enums import (
     ReportStatus,
     RequestStatus,
     RoundTrigger,
+    RowVerdict,
 )
 from ..investigation.ingestion import (
     attach_document,
@@ -1689,6 +1691,8 @@ def _group_out(group, state: dict) -> S.ReadingGroupOut:
         selected=len(group.selected),
         excluded=len(group.excluded),
         wordings=group.wordings,
+        tally=group.tally,
+        answered=group.answered,
         amount=group.amount,
         tax=group.tax,
         members=[
@@ -1698,6 +1702,7 @@ def _group_out(group, state: dict) -> S.ReadingGroupOut:
                 reference=m.reference,
                 occurred_on=m.occurred_on,
                 counterparty=m.counterparty,
+                verdict=m.verdict,
                 description=m.description,
                 amount=m.amount,
                 tax=m.tax,
@@ -1846,24 +1851,20 @@ async def override_reading_row(
     actor: Actor,
     session: AsyncSession = Depends(get_session),
 ):
-    """The auditor taking one transaction out of a decision, or moving it.
+    """The auditor's answer about one transaction: decided, taken out, or moved.
 
     The half a reading cannot carry. Eighteen catering lines may share a
     description word for word, and the seventeenth is the one with a contract
     behind it - so the reading stays the model's answer about the words and this
-    is the auditor's answer about a row, with their reason on the record.
+    is the auditor's answer about a row.
+
+    Three acts, and they are not variants of each other. Excluding says this
+    decision is not about that row. Moving says the reading filed it under the
+    wrong heading. Deciding says what the row is, which is the one an auditor
+    working a group row by row spends their day on.
     """
     await _require_case(session, case_id)
     rule, question = _question_of(number, key)
-    reason = payload.reason.strip()
-    if not reason:
-        # Required, as it is in the database. "Excluded" with no account of it
-        # is not an audit trail, and the row comes back in a report with
-        # nothing to say for itself.
-        raise HTTPException(
-            http_status.HTTP_422_UNPROCESSABLE_ENTITY,
-            "A row taken out of a decision needs a reason. It goes on the record beside the row.",
-        )
     try:
         action = OverrideAction(payload.action.strip().upper())
     except ValueError as error:
@@ -1871,6 +1872,39 @@ async def override_reading_row(
             http_status.HTTP_422_UNPROCESSABLE_ENTITY,
             f"{payload.action!r} is not one of {', '.join(item.value for item in OverrideAction)}.",
         ) from error
+
+    verdict: RowVerdict | None = None
+    if action is OverrideAction.DECIDE:
+        if payload.verdict is None:
+            raise HTTPException(
+                http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+                "A decision about a row has to say what was decided: "
+                f"{', '.join(item.value for item in RowVerdict)}.",
+            )
+        verdict = RowVerdict(payload.verdict)
+    elif payload.verdict is not None:
+        # An exclusion carrying a verdict would be two answers to one row, and
+        # the store would keep only the one the action implies.
+        raise HTTPException(
+            http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "A verdict belongs to a decision. Taking a row out of this decision or moving it to "
+            "another group says nothing about what the transaction is.",
+        )
+
+    reason = payload.reason.strip()
+    if not reason:
+        if verdict is None:
+            # Required on an exclusion and a move, as it is in the database.
+            # "Excluded" with no account of it is not an audit trail, and the
+            # row comes back in a report with nothing to say for itself.
+            raise HTTPException(
+                http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+                "A row taken out of a decision needs a reason. It goes on the record beside the row.",
+            )
+        # A decision is its own account. Demanding a sentence for each of
+        # twelve rows would buy nothing the verdict does not already say, and
+        # would cost the review it exists to make possible.
+        reason = ROW_VERDICT_LABELS[verdict]
 
     try:
         groups = await _groups_of(session, case_id, key, question)
@@ -1916,18 +1950,28 @@ async def override_reading_row(
         action=action,
         reason=reason,
         to_group=to_group,
+        verdict=verdict,
         actor=actor,
     )
+    where = found.reference or "unreferenced row"
+    if verdict is not None:
+        title = f"{ROW_VERDICT_LABELS[verdict]}: {where}"
+    elif action is OverrideAction.EXCLUDE:
+        title = f"Row taken out of a decision: {where}"
+    else:
+        title = f"Row moved to {to_group}: {where}"
     await service.record_event(
         session,
         case_id=case_id,
         event_type=EventType.EXCEPTION_DECIDED,
-        title=(
-            f"Row taken out of a decision: {found.reference or 'unreferenced row'}"
-            if action is OverrideAction.EXCLUDE
-            else f"Row moved to {to_group}: {found.reference or 'unreferenced row'}"
-        ),
-        detail={"question": key, "rule": rule.number, "reason": reason, "to_group": to_group},
+        title=title,
+        detail={
+            "question": key,
+            "rule": rule.number,
+            "reason": reason,
+            "to_group": to_group,
+            "verdict": verdict.value if verdict is not None else "",
+        },
         actor=actor or "Auditor",
     )
     await session.commit()

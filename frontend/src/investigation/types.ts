@@ -2108,6 +2108,11 @@ export interface GroupMember {
   wordingKey: string
   /** Why the reading put it here, in the reader's words. */
   reason: string
+  /** What the auditor decided about this transaction, where they worked the
+   *  group row by row. Empty on a row nobody has answered — which is not the
+   *  same as one answered 'could not determine': the first is work not
+   *  started, the second is work finished that needs the taxpayer. */
+  verdict: string
   /**
    * The auditor's answer about this row, which is not the reading's answer
    * about the words. Taking a row out removes it from the decision and from
@@ -2120,6 +2125,12 @@ export interface GroupMember {
 
 /** One population under one question, and what the auditor may do with it. */
 export interface ReadingGroup {
+  /** What the auditor has decided across this population, keyed by verdict.
+   *  Only what somebody answered: a row nobody reached is absent rather than
+   *  counted, so a residual reached by subtraction cannot read as an answer. */
+  tally: Record<string, number>
+  /** Transactions carrying a verdict, however the auditor reached it. */
+  answered: number
   key: string
   label: string
   /** ENGAGED, RESCUED, ORDINARY or UNSETTLED. What the auditor is looking at,

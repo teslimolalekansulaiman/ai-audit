@@ -66,6 +66,47 @@ const DECISIONS: Record<string, { label: string; effect: string }> = {
   },
 }
 
+/**
+ * The auditor's four answers about one transaction, and what each means.
+ *
+ * Only the first keeps the row in the finding the group would raise. The other
+ * three are all "not a finding yet" for three different reasons, and the
+ * difference matters at sign-off: cleared is finished, asked is waiting on the
+ * taxpayer, and undetermined is an auditor who looked and still cannot settle
+ * it. A screen that merged them would report a case as further along than it is.
+ */
+const VERDICTS: { key: string; label: string; help: string; tone: string }[] = [
+  {
+    key: 'CONFIRMED',
+    label: 'Confirm',
+    help: 'A finding, on this transaction. It stays in the population the finding is about.',
+    tone: 'bg-slate-900 text-white hover:bg-slate-700',
+  },
+  {
+    key: 'NOT_A_FINDING',
+    label: 'Not a finding',
+    help: 'Looked at and cleared. Out of the finding, and out of the figure beside the heading.',
+    tone: 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50',
+  },
+  {
+    key: 'ASK_TAXPAYER',
+    label: 'Ask the taxpayer',
+    help: 'Parked until they answer. Named in the request this group raises.',
+    tone: 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50',
+  },
+  {
+    key: 'UNDETERMINED',
+    label: 'Could not determine',
+    help: 'You looked and it is still not settled from what is in the file. Not the same as the '
+      + 'reading not being able to tell, and counted apart from it.',
+    tone: 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50',
+  },
+]
+
+const VERDICT_LABELS: Record<string, string> = Object.fromEntries(
+  VERDICTS.map((verdict) => [verdict.key, verdict.label]),
+)
+
 /** Whether a wording is written right to left. Read off the text itself. */
 const RTL = /[؀-ۿݐ-ݿࢠ-ࣿﭐ-﷿ﹰ-﻿֐-׿]/
 
@@ -252,6 +293,24 @@ function GroupCard({
           ) : null}
         </div>
 
+        {/* What the auditor has decided across this population, as they do it.
+            A group of twelve where eight are confirmed, two cleared, one asked
+            about and one still unsettled is four different states of work, and
+            the header is where somebody looking for what is left reads it. */}
+        {group.answered > 0 ? (
+          <p className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-slate-600">
+            {VERDICTS.filter((verdict) => group.tally[verdict.key]).map((verdict) => (
+              <span key={verdict.key}>
+                <span className="font-medium text-slate-800">{group.tally[verdict.key]}</span>{' '}
+                {verdict.label.toLowerCase()}
+              </span>
+            ))}
+            {group.answered < group.total ? (
+              <span className="text-slate-400">{group.total - group.answered} not yet answered</span>
+            ) : null}
+          </p>
+        ) : null}
+
         <Decided group={group} />
       </header>
 
@@ -367,6 +426,28 @@ function Row({
   const [error, setError] = useState<string | null>(null)
   const out = member.excludedByAuditor
 
+  /* Reviewing the group one row at a time.
+   *
+   * The same row can be worked either way and the two must not fight: a group
+   * approved in bulk lands on every transaction still selected, and a row
+   * answered here keeps its own answer because three of the four verdicts take
+   * it out of what a bulk confirm covers. So an auditor can approve ten and
+   * decide the other two, which is how a population of twelve is actually
+   * worked. */
+  const decide = async (verdict: string) => {
+    if (!member.rowId) return
+    setBusy(true)
+    setError(null)
+    try {
+      await investigationApi.decideRow(caseId, number, question, member.rowId, verdict)
+      onChanged()
+    } catch (cause) {
+      setError(cause instanceof ApiError ? cause.message : 'Could not record that.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const take = async () => {
     if (!member.rowId) return
     setBusy(true)
@@ -412,7 +493,7 @@ function Row({
               {member.reason}
             </span>
           ) : null}
-          {out && member.exclusionReason ? (
+          {out && member.exclusionReason && !member.verdict ? (
             <span className="mt-0.5 block text-[10px] leading-relaxed text-slate-500 italic">
               Taken out: {member.exclusionReason}
             </span>
@@ -422,25 +503,63 @@ function Row({
           {sar(member.amount)}
         </td>
         <td className="px-2 py-1.5 text-right align-top">
-          <button
-            type="button"
-            disabled={!member.rowId || busy}
-            onClick={() => (out ? void take() : setAsking((was) => !was))}
-            className="text-[11px] font-medium whitespace-nowrap text-brand-700 hover:text-brand-900 disabled:text-slate-300"
-          >
-            {out ? 'Put back' : 'Take out'}
-          </button>
+          {member.verdict ? (
+            <div className="flex flex-col items-end gap-0.5">
+              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap text-slate-700">
+                {VERDICT_LABELS[member.verdict] ?? member.verdict}
+              </span>
+              <button
+                type="button"
+                disabled={!member.rowId || busy}
+                onClick={() => void take()}
+                className="text-[10px] whitespace-nowrap text-slate-500 hover:text-slate-800 disabled:text-slate-300"
+              >
+                Reopen
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              disabled={!member.rowId || busy}
+              onClick={() => (out ? void take() : setAsking((was) => !was))}
+              className="text-[11px] font-medium whitespace-nowrap text-brand-700 hover:text-brand-900 disabled:text-slate-300"
+            >
+              {out ? 'Put back' : 'Review'}
+            </button>
+          )}
         </td>
       </tr>
       {asking && !out ? (
         <tr className="bg-slate-50/70">
           <td />
-          <td colSpan={6} className="px-2 py-2">
-            <div className="flex flex-wrap items-center gap-2">
+          <td colSpan={6} className="px-2 py-2.5">
+            {/* The four answers, and what each one does. Pressed straight from
+                here: a decision about a row is its own account, and demanding
+                a typed reason for each of twelve would cost the review this
+                exists to make possible. */}
+            <div className="flex flex-wrap gap-1.5">
+              {VERDICTS.map((verdict) => (
+                <button
+                  key={verdict.key}
+                  type="button"
+                  title={verdict.help}
+                  disabled={busy}
+                  onClick={() => void decide(verdict.key)}
+                  className={`rounded-md px-2.5 py-1 text-[11px] font-medium whitespace-nowrap disabled:opacity-50 ${verdict.tone}`}
+                >
+                  {verdict.label}
+                </button>
+              ))}
+            </div>
+
+            {/* The other act, kept apart from the four. Taking a row out says
+                this decision is not about it and needs the reason the database
+                requires; deciding says what the transaction is. */}
+            <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-slate-200 pt-2">
               <input
                 value={reason}
                 onChange={(event) => setReason(event.target.value)}
-                placeholder="Why this transaction is not part of the decision"
+                placeholder="Or take it out of this decision entirely — why?"
                 className="min-w-0 flex-1 rounded-md border border-slate-300 px-2 py-1 text-xs"
               />
               <button
@@ -450,7 +569,7 @@ function Row({
                    in a report with nothing to say for itself. */
                 disabled={busy || !reason.trim()}
                 onClick={() => void take()}
-                className="rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white disabled:bg-slate-300"
+                className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 disabled:opacity-50"
               >
                 Take it out
               </button>

@@ -555,6 +555,22 @@ export const investigationApi = {
     )
   },
 
+  /** The auditor's answer about one transaction, reviewing a group row by row.
+   *
+   *  A different act from taking the row out: excluding says this decision is
+   *  not about that row, and deciding says what the row is. Three of the four
+   *  verdicts also take it out of the finding, which the server derives - the
+   *  screen never has to send both. */
+  decideRow(
+    caseId: string, number: string, key: string, rowId: string,
+    verdict: string, reason = '',
+  ): Promise<GroupsResult> {
+    return request(
+      `/cases/${caseId}/investigation/readings/${number}/${key}/rows/${rowId}/override`,
+      { method: 'POST', body: JSON.stringify({ action: 'DECIDE', verdict, reason }) },
+    )
+  },
+
   /** Puts a row back where the reading placed it. */
   clearRowOverride(
     caseId: string, number: string, key: string, rowId: string,
