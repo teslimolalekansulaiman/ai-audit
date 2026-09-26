@@ -173,8 +173,10 @@ class TestTheHarderGate:
 class TestWhatTheFiguresSay:
     def test_agreement_within_tolerance_is_matched(self):
         results = run(
-            case(sales=[row("SI-1", amount_excl_vat=D("1000.00"), vat_charged=D("150.00"))],
-                 returned=vat_return(amounts={"total_sales": D("1000.00")}))
+            case(
+                sales=[row("SI-1", amount_excl_vat=D("1000.00"), vat_charged=D("150.00"))],
+                returned=vat_return(amounts={"total_sales": D("1000.00")}),
+            )
         )
         assert _result(results, ReconciliationKind.SALES).status is ReconciliationStatus.MATCHED
 
@@ -196,8 +198,10 @@ class TestWhatTheFiguresSay:
 
     def test_a_residual_that_survives_everything_is_a_question_not_a_finding(self):
         results = run(
-            case(sales=[row("SI-1", amount_excl_vat=D("1000.00"), vat_charged=D("150.00"))],
-                 returned=vat_return(amounts={"total_sales": D("90000.00")}))
+            case(
+                sales=[row("SI-1", amount_excl_vat=D("1000.00"), vat_charged=D("150.00"))],
+                returned=vat_return(amounts={"total_sales": D("90000.00")}),
+            )
         )
         sales = _result(results, ReconciliationKind.SALES)
         assert sales.status is ReconciliationStatus.UNEXPLAINED
@@ -205,9 +209,7 @@ class TestWhatTheFiguresSay:
 
     def test_a_side_the_documents_do_not_state_is_an_absence_not_a_difference(self):
         """A return that leaves the box empty has not declared nothing."""
-        results = run(
-            case(sales=[row("SI-1")], returned=vat_return(amounts={"total_sales": None}))
-        )
+        results = run(case(sales=[row("SI-1")], returned=vat_return(amounts={"total_sales": None})))
         sales = _result(results, ReconciliationKind.SALES)
         assert sales.status is ReconciliationStatus.NOT_RUN
         assert "not stated" in sales.blocked.says
@@ -225,9 +227,7 @@ class TestTheComparisonsTheGuideAddedToday:
                     row("SI-1", amount_excl_vat=D("5000.00"), vat_charged=D("0.00")),
                     row("SI-2", amount_excl_vat=D("1000.00"), vat_charged=D("150.00")),
                 ],
-                exports=export_register(
-                    [declaration("E-1", customs_duty=None, import_vat=None)]
-                ),
+                exports=export_register([declaration("E-1", customs_duty=None, import_vat=None)]),
                 returned=vat_return(),
             )
         )

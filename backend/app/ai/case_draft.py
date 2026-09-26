@@ -24,8 +24,24 @@ from .parsing import parse_object
 #: Kept small so the prompt stays cheap: the model picks from the divisions an
 #: audited trader plausibly registers under, not the whole ISIC catalogue.
 _OFFERED_DIVISIONS = (
-    "10", "23", "25", "41", "42", "43", "45", "46", "47",
-    "49", "52", "55", "56", "62", "68", "71", "77", "82",
+    "10",
+    "23",
+    "25",
+    "41",
+    "42",
+    "43",
+    "45",
+    "46",
+    "47",
+    "49",
+    "52",
+    "55",
+    "56",
+    "62",
+    "68",
+    "71",
+    "77",
+    "82",
 )
 
 _SEEDS = (

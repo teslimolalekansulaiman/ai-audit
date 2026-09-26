@@ -91,9 +91,7 @@ async def _upload(client, case_id, kind, name, data) -> dict:
 
 
 async def _confirm(client, case_id) -> None:
-    response = await client.post(
-        f"/api/cases/{case_id}/investigation/documents/sheets/confirm", json={}
-    )
+    response = await client.post(f"/api/cases/{case_id}/investigation/documents/sheets/confirm", json={})
     assert response.status_code == 200, response.text
 
 
@@ -591,9 +589,7 @@ class TestItIsNotAFinding:
 
         after = (await client.get(f"/api/cases/{case_id}/investigation/exceptions")).json()
         assert after["counts"] == before["counts"]
-        assert {e["rule_id"] for e in after["exceptions"]} == {
-            e["rule_id"] for e in before["exceptions"]
-        }
+        assert {e["rule_id"] for e in after["exceptions"]} == {e["rule_id"] for e in before["exceptions"]}
 
     async def test_it_does_not_move_the_sign_off_gate(self, client, case_id, pack):
         await _record(client, case_id)
@@ -639,12 +635,8 @@ class TestTheOutboundFileStaysOutbound:
         assert len(outbound) == 1, "the schedule should be on the case as an outbound file"
 
         ids = [document.id for document in outbound]
-        sheets = (
-            await session.scalars(select(PackSheet).where(PackSheet.document_id.in_(ids)))
-        ).all()
-        datasets = (
-            await session.scalars(select(Dataset).where(Dataset.document_id.in_(ids)))
-        ).all()
+        sheets = (await session.scalars(select(PackSheet).where(PackSheet.document_id.in_(ids)))).all()
+        datasets = (await session.scalars(select(Dataset).where(Dataset.document_id.in_(ids)))).all()
         assert sheets == [], "reading a header row must not classify the template"
         assert datasets == [], "and must not put a population behind it"
 
@@ -673,9 +665,7 @@ class TestTheReviewGateOverHTTP:
         assert readings[0]["confirmed"] is False
         assert readings[0]["confirmed_items"] is None
 
-    async def test_the_auditor_can_confirm_by_hand_when_the_model_could_not_read_it(
-        self, client, case_id
-    ):
+    async def test_the_auditor_can_confirm_by_hand_when_the_model_could_not_read_it(self, client, case_id):
         letter = await _record(client, case_id)
         await _review(client, case_id)
         confirmed = await _confirm_reading(
@@ -807,9 +797,7 @@ class TestTheReviewGateAtTheServiceLayer:
         record = await _record(client, case_id)
         return _uuid(record["id"])
 
-    async def test_an_unconfirmed_proposal_does_not_reach_the_comparison(
-        self, client, session, case_id
-    ):
+    async def test_an_unconfirmed_proposal_does_not_reach_the_comparison(self, client, session, case_id):
         cid = _uuid(case_id)
         letter_id = await self._letter_id(client, case_id)
         reading = await ask_review.propose(
@@ -888,9 +876,7 @@ class TestTheReviewGateAtTheServiceLayer:
         email_items = [item for item in result.asked if item.source is completeness.AskSource.EMAIL]
         assert email_items[0].what == "The sales register and the credit note log"
 
-    async def test_re_proposing_after_confirmation_does_not_overwrite_it(
-        self, client, session, case_id
-    ):
+    async def test_re_proposing_after_confirmation_does_not_overwrite_it(self, client, session, case_id):
         cid = _uuid(case_id)
         letter_id = await self._letter_id(client, case_id)
         await ask_review.propose(

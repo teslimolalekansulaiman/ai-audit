@@ -42,7 +42,9 @@ class RunsOut(LLMAdapter):
         if (request.max_output_tokens or 0) < self.needs:
             # What the gateway actually returns: success, and nothing in it.
             return CompletionResult(
-                text="", model=request.model, usage=TokenUsage(100, request.max_output_tokens or 0),
+                text="",
+                model=request.model,
+                usage=TokenUsage(100, request.max_output_tokens or 0),
                 finish_reason="length",
             )
         return CompletionResult(
@@ -95,8 +97,10 @@ class TestItAsksAgainWithRoom:
                 self.budgets.append(request.max_output_tokens)
                 if len(self.budgets) == 1:
                     return CompletionResult(
-                        text='{"hypotheses": [{"expl', model=request.model,
-                        usage=TokenUsage(100, 3000), finish_reason="length",
+                        text='{"hypotheses": [{"expl',
+                        model=request.model,
+                        usage=TokenUsage(100, 3000),
+                        finish_reason="length",
                     )
                 return CompletionResult(
                     text="{}", model=request.model, usage=TokenUsage(100, 9), finish_reason="stop"

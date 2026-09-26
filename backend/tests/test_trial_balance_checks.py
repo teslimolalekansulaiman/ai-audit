@@ -262,9 +262,7 @@ class TestNothingRunsOnAnUnconfirmedRole:
     def test_a_file_that_states_its_own_types_does_not_bypass_the_gate(self):
         """The taxpayer's assertion about their own books is evidence, and is
         not somebody at the authority having looked at it."""
-        stated_only = [
-            account(2, "4000", "Revenue", "REVENUE", period=("0.00", "42810938.07"), role=None)
-        ]
+        stated_only = [account(2, "4000", "Revenue", "REVENUE", period=("0.00", "42810938.07"), role=None)]
         assert outcome("EV-TB-001", context(stated_only)).status is RuleStatus.NOT_RUN
 
     def test_confirming_the_accounts_is_what_makes_it_run(self):

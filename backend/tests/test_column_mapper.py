@@ -66,9 +66,9 @@ class TestTheSchemaMatchesTheSpec:
         """
         unexpected = {f.name for f in schema_for(PURCHASES) if not f.expected}
         assert {"recoverable_flag", "non_recoverable_amount", "gl_account"} <= unexpected
-        assert all(
-            f.mappable for f in schema_for(PURCHASES) if f.name in unexpected
-        ), "a column the template omits must still bind when a file supplies it"
+        assert all(f.mappable for f in schema_for(PURCHASES) if f.name in unexpected), (
+            "a column the template omits must still bind when a file supplies it"
+        )
 
 
 class TestOrdinaryLayouts:

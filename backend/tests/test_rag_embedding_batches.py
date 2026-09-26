@@ -79,9 +79,7 @@ class TestVectorsNothingWillRead:
                 raise AssertionError("the model should never be asked for")
 
         monkeypatch.setattr(ingestion.embeddings, "configured_model", lambda llm: "echo-model")
-        monkeypatch.setattr(
-            ingestion.indexing, "chunks_missing_embeddings", _pending_stub(7)
-        )
+        monkeypatch.setattr(ingestion.indexing, "chunks_missing_embeddings", _pending_stub(7))
 
         report = await ingestion.embed_corpus(session, _StandIn())
         assert report["embedded"] == 0

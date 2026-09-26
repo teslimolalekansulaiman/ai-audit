@@ -200,35 +200,31 @@ class TestWhatThePreviewDoesNotDo:
     async def test_a_document_of_another_case_is_not_served(self, client, case_id, pack):
         """The case in the path is checked, not decoration on the URL."""
         document_id = await _upload(client, case_id, "VAT_RETURN", "return.xlsx", pack.vat_return)
-        other = (
-            await client.post(
-                "/api/cases",
-                json={
-                    "taxpayer": {
-                        "name": "Second Taxpayer Co.",
-                        "contact_phone": "+966512345699",
-                        "contact_address": "Riyadh",
-                        "activity_codes": [],
-                        "tin": "3111222333",
-                        "vat_number": "311122233300103",
-                        "email": "second@example.com.sa",
-                        "size": "SMALL",
-                    },
-                    "audited_before": False,
-                    "previous_findings": "",
-                    "creation_reason": "Preview isolation check.",
-                    "tax_period_from": "2026-01-01",
-                    "tax_period_to": "2026-03-31",
-                    "team": {"manager": "M", "supervisor": "S", "officer": "O"},
+        other = await client.post(
+            "/api/cases",
+            json={
+                "taxpayer": {
+                    "name": "Second Taxpayer Co.",
+                    "contact_phone": "+966512345699",
+                    "contact_address": "Riyadh",
+                    "activity_codes": [],
+                    "tin": "3111222333",
+                    "vat_number": "311122233300103",
+                    "email": "second@example.com.sa",
+                    "size": "SMALL",
                 },
-            )
+                "audited_before": False,
+                "previous_findings": "",
+                "creation_reason": "Preview isolation check.",
+                "tax_period_from": "2026-01-01",
+                "tax_period_to": "2026-03-31",
+                "team": {"manager": "M", "supervisor": "S", "officer": "O"},
+            },
         )
         if other.status_code != 201:
             pytest.skip("roster names differ in this environment")
 
-        response = await client.get(
-            f"/api/cases/{other.json()['id']}/documents/{document_id}/preview"
-        )
+        response = await client.get(f"/api/cases/{other.json()['id']}/documents/{document_id}/preview")
 
         assert response.status_code == 404
 

@@ -397,7 +397,7 @@ class TestWhatTheModelIsAllowedToRead:
         assert item.amount is None and item.vat is None
 
     def test_the_signal_names_the_populations_it_was_read_from(self):
-        """"60 register line(s)" said neither which register nor, once more
+        """ "60 register line(s)" said neither which register nor, once more
         than two were read, whether a register was involved. A question off the
         trial balance and one off the purchase register are answered by
         different documents."""

@@ -386,9 +386,7 @@ VAT_CONTROL_ROLES: frozenset[AccountRole] = frozenset(
 #: separately: what a business trades and what else it earns are different
 #: questions, and adding them together before an auditor has looked is how a
 #: disposal becomes undeclared turnover.
-REVENUE_ROLES: frozenset[AccountRole] = frozenset(
-    {AccountRole.REVENUE_TRADING, AccountRole.REVENUE_OTHER}
-)
+REVENUE_ROLES: frozenset[AccountRole] = frozenset({AccountRole.REVENUE_TRADING, AccountRole.REVENUE_OTHER})
 
 
 def spec_for(role: AccountRole) -> RoleSpec:

@@ -221,9 +221,7 @@ class TestWhatIsProposed:
         assert revenue.proposed_role is None
         assert revenue.confirmed_role is None, "stating a type is not confirming one"
 
-    async def test_a_file_that_happens_to_write_one_of_our_role_names_is_honoured(
-        self, client, case_id
-    ):
+    async def test_a_file_that_happens_to_write_one_of_our_role_names_is_honoured(self, client, case_id):
         """Rare, and free to get right when it happens."""
         await _attach_trial_balance(client, case_id, [("4000", "Sales", "REVENUE_TRADING")])
         async with SessionLocal() as session:
@@ -252,9 +250,7 @@ class TestWhatIsProposed:
         misc = next(r for r in rows if r.account_code == "4900")
         assert misc.proposed_from is RoleSource.NONE, "no agent was supplied, so nothing read it"
 
-    async def test_a_file_type_outside_the_taxonomy_is_not_stored_as_a_role(
-        self, client, case_id
-    ):
+    async def test_a_file_type_outside_the_taxonomy_is_not_stored_as_a_role(self, client, case_id):
         """A file writing `P&L` in its type column has not named a role."""
         await _attach_trial_balance(client, case_id, [("5000", "Cost of sales", "P&L")])
         async with SessionLocal() as session:
@@ -288,13 +284,9 @@ class TestTheConfirmation:
         assert response.status_code == 422
         assert "account roles this engine understands" in response.json()["detail"]
 
-    async def test_the_screen_offers_the_same_vocabulary_the_model_is_offered(
-        self, client, case_id
-    ):
+    async def test_the_screen_offers_the_same_vocabulary_the_model_is_offered(self, client, case_id):
         await _attach_trial_balance(client, case_id)
-        body = (
-            await client.get(f"/api/cases/{case_id}/investigation/documents/account-roles")
-        ).json()
+        body = (await client.get(f"/api/cases/{case_id}/investigation/documents/account-roles")).json()
         assert {option["value"] for option in body["options"]} == {r.value for r in AccountRole}
         assert all(option["describes"] for option in body["options"])
 
@@ -304,9 +296,7 @@ class TestTheConfirmation:
             f"/api/cases/{case_id}/investigation/documents/account-roles",
             json={"choices": {"4000": "REVENUE_TRADING"}},
         )
-        timeline = (
-            await client.get(f"/api/cases/{case_id}/investigation/timeline")
-        ).json()["entries"]
+        timeline = (await client.get(f"/api/cases/{case_id}/investigation/timeline")).json()["entries"]
         confirmed = [e for e in timeline if e["event_type"] == "MAPPING_CONFIRMED"]
         assert confirmed, "settling what the books mean left no line in the history"
         assert confirmed[0]["detail"]["accounts"] == 1
@@ -326,9 +316,7 @@ class TestRememberingTheTaxpayersChart:
         assert [row.account_code for row in stored] == ["4000"]
         assert stored[0].role is AccountRole.REVENUE_TRADING
 
-    async def test_the_next_case_inherits_it_without_being_asked_again(
-        self, client, case_id, case_payload
-    ):
+    async def test_the_next_case_inherits_it_without_being_asked_again(self, client, case_id, case_payload):
         await _attach_trial_balance(client, case_id)
         await client.post(
             f"/api/cases/{case_id}/investigation/documents/account-roles",
@@ -347,9 +335,7 @@ class TestRememberingTheTaxpayersChart:
         assert revenue.proposed_from is RoleSource.REMEMBERED
         assert "earlier case" in revenue.proposed_reason
 
-    async def test_a_renamed_account_comes_back_to_be_looked_at(
-        self, client, case_id, case_payload
-    ):
+    async def test_a_renamed_account_comes_back_to_be_looked_at(self, client, case_id, case_payload):
         """The case worth being strict about. An account renamed from
         `Suspense` to `Other revenue` has almost certainly changed what it
         holds, and inheriting the old decision would carry a confirmation
@@ -398,9 +384,7 @@ class TestRememberingTheTaxpayersChart:
         second = (await client.post("/api/cases", json=case_payload)).json()["id"]
         await _attach_trial_balance(client, second, [("4000", "Sales", None)])
 
-        body = (
-            await client.get(f"/api/cases/{second}/investigation/documents/account-roles")
-        ).json()
+        body = (await client.get(f"/api/cases/{second}/investigation/documents/account-roles")).json()
         row = body["accounts"][0]
         assert row["proposed_role"] == "REVENUE_TRADING"
         assert row["proposed_from"] == "REMEMBERED"
@@ -426,9 +410,7 @@ class TestTheGate:
             roles = await account_roles.confirmed_roles(session, uuid.UUID(case_id))
         assert roles == {"4000": AccountRole.REVENUE_TRADING}
 
-    async def test_confirming_unclassified_is_an_answer_and_is_counted_as_one(
-        self, client, case_id
-    ):
+    async def test_confirming_unclassified_is_an_answer_and_is_counted_as_one(self, client, case_id):
         await _attach_trial_balance(client, case_id)
         response = await client.post(
             f"/api/cases/{case_id}/investigation/documents/account-roles",
@@ -436,9 +418,7 @@ class TestTheGate:
         )
         body = response.json()
         assert body["confirmed"] == 1
-        assert body["unclassified"] == 1, (
-            "an account nobody could place has to stay visible as a limitation"
-        )
+        assert body["unclassified"] == 1, "an account nobody could place has to stay visible as a limitation"
 
     async def test_the_rules_see_the_confirmed_role_on_the_case(self, client, case_id):
         """End to end: confirm, run a round, and the trial balance checks that
@@ -460,18 +440,14 @@ class TestTheGate:
 
 
 class TestAccountsTheScreenMustNotLose:
-    async def test_an_account_with_no_code_is_skipped_rather_than_keyed_on_nothing(
-        self, client, case_id
-    ):
+    async def test_an_account_with_no_code_is_skipped_rather_than_keyed_on_nothing(self, client, case_id):
         await _attach_trial_balance(client, case_id, [(None, "Nameless row", None), ("4000", "Sales", None)])
         async with SessionLocal() as session:
             rows = await account_roles.pending(session, uuid.UUID(case_id))
             await session.commit()
         assert [row.account_code for row in rows] == ["4000"]
 
-    async def test_a_second_pass_does_not_duplicate_or_overwrite_a_confirmation(
-        self, client, case_id
-    ):
+    async def test_a_second_pass_does_not_duplicate_or_overwrite_a_confirmation(self, client, case_id):
         await _attach_trial_balance(client, case_id)
         await client.post(
             f"/api/cases/{case_id}/investigation/documents/account-roles",
@@ -481,10 +457,14 @@ class TestAccountsTheScreenMustNotLose:
             await account_roles.pending(session, uuid.UUID(case_id))
             await session.commit()
             rows = (
-                await session.execute(
-                    select(CaseAccountRole).where(CaseAccountRole.case_id == uuid.UUID(case_id))
+                (
+                    await session.execute(
+                        select(CaseAccountRole).where(CaseAccountRole.case_id == uuid.UUID(case_id))
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
         assert len(rows) == len(TRIAL_BALANCE)
         revenue = next(r for r in rows if r.account_code == "4000")
         assert revenue.confirmed_role is AccountRole.REVENUE_TRADING
@@ -503,12 +483,7 @@ class TestTheDatabaseAndTheCodeAgree:
         import importlib.util
         from pathlib import Path
 
-        path = (
-            Path(__file__).resolve().parents[1]
-            / "alembic"
-            / "versions"
-            / "0046_what_an_account_is_for.py"
-        )
+        path = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "0046_what_an_account_is_for.py"
         spec = importlib.util.spec_from_file_location("migration_0046", path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
@@ -542,9 +517,7 @@ class TestTheProposalIsStable:
         async with SessionLocal() as session:
             await account_roles.propose(session, uuid.UUID(case_id), agent=_Broken())
             await session.commit()
-        working = _Agent(
-            '{"accounts": [{"code": "4000", "role": "REVENUE_TRADING", "reason": "sales"}]}'
-        )
+        working = _Agent('{"accounts": [{"code": "4000", "role": "REVENUE_TRADING", "reason": "sales"}]}')
         async with SessionLocal() as session:
             rows = await account_roles.propose(session, uuid.UUID(case_id), agent=working)
             await session.commit()

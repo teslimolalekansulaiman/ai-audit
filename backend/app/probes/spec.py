@@ -446,9 +446,7 @@ def _check_fields(dataset: DatasetKind, wanted: Iterable[ProbeField]) -> None:
         raise SpecError(f"A probe cannot read {dataset.value.replace('_', ' ').lower()}")
     for probe_field in wanted:
         if probe_field is not None and probe_field not in available:
-            raise SpecError(
-                f"{dataset.value.replace('_', ' ').lower()} does not carry {probe_field.value}"
-            )
+            raise SpecError(f"{dataset.value.replace('_', ' ').lower()} does not carry {probe_field.value}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -541,8 +539,7 @@ class Probe:
             raise SpecError(f"{self.shape.value} compares nothing, so it takes no second side")
         _check_fields(
             self.dataset,
-            [f for f in (self.measure, self.group_by) if f is not None]
-            + [c.field for c in self.where],
+            [f for f in (self.measure, self.group_by) if f is not None] + [c.field for c in self.where],
         )
 
     @property

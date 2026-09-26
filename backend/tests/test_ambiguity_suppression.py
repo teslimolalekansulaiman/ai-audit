@@ -128,9 +128,7 @@ class TestOnlyTheScrubbedRows:
             counterparty_name="Al Waha Trading Co",
         )
         outcome = outcome_for(case(purchases=rows), "DATA-010")
-        assert any(f.row_id == "r1" for f in outcome.failures), [
-            f.row_id for f in outcome.failures
-        ]
+        assert any(f.row_id == "r1" for f in outcome.failures), [f.row_id for f in outcome.failures]
 
     def test_a_file_barely_touched_is_not_treated_as_scrubbed_at_all(self):
         """Prevalence establishes the limitation. A handful of odd values does not."""
@@ -160,9 +158,7 @@ class TestTheSignConventionIsNotARule:
     @classmethod
     def _observation(cls):
         return next(
-            o
-            for o in profile(case(purchases=cls._negative()))
-            if o.kind is ObservationKind.ALL_NEGATIVE
+            o for o in profile(case(purchases=cls._negative())) if o.kind is ObservationKind.ALL_NEGATIVE
         )
 
     def test_an_all_negative_register_raises_one_observation(self):

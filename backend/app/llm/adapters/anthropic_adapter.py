@@ -142,9 +142,7 @@ class AnthropicAdapter(LLMAdapter):
         if request.temperature is not None:
             kwargs["temperature"] = request.temperature
 
-        client = self._client.with_options(
-            timeout=request.timeout_seconds, max_retries=request.max_retries
-        )
+        client = self._client.with_options(timeout=request.timeout_seconds, max_retries=request.max_retries)
         try:
             # Streamed for the ceiling above: a long narrative on a
             # non-streaming request runs into the HTTP timeout before the model

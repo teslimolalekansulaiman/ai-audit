@@ -94,9 +94,7 @@ class TestACauseIsResolvedTheSameWayEverywhere:
 class TestTheSameGapIsOneQuestion:
     def _purchase_rule(self) -> str:
         return next(
-            rule
-            for rule, flag in FLAG_OF_RULE.items()
-            if flag == FLAG_OF_SIDE[ReconciliationSide.PURCHASES]
+            rule for rule, flag in FLAG_OF_RULE.items() if flag == FLAG_OF_SIDE[ReconciliationSide.PURCHASES]
         )
 
     def test_a_rule_and_a_bridge_about_one_gap_collapse(self):
@@ -182,9 +180,7 @@ class TestTheRowSaysWhatFoundIt:
     def test_an_issue_with_no_rule_results_claims_nothing(self):
         from app.investigation.service import _found_by
 
-        assert _found_by(FLAG_OF_SIDE[ReconciliationSide.SALES], has_rules=False) == [
-            "Reconciliation"
-        ]
+        assert _found_by(FLAG_OF_SIDE[ReconciliationSide.SALES], has_rules=False) == ["Reconciliation"]
 
     def test_an_unknown_code_claims_only_what_it_can_see(self):
         from app.investigation.service import _found_by

@@ -52,9 +52,7 @@ async def _upload(client, case_id, kind, name, data):
 
 
 async def _confirm_sheets(client, case_id):
-    response = await client.post(
-        f"/api/cases/{case_id}/investigation/documents/sheets/confirm", json={}
-    )
+    response = await client.post(f"/api/cases/{case_id}/investigation/documents/sheets/confirm", json={})
     assert response.status_code == 200, response.text
 
 
@@ -73,11 +71,26 @@ async def case_id(client, case_payload) -> str:
 
 class TestWhatTheMapperSettlesAlone:
     async def test_a_clean_register_is_never_put_to_the_auditor(self, client, case_id):
-        await _upload(client, case_id, "SALES_REGISTER", "clean.xlsx", _book([
-            ["Invoice Number", "Invoice Date", "Customer Name", "Customer VAT Number",
-             "Net Amount", "VAT Amount", "Total"],
-            ["SI-0001", "2025-01-15", "Acme", "300000000000003", "1000.00", "150.00", "1150.00"],
-        ]))
+        await _upload(
+            client,
+            case_id,
+            "SALES_REGISTER",
+            "clean.xlsx",
+            _book(
+                [
+                    [
+                        "Invoice Number",
+                        "Invoice Date",
+                        "Customer Name",
+                        "Customer VAT Number",
+                        "Net Amount",
+                        "VAT Amount",
+                        "Total",
+                    ],
+                    ["SI-0001", "2025-01-15", "Acme", "300000000000003", "1000.00", "150.00", "1150.00"],
+                ]
+            ),
+        )
         await _confirm_sheets(client, case_id)
 
         view = await _mappings(client, case_id)
@@ -172,10 +185,14 @@ class TestRememberingTheLayout:
 
         async with SessionLocal() as session:
             stored = (
-                await session.execute(
-                    select(MappingProfile).where(MappingProfile.fingerprint == settled["fingerprint"])
+                (
+                    await session.execute(
+                        select(MappingProfile).where(MappingProfile.fingerprint == settled["fingerprint"])
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             if settled["complete"]:
                 assert stored, "a settled layout must be remembered"
                 assert stored[0].confirmed_by == "s.aljuhani@zatca.test"
@@ -210,9 +227,7 @@ class TestRememberingTheLayout:
 class TestTheLoopClosing:
     """The point of remembering: the same layout is never asked about twice."""
 
-    async def test_the_same_layout_resolves_itself_on_the_next_case(
-        self, client, case_id, case_payload
-    ):
+    async def test_the_same_layout_resolves_itself_on_the_next_case(self, client, case_id, case_payload):
         # First case: the mapper asks, the auditor answers, the layout is stored.
         await _upload(client, case_id, "SALES_REGISTER", "q1.xlsx", _book(AMBIGUOUS))
         await _confirm_sheets(client, case_id)
@@ -230,8 +245,10 @@ class TestTheLoopClosing:
 
         # Second case, same export, different quarter. Nothing is asked.
         later = (await client.post("/api/cases", json=case_payload)).json()["id"]
-        rows = [AMBIGUOUS[0], ["SI-0101", "2025-04-02", "3087654321", "300000000000003",
-                               "500.00", "75.00", "575.00"]]
+        rows = [
+            AMBIGUOUS[0],
+            ["SI-0101", "2025-04-02", "3087654321", "300000000000003", "500.00", "75.00", "575.00"],
+        ]
         await _upload(client, later, "SALES_REGISTER", "q2.xlsx", _book(rows))
         await _confirm_sheets(client, later)
 
@@ -253,8 +270,7 @@ class TestTheLoopClosing:
         # The same export with a column inserted. The hash misses, so it asks.
         moved = [
             ["Invoice No.", "Branch", "Invoice Date", "Tax Number", "VAT Number", "Net", "VAT", "Total"],
-            ["SI-0101", "Riyadh", "2025-04-02", "3087654321", "300000000000003",
-             "500.00", "75.00", "575.00"],
+            ["SI-0101", "Riyadh", "2025-04-02", "3087654321", "300000000000003", "500.00", "75.00", "575.00"],
         ]
         later = (await client.post("/api/cases", json=case_payload)).json()["id"]
         await _upload(client, later, "SALES_REGISTER", "q2.xlsx", _book(moved))
@@ -413,9 +429,7 @@ class TestTheAnswerReachesTheFile:
         assert not after["parse_error"]
         assert after["sheets"], "the file is still on the case"
 
-    async def test_a_half_settled_mapping_is_kept_rather_than_re_asked_from_scratch(
-        self, client, case_id
-    ):
+    async def test_a_half_settled_mapping_is_kept_rather_than_re_asked_from_scratch(self, client, case_id):
         """Confirming one of two open fields does not make the file readable -
         the other is still open - and must not throw away the answer given."""
         kind = "TRIAL_BALANCE"

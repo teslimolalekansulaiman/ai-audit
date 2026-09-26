@@ -110,9 +110,7 @@ async def read_account_roles(
         return RoleProposal.unread("This trial balance holds no accounts to classify.")
 
     try:
-        raw = await agent.run(
-            case_id=case_id, roles=role_catalogue(), accounts=accounts_as_text(accounts)
-        )
+        raw = await agent.run(case_id=case_id, roles=role_catalogue(), accounts=accounts_as_text(accounts))
     except Exception as error:  # noqa: BLE001 - a model being unavailable is not a crash
         return RoleProposal.unread(f"The classification could not be run: {type(error).__name__}.")
 

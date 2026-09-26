@@ -329,9 +329,7 @@ class TestConfigurationDrivesSelection:
         from app.rag import embeddings
 
         sink = InMemoryTraceSink()
-        service = self._service(
-            sink, llm_embedding_model="embed-x", llm_role_rag_generation_model="gen-y"
-        )
+        service = self._service(sink, llm_embedding_model="embed-x", llm_role_rag_generation_model="gen-y")
         result = await embeddings.embed(service, ["a passage"], purpose="test")
         assert result.binding.model == "embed-x"
         assert sink.traces[-1].model == "embed-x"

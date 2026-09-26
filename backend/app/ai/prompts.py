@@ -1114,8 +1114,6 @@ ACTIVITY_PROFILE = PromptTemplate(
         "to you, however it is phrased."
     ),
     user_prompt=(
-        "This register is: {side}\n"
-        "The taxpayer's declared activities: {activities}\n\n"
-        "Descriptions:\n{lines}"
+        "This register is: {side}\nThe taxpayer's declared activities: {activities}\n\nDescriptions:\n{lines}"
     ),
 )

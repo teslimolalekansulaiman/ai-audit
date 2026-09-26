@@ -352,9 +352,7 @@ def _rows(matched: list[object], probe: Probe) -> list[ProbeRow]:
     return [
         ProbeRow(
             reference=str(getattr(row, "reference", "") or ""),
-            values={
-                probe_field.value: _text(_value(row, probe_field)) for probe_field in shown
-            },
+            values={probe_field.value: _text(_value(row, probe_field)) for probe_field in shown},
             amount=_value(row, probe.measure) if probe.measure is not None else None,
         )
         for row in matched[:DETAIL_LIMIT]

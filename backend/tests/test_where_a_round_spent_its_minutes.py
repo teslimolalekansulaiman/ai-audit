@@ -78,8 +78,7 @@ def test_finishing_twice_does_not_stretch_the_last_phase() -> None:
 
     progress.finish(case_id)
     assert progress.elapsed(case_id) == stamped, (
-        "A second finish re-stamped the end, so the last phase absorbed the "
-        "time between the two calls."
+        "A second finish re-stamped the end, so the last phase absorbed the time between the two calls."
     )
 
 

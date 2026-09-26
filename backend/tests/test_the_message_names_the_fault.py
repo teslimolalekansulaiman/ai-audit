@@ -87,9 +87,7 @@ class TestNothingAtAll:
 class TestItReachesTheAgents:
     """The two places that raise, and the clause that is gone from both."""
 
-    @pytest.mark.parametrize(
-        "module", ["app.ai.investigator", "app.investigation.coordinator"]
-    )
+    @pytest.mark.parametrize("module", ["app.ai.investigator", "app.investigation.coordinator"])
     def test_the_guess_is_no_longer_in_the_source(self, module):
         import importlib
         import inspect

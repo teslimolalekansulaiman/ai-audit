@@ -120,13 +120,7 @@ class TestTheNetVatPositionInTheBooks:
         return vat_return(vats={"net_vat_due": D(net)})
 
     def test_a_stated_net_account_is_read_directly(self):
-        books = ledger(
-            [
-                account(
-                    "2400", "VAT payable", credit=D("850.00"), role=AccountRole.VAT_PAYABLE
-                )
-            ]
-        )
+        books = ledger([account("2400", "VAT payable", credit=D("850.00"), role=AccountRole.VAT_PAYABLE)])
         found = _result(
             run(case(returned=self._returned("850.00"), books=books)),
             ReconciliationKind.BOOKS_NET_VAT,
@@ -192,9 +186,7 @@ class TestTheNetVatPositionInTheBooks:
         assert found.status is ReconciliationStatus.MATCHED
 
     def test_a_chart_with_no_vat_accounts_at_all_draws_nothing(self):
-        books = ledger(
-            [account("4000", "Sales", credit=D("1000.00"), role=AccountRole.REVENUE_TRADING)]
-        )
+        books = ledger([account("4000", "Sales", credit=D("1000.00"), role=AccountRole.REVENUE_TRADING)])
         found = _result(
             run(case(returned=self._returned("850.00"), books=books)),
             ReconciliationKind.BOOKS_NET_VAT,
@@ -202,12 +194,8 @@ class TestTheNetVatPositionInTheBooks:
         assert found.status is ReconciliationStatus.NOT_RUN
 
     def test_a_return_stating_no_net_figure_declines_rather_than_reading_zero(self):
-        books = ledger(
-            [account("2400", "VAT payable", credit=D("850.00"), role=AccountRole.VAT_PAYABLE)]
-        )
-        found = _result(
-            run(case(returned=vat_return(), books=books)), ReconciliationKind.BOOKS_NET_VAT
-        )
+        books = ledger([account("2400", "VAT payable", credit=D("850.00"), role=AccountRole.VAT_PAYABLE)])
+        found = _result(run(case(returned=vat_return(), books=books)), ReconciliationKind.BOOKS_NET_VAT)
         assert found.status is ReconciliationStatus.NOT_RUN
 
 
@@ -265,9 +253,7 @@ class TestEveryPopulationIsValuedByItsOwnColumns:
         assert "period's movement" in says
 
     def test_accounts_fall_back_to_the_change_in_balance_and_say_so(self):
-        amount, _, says = sweep._account_money(
-            [_ledger_row(opening=D("1000.00"), closing=D("4000.00"))]
-        )
+        amount, _, says = sweep._account_money([_ledger_row(opening=D("1000.00"), closing=D("4000.00"))])
         assert amount == D("3000.00")
         assert "change in each account's balance" in says
 
@@ -276,9 +262,11 @@ class TestEveryPopulationIsValuedByItsOwnColumns:
         for and found to be nil. On a trial balance it means the file has no
         such column, which is a different statement entirely."""
         for money in (sweep._bank_money, sweep._account_money):
-            _, tax, says = money([_ledger_row(debit=D("1.00"))] if money is sweep._account_money else [
-                SimpleNamespace(deposit_amount=D("1.00"), withdrawal_amount=None)
-            ])
+            _, tax, says = money(
+                [_ledger_row(debit=D("1.00"))]
+                if money is sweep._account_money
+                else [SimpleNamespace(deposit_amount=D("1.00"), withdrawal_amount=None)]
+            )
             assert tax == D("0.00")
             assert "not a measurement" in says, says
 
@@ -301,9 +289,7 @@ class TestQuantifyReadsTheRightTable:
             criteria="accounts recording goods given away",
             dataset=DatasetKind.TRIAL_BALANCE.value,
         )
-        verdicts = [
-            LineVerdict(row_id=accounts[0].id, ref="5800", label=Label.ENGAGES, reason="gifts")
-        ]
+        verdicts = [LineVerdict(row_id=accounts[0].id, ref="5800", label=Label.ENGAGES, reason="gifts")]
         measured = await sweep.quantify(session, candidate, verdicts)
         assert measured.amount == D("40000.00")
         assert measured.valued_on, "a figure with no stated basis is a figure nobody can read"

@@ -26,9 +26,7 @@ def build_bridges(ctx: RuleContext) -> list[Result]:
     return run(ctx)
 
 
-async def persist_bridges(
-    session: AsyncSession, round_: InvestigationRound, results: list[Result]
-) -> int:
+async def persist_bridges(session: AsyncSession, round_: InvestigationRound, results: list[Result]) -> int:
     """Stores each result and its explanation lines.
 
     Only structural differences the engine can prove are written as explained.

@@ -290,9 +290,7 @@ class LLMSettings(BaseSettings):
                 api_key=self._resolve_secret(self.anthropic_api_key, self.anthropic_api_key_env),
                 headers={
                     str(k): str(v)
-                    for k, v in _parse_json_mapping(
-                        self.anthropic_headers, "ANTHROPIC_HEADERS"
-                    ).items()
+                    for k, v in _parse_json_mapping(self.anthropic_headers, "ANTHROPIC_HEADERS").items()
                 },
             )
 
@@ -374,9 +372,7 @@ class LLMSettings(BaseSettings):
             api_version=self.embedding_api_version or None,
             headers={
                 str(k): str(v)
-                for k, v in _parse_json_mapping(
-                    self.embedding_headers, "EMBEDDING_HEADERS"
-                ).items()
+                for k, v in _parse_json_mapping(self.embedding_headers, "EMBEDDING_HEADERS").items()
             },
         )
 
@@ -464,9 +460,7 @@ class LLMSettings(BaseSettings):
             capabilities=capabilities,
             temperature=override.get("temperature", self.llm_temperature),
             # Blank is absence, not an empty value to send.
-            reasoning_effort=(
-                str(override.get("reasoning_effort", self.llm_reasoning_effort) or "") or None
-            ),
+            reasoning_effort=(str(override.get("reasoning_effort", self.llm_reasoning_effort) or "") or None),
             max_output_tokens=override.get("max_output_tokens", self.llm_max_output_tokens),
             timeout_seconds=float(override.get("timeout_seconds", self.llm_timeout_seconds)),
             max_retries=int(override.get("max_retries", self.llm_max_retries)),

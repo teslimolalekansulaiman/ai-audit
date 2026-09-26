@@ -235,8 +235,4 @@ def _missing(table: ParsedTable) -> list[str]:
     # every time would put four permanent entries on a screen whose whole
     # purpose is to say what is unusual about this file.
     unexpected = {f.name for f in schema_for(table.kind) if not f.expected}
-    return [
-        b.field
-        for b in table.mapping.bindings
-        if b.column_index is None and b.field not in unexpected
-    ]
+    return [b.field for b in table.mapping.bindings if b.column_index is None and b.field not in unexpected]

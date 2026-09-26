@@ -146,8 +146,7 @@ async def test_no_finding_claims_a_test_that_did_not_run(client, case_id, pack):
         ran = any(prediction["ran"] for prediction in finding["predictions"])
         if not ran:
             assert finding["evidenceGrade"] == "UNTESTED", (
-                f"'{finding['title']}' is graded {finding['evidenceGrade']} "
-                "but no test was executed for it"
+                f"'{finding['title']}' is graded {finding['evidenceGrade']} but no test was executed for it"
             )
 
 

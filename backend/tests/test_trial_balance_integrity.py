@@ -303,9 +303,9 @@ class TestWhatIsDeliberatelyNotDecidedHere:
         of a keyword matcher over account names is the defect."""
         from pathlib import Path as _Path
 
-        source = (
-            _Path(__file__).resolve().parents[1] / "app" / "rules" / "trial_balance.py"
-        ).read_text(encoding="utf-8")
+        source = (_Path(__file__).resolve().parents[1] / "app" / "rules" / "trial_balance.py").read_text(
+            encoding="utf-8"
+        )
         assert ".matches(" not in source and ".find(" not in source, (
             "a check here reached for the keyword account matcher. It exists for the "
             "reconciliations an auditor has already mapped, not for deciding the mapping."

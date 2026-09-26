@@ -145,9 +145,7 @@ class TestIngestion:
         """Nothing indexed is left unsearchable. The stand-in is patched out
         rather than the assertion weakened: this is the contract that matters
         the moment a deployment configures an embedding model."""
-        monkeypatch.setattr(
-            type(llm), "embeddings_are_representative", property(lambda self: True)
-        )
+        monkeypatch.setattr(type(llm), "embeddings_are_representative", property(lambda self: True))
         await loaded(session, llm)
         from sqlalchemy import func, select
 
@@ -175,12 +173,8 @@ class TestIngestion:
         assert report["embedded"] == 0 and report["skipped"] > 0
         assert "article number" in report["reason"]
 
-    async def test_re_embedding_is_a_no_op_when_nothing_is_missing(
-        self, session, llm, loaded, monkeypatch
-    ):
-        monkeypatch.setattr(
-            type(llm), "embeddings_are_representative", property(lambda self: True)
-        )
+    async def test_re_embedding_is_a_no_op_when_nothing_is_missing(self, session, llm, loaded, monkeypatch):
+        monkeypatch.setattr(type(llm), "embeddings_are_representative", property(lambda self: True))
         await loaded(session, llm)
         assert (await ingestion.embed_corpus(session, llm))["embedded"] == 0
 

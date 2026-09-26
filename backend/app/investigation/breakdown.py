@@ -136,9 +136,7 @@ async def figure_breakdown(
 ) -> Breakdown | None:
     """What one figure of one bridge is made of, for the round that built it."""
     record = await session.scalar(
-        select(Reconciliation).where(
-            Reconciliation.round_id == round_.id, Reconciliation.kind == kind
-        )
+        select(Reconciliation).where(Reconciliation.round_id == round_.id, Reconciliation.kind == kind)
     )
     if record is None:
         return None
@@ -187,8 +185,7 @@ def _unexplained(record: Reconciliation) -> Breakdown:
     declared = record.declared
     reconstructed = record.reconstructed
     working = (
-        f"{declared} declared less {reconstructed} reconstructed less {record.explained} "
-        f"explained."
+        f"{declared} declared less {reconstructed} reconstructed less {record.explained} explained."
         if declared is not None and reconstructed is not None
         else "One side of this comparison is not present, so no residual can be stated."
     )
@@ -207,27 +204,27 @@ def _unexplained(record: Reconciliation) -> Breakdown:
     )
 
 
-async def _declared(
-    session: AsyncSession, round_: InvestigationRound, record: Reconciliation
-) -> Breakdown:
+async def _declared(session: AsyncSession, round_: InvestigationRound, record: Reconciliation) -> Breakdown:
     source = BRIDGE_SOURCES.get(record.kind)
     dataset_id = await _round_dataset(session, round_, "VAT_RETURN")
     boxes: tuple[BreakdownBox, ...] = ()
 
     if dataset_id is not None and source is not None and source.boxes:
         found = (
-            await session.execute(
-                select(VatReturnBox).where(
-                    VatReturnBox.dataset_id == dataset_id,
-                    VatReturnBox.box_key.in_(source.boxes),
+            (
+                await session.execute(
+                    select(VatReturnBox).where(
+                        VatReturnBox.dataset_id == dataset_id,
+                        VatReturnBox.box_key.in_(source.boxes),
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         order = {key: index for index, key in enumerate(source.boxes)}
         boxes = tuple(
-            BreakdownBox(
-                box_code=box.box_code, label=box.label, amount=box.amount, vat=box.vat
-            )
+            BreakdownBox(box_code=box.box_code, label=box.label, amount=box.amount, vat=box.vat)
             for box in sorted(found, key=lambda b: order.get(b.box_key, 99))
         )
 
@@ -275,17 +272,17 @@ async def _reconstructed(
             basis="The register this figure was summed from is no longer attached to the case.",
         )
 
-    counterpart_field = (
-        "vat_charged" if source.field == "amount_excl_vat" else "amount_excl_vat"
-    )
+    counterpart_field = "vat_charged" if source.field == "amount_excl_vat" else "amount_excl_vat"
     column = getattr(RegisterRow, source.field)
     rows = (
-        await session.execute(
-            select(RegisterRow).where(
-                RegisterRow.dataset_id == dataset_id, column.is_not(None)
+        (
+            await session.execute(
+                select(RegisterRow).where(RegisterRow.dataset_id == dataset_id, column.is_not(None))
             )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
 
     # Largest first: a difference is nearly always found at the top of this
     # list, and an auditor reading down it stops as soon as they recognise the
@@ -308,13 +305,8 @@ async def _reconstructed(
     )
 
     capped = len(rows) > LINE_LIMIT
-    basis = (
-        f"Summed over {len(rows)} line(s) of the register, largest first."
-        + (
-            f" The {LINE_LIMIT} largest are listed; every line is counted in the total."
-            if capped
-            else ""
-        )
+    basis = f"Summed over {len(rows)} line(s) of the register, largest first." + (
+        f" The {LINE_LIMIT} largest are listed; every line is counted in the total." if capped else ""
     )
     return Breakdown(
         kind=record.kind,
@@ -329,9 +321,7 @@ async def _reconstructed(
     )
 
 
-async def _round_dataset(
-    session: AsyncSession, round_: InvestigationRound, kind: str
-) -> uuid.UUID | None:
+async def _round_dataset(session: AsyncSession, round_: InvestigationRound, kind: str) -> uuid.UUID | None:
     """The dataset version this round actually ran against.
 
     Pinned rather than current. A register replaced since the round was run

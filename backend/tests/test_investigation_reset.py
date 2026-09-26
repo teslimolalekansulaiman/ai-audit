@@ -26,9 +26,7 @@ async def _upload(client, case_id, kind, name, data):
 
 
 async def _run_round(client, case_id, trigger="INITIAL"):
-    response = await client.post(
-        f"/api/cases/{case_id}/investigation/rounds", json={"trigger": trigger}
-    )
+    response = await client.post(f"/api/cases/{case_id}/investigation/rounds", json={"trigger": trigger})
     assert response.status_code == 201, response.text
     return response.json()
 
@@ -129,8 +127,6 @@ class TestRunningAgainAfterwards:
 
 class TestAnUnknownCase:
     async def test_it_is_a_404_rather_than_a_silent_success(self, client):
-        response = await client.delete(
-            "/api/cases/00000000-0000-0000-0000-000000000000/investigation/rounds"
-        )
+        response = await client.delete("/api/cases/00000000-0000-0000-0000-000000000000/investigation/rounds")
 
         assert response.status_code == 404

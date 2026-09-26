@@ -17,9 +17,7 @@ pytestmark = pytest.mark.anyio
 
 
 async def open_figure(client, case_id: str, kind: str, figure: str):
-    response = await client.get(
-        f"/api/cases/{case_id}/investigation/reconciliation/{kind}/{figure}"
-    )
+    response = await client.get(f"/api/cases/{case_id}/investigation/reconciliation/{kind}/{figure}")
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -54,9 +52,7 @@ class TestReconstructed:
         assert found["source"] == BreakdownSource.ROWS.value
         assert found["lines"]
 
-    async def test_it_states_the_whole_population_not_just_the_listed_part(
-        self, client, investigated
-    ):
+    async def test_it_states_the_whole_population_not_just_the_listed_part(self, client, investigated):
         """A capped list read as the whole population is how a total gets misread."""
         found = await open_figure(client, investigated, "OUTPUT_VAT", "reconstructed")
         assert found["line_count"] >= len(found["lines"])
@@ -86,9 +82,7 @@ class TestReconstructed:
         assert found["lines"] == []
         assert "Open either side" in found["basis"]
 
-    async def test_the_base_and_the_tax_of_one_side_read_different_columns(
-        self, client, investigated
-    ):
+    async def test_the_base_and_the_tax_of_one_side_read_different_columns(self, client, investigated):
         """A register line contributes its net to one bridge and its VAT to another."""
         base = await open_figure(client, investigated, "SALES", "reconstructed")
         tax = await open_figure(client, investigated, "OUTPUT_VAT", "reconstructed")
@@ -111,9 +105,7 @@ class TestExplained:
         found = await open_figure(client, investigated, "INPUT_VAT", "explained")
         assert "compliant importer" in found["basis"]
 
-    async def test_nothing_explained_says_so_rather_than_showing_an_empty_list(
-        self, client, investigated
-    ):
+    async def test_nothing_explained_says_so_rather_than_showing_an_empty_list(self, client, investigated):
         found = await open_figure(client, investigated, "OUTPUT_VAT", "explained")
         assert found["items"] == []
         assert "Nothing structural accounts" in found["basis"]
@@ -142,22 +134,17 @@ class TestUnexplained:
 class TestWhatCannotBeOpened:
     async def test_a_bridge_the_round_never_built_is_not_found(self, client, investigated):
         response = await client.get(
-            f"/api/cases/{investigated}/investigation/reconciliation/PURCHASE/declared"
-            "?round=99"
+            f"/api/cases/{investigated}/investigation/reconciliation/PURCHASE/declared?round=99"
         )
         assert response.status_code == 404
 
     async def test_an_unknown_figure_is_rejected_rather_than_guessed(self, client, investigated):
-        response = await client.get(
-            f"/api/cases/{investigated}/investigation/reconciliation/SALES/whatever"
-        )
+        response = await client.get(f"/api/cases/{investigated}/investigation/reconciliation/SALES/whatever")
         assert response.status_code == 422
 
     async def test_a_case_with_no_round_says_so(self, client, case_payload):
         created = (await client.post("/api/cases", json=case_payload)).json()
-        response = await client.get(
-            f"/api/cases/{created['id']}/investigation/reconciliation/SALES/declared"
-        )
+        response = await client.get(f"/api/cases/{created['id']}/investigation/reconciliation/SALES/declared")
         assert response.status_code == 404
         assert "No investigation round" in response.json()["detail"]
 

@@ -134,8 +134,9 @@ class TestWhatMustStillGoThrough:
         claim stands - the same exemption the confirmation check makes.
         """
         assert DocumentKind.OTHER not in VERIFIABLE
-        assert not _held(book("Sheet1", [["Clause", "Wording"], ["1", "The parties agree"]]),
-                         DocumentKind.OTHER)
+        assert not _held(
+            book("Sheet1", [["Clause", "Wording"], ["1", "The parties agree"]]), DocumentKind.OTHER
+        )
 
 
 class TestTheLoudVersionStillWorks:
@@ -154,9 +155,7 @@ class TestLookedAndFoundNothingIsNotDidNotLook:
     whether a document is filed."""
 
     async def test_an_unreadable_sheet_is_unsupported_not_unverified(self):
-        report = check_consistency(
-            "Sheet1", [["Clause", "Wording"], ["1", "x"]], DocumentKind.SALES_REGISTER
-        )
+        report = check_consistency("Sheet1", [["Clause", "Wording"], ["1", "x"]], DocumentKind.SALES_REGISTER)
 
         assert report.verdict is Consistency.UNSUPPORTED
         assert report.blocks
@@ -193,9 +192,7 @@ class TestOneScorerNotTwo:
         found = classify_sheet("Sheet1", SALES_ROWS)
         report = check_consistency("Sheet1", SALES_ROWS, DocumentKind.SALES_REGISTER)
 
-        assert (DocumentKind.SALES_REGISTER in found.supports) == (
-            report.verdict is Consistency.CONSISTENT
-        )
+        assert (DocumentKind.SALES_REGISTER in found.supports) == (report.verdict is Consistency.CONSISTENT)
 
     async def test_support_is_the_bar_the_confirmation_check_declares(self):
         assert SUPPORTED == 0.30

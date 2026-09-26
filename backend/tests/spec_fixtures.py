@@ -205,9 +205,7 @@ def declaration(number="BAY-0001", **kwargs) -> CustomsLineView:
     return CustomsLineView(**defaults)
 
 
-def customs_register(
-    lines, kind=DatasetKind.CUSTOMS_IMPORT, *, missing=(), unmapped=()
-) -> CustomsView:
+def customs_register(lines, kind=DatasetKind.CUSTOMS_IMPORT, *, missing=(), unmapped=()) -> CustomsView:
     lines = list(lines)
     return CustomsView(
         dataset_id=None,
@@ -305,9 +303,7 @@ def case(
             statement if isinstance(statement, BankView) else bank(statement)
         )
     if books is not None:
-        datasets[DatasetKind.TRIAL_BALANCE] = (
-            books if isinstance(books, LedgerView) else ledger(books)
-        )
+        datasets[DatasetKind.TRIAL_BALANCE] = books if isinstance(books, LedgerView) else ledger(books)
     if declarations is not None:
         datasets[DatasetKind.CUSTOMS_IMPORT] = (
             declarations if isinstance(declarations, CustomsView) else import_register(declarations)

@@ -193,9 +193,7 @@ def _test(
     #    it is a timing question, not a missing-income question, and the two
     #    are answered by different requests to the taxpayer.
     outside = [
-        r
-        for r in rows
-        if r.invoice_date is not None and not (period_from <= r.invoice_date <= period_to)
+        r for r in rows if r.invoice_date is not None and not (period_from <= r.invoice_date <= period_to)
     ]
     if outside and _closes(_sum(outside, tax=tax), gap):
         earliest = min(r.invoice_date for r in outside if r.invoice_date)
@@ -261,10 +259,7 @@ def _test(
             if _closes(_sum(pair, tax=tax), gap):
                 return Attribution(
                     basis="DOCUMENTS",
-                    reading=(
-                        f"Two transactions together account for the whole difference: "
-                        f"{_named(pair)}."
-                    ),
+                    reading=(f"Two transactions together account for the whole difference: {_named(pair)}."),
                     closes_gap=True,
                     count=2,
                     contributors=[_contributor(r) for r in pair],

@@ -27,7 +27,7 @@ AR = {
     "6": "إجمالي المبيعات",
     "7.1": "المشتريات الخاضعة للنسبة الأساسية (15%)",
     "12": "إجمالي المشتريات",
-    "16": "صافي الضريبة المستحقة (أو المستردة)"
+    "16": "صافي الضريبة المستحقة (أو المستردة)",
 }
 
 
@@ -380,8 +380,6 @@ class TestALineNoBoxClaimed:
         cover, and its figure then sits in no box - out of every reconciliation,
         with the difference reported as the taxpayer's."""
         rows = [*ENGLISH_ROWS, ("", "Widget levy recovered from agents", 12000.0, 1800.0)]
-        parsed = parse_vat_return(
-            build(rows, label_col=1, number_col=0, amount_col=2, vat_col=3)
-        )
+        parsed = parse_vat_return(build(rows, label_col=1, number_col=0, amount_col=2, vat_col=3))
         assert parsed.error is None, "the return itself was read"
         assert "Widget levy recovered from agents" in parsed.unmatched_rows

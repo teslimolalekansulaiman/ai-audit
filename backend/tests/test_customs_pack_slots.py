@@ -91,9 +91,7 @@ class TestTheSlotIsThereBeforeAnythingIsAttached:
 
 
 class TestWhatTheSlotReportsOnceFilled:
-    async def test_the_declarations_are_parsed_and_totalled(
-        self, client, case_id, imports_workbook
-    ):
+    async def test_the_declarations_are_parsed_and_totalled(self, client, case_id, imports_workbook):
         await _attach(client, case_id, imports_workbook)
         slot = _slot(await _summary(client, case_id))
         assert slot["status"] == "VALIDATED"
@@ -141,8 +139,23 @@ class TestWhatTheSlotReportsOnceFilled:
                 ],
                 [
                     [
-                        "BAY-1", 300, "2025-02-03", "1446/08/04", "Widgets Co", "300000000000003",
-                        "DE", "SA", "Machine", "8477.10", 25, "SAR", 1300, 1280, 100000, 0, 15000,
+                        "BAY-1",
+                        300,
+                        "2025-02-03",
+                        "1446/08/04",
+                        "Widgets Co",
+                        "300000000000003",
+                        "DE",
+                        "SA",
+                        "Machine",
+                        "8477.10",
+                        25,
+                        "SAR",
+                        1300,
+                        1280,
+                        100000,
+                        0,
+                        15000,
                     ]
                 ],
             ),
@@ -153,13 +166,9 @@ class TestWhatTheSlotReportsOnceFilled:
 
 
 class TestTheValidationScreen:
-    async def test_the_import_checks_report_under_their_own_heading(
-        self, client, case_id, imports_workbook
-    ):
+    async def test_the_import_checks_report_under_their_own_heading(self, client, case_id, imports_workbook):
         await _attach(client, case_id, imports_workbook)
-        created = await client.post(
-            f"/api/cases/{case_id}/investigation/rounds", json={"trigger": "INITIAL"}
-        )
+        created = await client.post(f"/api/cases/{case_id}/investigation/rounds", json={"trigger": "INITIAL"})
         assert created.status_code == 201, created.text
 
         body = (await client.get(f"/api/cases/{case_id}/investigation/validation")).json()
@@ -242,13 +251,9 @@ class TestTheExportSlot:
         assert "import_vat" not in slot["missing_fields"]
         assert "customs_duty" not in slot["missing_fields"]
 
-    async def test_the_export_checks_report_under_their_own_heading(
-        self, client, case_id, exports_workbook
-    ):
+    async def test_the_export_checks_report_under_their_own_heading(self, client, case_id, exports_workbook):
         await _attach(client, case_id, exports_workbook, "CUSTOMS_EXPORT")
-        created = await client.post(
-            f"/api/cases/{case_id}/investigation/rounds", json={"trigger": "INITIAL"}
-        )
+        created = await client.post(f"/api/cases/{case_id}/investigation/rounds", json={"trigger": "INITIAL"})
         assert created.status_code == 201, created.text
 
         body = (await client.get(f"/api/cases/{case_id}/investigation/validation")).json()
@@ -320,15 +325,11 @@ class TestTheTrialBalanceSlot:
         """Opening, movement and closing are three different questions, and the
         checks that ask them read three different pairs of columns."""
         await _attach(client, case_id, trial_balance_workbook, "TRIAL_BALANCE")
-        created = await client.post(
-            f"/api/cases/{case_id}/investigation/rounds", json={"trigger": "INITIAL"}
-        )
+        created = await client.post(f"/api/cases/{case_id}/investigation/rounds", json={"trigger": "INITIAL"})
         assert created.status_code == 201, created.text
 
         body = (await client.get(f"/api/cases/{case_id}/investigation/exceptions?phase=1")).json()
-        coverage = next(
-            entry for entry in body["coverage"] if entry["document"] == "TRIAL_BALANCE"
-        )
+        coverage = next(entry for entry in body["coverage"] if entry["document"] == "TRIAL_BALANCE")
         states = {field["name"]: field["state"] for field in coverage["fields"]}
         assert states["opening_debit"] == "COMPLETE"
         assert states["period_debit"] == "COMPLETE"
@@ -422,9 +423,7 @@ class TestTheBankAndLedgerChecksReachTheScreen:
 
     async def test_the_bank_checks_report_under_their_own_heading(self, client, case_id):
         await _attach(client, case_id, _sheet("Statement", BANK_ROWS), "BANK_STATEMENT")
-        created = await client.post(
-            f"/api/cases/{case_id}/investigation/rounds", json={"trigger": "INITIAL"}
-        )
+        created = await client.post(f"/api/cases/{case_id}/investigation/rounds", json={"trigger": "INITIAL"})
         assert created.status_code == 201, created.text
 
         body = (await client.get(f"/api/cases/{case_id}/investigation/validation")).json()
@@ -433,9 +432,7 @@ class TestTheBankAndLedgerChecksReachTheScreen:
         codes = {result["rule_code"] for result in section["results"]}
         assert {"BNK-STR-001", "BNK-PER-001", "BNK-BAL-001", "BNK-DUP-001"} <= codes
 
-    async def test_a_statement_stating_no_balances_declines_rather_than_passing(
-        self, client, case_id
-    ):
+    async def test_a_statement_stating_no_balances_declines_rather_than_passing(self, client, case_id):
         """A green tick against a file that never stated a balance would be the
         false pass the engine exists to prevent."""
         await _attach(client, case_id, _sheet("Statement", BANK_ROWS), "BANK_STATEMENT")
@@ -451,9 +448,7 @@ class TestTheBankAndLedgerChecksReachTheScreen:
         self, client, case_id, trial_balance_workbook
     ):
         await _attach(client, case_id, trial_balance_workbook, "TRIAL_BALANCE")
-        created = await client.post(
-            f"/api/cases/{case_id}/investigation/rounds", json={"trigger": "INITIAL"}
-        )
+        created = await client.post(f"/api/cases/{case_id}/investigation/rounds", json={"trigger": "INITIAL"})
         assert created.status_code == 201, created.text
 
         body = (await client.get(f"/api/cases/{case_id}/investigation/validation")).json()
@@ -501,19 +496,21 @@ class TestTheBankAndLedgerChecksReachTheScreen:
         from app.investigation.models import RuleException, RuleResult
 
         await _attach(client, case_id, trial_balance_workbook, "TRIAL_BALANCE")
-        created = await client.post(
-            f"/api/cases/{case_id}/investigation/rounds", json={"trigger": "INITIAL"}
-        )
+        created = await client.post(f"/api/cases/{case_id}/investigation/rounds", json={"trigger": "INITIAL"})
         assert created.status_code == 201, created.text
 
         async with SessionLocal() as session:
             rows = (
-                await session.execute(
-                    select(RuleException)
-                    .join(RuleResult, RuleResult.id == RuleException.rule_result_id)
-                    .where(RuleResult.rule_code.startswith("TB-"))
+                (
+                    await session.execute(
+                        select(RuleException)
+                        .join(RuleResult, RuleResult.id == RuleException.rule_result_id)
+                        .where(RuleResult.rule_code.startswith("TB-"))
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             assert rows, "the trial balance checks recorded no exception to test this on"
             assert all(row.register_row_id is None for row in rows), (
                 "an exception about a trial balance account claimed a register row behind it"

@@ -48,9 +48,21 @@ class TestNoTaxpayerInTheEngine:
     #: Names, sectors and systems that reached us through a sample file. Any of
     #: these in a rule literal means a rule was tuned to one taxpayer.
     FORBIDDEN = (
-        "qassim", "dairy", "riyadh retail", "faisaliah", "madinah hospitality",
-        "school", "مدرسة", "kindergarten", "رياض الأطفال",
-        "sap", "oracle", "quickbooks", "xero", "zoho", "odoo",
+        "qassim",
+        "dairy",
+        "riyadh retail",
+        "faisaliah",
+        "madinah hospitality",
+        "school",
+        "مدرسة",
+        "kindergarten",
+        "رياض الأطفال",
+        "sap",
+        "oracle",
+        "quickbooks",
+        "xero",
+        "zoho",
+        "odoo",
     )
 
     @pytest.mark.parametrize("path", RULE_LAYER, ids=lambda p: p.name)
@@ -134,8 +146,7 @@ class TestAClosedListDeclaresItself:
         rows = [row(f"PI-{i}", description="مصاريف متنوعة") for i in range(10)]
         outcome = next(o for o in run(case(purchases=rows), only=["VAT-MATH-011"]).outcomes)
         assert outcome.status.value == "NOT_RUN", (
-            "a rule whose vocabulary matched nothing reported a verdict on rows it "
-            "never classified"
+            "a rule whose vocabulary matched nothing reported a verdict on rows it never classified"
         )
         assert outcome.skipped_reason
 
@@ -155,8 +166,7 @@ class TestAClosedListDeclaresItself:
         rows = [row(f"PI-{i}", description="مصاريف متنوعة") for i in range(10)]
         outcome = get_rule("PR-BLK-001").evaluate(case(purchases=rows))
         assert outcome.status.value == "NOT_RUN", (
-            "a rule whose vocabulary matched nothing reported a verdict on rows it "
-            "never classified"
+            "a rule whose vocabulary matched nothing reported a verdict on rows it never classified"
         )
         assert outcome.skipped_reason
 

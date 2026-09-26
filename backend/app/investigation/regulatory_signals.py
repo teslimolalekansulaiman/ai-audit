@@ -135,9 +135,7 @@ def _statement(candidate: RegulatoryCandidate) -> str:
         # that could not decide a third of what it read is a different claim
         # from one that decided all of it, and the count of engaged lines hides
         # the difference completely.
-        parts.append(
-            f". A further {unclear} line(s) could not be decided either way from their descriptions"
-        )
+        parts.append(f". A further {unclear} line(s) could not be decided either way from their descriptions")
     if candidate.valued_on and not candidate.vat_at_risk:
         # A population with no VAT column of its own. Said in the statement
         # rather than only in the detail, because the question sits in a list

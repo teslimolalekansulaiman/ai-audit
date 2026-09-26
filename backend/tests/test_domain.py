@@ -156,12 +156,7 @@ class TestTheUploadLimitIsOneNumber:
         # it is rendered into conf.d at container start so one image can serve
         # any environment. A test pointed at a rendered copy would be testing
         # whichever environment happened to produce it.
-        conf = (
-            Path(__file__).resolve().parents[2]
-            / "frontend"
-            / "templates"
-            / "default.conf.template"
-        )
+        conf = Path(__file__).resolve().parents[2] / "frontend" / "templates" / "default.conf.template"
         found = re.search(r"client_max_body_size\s+(\d+)([kmg])?;", conf.read_text(), re.I)
         assert found, f"{conf.name} sets no client_max_body_size, so the proxy allows 1 MB"
         scale = {"k": 1024, "m": 1024**2, "g": 1024**3}

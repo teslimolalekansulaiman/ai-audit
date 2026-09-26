@@ -191,9 +191,7 @@ class TestAskingTheModelRatherThanBelievingTheDeclaration:
     async def test_an_undeclared_capability_is_reported_without_a_call(self):
         """Nothing is asked, because nothing would ask: the stages refuse before
         reaching the model. The operator still gets told which knob to turn."""
-        probe = await probe_json(
-            service(llm_capabilities="temperature"), ModelRole.AUDIT_REASONING
-        )
+        probe = await probe_json(service(llm_capabilities="temperature"), ModelRole.AUDIT_REASONING)
         assert not probe.declared
         assert not probe.reached
         assert "LLM_CAPABILITIES" in probe.diagnosis

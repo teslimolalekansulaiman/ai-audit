@@ -287,8 +287,7 @@ def splits_for(
 
 def _fork(split: Split, held: set[DatasetKind], stored: dict[ReconciliationKind, Stored]) -> DrawnSplit:
     parts = tuple(
-        (name, _edge(split.whole, split.counterpart, kind, held, stored))
-        for name, kind in split.parts
+        (name, _edge(split.whole, split.counterpart, kind, held, stored)) for name, kind in split.parts
     )
     legs = tuple(leg for _, leg in parts)
     return DrawnSplit(

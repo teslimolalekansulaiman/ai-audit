@@ -420,6 +420,7 @@ class DescriptionSweepAgent(Agent):
     async def run(self, *, case_id: str, premise: str, limitation: str, lines: str) -> str:
         return await self._complete(case_id=case_id, premise=premise, limitation=limitation, lines=lines)
 
+
 class AnalyticalEnquiryAgent(Agent):
     """Asks what the figures themselves raise, with no rule in hand.
 
@@ -442,6 +443,4 @@ class AnalyticalEnquiryAgent(Agent):
     )
 
     async def run(self, *, case_id: str, figures: str, period: str, limit: str) -> str:
-        return await self._complete(
-            case_id=case_id, figures=figures, period=period, limit=limit
-        )
+        return await self._complete(case_id=case_id, figures=figures, period=period, limit=limit)

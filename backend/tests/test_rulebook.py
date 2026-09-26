@@ -193,9 +193,7 @@ class TestHowRequiredDocumentsAreRead:
     def test_it_reports_which_of_its_documents_it_actually_examined(self):
         """So a pass can be read as "clean" rather than "clean on what was there"."""
         dates = rulebook().get("DATA-011")
-        assert dates.applies_to({SALES, BANK}) == tuple(
-            sorted({SALES, BANK}, key=lambda k: k.value)
-        )
+        assert dates.applies_to({SALES, BANK}) == tuple(sorted({SALES, BANK}, key=lambda k: k.value))
         assert dates.applies_to({RETURN}) == ()
 
     def test_a_phase_two_rule_still_needs_all_of_them(self):

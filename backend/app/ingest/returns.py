@@ -221,9 +221,7 @@ def _label_column(rows: list[list[object]]) -> int:
     best, best_score = 0, 0
     for column in range(width):
         score = sum(
-            1
-            for row in rows
-            if column < len(row) and _match_by_words(to_text(row[column]) or "") is not None
+            1 for row in rows if column < len(row) and _match_by_words(to_text(row[column]) or "") is not None
         )
         if score > best_score:
             best, best_score = column, score

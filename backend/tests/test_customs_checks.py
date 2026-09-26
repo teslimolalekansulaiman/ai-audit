@@ -251,9 +251,7 @@ class TestTheCurrency:
 
 class TestTheBoundary:
     @pytest.mark.parametrize("prefix,slot,kind", DIRECTIONS)
-    def test_a_declaration_at_the_edge_is_a_measurement_and_never_a_failure(
-        self, prefix, slot, kind
-    ):
+    def test_a_declaration_at_the_edge_is_a_measurement_and_never_a_failure(self, prefix, slot, kind):
         lines = [_line("BAY-1", direction=prefix, declaration_date=date(2025, 3, 29))]
         outcome = _outcome(case(**_register(lines, slot, kind)), f"{prefix}-CUT-001")
         assert outcome.status is RuleStatus.PASSED, "an edge is not a finding"
@@ -261,9 +259,7 @@ class TestTheBoundary:
         assert "not a finding" in outcome.summary
 
     @pytest.mark.parametrize("prefix,slot,kind", DIRECTIONS)
-    def test_a_declaration_in_the_middle_of_the_period_is_not_near_an_edge(
-        self, prefix, slot, kind
-    ):
+    def test_a_declaration_in_the_middle_of_the_period_is_not_near_an_edge(self, prefix, slot, kind):
         lines = [_line("BAY-1", direction=prefix, declaration_date=date(2025, 2, 14))]
         outcome = _outcome(case(**_register(lines, slot, kind)), f"{prefix}-CUT-001")
         assert outcome.metrics["near_a_boundary"] == "0"

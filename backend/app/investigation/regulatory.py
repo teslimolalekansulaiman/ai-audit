@@ -48,8 +48,7 @@ async def corpus_name(session: AsyncSession) -> str | None:
     if not versions:
         return None
     titles = {
-        f"{version.document.short_title or version.document.title} "
-        f"({version.language}, v{version.version})"
+        f"{version.document.short_title or version.document.title} ({version.language}, v{version.version})"
         for version in versions
     }
     return "; ".join(sorted(titles))

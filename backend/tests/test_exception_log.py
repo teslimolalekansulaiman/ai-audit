@@ -74,9 +74,7 @@ class TestAnEmptyCase:
 
 
 class TestOneDocument:
-    async def test_uploading_a_sales_register_alone_starts_the_phase_one_rules(
-        self, client, case_id, pack
-    ):
+    async def test_uploading_a_sales_register_alone_starts_the_phase_one_rules(self, client, case_id, pack):
         await _upload(client, case_id, "SALES_REGISTER", "sales.xlsx", pack.sales_register)
         await _confirm(client, case_id)
 
@@ -84,9 +82,7 @@ class TestOneDocument:
         assert body["documents_held"] == ["SALES_REGISTER"]
         assert len(body["outcomes"]) >= 19, "a register alone should run most of phase 1"
 
-    async def test_a_rule_that_could_not_look_says_why_rather_than_passing(
-        self, client, case_id, pack
-    ):
+    async def test_a_rule_that_could_not_look_says_why_rather_than_passing(self, client, case_id, pack):
         await _upload(client, case_id, "SALES_REGISTER", "sales.xlsx", pack.sales_register)
         await _confirm(client, case_id)
 
@@ -410,9 +406,7 @@ class TestSignOff:
         """The same case with a round run, so there is something to confirm."""
         case_id, blocking = with_criticals
         assert (
-            await client.post(
-                f"/api/cases/{case_id}/investigation/rounds", json={"trigger": "INITIAL"}
-            )
+            await client.post(f"/api/cases/{case_id}/investigation/rounds", json={"trigger": "INITIAL"})
         ).status_code == 201
         return case_id, blocking
 
@@ -543,9 +537,7 @@ class TestSignOff:
         # Finalizing also needs a round to finalize; the gate is what is under
         # test, so the round is here to take the other reason off the table.
         assert (
-            await client.post(
-                f"/api/cases/{case_id}/investigation/rounds", json={"trigger": "INITIAL"}
-            )
+            await client.post(f"/api/cases/{case_id}/investigation/rounds", json={"trigger": "INITIAL"})
         ).status_code == 201
 
         blocked = (await client.get(f"/api/cases/{case_id}/investigation/outcome")).json()

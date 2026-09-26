@@ -90,23 +90,17 @@ async def _ledger_accounts(
     if dataset is None:
         return None, []
     rows = await session.execute(
-        select(LedgerAccount)
-        .where(LedgerAccount.dataset_id == dataset.id)
-        .order_by(LedgerAccount.row_number)
+        select(LedgerAccount).where(LedgerAccount.dataset_id == dataset.id).order_by(LedgerAccount.row_number)
     )
     return dataset, list(rows.scalars())
 
 
 async def _stored(session: AsyncSession, case_id: uuid.UUID) -> dict[str, CaseAccountRole]:
-    rows = await session.execute(
-        select(CaseAccountRole).where(CaseAccountRole.case_id == case_id)
-    )
+    rows = await session.execute(select(CaseAccountRole).where(CaseAccountRole.case_id == case_id))
     return {row.account_code: row for row in rows.scalars()}
 
 
-async def _remembered(
-    session: AsyncSession, taxpayer_id: uuid.UUID
-) -> dict[str, TaxpayerAccountRole]:
+async def _remembered(session: AsyncSession, taxpayer_id: uuid.UUID) -> dict[str, TaxpayerAccountRole]:
     rows = await session.execute(
         select(TaxpayerAccountRole).where(TaxpayerAccountRole.taxpayer_id == taxpayer_id)
     )
@@ -214,21 +208,15 @@ async def propose(
         if stated is not None:
             row.proposed_role = stated
             row.proposed_from = RoleSource.FILE
-            row.proposed_reason = (
-                f"The trial balance states this account's type as {account.account_type!r}."
-            )
+            row.proposed_reason = f"The trial balance states this account's type as {account.account_type!r}."
             continue
 
         to_read.append(
-            AccountToClassify(
-                code=code, name=name, stated_type=(account.account_type or "").strip()
-            )
+            AccountToClassify(code=code, name=name, stated_type=(account.account_type or "").strip())
         )
 
     if to_read and agent is not None:
-        reading = await read_account_roles(
-            agent, case_id=case_number or str(case_id), accounts=to_read
-        )
+        reading = await read_account_roles(agent, case_id=case_number or str(case_id), accounts=to_read)
         if reading.read:
             for proposal in reading.proposals:
                 row = stored.get(proposal.code)
@@ -425,16 +413,12 @@ async def work_view(
 
 async def readiness(session: AsyncSession, case_id: uuid.UUID) -> dict[str, int]:
     """How much of the chart has been settled, for the screen and the gate."""
-    rows = await session.execute(
-        select(CaseAccountRole).where(CaseAccountRole.case_id == case_id)
-    )
+    rows = await session.execute(select(CaseAccountRole).where(CaseAccountRole.case_id == case_id))
     accounts = list(rows.scalars())
     confirmed = [row for row in accounts if row.confirmed_role is not None]
     return {
         "accounts": len(accounts),
         "confirmed": len(confirmed),
         "outstanding": len(accounts) - len(confirmed),
-        "unclassified": len(
-            [row for row in confirmed if row.confirmed_role is AccountRole.UNCLASSIFIED]
-        ),
+        "unclassified": len([row for row in confirmed if row.confirmed_role is AccountRole.UNCLASSIFIED]),
     }
