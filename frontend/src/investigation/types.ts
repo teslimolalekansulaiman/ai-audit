@@ -1888,6 +1888,10 @@ export interface ReadingWordingsView {
   /** Present only on the response to a read. Absent on a plain fetch, which
    *  asks for nothing and therefore has no attempt to report. */
   reading?: ReadingRun
+  /** Whether a second pass would find anything to subdivide. Sent by the read
+   *  so the caller knows to make that request rather than inferring it from
+   *  the question key. */
+  refines?: boolean
   /** Read and not yet agreed. The check counts none of these. */
   awaitingReview: number
   /** Not read at all. */

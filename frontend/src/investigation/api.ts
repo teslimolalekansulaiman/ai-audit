@@ -14,6 +14,7 @@ import type {
   TaxpayerNameResult,
   AccountRoleWorkView,
   ReadingsView,
+  ReadingRun,
   ReadingWordingsView,
   ReceiptsView,
   AgentFinding, AgentRun, AskKind, AssessmentView, AuditReport, AuditorDecisionKind,
@@ -448,6 +449,20 @@ export const investigationApi = {
    *  before a model has answered anything. */
   askForReading(caseId: string, number: string, key: string): Promise<ReadingWordingsView> {
     return request(`/cases/${caseId}/investigation/readings/${number}/${key}/read`, {
+      method: 'POST',
+    })
+  },
+
+  /**
+   * Limb (g), divided into the kinds its rows fall into.
+   *
+   * A second request rather than the tail of the first, because the seven limb
+   * groups are finished the moment the reading above answers and are what the
+   * auditor is waiting for. Running this inline meant nobody saw an Article 50
+   * answer until a question about gifts had also been answered.
+   */
+  askForKinds(caseId: string, number: string, key: string): Promise<ReadingRun> {
+    return request(`/cases/${caseId}/investigation/readings/${number}/${key}/kinds`, {
       method: 'POST',
     })
   },

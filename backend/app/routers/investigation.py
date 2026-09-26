@@ -1548,14 +1548,6 @@ async def ask_for_one_reading(
     llm, _ = build_traced_llm_service()
     try:
         outcome = await reading_service.run(session, llm, case_id, criteria, question.population)
-        # And then limb (g), divided into the kinds its rows fall into. Second
-        # because it can only be second: which lines are (g) is not known until
-        # the reading above has answered. Its own outcome is not reported
-        # separately - the population it divides is a subset of the one the
-        # caller asked about, and a second reason line for a sub-population
-        # would read as a second failure.
-        if key == DEDUCTIBILITY_QUESTION_KEY:
-            await reading_service.sub_read(session, llm, case_id, criteria, question.population)
         view = await reading_service.view(session, case_id, criteria, question.population)
     except LookupError as error:
         raise HTTPException(http_status.HTTP_404_NOT_FOUND, str(error)) from error
@@ -1566,7 +1558,56 @@ async def ask_for_one_reading(
         "read": int(outcome.get("read", 0) or 0),
         "outstanding": int(outcome.get("outstanding", 0) or 0),
     }
+    # Whether a second pass would find anything to do, so the caller knows to
+    # make it rather than guessing from the question key.
+    view["refines"] = key == DEDUCTIBILITY_QUESTION_KEY
     return view
+
+
+@router.post("/readings/{number}/{key}/kinds")
+async def ask_for_one_subdivision(
+    case_id: uuid.UUID, number: str, key: str, session: AsyncSession = Depends(get_session)
+):
+    """Limb (g), divided into the kinds its rows fall into.
+
+    Its own request, and that is the whole point of it. It ran inline at the end
+    of the reading above, which meant the seven limb groups - complete the
+    moment that reading answered, and the thing the auditor is actually waiting
+    for - sat behind a second model pass that only subdivides one of them.
+    Nobody saw an Article 50 answer until a question about gifts had also been
+    answered, and on a register whose replies overrun that is minutes of
+    watching "Not yet read" for work that was already done.
+
+    So: the reading returns, the limbs draw, and this refines (g) underneath
+    them. A caller that never makes this request gets the same seven groups it
+    always did, with (g) undivided - which is what the screen showed before the
+    kinds existed and is a coherent answer, not a broken one.
+
+    It reads second because it can only read second: which lines are (g) is not
+    known until the first reading has said so.
+    """
+    await _require_case(session, case_id)
+    question, criteria = await _asking(session, case_id, number, key)
+    if key != DEDUCTIBILITY_QUESTION_KEY:
+        # Not an error. Only rule 15's question has a limb that collects, and a
+        # caller that asks anyway should get "nothing to divide" rather than a
+        # 404 it has to special-case.
+        return {
+            "ran": False,
+            "outcome": reading_service.Outcome.NOTHING_TO_READ.value,
+            "read": 0,
+            "wordings": 0,
+            "reason": f"Rule {number} asks no question with a limb that collects.",
+        }
+    llm, _ = build_traced_llm_service()
+    try:
+        outcome = await reading_service.sub_read(
+            session, llm, case_id, criteria, question.population
+        )
+    except LookupError as error:
+        raise HTTPException(http_status.HTTP_404_NOT_FOUND, str(error)) from error
+    await session.commit()
+    return outcome
 
 
 @router.post("/readings/{number}/{key}/confirm")

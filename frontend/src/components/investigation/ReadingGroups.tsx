@@ -130,6 +130,13 @@ export function ReadingGroups({
    *  no model answered" are three different sentences, and the screen used to
    *  have one for all three: "Not yet read". */
   const [run, setRun] = useState<{ busy: boolean; reason: string } | null>(null)
+  /** The second pass, which subdivides limb (g) and nothing else.
+   *
+   *  Its own state because it is not the reading. The seven limb groups are
+   *  finished when `run` finishes and are what an auditor is waiting for; this
+   *  refines one of them afterwards. Sharing one flag is what made the whole
+   *  screen wait on a question about gifts. */
+  const [kinds, setKinds] = useState<{ busy: boolean; reason: string } | null>(null)
 
   const load = useCallback(
     () =>
@@ -162,9 +169,28 @@ export function ReadingGroups({
     if (!unread || unread.total === 0) return
     setRun({ busy: true, reason: '' })
     investigationApi.askForReading(caseId, number, question)
-      .then((got) => {
+      .then(async (got) => {
         setRun({ busy: false, reason: got.reading?.read ? '' : (got.reading?.reason ?? '') })
-        return load()
+        // The limbs, on the screen, now. Everything below this line refines
+        // one of them and must not hold the rest of them back.
+        await load()
+        if (!got.refines) return
+        setKinds({ busy: true, reason: '' })
+        try {
+          const split = await investigationApi.askForKinds(caseId, number, question)
+          setKinds({ busy: false, reason: split.read ? '' : (split.reason ?? '') })
+          await load()
+        } catch (cause: unknown) {
+          // Never fatal. Limb (g) undivided is the answer this screen gave
+          // before the kinds existed, and it is a coherent one.
+          setKinds({
+            busy: false,
+            reason:
+              cause instanceof Error
+                ? `The non-business lines could not be divided into kinds. ${cause.message}`
+                : 'The non-business lines could not be divided into kinds.',
+          })
+        }
       })
       .catch((cause: unknown) =>
         setRun({
@@ -201,14 +227,28 @@ export function ReadingGroups({
           are fixed in three different places. */}
       {run?.busy ? (
         <p className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-800">
-          Reading the descriptions now. They go to a model in batches of forty, and any the first
-          pass leaves unanswered are asked again in smaller ones — so a register whose answers
-          overrun takes several rounds rather than one. The groups fill in when it finishes.
+          Reading the descriptions now. Each distinct wording goes to a model once, so a register
+          with a few hundred of them takes a few minutes. The groups below fill in when it
+          finishes.
         </p>
       ) : null}
       {run && !run.busy && run.reason ? (
         <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
           {run.reason}
+        </p>
+      ) : null}
+      {/* The second pass, reported as what it is: a refinement of one group
+          while the rest are already answered. It used to run inside the reading
+          above, which meant none of these groups drew until it finished. */}
+      {kinds?.busy ? (
+        <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+          The groups below are ready. Sorting the private / non-business lines into kinds — that
+          one group will split when it lands, and nothing else changes.
+        </p>
+      ) : null}
+      {kinds && !kinds.busy && kinds.reason ? (
+        <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+          {kinds.reason} The lines stay under the limb itself, which is where they were before.
         </p>
       ) : null}
 
