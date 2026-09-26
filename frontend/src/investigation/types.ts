@@ -2125,6 +2125,11 @@ export interface GroupMember {
 
 /** One population under one question, and what the auditor may do with it. */
 export interface ReadingGroup {
+  /** The group this one divides, where it divides one. Empty on a group that
+   *  stands on its own. A child carries its parent's citation rather than one
+   *  of its own — 'gifts' is not a limb of Article 50, and the limb is what
+   *  reaches the expenditure. */
+  parent: string
   /** What the auditor has decided across this population, keyed by verdict.
    *  Only what somebody answered: a row nobody reached is absent rather than
    *  counted, so a residual reached by subtraction cannot read as an answer. */

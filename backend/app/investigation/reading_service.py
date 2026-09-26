@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..ai.criteria import Criteria
 from ..ai.investigator import StandInError
 from ..ai.sweep import apply_criteria
+from ..domain import article_50
 from ..llm.service import LLMService
 from ..models import AuditCase
 from . import group_store, reading_groups, receipts
@@ -183,6 +184,119 @@ async def run(
     }
 
 
+async def sub_read(
+    session: AsyncSession,
+    llm: LLMService,
+    case_id: uuid.UUID,
+    question: Criteria,
+    population: Population,
+) -> dict:
+    """Splits limb (g) into the kinds an auditor argues about separately.
+
+    A second reading of the same words, asked only of the wordings the first one
+    put under Article 50(1)(g). It has to be second because it cannot be first:
+    which lines are (g) is not known until the first reading has answered.
+
+    (g) is the limb that collects. The other six name what they are about;
+    (g) is "anything designated for personal use, or for purposes other than the
+    purposes of the economic activity", so on a real register it holds gifts, an
+    employee's phone bill, a staff party and a dozen things that fit none of
+    those. Twenty transactions under one heading is twenty arguments.
+
+    Nothing here is a finding and nothing here is a provision. A gift is not
+    non-deductible for being a gift - the chapeau's re-supply exception reaches
+    it like anything else - and "gifts" is not a limb of Article 50, so the
+    citation on every row stays (g). This says which argument the auditor is
+    having, which is what the limbs do one level up.
+    """
+    case = await session.get(AuditCase, case_id)
+    if case is None:
+        raise LookupError("case not found")
+
+    from .deductibility import DEDUCTIBILITY_QUESTION, NON_BUSINESS_QUESTION
+
+    rows = await rows_of(session, case_id, population)
+    if not rows:
+        return {"ran": False, "outcome": Outcome.NOTHING_TO_READ.value, "read": 0, "wordings": 0}
+
+    # The wordings the first reading placed under (g), and only those. A
+    # wording it has not answered has no limb yet and is not this question's to
+    # ask about; one it placed elsewhere is a different argument entirely.
+    first = await receipts.held_for(session, case.taxpayer_id, DEDUCTIBILITY_QUESTION.label)
+    wordings = [
+        wording
+        for wording in receipts.distinct(rows)
+        if (read := first.readings.get(wording.key)) is not None
+        and read.engaged_limb == article_50.NON_BUSINESS_LIMB
+    ]
+    if not wordings:
+        return {
+            "ran": True,
+            "outcome": Outcome.NOTHING_TO_READ.value,
+            "read": 0,
+            "wordings": 0,
+            "reason": (
+                "No description on this register has been read as expenditure Article 50(1)(g) "
+                "reaches, so there is no population to divide."
+            ),
+        }
+
+    held = await receipts.held_for(session, case.taxpayer_id, NON_BUSINESS_QUESTION.label)
+    outstanding = receipts.unread(wordings, held)
+    if not outstanding:
+        return {
+            "ran": True,
+            "outcome": Outcome.NOTHING_OUTSTANDING.value,
+            "read": 0,
+            "wordings": len(wordings),
+            "reason": "Every description under (g) already carries a kind.",
+        }
+
+    try:
+        verdicts = await apply_criteria(
+            llm,
+            str(case.case_number),
+            NON_BUSINESS_QUESTION,
+            receipts.as_lines(outstanding),
+            await receipts.activities(session, case.taxpayer_id),
+        )
+    except StandInError as error:
+        return {
+            "ran": False,
+            "outcome": Outcome.NO_MODEL.value,
+            "read": 0,
+            "wordings": len(wordings),
+            "reason": (
+                "No model is connected, so the non-business lines cannot be divided into kinds."
+                if error.stand_in
+                else f"A model answered, but what came back could not be read. {error}"
+            ),
+        }
+
+    by_key = {verdict.ref: verdict for verdict in verdicts}
+    written = 0
+    for wording in outstanding:
+        verdict = by_key.get(wording.key)
+        if verdict is None or not getattr(verdict, "answered", True):
+            continue
+        if await receipts.record(
+            session,
+            case.taxpayer_id,
+            NON_BUSINESS_QUESTION.label,
+            wording,
+            verdict,
+            prompt_version=_prompt_version(),
+        ):
+            written += 1
+    return {
+        "ran": True,
+        "outcome": Outcome.READ.value,
+        "read": written,
+        "wordings": len(wordings),
+        "outstanding": len(outstanding),
+    }
+
+
 async def view(session: AsyncSession, case_id: uuid.UUID, question: Criteria, population: Population) -> dict:
     """The readings for this case, for the screen that settles them.
 
@@ -295,7 +409,45 @@ async def groups(
             )
         )
 
-    return reading_groups.assemble(question, members, overrides=overrides)
+    groups = reading_groups.assemble(question, members, overrides=overrides)
+
+    # Limb (g), divided into the kinds its rows fall into - where a second
+    # reading has said what they are. Only for the question that has a (g):
+    # rule 16 and rule 22 ask about other things entirely, and a divider that
+    # ran over any question would be looking for a limb they do not state.
+    from .deductibility import DEDUCTIBILITY_QUESTION
+
+    if question.label == DEDUCTIBILITY_QUESTION.label:
+        from .deductibility import NON_BUSINESS_QUESTION
+
+        kinds = await receipts.held_for(session, case.taxpayer_id, NON_BUSINESS_QUESTION.label)
+        by_wording = {
+            wording.key: read.engaged_limb
+            for wording in receipts.distinct(rows)
+            if (read := kinds.readings.get(wording.key)) is not None
+        }
+
+        def kind_of(row: reading_groups.Member) -> str:
+            """Which kind of (g) this transaction is, or nothing.
+
+            Nothing covers two states and they stay one heading apart from the
+            named kinds: a wording the sub-reading has not reached, and one it
+            read as engaging (g) without any kind fitting. The first keeps the
+            limb's own heading; the second is the residual, which the reading
+            names itself.
+            """
+            found = by_wording.get(row.wording_key)
+            if found is None:
+                return ""
+            if found in article_50.kind_keys():
+                return found
+            # Read, and none of the named kinds fitted. That is an answer, and
+            # it has a heading of its own so it is never mistaken for a line
+            # nobody has looked at.
+            return article_50.NON_BUSINESS_OTHER
+
+        groups = reading_groups.divide(groups, article_50.NON_BUSINESS_LIMB, kind_of)
+    return groups
 
 
 async def pending(

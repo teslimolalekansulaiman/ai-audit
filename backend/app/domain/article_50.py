@@ -214,6 +214,93 @@ LIMBS: tuple[Limb, ...] = (
 UNPLACED = "A50_LIMB_UNPLACED"
 UNPLACED_LABEL = "Engages Article 50, but no limb could be established"
 
+
+@dataclass(frozen=True, slots=True)
+class Kind:
+    """One kind of expenditure within limb (g), for reviewing a population.
+
+    Not a limb, and carries no citation of its own. Article 50 has seven limbs
+    and "gifts" is not one of them - a gift is expenditure designated for
+    somebody's personal use, which is (g), and the provision that reaches it is
+    (g). What these do is split a heading an auditor cannot work.
+
+    Limb (g) is the one that collects. Entertainment, catering, employee cover
+    and the three vehicle limbs each name what they are about; (g) is "anything
+    for personal use, or for purposes other than the activity's", which on a
+    real register means gifts, an employee's phone bill, a staff party and a
+    dozen things that fit none of those. Twenty rows under one heading is twenty
+    arguments, and the auditor needs to see which kind each one is before they
+    can work through them.
+
+    Two are named and the third is the residual, which exists to be chosen. A
+    closed list with no residual files everything it has no heading for under
+    the nearest heading, which is how a taxonomy stops being checkable - the
+    same reason :data:`UNPLACED` exists one level up.
+    """
+
+    key: str
+    label: str
+    #: What the classifier is asked, in the form it is asked in.
+    text: str
+
+
+#: The kinds of (g) expenditure a population is split into.
+#:
+#: Two named, because they are the two an auditor asks a different question
+#: about: a gift is a supply to somebody outside the business, and an employee's
+#: personal expense is a benefit to somebody inside it. Both may be blocked and
+#: neither is blocked by being called what it is - a gift re-supplied as a
+#: taxable supply is deductible like anything else, and the chapeau says so.
+NON_BUSINESS_KINDS: tuple[Kind, ...] = (
+    Kind(
+        key="A50G_GIFTS",
+        label="Gifts",
+        text=(
+            "Something given away rather than consumed by the business - a gift, a donation, a "
+            "prize, a giveaway, hospitality handed to somebody outside the business."
+        ),
+    ),
+    Kind(
+        key="A50G_PERSONAL",
+        label="Employee or personal expenses",
+        text=(
+            "Something that benefits an identified person rather than the activity - an "
+            "employee's own bill, their travel that is not for the business, a personal "
+            "subscription, anything bought for a named individual's use."
+        ),
+    ),
+)
+
+#: Where a (g) line the sub-reading could not place goes. Shown, never folded
+#: into one of the two above: a residual absorbed into a named heading is a
+#: count somebody will act on that nothing supports.
+NON_BUSINESS_OTHER = "A50G_OTHER"
+NON_BUSINESS_OTHER_LABEL = "Other potential non-business expenditure"
+
+#: The limb these divide. Held here so nothing else has to know the pairing.
+NON_BUSINESS_LIMB = "A50_NON_BUSINESS"
+
+_KINDS_BY_KEY: dict[str, Kind] = {kind.key: kind for kind in NON_BUSINESS_KINDS}
+
+
+def kind(key: str) -> Kind | None:
+    """One kind of (g) expenditure by its key, or nothing for a key that is not one."""
+    return _KINDS_BY_KEY.get(key)
+
+
+def kind_label(key: str) -> str:
+    """What a sub-group heading reads, for any key this module can produce."""
+    if key == NON_BUSINESS_OTHER:
+        return NON_BUSINESS_OTHER_LABEL
+    found = _KINDS_BY_KEY.get(key)
+    return found.label if found is not None else ""
+
+
+def kind_keys() -> tuple[str, ...]:
+    """Every named kind's key. The residual is not among them."""
+    return tuple(item.key for item in NON_BUSINESS_KINDS)
+
+
 _BY_KEY: dict[str, Limb] = {limb.key: limb for limb in LIMBS}
 
 
@@ -240,13 +327,21 @@ __all__ = [
     "CHAPEAU",
     "INSTRUMENT",
     "LIMBS",
+    "NON_BUSINESS_KINDS",
+    "NON_BUSINESS_LIMB",
+    "NON_BUSINESS_OTHER",
+    "NON_BUSINESS_OTHER_LABEL",
     "RESTRICTED_VEHICLE",
     "RESUPPLY_EXCEPTION",
     "SOURCE",
     "UNPLACED",
     "UNPLACED_LABEL",
+    "Kind",
     "Limb",
     "keys",
+    "kind",
+    "kind_keys",
+    "kind_label",
     "label_for",
     "limb",
 ]

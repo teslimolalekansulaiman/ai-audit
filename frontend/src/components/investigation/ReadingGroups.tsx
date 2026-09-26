@@ -201,8 +201,9 @@ export function ReadingGroups({
           are fixed in three different places. */}
       {run?.busy ? (
         <p className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-800">
-          Reading the descriptions now. This calls a model once for every distinct wording, so a
-          register with many of them takes a while; the groups fill in when it finishes.
+          Reading the descriptions now. They go to a model in batches of forty, and any the first
+          pass leaves unanswered are asked again in smaller ones — so a register whose answers
+          overrun takes several rounds rather than one. The groups fill in when it finishes.
         </p>
       ) : null}
       {run && !run.busy && run.reason ? (
@@ -215,6 +216,7 @@ export function ReadingGroups({
         <GroupCard
           key={group.key}
           group={group}
+          child={group.parent !== ''}
           decisions={view.decisions}
           caseId={caseId}
           number={number}
@@ -227,7 +229,7 @@ export function ReadingGroups({
 }
 
 function GroupCard({
-  group, decisions, caseId, number, question, onChanged,
+  group, decisions, caseId, number, question, onChanged, child = false,
 }: {
   group: ReadingGroup
   decisions: string[]
@@ -235,6 +237,10 @@ function GroupCard({
   number: string
   question: string
   onChanged: () => void
+  /** One of the kinds a limb divides into, rather than a population of its
+   *  own. Indented under the heading it divides, and drawn a shade quieter,
+   *  because the limb is the argument and the kind is the shape of it. */
+  child?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const [all, setAll] = useState(false)
@@ -242,7 +248,11 @@ function GroupCard({
   const rows = all ? group.members : group.members.slice(0, SHOWN)
 
   return (
-    <section className="overflow-hidden rounded-lg border border-slate-200 bg-white">
+    <section
+      className={`overflow-hidden rounded-lg border bg-white ${
+        child ? 'ml-5 border-slate-200/70' : 'border-slate-200'
+      }`}
+    >
       <header className="px-4 py-3">
         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1.5">
           <div className="flex min-w-0 flex-wrap items-center gap-2">

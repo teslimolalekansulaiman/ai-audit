@@ -53,7 +53,7 @@ from __future__ import annotations
 
 from ..ai.criteria import Criteria, Engager
 from ..domain import article_50
-from .questions import DEDUCTIBILITY_QUESTION_KEY
+from .questions import DEDUCTIBILITY_QUESTION_KEY, NON_BUSINESS_QUESTION_KEY
 
 #: The key a reading is filed under is re-exported above rather than defined
 #: here, so every module that already reads it from this one still can. It
@@ -99,4 +99,55 @@ DEDUCTIBILITY_QUESTION = Criteria(
     #: of the split: the limb says which argument the auditor is having, and
     #: the invoice settles it.
     engaging=tuple(Engager(limb.text, limb.key) for limb in article_50.LIMBS),
+)
+
+
+#: The same descriptions again, over the lines the first reading put under (g).
+#:
+#: Limb (g) is the one that collects. The other six name what they are about -
+#: entertainment, catering, employee cover, three kinds of vehicle expenditure -
+#: and (g) is "anything designated for personal use, or for purposes other than
+#: the purposes of the economic activity", which on a real register means gifts,
+#: an employee's phone bill, a staff party and a dozen things that fit none of
+#: those. Twenty transactions under one heading is twenty arguments, and the
+#: auditor cannot start on them until they know which kind each one is.
+#:
+#: Three things this deliberately does not do.
+#:
+#: **It does not look for the word "gift".** The whole reading layer exists
+#: because the check before it was a regular expression of seven English words,
+#: which matched nothing on an Arabic register and reported a pass over the
+#: seventy-eight rows it had not read - thirty-nine of them carrying SAR
+#: 19,542.25 of input tax on gifts, an Eid ice-cream cart, a kindergarten trip
+#: and an end-of-year cake. A list of gift words would reproduce that failure on
+#: the same word, in the same place.
+#:
+#: **It does not conclude.** A gift is not non-deductible for being a gift: the
+#: chapeau's re-supply exception reaches it like anything else, and a giveaway a
+#: business re-supplies as a taxable supply is an ordinary cost of making that
+#: supply. This says which argument the auditor is having.
+#:
+#: **It does not add a provision.** Gifts are not a limb of Article 50 and are
+#: never cited as one. The citation on every row here is (g), which is the limb
+#: the first reading established; these are the shape of the population under it.
+NON_BUSINESS_QUESTION = Criteria(
+    label=NON_BUSINESS_QUESTION_KEY,
+    obligation=(
+        "These purchase lines have already been read as expenditure Article 50(1)(g) reaches - "
+        "goods or services designated for personal use, or for purposes other than the purposes "
+        "of the economic activity. They are being sorted into the kinds an auditor argues about "
+        "separately, so a population of twenty can be worked rather than read one row at a time. "
+        "This settles nothing about deductibility."
+    ),
+    criteria=(
+        "The line describes expenditure of a kind named below. Where it describes expenditure "
+        "(g) reaches but of none of those kinds, say that it engages and name no kind rather "
+        "than choosing the nearest one."
+    ),
+    disqualifying=(
+        "The line does not, after all, describe expenditure designated for somebody's personal "
+        "use or for a purpose other than the business's. Say in the reason what it appears to be "
+        "instead.",
+    ),
+    engaging=tuple(Engager(item.text, item.key) for item in article_50.NON_BUSINESS_KINDS),
 )

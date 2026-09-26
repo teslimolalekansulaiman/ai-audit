@@ -3249,6 +3249,11 @@ class ReadingGroupOut(Model):
     exception: str = ""
     #: The provision this group is, where it is one. Never inferred.
     citation: str = ""
+    #: The group this one divides, where it divides one. Empty on a group that
+    #: stands on its own. A child carries its parent's citation rather than one
+    #: of its own: "gifts" is not a limb of Article 50, and the limb is what
+    #: reaches the expenditure.
+    parent: str = ""
     #: Identified, still selected, and taken out by the auditor. All three,
     #: because a decision over seventeen of eighteen has to say so.
     total: int = 0

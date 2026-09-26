@@ -1548,6 +1548,14 @@ async def ask_for_one_reading(
     llm, _ = build_traced_llm_service()
     try:
         outcome = await reading_service.run(session, llm, case_id, criteria, question.population)
+        # And then limb (g), divided into the kinds its rows fall into. Second
+        # because it can only be second: which lines are (g) is not known until
+        # the reading above has answered. Its own outcome is not reported
+        # separately - the population it divides is a subset of the one the
+        # caller asked about, and a second reason line for a sub-population
+        # would read as a second failure.
+        if key == DEDUCTIBILITY_QUESTION_KEY:
+            await reading_service.sub_read(session, llm, case_id, criteria, question.population)
         view = await reading_service.view(session, case_id, criteria, question.population)
     except LookupError as error:
         raise HTTPException(http_status.HTTP_404_NOT_FOUND, str(error)) from error
@@ -1687,6 +1695,7 @@ def _group_out(group, state: dict) -> S.ReadingGroupOut:
         decidable=reading_groups.decidable(group.kind),
         exception=group.exception,
         citation=group.citation,
+        parent=group.parent,
         total=group.total,
         selected=len(group.selected),
         excluded=len(group.excluded),

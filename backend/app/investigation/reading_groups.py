@@ -156,6 +156,14 @@ class Group:
     exception: str = ""
     #: The provision this group is, where it is one. Never inferred.
     citation: str = ""
+    #: The group this one divides, where it divides one. Empty on a group that
+    #: stands on its own, which is all of them but the kinds of limb (g).
+    #:
+    #: A child is not a provision of its own and never carries a citation the
+    #: article does not state: it inherits its parent's, because the limb is
+    #: what reaches the expenditure and the kind is only the shape of the
+    #: population under it.
+    parent: str = ""
 
     @property
     def total(self) -> int:
@@ -389,6 +397,75 @@ def assemble(
     # be sorted by is a list nobody can start.
     groups.sort(key=lambda g: (_RANK[g.kind], -abs(g.tax), -abs(g.amount), g.label))
     return groups
+
+
+def divide(groups: list[Group], parent_key: str, kind_of_row: Callable[[Member], str]) -> list[Group]:
+    """One group replaced by the kinds its rows fall into, in place.
+
+    Limb (g) is the one that needs it. The other six name what they are about;
+    (g) collects everything designated for personal use or for a purpose other
+    than the business's, which on a real register is gifts, an employee's phone
+    bill, a staff party and a dozen things that fit none of those.
+
+    Three things this keeps true, and each is a way for a split to claim more
+    than it knows:
+
+    **A child carries the parent's citation, never one of its own.** "Gifts" is
+    not a limb of Article 50, and a heading with an article beside it that
+    nobody transcribed is the fabricated citation the platform refuses
+    everywhere. The limb reaches the expenditure; the kind is the shape of the
+    population under it.
+
+    **A row nothing placed keeps the parent's own heading.** It is not filed
+    under the residual, because the residual is "read, and none of the kinds
+    fits" - a different answer from "nobody has read it for a kind yet", and
+    folding the second into the first reports work as done.
+
+    **The parent stays when nothing was divided.** A split that produced one
+    child holding everything is not a split, and replacing the heading with it
+    would lose the limb an auditor is actually arguing about.
+    """
+    found = next((group for group in groups if group.key == parent_key), None)
+    if found is None:
+        return groups
+
+    by_kind: dict[str, list[Member]] = {}
+    for member in found.members:
+        by_kind.setdefault(kind_of_row(member), []).append(member)
+
+    unplaced = by_kind.pop("", [])
+    if not by_kind:
+        # Nothing has been read for a kind. The limb stands as it is rather
+        # than gaining a single child that is a copy of itself.
+        return groups
+
+    children = [
+        Group(
+            key=key,
+            label=article_50.kind_label(key) or key,
+            kind=found.kind,
+            members=tuple(rows),
+            # The parent's, both of them. A kind states no exception of its own
+            # and cites no provision of its own.
+            exception=found.exception,
+            citation=found.citation,
+            parent=found.key,
+        )
+        for key, rows in by_kind.items()
+    ]
+    children.sort(key=lambda g: (-abs(g.tax), -abs(g.amount), g.label))
+
+    kept = [group for group in groups if group.key != parent_key]
+    # The parent goes back only where rows are still under it directly - lines
+    # nobody has read for a kind. It keeps its own heading and its own count,
+    # so the screen never says the population was divided when part of it was
+    # not.
+    at = [index for index, group in enumerate(groups) if group.key == parent_key][0]
+    replacement: list[Group] = []
+    if unplaced:
+        replacement.append(replace(found, members=tuple(unplaced)))
+    replacement.extend(children)
+    return kept[:at] + replacement + kept[at:]
 
 
 def _exception_for(key: str) -> str:

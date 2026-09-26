@@ -34,6 +34,21 @@ DEDUCTIBILITY_QUESTION_KEY = "PR-BLK"
 #: the line worth asking about.
 COHERENCE_QUESTION_KEY = "RULE-16"
 
+#: Rule 15 again, over the lines its first reading put under Article 50(1)(g).
+#:
+#: A second question of the same words rather than more limbs on the first, and
+#: for the same reason (g) needs splitting at all. (g) is the limb that
+#: collects - "anything for personal use, or for purposes other than the
+#: activity's" - so on a real register it holds gifts, an employee's phone bill,
+#: a staff party and a dozen things that fit none of those. Twenty rows under
+#: one heading is twenty arguments.
+#:
+#: Asked second because it can only be asked second: which lines are (g) is not
+#: known until the first reading has answered, and putting the kinds among
+#: Article 50's own limbs would file "gifts" as a provision the article does not
+#: state. The limb is the citation; this is the shape of the population under it.
+NON_BUSINESS_QUESTION_KEY = "PR-BLK-G"
+
 
 # ------------------------------------------- what rule 22 takes out, and why
 #
@@ -79,6 +94,7 @@ __all__ = [
     "EXCLUSION_LABELS",
     "FINANCING",
     "INTERNAL_TRANSFER",
+    "NON_BUSINESS_QUESTION_KEY",
     "OTHER_NON_SUPPLY",
     "OWNER_FUNDING",
     "RECEIPT_QUESTION_KEY",
