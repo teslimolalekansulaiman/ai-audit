@@ -4823,6 +4823,16 @@ async def draft_findings_letter(
         wanted = set(payload.finding_ids)
         chosen = [f for f in findings if f.id in wanted]
 
+    # Confirmed only, which is what this letter has always said it was and
+    # never checked. `findings_for` returns every finding on the case, so a
+    # potential issue an auditor was still thinking about - and anything they
+    # marked as needing further investigation - went to the taxpayer as a
+    # settled allegation. The enum has said since it was written that only
+    # CONFIRMED reaches the report; this is the surface that was not reading it.
+    confirmed = [f for f in chosen if f.status is FindingStatus.CONFIRMED]
+    if chosen and not confirmed:
+        return None
+
     draft = corr.compose_findings_communication(
         header,
         [
@@ -4833,7 +4843,7 @@ async def draft_findings_letter(
                 vat_impact=f.vat_impact,
                 regulatory_reference=f.regulatory_reference,
             )
-            for f in chosen
+            for f in confirmed
         ],
         outcome_version=outcome_version,
         due_at=payload.due_at,
@@ -5198,6 +5208,39 @@ async def _link_finding_documents(
     await session.flush()
 
 
+class NothingToConfirm(ValueError):
+    """A finding was offered against a check that never looked at anything."""
+
+
+async def _check_that_did_not_run(session: AsyncSession, case_id: uuid.UUID, code: str) -> str:
+    """Why the named check could not run on this case, or "" if it ran.
+
+    The validation screen writes a finding from a check by copying what the
+    check said, which is right for a check that examined rows and wrong for one
+    that did not: a rule missing a document reports the document it is missing,
+    and that sentence went out to the taxpayer as "Observation: Requires Sales
+    Invoice, which has not been provided." A limitation of the file, addressed
+    to the taxpayer as an allegation about them.
+
+    Rule 2 says a check that did not look never reports a pass. It does not
+    report a finding either, and this is where that is enforced - in Python,
+    against the stored result, rather than by the screen choosing not to offer
+    the button.
+    """
+    if not code.strip():
+        return ""
+    result = await session.scalar(
+        select(RuleResult)
+        .join(InvestigationRound, InvestigationRound.id == RuleResult.round_id)
+        .where(InvestigationRound.case_id == case_id, RuleResult.rule_code == code.strip())
+        .order_by(InvestigationRound.round_number.desc())
+        .limit(1)
+    )
+    if result is None or result.status is not RuleStatus.NOT_RUN:
+        return ""
+    return result.skipped_reason or result.summary or "No reason was recorded."
+
+
 async def create_finding(session: AsyncSession, case_id: uuid.UUID, payload: S.FindingCreate) -> Finding:
     """Records a finding the auditor found themselves, against no flag.
 
@@ -5205,7 +5248,19 @@ async def create_finding(session: AsyncSession, case_id: uuid.UUID, payload: S.F
     of those exist - the audit saw something the rulebook does not look for.
     What it does carry is who wrote it and that they wrote it, so nothing
     downstream can present it as a measured result of a check.
+
+    Refused where it names a check that did not run. An auditor is still free
+    to find the same thing themselves and write it in their own words - what
+    they cannot do is attribute it to a check that examined nothing, because
+    the report and the letter both present such a finding as measured.
     """
+    blocked = await _check_that_did_not_run(session, case_id, payload.related_reference or "")
+    if blocked:
+        raise NothingToConfirm(
+            f"{payload.related_reference.strip()} did not run on this case: {blocked} A check that "
+            "could not look has found nothing to confirm. Ask the taxpayer for what it needs, or "
+            "record what you found in your own words without naming this check."
+        )
     round_ = await resolve_round(session, case_id, None)
     record = Finding(
         case_id=case_id,

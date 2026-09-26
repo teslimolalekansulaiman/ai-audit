@@ -18,6 +18,7 @@ and resolved in round 2 cannot reappear as a finding because it once existed.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import uuid
@@ -86,6 +87,49 @@ FIELD_SOURCES: dict[str, str] = {
     "penalty consideration": "outcome.penalty_consideration",
     "cooperation references": "outcome.cooperation_references",
 }
+
+#: The fields a model may draft: the ones whose answer is prose.
+#:
+#: Every field the case record could not fill used to get its own model call,
+#: which is two separate faults. A report with thirty-four fields on a sparse
+#: case made thirty-four calls one after another, minutes of an auditor's time
+#: for work that has no order to it. And most of those fields are not prose at
+#: all - asking a model to write "Place of audit" or "Tax identification
+#: number" from a list of findings invites it to invent one, which rule 3
+#: forbids and no guard downstream would catch, because an invented place of
+#: audit reads exactly like a real one.
+#:
+#: Declared by source rather than by asking the template, because the sources
+#: are this module's own closed set while a template is a file a department
+#: replaces. A source not named here is a gap for the auditor to fill, never
+#: one to generate over.
+#:
+#: Only the outcome's own prose. Two kinds of field are deliberately absent.
+#: A fact - a TIN, a period, a place of audit - has an answer the findings
+#: cannot contain, so a model asked for one produces a plausible invention and
+#: no guard downstream can tell it from the truth. And everything the template
+#: binds to ``auditor``, which the supplied one uses for "Audit objectives" and
+#: for "Meeting date" alike: the template says those are the auditor's to
+#: write, and the platform has no way to tell which of them are prose. Reading
+#: the label to decide would be tuning to the .docx in front of us, and that
+#: file is the client's to replace.
+#:
+#: What is left is where the confirmed findings really are the material: what
+#: the audit did, what it rested on, and what it decided to do about a gap.
+NARRATIVE_SOURCES: frozenset[str] = frozenset(
+    {
+        "outcome.investigation_performed",
+        "outcome.procedures",
+        "outcome.evidence_reviewed",
+        "outcome.correspondence",
+        "outcome.non_response_effect",
+        "outcome.basis_for_proceeding",
+        "outcome.treatment_adopted",
+        "outcome.penalty_consideration",
+        "outcome.unresolved",
+        "outcome.indicator_outcomes",
+    }
+)
 
 #: Used only if the supplied template file cannot be read, so a case is never
 #: left without a report shape at all.
@@ -621,6 +665,12 @@ def populate(
                     "label": field["label"],
                     "value": value,
                     "source": state.value,
+                    # Where the value would have come from, kept beside where it
+                    # did. ``source`` above is the block's state, and the two
+                    # sharing a word is why the drafter could not tell a prose
+                    # section from a date: it only ever saw "needs the auditor",
+                    # which "Place of audit" and "Conclusion" both are.
+                    "field_source": source,
                     "guidance": guidance,
                 }
             )
@@ -729,10 +779,11 @@ async def _draft_narratives(case: AuditCase, outcome: InvestigationOutcome, sect
         return
 
     pending = [
-        (section, block)
+        block
         for section in sections
         for block in section.get("blocks", [])
         if block.get("source") == FieldSource.NEEDS_AUDITOR_INPUT.value
+        and block.get("field_source", "") in NARRATIVE_SOURCES
     ]
     if not pending:
         return
@@ -741,21 +792,39 @@ async def _draft_narratives(case: AuditCase, outcome: InvestigationOutcome, sect
     period = f"{case.tax_period_from} to {case.tax_period_to}"
     scope = snapshot.get("investigation_performed") or "Desk audit of the VAT return and registers."
 
-    for _, block in pending:
-        narrative = await drafting.draft_narrative(
-            case_number=case.case_number,
-            tax_period=period,
-            section_label=block.get("label", ""),
-            guidance=block.get("guidance", ""),
-            findings=findings,
-            scope=str(scope),
-            llm=llm,
-        )
+    # At the same time, because no section reads another: each is written from
+    # the same confirmed findings and differs only in what it is asked for.
+    # Bounded, so a long template does not open thirty connections at once and
+    # get itself rate limited - which would be slower than doing them in turn.
+    limit = asyncio.Semaphore(_narrative_concurrency())
+
+    async def write(block: dict) -> None:
+        async with limit:
+            narrative = await drafting.draft_narrative(
+                case_number=case.case_number,
+                tax_period=period,
+                section_label=block.get("label", ""),
+                guidance=block.get("guidance", ""),
+                findings=findings,
+                scope=str(scope),
+                llm=llm,
+            )
         if not narrative.drafted:
-            continue
+            return
         block["value"] = narrative.text
         block["source"] = FieldSource.DRAFTED.value
         block["guidance"] = "Drafted from the confirmed findings. Review and edit before approving."
+
+    # One section failing is one section the auditor writes themselves, which
+    # is the state it was already in. It is not a reason to lose the others.
+    await asyncio.gather(*(write(block) for block in pending), return_exceptions=True)
+
+
+def _narrative_concurrency() -> int:
+    """How many sections may be drafted at once, as the operator set it."""
+    from ..llm.config import get_llm_settings
+
+    return max(1, get_llm_settings().llm_report_section_concurrency)
 
 
 async def draft(

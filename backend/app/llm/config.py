@@ -201,6 +201,14 @@ class LLMSettings(BaseSettings):
     #: each, otherwise runs past the request timeout and the ingestion is lost.
     llm_embedding_concurrency: int = 1
 
+    #: Report sections drafted at the same time. Each is written from the same
+    #: confirmed findings and reads none of the others, so they have no order
+    #: to keep - drafting them one after another spent an auditor's minutes on
+    #: a wait the work never needed. Bounded rather than unbounded because a
+    #: long template would otherwise open a connection per section and get the
+    #: whole draft rate limited, which is slower than the queue it replaced.
+    llm_report_section_concurrency: int = 4
+
     #: JSON object keyed by role name, for overriding more than the model.
     llm_role_overrides: str = ""
 

@@ -3198,7 +3198,14 @@ async def draft_findings_correspondence(
         session, case_id, payload, findings, finalized.id, finalized.version
     )
     if record is None:
-        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Audit case not found.")
+        raise HTTPException(
+            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                "None of the findings selected is confirmed, so there is nothing to put to the "
+                "taxpayer. A findings letter states what the audit concluded; a potential issue or "
+                "one still under investigation is not that yet."
+            ),
+        )
     return await service._correspondence_out(session, record)
 
 
@@ -3498,7 +3505,15 @@ async def add_finding(
             detail="A finding needs a title and a description.",
         )
     payload.created_by = actor  # the caller's claim about who they are is not evidence
-    record = await service.create_finding(session, case_id, payload)
+    try:
+        record = await service.create_finding(session, case_id, payload)
+    except service.NothingToConfirm as refused:
+        # A check that could not look has nothing to confirm. Refused with the
+        # reason rather than recorded, because both the report and the letter
+        # present a finding as something the audit established.
+        raise HTTPException(
+            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(refused)
+        ) from refused
     findings = await outcome_service.findings_for(session, case_id)
     return next(f for f in findings if f.id == record.id)
 

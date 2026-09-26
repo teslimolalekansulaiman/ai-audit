@@ -514,6 +514,12 @@ function CheckDecision({
   const [busy, setBusy] = useState(false)
   const [raised, setRaised] = useState<string | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
+  // A check that could not look has found nothing to confirm. Confirming one
+  // copied its own explanation of why it could not run into the finding, and
+  // the findings letter then put that to the taxpayer as an observation about
+  // them: "Requires Sales Invoice, which has not been provided." Asking for
+  // what the check needs is the action that fits, and it is already here.
+  const notRun = result.status === 'NOT_RUN'
 
   async function confirm() {
     setBusy(true)
@@ -563,16 +569,24 @@ function CheckDecision({
         Your decision
       </p>
       <AskTaxpayer caseId={caseId} subject={`${result.ruleCode} — ${result.ruleName}`} onAsked={onActed} />
-      <div className="mt-2">
-        <button
-          type="button"
-          className="btn-secondary py-1.5 text-xs"
-          disabled={busy || raised !== null}
-          onClick={() => void confirm()}
-        >
-          {busy ? 'Recording…' : 'Confirm as a finding'}
-        </button>
-      </div>
+      {notRun ? (
+        <p className="mt-2 text-xs leading-relaxed text-ink-muted">
+          There is nothing here to confirm as a finding. This check never examined a row, so what it
+          says is about the file rather than about the taxpayer — ask for what it needs, and it will
+          run on the next round.
+        </p>
+      ) : (
+        <div className="mt-2">
+          <button
+            type="button"
+            className="btn-secondary py-1.5 text-xs"
+            disabled={busy || raised !== null}
+            onClick={() => void confirm()}
+          >
+            {busy ? 'Recording…' : 'Confirm as a finding'}
+          </button>
+        </div>
+      )}
       {raised ? (
         <p className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
           {raised}
