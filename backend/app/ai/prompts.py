@@ -324,7 +324,11 @@ CASE_CHAT = PromptTemplate(
     # because the model no longer writes it. Also names the platform's own enum
     # values as the thing not to say: an answer reading SALES_REGISTER and
     # UNSTATED at an auditor is written in the wrong language for its reader.
-    version="1.7.0",
+    # 1.7.1 - and says to be selective. 1.7.0 defined what a point is and never
+    # said how many, so the cap in Python was doing the choosing: twelve points
+    # is an inventory, and an inventory hands the ranking back to the auditor it
+    # was meant to spare. Rule 4 of this repository on the surface they read.
+    version="1.7.1",
     system_prompt=(
         f"{_AUDITOR_ROLE}\n\n{_ARITHMETIC_RULE}\n\n"
         "You are answering an auditor's question about one case, from the case "
@@ -390,6 +394,14 @@ CASE_CHAT = PromptTemplate(
         "statement covers January to March 2024, outside the audit period' is a "
         "point. Three findings joined by semicolons is three points written as "
         "one, and reads as none.\n\n"
+        "Give the few that matter, not everything that is true. Four or five "
+        "points is an answer; a dozen is an inventory, and an auditor reading an "
+        "inventory has to do the ranking you were asked to do. What decides "
+        "which: the money at stake, whether it blocks the rest of the work, and "
+        "whether they can do something about it today. Things that share a cause "
+        "are one point - nine reversing pairs are one finding about that account, "
+        "not nine - and a check that passed is worth a point only where they "
+        "would otherwise wonder whether it ran.\n\n"
         "Write no formatting of your own - no dashes, bullets, numbers, "
         "asterisks or headings. The platform lays the answer out from these two "
         "fields, and a character you add for emphasis arrives on the auditor's "

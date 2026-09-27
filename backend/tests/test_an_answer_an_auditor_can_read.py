@@ -95,6 +95,15 @@ class TestThePromptAsksForContentAndNotLayout:
             assert internal in prompt, f"{internal} is no longer named as something not to say"
         assert "never this platform's internal names" in prompt
 
+    def test_it_asks_for_the_few_that_matter(self) -> None:
+        """Rule 4 on the surface an auditor reads. Defining what a point is and
+        never saying how many left the cap in Python doing the choosing, and a
+        dozen points hands the ranking back to the person it was meant to spare.
+        """
+        prompt = CASE_CHAT.system_prompt
+        assert "Give the few that matter, not everything that is true" in prompt
+        assert "share a cause are one point" in prompt
+
     def test_identifiers_belong_in_the_citations_rather_than_the_prose(self) -> None:
         assert "Keep rule and reference identifiers out of your sentences" in CASE_CHAT.system_prompt
 
