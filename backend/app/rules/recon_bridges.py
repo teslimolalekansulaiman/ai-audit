@@ -1031,3 +1031,113 @@ def credit_notes_vs_sales(ctx: RuleContext) -> Bridge | None:
             f"{len(notes) - len(orphaned)} of them naming an invoice that is also on this register"
         ),
     )
+
+
+# ------------------------------------- the taxpayer's own account of the border
+#
+# Their listing is a third statement about the same movements, and until these
+# it was compared with nothing. Both slots parsed, reached the rules layer, and
+# no comparison read either - so a case holding the taxpayer's own export
+# listing got answers about customs declarations, which are a different document
+# filed by a different party.
+
+
+@builds(ReconciliationKind.TAXPAYER_EXPORTS_VS_CUSTOMS)
+def taxpayer_exports_vs_customs(ctx: RuleContext) -> Bridge | None:
+    """What the taxpayer says they exported, against what the border cleared."""
+    listing = ctx.register(DatasetKind.TAXPAYER_EXPORTS)
+    cleared = ctx.exports()
+    if listing is None or cleared is None:
+        return None
+    return Bridge(
+        kind=ReconciliationKind.TAXPAYER_EXPORTS_VS_CUSTOMS,
+        label="Exports the taxpayer lists against exports customs cleared",
+        declared=listing.total_amount,
+        reconstructed=cleared.total_value,
+        declared_source=(
+            f"Taxpayer export listing, {len(listing.rows)} line(s), sum of amounts excluding VAT"
+        ),
+        reconstructed_source=(
+            f"Export declarations, {len(cleared.lines)} line(s), sum of the value customs assessed"
+        ),
+    )
+
+
+@builds(ReconciliationKind.TAXPAYER_EXPORTS_VS_SALES)
+def taxpayer_exports_vs_sales(ctx: RuleContext) -> Bridge | None:
+    """The export listing against the sales that should already contain it.
+
+    Both files are the taxpayer's own, which is what makes this a different
+    question from the one against customs: two of their own documents should
+    agree, and where they do not the question is which is right rather than
+    whether a supply happened.
+    """
+    listing = ctx.register(DatasetKind.TAXPAYER_EXPORTS)
+    sales = ctx.register(DatasetKind.SALES_REGISTER)
+    if listing is None or sales is None:
+        return None
+    return Bridge(
+        kind=ReconciliationKind.TAXPAYER_EXPORTS_VS_SALES,
+        label="Exports the taxpayer lists against their sales register",
+        declared=sales.total_amount,
+        reconstructed=listing.total_amount,
+        declared_source="Sales register, sum of amounts excluding VAT",
+        reconstructed_source=(
+            f"Taxpayer export listing, {len(listing.rows)} line(s), sum of amounts excluding VAT"
+        ),
+    )
+
+
+@builds(ReconciliationKind.TAXPAYER_IMPORTS_VS_CUSTOMS)
+def taxpayer_imports_vs_customs(ctx: RuleContext) -> Bridge | None:
+    """What the taxpayer says they imported, against what the border cleared."""
+    listing = ctx.register(DatasetKind.TAXPAYER_IMPORTS)
+    cleared = ctx.imports()
+    if listing is None or cleared is None:
+        return None
+
+    bridge = Bridge(
+        kind=ReconciliationKind.TAXPAYER_IMPORTS_VS_CUSTOMS,
+        label="Imports the taxpayer lists against imports customs cleared",
+        declared=listing.total_amount,
+        reconstructed=cleared.total_value,
+        declared_source=(
+            f"Taxpayer import listing, {len(listing.rows)} line(s), sum of amounts excluding VAT"
+        ),
+        reconstructed_source=(
+            f"Import declarations, {len(cleared.lines)} line(s), sum of the value customs assessed"
+        ),
+    )
+    duty = cleared.total_duty
+    if duty:
+        # The same naming the customs-against-purchases bridge does, and for the
+        # same reason: customs assesses a value no supplier invoiced, and a
+        # bridge that does not name it is a bare subtraction.
+        bridge.items.append(
+            BridgeItem(
+                ExplanationCategory.CLASSIFICATION,
+                "Duty assessed at the border, which no supplier invoice carries",
+                -duty,
+                "Import register, duty column",
+            )
+        )
+    return bridge
+
+
+@builds(ReconciliationKind.TAXPAYER_IMPORTS_VS_PURCHASES)
+def taxpayer_imports_vs_purchases(ctx: RuleContext) -> Bridge | None:
+    """The import listing against the purchases that should already contain it."""
+    listing = ctx.register(DatasetKind.TAXPAYER_IMPORTS)
+    purchases = ctx.register(DatasetKind.PURCHASE_REGISTER)
+    if listing is None or purchases is None:
+        return None
+    return Bridge(
+        kind=ReconciliationKind.TAXPAYER_IMPORTS_VS_PURCHASES,
+        label="Imports the taxpayer lists against their purchase register",
+        declared=purchases.total_amount,
+        reconstructed=listing.total_amount,
+        declared_source="Purchase register, sum of amounts excluding VAT",
+        reconstructed_source=(
+            f"Taxpayer import listing, {len(listing.rows)} line(s), sum of amounts excluding VAT"
+        ),
+    )

@@ -635,3 +635,33 @@ class Probe:
             origin=origin,
             metadata=dict(data.get("metadata", {})),
         )
+
+
+def spec_language() -> str:
+    """What a probe may say, written from the parser rather than beside it.
+
+    Generated because the two drift otherwise, and the drift is silent in the
+    expensive direction: a model told a document is unreadable will not ask
+    about it, and nothing reports the question that was never put. The engine
+    widened from nine register columns to every document on the case, and a
+    description still naming "a register" would have left that unreachable.
+
+    It lives here, beside the parser, because three callers now need it - the
+    investigator's probe tool, chat's measure tool, and chat's own prompt - and
+    a copy in any one of them is the drift this is written to prevent.
+    """
+    shapes = "|".join(shape.value for shape in ProbeShape)
+    lines = [
+        f"Probe spec. Keys: dataset, shape ({shapes}), optional where conditions, "
+        "measure, group_by, threshold, and - for COMPARE only - against.",
+        "",
+        "COMPARE takes 'against': {dataset, measure, where}. It sums this side, sums "
+        "that side, and returns what is left between them.",
+        "",
+        "Each document carries only its own columns, and a column it does not carry "
+        "is refused rather than answered:",
+    ]
+    for dataset, fields in DATASET_FIELDS.items():
+        named = ", ".join(sorted(probe_field.value for probe_field in fields))
+        lines.append(f"  {dataset.value}: {named}")
+    return "\n".join(lines)

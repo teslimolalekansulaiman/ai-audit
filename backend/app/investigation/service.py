@@ -1320,6 +1320,10 @@ _MEASURES: dict[ReconciliationKind, str] = {
     ReconciliationKind.IMPORTS_DEFERRED_VS_RETURN: "base",
     ReconciliationKind.EXPORTS_VS_RETURN: "base",
     ReconciliationKind.EXPORTS_VS_SALES: "base",
+    ReconciliationKind.TAXPAYER_EXPORTS_VS_CUSTOMS: "base",
+    ReconciliationKind.TAXPAYER_EXPORTS_VS_SALES: "base",
+    ReconciliationKind.TAXPAYER_IMPORTS_VS_CUSTOMS: "base",
+    ReconciliationKind.TAXPAYER_IMPORTS_VS_PURCHASES: "base",
     ReconciliationKind.BOOKS_REVENUE: "base",
     ReconciliationKind.BOOKS_OTHER_INCOME: "base",
     ReconciliationKind.BOOKS_OUTPUT_VAT: "tax",
@@ -1391,6 +1395,18 @@ _BRIDGE_LABELS: dict[ReconciliationKind, str] = {
     ReconciliationKind.IMPORTS_VS_PURCHASES: "Imports against the purchase register",
     ReconciliationKind.EXPORTS_VS_RETURN: "Exports against the return's export box",
     ReconciliationKind.EXPORTS_VS_SALES: "Exports against the sales register",
+    ReconciliationKind.TAXPAYER_EXPORTS_VS_CUSTOMS: (
+        "The taxpayer's export listing against the declarations customs cleared"
+    ),
+    ReconciliationKind.TAXPAYER_EXPORTS_VS_SALES: (
+        "The taxpayer's export listing against their sales register"
+    ),
+    ReconciliationKind.TAXPAYER_IMPORTS_VS_CUSTOMS: (
+        "The taxpayer's import listing against the declarations customs cleared"
+    ),
+    ReconciliationKind.TAXPAYER_IMPORTS_VS_PURCHASES: (
+        "The taxpayer's import listing against their purchase register"
+    ),
     ReconciliationKind.BOOKS_REVENUE: "Revenue in the books",
     ReconciliationKind.BOOKS_OUTPUT_VAT: "The output VAT control account",
     ReconciliationKind.BOOKS_INPUT_VAT: "The input VAT control account",

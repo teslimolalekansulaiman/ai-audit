@@ -695,11 +695,44 @@ class CaseContext:
                 for record in self.decided
             ],
         }
+        # Which standing comparisons this case can draw, and what each of the
+        # rest is missing.
+        #
+        # Read off the catalogue's own `requires`. Without it the names were all
+        # anything had to go on, and "exports against the return" and "exports
+        # against the sales register" read as the same thing - so a question
+        # about exports on a case with no return was answered with the one that
+        # could not run, and the answer was about the missing return rather than
+        # about the taxpayer.
+        payload["reconciliations"] = self.reach()
+
         # Present only where they were gathered. An absent key is a question
         # nobody asked; an empty list would be an answer nobody measured.
         if self.readings is not None:
             payload["readings"] = [record.as_dict() for record in self.readings]
         return payload
+
+    def reach(self) -> dict:
+        """What the standing comparisons can and cannot do on this case."""
+        from ..investigation.ingestion import DOCUMENT_TO_DATASET
+        from ..rules.recon_catalogue import out_of_reach, within_reach
+
+        held = {
+            dataset
+            for kind in self.documents.held
+            if (dataset := DOCUMENT_TO_DATASET.get(kind)) is not None
+        }
+        return {
+            "can_be_drawn": [kind.value for kind in within_reach(held)],
+            "cannot_be_drawn": {
+                kind.value: [dataset.value for dataset in absent]
+                for kind, absent in out_of_reach(held).items()
+            },
+            "note": (
+                "These are the comparisons somebody wrote in advance. A comparison that is not "
+                "here is not one this case cannot make - ask for it as a measurement."
+            ),
+        }
 
 
 # --------------------------------------------------------------- construction

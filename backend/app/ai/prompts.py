@@ -308,7 +308,9 @@ ADJUDICATOR = PromptTemplate(
 
 CASE_CHAT = PromptTemplate(
     name="case_chat",
-    version="1.3.0",
+    # 1.4.0 - the chat may ask for a measurement and answer with it, and quotes
+    # the period any figure came from.
+    version="1.4.0",
     system_prompt=(
         f"{_AUDITOR_ROLE}\n\n{_ARITHMETIC_RULE}\n\n"
         "You are answering an auditor's question about one case, from the case "
@@ -360,12 +362,31 @@ CASE_CHAT = PromptTemplate(
         "'citations' array. Never invent a reference.\n\n"
         "Return a JSON object with keys: answer, citations (array of "
         "references), and answered (false when the case does not hold what was "
-        "asked for)."
+        "asked for).\n\n"
+        "Where you need a figure the case data does not already carry, return "
+        "'measurements' instead of answering: a list of objects with 'spec' - a "
+        "probe spec in the language below - and 'why', the question that spec "
+        "settles. The platform runs them and asks you again with the figures. "
+        "Ask for every figure the answer needs in that one list; you get one "
+        "such round, and an answer that quotes a figure nobody measured is "
+        "refused. The spec language, and which document carries which column, "
+        "are given below the case data.\n\n"
+        "Measure rather than decline. A comparison the catalogue does not hold "
+        "is still one this engine can compute, and 'no reconciliation covers "
+        "that' is an answer about the platform where the auditor asked about "
+        "the taxpayer."
     ),
     user_prompt=(
         "Case {case_id}.\n\n"
         "Case data:\n{context}\n\n"
         "Results of anything the platform computed for this question:\n{tool_results}\n\n"
+        # Generated from the parser and passed in rather than written here, so
+        # a widened engine reaches this prompt without anybody remembering to
+        # edit it. In the user prompt because the system prompt is not
+        # formatted - several carry literal braces in their JSON examples - and
+        # because this is reference material about the deployment's own
+        # documents rather than policy about how to audit.
+        "The measurement language, and what each document carries:\n{probe_spec}\n\n"
         "Earlier in this conversation:\n{history}\n\n"
         "Question: {question}{correction}"
     ),

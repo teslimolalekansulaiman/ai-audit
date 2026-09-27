@@ -482,6 +482,106 @@ _BORDER: tuple[ReconSpec, ...] = (
         unlocked_by=(DocumentKind.CUSTOMS_EXPORT, DocumentKind.SALES_REGISTER),
         legal=("Art. 32", "Art. 33"),
     ),
+    ReconSpec(
+        kind=ReconciliationKind.TAXPAYER_EXPORTS_VS_CUSTOMS,
+        title="The taxpayer's export listing against the declarations customs cleared",
+        availability=ReconciliationAvailability.READY,
+        requires=frozenset({DatasetKind.TAXPAYER_EXPORTS, DatasetKind.CUSTOMS_EXPORT}),
+        why=(
+            "Whether the taxpayer's own account of what they exported matches what the border "
+            "recorded leaving."
+        ),
+        means=(
+            "Two parties describing the same movements. A listing that exceeds the declarations "
+            "claims exports customs has no record of, and zero rating rests on the customs "
+            "evidence; declarations the listing omits are movements the taxpayer's own books do "
+            "not account for."
+        ),
+        explains=(
+            "Shipment and invoice falling in different periods",
+            "Customs valuation against commercial valuation",
+            "Consolidated declarations covering several of the listing's lines",
+            "Exports cleared by an agent under their own reference",
+        ),
+        next_step=(
+            "Work the lines on one side with nothing on the other. The totals differ for "
+            "valuation reasons alone, so the residual is a population rather than an assessment."
+        ),
+        request_if_unresolved="The customs declarations for the exports the listing claims.",
+        unlocked_by=(DocumentKind.TAXPAYER_EXPORTS, DocumentKind.CUSTOMS_EXPORT),
+        legal=("Art. 32", "Art. 33"),
+    ),
+    ReconSpec(
+        kind=ReconciliationKind.TAXPAYER_EXPORTS_VS_SALES,
+        title="The taxpayer's export listing against their sales register",
+        availability=ReconciliationAvailability.READY,
+        requires=frozenset({DatasetKind.TAXPAYER_EXPORTS, DatasetKind.SALES_REGISTER}),
+        why="Whether the supplies the taxpayer calls exports appear in the sales they recorded.",
+        means=(
+            "Both documents are the taxpayer's own, so a difference here is internal: the same "
+            "supply described twice and not the same way. It is a bookkeeping question before it "
+            "is a tax one, which is what separates it from the comparison against customs."
+        ),
+        explains=(
+            "Export sales recorded in the register under a different reference",
+            "The listing covering a period the register does not",
+            "Supplies invoiced in one currency and listed in another",
+        ),
+        next_step=(
+            "Reconcile line by line before treating the totals as a shortfall; two of the "
+            "taxpayer's own files should agree, and where they do not the question is which is right."
+        ),
+        request_if_unresolved="The sales invoices behind the exports the listing carries.",
+        unlocked_by=(DocumentKind.TAXPAYER_EXPORTS, DocumentKind.SALES_REGISTER),
+        legal=("Art. 32", "Art. 33"),
+    ),
+    ReconSpec(
+        kind=ReconciliationKind.TAXPAYER_IMPORTS_VS_CUSTOMS,
+        title="The taxpayer's import listing against the declarations customs cleared",
+        availability=ReconciliationAvailability.READY,
+        requires=frozenset({DatasetKind.TAXPAYER_IMPORTS, DatasetKind.CUSTOMS_IMPORT}),
+        why=(
+            "Whether the taxpayer's own account of what they imported matches what the border "
+            "recorded arriving."
+        ),
+        means=(
+            "Import VAT is deductible on what the taxpayer imported, and the declaration is the "
+            "evidence of it. A listing claiming imports customs has no declaration for is input "
+            "tax with nothing behind it."
+        ),
+        explains=(
+            "Clearance and invoice falling in different periods",
+            "Customs valuation including duty where the listing does not",
+            "Goods cleared by an agent or a freight forwarder under their own reference",
+        ),
+        next_step="Work the unmatched lines; the totals differ for valuation reasons alone.",
+        request_if_unresolved="The customs declarations for the imports the listing claims.",
+        unlocked_by=(DocumentKind.TAXPAYER_IMPORTS, DocumentKind.CUSTOMS_IMPORT),
+        legal=("Art. 47",),
+    ),
+    ReconSpec(
+        kind=ReconciliationKind.TAXPAYER_IMPORTS_VS_PURCHASES,
+        title="The taxpayer's import listing against their purchase register",
+        availability=ReconciliationAvailability.READY,
+        requires=frozenset({DatasetKind.TAXPAYER_IMPORTS, DatasetKind.PURCHASE_REGISTER}),
+        why="Whether the purchases the taxpayer calls imports appear in the purchases they recorded.",
+        means=(
+            "Both are the taxpayer's own files, so a difference is internal before it is a tax "
+            "question - the same purchase described twice and not the same way."
+        ),
+        explains=(
+            "Imports recorded in the register under the supplier rather than the declaration",
+            "The listing covering a period the register does not",
+            "Purchases invoiced in one currency and listed in another",
+        ),
+        next_step=(
+            "Reconcile line by line. Two of the taxpayer's own files should agree, and where "
+            "they do not the question is which is right."
+        ),
+        request_if_unresolved="The supplier invoices behind the imports the listing carries.",
+        unlocked_by=(DocumentKind.TAXPAYER_IMPORTS, DocumentKind.PURCHASE_REGISTER),
+        legal=("Art. 47",),
+    ),
 )
 
 
@@ -945,3 +1045,30 @@ _BY_KIND: dict[ReconciliationKind, ReconSpec] = {spec.kind: spec for spec in CAT
 
 def spec_for(kind: ReconciliationKind) -> ReconSpec | None:
     return _BY_KIND.get(kind)
+
+
+def out_of_reach(held: set[DatasetKind]) -> dict[ReconciliationKind, tuple[DatasetKind, ...]]:
+    """Every comparison this case cannot draw, and the documents each one lacks.
+
+    Read off each spec's own ``requires`` rather than derived beside it: the
+    registry declares what a comparison needs, and a second answer computed from
+    the shapes would be a second thing to keep in step.
+
+    What this is for. Nothing carried the requirement anywhere a reader could
+    see it, so a question about exports on a case holding no VAT return was
+    answered with EXPORTS_VS_RETURN - customs declarations against a return that
+    was not there - rather than EXPORTS_VS_SALES, which compares them to the
+    register that was. Both are about exports; only one of them could run, and
+    the names alone cannot tell them apart.
+    """
+    missing: dict[ReconciliationKind, tuple[DatasetKind, ...]] = {}
+    for spec in CATALOGUE:
+        absent = tuple(sorted(spec.requires - held, key=lambda dataset: dataset.value))
+        if absent:
+            missing[spec.kind] = absent
+    return missing
+
+
+def within_reach(held: set[DatasetKind]) -> tuple[ReconciliationKind, ...]:
+    """The comparisons this case holds every document for, in catalogue order."""
+    return tuple(spec.kind for spec in CATALOGUE if not spec.requires - held)

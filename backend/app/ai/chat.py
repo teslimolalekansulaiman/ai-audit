@@ -44,6 +44,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..llm import CallContext, Capability, LLMService, ModelRole, requires
+from ..probes.spec import spec_language
 from . import prompts
 from .context import CaseContext, EvidenceRef
 from .guards import check_basis, check_numbers, check_references, check_regulation
@@ -149,7 +150,17 @@ async def ask(
     )
 
     correction = ""
-    for attempt in range(2):
+    measured = False
+    # Answers, not model calls.
+    #
+    # The budget is two *answers*, and it stays two: asking until something
+    # passes would turn a guard that catches invention into a filter that hides
+    # it, and the answer it finally let through would be the one nobody
+    # examined. A call that comes back asking for figures produced no answer, so
+    # it spends nothing - and `measured` closes the door behind it, so a model
+    # that keeps asking to measure gets asked to answer instead.
+    attempted = 0
+    while attempted < 2:
         payload = await _complete(llm, context, text, history, tools, correction=correction)
         if payload is None:
             return Answer(
@@ -162,6 +173,27 @@ async def ask(
                 unanswered=True,
             )
 
+        # What the model asked to have computed, before it answers.
+        #
+        # This is the whole of the difference between a screen that answers a
+        # question and one that reports whatever a round happened to run. An
+        # auditor asking to reconcile three figures is asking for that bridge,
+        # and the catalogue holds the pairs somebody wrote in advance - so
+        # without this the only honest answer available was about the wrong
+        # comparison.
+        #
+        # The model names the question; the engine answers it. Nothing here
+        # executes anything a model wrote: a spec is parsed, refused if it is
+        # malformed or names a column the document does not carry, and run by
+        # the same engine every rule uses. The same split the article examiner
+        # already works to.
+        wanted = payload.get("measurements")
+        if wanted and not measured:
+            measured = True
+            await _measure_what_was_asked(tools, wanted)
+            continue
+
+        attempted += 1
         body = str(payload.get("answer", "")).strip()
         allowed = [
             str(value) for call in tools.calls if call.ok and call.result for value in call.result.values()
@@ -182,7 +214,7 @@ async def ask(
                 model=llm.model_for(ModelRole.CASE_CHAT).model,
                 prompt_version=prompts.CASE_CHAT.version,
             )
-        if attempt == 0:
+        if attempted == 1:
             correction = prompts.CASE_CHAT_CORRECTION.format(problem=report.summary())
 
     # Twice is enough. The auditor is told what was wrong with it rather than
@@ -198,6 +230,42 @@ async def ask(
         model=llm.model_for(ModelRole.CASE_CHAT).model,
         prompt_version=prompts.CASE_CHAT.version,
     )
+
+
+#: Measurements one question may ask for.
+#:
+#: A bridge between three figures needs three, so four leaves headroom for the
+#: question an auditor actually asks and stops well short of a model working
+#: through a document a column at a time.
+MEASUREMENTS_PER_TURN = 4
+
+
+async def _measure_what_was_asked(tools: ToolContext, wanted: Any) -> None:
+    """Runs the measurements the model said it needed, and nothing else.
+
+    The model names the question and the engine answers it - the same split the
+    article examiner already works to, and the reason a figure in a chat answer
+    can be traced to a spec rather than to a sentence. Nothing a model wrote is
+    executed here: a spec is parsed, refused if it is malformed or names a
+    column its document does not carry, and run by the engine every rule uses.
+
+    A refusal goes back to the model as a refusal. Dropping it silently would
+    leave the model with a question it believed it had asked and no answer to,
+    and the likeliest thing it does next is answer from the snapshot as though
+    it had measured - which is the invention every guard downstream exists to
+    catch, arriving with the guards' own blessing because no figure was quoted.
+    """
+    if not isinstance(wanted, list):
+        return
+    for item in wanted[:MEASUREMENTS_PER_TURN]:
+        if not isinstance(item, dict):
+            continue
+        spec = item.get("spec")
+        arguments = {
+            "spec": spec if isinstance(spec, dict) else item,
+            "question": str(item.get("why") or item.get("question") or ""),
+        }
+        await invoke(tools, ToolCapability.CHAT, "measure", arguments)
 
 
 async def _precompute(tools: ToolContext, question: str) -> None:
@@ -255,6 +323,7 @@ async def _complete(
                 case_id=context.case.case_number,
                 context=json.dumps(context.as_prompt_dict(), default=str, ensure_ascii=False),
                 tool_results=json.dumps([call.as_dict() for call in tools.calls], default=str),
+                probe_spec=spec_language(),
                 history="\n".join(f"{turn.role}: {turn.body}" for turn in recent) or "Nothing yet.",
                 question=question,
                 correction=correction,

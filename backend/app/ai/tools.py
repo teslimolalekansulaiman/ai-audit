@@ -51,7 +51,7 @@ from ..investigation.models import (
     TaxpayerRequest,
     VatReturnBox,
 )
-from ..probes.spec import DATASET_FIELDS, Probe, ProbeShape, SpecError
+from ..probes.spec import Probe, SpecError, spec_language
 from .regulation import RegulationSource, null_source
 
 #: Rows a single sample may return. A model asking to see lines is looking for a
@@ -690,32 +690,6 @@ async def _article_coverage(ctx: ToolContext, args: dict[str, Any]) -> dict[str,
     return describe(rows)
 
 
-def _probe_spec_help() -> str:
-    """What a probe may say, written from the parser rather than beside it.
-
-    Generated because the two drift otherwise, and the drift is silent in the
-    expensive direction: a model told a document is unreadable will not ask
-    about it, and nothing reports the question that was never put. The engine
-    widened from nine register columns to every document on the case, and a
-    description still naming "a register" would have left that unreachable.
-    """
-    shapes = "|".join(shape.value for shape in ProbeShape)
-    lines = [
-        f"Probe spec. Keys: dataset, shape ({shapes}), optional where conditions, "
-        "measure, group_by, threshold, and - for COMPARE only - against.",
-        "",
-        "COMPARE takes 'against': {dataset, measure, where}. It sums this side, sums "
-        "that side, and returns what is left between them.",
-        "",
-        "Each document carries only its own columns, and a column it does not carry "
-        "is refused rather than answered:",
-    ]
-    for dataset, fields in DATASET_FIELDS.items():
-        named = ", ".join(sorted(probe_field.value for probe_field in fields))
-        lines.append(f"  {dataset.value}: {named}")
-    return "\n".join(lines)
-
-
 _TOOLS: tuple[Tool, ...] = (
     Tool(
         name="run_probe",
@@ -735,7 +709,7 @@ _TOOLS: tuple[Tool, ...] = (
                 },
                 "spec": {
                     "type": "object",
-                    "description": _probe_spec_help(),
+                    "description": spec_language(),
                 },
                 "question": {"type": "string", "description": "The question in plain words."},
                 "rationale": {"type": "string", "description": "Why it is worth asking."},
@@ -770,7 +744,7 @@ _TOOLS: tuple[Tool, ...] = (
                 # be put against each other at all.
                 "spec": {
                     "type": "object",
-                    "description": _probe_spec_help(),
+                    "description": spec_language(),
                 },
                 "question": {
                     "type": "string",

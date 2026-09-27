@@ -755,6 +755,24 @@ class ReconciliationKind(StrEnum):
     IMPORTS_PAID_VS_RETURN = "IMPORTS_PAID_VS_RETURN"
     IMPORTS_DEFERRED_VS_RETURN = "IMPORTS_DEFERRED_VS_RETURN"
 
+    # --- the taxpayer's own account of what crossed the border
+    #
+    # Their listing is not the customs file and not the register, and until
+    # these it was compared with neither: the two slots were added to the pack,
+    # parsed, and reached by nothing. So a case could hold the taxpayer's own
+    # export listing and the platform's only answer about exports was about
+    # customs declarations - a different document, filed by a different party.
+    #
+    # Against customs it asks whether their account of what left matches what
+    # the border cleared. Against the register it asks whether what they say
+    # they exported is in what they say they sold. Two questions, because a
+    # listing agreeing with customs and disagreeing with the register is a
+    # bookkeeping gap, and the reverse is a declaration gap.
+    TAXPAYER_EXPORTS_VS_CUSTOMS = "TAXPAYER_EXPORTS_VS_CUSTOMS"
+    TAXPAYER_EXPORTS_VS_SALES = "TAXPAYER_EXPORTS_VS_SALES"
+    TAXPAYER_IMPORTS_VS_CUSTOMS = "TAXPAYER_IMPORTS_VS_CUSTOMS"
+    TAXPAYER_IMPORTS_VS_PURCHASES = "TAXPAYER_IMPORTS_VS_PURCHASES"
+
     # --- the money
     BANK_RECEIPTS_VS_SALES = "BANK_RECEIPTS_VS_SALES"
     BANK_PAYMENTS_VS_PURCHASES = "BANK_PAYMENTS_VS_PURCHASES"
@@ -850,6 +868,10 @@ RECONCILIATION_SIDES: dict[ReconciliationKind, ReconciliationSide] = {
     ReconciliationKind.BANK_RECEIPTS_VS_SALES: ReconciliationSide.CASH,
     ReconciliationKind.BANK_RECEIPTS_VS_RETURN: ReconciliationSide.CASH,
     ReconciliationKind.BANK_PAYMENTS_VS_PURCHASES: ReconciliationSide.CASH,
+    ReconciliationKind.TAXPAYER_EXPORTS_VS_CUSTOMS: ReconciliationSide.BORDER,
+    ReconciliationKind.TAXPAYER_EXPORTS_VS_SALES: ReconciliationSide.BORDER,
+    ReconciliationKind.TAXPAYER_IMPORTS_VS_CUSTOMS: ReconciliationSide.BORDER,
+    ReconciliationKind.TAXPAYER_IMPORTS_VS_PURCHASES: ReconciliationSide.BORDER,
 }
 
 

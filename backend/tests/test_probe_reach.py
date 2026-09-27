@@ -304,23 +304,23 @@ class TestTheModelIsToldWhatItMayAsk:
     never put."""
 
     def test_the_tool_names_every_document_a_probe_can_read(self):
-        from app.ai.tools import _probe_spec_help
+        from app.probes.spec import spec_language
 
-        help_text = _probe_spec_help()
+        help_text = spec_language()
         for dataset in DATASET_FIELDS:
             assert dataset.value in help_text, dataset
 
     def test_the_tool_names_every_shape_the_parser_accepts(self):
-        from app.ai.tools import _probe_spec_help
+        from app.probes.spec import spec_language
 
-        help_text = _probe_spec_help()
+        help_text = spec_language()
         for shape in S:
             assert shape.value in help_text, shape
 
     def test_the_tool_says_a_comparison_takes_a_second_side(self):
-        from app.ai.tools import _probe_spec_help
+        from app.probes.spec import spec_language
 
-        assert "against" in _probe_spec_help()
+        assert "against" in spec_language()
 
     def test_the_description_no_longer_claims_probes_are_register_only(self):
         from app.ai.tools import Capability, tools_for
