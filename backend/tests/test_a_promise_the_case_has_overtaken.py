@@ -163,3 +163,36 @@ class TestTheReaderIsToldWhereEachAskStands:
                 f"{phrase!r} is matched in Python: {offenders}. Which asks a sentence "
                 "reaches is meaning, and a word list for it is a list in one language."
             )
+
+
+class TestAReadingIsMadeAgainWhenTheCaseMovesUnderIt:
+    """The other half, and the reason the flag alone is not enough.
+
+    The flag catches a line the model named that the case has since settled. It
+    cannot catch a line the model *did not* name - if the reading was made when
+    every ask was outstanding and the sentence was scoped to all of them, no
+    amount of marking recovers the three it should have named instead.
+
+    So an unconfirmed reading is proposed again once a document has arrived
+    after it was made. Bounded by that event rather than by a timer: a reading
+    is at most re-read once per upload, not once per time somebody opens the
+    screen, and a confirmed reading is never re-read at all - confirming is
+    what stops the model's answer being live.
+    """
+
+    def test_it_turns_on_an_arrival_after_the_reading(self):
+        import inspect
+
+        from app.investigation import reply_review
+
+        source = inspect.getsource(reply_review.pending)
+        assert "reading.updated_at < arrived" in source
+        assert "not reading.confirmed" in source, "a confirmed reading must never be re-proposed"
+
+    def test_the_arrival_time_is_the_last_document_on_the_case(self):
+        import inspect
+
+        from app.investigation import reply_review
+
+        source = inspect.getsource(reply_review._last_arrival)
+        assert "CaseDocument.uploaded_at" in source

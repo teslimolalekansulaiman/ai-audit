@@ -25,10 +25,11 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..ai.reply import MAX_NOTES, STANCE_LABELS, ReplyItem, ReplyNote, Stance, read_reply
+from ..models import CaseDocument
 from . import schemas as S
 from .completeness import ASK_STATE_LABELS, AskState, assess
 from .enums import CorrespondenceType
@@ -166,22 +167,53 @@ async def propose(
     return record
 
 
+async def _last_arrival(session: AsyncSession, case_id: uuid.UUID) -> datetime | None:
+    """When the most recent document was put on this case.
+
+    The one event that can make a reading of a reply out of date without anybody
+    editing it: the reply says a document is coming, and then it comes.
+    """
+    return await session.scalar(
+        select(func.max(CaseDocument.uploaded_at)).where(CaseDocument.case_id == case_id)
+    )
+
+
 async def pending(session: AsyncSession, case_id: uuid.UUID, *, agent, case_number: str) -> list[dict]:
     """Every recorded reply with its reading, proposing one where none exists yet.
 
     Auto-proposed for the same reason the outbound readings are: a review screen
     with a "read this" button on every row is a worse version of a screen that
     already shows what there is to review. Confirming stays a separate act.
+
+    **And re-proposed where the case has moved under it.** A reading is made
+    against the asks as they stood, and a sentence covering several of them at
+    once - they will send the rest next week - means something different once
+    two of them have arrived. Read once and left, it goes on describing a case
+    that no longer exists.
+
+    Bounded by the one thing that can invalidate it rather than by a timer: a
+    document arriving after the reading was made. That is at most one call per
+    reply per upload, not one per time somebody opens the screen. A confirmed
+    reading is never re-proposed, here or anywhere - confirming is what stops
+    the model's answer being live.
     """
     replies = await _replies(session, case_id)
     if not replies:
         return []
 
     asks = await catalogue(session, case_id)
+    arrived = await _last_arrival(session, case_id)
     out = []
     for reply in replies:
         reading = await _reading_for(session, reply.id)
-        if reading is None:
+        stale = (
+            reading is not None
+            and not reading.confirmed
+            and arrived is not None
+            and reading.updated_at is not None
+            and reading.updated_at < arrived
+        )
+        if reading is None or stale:
             reading = await propose(
                 session, case_id, reply.id, agent=agent, case_number=case_number, asks=asks
             )
