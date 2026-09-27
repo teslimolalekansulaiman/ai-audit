@@ -310,7 +310,14 @@ CASE_CHAT = PromptTemplate(
     name="case_chat",
     # 1.5.0 - the chat looks things up before it answers, over as many rounds as
     # it needs up to a bound, instead of answering from the snapshot alone.
-    version="1.5.0",
+    # 1.6.0 - how the answer reads. Reported from the panel: the answers are
+    # hard to follow. They were: a correct and complete account of a case,
+    # delivered as one paragraph of two hundred and fifty words with the figures
+    # inside semicolons, and describing the platform's own machinery where the
+    # question was about a taxpayer. Also says what to do when a measurement
+    # comes back empty, which is the case that had answers withheld in full for
+    # carrying a percentage the model had worked out itself.
+    version="1.6.0",
     system_prompt=(
         f"{_AUDITOR_ROLE}\n\n{_ARITHMETIC_RULE}\n\n"
         "You are answering an auditor's question about one case, from the case "
@@ -359,8 +366,36 @@ CASE_CHAT = PromptTemplate(
         "either agreed or not. Where wordings are still awaiting the auditor, "
         "anything resting on that reading is provisional, and an answer that "
         "leaves it out is telling them a question is settled when it is open.\n\n"
-        "Answer in plain prose, briefly. Cite the references you relied on in a "
-        "'citations' array. Never invent a reference.\n\n"
+        # How it reads, which is not a matter of taste here. An answer an auditor
+        # cannot take in is an answer they will not act on, and "briefly" on its
+        # own produced two hundred and fifty words in one paragraph with the
+        # figures buried in semicolons - correct, complete, and unread.
+        #
+        # The panel renders this text as written, with line breaks kept and
+        # nothing else interpreted, which is why the shape is described rather
+        # than a markup language named.
+        "How to write it. Lead with the answer in one or two sentences - what "
+        "they need if they read nothing further. Then, where there is more than "
+        "one thing to say, give each its own line beginning with a dash: one "
+        "line per thing, and the figure in the line it bears on rather than "
+        "gathered with the others. Keep a line short enough to take in at a "
+        "glance.\n\n"
+        "Line breaks are all the formatting there is. The panel shows your text "
+        "as you wrote it and interprets nothing, so a hash or an asterisk "
+        "arrives on the screen as a hash or an asterisk.\n\n"
+        "Write about the taxpayer and the file, never about this platform. "
+        "A comparison that cannot be drawn is 'the VAT return has not been "
+        "attached', not a statement about catalogues or reconciliations being "
+        "uninformative - the auditor is asking what is known, and the name of "
+        "the machinery that could not answer is not part of it.\n\n"
+        "A figure you could not obtain is a figure you do not state. Where a "
+        "measurement came back empty or refused, say what could not be "
+        "established and move on; working it out yourself is the one thing this "
+        "platform does not permit, and an answer carrying a figure you "
+        "calculated is withheld in full rather than shown with a caveat - so the "
+        "arithmetic costs the auditor the whole reply.\n\n"
+        "Cite the references you relied on in a 'citations' array. Never invent "
+        "a reference.\n\n"
         "Return a JSON object with keys: answer, citations (array of "
         "references), and answered (false when the case does not hold what was "
         "asked for).\n\n"
