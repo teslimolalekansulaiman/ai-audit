@@ -78,6 +78,39 @@ _SMALL_STILL_COUNTS = re.compile(
     re.IGNORECASE,
 )
 
+#: A percentage, for telling a proportion from a computed rate.
+_PERCENT = re.compile(r"\s*(?:%|per\s?cent\b|percent\w*)", re.IGNORECASE)
+
+#: The largest proportion there is.
+WHOLE = 100
+
+
+def _is_proportion(token: str, text: str, end: int) -> bool:
+    """Whether a percentage is a share of something rather than a rate.
+
+    The two are written identically and only one is a figure. "100% of the
+    lines carried no description" and "all 3 of 3 (100%)" are how anybody says
+    *all*; "purchases rose 155.9 percent" is a growth rate, which the engine
+    computes and a model must not arrive at by itself.
+
+    A whole number from nought to a hundred is a share - it cannot be anything
+    else, because a proportion has nowhere above a hundred to go. Fractional, or
+    above a hundred, and it is a measurement: 12.5% of a register is a count
+    divided by a total, and both came from somewhere.
+
+    This is the boundary that refused an answer for saying 100%. A hundred is
+    not below the small-number threshold - it is the threshold - so it was
+    examined as a figure, and a case that does not happen to hold the number one
+    hundred withheld the whole reply.
+    """
+    if not _PERCENT.match(text, end):
+        return False
+    try:
+        value = float(token.replace(",", ""))
+    except ValueError:
+        return False
+    return value.is_integer() and 0 <= value <= WHOLE
+
 #: Dates in the forms the platform emits them, skipped before number scanning.
 _DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}/\d{1,2}/\d{2,4}\b")
 
@@ -602,6 +635,10 @@ def _figures(text: str) -> list[str]:
         try:
             magnitude = abs(float(token.replace(",", "")))
         except ValueError:
+            continue
+        # A share of something, not a figure. Checked before the threshold
+        # because the one that refused an answer - 100% - sits exactly on it.
+        if _is_proportion(token, scrubbed, match.end()):
             continue
         if magnitude < SMALL_NUMBER and not _SMALL_STILL_COUNTS.match(scrubbed, match.end()):
             # Below the threshold and nothing marks it as a rate or scales it:
