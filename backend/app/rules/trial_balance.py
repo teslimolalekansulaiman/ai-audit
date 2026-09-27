@@ -11,7 +11,9 @@ the figures on it can carry the reconciliations that read them:
 
     structure   is this export the shape the engine reads, and what is absent
     the walk    does each account's opening plus its movements reach its closing
-    the control do the closing debits equal the closing credits
+    the controls do the debits equal the credits - at the opening position, on
+                the period's own postings, and at the closing position
+    one side   does any account state a balance on both sides at once
     identity    does every row name an account, and does one code mean one
                 account all the way down
     duplicates  is an account on the file twice
@@ -233,11 +235,16 @@ def _walks(ctx: RuleContext) -> RuleOutcome:
 def _closing_control(ctx: RuleContext) -> RuleOutcome:
     """Whether the closing debits equal the closing credits.
 
-    The check the document is named for. It is distinct from the movement
-    control the spec rulebook already runs: that one asks whether the period's
-    postings balance, and this asks whether the positions they leave behind do.
-    A file can pass either and fail the other, and each failure means something
-    different about what is missing.
+    The check the document is named for, and one of three: the opening position
+    and the period's postings are the other two, and a file can pass any one
+    while failing another.
+
+    This used to say the movement control was "the one the spec rulebook
+    already runs". It is not, on the file that matters. ``DATA-004`` reads
+    ``LedgerView.total_debits``, which is the closing figures where the file
+    states them and the period's only otherwise - so on an export carrying both
+    tiers, which is the ordinary shape, DATA-004 asks this same closing
+    question and nothing asked the movement one. ``TB-BAL-004`` asks it.
     """
     view, declined = _view(ctx)
     if declined is not None:
@@ -570,6 +577,210 @@ def _activity(ctx: RuleContext) -> RuleOutcome:
 
 
 # ------------------------------------------------------------------ registration
+# ------------------------------------------------------- the controls by tier
+def _tier_control(
+    ctx: RuleContext,
+    *,
+    debit: str,
+    credit: str,
+    tier: str,
+    nothing: str,
+    means: str,
+) -> RuleOutcome:
+    """One tier of the trial balance, debits against credits.
+
+    A trial balance has three of these and they are three different questions.
+    The opening position asks whether the books were in balance when the period
+    began - a difference there was carried in and belongs to a period nobody is
+    auditing. The period's postings ask whether what was booked balances, which
+    is the control double entry is *for*. The closing position asks whether what
+    they leave behind balances.
+
+    A file can pass any one and fail another, and each failure sends an auditor
+    somewhere different: to last period, to the journals, or to the extract.
+    Written once because the three differ in nothing but which pair of columns
+    they add up, and three copies of this would be three behaviours drifting.
+    """
+    view, declined = _view(ctx)
+    if declined is not None:
+        return declined
+
+    stated = [
+        account
+        for account in view.accounts
+        if getattr(account, debit) is not None or getattr(account, credit) is not None
+    ]
+    if not stated:
+        return not_run(nothing)
+
+    debits = quantise(sum((getattr(account, debit) or ZERO for account in stated), ZERO))
+    credits = quantise(sum((getattr(account, credit) or ZERO for account in stated), ZERO))
+    difference = quantise(debits - credits)
+    metrics = {
+        "accounts_tested": str(len(stated)),
+        "accounts_held": str(len(view.accounts)),
+        f"{tier}_debits": str(debits),
+        f"{tier}_credits": str(credits),
+        "difference": str(difference),
+    }
+    if ctx.tolerance.within_aggregate(difference):
+        return passed(
+            f"The {tier} debits and credits of {len(stated)} account(s) balance: SAR {debits:,} "
+            f"against SAR {credits:,}.",
+            evaluated=len(stated),
+            **metrics,
+        )
+    return RuleOutcome(
+        RuleStatus.EXCEPTION,
+        f"The {tier} debits and credits do not balance: SAR {debits:,} of debits against "
+        f"SAR {credits:,} of credits, a difference of SAR {difference:,}. {means}",
+        records_evaluated=len(stated),
+        exceptions=[
+            ExceptionRecord(
+                reference=f"{tier.capitalize()} control",
+                computed=metrics,
+                amount=abs(difference),
+                dataset_id=view.dataset_id,
+            )
+        ],
+        amount_affected=abs(difference),
+        metrics=metrics,
+    )
+
+
+def _opening_control(ctx: RuleContext) -> RuleOutcome:
+    """Whether the opening debits equal the opening credits."""
+    return _tier_control(
+        ctx,
+        debit="opening_debit",
+        credit="opening_credit",
+        tier="opening",
+        nothing=(
+            "No account on this trial balance states an opening balance, so the two sides of the "
+            "opening position cannot be put against each other."
+        ),
+        means=(
+            "The books did not balance at the start of the period under audit, or this extract "
+            "does not carry every account that was open. Either way the difference was carried "
+            "in rather than created here, and a movement measured from this opening inherits it."
+        ),
+    )
+
+
+def _movement_control(ctx: RuleContext) -> RuleOutcome:
+    """Whether the period's debits equal the period's credits.
+
+    The control double entry exists for, and until now the one tier nothing
+    tested. ``DATA-004`` reads ``total_debits``, which is documented as the
+    closing figures *where the file states them and the period's otherwise* - so
+    on any export carrying both, which is the ordinary case, it asks the closing
+    question and the movement one is never put. This asks it.
+    """
+    return _tier_control(
+        ctx,
+        debit="period_debit",
+        credit="period_credit",
+        tier="movement",
+        nothing=(
+            "No account on this trial balance states the period's debits and credits, so what was "
+            "posted during the period cannot be put against itself. A file of balances states "
+            "where the accounts stand and not what moved them."
+        ),
+        means=(
+            "What was posted during the period does not balance. Double entry makes that "
+            "impossible in a complete ledger, so this extract is part of one - a cost centre, a "
+            "branch, or a range of accounts - rather than the whole."
+        ),
+    )
+
+
+# --------------------------------------------------------------- the two sides
+def _one_sided(ctx: RuleContext) -> RuleOutcome:
+    """Accounts stating a balance on both sides at once.
+
+    A balance is a position and a position has one side: an account is either
+    owed to or owed by. Both columns filled on the same account at the same
+    date is two answers to one question, and whichever a later comparison picks
+    up decides the figure it reports.
+
+    Asked of the opening and closing tiers only. A *movement* on both sides is
+    ordinary and expected - an account posted to and from during a period has
+    debits and credits both - so testing it would report every working account
+    on a normally kept ledger.
+    """
+    view, declined = _view(ctx)
+    if declined is not None:
+        return declined
+
+    tiers = (("opening", "opening_debit", "opening_credit"), ("closing", "closing_debit", "closing_credit"))
+    testable = [
+        account
+        for account in view.accounts
+        if any(
+            getattr(account, debit) is not None or getattr(account, credit) is not None
+            for _, debit, credit in tiers
+        )
+    ]
+    if not testable:
+        return not_run(
+            "No account on this trial balance states an opening or closing balance, so no account "
+            "can be holding one on both sides."
+        )
+
+    exceptions = []
+    at_stake = ZERO
+    for account in testable:
+        both = [
+            (tier, getattr(account, debit), getattr(account, credit))
+            for tier, debit, credit in tiers
+            if getattr(account, debit) and getattr(account, credit)
+        ]
+        if not both:
+            continue
+        smaller = min(min(abs(debit), abs(credit)) for _, debit, credit in both)
+        at_stake += smaller
+        exceptions.append(
+            ExceptionRecord(
+                reference=account.reference,
+                computed={
+                    "tiers": ", ".join(tier for tier, _, _ in both),
+                    **{
+                        f"{tier}_{side}": str(quantise(value))
+                        for tier, debit, credit in both
+                        for side, value in (("debit", debit), ("credit", credit))
+                    },
+                },
+                amount=smaller,
+                dataset_id=view.dataset_id,
+                row_id=account.row_id,
+            )
+        )
+
+    metrics = {
+        "accounts_tested": str(len(testable)),
+        "accounts_on_both_sides": str(len(exceptions)),
+        "smaller_side_total": str(quantise(at_stake)),
+    }
+    if not exceptions:
+        return passed(
+            f"Every one of {len(testable)} account(s) states its balance on one side.",
+            evaluated=len(testable),
+            **metrics,
+        )
+    return RuleOutcome(
+        RuleStatus.EXCEPTION,
+        f"{len(exceptions)} of {len(testable)} account(s) state a balance on both the debit and "
+        "the credit side at the same date. A balance has one side, so each of these is two "
+        "answers to one question - and which of the two a comparison reads decides the figure it "
+        "reports. Usually a column has been read as the wrong one, or two ledgers have been put "
+        "side by side under one heading.",
+        records_evaluated=len(testable),
+        exceptions=exceptions,
+        amount_affected=quantise(at_stake),
+        metrics=metrics,
+    )
+
+
 def _spec(code: str, name: str, severity: Severity, what: str, **extra) -> RuleSpec:
     return RuleSpec(
         code,
@@ -620,6 +831,44 @@ rule(
         regulatory_tags=("books and records", "trial balance"),
     )
 )(_closing_control)
+
+rule(
+    _spec(
+        "TB-BAL-003",
+        "Opening debits equal opening credits",
+        Severity.HIGH,
+        "The sum of the opening debit column against the sum of the opening credit column. A "
+        "difference here was carried into the period rather than created in it: it belongs to a "
+        "period nobody is auditing, and every movement measured from this opening inherits it.",
+        regulatory_tags=("books and records", "trial balance"),
+    )
+)(_opening_control)
+
+rule(
+    _spec(
+        "TB-BAL-004",
+        "The period's debits equal the period's credits",
+        Severity.CRITICAL,
+        "The sum of the period's debit column against the sum of its credit column - the control "
+        "double entry exists for. Double entry makes a difference impossible in a complete "
+        "ledger, so one means this extract is part of a ledger rather than the whole of it, and "
+        "every population drawn from it is part of a population.",
+        regulatory_tags=("books and records", "trial balance"),
+    )
+)(_movement_control)
+
+rule(
+    _spec(
+        "TB-SID-001",
+        "A balance is stated on one side, not both",
+        Severity.HIGH,
+        "Accounts carrying a figure in the debit and the credit column of the same tier at the "
+        "same date. A balance is a position and a position has one side, so both filled is two "
+        "answers to one question - and which of them a later comparison reads decides the figure "
+        "it reports. Asked of the opening and closing balances only: a movement on both sides is "
+        "an ordinary account posted to and from during the period.",
+    )
+)(_one_sided)
 
 rule(
     _spec(

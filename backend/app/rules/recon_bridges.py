@@ -795,8 +795,18 @@ def books_inventory(ctx: RuleContext) -> Bridge | None:
     """Purchases plus the stock movement against what the books charged to cost.
 
     The taxpayer's likeliest explanation for heavy purchases and light sales,
-    tested rather than assumed: goods bought either sold, were consumed, or are
-    still on the shelf, and a stock build that reconciles closes the question.
+    tested rather than assumed: goods bought either sold, were consumed, are
+    still on the shelf, or went into production - and a build that reconciles
+    closes the question.
+
+    Three places, not two. Stock and work in progress are both purchases that
+    have not reached cost of sales, they are different accounts, and a
+    manufacturer holds most of it in the second. The catalogue has listed
+    "goods in production or work in progress" among what this explains since it
+    was written; until now the bridge named only the stock, so a taxpayer
+    building work in progress had that whole movement land in the unexplained
+    residual - and the explanation they would have given was the one the
+    comparison had left out.
     """
     ledger = ctx.ledger()
     purchases = ctx.register(DatasetKind.PURCHASE_REGISTER)
@@ -828,6 +838,28 @@ def books_inventory(ctx: RuleContext) -> Bridge | None:
                 f"Movement on {len(inventory)} inventory account(s): stock bought and not yet sold",
                 built,
                 "Trial balance, accounts confirmed as inventory",
+            )
+        )
+    progress = ledger.by_role(AccountRole.WORK_IN_PROGRESS)
+    building = _movement(progress)
+    if progress and building:
+        # The third place a purchase can be sitting, and the catalogue has
+        # always said this comparison explains it. Goods that went into
+        # production are no longer stock and are not yet a cost of sale, so a
+        # manufacturer building work in progress reads as a purchases gap for
+        # as long as this is not named - and the taxpayer's true explanation is
+        # the one the comparison would be missing.
+        #
+        # Same sign as inventory: a build debits the account and `_movement`
+        # returns credits less debits, so it arrives negative and lands on the
+        # purchases side, which is where the money went.
+        bridge.items.append(
+            BridgeItem(
+                ExplanationCategory.TIMING,
+                f"Movement on {len(progress)} work in progress account(s): bought and gone into "
+                "production, neither still stock nor yet a cost of sale",
+                building,
+                "Trial balance, accounts confirmed as work in progress",
             )
         )
     return bridge
