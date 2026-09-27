@@ -97,3 +97,61 @@ def test_an_attached_scale_suffix_is_invisible_to_this_check() -> None:
     """
     assert _figures("SAR 3.4bn moved through the account") == []
     assert "3.4" in _figures("SAR 3.4 bn moved through the account")
+
+
+class TestAShareIsNotAFigure:
+    """A percentage that is a share of something, against one that is a rate.
+
+    Reported from the panel after the change above shipped: "What are the
+    exceptions" came back withheld because the answer quoted 100, and a case
+    does not generally hold the number one hundred. It was 100% - every line of
+    a three-line register, which is how anybody says *all*.
+
+    A hundred is not below the small-number threshold, it *is* the threshold, so
+    it was never covered by it. And the change above made this worse before it
+    made it better: keeping percentages checked at any size meant "50% of the
+    lines" became a breach where an integer under the threshold had always been
+    prose. The commit claimed the change could only ever skip more. It could
+    not, and this is the correction.
+
+    The line drawn here is what the number can mean. A whole number from nought
+    to a hundred is a share and has nowhere above a hundred to go. Fractional,
+    or above a hundred, and it is a measurement somebody computed.
+    """
+
+    @pytest.mark.parametrize(
+        "sentence",
+        [
+            "100% of the lines had no description",
+            "all 3 of 3 lines (100%)",
+            "50% of the lines",
+            "25 percent of rows",
+            "0 per cent of the register",
+        ],
+    )
+    def test_a_share_is_prose(self, sentence: str) -> None:
+        assert _figures(sentence) == [], (
+            f"{sentence!r} was examined as a figure. A share of something is not "
+            "a total anybody fabricated, and withholding an answer over it costs "
+            "the whole reply."
+        )
+
+    @pytest.mark.parametrize(
+        "sentence,token",
+        [
+            ("purchases rose 155.9 percent", "155.9"),
+            ("purchases rose 12.5 percent", "12.5"),
+            ("input tax covered 100.50 percent of the base", "100.50"),
+            ("it grew 101 percent", "101"),
+        ],
+    )
+    def test_a_rate_is_still_a_figure(self, sentence: str, token: str) -> None:
+        """Above a hundred or carrying a fraction: computed, and the engine
+        computes it. A model that arrived at one by itself has made a claim."""
+        assert token in _figures(sentence), (
+            f"{sentence!r} stopped being checked. A rate nobody computed is exactly what this guard is for."
+        )
+
+    def test_a_percentage_sign_alone_does_not_excuse_a_total(self) -> None:
+        """The marker has to follow the number, not merely appear nearby."""
+        assert "351,350.58" in _figures("351,350.58 against a 15% rate")
