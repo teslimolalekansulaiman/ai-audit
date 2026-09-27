@@ -21,7 +21,18 @@ from .probe import Probe, probe_all, probe_json
 from .roles import GENERATION_ROLES, ModelRole
 from .service import LLMService, get_llm_service
 from .tracing import InMemoryTraceSink, LLMTrace, LoggingTraceSink, TraceSink
-from .types import CallContext, CompletionResult, EmbeddingResult, Message, Role, system, user
+from .types import (
+    CallContext,
+    CompletionResult,
+    EmbeddingResult,
+    Message,
+    Role,
+    ToolRequest,
+    asked_for_tools,
+    system,
+    tool_result,
+    user,
+)
 
 __all__ = [
     "probe_json",
@@ -48,11 +59,14 @@ __all__ = [
     "Probe",
     "PendingHumainSpecification",
     "Role",
+    "ToolRequest",
     "TraceSink",
     "UnsupportedCapabilityError",
     "get_llm_service",
     "get_llm_settings",
     "requires",
+    "asked_for_tools",
     "system",
+    "tool_result",
     "user",
 ]

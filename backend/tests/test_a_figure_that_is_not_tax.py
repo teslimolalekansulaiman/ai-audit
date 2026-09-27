@@ -13,6 +13,7 @@ tax. These tests are about the vocabulary that separates them and the guard
 that makes it load-bearing.
 """
 
+import json
 import uuid
 from decimal import Decimal
 
@@ -29,6 +30,7 @@ from app.ai.context import (
     _stake_basis,
 )
 from app.ai.guards import GuardKind, check_basis, check_numbers
+from app.llm.types import CompletionResult
 
 
 def _case(**kwargs) -> CaseContext:
@@ -285,6 +287,11 @@ def _service():
     )
 
 
+def _reply(payload: dict) -> CompletionResult:
+    """One model reply carrying an answer and no tool request."""
+    return CompletionResult(text=json.dumps(payload), model="test-model")
+
+
 class TestAndThatGuardIsLoadBearing:
     """A check nobody calls is a check that does not exist.
 
@@ -296,8 +303,11 @@ class TestAndThatGuardIsLoadBearing:
     async def test_an_answer_that_calls_it_tax_is_not_shown_to_the_auditor(self, monkeypatch):
         from app.ai import chat
 
+        # A result rather than a parsed object, because that is what the model
+        # returns now that a reply may be a request to look something up instead
+        # of an answer. The stand-in speaks the same language as the real one.
         async def _answer(*args, correction="", **kwargs):
-            return {"answer": "The VAT at risk is 674,530.00.", "citations": []}
+            return _reply({"answer": "The VAT at risk is 674,530.00.", "citations": []})
 
         monkeypatch.setattr(chat, "_complete", _answer)
         result = await chat.ask(
@@ -322,8 +332,8 @@ class TestAndThatGuardIsLoadBearing:
         async def _answer(*args, correction="", **kwargs):
             seen.append(correction)
             if not correction:
-                return {"answer": "The VAT at risk is 674,530.00.", "citations": []}
-            return {"answer": "674,530.00 of purchases is at stake; the case does not state the tax."}
+                return _reply({"answer": "The VAT at risk is 674,530.00.", "citations": []})
+            return _reply({"answer": "674,530.00 of purchases is at stake; the case does not state the tax."})
 
         monkeypatch.setattr(chat, "_complete", _answer)
         result = await chat.ask(

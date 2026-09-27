@@ -13,14 +13,54 @@ class Role(StrEnum):
     SYSTEM = "system"
     USER = "user"
     ASSISTANT = "assistant"
+    #: What a tool returned, answering one request the assistant made.
+    TOOL = "tool"
+
+
+@dataclass(frozen=True, slots=True)
+class ToolRequest:
+    """One tool the model asked to have run, in nobody's schema in particular.
+
+    Providers disagree about almost everything here - where the call sits in the
+    response, whether the arguments arrive as an object or as a JSON string,
+    what the identifier is called. This is the shape the application sees, and
+    each adapter translates into and out of it.
+
+    It existed nowhere before. ``CompletionRequest`` could carry tools out and
+    ``CompletionResult`` had no field to carry a request back, so the whole
+    direction was missing: the request went to the provider, the model asked for
+    a tool, and the adapter kept only the text blocks and dropped it. Tool
+    calling was half a feature that read, from the outside, like a decision not
+    to have one.
+    """
+
+    id: str
+    name: str
+    arguments: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
 class Message:
     role: Role
-    content: str
+    content: str = ""
+    #: Set on an assistant turn that asked for tools rather than answering.
+    tool_calls: tuple[ToolRequest, ...] = ()
+    #: Set on a TOOL turn: which request this one answers.
+    tool_call_id: str = ""
 
     def as_dict(self) -> dict[str, str]:
+        """The plain shape, for a message that carries nothing but words.
+
+        Deliberately lossy, and there is no whole-conversation version of it on
+        purpose. A message carrying tool calls cannot be rendered as one string
+        without inventing a convention, and inventing one here would put provider
+        knowledge in a module whose point is having none - so an adapter has to
+        translate each message itself and decide, per role, what its own protocol
+        calls things. ``CompletionRequest`` used to offer a ``messages_as_dicts``
+        that mapped this over the whole list, and the OpenAI-shaped adapter
+        called it: every tool call and every tool result went to the provider as
+        an empty string, silently, for as long as nobody sent one.
+        """
         return {"role": self.role.value, "content": self.content}
 
 
@@ -30,6 +70,20 @@ def system(content: str) -> Message:
 
 def user(content: str) -> Message:
     return Message(Role.USER, content)
+
+
+def asked_for_tools(calls: tuple[ToolRequest, ...], content: str = "") -> Message:
+    """The assistant turn in which the model asked for something.
+
+    Put back into the conversation verbatim, because a model that cannot see
+    what it asked for asks for it again.
+    """
+    return Message(Role.ASSISTANT, content, tool_calls=calls)
+
+
+def tool_result(call_id: str, content: str) -> Message:
+    """What one tool returned, tied to the request that produced it."""
+    return Message(Role.TOOL, content, tool_call_id=call_id)
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,14 +132,14 @@ class CompletionRequest:
     json_output: bool = False
     tools: tuple[dict[str, Any], ...] = ()
 
-    def messages_as_dicts(self) -> list[dict[str, str]]:
-        return [message.as_dict() for message in self.messages]
-
 
 @dataclass(frozen=True, slots=True)
 class CompletionResult:
     text: str
     model: str
+    #: What the model asked to have run before it answers. Empty on a turn that
+    #: answered, which is how a caller tells the two apart.
+    tool_calls: tuple[ToolRequest, ...] = ()
     usage: TokenUsage = field(default_factory=TokenUsage)
     #: Provider-reported model/version identifier, when it returns one.
     model_version: str | None = None

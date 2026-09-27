@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
-import type { ChatMessage, ChatView } from '../../investigation/types'
+import type { ChatLookup, ChatMessage, ChatView } from '../../investigation/types'
 import { CloseIcon, SparkIcon } from '../Icons'
 
 /**
@@ -179,9 +179,59 @@ function Bubble({ message }: { message: ChatMessage }) {
             ))}
           </p>
         ) : null}
+        <Lookups calls={message.toolCalls} />
       </div>
     </div>
   )
+}
+
+/** What the platform went and looked at before it answered.
+ *
+ * Folded away, because most of the time it is the answer the auditor wants and
+ * not the working. Present at all because the whole argument for measuring a
+ * figure rather than asserting it is that they can check it - and a measured
+ * figure that arrives looking exactly like a recalled one has given up the
+ * argument. It also shows the refusals: a question the platform could not put is
+ * a thinner answer than it looks, and nothing else on the screen would say so.
+ */
+function Lookups({ calls }: { calls: ChatLookup[] }) {
+  if (calls.length === 0) return null
+  const refused = calls.filter((call) => !call.ok).length
+  return (
+    <details className="mt-1.5">
+      <summary className="cursor-pointer text-[10px] text-slate-500 hover:text-slate-700">
+        Looked up {calls.length} {calls.length === 1 ? 'thing' : 'things'}
+        {refused > 0 ? ` · ${refused} could not be answered` : ''}
+      </summary>
+      <ul className="mt-1 space-y-0.5">
+        {calls.map((call, index) => (
+          <li key={`${call.tool}-${index}`} className="text-[10px] leading-snug">
+            <span className="font-mono text-slate-600">{LOOKUP_NAMES[call.tool] ?? call.tool}</span>
+            {call.ok ? null : <span className="text-amber-700"> — {call.error}</span>}
+          </li>
+        ))}
+      </ul>
+    </details>
+  )
+}
+
+/**
+ * What each tool did, in an auditor's words rather than the registry's.
+ *
+ * A name missing here falls back to the tool's own, so adding a tool to the
+ * allow-list never makes this list wrong - only less readable, which is visible
+ * and fixable rather than silent.
+ */
+const LOOKUP_NAMES: Record<string, string> = {
+  article_coverage: 'What the sweep made of an article',
+  check_arithmetic: 'Recomputed a calculation',
+  measure: 'Measured a population',
+  outstanding_requests: 'What is still outstanding',
+  reading_answers: 'How descriptions were classified',
+  regulation_search: 'Searched the regulation',
+  rule_exceptions: 'Exceptions a rule raised',
+  sample_rows: 'Sampled rows',
+  vat_return_boxes: 'The VAT return boxes',
 }
 
 /** The button that opens the panel. Lives beside the tabs. */

@@ -9,12 +9,102 @@ LiteLLM is imported lazily and referenced nowhere else in the codebase, so it
 stays an implementation detail: swapping it out means editing this file only.
 """
 
+import json
 from typing import Any
 
 from ..config import EndpointConfig
 from ..errors import LLMConfigurationError, LLMRequestError
-from ..types import CompletionRequest, CompletionResult, EmbeddingRequest, EmbeddingResult, TokenUsage
+from ..types import (
+    CompletionRequest,
+    CompletionResult,
+    EmbeddingRequest,
+    EmbeddingResult,
+    Message,
+    Role,
+    TokenUsage,
+    ToolRequest,
+)
 from .base import LLMAdapter
+
+
+def _as_openai(message: Message) -> dict[str, Any]:
+    """One neutral message in the OpenAI protocol's shape.
+
+    Two conventions differ from the neutral form and both live here. A tool
+    result is its own role, keyed by the identifier of the request it answers.
+    And the arguments of a call travel as a *JSON string* rather than an object,
+    which is the kind of detail that would otherwise end up in the caller.
+    """
+    if message.role is Role.TOOL:
+        return {
+            "role": "tool",
+            "tool_call_id": message.tool_call_id,
+            "content": message.content,
+        }
+    if message.tool_calls:
+        return {
+            "role": "assistant",
+            "content": message.content or None,
+            "tool_calls": [
+                {
+                    "id": call.id,
+                    "type": "function",
+                    "function": {
+                        "name": call.name,
+                        "arguments": json.dumps(call.arguments, ensure_ascii=False),
+                    },
+                }
+                for call in message.tool_calls
+            ],
+        }
+    return message.as_dict()
+
+
+def _declared(tools: tuple[dict[str, Any], ...]) -> list[dict[str, Any]]:
+    """The tool declarations in the OpenAI protocol's shape.
+
+    The neutral declaration is ``{name, description, parameters}``; this wraps
+    each one in the ``function`` envelope the protocol wants. Kept here for the
+    same reason the message translation is: the tool registry says what a tool
+    does, and the wire format for saying so is nobody's business above this
+    layer.
+    """
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": str(tool.get("name", "")),
+                "description": str(tool.get("description", "")),
+                "parameters": dict(tool.get("parameters") or {"type": "object", "properties": {}}),
+            },
+        }
+        for tool in tools
+    ]
+
+
+def _requested(message: Any) -> tuple[ToolRequest, ...]:
+    """What the model asked to have run, out of an OpenAI-shaped reply.
+
+    The arguments come back as text, and a model that writes malformed JSON into
+    them is a fact of the protocol rather than an error here: the call is kept
+    with no arguments, so the tool layer refuses it for what it is missing and
+    the refusal reaches the model, instead of the whole turn failing.
+    """
+    calls = []
+    for call in getattr(message, "tool_calls", None) or ():
+        function = getattr(call, "function", None)
+        try:
+            arguments = json.loads(getattr(function, "arguments", None) or "{}")
+        except (TypeError, ValueError):
+            arguments = {}
+        calls.append(
+            ToolRequest(
+                id=str(getattr(call, "id", "") or ""),
+                name=str(getattr(function, "name", "") or ""),
+                arguments=arguments if isinstance(arguments, dict) else {},
+            )
+        )
+    return tuple(calls)
 
 
 def _load_litellm():
@@ -62,7 +152,7 @@ class LiteLLMAdapter(LLMAdapter):
 
         kwargs = self._common_kwargs(request.timeout_seconds, request.max_retries)
         kwargs["model"] = self._qualified(request.model)
-        kwargs["messages"] = request.messages_as_dicts()
+        kwargs["messages"] = [_as_openai(message) for message in request.messages]
         if request.temperature is not None:
             kwargs["temperature"] = request.temperature
         if request.max_output_tokens is not None:
@@ -72,7 +162,7 @@ class LiteLLMAdapter(LLMAdapter):
         if request.json_output:
             kwargs["response_format"] = {"type": "json_object"}
         if request.tools:
-            kwargs["tools"] = list(request.tools)
+            kwargs["tools"] = _declared(request.tools)
 
         try:
             response = await litellm.acompletion(**kwargs)
@@ -113,6 +203,7 @@ class LiteLLMAdapter(LLMAdapter):
 
         return CompletionResult(
             text=text,
+            tool_calls=_requested(choice.message),
             model=requested_model,
             model_version=getattr(response, "model", None),
             usage=_usage(response),

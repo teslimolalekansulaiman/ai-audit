@@ -23,6 +23,15 @@ consideration the tax is rejected even though every digit in it checks out.
 That failure is invisible by reading - the number is genuinely in the case -
 and it multiplies the taxpayer's exposure by roughly six.
 
+**It looks things up before it answers.** The snapshot is a summary, and a real
+question reaches past it: which article says that, what the exports actually came
+to, what is still outstanding. So the model is given the read-only tools and
+answers over however many rounds of looking it needs, up to a bound. Without that
+loop the tools existed and nothing ever called them - the prompt told the model to
+search the regulation before naming an article, the guard rejected the answer for
+naming one it had not searched for, and there was no search to do. Three of the
+nine tools were reachable and six were dead.
+
 **"I don't have that" is a return value.** When nothing in the snapshot bears on
 the question, the refusal is produced without a model call. A prompt asking a
 model to admit ignorance is a request; this is a branch.
@@ -43,7 +52,18 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..llm import CallContext, Capability, LLMService, ModelRole, requires
+from ..llm import (
+    CallContext,
+    Capability,
+    CompletionResult,
+    LLMService,
+    Message,
+    ModelRole,
+    ToolRequest,
+    asked_for_tools,
+    requires,
+    tool_result,
+)
 from ..probes.spec import spec_language
 from . import prompts
 from .context import CaseContext, EvidenceRef
@@ -51,11 +71,40 @@ from .guards import check_basis, check_numbers, check_references, check_regulati
 from .parsing import parse_object
 from .regulation import RegulationSource, null_source
 from .tools import Capability as ToolCapability
-from .tools import ToolCall, ToolContext, invoke
+from .tools import ToolCall, ToolContext, invoke, schemas_for
 
 #: Turns of history sent with a question. Enough to follow a follow-up, not so
 #: much that an early answer keeps shaping every later one.
 HISTORY_TURNS = 6
+
+#: Answers one question may produce. The guard budget, unchanged: a rejected
+#: answer is retried once with the guard's own account of what was wrong, and
+#: never again - a loop that ran until something passed would be a filter that
+#: hid invention rather than a guard that caught it.
+ANSWERS_PER_QUESTION = 2
+
+#: Rounds of looking things up before an answer is due.
+#:
+#: Three, because the questions that need more than one are real - what does the
+#: article say, then what do the lines it covers come to, then what the auditor
+#: asked about both - and the ones that need more than three are a model working
+#: through a document rather than answering. A round is one model call and up to
+#: four tools, so the ceiling on a single question is five model calls and twelve
+#: tool runs. An auditor waiting on an answer is the reason there is a ceiling at
+#: all; a probe over a whole register is not free.
+LOOKUPS_PER_QUESTION = 3
+
+#: Tools one round of looking may run. Four, for the same reason as the
+#: measurements cap: a bridge between three figures needs three.
+TOOLS_PER_LOOKUP = 4
+
+#: Said when no model answered. The case data is all reachable without one, and
+#: saying where is more use than saying that something failed.
+_NO_MODEL = (
+    "I could not reach a model to answer that. The case data is all here - the validation, "
+    "reconciliation and flags tabs show it directly - but there is no model configured to "
+    "talk about it."
+)
 
 #: An arithmetic expression written out in a question, e.g. "1500000 * 0.15".
 #: Deliberately narrow: only what `check_arithmetic` can evaluate exactly.
@@ -118,24 +167,11 @@ async def ask(
     # platform's and not a continuation of the auditor's sentence.
     await _precompute(tools, text)
 
-    # The same guards the investigator's output passes. An answer is read and
-    # acted on exactly as a finding is, and a figure nobody measured is no more
-    # acceptable for being conversational.
-    #
-    # Asked once, and asked again only if the first answer broke a guard. The
-    # prompt already forbids calculating, and a model that does it anyway is
-    # usually recoverable by being told which figure was rejected - which the
-    # guard names. Without that second attempt the auditor gets nothing back
-    # from a legitimate question, and gets nothing back every time they ask it,
-    # because the retry is what makes the second attempt differ from the first.
-    #
-    # Exactly one. A loop that ran until something passed would be a filter
-    # that hid invention rather than a guard that caught it, and the cleanest
-    # answer it eventually produced would be the least examined.
-    # Everything the model was handed, as one string: the case, what the
-    # regulation tool returned, the auditor's own words and the conversation so
+    # Everything the model was handed that did not come from a tool, as one
+    # string: the case snapshot, the auditor's own words and the conversation so
     # far. A provision named in any of them is one somebody put in front of it;
-    # a provision named in none of them is one it supplied from memory.
+    # a provision named in none of them, and in nothing a search returned, is
+    # one it supplied from memory.
     #
     # The auditor's question is in here deliberately. "Does Article 50 apply?"
     # is a question about Article 50, and a guard that refused to let the answer
@@ -149,38 +185,99 @@ async def ask(
         ]
     )
 
+    # What the model may go and look at, if the deployment's model takes tools.
+    #
+    # Checked rather than assumed. Capabilities are configuration here - a
+    # HUMAIN deployment cannot be interrogated for its feature set - so sending
+    # tools to a model that has not declared them is a failed call, and a failed
+    # call is the whole chat dark. Where they are not declared the answer comes
+    # from the snapshot and the `measurements` path below, which is weaker and
+    # says so rather than being silently the same.
+    offered: tuple[dict[str, Any], ...] = ()
+    if Capability.TOOL_CALLING in llm.model_for(ModelRole.CASE_CHAT).capabilities:
+        offered = schemas_for(ToolCapability.CHAT)
+
+    # The calls the model has already been shown as part of the conversation.
+    # Everything else goes in the prompt - which is how the arithmetic computed
+    # before any model call reaches a model that never asked for it, and how a
+    # measurement reaches one whose deployment cannot take tools at all.
+    carried: set[int] = set()
+    exchange: list[Message] = []
+
     correction = ""
     measured = False
-    # Answers, not model calls.
+    looked = 0
+    # The guards the investigator's output passes, over however much looking the
+    # question needed. An answer here is read and acted on exactly as a finding
+    # is, and a figure nobody measured is no more acceptable for being
+    # conversational.
     #
-    # The budget is two *answers*, and it stays two: asking until something
-    # passes would turn a guard that catches invention into a filter that hides
-    # it, and the answer it finally let through would be the one nobody
-    # examined. A call that comes back asking for figures produced no answer, so
-    # it spends nothing - and `measured` closes the door behind it, so a model
-    # that keeps asking to measure gets asked to answer instead.
+    # Two *answers*, and it stays two. A rejected answer is worth one retry,
+    # because the prompt already forbids calculating and a model that did it
+    # anyway is usually recoverable by being told which figure was rejected -
+    # which the guard names, and without which the auditor gets nothing back
+    # from a legitimate question every time they ask it. Never more than one:
+    # asking until something passed would turn a guard that catches invention
+    # into a filter that hides it, and the answer it finally let through would
+    # be the least examined one.
+    #
+    # Looking things up spends from its own budget, not from this one. A call
+    # that came back asking for a figure produced no answer, and charging it
+    # against the answers would mean a question that needed two searches got one
+    # attempt at being right.
+    #
+    # Termination is structural rather than hoped for. Each pass either spends a
+    # lookup or produces an answer, both bounded; and once the lookups are gone
+    # the tools stop being offered, so asking for one stops being expressible
+    # rather than being refused in prose a model may argue with.
     attempted = 0
-    while attempted < 2:
-        payload = await _complete(llm, context, text, history, tools, correction=correction)
+    while attempted < ANSWERS_PER_QUESTION:
+        available = offered if looked < LOOKUPS_PER_QUESTION else ()
+        result = await _complete(
+            llm,
+            context,
+            text,
+            history,
+            tools,
+            exchange=exchange,
+            carried=carried,
+            tools_offered=available,
+            # Said from `offered` rather than from `available`, because the two
+            # differ in a way the model must not confuse: no tools on this
+            # deployment, and no rounds left on this question, both arrive here
+            # as an empty tuple on the wire and mean opposite things. Told the
+            # first when the second is true, a model answers as though the case
+            # were all there was, having already looked three times.
+            lookups=_lookups_line(offered, LOOKUPS_PER_QUESTION - looked),
+            correction=correction,
+        )
+        if result is None:
+            return Answer(body=_NO_MODEL, tool_calls=tools.calls, unanswered=True)
+
+        # It asked to look something up rather than answering.
+        #
+        # The request goes back into the conversation verbatim beside its
+        # results, which is the part that makes this a loop rather than a single
+        # call repeated: a model that cannot see what it asked for asks for it
+        # again, and a model that cannot see what came back answers as though it
+        # had never asked.
+        if result.tool_calls and available:
+            looked += 1
+            exchange.append(asked_for_tools(result.tool_calls, result.text))
+            exchange.extend(await _look(tools, result.tool_calls, carried))
+            continue
+
+        payload = _payload(result)
         if payload is None:
-            return Answer(
-                body=(
-                    "I could not reach a model to answer that. The case data is all here - the "
-                    "validation, reconciliation and flags tabs show it directly - but there is no "
-                    "model configured to talk about it."
-                ),
-                tool_calls=tools.calls,
-                unanswered=True,
-            )
+            return Answer(body=_NO_MODEL, tool_calls=tools.calls, unanswered=True)
 
         # What the model asked to have computed, before it answers.
         #
-        # This is the whole of the difference between a screen that answers a
-        # question and one that reports whatever a round happened to run. An
-        # auditor asking to reconcile three figures is asking for that bridge,
-        # and the catalogue holds the pairs somebody wrote in advance - so
-        # without this the only honest answer available was about the wrong
-        # comparison.
+        # The path for a deployment whose model takes no tools, and still the
+        # path a model may take where one does. An auditor asking to reconcile
+        # three figures is asking for that bridge, and the catalogue holds the
+        # pairs somebody wrote in advance - so without this the only honest
+        # answer available was about the wrong comparison.
         #
         # The model names the question; the engine answers it. Nothing here
         # executes anything a model wrote: a spec is parsed, refused if it is
@@ -230,6 +327,60 @@ async def ask(
         model=llm.model_for(ModelRole.CASE_CHAT).model,
         prompt_version=prompts.CASE_CHAT.version,
     )
+
+
+async def _look(
+    tools: ToolContext,
+    requested: tuple[ToolRequest, ...],
+    carried: set[int],
+) -> list[Message]:
+    """Runs what the model asked for, and answers every request it made.
+
+    Every one, including the ones past the cap. A provider that is handed an
+    assistant turn with four requests and a reply answering three rejects the
+    whole conversation, so a cap enforced by dropping a request would not slow a
+    talkative model down - it would take the auditor's question out entirely, and
+    only on the questions that needed the most looking.
+
+    So the surplus is refused rather than dropped, and recorded as a refusal, so
+    the trail under the answer shows the ceiling being reached instead of showing
+    nothing. `invoke` enforces the allow-list and never raises: a tool this
+    capability may not call, or a name that does not exist, comes back as a
+    refusal the model can act on.
+    """
+    out: list[Message] = []
+    for position, request in enumerate(requested):
+        if position < TOOLS_PER_LOOKUP:
+            ran = await invoke(tools, ToolCapability.CHAT, request.name, request.arguments)
+        else:
+            ran = ToolCall(
+                tool=request.name,
+                arguments=dict(request.arguments),
+                ok=False,
+                error=(
+                    f"Not run: {len(requested)} tools were asked for in one go and "
+                    f"{TOOLS_PER_LOOKUP} is the limit. Ask for the ones the answer needs."
+                ),
+            )
+            tools.record(ran)
+        carried.add(len(tools.calls) - 1)
+        out.append(tool_result(request.id, _as_answer(ran)))
+    return out
+
+
+def _as_answer(call: ToolCall) -> str:
+    """One tool's result as the model reads it.
+
+    The tool and its arguments are left out: the model asked, so it knows. What
+    it does not know is whether the call ran, and a refusal that arrives looking
+    like an empty result is one a model reports as an absence in the case.
+    """
+    body: dict[str, Any] = {"ok": call.ok}
+    if call.ok:
+        body["result"] = dict(call.result) if call.result is not None else {}
+    else:
+        body["error"] = call.error
+    return json.dumps(body, default=str, ensure_ascii=False)
 
 
 #: Measurements one question may ask for.
@@ -302,14 +453,25 @@ async def _complete(
     question: str,
     history: Sequence[Turn],
     tools: ToolContext,
+    *,
+    exchange: Sequence[Message] = (),
+    carried: set[int] | None = None,
+    tools_offered: tuple[dict[str, Any], ...] = (),
+    lookups: str = "",
     correction: str = "",
-) -> dict[str, Any] | None:
+) -> CompletionResult | None:
     """One model call. Returns None when no model answered.
 
-    ``correction`` is empty on the first attempt and carries the guard's own
-    account of what was wrong on the second.
+    Returns the result rather than a parsed object, because a turn that asked to
+    look something up has no object in it: the whole reply is the request, and
+    parsing it first was what made the request invisible.
+
+    ``exchange`` is the requests and results so far, and goes after the prompt in
+    the order they happened. ``correction`` is empty on the first attempt and
+    carries the guard's own account of what was wrong on the second.
     """
     recent = list(history)[-HISTORY_TURNS:]
+    seen = carried or set()
     try:
         result = await llm.complete(
             # Its own role, not the one the hypothesis calls use. Both ask a
@@ -322,14 +484,23 @@ async def _complete(
             messages=prompts.CASE_CHAT.render(
                 case_id=context.case.case_number,
                 context=json.dumps(context.as_prompt_dict(), default=str, ensure_ascii=False),
-                tool_results=json.dumps([call.as_dict() for call in tools.calls], default=str),
+                # Only the calls the conversation below does not already carry.
+                # A result stated twice is a result a model reads as two, and
+                # the one place that reliably matters is a count.
+                tool_results=json.dumps(
+                    [call.as_dict() for index, call in enumerate(tools.calls) if index not in seen],
+                    default=str,
+                ),
                 probe_spec=spec_language(),
+                lookups=lookups,
                 history="\n".join(f"{turn.role}: {turn.body}" for turn in recent) or "Nothing yet.",
                 question=question,
                 correction=correction,
-            ),
+            )
+            + list(exchange),
             requires=requires(Capability.JSON_OUTPUT),
             json_output=True,
+            tools=tools_offered,
             context=CallContext(
                 agent="case_chat",
                 case_id=context.case.case_number,
@@ -338,11 +509,52 @@ async def _complete(
         )
     except Exception:
         return None
+    return result
 
+
+def _payload(result: CompletionResult) -> dict[str, Any] | None:
+    """The object the model answered with, or None when it did not answer one."""
     payload = parse_object(result.text)
     if payload is None or payload.get("stand_in"):
         return None
     return payload
+
+
+def _lookups_line(offered: tuple[dict[str, Any], ...], left: int) -> str:
+    """What the model may go and look at on this call, in plain words.
+
+    Three states, not two, and the third is the one worth being careful about.
+    Nothing to look with; something to look with and rounds left; something to
+    look with and the rounds spent. The last two are the same empty tuple on the
+    wire, so this is said from what the deployment supports rather than from what
+    this call carries.
+
+    Said per call rather than in the system prompt, because it changes per call
+    and because it differs by deployment: capabilities are configuration here, so
+    whether a model can be handed tools at all is not something the prompt can
+    assume. A model told it has tools when it has none writes a request nothing
+    will run and answers nothing; one told it has none when it has them declines
+    a question it could have settled.
+    """
+    if not offered:
+        return (
+            "No tools are available on this deployment: the model configured for this case "
+            "has not declared tool calling. Where you need a figure the case data does not "
+            "carry, return 'measurements' as described above. You cannot read the regulation, "
+            "so do not name an article."
+        )
+    names = ", ".join(sorted(str(tool.get("name", "")) for tool in offered))
+    if left <= 0:
+        return (
+            "You have used every round of looking things up for this question. Answer from the "
+            "case data and the results above. Where they do not settle it, say what is missing."
+        )
+    return (
+        f"You may look things up before you answer, by calling these tools: {names}. "
+        f"Rounds of looking left, including this one: {left}. Ask for everything one round "
+        f"needs at once, up to {TOOLS_PER_LOOKUP} tools, and stop looking once you can answer - "
+        "the auditor is waiting on the answer, not on the search."
+    )
 
 
 def _resolvable(value: Any, context: CaseContext) -> tuple[str, ...]:

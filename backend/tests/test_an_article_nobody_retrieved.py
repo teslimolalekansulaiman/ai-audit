@@ -21,6 +21,7 @@ from decimal import Decimal
 from app.ai import chat
 from app.ai.context import CaseContext, CaseFacts, EvidenceRef, FindingFacts, RefKind
 from app.ai.guards import GuardKind, check_regulation, provisions
+from app.llm.types import CompletionResult
 
 
 def _context(**kwargs) -> CaseContext:
@@ -140,10 +141,20 @@ class TestTheOtherPathThatWritesProse:
         ).clean
 
 
+def _reply(payload: dict) -> CompletionResult:
+    """One model reply carrying an answer and no tool request.
+
+    A result rather than a parsed object, because a reply may now be a request to
+    look something up instead of an answer, and the caller has to be able to tell
+    the two apart before anything is parsed.
+    """
+    return CompletionResult(text=json.dumps(payload), model="test-model")
+
+
 class TestOnThePathAnAnswerActuallyTakes:
     async def test_an_answer_citing_an_unretrieved_article_is_not_shown(self, monkeypatch):
         async def _answer(*args, correction="", **kwargs):
-            return {"answer": "Article 50 blocks the input tax on this.", "citations": []}
+            return _reply({"answer": "Article 50 blocks the input tax on this.", "citations": []})
 
         monkeypatch.setattr(chat, "_complete", _answer)
         result = await chat.ask(
@@ -159,7 +170,7 @@ class TestOnThePathAnAnswerActuallyTakes:
 
     async def test_the_same_answer_stands_when_the_auditor_asked_about_it(self, monkeypatch):
         async def _answer(*args, correction="", **kwargs):
-            return {"answer": "Article 50 blocks the input tax on this.", "citations": []}
+            return _reply({"answer": "Article 50 blocks the input tax on this.", "citations": []})
 
         monkeypatch.setattr(chat, "_complete", _answer)
         result = await chat.ask(

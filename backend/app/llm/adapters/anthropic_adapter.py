@@ -36,8 +36,10 @@ from ..types import (
     CompletionResult,
     EmbeddingRequest,
     EmbeddingResult,
+    Message,
     Role,
     TokenUsage,
+    ToolRequest,
 )
 from .base import LLMAdapter
 
@@ -60,6 +62,22 @@ _JSON_INSTRUCTION = (
     "it, and no code fence around it."
 )
 
+#: The same contract for a call that also carries tools, where "nothing else"
+#: would be read as forbidding the one other thing the model is allowed to do.
+#:
+#: Both are wanted at once and they pull against each other: a caller looping
+#: over tool calls needs a parseable object *when the model answers*, and needs
+#: the model to feel free to ask for a tool instead. Sent the stricter wording,
+#: a model asked to look something up tends to write the answer object anyway -
+#: from the summary it already has, which is the invention every guard
+#: downstream exists to catch, arriving without a single quoted figure.
+_JSON_INSTRUCTION_WITH_TOOLS = (
+    "When you answer, reply with a single JSON object and nothing else: no prose "
+    "before or after it, and no code fence around it. Calling a tool instead of "
+    "answering is not an answer and is not subject to that - ask for what you "
+    "need, and give the object once you have it."
+)
+
 
 def _split_system(request: CompletionRequest) -> tuple[str, list[dict[str, Any]]]:
     """Separates the system prompt from the conversation.
@@ -74,12 +92,81 @@ def _split_system(request: CompletionRequest) -> tuple[str, list[dict[str, Any]]
         if message.role is Role.SYSTEM:
             system_parts.append(message.content)
             continue
-        messages.append({"role": message.role.value, "content": message.content})
+        messages.append(_as_claude(message))
 
     if request.json_output:
-        system_parts.append(_JSON_INSTRUCTION)
+        system_parts.append(_JSON_INSTRUCTION_WITH_TOOLS if request.tools else _JSON_INSTRUCTION)
 
     return "\n\n".join(part for part in system_parts if part.strip()), messages
+
+
+def _as_claude(message: Message) -> dict[str, Any]:
+    """One neutral message in Claude's own shape.
+
+    Three shapes, not one. A plain turn is a string. An assistant turn that
+    asked for tools carries its request blocks, and has to go back verbatim or
+    the model asks again. A tool result travels as a *user* turn here, which is
+    Claude's convention and exactly the kind of thing this function exists to
+    keep out of the application.
+    """
+    if message.role is Role.TOOL:
+        return {
+            "role": "user",
+            "content": [
+                {
+                    "type": "tool_result",
+                    "tool_use_id": message.tool_call_id,
+                    "content": message.content,
+                }
+            ],
+        }
+    if message.tool_calls:
+        blocks: list[dict[str, Any]] = []
+        if message.content.strip():
+            blocks.append({"type": "text", "text": message.content})
+        blocks.extend(
+            {"type": "tool_use", "id": call.id, "name": call.name, "input": call.arguments}
+            for call in message.tool_calls
+        )
+        return {"role": "assistant", "content": blocks}
+    return {"role": message.role.value, "content": message.content}
+
+
+def _requested(message: Any) -> tuple[ToolRequest, ...]:
+    """What the model asked to have run, out of the blocks it came back in.
+
+    The half that was missing. `_text_of` keeps the text blocks and drops
+    everything else, which is right for an answer and silently discards a
+    request - so tools could be sent and nothing could ever come back.
+    """
+    return tuple(
+        ToolRequest(
+            id=str(getattr(block, "id", "") or ""),
+            name=str(getattr(block, "name", "") or ""),
+            arguments=dict(getattr(block, "input", None) or {}),
+        )
+        for block in getattr(message, "content", [])
+        if getattr(block, "type", "") == "tool_use"
+    )
+
+
+def _declared(tools: tuple[dict[str, Any], ...]) -> list[dict[str, Any]]:
+    """The tool declarations in Claude's own shape.
+
+    The neutral declaration is ``{name, description, parameters}`` - the plainest
+    statement of what a tool is called and what it takes. Claude calls the last
+    of those ``input_schema``, OpenAI wraps the whole thing in a ``function``
+    envelope, and neither belongs in the tool registry: what a tool does is the
+    application's, and what the wire calls it is this layer's.
+    """
+    return [
+        {
+            "name": str(tool.get("name", "")),
+            "description": str(tool.get("description", "")),
+            "input_schema": dict(tool.get("parameters") or {"type": "object", "properties": {}}),
+        }
+        for tool in tools
+    ]
 
 
 def _text_of(message: Any) -> str:
@@ -134,7 +221,7 @@ class AnthropicAdapter(LLMAdapter):
         if system_prompt:
             kwargs["system"] = system_prompt
         if request.tools:
-            kwargs["tools"] = list(request.tools)
+            kwargs["tools"] = _declared(request.tools)
         # Sent only when the role declared the capability; the service has
         # already dropped it otherwise. Claude 5 models reject it outright, so a
         # declaration that does not match the model surfaces as an API error
@@ -168,6 +255,7 @@ class AnthropicAdapter(LLMAdapter):
         usage = getattr(message, "usage", None)
         return CompletionResult(
             text=_text_of(message),
+            tool_calls=_requested(message),
             model=getattr(message, "model", request.model),
             model_version=getattr(message, "model", None),
             usage=TokenUsage(

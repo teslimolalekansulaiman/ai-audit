@@ -33,6 +33,10 @@ class EchoAdapter(LLMAdapter):
             if request.json_output
             else f"[{self.name}:{request.model}] {STAND_IN_NOTE} (prompt {digest})"
         )
+        # No tool calls, deliberately. The stand-in cannot decide what would be
+        # worth looking up, and a fabricated request would send a caller's loop
+        # off to fetch figures on the strength of nothing. An empty tuple is how
+        # a caller reads "answered without asking", which is the truth here.
         return CompletionResult(
             text=text,
             model=request.model,

@@ -51,6 +51,7 @@ class TestTheModelMayAskForAFigure:
             context="{}",
             tool_results="[]",
             probe_spec=spec_language(),
+            lookups="none",
             history="none",
             question="q",
             correction="",
@@ -63,7 +64,7 @@ class TestTheModelMayAskForAFigure:
     def test_it_is_told_to_measure_rather_than_decline(self):
         """The exact behaviour the auditor objected to: answering about the
         platform's catalogue where they asked about the taxpayer."""
-        assert "Measure rather than decline" in CASE_CHAT.system_prompt
+        assert "measure rather than decline" in CASE_CHAT.system_prompt
 
     def test_the_prompt_version_moved(self):
         """Findings stay attributable to the wording that produced them."""

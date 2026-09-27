@@ -867,7 +867,22 @@ _TOOLS: tuple[Tool, ...] = (
         parameters={
             "type": "object",
             "properties": {
-                "query": {"type": "string"},
+                "query": {
+                    "type": "string",
+                    # Said here because the retrieval layer acts on it and
+                    # nothing upstream would tell the model. A query naming an
+                    # article is answered by looking that article up in document
+                    # order; one that does not is answered by similarity, which
+                    # is the wrong instrument for "what does Article 50 say" and
+                    # the one an auditor would catch first, because they can
+                    # check it. So a question about a named provision should
+                    # name it.
+                    "description": (
+                        "What to look for. Where the question is about a particular article, "
+                        "put its number in the query - a named article is read out in full "
+                        "rather than matched by similarity."
+                    ),
+                },
                 "top_k": {"type": "integer", "maximum": 5},
             },
             "required": ["query"],

@@ -308,9 +308,9 @@ ADJUDICATOR = PromptTemplate(
 
 CASE_CHAT = PromptTemplate(
     name="case_chat",
-    # 1.4.0 - the chat may ask for a measurement and answer with it, and quotes
-    # the period any figure came from.
-    version="1.4.0",
+    # 1.5.0 - the chat looks things up before it answers, over as many rounds as
+    # it needs up to a bound, instead of answering from the snapshot alone.
+    version="1.5.0",
     system_prompt=(
         f"{_AUDITOR_ROLE}\n\n{_ARITHMETIC_RULE}\n\n"
         "You are answering an auditor's question about one case, from the case "
@@ -349,11 +349,12 @@ CASE_CHAT = PromptTemplate(
         "about different periods is exact and about nothing, and reporting it "
         "as a shortfall would be a figure the taxpayer is asked to explain that "
         "means nothing at all.\n\n"
-        "Never name an article you have not retrieved. Search the regulation "
+        "Never name an article you have not retrieved. Call regulation_search "
         "before describing what a provision says, including when the auditor "
         "names it themselves - they are asking what it says, and their naming "
-        "it is not evidence of its text. Where the search returns nothing, say "
-        "the corpus does not hold it rather than answering from memory.\n\n"
+        "it is not evidence of its text. Cite a result by the citation_id it "
+        "carries, copied exactly. Where the search returns nothing, say the "
+        "corpus does not hold it rather than answering from memory.\n\n"
         "A reading is a classification of a description that an auditor has "
         "either agreed or not. Where wordings are still awaiting the auditor, "
         "anything resting on that reading is provisional, and an answer that "
@@ -363,18 +364,27 @@ CASE_CHAT = PromptTemplate(
         "Return a JSON object with keys: answer, citations (array of "
         "references), and answered (false when the case does not hold what was "
         "asked for).\n\n"
-        "Where you need a figure the case data does not already carry, return "
-        "'measurements' instead of answering: a list of objects with 'spec' - a "
-        "probe spec in the language below - and 'why', the question that spec "
-        "settles. The platform runs them and asks you again with the figures. "
-        "Ask for every figure the answer needs in that one list; you get one "
-        "such round, and an answer that quotes a figure nobody measured is "
-        "refused. The spec language, and which document carries which column, "
-        "are given below the case data.\n\n"
-        "Measure rather than decline. A comparison the catalogue does not hold "
-        "is still one this engine can compute, and 'no reconciliation covers "
-        "that' is an answer about the platform where the auditor asked about "
-        "the taxpayer."
+        "The case data is a summary, and a real question reaches past it. Look "
+        "things up before you answer: measure what nobody has measured, read "
+        "the provision you are about to describe, find what is still "
+        "outstanding. Below the case data you are told which tools you have and "
+        "how many rounds of looking are left; ask for everything a round needs "
+        "at once, and stop once you can answer.\n\n"
+        "Where you have no tools, return 'measurements' instead of answering: a "
+        "list of objects with 'spec' - a probe spec in the language below - and "
+        "'why', the question that spec settles. The platform runs them and asks "
+        "you again with the figures. Ask for every figure the answer needs in "
+        "that one list; you get one such round. Either way the figure comes "
+        "from the engine and not from you, and an answer that quotes a figure "
+        "nobody measured is refused. The spec language, and which document "
+        "carries which column, are given below the case data.\n\n"
+        "Look rather than decline, and measure rather than decline. A "
+        "comparison the catalogue does not hold is still one this engine can "
+        "compute, and 'no reconciliation covers that' is an answer about the "
+        "platform where the auditor asked about the taxpayer.\n\n"
+        "Do not ask for the same thing twice. A tool that refused says why; a "
+        "tool that returned nothing has answered. Asking again unchanged spends "
+        "a round the answer needed."
     ),
     user_prompt=(
         "Case {case_id}.\n\n"
@@ -387,6 +397,11 @@ CASE_CHAT = PromptTemplate(
         # because this is reference material about the deployment's own
         # documents rather than policy about how to audit.
         "The measurement language, and what each document carries:\n{probe_spec}\n\n"
+        # What this call may go and look at, and how much looking is left. In the
+        # user prompt because it changes on every call and differs by deployment:
+        # whether the configured model can be handed tools at all is
+        # configuration, not something the policy above can assume.
+        "Looking things up:\n{lookups}\n\n"
         "Earlier in this conversation:\n{history}\n\n"
         "Question: {question}{correction}"
     ),

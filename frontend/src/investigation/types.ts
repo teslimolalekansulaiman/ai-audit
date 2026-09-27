@@ -157,6 +157,19 @@ export interface InvestigatorView {
   unavailableReason: string | null
 }
 
+/**
+ * One thing the platform looked at while answering.
+ *
+ * `ok` separates a tool that ran from one that refused, and the two cannot be
+ * shown the same way: a refusal displayed as a result reads as an absence in the
+ * case rather than as a question that was not answered.
+ */
+export interface ChatLookup {
+  tool: string
+  ok: boolean
+  error: string | null
+}
+
 /** One turn of a conversation about a case. */
 export interface ChatMessage {
   id: string
@@ -165,7 +178,8 @@ export interface ChatMessage {
   roundNumber: number | null
   /** References into the case, so an answer can be opened rather than trusted. */
   citations: string[]
-  toolCalls: Record<string, unknown>[]
+  /** What was looked up to answer, so a figure can be traced to a call. */
+  toolCalls: ChatLookup[]
   /** True when the platform declined because the case does not hold it. */
   unanswered: boolean
   actor: string
