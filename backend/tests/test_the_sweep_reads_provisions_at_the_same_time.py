@@ -115,7 +115,9 @@ def install(monkeypatch, *, articles, provisions_each=1, lines=3, pause=0.05) ->
         finally:
             watch.running -= 1
             watch.live.discard(citation)
-        return {"lines": [{"ref": str(n), "label": "NOT_ENGAGED", "reason": "r"} for n in range(lines)]}
+        return {
+            "lines": [{"ref": f"L{n}", "label": "NOT_ENGAGED", "reason": "r"} for n in range(1, lines + 1)]
+        }
 
     async def _holdings(session, case_id):
         # The real shape, not a stand-in for it: the screener is handed

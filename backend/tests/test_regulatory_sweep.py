@@ -239,20 +239,29 @@ class TestAnUndecidedLineIsNeverClean:
         from app.ai import sweep
         from app.ai.criteria import Criteria
 
-        # Never answers for these two, however small the batch gets. A stub that
-        # merely truncates gets them on the retry - which is the retry working,
-        # and a different guarantee from this one.
-        async def never_answers_l1_or_l2(llm, template, **kwargs):
-            refs = [row.split(" | ")[0] for row in kwargs["fields"]["lines"].splitlines()]
+        # Never answers for the last two, however small the batch gets. A stub
+        # that merely truncates gets them on the retry - which is the retry
+        # working, and a different guarantee from this one.
+        #
+        # Withheld by the tag a line is sent under, not by the caller's own
+        # reference: the tag is what the model is given and what it answers
+        # with, and a stub that answers with anything else is testing the
+        # matching rather than this.
+        async def never_answers_the_last_two(llm, template, **kwargs):
+            sent = kwargs["fields"]["lines"].splitlines()
             return {
                 "lines": [
-                    {"ref": ref, "label": "ENGAGES", "reason": "r"} for ref in refs if ref not in {"L1", "L2"}
+                    {"ref": row.split(" | ")[0], "label": "ENGAGES", "reason": "r"} for row in sent[:-2]
                 ]
             }
 
-        monkeypatch.setattr(sweep, "_complete", never_answers_l1_or_l2)
+        monkeypatch.setattr(sweep, "_complete", never_answers_the_last_two)
+        # Named so they cannot be confused with the tags: the caller's reference
+        # and the wire's tag are different namespaces, and a test whose refs look
+        # like tags passes or fails for the wrong reason.
         lines = [
-            Line(row_id=uuid.uuid4(), ref=f"L{index}", counterparty="", description="d") for index in range(3)
+            Line(row_id=uuid.uuid4(), ref=f"row-{index}", counterparty="", description=f"d{index}")
+            for index in range(3)
         ]
         got = await sweep.apply_criteria(
             llm=object(),
@@ -262,13 +271,13 @@ class TestAnUndecidedLineIsNeverClean:
         )
 
         by_ref = {verdict.ref: verdict for verdict in got}
-        assert set(by_ref) == {"L0", "L1", "L2"}, (
+        assert set(by_ref) == {"row-0", "row-1", "row-2"}, (
             "a line the model omitted was dropped. Dropped, it is reported as examined and "
             "clean, which is the false pass rule 2 exists to prevent."
         )
-        assert by_ref["L1"].label is Label.UNCLEAR
-        assert by_ref["L2"].label is Label.UNCLEAR
-        assert by_ref["L1"].answered is False, "unassessed, and known to be unanswered"
+        assert by_ref["row-1"].label is Label.UNCLEAR
+        assert by_ref["row-2"].label is Label.UNCLEAR
+        assert by_ref["row-1"].answered is False, "unassessed, and known to be unanswered"
 
     def test_the_unassessed_share_is_reported_with_the_candidate(self):
         candidate = Candidate(

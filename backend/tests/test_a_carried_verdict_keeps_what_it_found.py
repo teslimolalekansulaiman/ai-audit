@@ -112,7 +112,7 @@ def install(monkeypatch, *, articles, held: Holdings, lines: int = 3) -> Calls:
                 ]
             }
         calls.classified.append(fields["citation"])
-        return {"lines": [{"ref": str(n), "label": "ENGAGED", "reason": "r"} for n in range(lines)]}
+        return {"lines": [{"ref": f"L{n}", "label": "ENGAGED", "reason": "r"} for n in range(1, lines + 1)]}
 
     async def _holdings(session, case_id):
         return held

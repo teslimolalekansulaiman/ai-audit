@@ -716,7 +716,12 @@ LINE_CLASSIFICATION = PromptTemplate(
     # auditor cannot work. It also asks for the counterparty a line names, so
     # "transfer to ABC Trading" can be compared with who the taxpayer is rather
     # than accepted on the word "transfer".
-    version="1.4.0",
+    # 1.5.0 says what ref is. The lines used to carry the caller's own
+    # reference, which for a register read once per distinct wording is the
+    # wording - so a line arrived as the same sentence twice with an empty
+    # column between, and "copied exactly from the line" pointed at either of
+    # them. It is a short tag now, and this says so.
+    version="1.5.0",
     system_prompt=(
         f"{_AUDITOR_ROLE}\n\n{_SWEEP_DISCIPLINE}\n\n"
         "You are given criteria for one question, and a batch of transaction "
@@ -730,7 +735,8 @@ LINE_CLASSIFICATION = PromptTemplate(
         "depend on what it cost, and the platform will do the money afterwards "
         "from the lines you identify.\n\n"
         "Return a JSON object with key lines: an array of objects with keys ref "
-        "(copied exactly from the line), label, reason, names_account, "
+        "(the tag in the line's first column - copy it exactly; an answer whose ref is "
+        "anything else is discarded), label, reason, names_account, "
         "names_counterparty, engaged_under and excluded_under.\n\n"
         "label is exactly one of:\n"
         "  ENGAGES     - what this line describes falls within the criteria, and "

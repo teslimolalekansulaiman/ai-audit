@@ -31,6 +31,7 @@ it finished. An unread register must never be able to look like a clean one.
 from __future__ import annotations
 
 import inspect
+import re
 
 from app.ai.criteria import Label
 from app.domain import article_50
@@ -132,6 +133,15 @@ class TestNothingTheLimbCannotDoCostsAFinding:
         assert "return 0" in source
 
 
+def _prose(source: str) -> str:
+    """Source with adjacent string literals joined, as Python joins them.
+
+    ``"a sentence that " "ran over two lines"`` is one string to the program and
+    two to a grep. Every assertion here is about the sentence.
+    """
+    return re.sub(r'"\s*"', "", source)
+
+
 class TestAPassThatAnsweredNothingSaysSo:
     def test_it_is_its_own_outcome(self):
         """READ with nothing read drew as work in progress, so a failed check
@@ -153,8 +163,14 @@ class TestAPassThatAnsweredNothingSaysSo:
     def test_the_reason_says_the_check_did_not_run_rather_than_that_it_passed(self):
         """The distinction the whole screen turns on: an unread register and a
         clean one look identical, and only one of them means the taxpayer is
-        compliant."""
-        source = inspect.getsource(reading_service.run)
+        compliant.
+
+        Read across the string concatenations rather than inside one of them: a
+        sentence in the source is broken wherever the line ran out, and a test
+        that greps the raw text passes or fails on where a formatter wrapped it
+        rather than on what the sentence says.
+        """
+        source = _prose(inspect.getsource(reading_service.run))
 
         assert "has not run over this" in source
         assert "has not found the register clean" in source
