@@ -328,9 +328,12 @@ async def ask(
 
         attempted += 1
         body = str(payload.get("answer", "")).strip()
-        allowed = [
-            str(value) for call in tools.calls if call.ok and call.result for value in call.result.values()
-        ]
+        # The whole result of every call that worked, nested rows and all.
+        # `check_numbers` walks it. Flattening one level here is what made the
+        # guard reject the taxpayer's own declared figures: every tool that
+        # returns rows returns them as a list, and one level down is where all
+        # the money is.
+        allowed = [call.result for call in tools.calls if call.ok and call.result]
         retrieved = json.dumps([call.as_dict() for call in tools.calls], default=str, ensure_ascii=False)
         report = (
             check_numbers(body, context, extra=allowed)

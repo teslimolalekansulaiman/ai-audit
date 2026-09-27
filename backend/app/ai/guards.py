@@ -36,7 +36,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
@@ -234,15 +234,21 @@ class GuardReport:
         return GuardReport(self.breaches + other.breaches)
 
 
-def check_numbers(text: str, context: CaseContext, *, extra: Iterable[str] = ()) -> GuardReport:
+def check_numbers(text: str, context: CaseContext, *, extra: Iterable[Any] = ()) -> GuardReport:
     """Rejects figures that appear nowhere in what the model was shown.
 
     ``extra`` admits figures the caller supplied outside the snapshot - a
     deadline in a letter, a figure from a tool result the model has just been
     handed - so the check stays about invention rather than about bookkeeping.
+
+    Nested structures are walked rather than stringified. A tool result is a
+    dict of rows, and admitting only its top-level scalars is what made this
+    guard reject the figures the platform itself had just returned - which is
+    not a stricter guard, it is a broken one: it rejects the answers that did
+    look things up and passes the ones that did not need to.
     """
     allowed = set(context.numbers())
-    for value in extra:
+    for value in scalars(extra):
         allowed.update(_renderings(value))
 
     breaches = []
@@ -530,6 +536,30 @@ def _figures(text: str) -> list[str]:
             continue
         found.append(token)
     return found
+
+
+def scalars(value: Any) -> Iterator[Any]:
+    """Every leaf inside a nested result, in no particular order.
+
+    Here because a caller that walked one level is how a guard meant to catch
+    invention came to reject the taxpayer's own declared figures. Every tool
+    that returns more than one of anything returns it as a list of rows -
+    `boxes`, `exceptions`, `rows`, `readings` - so flattening `result.values()`
+    produced one opaque string per list, and a membership test against it could
+    never match a figure inside. A model that read the VAT return and quoted
+    what the taxpayer declared was told the case does not hold it.
+
+    So the walk lives beside the check rather than at each call site. A caller
+    hands over whatever shape it has and cannot get this wrong again.
+    """
+    if isinstance(value, dict):
+        for item in value.values():
+            yield from scalars(item)
+    elif isinstance(value, (list, tuple, set, frozenset)):
+        for item in value:
+            yield from scalars(item)
+    else:
+        yield value
 
 
 def _renderings(value: str) -> set[str]:
