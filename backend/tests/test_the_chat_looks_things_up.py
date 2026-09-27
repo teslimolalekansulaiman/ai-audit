@@ -481,8 +481,14 @@ class TestWhatThePromptNowAsksFor:
         assert "Do not ask for the same thing twice" in CASE_CHAT.system_prompt
 
     def test_the_version_moved(self):
-        """Findings stay attributable to the wording that produced them."""
-        assert CASE_CHAT.version == "1.5.0"
+        """Findings stay attributable to the wording that produced them.
+
+        The current version, in one place. It was pinned here and again in
+        `test_an_answer_an_auditor_can_read.py`, which meant a prompt change
+        failed two tests in two files and invited whoever was in a hurry to
+        loosen one of them.
+        """
+        assert CASE_CHAT.version == "1.6.0"
 
 
 class TestNothingHereWrites:
