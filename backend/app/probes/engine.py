@@ -83,6 +83,108 @@ def population(ctx: RuleContext, dataset: DatasetKind) -> list[object] | None:
     return None
 
 
+#: The column each document dates its rows by.
+#:
+#: The trial balance is deliberately absent and not an oversight: its rows are
+#: balances as at a date, not events on one, so there is no per-row date to read
+#: and its coverage cannot be established this way. Reported as unknown rather
+#: than assumed to be the period, because assuming is exactly the failure this
+#: whole thing exists to catch.
+DATE_COLUMN: dict[DatasetKind, ProbeField] = {
+    DatasetKind.SALES_REGISTER: ProbeField.INVOICE_DATE,
+    DatasetKind.PURCHASE_REGISTER: ProbeField.INVOICE_DATE,
+    DatasetKind.TAXPAYER_IMPORTS: ProbeField.INVOICE_DATE,
+    DatasetKind.TAXPAYER_EXPORTS: ProbeField.INVOICE_DATE,
+    DatasetKind.CUSTOMS_IMPORT: ProbeField.DECLARATION_DATE,
+    DatasetKind.CUSTOMS_EXPORT: ProbeField.DECLARATION_DATE,
+    DatasetKind.BANK_STATEMENT: ProbeField.TRANSACTION_DATE,
+}
+
+
+@dataclass(frozen=True, slots=True)
+class Coverage:
+    """What period the rows actually summed belong to.
+
+    A probe reads every row of the document it names. Nothing filters them to
+    the case's period, and nothing should - a question about the file is a
+    question about the file. But a figure quoted without the period it came from
+    is the arithmetic this engine exists to make trustworthy, applied to the
+    wrong year: a trial balance as at September 2026 put against a sales
+    register covering the last quarter of 2025 produces a difference that is
+    exact to the halala and about nothing at all.
+
+    So the span travels with the figure, and whether it meets the case's period
+    is settled here in Python rather than left for a reader to notice.
+    """
+
+    #: Earliest and latest row date, or None where the document dates no rows.
+    earliest: date | None = None
+    latest: date | None = None
+    #: The case's own period, for the comparison below.
+    period_from: date | None = None
+    period_to: date | None = None
+    #: Why the span could not be read, when it could not.
+    unknown_because: str = ""
+
+    @property
+    def outside(self) -> bool:
+        """Whether every row summed falls outside the audit period.
+
+        The case worth shouting about: not a file that overruns its period at
+        the edges, but one that is about a different period entirely, where the
+        whole figure is answering a question nobody asked.
+        """
+        if self.earliest is None or self.latest is None:
+            return False
+        if self.period_from is None or self.period_to is None:
+            return False
+        return self.latest < self.period_from or self.earliest > self.period_to
+
+    def describe(self) -> str:
+        if self.earliest is None or self.latest is None:
+            return self.unknown_because or "The rows carry no date, so their period is unknown."
+        span = f"{self.earliest.isoformat()} to {self.latest.isoformat()}"
+        if self.period_from is None or self.period_to is None:
+            return f"The rows summed cover {span}. The case states no audit period."
+        period = f"{self.period_from.isoformat()} to {self.period_to.isoformat()}"
+        if self.outside:
+            return (
+                f"The rows summed cover {span}, entirely outside the audit period {period}. "
+                "This figure is about a different period from the one under audit."
+            )
+        if self.earliest < self.period_from or self.latest > self.period_to:
+            return f"The rows summed cover {span}, which runs outside the audit period {period}."
+        return f"The rows summed cover {span}, inside the audit period {period}."
+
+
+def coverage(ctx: RuleContext, dataset: DatasetKind, rows: list[object]) -> Coverage:
+    """The span of dates across the rows of one side of a measurement."""
+    bounds = Coverage(period_from=ctx.period_from, period_to=ctx.period_to)
+    column = DATE_COLUMN.get(dataset)
+    if column is None:
+        return Coverage(
+            period_from=ctx.period_from,
+            period_to=ctx.period_to,
+            unknown_because=(
+                f"{dataset.value.replace('_', ' ').lower()} dates no rows, so which period "
+                "these figures belong to cannot be read off them."
+            ),
+        )
+    dates = [value for row in rows if isinstance(value := _value(row, column), date)]
+    if not dates:
+        return Coverage(
+            period_from=ctx.period_from,
+            period_to=ctx.period_to,
+            unknown_because="No row carried a readable date, so their period is unknown.",
+        )
+    return Coverage(
+        earliest=min(dates),
+        latest=max(dates),
+        period_from=bounds.period_from,
+        period_to=bounds.period_to,
+    )
+
+
 def _value(row: object, probe_field: ProbeField) -> object:
     """One column of one row.
 
@@ -174,16 +276,28 @@ def execute(probe: Probe, ctx: RuleContext) -> ProbeResult:
                 summary=f"Needs the {wanted} to compare against, which is not on the case.",
                 skipped_reason=f"Requires {wanted}, which has not been provided.",
             )
-        return _compare(probe, rows, other)
+        return _compare(
+            probe,
+            rows,
+            other,
+            coverage(ctx, probe.dataset, rows),
+            coverage(ctx, probe.against.dataset, other),
+        )
 
-    return _measure(probe, rows)
+    return _measure(probe, rows, coverage(ctx, probe.dataset, rows))
 
 
 def _name(dataset: DatasetKind) -> str:
     return dataset.value.replace("_", " ").title()
 
 
-def _compare(probe: Probe, rows: list[object], other: list[object]) -> ProbeResult:
+def _compare(
+    probe: Probe,
+    rows: list[object],
+    other: list[object],
+    covers: Coverage,
+    covers_against: Coverage,
+) -> ProbeResult:
     """Two populations, and what is left between them.
 
     Both sides are summed here. The investigator may have reasoned its way to
@@ -209,7 +323,17 @@ def _compare(probe: Probe, rows: list[object], other: list[object]) -> ProbeResu
         "right_rows": str(len(theirs)),
         "against": side.describe(),
         "against_population": str(len(other)),
+        # Which period each side's rows belong to. A difference between two
+        # documents about different periods is exact and meaningless, and the
+        # two are indistinguishable from the figure alone.
+        "covers": covers.describe(),
+        "against_covers": covers_against.describe(),
     }
+    if covers.outside or covers_against.outside:
+        metrics["period_warning"] = (
+            "At least one side is entirely outside the audit period, so this difference "
+            "does not measure a shortfall in the period under audit."
+        )
 
     status = ProbeStatus.MEASURED
     if probe.threshold is not None:
@@ -232,13 +356,19 @@ def _compare(probe: Probe, rows: list[object], other: list[object]) -> ProbeResu
     )
 
 
-def _measure(probe: Probe, rows: list[object]) -> ProbeResult:
+def _measure(probe: Probe, rows: list[object], covers: Coverage) -> ProbeResult:
     matched = [row for row in rows if all(_matches(row, condition) for condition in probe.where)]
     metrics: dict[str, str] = {
         "population": str(len(rows)),
         "matched": str(len(matched)),
         "filter": ", and ".join(c.describe() for c in probe.where) or "(the whole document)",
+        "covers": covers.describe(),
     }
+    if covers.outside:
+        metrics["period_warning"] = (
+            "Every row summed falls outside the audit period, so this figure is about a "
+            "different period from the one under audit."
+        )
 
     measured, detail, amount_matched = _apply(probe, rows, matched, metrics)
     if probe.threshold is not None:

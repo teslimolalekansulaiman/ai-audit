@@ -298,6 +298,18 @@ async def _measure(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
         "amount_matched": _plain(result.amount_matched),
         "summary": result.summary,
         "not_run_because": result.skipped_reason,
+        # Which period the rows summed actually belong to.
+        #
+        # Nothing filters a probe to the case's period, and nothing should - a
+        # question about a file is a question about that file. But a figure
+        # quoted without its period is this engine's exactness pointed at the
+        # wrong year: a trial balance as at September put against a register
+        # covering the previous autumn gives a difference correct to the halala
+        # and about nothing. Derived in Python and handed over as a sentence, so
+        # an answer cannot quote the figure and leave the period behind.
+        "covers": result.metrics.get("covers", ""),
+        "against_covers": result.metrics.get("against_covers", ""),
+        "period_warning": result.metrics.get("period_warning", ""),
         "stored": False,
     }
 
@@ -740,15 +752,25 @@ _TOOLS: tuple[Tool, ...] = (
             "Answer a question about this case's documents that no rule already asks, by "
             "describing it as a probe spec. The engine measures it exactly over the whole "
             "population and returns the figure; nothing is stored. Use this instead of "
-            "sampling rows when the auditor asks whether something holds, and instead of "
-            "working any figure out yourself."
+            "sampling rows, and instead of working any figure out yourself, whenever the "
+            "auditor asks whether something holds, how much of something there is, or how "
+            "two documents compare. A COMPARE probe sums one document against another and "
+            "returns what is left between them - which is how a reconciliation the auditor "
+            "asks for is actually computed, rather than answered from whatever "
+            "reconciliations a round happened to run."
         ),
         parameters={
             "type": "object",
             "properties": {
+                # The same help the investigator's probe tool carries, and for the same
+                # reason it is generated rather than written: the two drift otherwise.
+                # This one was a single line naming none of the shapes, none of the
+                # documents and not the COMPARE syntax, so chat had the engine and no
+                # way to know a trial balance was readable or that two documents could
+                # be put against each other at all.
                 "spec": {
                     "type": "object",
-                    "description": "The probe spec: dataset, shape, conditions, measure.",
+                    "description": _probe_spec_help(),
                 },
                 "question": {
                     "type": "string",
