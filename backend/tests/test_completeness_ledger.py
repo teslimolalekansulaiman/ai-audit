@@ -259,19 +259,39 @@ class TestTheHeaderCache:
             self.sheet_headers = headers or {}
             self.filename = "schedule.xlsx"
 
+    @staticmethod
+    def _cached(headers: dict) -> dict:
+        """A cache as one written by the current reading looks."""
+        return {**headers, completeness._HEADER_VERSION_KEY: [completeness._HEADER_VERSION]}
+
     def test_headers_are_read_out_of_a_workbook_once(self):
         document = self._Doc(_book("Imports", TEMPLATE_HEADERS), ["Imports"])
-        assert completeness.cache_headers(document) == {"Imports": TEMPLATE_HEADERS}
+        assert completeness.cache_headers(document) == self._cached({"Imports": TEMPLATE_HEADERS})
 
     def test_a_cached_header_row_is_used_instead_of_reopening_the_file(self):
         """The bytes carry a different header row from the cache, so the result
         says which of the two was actually read."""
         document = self._Doc(
-            _book("Imports", ["Something", "Else"]), ["Imports"], {"Imports": TEMPLATE_HEADERS}
+            _book("Imports", ["Something", "Else"]),
+            ["Imports"],
+            self._cached({"Imports": TEMPLATE_HEADERS}),
         )
         assert completeness._shapes(document) == [
             SheetShape(sheet_name="Imports", headers=tuple(TEMPLATE_HEADERS))
         ]
+
+    def test_a_cache_written_by_an_earlier_reading_is_not_trusted(self):
+        """A header is only as good as the rule that found it.
+
+        A workbook attached before two-tier headers were understood carries its
+        period banner as its only column. Read back as though it were this
+        reading's answer, that schedule is one column wide forever - and every
+        comparison against it reports the whole layout as changed.
+        """
+        document = self._Doc(
+            _book("Imports", TEMPLATE_HEADERS), ["Imports"], {"Imports": ["01.10.2025 31.12.2025"]}
+        )
+        assert completeness._shapes(document)[0].headers == tuple(TEMPLATE_HEADERS)
 
     def test_a_workbook_attached_before_the_cache_existed_is_still_read(self):
         """Empty means not cached, never that the sheet has no columns."""
@@ -282,7 +302,13 @@ class TestTheHeaderCache:
         """Truncated zip bytes: a corrupt .xlsx rather than a file in another
         format, which the reader handles on its own."""
         broken = b"PK\x03\x04" + b"\x00" * 40
-        assert completeness.cache_headers(self._Doc(broken, ["Imports"])) == {}
+        cached = completeness.cache_headers(self._Doc(broken, ["Imports"]))
+
+        assert "Imports" not in cached, "a sheet nobody could open recorded columns"
+        # The stamp is still written. It says which reading looked, not what it
+        # found, and without it an unreadable workbook is re-opened on every
+        # request for the sake of discovering it is unreadable again.
+        assert cached == {completeness._HEADER_VERSION_KEY: [completeness._HEADER_VERSION]}
 
 
 class TestTheChaseLetter:

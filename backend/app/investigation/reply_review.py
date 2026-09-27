@@ -76,6 +76,11 @@ class Catalogue:
     #: A1..An against the ask key each stands for. Nothing is ever stored under
     #: a positional handle - the position is an artefact of this call.
     keys: dict[str, str]
+    #: Ask key against where that ask stands right now. The reading is proposed
+    #: against a moment, and the case moves on: a file that has since arrived
+    #: settles what "we will send the rest" was about, and that is a fact about
+    #: the case rather than a re-reading of the words.
+    states: dict[str, AskState]
     #: Ask key against the words an auditor reads, for rendering back.
     labels: dict[str, str]
 
@@ -93,14 +98,19 @@ async def catalogue(session: AsyncSession, case_id: uuid.UUID) -> Catalogue:
     is the sentence that matters.
     """
     asked = (await assess(session, case_id)).asked
-    prompt, keys, labels = {}, {}, {}
+    prompt, keys, labels, states = {}, {}, {}, {}
     for index, item in enumerate(asked, start=1):
         handle = f"A{index}"
-        state = "" if item.state is AskState.RECEIVED else f" [{ASK_STATE_LABELS[item.state]}]"
-        prompt[handle] = f"{item.what}{state}"
+        # Every ask says where it stands, the arrived ones included. It used to
+        # be marked only when something was outstanding, so "already here" was
+        # written as the absence of a marker - which a reader has to notice is
+        # missing to read at all. A reply saying they will send the rest is
+        # then being scoped against a list where two of the five say nothing.
+        prompt[handle] = f"{item.what} [{ASK_STATE_LABELS[item.state]}]"
         keys[handle] = item.key
         labels[item.key] = item.what
-    return Catalogue(prompt=prompt, keys=keys, labels=labels)
+        states[item.key] = item.state
+    return Catalogue(prompt=prompt, keys=keys, labels=labels, states=states)
 
 
 def _item_dict(item: ReplyItem, keys: dict[str, str]) -> dict:
@@ -258,19 +268,46 @@ def _note_out(entry: dict) -> S.ReplyNoteOut:
     )
 
 
-def _item_out(entry: dict, asks: dict[str, str]) -> S.ReplyReadingItemOut:
+def _overtaken(stance: Stance, state: AskState | None) -> str:
+    """Why the case has moved past this line, or "" where it has not.
+
+    One case, and it is the one an auditor would otherwise have to catch by
+    eye: the taxpayer said a document was coming, and it is now here. The words
+    were true when they were written and the reading of them is correct; what
+    has changed is the case, so the line is shown and not deleted - the auditor
+    decides whether the promise was about this file or another one.
+
+    Deliberately not extended to a file that came back incomplete. A schedule
+    that arrived a column short is exactly what "we will send the rest" can be
+    about, and calling that settled would discard the sentence that explains
+    the shortfall. Received is received; incomplete is still outstanding.
+    """
+    if stance is not Stance.SENDING or state is not AskState.RECEIVED:
+        return ""
+    return (
+        "This was read as a promise to send something, and what was asked for has since "
+        "arrived. Keep it only if they were promising a further document."
+    )
+
+
+def _item_out(
+    entry: dict, asks: dict[str, str], states: dict[str, AskState] | None = None
+) -> S.ReplyReadingItemOut:
     raw = str(entry.get("stance") or "")
     try:
         stance = Stance(raw.upper())
     except ValueError:
         stance = Stance.ADDRESSED
     key = str(entry.get("ask") or "")
+    overtaken = _overtaken(stance, (states or {}).get(key))
     return S.ReplyReadingItemOut(
         ask=key,
         ask_label=asks.get(key, ""),
         stance=stance.value,
         stance_label=STANCE_LABELS[stance],
         quote=str(entry.get("quote") or ""),
+        overtaken=bool(overtaken),
+        overtaken_reason=overtaken,
     )
 
 
@@ -278,6 +315,7 @@ def reading_out(
     reply: Correspondence,
     reading: CorrespondenceReplyReading | None,
     asks: dict[str, str],
+    states: dict[str, AskState] | None = None,
 ) -> S.ReplyReadingOut:
     """One reply and its reading, with each item named for the ask it points at.
 
@@ -292,13 +330,13 @@ def reading_out(
         received_at=reply.sent_at,
         read=reading.read,
         reason=reading.reason,
-        proposed_items=[_item_out(item, asks) for item in (reading.proposed_items or [])],
+        proposed_items=[_item_out(item, asks, states) for item in (reading.proposed_items or [])],
         proposed_notes=[_note_out(note) for note in (reading.proposed_notes or [])],
         discarded=reading.discarded,
         unmatched=reading.unmatched,
         confirmed=reading.confirmed,
         confirmed_items=(
-            [_item_out(item, asks) for item in reading.confirmed_items]
+            [_item_out(item, asks, states) for item in reading.confirmed_items]
             if reading.confirmed_items is not None
             else None
         ),

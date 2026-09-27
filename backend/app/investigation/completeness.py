@@ -55,8 +55,10 @@ the absence cost.
 
 from __future__ import annotations
 
+import re
 import uuid
-from collections.abc import Sequence
+from collections import Counter
+from collections.abc import Container, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
@@ -96,6 +98,16 @@ _HEADER_SCAN = 12
 #: Below this share of a template's columns in common, two sheets are not the
 #: same schedule and pairing them would report an entire layout as "changed".
 _PAIR_THRESHOLD = 0.5
+
+#: How a header was read. Stored beside the cached header row, because a cache
+#: written by an earlier reading is an answer to a different question - a file
+#: attached before two-tier headers were understood carries its title as its
+#: only column, and trusting that would keep reporting the old answer forever.
+_HEADER_VERSION = "2"
+
+#: Where that marker is kept inside the cached map. A worksheet name cannot
+#: contain a colon, so this can never be mistaken for a sheet.
+_HEADER_VERSION_KEY = "::header-version"
 
 
 class AskSource(StrEnum):
@@ -508,6 +520,17 @@ class SheetShape:
         return tuple(normalise_header(header) for header in self.headers)
 
 
+def _reads_as_labels(row: Sequence[object]) -> bool:
+    """Whether a row could be part of a header: words, and no figures."""
+    cells = [cell for cell in row if cell is not None and str(cell).strip()]
+    return bool(cells) and not any(_looks_like_a_figure(str(cell)) for cell in cells)
+
+
+def _occupied(row: Sequence[object]) -> set[int]:
+    """Which columns a row actually writes in."""
+    return {index for index, cell in enumerate(row) if cell is not None and str(cell).strip()}
+
+
 def _header_row(rows: Sequence[Sequence[object]]) -> list[object]:
     """The row a blank template carries its column names on.
 
@@ -520,15 +543,89 @@ def _header_row(rows: Sequence[Sequence[object]]) -> list[object]:
     for was never settled - it is deliberately unclassified - so the mapper's
     scored search cannot be used. What is left is structural and says so: the
     widest row of the first few that reads as labels rather than figures.
+
+    "Widest" means the most cells written in, and it is compared against the
+    same measure of the best row so far. It used to be compared against the
+    *length of the stored row*, which is the width of the sheet - so the first
+    acceptable row set a bar no later row could clear, and the answer was
+    always the first one. A trial balance opening with a merged period banner
+    therefore had its columns read as the period.
     """
     best: list[object] = []
+    seen = 0
     for row in rows[:_HEADER_SCAN]:
-        cells = [cell for cell in row if cell is not None and str(cell).strip()]
-        if not cells or any(_looks_like_a_figure(str(cell)) for cell in cells):
+        if not _reads_as_labels(row):
             continue
-        if len(cells) > len(best):
-            best = list(row)
+        written = len(_occupied(row))
+        if written > seen:
+            best, seen = list(row), written
     return best
+
+
+def _banded(rows: Sequence[Sequence[object]]) -> tuple[Sequence[object], Sequence[object]] | None:
+    """Two rows that are one header in two tiers, where a sheet has them.
+
+    A schedule that reports a figure under more than one heading writes the
+    headings once and the leaves under them: an opening balance, a movement and
+    a closing balance, each split into debit and credit. Read as one row that is
+    six columns called debit, credit, debit, credit, debit, credit - and the
+    closing credit going missing is then invisible, because a *debit* is still
+    present somewhere. Read as two, it is one named column: closing / credit.
+
+    Found by occupancy rather than by merged cells, which the workbook reader
+    does not expose - it opens sheets read-only, and a register is too large to
+    open any other way for the sake of a header. Two adjacent label rows are
+    tiers of one header when together they write in more columns than either
+    does alone: that is what a group label spanning its leaves looks like from
+    the values, and it is the same in any language. A title above a header row
+    does not qualify, because the title writes where the header already does.
+    """
+    best: tuple[Sequence[object], Sequence[object]] | None = None
+    reach = 0
+    window = list(rows[:_HEADER_SCAN])
+    for index in range(len(window) - 1):
+        upper, lower = window[index], window[index + 1]
+        if not (_reads_as_labels(upper) and _reads_as_labels(lower)):
+            continue
+        above, below = _occupied(upper), _occupied(lower)
+        together = len(above | below)
+        if together > len(above) and together > len(below) and together > reach:
+            best, reach = (upper, lower), together
+    return best
+
+
+def _join(upper: Sequence[object], lower: Sequence[object]) -> list[str]:
+    """One label per column, from a header written over two rows.
+
+    A group label reaches the leaves beneath it and no further. It is carried
+    rightwards only across columns the lower row writes in, which is where a
+    merge would have put it; a column the lower row leaves empty keeps whatever
+    the upper row wrote there and nothing else, which is how the columns that
+    span both tiers - an account number, a name - come back as themselves
+    rather than as the group to their left.
+    """
+    width = max(len(upper), len(lower))
+    out: list[str] = []
+    carried = ""
+    for index in range(width):
+        top = str(upper[index]).strip() if index < len(upper) and upper[index] is not None else ""
+        leaf = str(lower[index]).strip() if index < len(lower) and lower[index] is not None else ""
+        if top:
+            carried = top
+        if leaf:
+            out.append(f"{carried} / {leaf}".strip(" /") if carried else leaf)
+        else:
+            out.append(top)
+            carried = top if top else carried
+    return [label for label in out if label]
+
+
+def _header_band(rows: Sequence[Sequence[object]]) -> list[str]:
+    """The column names of a sheet, with a two-tier header read as one."""
+    pair = _banded(rows)
+    if pair is not None:
+        return _join(*pair)
+    return [str(cell).strip() for cell in _header_row(rows) if cell is not None and str(cell).strip()]
 
 
 def _looks_like_a_figure(text: str) -> bool:
@@ -564,21 +661,17 @@ def _shapes(document: CaseDocument) -> list[SheetShape]:
     row is read and the file is closed.
     """
     cached = document.sheet_headers or {}
+    stamp = cached.get(_HEADER_VERSION_KEY) or [""]
+    current = str(stamp[0]) == _HEADER_VERSION
     shapes: list[SheetShape] = []
     for name in document.sheet_names or [""]:
         sheet = name or "Sheet1"
         stored = [str(header) for header in cached.get(sheet, []) if str(header).strip()]
-        if stored:
+        if stored and current:
             shapes.append(SheetShape(sheet_name=sheet, headers=tuple(stored)))
             continue
         _, rows = read_sheet(document.data, name or None, max_rows=_HEADER_SCAN)
-        header = _header_row(rows)
-        shapes.append(
-            SheetShape(
-                sheet_name=sheet,
-                headers=tuple(str(cell).strip() for cell in header if cell is not None and str(cell).strip()),
-            )
-        )
+        shapes.append(SheetShape(sheet_name=sheet, headers=tuple(_header_band(rows))))
     return shapes
 
 
@@ -596,10 +689,13 @@ def cache_headers(document: CaseDocument) -> dict[str, list[str]]:
             _, rows = read_sheet(document.data, name or None, max_rows=_HEADER_SCAN)
         except Exception:  # noqa: BLE001 - an unreadable sheet caches nothing
             continue
-        row = _header_row(rows)
-        found = [str(cell).strip() for cell in row if cell is not None and str(cell).strip()]
+        found = _header_band(rows)
         if found:
             headers[name or "Sheet1"] = found
+    # Stamped even when nothing could be read, so a workbook that caches no
+    # header is not re-opened on every screen for the sake of finding that out
+    # again - and so a cache from an earlier reading is never taken for this one.
+    headers[_HEADER_VERSION_KEY] = [_HEADER_VERSION]
     return headers
 
 
@@ -647,34 +743,117 @@ def _read_headers(document: CaseDocument, sheet: PackSheet) -> list[str]:
         index = find_header_row(list(rows), kind, scan=_HEADER_SCAN)
         if index is not None:
             row = header_at(list(rows), index, kind)
-    return [
-        str(cell).strip() for cell in (row or _header_row(rows)) if cell is not None and str(cell).strip()
-    ]
+    if not row:
+        return _header_band(rows)
+    return [str(cell).strip() for cell in row if cell is not None and str(cell).strip()]
 
 
-def _pair(template: SheetShape, returned: Sequence[tuple[str, SheetShape]]) -> tuple[str, SheetShape] | None:
-    """The returned sheet that is this template, filled in.
+def _by_name(
+    template: SheetShape, returned: Sequence[tuple[str, SheetShape]]
+) -> tuple[str, SheetShape] | None:
+    """The one returned sheet this template's name identifies, if it identifies one.
 
-    By name first, because that is what a taxpayer filling in a schedule
-    normally leaves alone. Failing that, by how many of the template's own
-    columns the sheet still carries - a renamed tab with the same twelve
-    columns is the same schedule, and reporting it as "not returned" alongside
-    an unexplained arrival would hide the one change that did happen.
+    A name is evidence of identity only where it tells two sheets apart. Every
+    workbook a spreadsheet program creates is called Sheet1, in whatever
+    language it was installed in, so on a case where two schedules went out and
+    two came back the name matches everything and settles nothing - and the
+    first match wins, which is how a trial balance came to be compared against
+    an export schedule and reported as eleven columns removed.
+
+    So the test is not "does a sheet carry this name" but "does exactly one".
+    Stated that way it needs no list of the names a blank workbook is given,
+    which would be a list in one language and a gap in every other.
     """
     wanted = normalise_header(template.sheet_name)
-    for entry in returned:
-        if normalise_header(entry[1].sheet_name) == wanted:
-            return entry
+    matches = [entry for entry in returned if normalise_header(entry[1].sheet_name) == wanted]
+    return matches[0] if len(matches) == 1 else None
 
-    if not template.keys:
-        return None
-    best, best_share = None, 0.0
-    for entry in returned:
-        common = len(set(template.keys) & set(entry[1].keys))
-        share = common / len(set(template.keys))
-        if share > best_share:
-            best, best_share = entry, share
-    return best if best_share >= _PAIR_THRESHOLD else None
+
+def _overlap(template: SheetShape, returned: SheetShape) -> float:
+    """What share of the template's own columns this sheet still carries."""
+    wanted = set(template.keys)
+    if not wanted:
+        return 0.0
+    return len(wanted & set(returned.keys)) / len(wanted)
+
+
+def _shared_name(one: str, other: str) -> int:
+    """How much two filenames have in common, as a count of shared word parts.
+
+    A tie-break and nothing more. ``TP-TB-Structure`` and
+    ``TP-TB wrong structure`` are plainly the same schedule to a person, and
+    where two candidates are otherwise indistinguishable that is worth more
+    than the order the files happen to be in. It never overrides the columns,
+    because what a file is called is what somebody typed and what a file
+    contains is what it is.
+    """
+    parts = {piece for piece in re.split(r"[^0-9A-Za-z]+", one.lower()) if len(piece) > 1}
+    theirs = {piece for piece in re.split(r"[^0-9A-Za-z]+", other.lower()) if len(piece) > 1}
+    return len(parts & theirs)
+
+
+def _pair(
+    template: SheetShape,
+    returned: Sequence[tuple[str, SheetShape]],
+    *,
+    filename: str = "",
+    taken: Container[tuple[str, str]] = (),
+) -> tuple[str, SheetShape] | None:
+    """The returned sheet that is this template, filled in.
+
+    By name first, where the name identifies one sheet and not several. Failing
+    that, by how many of the template's own columns the sheet still carries - a
+    renamed tab with the same twelve columns is the same schedule, and reporting
+    it as "not returned" alongside an unexplained arrival would hide the one
+    change that did happen.
+
+    ``taken`` holds the sheets already claimed by another template. One returned
+    sheet is one filled-in schedule: without that, a single arrival answers every
+    template that went out, and every other schedule reads as never returned.
+    """
+    live = [entry for entry in returned if (entry[0], entry[1].sheet_name) not in taken]
+
+    # What a sheet contains outranks what it is called, always. A name is what
+    # somebody typed and a column list is what the file is, so a name may
+    # choose between candidates the columns already accept - it may not
+    # overrule them. Without that, one arrival carrying the same default name
+    # as the schedule answers it however unlike it is, and two unrelated
+    # documents are diffed and the result reported as a shortfall.
+    named = _by_name(template, live)
+    if named is not None and _overlap(template, named[1]) >= _PAIR_THRESHOLD:
+        return named
+
+    best, best_share, best_name = None, 0.0, -1
+    for entry in live:
+        share = _overlap(template, entry[1])
+        alike = _shared_name(filename, entry[0]) if filename else 0
+        if (share, alike) > (best_share, best_name):
+            best, best_share, best_name = entry, share, alike
+    if best is not None and best_share >= _PAIR_THRESHOLD:
+        return best
+
+    # A template whose own columns could not be read has nothing to be tested
+    # against, and the name is the only evidence there is. Reported as a pair
+    # rather than as a schedule that never came back, because the second is a
+    # statement about the taxpayer and this is a statement about the file we
+    # sent - and only one of those is true.
+    return named if not template.keys else None
+
+
+def _surplus(these: Sequence[str], those: Sequence[str]) -> list[str]:
+    """The entries of ``these`` that ``those`` does not also have, counting repeats.
+
+    A column named twice on one side and once on the other is one column short,
+    and set membership cannot see that.
+    """
+    pool = Counter(those)
+    out: list[str] = []
+    for key in these:
+        if pool[key]:
+            pool[key] -= 1
+        else:
+            out.append(key)
+    return out
 
 
 def compare_shape(template: SheetShape, filename: str, returned: SheetShape) -> list[Gap]:
@@ -684,6 +863,12 @@ def compare_shape(template: SheetShape, filename: str, returned: SheetShape) -> 
     dropped column and a reordered one are not the same problem, and rolling
     them into "the layout changed" makes an auditor open the file to find out
     which.
+
+    Counted rather than set-tested, because a schedule may carry the same word
+    more than once. Under set membership, a trial balance that dropped one of
+    its three credit columns still has a column called credit, so the loss
+    reads as no change at all - a false pass on the one thing this comparison
+    exists to catch. Two of three is a difference, and this says so.
     """
     sent, back = list(template.keys), list(returned.keys)
     labels = dict(zip(back, returned.headers, strict=False))
@@ -692,7 +877,7 @@ def compare_shape(template: SheetShape, filename: str, returned: SheetShape) -> 
     gaps: list[Gap] = []
     where = f"{filename} · {returned.sheet_name}" if filename else returned.sheet_name
 
-    removed = [key for key in sent if key not in set(back)]
+    removed = _surplus(sent, back)
     if removed:
         gaps.append(
             Gap(
@@ -703,7 +888,7 @@ def compare_shape(template: SheetShape, filename: str, returned: SheetShape) -> 
             )
         )
 
-    added = [key for key in back if key not in set(sent)]
+    added = _surplus(back, sent)
     if added:
         gaps.append(
             Gap(
@@ -992,6 +1177,10 @@ def _template_gaps(
     read = 0
     unreadable: list[str] = []
 
+    # One returned sheet answers one schedule. Two blank workbooks that both
+    # went out as "Sheet1" would otherwise both pair to the first arrival, and
+    # the second arrival - compared against nothing - reads as not checked.
+    claimed: set[tuple[str, str]] = set()
     for document, subject in templates:
         try:
             shapes = _shapes(document)
@@ -1006,7 +1195,9 @@ def _template_gaps(
         answered: list[str] = []
         mine: list[Gap] = []
         for shape in shapes:
-            paired = _pair(shape, returned)
+            paired = _pair(shape, returned, filename=document.filename, taken=claimed)
+            if paired is not None:
+                claimed.add((paired[0], paired[1].sheet_name))
             if paired is None:
                 mine.append(
                     Gap(

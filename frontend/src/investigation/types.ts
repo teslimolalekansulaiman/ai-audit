@@ -1509,6 +1509,15 @@ export interface ReplyReadingItem {
   stanceLabel: string
   /** The words from the reply, verified against it before storage. */
   quote: string
+  /**
+   * Whether the case has moved past this line since it was read - a promise to
+   * send a document that has since arrived. Not a claim the model misread it:
+   * the reply said what it said, and then the file turned up. Such a line opens
+   * unticked and says why, rather than being accepted by default.
+   */
+  overtaken: boolean
+  /** Why, in the words the screen shows. Empty where nothing overtook it. */
+  overtakenReason: string
 }
 
 /**
