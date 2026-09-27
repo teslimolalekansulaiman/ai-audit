@@ -2260,11 +2260,17 @@ class AskedOut(Model):
     key: str
     #: Whether the columns of what arrived were compared against anything.
     #:
-    #: False is the common case and is not a defect - shape can only be checked
-    #: where a blank schedule went out. It is sent explicitly because a screen
-    #: showing nothing under "shape" looks exactly like a file that came back
-    #: perfect, and those are opposite answers.
+    #: Sent explicitly because a screen showing nothing under "shape" looks
+    #: exactly like a file that came back perfect, and those are opposite
+    #: answers.
     shape_checked: bool
+    #: What they were compared against: TEMPLATE, SCHEMA or NONE.
+    #:
+    #: The two claims must not be drawn as one. "It still has every column of
+    #: the schedule we sent" is the taxpayer's own instruction kept; "it has the
+    #: columns the analysis reads" is a weaker statement about a file nobody
+    #: sent a schedule for, and an auditor chases them differently.
+    shape_basis: str = "NONE"
     #: What the taxpayer's reply said about this ask, where one is recorded and
     #: an auditor has confirmed the reading of it.
     replies: list[ReplyAnswerOut]

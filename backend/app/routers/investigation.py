@@ -3278,6 +3278,7 @@ def _completeness_out(result: completeness.Completeness) -> S.CompletenessView:
                 state_label=completeness.ASK_STATE_LABELS[item.state],
                 key=item.key,
                 shape_checked=item.shape_checked,
+                shape_basis=item.shape_basis.value,
                 replies=[_reply_answer_out(answer) for answer in item.replies],
             )
             for item in result.asked

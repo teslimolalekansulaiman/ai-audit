@@ -157,6 +157,32 @@ ASK_STATE_LABELS = {
 }
 
 
+class ShapeBasis(StrEnum):
+    """What the columns of an arrival were compared against.
+
+    Two comparisons, and they make different claims. A schedule is measured
+    against the blank workbook that went out, which is the taxpayer's own
+    instruction and catches a column they removed. Everything else is measured
+    against the canonical fields the engine reads, which catches a file the
+    analysis cannot work with - and reaches the documents nobody sent a
+    template for, which is most of them.
+
+    Named rather than collapsed into a flag, because "it still has the columns
+    we asked for" and "it has the columns we need" are not the same statement
+    and an auditor acts on them differently. Rule 2 of this codebase in an
+    enum: a check degrades to the strongest test the available columns support,
+    and says which basis it used.
+    """
+
+    #: The blank schedule that went out with the request.
+    TEMPLATE = "TEMPLATE"
+    #: The canonical fields the analysis reads for this kind of document.
+    SCHEMA = "SCHEMA"
+    #: Neither was available - no schedule went out, and the file was not read
+    #: as a kind the engine has a schema for. Not a pass and not a failure.
+    NONE = "NONE"
+
+
 class GapCode(StrEnum):
     """What kind of difference this is. Never a severity - that is not ours."""
 
@@ -342,12 +368,18 @@ class Asked:
     incomplete: bool = False
     #: Whether the columns of what arrived were compared against anything.
     #:
-    #: False is the common case and is not a defect: shape can only be checked
-    #: where a blank schedule went out, and most documents are asked for in
-    #: words. It is carried explicitly because the alternative - a screen
-    #: showing nothing under "shape" - looks exactly like a file that came back
+    #: It is carried explicitly because the alternative - a screen showing
+    #: nothing under "shape" - looks exactly like a file that came back
     #: perfect, which is the false pass rule 2 exists to prevent.
+    #:
+    #: It used to be true only where a blank schedule went out, which is a
+    #: minority of asks, so most arrivals reported "not checked" while the
+    #: schema comparison beside it had in fact read every column they carried
+    #: and had nowhere to say so.
     shape_checked: bool = False
+    #: Which of the two it was compared against. Never inferred on the screen:
+    #: what a verdict was measured against is part of the verdict.
+    shape_basis: ShapeBasis = ShapeBasis.NONE
     #: What the taxpayer's reply said about this ask, where one has been
     #: recorded and an auditor has confirmed the reading of it.
     replies: tuple[ReplyAnswer, ...] = ()
@@ -955,7 +987,9 @@ def _read_as(arrival: Arrival) -> str:
     return ", ".join(sorted(_label(kind) for kind in arrival.read_kinds))
 
 
-async def _schema_gaps(session: AsyncSession, case_id: uuid.UUID, asked: Sequence[Asked]) -> list[Gap]:
+async def _schema_gaps(
+    session: AsyncSession, case_id: uuid.UUID, asked: Sequence[Asked]
+) -> tuple[list[Gap], set[str]]:
     """Required canonical fields no column of the attached file could be bound to.
 
     Read off the dataset rather than recomputed. The mapper already records
@@ -979,13 +1013,22 @@ async def _schema_gaps(session: AsyncSession, case_id: uuid.UUID, asked: Sequenc
     by_kind = {item.document_kind: item for item in asked if item.document_kind is not None}
 
     gaps: list[Gap] = []
+    # Which asks this comparison was able to run over at all. Reported beside
+    # the differences rather than inferred from them, because a file with every
+    # column present produces no gap and a file nobody could parse produces no
+    # gap either - and those are the two things this column exists to tell
+    # apart. Without it, "checked and whole" and "never looked at" are one
+    # blank cell.
+    checked: set[str] = set()
     for dataset in rows:
-        missing = [str(field) for field in (dataset.missing_fields or [])]
-        if not missing:
-            continue
         # Dataset kinds are a subset of document kinds, sharing their names.
         kind = DocumentKind(dataset.kind.value)
         item = by_kind.get(kind)
+        if item is not None:
+            checked.add(item.key)
+        missing = [str(field) for field in (dataset.missing_fields or [])]
+        if not missing:
+            continue
         gaps.append(
             Gap(
                 code=GapCode.FIELDS_NOT_FOUND,
@@ -1002,7 +1045,7 @@ async def _schema_gaps(session: AsyncSession, case_id: uuid.UUID, asked: Sequenc
                 ask_key=item.key if item is not None else "",
             )
         )
-    return gaps
+    return gaps, checked
 
 
 def _field_label(name: str) -> str:
@@ -1235,8 +1278,8 @@ def _template_gaps(
                 origin=subject,
                 answered_by=tuple(dict.fromkeys(answered)),
                 incomplete=any(gap.code in _INCOMPLETE_CODES for gap in mine),
-                # The one kind of ask whose columns were actually compared.
                 shape_checked=True,
+                shape_basis=ShapeBasis.TEMPLATE,
             )
         )
         gaps.extend(mine)
@@ -1323,6 +1366,7 @@ def _fold_templates(asked: Sequence[Asked], gaps: Sequence[Gap]) -> tuple[list[A
         folded[landed.key] = replace(
             current,
             shape_checked=True,
+            shape_basis=ShapeBasis.TEMPLATE,
             # Either record can be the one that found the shortfall.
             incomplete=current.incomplete or template.incomplete,
             # Every file that answered either record. A schedule can be paired
@@ -1505,8 +1549,20 @@ async def assess(session: AsyncSession, case_id: uuid.UUID) -> Completeness:
     # return an auditor did explicitly request would hide a real gap to enforce
     # a rule about a request they did not make.
     # --- the columns the analysis needs, against every parsed file --------
-    schema_gaps = await _schema_gaps(session, case_id, asked)
+    schema_gaps, schema_checked = await _schema_gaps(session, case_id, asked)
     gaps.extend(schema_gaps)
+    # Every arrival the engine could parse has now had its columns read against
+    # the fields the analysis needs. An ask a blank schedule went out for keeps
+    # that stronger basis - it was measured against what the taxpayer was
+    # actually given - and everything else reports this one rather than
+    # reporting nothing, which is what "not checked" used to mean on a file
+    # whose every column had in fact been read.
+    asked = [
+        replace(item, shape_checked=True, shape_basis=ShapeBasis.SCHEMA)
+        if item.key in schema_checked and item.shape_basis is ShapeBasis.NONE
+        else item
+        for item in asked
+    ]
     short_of_schema = {gap.ask_key for gap in schema_gaps if gap.ask_key}
     if short_of_schema:
         # The word an auditor reads and the gap it came from must not drift,

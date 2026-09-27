@@ -108,11 +108,20 @@ async def _view(client, case_id) -> dict:
 
 
 class TestNotCheckedIsNotUnchanged:
-    """The false pass this column exists to stop the screen making."""
+    """The false pass this column exists to stop the screen making.
 
-    async def test_a_document_with_no_schedule_sent_reports_that_it_was_not_checked(
-        self, client, case_id, pack
-    ):
+    Two comparisons now stand behind it, and the point of the class is that
+    they are not interchangeable. A schedule is measured against the blank
+    workbook that went out - the taxpayer's own instruction, which catches a
+    column they took out. Everything else is measured against the canonical
+    fields the analysis reads, which catches a file the engine cannot work with
+    and reaches the documents nobody sent a schedule for.
+
+    Both are real comparisons and only the first can be called "came back as
+    sent". Reported as one, the weaker answer would be read as the stronger.
+    """
+
+    async def test_a_document_with_no_schedule_sent_is_read_against_the_schema(self, client, case_id, pack):
         letter = await _record(client, case_id, files=[])
         await _confirm_ask(
             client,
@@ -127,9 +136,33 @@ class TestNotCheckedIsNotUnchanged:
         view = await _view(client, case_id)
         row = next(item for item in view["asked"] if item["document_kind"] == "SALES_REGISTER")
         assert row["state"] == "RECEIVED"
-        assert row["shape_checked"] is False, (
-            "nothing was compared against this file's columns, and the screen must say so"
+        # No schedule went out for it, and its columns were still read - against
+        # the fields the analysis needs. It used to report that nothing had been
+        # compared, which was untrue of the file and hid every column the
+        # engine could not find in it.
+        assert row["shape_checked"] is True
+        assert row["shape_basis"] == "SCHEMA", (
+            "a file nobody sent a schedule for cannot be said to have come back as sent"
         )
+
+    async def test_a_file_nothing_could_be_compared_against_still_says_so(self, client, case_id):
+        """An ask with no schedule and nothing that parsed is the honest 'not
+        checked', and it has to survive: it is what stops the other two answers
+        being claimed for a file nobody read."""
+        letter = await _record(client, case_id, files=[])
+        await _confirm_ask(
+            client,
+            case_id,
+            letter["id"],
+            "The bank statement",
+            "Please provide the following for the period under audit:",
+            "BANK_STATEMENT",
+        )
+
+        view = await _view(client, case_id)
+        row = next(item for item in view["asked"] if item["document_kind"] == "BANK_STATEMENT")
+        assert row["shape_checked"] is False
+        assert row["shape_basis"] == "NONE"
 
     async def test_a_schedule_we_sent_and_got_back_was_checked(self, client, case_id):
         await _record(
@@ -143,7 +176,11 @@ class TestNotCheckedIsNotUnchanged:
             _book("Imports", TEMPLATE_HEADERS, [["D-1", "2025-01-05", 1000, 150]]),
         )
         view = await _view(client, case_id)
-        assert any(item["shape_checked"] for item in view["asked"])
+        checked = [item for item in view["asked"] if item["shape_checked"]]
+        assert checked
+        assert any(item["shape_basis"] == "TEMPLATE" for item in checked), (
+            "a schedule that went out and came back is measured against that schedule"
+        )
 
 
 class TestADifferenceNamesItsAsk:

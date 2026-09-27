@@ -1406,6 +1406,14 @@ export interface AskedItem {
    *  where a blank schedule went out. Shown explicitly, because an empty shape
    *  cell looks exactly like a file that came back perfect. */
   shapeChecked: boolean
+  /**
+   * What they were compared against: 'TEMPLATE', 'SCHEMA' or 'NONE'.
+   *
+   * Part of the verdict, not decoration. Only a file measured against the blank
+   * schedule that went out can be called unchanged; one measured against the
+   * canonical fields is making the weaker claim that the analysis can read it.
+   */
+  shapeBasis: 'TEMPLATE' | 'SCHEMA' | 'NONE' 
   replies: ReplyAnswer[]
 }
 

@@ -208,3 +208,57 @@ class TestTheCaseThatWasReported:
 @pytest.mark.parametrize("rows", [[], [[]], [[None, None]], [["", "  "]]])
 def test_a_sheet_with_no_header_says_so_rather_than_guessing(rows):
     assert _header_band(rows) == []
+
+
+class TestEveryArrivalIsMeasuredAgainstSomething:
+    """ "Always compare the structure requested against what was received."
+
+    Two things stand behind that, and neither is a model.
+
+    Where a blank schedule went out, the comparison is against that schedule.
+    Where none did - which is most asks, including four of the five on the case
+    that prompted this - it is against the canonical fields the analysis reads
+    for that kind of document. That comparison always ran; it simply had
+    nowhere to report, so a file whose every column had been read still showed
+    "not checked".
+
+    What is left genuinely uncheckable is a file the engine could not read as
+    any kind it has a schema for. That one still says so, and must: it is what
+    stops the other two answers being claimed for a file nobody read.
+    """
+
+    def test_the_basis_is_part_of_the_verdict(self):
+        from app.investigation.completeness import ShapeBasis
+
+        assert {basis.value for basis in ShapeBasis} == {"TEMPLATE", "SCHEMA", "NONE"}
+
+    def test_the_two_comparisons_are_not_the_same_claim(self):
+        """A file measured against the canonical fields has not been shown to
+        have come back as it was asked for, and the screen must not say it has."""
+        import pathlib
+
+        panel = pathlib.Path("../frontend/src/components/investigation/CompletenessTab.tsx").read_text(
+            encoding="utf-8"
+        )
+        assert "shapeBasis === 'TEMPLATE'" in panel
+        assert "Has the columns needed" in panel
+
+    def test_no_model_compares_the_columns(self):
+        """Rule 1: structure is deterministic, and a column list is structure.
+
+        The semantic half - reading an Arabic heading as the field it means -
+        is the mapper's and is already done there, with the aliases and the
+        scored search. A model asked to diff two column lists would be a model
+        doing arithmetic, which rule 3 forbids, and would make a comparison
+        that is exact today into one that varies by deployment.
+        """
+        import inspect
+
+        from app.investigation import completeness
+
+        source = inspect.getsource(completeness)
+        for forbidden in ("LLMService", "ModelRole", "complete(", "llm."):
+            assert forbidden not in source, (
+                f"{forbidden!r} appears in the completeness comparison. Comparing two column "
+                "lists is structure, and structure is Python's."
+            )

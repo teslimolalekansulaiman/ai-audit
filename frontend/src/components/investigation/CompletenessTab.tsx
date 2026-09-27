@@ -223,9 +223,20 @@ function shapeAnswer(asked: AskedItem[], gaps: CompletenessGap[]): Answer {
     verdict = `No — ${plural(compared, 'the schedule', `all ${compared} schedules`)} came back as sent.`
   }
 
+  // How many of the compared rows were held to the stronger test. The rest were
+  // read against the canonical fields, which is a real comparison and a weaker
+  // claim, and saying so is the difference between a screen an auditor can rely
+  // on and one that flatters itself.
+  const onTemplate = asked.filter(
+    (item, index) => item.shapeBasis === 'TEMPLATE' && shapes[index].tone !== 'unchecked',
+  ).length
+  const onSchema = compared + gone - onTemplate
+
   const cannot: string[] = []
   if (unchecked) {
-    cannot.push(`${unchecked} ${plural(unchecked, 'document')} no blank schedule went out for`)
+    cannot.push(
+      `${unchecked} ${plural(unchecked, 'document')} that could not be read as a kind the engine has columns for`,
+    )
   }
   if (gone) {
     cannot.push(`${gone} ${plural(gone, 'schedule')} that ${plural(gone, 'has', 'have')} not come back`)
@@ -241,9 +252,17 @@ function shapeAnswer(asked: AskedItem[], gaps: CompletenessGap[]): Answer {
       { count: gone, colour: 'bg-rose-600', label: 'Never came back' },
       { count: unchecked, colour: 'bg-slate-300', label: 'Not checked' },
     ].filter((segment) => segment.count > 0),
-    note: cannot.length
-      ? `Shape could not be checked on ${cannot.join(', and ')} — there is nothing to compare against, which is not the same as unchanged.`
-      : 'Everything that arrived was compared against the schedule it was sent on.',
+    note: [
+      onSchema > 0
+        ? `${onSchema} ${plural(onSchema, 'document was', 'documents were')} measured against the columns the analysis reads rather than against a schedule we sent — which says the file can be worked with, not that it came back as asked.`
+        : '',
+      cannot.length
+        ? `Shape could not be checked on ${cannot.join(', and ')} — there is nothing to compare against, which is not the same as unchanged.`
+        : '',
+      !cannot.length && !onSchema ? 'Everything that arrived was compared against the schedule it was sent on.' : '',
+    ]
+      .filter(Boolean)
+      .join(' '),
   }
 }
 
@@ -374,8 +393,15 @@ function shapeGaps(item: AskedItem, gaps: CompletenessGap[]): CompletenessGap[] 
  *
  * The order matters. A schedule that never came back is reported as that rather
  * than as unchecked, because the reason is different and so is the action. An
- * ask for which no schedule went out is unchecked, and is never called
+ * ask nothing could be compared against is unchecked, and is never called
  * unchanged - that is the claim this column exists to stop the screen making.
+ *
+ * And the basis is part of the verdict. Every arrival the engine can parse has
+ * its columns read, so most rows now say something; but "it still has every
+ * column of the schedule we sent" and "it has the columns the analysis reads"
+ * are different statements, and drawing them the same way would let the weaker
+ * one be read as the stronger. Only a file measured against the schedule that
+ * went out is called unchanged.
  */
 function shapeOf(item: AskedItem, gaps: CompletenessGap[]): ShapeCell {
   const mine = shapeGaps(item, gaps)
@@ -391,13 +417,24 @@ function shapeOf(item: AskedItem, gaps: CompletenessGap[]): ShapeCell {
   if (removed) {
     return { tone: 'short', label: `${removed.evidence.length} ${plural(removed.evidence.length, 'column')} removed` }
   }
+  const unfound = mine.find((gap) => gap.code === 'FIELDS_NOT_FOUND')
+  if (unfound) {
+    return {
+      tone: 'short',
+      label: `${unfound.evidence.length} ${plural(unfound.evidence.length, 'column')} missing`,
+    }
+  }
   if (mine.some((gap) => gap.code === 'SHEET_NOT_RETURNED')) {
     return { tone: 'short', label: 'Sheet not returned' }
   }
   if (mine.length) {
     return { tone: 'changed', label: GAP_LABELS[mine[0].code] ?? 'Changed' }
   }
-  return { tone: 'clean', label: 'Unchanged' }
+  // Nothing wrong with it, and which question it answered depends on what it
+  // was put against.
+  return item.shapeBasis === 'TEMPLATE'
+    ? { tone: 'clean', label: 'Unchanged' }
+    : { tone: 'clean', label: 'Has the columns needed' }
 }
 
 const ARRIVAL_TONE: Record<AskState, string> = {
