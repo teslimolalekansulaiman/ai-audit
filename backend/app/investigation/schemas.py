@@ -2001,6 +2001,45 @@ class IssueAskOut(Model):
     pending_items: int = 0
 
 
+class AskDraftBody(BaseModel):
+    """What the screen knows about the thing the auditor is asking about.
+
+    Everything optional but the subject, because the six surfaces carrying an
+    ask control know different amounts. A validation issue has the rule's own
+    remediation text and a row count; a reconciliation has a label and a gap; a
+    reading has a wording awaiting agreement. The draft is composed from
+    whatever arrived rather than refused for what did not.
+    """
+
+    ask_kind: AskKind
+    #: What was on screen. The finding's headline, the check's name, the
+    #: reconciliation's label - whatever the auditor was looking at.
+    subject: str
+    #: The rulebook's own words on what would settle it, where the surface has
+    #: them. Sent from the screen because that is where it is already displayed;
+    #: it is the same text the panel shows under "What would resolve it".
+    remediation: str = ""
+    #: Rows the finding reached, so the request says the size of what is being
+    #: put to the taxpayer instead of leaving them to infer it.
+    count: int = 0
+    document_kind: DocumentKind | None = None
+
+
+class AskDraftOut(Model):
+    """A drafted request line, and how much to trust it."""
+
+    question: str
+    #: Where the words came from, so an auditor knows whether the platform built
+    #: this from the rule that raised the issue or from a title on a screen.
+    basis: str
+    #: True where nothing but the subject was available. The screen says so,
+    #: rather than presenting an opener as the platform's own account.
+    opener_only: bool = False
+    #: True where a model rewrote the deterministic draft. False on every
+    #: deployment with no model, which is a thinner sentence and not a failure.
+    polished: bool = False
+
+
 # --------------------------------------------------------------- findings
 class FindingAttachmentOut(Model):
     """One document on the case that a finding cites.

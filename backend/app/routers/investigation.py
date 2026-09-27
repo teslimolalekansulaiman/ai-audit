@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import services
-from ..ai import AccountRoleAgent, AskedForAgent, TaxpayerReplyAgent
+from ..ai import AccountRoleAgent, AskedForAgent, TaxpayerReplyAgent, drafting
 from ..ai.criteria import Label
 from ..db import get_session
 from ..domain import identity
@@ -29,6 +29,7 @@ from ..investigation import (
     account_roles,
     activity_profile,
     agent_service,
+    ask_drafting,
     ask_review,
     bank_accounts,
     breakdown,
@@ -2599,6 +2600,60 @@ async def ask_the_taxpayer_about_a_flag(
     if result is None:
         raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Flag not found.")
     return result
+
+
+@router.post("/ask/draft", response_model=S.AskDraftOut)
+async def draft_the_ask(
+    case_id: uuid.UUID,
+    payload: S.AskDraftBody,
+    session: AsyncSession = Depends(get_session),
+) -> S.AskDraftOut:
+    """The request line, written before the auditor opens the box.
+
+    Pressing "Ask the taxpayer" used to give an empty textarea, on every surface,
+    while the panel above it already showed the headline, a worked example, what
+    would resolve the matter and which document would answer it. On a case with
+    forty issues that is forty requests composed from nothing.
+
+    Composed in Python and rewritten by a model where one is reachable. The
+    rewrite may not add a figure the draft did not carry and may not leak the
+    platform's own vocabulary, so a model can improve the English of a request
+    and cannot change what is being asked for - which matters more here than
+    almost anywhere, because this text goes to a taxpayer under a statutory
+    process. With no model, the deterministic draft is what the auditor gets,
+    and the response says so rather than letting a thinner sentence read as a
+    failure.
+
+    Nothing is stored. The auditor edits what comes back and presses Add, which
+    is the call that records anything.
+    """
+    case = await _require_case(session, case_id)
+    drafted = ask_drafting.compose(
+        ask_drafting.Material(
+            subject=payload.subject,
+            ask_kind=payload.ask_kind,
+            remediation=payload.remediation,
+            count=payload.count,
+            document_kind=payload.document_kind,
+        )
+    )
+    if not drafted.question:
+        return S.AskDraftOut(question="", basis=drafted.basis, opener_only=True)
+
+    llm, _ = build_traced_llm_service()
+    polished = await drafting.polish_ask(
+        llm,
+        case_number=case.case_number,
+        ask_kind="a document" if payload.ask_kind is S.AskKind.DOCUMENT else "an explanation",
+        subject=payload.subject,
+        draft=drafted.question,
+    )
+    return S.AskDraftOut(
+        question=polished,
+        basis=drafted.basis,
+        opener_only=drafted.opener_only,
+        polished=polished != drafted.question,
+    )
 
 
 @router.post("/ask", response_model=S.IssueAskOut, status_code=http_status.HTTP_201_CREATED)

@@ -170,6 +170,20 @@ export interface ChatLookup {
   error: string | null
 }
 
+/**
+ * A request line the platform wrote before the auditor opened the box.
+ *
+ * `basis` says where the words came from and `openerOnly` says the platform had
+ * little to go on - both shown, because a drafted sentence an auditor cannot
+ * weigh is one they either over-trust or stop reading.
+ */
+export interface AskDraft {
+  question: string
+  basis: string
+  openerOnly: boolean
+  polished: boolean
+}
+
 /** One turn of a conversation about a case. */
 export interface ChatMessage {
   id: string

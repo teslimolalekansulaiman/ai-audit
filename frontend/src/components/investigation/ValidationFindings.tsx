@@ -381,7 +381,13 @@ export function DecisionDetail({
             ask is a thing to do about it, and an issue can be In progress
             precisely because something was asked. */}
         <div className="mt-3">
-          <AskTaxpayer caseId={caseId} subject={issue.headline} onAsked={onDecided} />
+          <AskTaxpayer
+            caseId={caseId}
+            subject={issue.headline}
+            remediation={issue.remediation}
+            count={issue.count}
+            onAsked={onDecided}
+          />
         </div>
       </div>
     </div>
@@ -568,7 +574,12 @@ function CheckDecision({
       <p className="mb-2 text-[11px] font-semibold tracking-wider text-ink-muted uppercase">
         Your decision
       </p>
-      <AskTaxpayer caseId={caseId} subject={`${result.ruleCode} — ${result.ruleName}`} onAsked={onActed} />
+      <AskTaxpayer
+        caseId={caseId}
+        subject={result.summary || `${result.ruleCode} — ${result.ruleName}`}
+        count={result.recordsAffected}
+        onAsked={onActed}
+      />
       {notRun ? (
         <p className="mt-2 text-xs leading-relaxed text-ink-muted">
           There is nothing here to confirm as a finding. This check never examined a row, so what it

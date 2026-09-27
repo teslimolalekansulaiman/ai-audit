@@ -16,15 +16,24 @@
  * The composer was written twice before this, in `QuestionsPanel` and
  * `IssueDetailPanel`, and the two had already drifted. Lifting it is what lets
  * the other four surfaces have it without writing it a third and fourth time.
+ *
+ * The box opens with the question already written. It used to open empty, on a
+ * card whose panel was showing the headline, a worked example, what would
+ * resolve the matter and which document would answer it - so on a case with
+ * forty issues an auditor composed forty requests from nothing, with the
+ * material for each one directly above the cursor. The platform drafts it and
+ * they edit, which is a different job and a much shorter one.
  */
 
 import { useEffect, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
-import type { AskKind, DocumentKindOption } from '../../investigation/types'
+import type { AskDraft, AskKind, DocumentKindOption } from '../../investigation/types'
 
 export function AskTaxpayer({
   caseId,
   subject,
+  remediation = '',
+  count = 0,
   kindOptions,
   onAsked,
   compact = false,
@@ -32,6 +41,16 @@ export function AskTaxpayer({
   caseId: string
   /** What prompted it, recorded on the ask so the request says what it is about. */
   subject: string
+  /**
+   * The rulebook's own words on what would settle it, where the surface has
+   * them - the same text the panel prints under "What would resolve it".
+   *
+   * Passed rather than fetched because the screen is already holding it, and a
+   * second round trip to read back what is on the page is latency for nothing.
+   */
+  remediation?: string
+  /** Rows the finding reached, so the request states the size of what is asked. */
+  count?: number
   /** Supplied where the screen already has them; fetched once where it does not. */
   kindOptions?: DocumentKindOption[]
   /** Called after an ask lands, for a screen that wants to refresh a count. */
@@ -46,6 +65,8 @@ export function AskTaxpayer({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [asked, setAsked] = useState<string | null>(null)
+  const [drafting, setDrafting] = useState(false)
+  const [draft, setDraft] = useState<AskDraft | null>(null)
 
   // Only where the screen did not already have them, and only once it is
   // actually needed: a document picker on a card nobody opened is a request
@@ -60,9 +81,48 @@ export function AskTaxpayer({
     return () => { live = false }
   }, [asking, caseId, kindOptions, kinds.length])
 
+  // The question, written before the auditor starts typing.
+  //
+  // Fetched on opening rather than on mounting: there are forty of these on a
+  // findings page and drafting every one of them would be forty model calls for
+  // the one or two an auditor actually presses.
+  //
+  // It fills the box once and never again. A draft arriving over something
+  // half-typed would delete an auditor's own words, which is the one way this
+  // could be worse than the empty box it replaces - so `question` is written
+  // only while it is still empty, and the draft is discarded rather than
+  // applied if they got there first.
+  useEffect(() => {
+    if (!asking) return
+    let live = true
+    setDrafting(true)
+    investigationApi
+      .draftTheAsk(caseId, {
+        askKind: asking,
+        subject,
+        remediation,
+        count,
+        documentKind: asking === 'DOCUMENT' ? documentKind || null : null,
+      })
+      .then((written) => {
+        if (!live) return
+        setDraft(written)
+        setQuestion((current) => (current.trim() ? current : written.question))
+      })
+      .catch(() => { /* the box stays empty and the auditor writes it, as before */ })
+      .finally(() => { if (live) setDrafting(false) })
+    return () => { live = false }
+    // documentKind is deliberately absent: re-drafting when the auditor picks a
+    // document would overwrite the sentence they are part-way through editing,
+    // and the draft is about what was found rather than about which file holds it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asking, caseId, count, remediation, subject])
+
   function open(kind: AskKind) {
     setAsked(null)
     setError(null)
+    setDraft(null)
+    setQuestion('')
     setAsking(asking === kind ? null : kind)
   }
 
@@ -88,6 +148,7 @@ export function AskTaxpayer({
       setAsking(null)
       setQuestion('')
       setDocumentKind('')
+      setDraft(null)
       onAsked?.()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'The ask was not recorded.')
@@ -148,19 +209,41 @@ export function AskTaxpayer({
           ) : null}
 
           <label className="mt-2 block">
-            <span className="text-[11px] font-medium text-slate-600">
-              {asking === 'DOCUMENT' ? 'What is wanted, and for what period' : 'The question'}
+            <span className="flex items-baseline justify-between gap-2">
+              <span className="text-[11px] font-medium text-slate-600">
+                {asking === 'DOCUMENT' ? 'What is wanted, and for what period' : 'The question'}
+              </span>
+              {drafting ? (
+                <span className="text-[10px] text-slate-400">Drafting…</span>
+              ) : null}
             </span>
             <textarea
               value={question}
               onChange={(event) => setQuestion(event.target.value)}
-              rows={2}
+              rows={3}
               placeholder={asking === 'DOCUMENT'
                 ? 'The purchase invoices for the twenty-two lines.'
                 : 'What were these purchases for?'}
               className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
           </label>
+          {/*
+            Where the words came from, said plainly.
+
+            A sentence the platform wrote and an auditor's own read identically
+            once it is in the box, and the two are worth different amounts of
+            checking. "Built from the rule" means the finding's own remediation
+            text is behind it; an opener means the platform had nothing but the
+            title on screen and this is a starting line, which is worth saying
+            before somebody sends it as though it were more.
+          */}
+          {draft?.question ? (
+            <p className="mt-1 text-[10px] text-slate-500">
+              {draft.openerOnly
+                ? 'An opening line only — this check carries no wording of its own, so edit before sending.'
+                : 'Drafted from the check that raised this. Edit it as you like.'}
+            </p>
+          ) : null}
 
           <div className="mt-2 flex justify-end gap-2">
             <button

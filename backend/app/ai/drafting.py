@@ -296,3 +296,89 @@ async def draft_narrative(
         model=llm.model_for(ModelRole.REPORT_GENERATION).model,
         prompt_version=prompts.REPORT_NARRATIVE.version,
     )
+
+
+# ------------------------------------------------------- one line of a request
+#: Figures a polished request line may carry that the draft did not.
+#:
+#: None. Unlike the letter framing, which sits around frozen blocks and may
+#: reasonably say "the three items below", this *is* the item: every figure in
+#: it belongs to the check that raised it, and one the model added is one the
+#: taxpayer is asked to account for on no evidence at all.
+_POLISH_ALLOWS_NEW_FIGURES = False
+
+
+async def polish_ask(
+    llm: LLMService,
+    *,
+    case_number: str,
+    ask_kind: str,
+    subject: str,
+    draft: str,
+) -> str:
+    """The same request, in better English. Never a different request.
+
+    The deterministic draft is already correct and already complete - it names
+    what was found, how many rows it reached and what is wanted. What it is not
+    is well written, because it was assembled from a rule's remediation text and
+    a headline by string surgery, and a taxpayer reads the result.
+
+    So the model rewrites it and may not add to it. Three things are checked
+    before the rewrite is preferred: it carries no figure the draft did not, it
+    leaks none of this platform's internal vocabulary, and it is not empty. Any
+    failure returns the draft, which was always going to be sent and still can
+    be. The model can improve a request and cannot corrupt one - and with no
+    model reachable the auditor gets exactly what they would have got anyway.
+    """
+    if not draft.strip():
+        return draft
+    try:
+        result = await llm.complete(
+            role=ModelRole.REPORT_GENERATION,
+            messages=prompts.ASK_POLISH.render(
+                case_id=case_number,
+                ask_kind=ask_kind,
+                subject=subject or "Not stated.",
+                draft=draft,
+            ),
+            requires=requires(Capability.JSON_OUTPUT),
+            json_output=True,
+            context=CallContext(
+                agent="ask_polish",
+                case_id=case_number,
+                prompt_version=prompts.ASK_POLISH.version,
+            ),
+        )
+    except Exception:
+        return draft
+
+    payload = parse_object(result.text)
+    if payload is None or payload.get("stand_in"):
+        return draft
+    polished = str(payload.get("question", "")).strip()
+    if not polished:
+        return draft
+    return polished if _keeps_the_facts(draft, polished).clean else draft
+
+
+def _keeps_the_facts(draft: str, polished: str) -> GuardReport:
+    """Rejects a rewrite that introduced anything the draft did not carry.
+
+    The figures first, because they are what a taxpayer is asked to account for.
+    Then the taxpayer-facing check, which blocks here for the same reason it
+    blocks in the letter: internal vocabulary reaching a taxpayer is a live
+    failure rather than a note about our own wording.
+    """
+    from .guards import Breach, GuardKind, _figures
+
+    held = {token.replace(",", "") for token in _figures(draft)}
+    breaches = [
+        Breach(
+            GuardKind.UNSOURCED_NUMBER,
+            f"The rewrite introduced '{token}', which the drafted request does not carry.",
+            subject=token,
+        )
+        for token in _figures(polished)
+        if token.replace(",", "") not in held
+    ]
+    return GuardReport(tuple(breaches)).merge(check_taxpayer_facing(polished))

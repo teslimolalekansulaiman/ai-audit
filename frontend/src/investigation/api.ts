@@ -17,7 +17,7 @@ import type {
   ReadingRun,
   ReadingWordingsView,
   ReceiptsView,
-  AgentFinding, AgentRun, AskKind, AssessmentView, AuditReport, AuditorDecisionKind,
+  AgentFinding, AgentRun, AskDraft, AskKind, AssessmentView, AuditReport, AuditorDecisionKind,
   ConfirmationResult, IssueAsk, ReviewCompleted, ReviewStatus,
   AskReading, ChatView, CompletenessView, Correspondence, ReplyReading,
   CorrespondenceView,
@@ -799,6 +799,28 @@ export const investigationApi = {
    * An ask that belongs to no issue. For what the checks and the reading both
    * missed: it joins the same pending request and leaves in the same letter.
    */
+  draftTheAsk(
+    caseId: string,
+    about: {
+      askKind: AskKind
+      subject: string
+      remediation?: string
+      count?: number
+      documentKind?: string | null
+    },
+  ): Promise<AskDraft> {
+    return request(`/cases/${caseId}/investigation/ask/draft`, {
+      method: 'POST',
+      body: JSON.stringify({
+        ask_kind: about.askKind,
+        subject: about.subject,
+        remediation: about.remediation ?? '',
+        count: about.count ?? 0,
+        document_kind: about.documentKind ?? null,
+      }),
+    })
+  },
+
   askOnTheCase(
     caseId: string,
     ask: { askKind: AskKind; question: string; documentKind?: string | null; rationale?: string },
