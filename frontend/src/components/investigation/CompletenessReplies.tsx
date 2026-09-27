@@ -215,8 +215,11 @@ function PendingReply({
   onReread: () => void
   onDeleted: () => void
 }) {
+  // Ticked unless the case has already moved past the line. A promise to send
+  // a file that is now on the case is not an answer waiting to be accepted, and
+  // pre-accepting it asks the auditor to notice and reject rather than to read.
   const [items, setItems] = useState<Kept<ReplyReadingItem>[]>(
-    () => reading.proposedItems.map((value) => ({ value, kept: true })),
+    () => reading.proposedItems.map((value) => ({ value, kept: !value.overtaken })),
   )
   const [notes, setNotes] = useState<Kept<ReplyNote>[]>(
     () => reading.proposedNotes.map((value) => ({ value, kept: true })),
@@ -252,7 +255,7 @@ function PendingReply({
   const reread = () => act(
     async () => {
       const fresh = await investigationApi.rereadReply(caseId, reading.correspondenceId)
-      setItems(fresh.proposedItems.map((value) => ({ value, kept: true })))
+      setItems(fresh.proposedItems.map((value) => ({ value, kept: !value.overtaken })))
       setNotes(fresh.proposedNotes.map((value) => ({ value, kept: true })))
     },
     onReread,
@@ -299,6 +302,9 @@ function PendingReply({
                 <blockquote dir="auto" className="mt-1 border-l-2 border-slate-200 pl-2.5 text-[11px] text-slate-500 italic">
                   {row.value.quote}
                 </blockquote>
+                {row.value.overtaken ? (
+                  <p className="mt-1 text-[11px] text-amber-700">{row.value.overtakenReason}</p>
+                ) : null}
               </div>
             </li>
           ))}

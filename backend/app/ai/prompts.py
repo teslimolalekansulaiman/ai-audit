@@ -875,7 +875,12 @@ ACCOUNT_ROLES = PromptTemplate(
 
 TAXPAYER_REPLY = PromptTemplate(
     name="taxpayer_reply",
-    version="2.0.0",
+    # 2.1.0 tells the reader where each ask stands, and that a sentence covering
+    # several of them at once is scoped by that. The state was already in the
+    # list and nothing said what it was for, so "we will share the remaining in
+    # five days" was read onto all five asks including the two whose files were
+    # already on the case.
+    version="2.1.0",
     system_prompt=(
         f"{_AUDITOR_ROLE}\n\n"
         "You are given the text of a reply a taxpayer sent to a tax auditor, and "
@@ -889,6 +894,14 @@ TAXPAYER_REPLY = PromptTemplate(
         "1. Only name asks from the list you are given, by their key. An item "
         "naming anything else will be discarded. Where the reply raises something "
         "nobody asked for, leave it out: this task is about the asks.\n"
+        "1a. Each ask on the list carries where it stands in square brackets - "
+        "whether it has already been received, or is still missing, or came back "
+        "incomplete. Read a sentence that speaks about several asks at once "
+        "against that. 'We will send the rest next week' is about the ones still "
+        "outstanding, not about the ones already received; name those and not "
+        "the others. An ask that came back incomplete is not received, and such "
+        "a sentence can be about it. Where the words name a particular document, "
+        "they mean that document whatever state it is in.\n"
         "2. Every item must carry a quote: the words from the reply that say it, "
         "copied exactly, in the language they were written in. Do not translate "
         "the quote, do not tidy it, and do not join two sentences into one quote. "

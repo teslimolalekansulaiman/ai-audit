@@ -2409,6 +2409,17 @@ class ReplyReadingItemOut(Model):
     stance_label: str
     #: The words from the reply, verified against it before storage.
     quote: str
+    #: Whether the case has moved past this line since it was read. A promise to
+    #: send a document that is now on the case is the one this catches, and it
+    #: is not a claim the model misread: the reply said what it said, and then
+    #: the file arrived.
+    #:
+    #: Derived here rather than asked of the model. Whether a file is on the
+    #: case is a fact the case holds, and a reading proposed against Tuesday's
+    #: state is not re-read every time something arrives.
+    overtaken: bool = False
+    #: Why, in the words the screen shows. Empty where nothing overtook it.
+    overtaken_reason: str = ""
 
 
 class ReplyReadingOut(Model):

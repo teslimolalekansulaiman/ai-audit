@@ -1602,9 +1602,7 @@ async def ask_for_one_subdivision(
         }
     llm, _ = build_traced_llm_service()
     try:
-        outcome = await reading_service.sub_read(
-            session, llm, case_id, criteria, question.population
-        )
+        outcome = await reading_service.sub_read(session, llm, case_id, criteria, question.population)
     except LookupError as error:
         raise HTTPException(http_status.HTTP_404_NOT_FOUND, str(error)) from error
     await session.commit()
@@ -3150,7 +3148,7 @@ async def record_taxpayer_reply(
         case_number=case.case_number,
         asks=asks,
     )
-    return reply_review.reading_out(record, reading, asks.labels)
+    return reply_review.reading_out(record, reading, asks.labels, asks.states)
 
 
 @router.get("/completeness/replies", response_model=list[S.ReplyReadingOut])
@@ -3166,7 +3164,10 @@ async def read_reply_review(case_id: uuid.UUID, session: AsyncSession = Depends(
     rows = await reply_review.pending(
         session, case_id, agent=TaxpayerReplyAgent(llm), case_number=case.case_number
     )
-    return [reply_review.reading_out(row["reply"], row["reading"], row["asks"].labels) for row in rows]
+    return [
+        reply_review.reading_out(row["reply"], row["reading"], row["asks"].labels, row["asks"].states)
+        for row in rows
+    ]
 
 
 @router.post("/completeness/replies/{correspondence_id}/reread", response_model=S.ReplyReadingOut)
@@ -3194,7 +3195,7 @@ async def reread_taxpayer_reply(
     except ValueError as error:
         raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail=str(error)) from error
     reply = await session.get(Correspondence, correspondence_id)
-    return reply_review.reading_out(reply, reading, asks.labels)
+    return reply_review.reading_out(reply, reading, asks.labels, asks.states)
 
 
 @router.post("/completeness/replies/{correspondence_id}/confirm", response_model=S.ReplyReadingOut)
@@ -3224,7 +3225,7 @@ async def confirm_taxpayer_reply(
         raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail=str(error)) from error
     reply = await session.get(Correspondence, correspondence_id)
     asks = await reply_review.catalogue(session, case_id)
-    return reply_review.reading_out(reply, reading, asks.labels)
+    return reply_review.reading_out(reply, reading, asks.labels, asks.states)
 
 
 @router.delete("/completeness/replies/{correspondence_id}", status_code=http_status.HTTP_204_NO_CONTENT)
