@@ -1,6 +1,7 @@
 """Read and write operations behind the investigation workspace."""
 
 import asyncio
+import re
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
@@ -54,6 +55,7 @@ from .consolidation import ConsolidatedIssue, consolidate
 from .enums import (
     CLEAN_STATUSES,
     RECONCILIATION_SIDES,
+    REQUEST_KINDS,
     AskKind,
     AuditorDecision,
     CorrespondenceOrigin,
@@ -2903,6 +2905,28 @@ async def delete_recommendation(session: AsyncSession, recommendation_id: uuid.U
     return True
 
 
+async def _next_request_number(session: AsyncSession, case_id: uuid.UUID) -> str:
+    """The next free REQ number on this case.
+
+    Derived from the highest number already there, not from how many there are.
+    The count was right only while the numbers ran unbroken from one, and a
+    single gap - a request removed, or one allocated by another path - made the
+    next allocation collide with a number in use. It surfaced the moment a
+    recorded letter could open a request without anybody asking for one:
+    `uq_request_number` refused the insert and the auditor lost the letter they
+    were filing.
+    """
+    numbers = await session.execute(
+        select(TaxpayerRequest.request_number).where(TaxpayerRequest.case_id == case_id)
+    )
+    highest = 0
+    for (number,) in numbers.all():
+        match = re.fullmatch(r"REQ-(\d+)", (number or "").strip())
+        if match:
+            highest = max(highest, int(match.group(1)))
+    return f"REQ-{highest + 1:03d}"
+
+
 async def create_request(
     session: AsyncSession, case_id: uuid.UUID, payload: S.CreateRequestBody
 ) -> TaxpayerRequest | None:
@@ -2917,12 +2941,9 @@ async def create_request(
     if not approved:
         return None
 
-    existing = await session.scalar(
-        select(func.count(TaxpayerRequest.id)).where(TaxpayerRequest.case_id == case_id)
-    )
     request = TaxpayerRequest(
         case_id=case_id,
-        request_number=f"REQ-{(existing or 0) + 1:03d}",
+        request_number=await _next_request_number(session, case_id),
         status=RequestStatus.DRAFT,
         notes=payload.notes,
     )
@@ -3303,12 +3324,9 @@ async def pending_request(session: AsyncSession, case_id: uuid.UUID) -> Taxpayer
     if existing is not None:
         return existing
 
-    count = await session.scalar(
-        select(func.count(TaxpayerRequest.id)).where(TaxpayerRequest.case_id == case_id)
-    )
     request = TaxpayerRequest(
         case_id=case_id,
-        request_number=f"REQ-{(count or 0) + 1:03d}",
+        request_number=await _next_request_number(session, case_id),
         status=RequestStatus.DRAFT,
         notes="",
     )
@@ -3927,6 +3945,108 @@ _REACHED_THE_TAXPAYER: frozenset[RequestStatus] = frozenset(
 )
 
 
+#: Kinds of recorded letter that open a request of their own.
+#:
+#: A follow-up is excluded on the enum's own reading of itself: it "chases what
+#: that request asked for and did not get - the same items, named again". Opened
+#: as a request it would restart the clock on its own date, which is the one
+#: thing a chase must never do - the taxpayer's silence would be measured from
+#: the day we complained about it.
+_OPENS_A_REQUEST: tuple[CorrespondenceType, ...] = (
+    CorrespondenceType.INFORMATION_REQUEST,
+    CorrespondenceType.ADDITIONAL_REQUEST,
+)
+
+
+async def _open_request_on(session: AsyncSession, case_id: uuid.UUID) -> TaxpayerRequest | None:
+    """The oldest request on this case that is still waiting on the taxpayer.
+
+    Oldest, because a chase recorded today is chasing the ask that has been
+    outstanding longest - and because the alternative, newest, would let a
+    second request silence the first request's overdue rung.
+    """
+    return await session.scalar(
+        select(TaxpayerRequest)
+        .where(
+            TaxpayerRequest.case_id == case_id,
+            # Sent, and not yet everything. RECEIVED and CLOSED are answered;
+            # DRAFT and APPROVED never went out, and a chase of a letter nobody
+            # sent is a chase of nothing.
+            TaxpayerRequest.status.in_((RequestStatus.SENT, RequestStatus.PARTIALLY_RECEIVED)),
+            TaxpayerRequest.closed_at.is_(None),
+        )
+        .order_by(TaxpayerRequest.created_at)
+        .limit(1)
+    )
+
+
+async def _request_behind(
+    session: AsyncSession, record: Correspondence
+) -> tuple[TaxpayerRequest | None, int | None]:
+    """The request a recorded letter carries, opening one where it opened one.
+
+    The gap this closes. Everything about the service standard - the day count,
+    both reminder rungs, the decision at day 60, the caseload column that says
+    who is waiting - hangs on a :class:`TaxpayerRequest`, and a request is only
+    ever built by the review: raise the asks, finish the review, send the letter
+    the platform drafts. An auditor who instead writes their own email and files
+    it here got a correspondence row and nothing else, so a case with a request
+    demonstrably out the door and sitting in its own sent list reported that
+    nothing had been asked of the taxpayer, for as long as it took anybody to
+    notice. Eighty-eight days, in the case that found this.
+
+    That is rule 2 arriving through the letters: a clock that never ran and a
+    taxpayer who answered on time are the same empty screen, and only one of
+    them is the truth.
+
+    Two shapes, because a letter that asks and a letter that chases are not the
+    same fact:
+
+    * An opening or additional request **opens** a request, dated from the
+      email. It carries no itemised asks - nobody built any - and says so
+      rather than reporting nothing outstanding, which would be the false pass
+      one layer up.
+    * A follow-up **attaches** to the request it is chasing as the next reminder
+      rung that has not been satisfied. Opening one instead would date the ask
+      to the day we chased it, and a taxpayer chased at day 20 would show as
+      having been asked that morning.
+
+    A follow-up with nothing to chase is left unlinked: the platform has no
+    record of the ask it refers to, and inventing one would put a date on a
+    letter nobody filed.
+    """
+    if record.request_id is not None or record.kind not in REQUEST_KINDS:
+        return None, None
+
+    if record.kind is CorrespondenceType.FOLLOW_UP_REQUEST:
+        chasing = await _open_request_on(session, record.case_id)
+        if chasing is None:
+            return None, None
+        sent = await clocks.for_case(session, record.case_id)
+        standing = next((c for c in sent if c.request_id == chasing.id), None)
+        already = set(standing.reminders_sent) if standing else set()
+        number = next((rung for rung in (1, 2) if rung not in already), None)
+        return chasing, number
+
+    request = TaxpayerRequest(
+        case_id=record.case_id,
+        request_number=await _next_request_number(session, record.case_id),
+        status=RequestStatus.DRAFT,
+        notes=(
+            "Opened from an email the auditor recorded as sent. What it asked for is not "
+            "itemised here - it is in the email itself."
+        ),
+    )
+    # Stated rather than left unloaded. A request built here has no items and
+    # never will, and reading the collection off a freshly added instance
+    # lazy-loads from outside the session's greenlet - which is what happens
+    # immediately, because marking it sent counts them.
+    request.items = []
+    session.add(request)
+    await session.flush()
+    return request, None
+
+
 async def record_sent_correspondence(
     session: AsyncSession,
     case_id: uuid.UUID,
@@ -3986,6 +4106,21 @@ async def record_sent_correspondence(
         )
         session.add(record)
         await session.flush()
+
+    # A letter the auditor wrote themselves still asks for something.
+    #
+    # Everything downstream reads the request, not the letter, so a recorded
+    # email that carried no request left the case with nothing for the clock to
+    # run on - and the reminders, the day count and the caseload column all
+    # hang off that clock. Opened here, from the letter, so that filing what
+    # you sent is enough.
+    if record.request_id is None:
+        carried_by, rung = await _request_behind(session, record)
+        if carried_by is not None:
+            record.request_id = carried_by.id
+            if rung is not None:
+                record.reminder_number = rung
+            await session.flush()
 
     # The ask reached the taxpayer when the email did.
     #

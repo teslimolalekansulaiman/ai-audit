@@ -87,9 +87,11 @@ export function CaseWorkspace({ auditCase, tab, onSelectTab, onCaseChanged }: Ca
       </header>
 
       {/* Where the taxpayer stands, above everything else on the case.
-          Absent entirely where nothing has been requested - there is no clock
-          to report, and a reassuring empty state here would be a pass on a
-          question nobody asked. */}
+          Where nothing has been requested it says so rather than disappearing:
+          no badge and no day count, because there is nothing to be on time for,
+          but not silence either - an absent panel and a case answered on time
+          look identical, and an auditor read the absence as the platform having
+          no reminders at all. */}
       <ResponsePanel caseId={auditCase.id} />
 
       {/* The sidebar still groups the investigation first; this row leads with

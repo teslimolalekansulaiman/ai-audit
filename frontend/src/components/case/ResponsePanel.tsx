@@ -95,10 +95,33 @@ export function ResponsePanel({ caseId, refreshKey = 0, onChanged }: ResponsePan
     }
   }
 
-  // Nothing has been requested yet. The panel is absent rather than showing a
-  // reassuring empty state: there is no clock, and a green "on time" here would
-  // be a pass on a question nobody asked.
-  if (!clocks || clocks.length === 0) return null
+  if (!clocks) return null
+
+  /*
+   * No request is on the record, so no clock is running.
+   *
+   * This said nothing at all, on the reasoning that a green "on time" here
+   * would be a pass on a question nobody asked - which is right about the
+   * badge and wrong about the silence. An auditor whose case had a request
+   * sitting in its own sent list, eighty-eight days old, read the absence as
+   * the platform having no reminders at all. A case with no clock and a case
+   * answered on time drew the same nothing, and that is the failure the badge
+   * was being protected from, arriving by the other door.
+   *
+   * So: no badge, no day count, no reassurance. A line that says the clock is
+   * not running and what starts it.
+   */
+  if (clocks.length === 0) {
+    return (
+      <section className="mt-4" aria-label="Response standard">
+        <p className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-600">
+          No request to the taxpayer is on the record, so no response clock is running and no
+          reminder is due. The clock starts when a request letter is recorded as sent — from
+          Correspondence, or from the letter the review composes.
+        </p>
+      </section>
+    )
+  }
 
   return (
     <section className="mt-4 space-y-2" aria-label="Response standard">

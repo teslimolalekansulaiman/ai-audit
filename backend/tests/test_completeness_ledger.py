@@ -435,6 +435,12 @@ class TestADraftRequestIsNotAnAsk:
 
     The rule is the one `_letters` has always applied one function above:
     nobody has been told about a draft.
+
+    The numbers here start at REQ-900 because recording the email takes REQ-001:
+    a letter the auditor wrote themselves now opens a request of its own, which
+    is the whole of what these tests set up around. Two requests on the case is
+    the real shape of this situation, and the assertions are about the drafted
+    one either way.
     """
 
     async def _request(self, session, case_id, status: RequestStatus, *, number: str) -> None:
@@ -453,7 +459,7 @@ class TestADraftRequestIsNotAnAsk:
 
     async def test_an_item_on_a_draft_request_is_never_counted(self, client, case_id, session):
         await _record(client, case_id, files=[])
-        await self._request(session, case_id, RequestStatus.DRAFT, number="REQ-001")
+        await self._request(session, case_id, RequestStatus.DRAFT, number="REQ-900")
 
         view = await _view(client, case_id)
         assert all(item["source"] != "REQUEST_ITEM" for item in view["asked"]), (
@@ -464,7 +470,7 @@ class TestADraftRequestIsNotAnAsk:
         """A drafted request is the thing an auditor is most likely to send
         next. Omitting it silently would be hiding work."""
         await _record(client, case_id, files=[])
-        await self._request(session, case_id, RequestStatus.DRAFT, number="REQ-001")
+        await self._request(session, case_id, RequestStatus.DRAFT, number="REQ-900")
 
         view = await _view(client, case_id)
         assert view["basis"]["request_items_not_sent"] == 1
@@ -472,7 +478,7 @@ class TestADraftRequestIsNotAnAsk:
 
     async def test_once_it_has_gone_out_it_counts(self, client, case_id, session):
         await _record(client, case_id, files=[])
-        await self._request(session, case_id, RequestStatus.SENT, number="REQ-002")
+        await self._request(session, case_id, RequestStatus.SENT, number="REQ-901")
 
         view = await _view(client, case_id)
         asked = [item for item in view["asked"] if item["source"] == "REQUEST_ITEM"]
@@ -488,7 +494,7 @@ class TestADraftRequestIsNotAnAsk:
         """A request that has been answered was still a request. Counting only
         SENT would make an ask vanish the moment the taxpayer replied to it."""
         await _record(client, case_id, files=[])
-        await self._request(session, case_id, status, number="REQ-003")
+        await self._request(session, case_id, status, number="REQ-902")
 
         view = await _view(client, case_id)
         assert view["basis"]["request_items"] == 1
@@ -496,7 +502,7 @@ class TestADraftRequestIsNotAnAsk:
     async def test_a_case_whose_only_ask_is_a_draft_has_not_been_checked(self, client, case_id, session):
         """And says so, rather than showing a clean comparison. Nothing has been
         asked of this taxpayer yet."""
-        await self._request(session, case_id, RequestStatus.DRAFT, number="REQ-001")
+        await self._request(session, case_id, RequestStatus.DRAFT, number="REQ-900")
 
         view = await _view(client, case_id)
         assert view["not_run"], "a draft request is not an ask, so nothing has been asked"
