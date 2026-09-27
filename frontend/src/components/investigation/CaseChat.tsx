@@ -101,9 +101,7 @@ export function CaseChat({
         {messages.map((message) => (
           <Bubble key={message.id} message={message} />
         ))}
-        {asking ? (
-          <p className="text-xs text-slate-400">Working through the case data…</p>
-        ) : null}
+        {asking ? <Thinking /> : null}
         {error ? <p className="text-xs text-rose-600">{error}</p> : null}
         <div ref={endRef} />
       </div>
@@ -152,6 +150,91 @@ export function CaseChat({
   )
 }
 
+/** The lead paragraph and the points, as the platform laid them out.
+ *
+ * The body carries one point per line behind a marker that Python writes, so
+ * this needs no parser and no markdown: a line that starts with the marker is a
+ * point, everything else is prose. Asking a model to lay out its own answer was
+ * tried twice and produced a wall of text both times - it is holding a
+ * formatting rule in mind while reasoning about an audit, and it loses.
+ *
+ * Real list semantics rather than indented text, so a screen reader announces
+ * five findings as five findings.
+ */
+const POINT = '- '
+
+function AnswerBody({ body }: { body: string }) {
+  const lines = body.split('\n')
+  const blocks: Array<{ kind: 'prose'; text: string } | { kind: 'points'; items: string[] }> = []
+  for (const line of lines) {
+    if (line.startsWith(POINT)) {
+      const item = line.slice(POINT.length).trim()
+      const last = blocks[blocks.length - 1]
+      if (last && last.kind === 'points') last.items.push(item)
+      else blocks.push({ kind: 'points', items: [item] })
+      continue
+    }
+    if (!line.trim()) continue
+    blocks.push({ kind: 'prose', text: line })
+  }
+  if (blocks.length === 0) return null
+  return (
+    <div className="space-y-2">
+      {blocks.map((block, index) =>
+        block.kind === 'prose' ? (
+          <p key={index} className="whitespace-pre-wrap">{block.text}</p>
+        ) : (
+          <ul key={index} className="space-y-1">
+            {block.items.map((item, position) => (
+              <li key={position} className="flex gap-1.5">
+                <span aria-hidden="true" className="mt-[3px] h-1 w-1 shrink-0 rounded-full bg-current opacity-40" />
+                <span className="min-w-0">{item}</span>
+              </li>
+            ))}
+          </ul>
+        ),
+      )}
+    </div>
+  )
+}
+
+/** That the panel is working, while it is.
+ *
+ * A question here takes tens of seconds: the platform measures a population or
+ * reads a provision before it answers, and one line of grey text for the whole
+ * of that is hard to tell from a panel that has stopped. This sits where the
+ * answer will appear and in the shape it will take, so the wait reads as a reply
+ * being written rather than as nothing happening.
+ *
+ * It says one thing throughout and never names a step. The request is a single
+ * call from here, so "searching the regulation" would be a progress bar for work
+ * nobody is tracking - and the round's progress endpoint exists precisely
+ * because that is not free to know.
+ */
+function Thinking() {
+  return (
+    <div className="flex justify-start">
+      <div className="max-w-[85%] rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+        <span className="flex items-center gap-1.5" role="status" aria-live="polite">
+          <span className="sr-only">Working through the case data</span>
+          {DOT_DELAYS.map((delay) => (
+            <span
+              key={delay}
+              aria-hidden="true"
+              className="h-1.5 w-1.5 animate-pulse rounded-full bg-slate-400"
+              style={{ animationDelay: delay, animationDuration: '1.1s' }}
+            />
+          ))}
+          <span className="ml-1 text-xs text-slate-500">Working through the case data</span>
+        </span>
+      </div>
+    </div>
+  )
+}
+
+/** Staggered, so the three read as one motion rather than three blinks. */
+const DOT_DELAYS = ['0ms', '180ms', '360ms']
+
 function Bubble({ message }: { message: ChatMessage }) {
   const mine = message.role === 'auditor'
   return (
@@ -165,7 +248,7 @@ function Bubble({ message }: { message: ChatMessage }) {
               : 'border border-slate-200 bg-slate-50 text-slate-800'
         }`}
       >
-        <p className="whitespace-pre-wrap">{message.body}</p>
+        <AnswerBody body={message.body} />
         {/* What the answer was built from. An answer worth acting on is one the
             auditor can go and check. */}
         {message.citations.length > 0 ? (
