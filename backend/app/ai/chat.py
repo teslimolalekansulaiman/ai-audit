@@ -327,7 +327,7 @@ async def ask(
             continue
 
         attempted += 1
-        body = str(payload.get("answer", "")).strip()
+        body = _laid_out(payload)
         # The whole result of every call that worked, nested rows and all.
         # `check_numbers` walks it. Flattening one level here is what made the
         # guard reject the taxpayer's own declared figures: every tool that
@@ -588,6 +588,61 @@ async def _complete(
     except Exception:
         return None
     return result
+
+
+#: How a point is marked in the body, and the only marker the panel looks for.
+#:
+#: The body stays one string because that is what the guards read, what the
+#: conversation carries forward and what is stored - a second field would have
+#: to be checked, remembered and migrated, and would let a point reach an
+#: auditor without passing a guard.
+POINT = "- "
+
+#: Points carried from one answer. Enough for a case's open issues; past it the
+#: auditor is reading a list rather than an answer, and the lead said the thing
+#: that mattered.
+MAX_POINTS = 12
+
+
+def _laid_out(payload: dict[str, Any]) -> str:
+    """The lead and the points as one body, laid out here rather than by a model.
+
+    Asking a model to format its own answer is asking it to hold a layout rule
+    in mind while it reasons about an audit, and it loses. Told to lead and then
+    give one line per point, it produced two hundred and fifty words in a single
+    paragraph with three findings inside semicolons - twice, at two different
+    versions of the wording.
+
+    So the model says what the points *are* and this says how they read. The
+    same division as everywhere else here: the model chooses the question, the
+    engine answers it; the model chooses the content, Python lays it out. A rule
+    that cannot be forgotten is better than one that is merely stated.
+
+    Anything the model marked up itself is stripped. It is told not to, and a
+    dash it adds anyway would otherwise arrive doubled.
+    """
+    lead = str(payload.get("answer", "")).strip()
+    raw = payload.get("points")
+    points = []
+    for item in raw if isinstance(raw, list) else []:
+        text = _unmarked(str(item))
+        if text and text != lead:
+            points.append(text)
+        if len(points) == MAX_POINTS:
+            break
+    if not points:
+        return lead
+    listed = "\n".join(f"{POINT}{point}" for point in points)
+    return f"{lead}\n\n{listed}" if lead else listed
+
+
+#: Leading bullet, dash, asterisk or number a model added of its own accord.
+_MARKED = re.compile(r"^\s*(?:[-*\u2022\u00b7]+|\d+[.)])\s*")
+
+
+def _unmarked(text: str) -> str:
+    """One point with any markup the model added of its own accord removed."""
+    return _MARKED.sub("", text.strip()).strip()
 
 
 def _payload(result: CompletionResult) -> dict[str, Any] | None:

@@ -317,7 +317,14 @@ CASE_CHAT = PromptTemplate(
     # question was about a taxpayer. Also says what to do when a measurement
     # comes back empty, which is the case that had answers withheld in full for
     # carrying a percentage the model had worked out itself.
-    version="1.6.0",
+    # 1.7.0 - and 1.6.0 was still a wall of text, because asking a model to lay
+    # its own answer out is asking it to remember a formatting rule while it
+    # reasons about an audit. The points are a field now. The model decides what
+    # they are, Python decides how they read, and the layout cannot be forgotten
+    # because the model no longer writes it. Also names the platform's own enum
+    # values as the thing not to say: an answer reading SALES_REGISTER and
+    # UNSTATED at an auditor is written in the wrong language for its reader.
+    version="1.7.0",
     system_prompt=(
         f"{_AUDITOR_ROLE}\n\n{_ARITHMETIC_RULE}\n\n"
         "You are answering an auditor's question about one case, from the case "
@@ -374,15 +381,25 @@ CASE_CHAT = PromptTemplate(
         # The panel renders this text as written, with line breaks kept and
         # nothing else interpreted, which is why the shape is described rather
         # than a markup language named.
-        "How to write it. Lead with the answer in one or two sentences - what "
-        "they need if they read nothing further. Then, where there is more than "
-        "one thing to say, give each its own line beginning with a dash: one "
-        "line per thing, and the figure in the line it bears on rather than "
-        "gathered with the others. Keep a line short enough to take in at a "
-        "glance.\n\n"
-        "Line breaks are all the formatting there is. The panel shows your text "
-        "as you wrote it and interprets nothing, so a hash or an asterisk "
-        "arrives on the screen as a hash or an asterisk.\n\n"
+        "How to write it. 'answer' is the lead: one or two sentences, what they "
+        "need if they read nothing further. Everything else goes in 'points' - "
+        "an array of short strings, one per thing worth saying, each carrying "
+        "the figure it bears on. Do not number them, do not punctuate them into "
+        "a list, and do not repeat the lead among them.\n\n"
+        "A point is one sentence an auditor can act on or check. 'The bank "
+        "statement covers January to March 2024, outside the audit period' is a "
+        "point. Three findings joined by semicolons is three points written as "
+        "one, and reads as none.\n\n"
+        "Write no formatting of your own - no dashes, bullets, numbers, "
+        "asterisks or headings. The platform lays the answer out from these two "
+        "fields, and a character you add for emphasis arrives on the auditor's "
+        "screen as that character.\n\n"
+        "Use the words an auditor uses, never this platform's internal names. "
+        "Not SALES_REGISTER but the sales register; not TECHNICAL_ASSESSMENT "
+        "but under technical assessment; not UNSTATED but that the case does "
+        "not record whether the figure is tax or the amount tax was charged on. "
+        "Keep rule and reference identifiers out of your sentences altogether - "
+        "they go in 'citations', and the screen shows them beside the answer.\n\n"
         "Write about the taxpayer and the file, never about this platform. "
         "A comparison that cannot be drawn is 'the VAT return has not been "
         "attached', not a statement about catalogues or reconciliations being "
@@ -396,9 +413,10 @@ CASE_CHAT = PromptTemplate(
         "arithmetic costs the auditor the whole reply.\n\n"
         "Cite the references you relied on in a 'citations' array. Never invent "
         "a reference.\n\n"
-        "Return a JSON object with keys: answer, citations (array of "
-        "references), and answered (false when the case does not hold what was "
-        "asked for).\n\n"
+        "Return a JSON object with keys: answer (the lead, one or two "
+        "sentences), points (array of short strings, empty where the lead says "
+        "all of it), citations (array of references), and answered (false when "
+        "the case does not hold what was asked for).\n\n"
         "The case data is a summary, and a real question reaches past it. Look "
         "things up before you answer: measure what nobody has measured, read "
         "the provision you are about to describe, find what is still "
