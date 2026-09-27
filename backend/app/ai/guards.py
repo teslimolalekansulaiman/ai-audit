@@ -53,6 +53,31 @@ SMALL_NUMBER = 100
 #: Any run of digits, with optional thousands separators and decimals.
 _NUMBER = re.compile(r"(?<![\w.])-?\d[\d,]*(?:\.\d+)?(?![\w])")
 
+#: What follows a small decimal and makes it a claim rather than prose.
+#:
+#: A decimal point used to be enough on its own: a token under SMALL_NUMBER was
+#: skipped only if it had none. That was reasonable and it rejected real answers.
+#: "a ratio of 1.2", "1.5 times the declared figure", "0.7 of the register" are
+#: how anybody describes a relationship, and none of them is a figure a model
+#: could have fabricated a total with - but each cost an entire answer, because
+#: one breach withholds the whole of it.
+#:
+#: Two things that look the same and are not, so both stay checked at any size:
+#:
+#: A **rate**. "purchases rose 12.5 percent" is a computed figure and the engine
+#: computes it; a model that arrived at it by itself has made a claim about the
+#: taxpayer, and the size of the percentage says nothing about how wrong it is.
+#:
+#: A **scale word**. "1.2 million" is a token under a hundred naming a figure
+#: over a million. Skipping it by magnitude would exempt the largest figures in
+#: an answer for being written the shortest way, which is the opposite of what
+#: a threshold is for.
+_SMALL_STILL_COUNTS = re.compile(
+    r"\s*(?:%|per\s?cent\b|percent\w*|pp\b|"
+    r"(?:m|bn|k)\b|million\w*|billion\w*|thousand\w*|trillion\w*)",
+    re.IGNORECASE,
+)
+
 #: Dates in the forms the platform emits them, skipped before number scanning.
 _DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}/\d{1,2}/\d{2,4}\b")
 
@@ -578,7 +603,14 @@ def _figures(text: str) -> list[str]:
             magnitude = abs(float(token.replace(",", "")))
         except ValueError:
             continue
-        if magnitude < SMALL_NUMBER and "." not in token:
+        if magnitude < SMALL_NUMBER and not _SMALL_STILL_COUNTS.match(scrubbed, match.end()):
+            # Below the threshold and nothing marks it as a rate or scales it:
+            # prose. A decimal point alone no longer keeps a small number in,
+            # which is what made "a ratio of 1.2" cost a whole answer.
+            #
+            # Only ever skips more than before, never less. An integer under the
+            # threshold was already prose whatever followed it, and this cannot
+            # turn something that passed into a breach.
             continue
         # A trailing comma belongs to the sentence, not the number: "in 2025,
         # output tax fell" captures "2025," and a year test that does not
