@@ -61,6 +61,20 @@ class Outcome(StrEnum):
     #: different places, so the distinction is carried in words rather than a
     #: second value the frontend would not flag.
     NO_MODEL = "NO_MODEL"
+    #: A model was reached, was asked, and answered for none of them.
+    #:
+    #: The fifth, because the four above could not say it and the screen read
+    #: it as the first. Sixty-seven Arabic purchase descriptions went out, at
+    #: forty a call and then at ten and at two, and nothing usable came back for
+    #: any of them - so the pass returned READ with nothing read, the panel went
+    #: on saying "reading the descriptions now, the groups below fill in when it
+    #: finishes", and a check that had failed looked like one still running over
+    #: a register of gifts and an Eid ice-cream cart.
+    #:
+    #: It is its own outcome and not NO_MODEL: a model that is not there is a
+    #: deployment nobody configured, and a model that answers nothing is one
+    #: that cannot do what it was asked. They are fixed in different places.
+    ANSWERED_NOTHING = "ANSWERED_NOTHING"
 
 
 async def run(
@@ -159,9 +173,14 @@ async def run(
             written += 1
 
     after = await receipts.held_for(session, case.taxpayer_id, question.label)
+    # Asked, and nothing came back for any of them. Reported as its own outcome
+    # rather than as a read that read nothing: the screen showed the second as
+    # work still in progress, so a pass that had finished and failed sat behind
+    # "the groups below fill in when it finishes" - which they never would.
+    nothing_answered = written == 0 and unanswered == len(outstanding)
     return {
         "ran": True,
-        "outcome": Outcome.READ.value,
+        "outcome": (Outcome.ANSWERED_NOTHING if nothing_answered else Outcome.READ).value,
         "read": written,
         "wordings": len(wordings),
         "outstanding": len(outstanding),
@@ -172,13 +191,23 @@ async def run(
         # is the kind of gap an auditor discovers by subtracting.
         "unanswered": unanswered,
         "reason": (
-            f"{written} of {len(outstanding)} unread description(s) were read, and are waiting "
-            "for you to agree or change them."
-            + (
-                f" {unanswered} came back with no answer even after asking again, and are "
-                "still outstanding - nothing was recorded for them."
-                if unanswered
-                else ""
+            (
+                f"Nothing was read. All {unanswered} description(s) went to the model and none "
+                "came back with an answer it could use, after asking again at a quarter of the "
+                "batch size and again at a quarter of that. This check has not run over this "
+                "register - it has not found the register clean. The model configured for "
+                "classification could not answer the question it was asked."
+            )
+            if nothing_answered
+            else (
+                f"{written} of {len(outstanding)} unread description(s) were read, and are "
+                "waiting for you to agree or change them."
+                + (
+                    f" {unanswered} came back with no answer even after asking again, and are "
+                    "still outstanding - nothing was recorded for them."
+                    if unanswered
+                    else ""
+                )
             )
         ),
     }
@@ -213,7 +242,7 @@ async def sub_read(
     if case is None:
         raise LookupError("case not found")
 
-    from .deductibility import DEDUCTIBILITY_QUESTION, NON_BUSINESS_QUESTION
+    from .deductibility import DEDUCTIBILITY_QUESTION, LIMB_QUESTION, NON_BUSINESS_QUESTION
 
     rows = await rows_of(session, case_id, population)
     if not rows:
@@ -223,10 +252,21 @@ async def sub_read(
     # wording it has not answered has no limb yet and is not this question's to
     # ask about; one it placed elsewhere is a different argument entirely.
     first = await receipts.held_for(session, case.taxpayer_id, DEDUCTIBILITY_QUESTION.label)
+
+    # The limbs, before (g) can be divided. Placing a line under a limb is a
+    # separate reading from deciding that it engages at all, and it has to be:
+    # bundled into one reply the pair asked for a label, a reason, two copied
+    # names, a named exclusion and one of seven limbs, and the model on dev
+    # answered none of it - sixty-seven of sixty-seven descriptions, at forty
+    # lines a call and at ten and at two. The finding does not wait on the
+    # grouping now; the grouping happens here, over the lines already found.
+    placed = await _place_limbs(session, llm, case, rows, first)
+
+    limbs = await receipts.held_for(session, case.taxpayer_id, LIMB_QUESTION.label)
     wordings = [
         wording
         for wording in receipts.distinct(rows)
-        if (read := first.readings.get(wording.key)) is not None
+        if (read := limbs.readings.get(wording.key)) is not None
         and read.engaged_limb == article_50.NON_BUSINESS_LIMB
     ]
     if not wordings:
@@ -235,6 +275,7 @@ async def sub_read(
             "outcome": Outcome.NOTHING_TO_READ.value,
             "read": 0,
             "wordings": 0,
+            "limbs_placed": placed,
             "reason": (
                 "No description on this register has been read as expenditure Article 50(1)(g) "
                 "reaches, so there is no population to divide."
@@ -294,7 +335,74 @@ async def sub_read(
         "read": written,
         "wordings": len(wordings),
         "outstanding": len(outstanding),
+        "limbs_placed": placed,
     }
+
+
+async def _place_limbs(session, llm, case, rows, first) -> int:
+    """Which limb of Article 50 each engaging line falls under.
+
+    Imported inside, like the questions in ``sub_read`` above and for the same
+    reason: the criteria pull in the AI layer, which pulls in the rulebook,
+    which reads the question keys back.
+
+    The middle of three readings, and the one that used to be a rider on the
+    first. Asked only of the wordings already read as engaging, which is a much
+    smaller population than the register and a much simpler question than the one
+    it was bundled with: place this line under one of seven named limbs, or under
+    none.
+
+    Everything it cannot do leaves the finding standing. No model, an unreadable
+    reply, a line it never reaches, a line it reaches and places nowhere - all of
+    them end with the line flagged and unplaced, because whether an auditor has
+    to look at a purchase is settled by the reading before this one. Grouping
+    must not be able to decide whether something is found, which is exactly what
+    it could do while the two were one question.
+    """
+    from .deductibility import LIMB_QUESTION
+
+    engaging = [
+        wording
+        for wording in receipts.distinct(rows)
+        if (read := first.readings.get(wording.key)) is not None and read.engages
+    ]
+    if not engaging:
+        return 0
+
+    held = await receipts.held_for(session, case.taxpayer_id, LIMB_QUESTION.label)
+    outstanding = receipts.unread(engaging, held)
+    if not outstanding:
+        return 0
+
+    try:
+        verdicts = await apply_criteria(
+            llm,
+            str(case.case_number),
+            LIMB_QUESTION,
+            receipts.as_lines(outstanding),
+            await receipts.activities(session, case.taxpayer_id),
+        )
+    except StandInError:
+        # The lines stay flagged and unplaced. A limb nobody established is a
+        # division that did not happen, never a finding that did not.
+        return 0
+
+    by_key = {verdict.ref: verdict for verdict in verdicts}
+    written = 0
+    for wording in outstanding:
+        verdict = by_key.get(wording.key)
+        if verdict is None or not getattr(verdict, "answered", True):
+            continue
+        if await receipts.record(
+            session,
+            case.taxpayer_id,
+            LIMB_QUESTION.label,
+            wording,
+            verdict,
+            prompt_version=_prompt_version(),
+        ):
+            written += 1
+    return written
 
 
 async def view(session: AsyncSession, case_id: uuid.UUID, question: Criteria, population: Population) -> dict:
@@ -366,6 +474,15 @@ async def groups(
 
     rows = await rows_of(session, case_id, population)
     held = await receipts.held_for(session, case.taxpayer_id, question.label)
+    # The limb is a reading of its own, read onto the engagement reading so the
+    # groups still ask one object which limb it engaged. Only rule 15 has limbs;
+    # the other questions are one test and carry none.
+    from .deductibility import DEDUCTIBILITY_QUESTION, LIMB_QUESTION
+
+    if question.label == DEDUCTIBILITY_QUESTION.label:
+        held = receipts.with_limbs(
+            held, await receipts.held_for(session, case.taxpayer_id, LIMB_QUESTION.label)
+        )
     overrides = await group_store.overrides_for(session, case_id, question.label)
 
     def member(row: object, *, wording_key: str = "", reason: str = "") -> reading_groups.Member:
@@ -415,8 +532,6 @@ async def groups(
     # reading has said what they are. Only for the question that has a (g):
     # rule 16 and rule 22 ask about other things entirely, and a divider that
     # ran over any question would be looking for a limb they do not state.
-    from .deductibility import DEDUCTIBILITY_QUESTION
-
     if question.label == DEDUCTIBILITY_QUESTION.label:
         from .deductibility import NON_BUSINESS_QUESTION
 

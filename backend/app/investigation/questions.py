@@ -34,7 +34,25 @@ DEDUCTIBILITY_QUESTION_KEY = "PR-BLK"
 #: the line worth asking about.
 COHERENCE_QUESTION_KEY = "RULE-16"
 
-#: Rule 15 again, over the lines its first reading put under Article 50(1)(g).
+#: Rule 15 again, over the lines its first reading read as engaging.
+#:
+#: Which limb of Article 50 a line engages, asked on its own rather than in the
+#: same breath as whether it engages at all. The two were one question for four
+#: days and the cost was the whole check: a reply had to carry a label, a
+#: reason, two copied names, a named exclusion *and* one of Article 50's seven
+#: limbs, and the model deployed on dev could not produce it. Sixty-seven of
+#: sixty-seven descriptions came back unusable - at forty lines a call, at ten
+#: and at two - so nothing was classified, so the rule reported NOT_RUN over a
+#: register whose Arabic lines describe an Eid ice-cream cart, a coffee-machine
+#: refill and an employee's phone bill.
+#:
+#: The limb is worth having and it is not worth that. It is a harder question
+#: than the one it was bundled with, asked of a much smaller population, and it
+#: is the second of three rather than a rider on the first - the same shape the
+#: (g) division below already has.
+LIMB_QUESTION_KEY = "PR-BLK-LIMB"
+
+#: Rule 15 a third time, over the lines the limb reading put under Article 50(1)(g).
 #:
 #: A second question of the same words rather than more limbs on the first, and
 #: for the same reason (g) needs splitting at all. (g) is the limb that
@@ -91,6 +109,7 @@ EXCLUSION_LABELS: dict[str, str] = {
 __all__ = [
     "COHERENCE_QUESTION_KEY",
     "DEDUCTIBILITY_QUESTION_KEY",
+    "LIMB_QUESTION_KEY",
     "EXCLUSION_LABELS",
     "FINANCING",
     "INTERNAL_TRANSFER",

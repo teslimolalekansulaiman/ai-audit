@@ -129,7 +129,7 @@ export function ReadingGroups({
    *  Its own state because "nobody has asked yet", "asking now" and "asked and
    *  no model answered" are three different sentences, and the screen used to
    *  have one for all three: "Not yet read". */
-  const [run, setRun] = useState<{ busy: boolean; reason: string } | null>(null)
+  const [run, setRun] = useState<{ busy: boolean; reason: string; outcome?: string } | null>(null)
   /** The second pass, which subdivides limb (g) and nothing else.
    *
    *  Its own state because it is not the reading. The seven limb groups are
@@ -170,7 +170,11 @@ export function ReadingGroups({
     setRun({ busy: true, reason: '' })
     investigationApi.askForReading(caseId, number, question)
       .then(async (got) => {
-        setRun({ busy: false, reason: got.reading?.read ? '' : (got.reading?.reason ?? '') })
+        setRun({
+          busy: false,
+          reason: got.reading?.read ? '' : (got.reading?.reason ?? ''),
+          outcome: got.reading?.outcome,
+        })
         // The limbs, on the screen, now. Everything below this line refines
         // one of them and must not hold the rest of them back.
         await load()
@@ -232,8 +236,20 @@ export function ReadingGroups({
           finishes.
         </p>
       ) : null}
+      {/* A run that answered for none of them is not a shortfall, it is a
+          failure, and the two must not look alike. An amber note under an empty
+          set of groups reads as "some are still coming"; this one has to read as
+          "this check did not run", because the alternative is an auditor taking
+          an unread register for a clean one. */}
       {run && !run.busy && run.reason ? (
-        <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+        <p
+          className={
+            run.outcome === 'ANSWERED_NOTHING' || run.outcome === 'NO_MODEL'
+              ? 'rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-900'
+              : 'rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900'
+          }
+        >
+          {run.outcome === 'ANSWERED_NOTHING' ? <strong>This check has not run. </strong> : null}
           {run.reason}
         </p>
       ) : null}
