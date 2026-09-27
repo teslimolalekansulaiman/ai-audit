@@ -24,7 +24,7 @@ import pytest
 from app.ai.criteria import Criteria, Engager, Label
 from app.domain import article_50, rule_schedule
 from app.investigation import receipts
-from app.investigation.deductibility import DEDUCTIBILITY_QUESTION
+from app.investigation.deductibility import DEDUCTIBILITY_QUESTION, LIMB_QUESTION
 
 
 class TestTheTranscription:
@@ -112,13 +112,29 @@ class TestTheTranscription:
 
 
 class TestTheQuestionCarriesThem:
-    def test_rule_15s_question_declares_the_seven(self):
-        assert DEDUCTIBILITY_QUESTION.limb_keys == article_50.keys()
+    def test_the_limb_question_declares_the_seven(self):
+        assert LIMB_QUESTION.limb_keys == article_50.keys()
 
     def test_each_limb_reaches_the_prompt_as_the_article_wrote_it(self):
-        by_key = {limb.key: limb for limb in DEDUCTIBILITY_QUESTION.limbs}
+        by_key = {limb.key: limb for limb in LIMB_QUESTION.limbs}
         for limb in article_50.LIMBS:
             assert by_key[limb.key].fact == limb.text
+
+    def test_the_engagement_question_carries_none_of_them(self):
+        """The limb is asked after the finding, never in the same breath.
+
+        They were one question for four days and it cost the check entirely: a
+        reply had to carry a label, a reason, two copied names, a named
+        exclusion and one of these seven, and the model deployed on dev answered
+        none of it - sixty-seven of sixty-seven descriptions, at forty lines a
+        call and at ten and at two. Nothing was classified, so a register of
+        gifts and an Eid ice-cream cart reported as a check that had not run.
+
+        Grouping must not be able to decide whether something is found. That is
+        what this asserts, and it is the whole of why the two are separate.
+        """
+        assert DEDUCTIBILITY_QUESTION.limb_keys == ()
+        assert DEDUCTIBILITY_QUESTION.limbs == ()
 
     def test_the_positive_question_is_unchanged(self):
         """The limbs are asked after it, never in place of it.

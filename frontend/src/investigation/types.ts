@@ -1902,7 +1902,7 @@ export interface ReadingWording {
 
 /** What came of one attempt to read a population. */
 export interface ReadingRun {
-  /** READ, NOTHING_TO_READ, NOTHING_OUTSTANDING or NO_MODEL. */
+  /** READ, ANSWERED_NOTHING, NOTHING_TO_READ, NOTHING_OUTSTANDING or NO_MODEL. */
   outcome: string
   /** Why, in words an auditor can act on. Says which of the two faults NO_MODEL
    *  was: no model connected, or one that answered unreadably. */

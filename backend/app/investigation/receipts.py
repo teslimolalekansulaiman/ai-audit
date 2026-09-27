@@ -322,6 +322,34 @@ class Held:
         return tuple(read for read in self.readings.values() if not read.confirmed)
 
 
+def with_limbs(engagement: Held, limbs: Held) -> Held:
+    """One question's readings, carrying the limb a second question established.
+
+    The limb used to ride on the engagement reading, returned in the same reply
+    that decided whether a line engaged at all. That cost the check: the pair
+    asked the model for a label, a reason, two copied names, a named exclusion
+    and one of Article 50's seven limbs, and on a small model none of it came
+    back - sixty-seven of sixty-seven descriptions, at forty lines a call and at
+    ten and at two. Nothing was classified, so a register of gifts and an Eid
+    ice-cream cart reported as a check that had not run.
+
+    So they are two readings now, and this is where they are read as one. Every
+    consumer downstream asks a reading for its ``engaged_limb`` and still can;
+    what changed is which question answered it.
+
+    A wording the limb reading never reached, or reached without placing, keeps
+    the engagement reading exactly as it stands - which is a flagged line with no
+    limb, and is filed as unplaced rather than dropped. Grouping cannot decide
+    whether something was found.
+    """
+    merged = {}
+    for key, read in engagement.readings.items():
+        placed = limbs.readings.get(key)
+        limb = placed.engaged_limb if placed is not None else ""
+        merged[key] = replace(read, engaged_under=limb) if limb and read.engages else read
+    return Held(merged)
+
+
 async def activities(session: AsyncSession, taxpayer_id: uuid.UUID) -> tuple[str, ...]:
     """What the taxpayer is registered to do.
 

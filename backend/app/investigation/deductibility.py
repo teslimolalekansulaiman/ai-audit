@@ -53,7 +53,7 @@ from __future__ import annotations
 
 from ..ai.criteria import Criteria, Engager
 from ..domain import article_50
-from .questions import DEDUCTIBILITY_QUESTION_KEY, NON_BUSINESS_QUESTION_KEY
+from .questions import DEDUCTIBILITY_QUESTION_KEY, LIMB_QUESTION_KEY, NON_BUSINESS_QUESTION_KEY
 
 #: The key a reading is filed under is re-exported above rather than defined
 #: here, so every module that already reads it from this one still can. It
@@ -87,17 +87,54 @@ DEDUCTIBILITY_QUESTION = Criteria(
         "all - a tax, a duty, a penalty, a bank charge, a payroll item, a transfer. Say in the "
         "reason what it appears to be.",
     ),
-    #: Article 50's own seven limbs, so a line that engages says which kind of
-    #: expenditure it is. Transcribed in :mod:`app.domain.article_50` and read
-    #: from there rather than written out again here: two copies of a provision
-    #: drift, and the one in the letter is the one that matters.
+    #: No limbs. This question asks one thing and the limb is asked after it.
     #:
-    #: They group; they do not decide. Every limb is qualified - by the
-    #: chapeau's re-supply exception, by a statutory obligation to provide the
-    #: service to employees, or by the definition of a restricted vehicle - and
-    #: none of those is answerable from a description. Which is the whole point
-    #: of the split: the limb says which argument the auditor is having, and
-    #: the invoice settles it.
+    #: They were one question for four days, and it cost the check entirely. A
+    #: reply had to carry a label, a reason, two copied names, a named exclusion
+    #: and one of Article 50's seven limbs, and the model on dev could not
+    #: produce it: sixty-seven of sixty-seven descriptions came back unusable, at
+    #: forty lines a call and at ten and at two, so nothing was classified and
+    #: the rule reported NOT_RUN over a register of gifts, an Eid ice-cream cart
+    #: and an employee's phone bill. A batch of two failing is not a reply that
+    #: overran; it is a contract the model cannot meet.
+    #:
+    #: So the harder question is asked separately, of the smaller population that
+    #: has earned it. Which is also the right shape on its own terms: whether a
+    #: line needs looking at is the finding, and which limb it engages is how the
+    #: findings are grouped. Grouping must not be able to decide whether
+    #: something is found.
+)
+
+
+#: Which limb of Article 50 a line engages, asked of the lines already read as
+#: engaging it.
+#:
+#: Article 50's own seven, transcribed in :mod:`app.domain.article_50` and read
+#: from there rather than written out again: two copies of a provision drift,
+#: and the one in the letter is the one that matters.
+#:
+#: They group; they do not decide. Every limb is qualified - by the chapeau's
+#: re-supply exception, by a statutory obligation to provide the service to
+#: employees, or by the definition of a restricted vehicle - and none of those is
+#: answerable from a description. That is the whole point of the split: the limb
+#: says which argument the auditor is having, and the invoice settles it.
+#:
+#: A line this reading never reaches, or reaches without placing, keeps its
+#: finding and sits unplaced. The limb is how a population is divided, and a
+#: division nobody could make leaves the population whole rather than empty.
+LIMB_QUESTION = Criteria(
+    label=LIMB_QUESTION_KEY,
+    obligation=(
+        "These purchase lines have already been read as expenditure whose deductibility an "
+        "auditor has to satisfy themselves about. They are being placed under the limb of "
+        "Article 50 each engages, so a population of forty can be worked as the handful of "
+        "separate arguments it actually is. This settles nothing about deductibility."
+    ),
+    criteria=(
+        "The line describes expenditure of a kind Article 50 names. Place it under the limb its "
+        "description supports; where it describes restricted expenditure of a kind none of the "
+        "limbs below names, leave the limb empty rather than forcing it under the nearest one."
+    ),
     engaging=tuple(Engager(limb.text, limb.key) for limb in article_50.LIMBS),
 )
 
