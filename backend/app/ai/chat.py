@@ -67,7 +67,7 @@ from ..llm import (
 from ..probes.spec import spec_language
 from . import prompts
 from .context import CaseContext, EvidenceRef
-from .guards import check_basis, check_numbers, check_references, check_regulation
+from .guards import GuardReport, check_basis, check_numbers, check_references, check_regulation
 from .parsing import parse_object
 from .regulation import RegulationSource, null_source
 from .tools import Capability as ToolCapability
@@ -197,6 +197,22 @@ async def ask(
     if Capability.TOOL_CALLING in llm.model_for(ModelRole.CASE_CHAT).capabilities:
         offered = schemas_for(ToolCapability.CHAT)
 
+    # Declared is not the same as true.
+    #
+    # An operator declares what a model can do because a deployment cannot be
+    # interrogated for it, and a declaration can be wrong - a small model behind
+    # a gateway that advertises the OpenAI protocol and rejects the tools
+    # parameter, a model swapped under a config nobody revisited. Without this,
+    # being wrong costs every question on the panel: the call fails, and the
+    # auditor is told there is no model configured, which is false and reads as
+    # an outage rather than as a setting.
+    #
+    # So a rejection costs the looking and not the answer. It is recorded rather
+    # than swallowed - a limitation that is visible is a limitation, and one
+    # that is silent is the false pass - and the readiness screen reports the
+    # same thing before anybody asks a question.
+    refused_tools = False
+
     # The calls the model has already been shown as part of the conversation.
     # Everything else goes in the prompt - which is how the arithmetic computed
     # before any model call reaches a model that never asked for it, and how a
@@ -251,6 +267,26 @@ async def ask(
             lookups=_lookups_line(offered, LOOKUPS_PER_QUESTION - looked),
             correction=correction,
         )
+        if result is None and available and not refused_tools:
+            # Once, and only for the first call that carried them: a model that
+            # rejected the declaration will reject it every time, and asking
+            # again with the same tools is a second failed call for one answer.
+            refused_tools = True
+            offered = ()
+            tools.record(
+                ToolCall(
+                    tool="tool_calling",
+                    arguments={},
+                    ok=False,
+                    error=(
+                        "This deployment declares tool calling, and the model refused the "
+                        "request carrying it. Answered from the case data alone, without "
+                        "looking anything up. LLM_CAPABILITIES names a capability the "
+                        "configured model does not have."
+                    ),
+                )
+            )
+            continue
         if result is None:
             return Answer(body=_NO_MODEL, tool_calls=tools.calls, unanswered=True)
 
@@ -318,14 +354,48 @@ async def ask(
     # that something was, so they can see whether the platform is missing a
     # figure the case really holds or the model reached for one it never had.
     return Answer(
-        body=(
-            "I drafted an answer that referred to figures this case does not hold, so I have "
-            "not shown it. What went wrong: " + report.summary()
-        ),
+        body=_refused(report, looked=looked, could_look=bool(offered)),
         tool_calls=tools.calls,
         unanswered=True,
         model=llm.model_for(ModelRole.CASE_CHAT).model,
         prompt_version=prompts.CASE_CHAT.version,
+    )
+
+
+def _refused(report: GuardReport, *, looked: int, could_look: bool) -> str:
+    """What the auditor reads when two drafts in a row failed the guards.
+
+    Three parts, and the third is the one that was missing. What happened; what
+    the draft did, in words they can check against the case; and why it is
+    likely to have happened here, which is the only part that tells them whether
+    to change something or ask differently.
+
+    That last part is not a guess about the model. It is read off what this
+    question actually had available: an answer that could not look anything up
+    had to produce its figures from a summary, and saying so turns "the AI got
+    it wrong again" into a setting somebody can go and change.
+    """
+    if could_look and looked:
+        why = (
+            "It looked things up and still reached for figures beyond what came back. "
+            "Asking for one thing at a time usually settles it."
+        )
+    elif could_look:
+        why = (
+            "It answered without looking anything up, though it could have. "
+            "Asking for a specific figure - what the exports came to, what a rule says - "
+            "makes it measure rather than estimate."
+        )
+    else:
+        why = (
+            "It could not look anything up on this deployment, so every figure had to come "
+            "from the case summary or from working one out - and working one out is what the "
+            "guards refuse. Enabling tool calling for the configured model would let it "
+            "measure instead."
+        )
+    return (
+        "I drafted an answer and have not shown it, because parts of it were not in this "
+        f"case.\n\n{report.explain()}\n\n{why}"
     )
 
 

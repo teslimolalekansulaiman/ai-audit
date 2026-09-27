@@ -179,6 +179,40 @@ class TestReadiness:
             assert capability["blocked_by"], f"{name} must say what is missing"
             assert capability["degrades_to"], f"{name} must say what happens instead"
 
+    async def test_it_says_whether_the_chat_can_look_things_up(self, client):
+        """The chat is two products depending on one declaration.
+
+        With tool calling it measures a population and reads a provision before
+        answering; without it, it answers from a snapshot written before the
+        question was read. Both report as "available", and for months nothing
+        said which one was deployed - so an agent that had been switched off by
+        a missing word in LLM_CAPABILITIES read, from the screen, as a defect in
+        the panel.
+        """
+        body = (await client.get("/api/llm/readiness")).json()
+        conversation = body["capabilities"]["conversation"]
+
+        assert conversation["looks_things_up"] is False
+        assert "tool_calling" in conversation["limited_by"]
+        assert "LLM_CAPABILITIES" in conversation["limited_by"]
+
+    async def test_a_declared_capability_is_reported_without_a_limitation(self, monkeypatch, client):
+        """And the limitation goes away rather than being reworded, so the field
+        is a fact about the deployment and not a permanent caveat."""
+        from app.llm import config as llm_config
+
+        monkeypatch.setenv("LLM_CAPABILITIES", "json_output,tool_calling")
+        llm_config.get_llm_settings.cache_clear()
+        try:
+            conversation = (await client.get("/api/llm/readiness")).json()["capabilities"][
+                "conversation"
+            ]
+        finally:
+            llm_config.get_llm_settings.cache_clear()
+
+        assert conversation["looks_things_up"] is True
+        assert conversation["limited_by"] is None
+
     async def test_regulatory_citation_is_reported_separately(self, client):
         """A missing corpus is not the same problem as a missing model.
 

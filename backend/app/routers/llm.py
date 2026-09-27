@@ -124,6 +124,13 @@ async def read_llm_readiness(session: AsyncSession = Depends(get_session)) -> di
     # which does not honour it passes every check made here, and the first sign
     # is an empty investigation screen. POST /llm/probe asks the model instead.
     declared_json = Capability.JSON_OUTPUT in settings.resolve_model(ModelRole.AUDIT_REASONING).capabilities
+    # The chat is two different products depending on this one declaration: one
+    # that reads the regulation and measures a population before answering, and
+    # one that answers from a snapshot written before the question was read.
+    # Nothing said which you had. A capability whose absence is visible is a
+    # limitation; one whose absence is silent is the false pass, and this one
+    # went unnoticed long enough to look like a defect in the panel.
+    can_look = Capability.TOOL_CALLING in settings.resolve_model(ModelRole.CASE_CHAT).capabilities
     regulation = await rag_source.build(session, get_llm_service())
     corpus = await indexing.corpus_summary(session)
 
@@ -138,6 +145,20 @@ async def read_llm_readiness(session: AsyncSession = Depends(get_session)) -> di
                 "available": live,
                 "blocked_by": blocked,
                 "degrades_to": "Questions come back unanswered, pointing at the tabs holding the data.",
+                # Declared, like everything else here. A model that declares it
+                # and refuses the request is reported by the chat itself, on the
+                # answer, because only a call can establish that.
+                "looks_things_up": can_look,
+                "limited_by": (
+                    None
+                    if can_look
+                    else (
+                        "The model configured for the chat has not declared tool calling, so it "
+                        "cannot measure a population or read a provision before answering. It "
+                        "answers from the case summary alone. Add tool_calling to "
+                        "LLM_CAPABILITIES where the configured model supports it."
+                    )
+                ),
             },
             "letter_framing": {
                 "available": live,

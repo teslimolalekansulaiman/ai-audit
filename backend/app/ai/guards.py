@@ -149,9 +149,33 @@ class GuardKind(StrEnum):
 class Breach:
     kind: GuardKind
     detail: str
+    #: What the breach is about - the figure, the article, the reference. Set
+    #: where there is one, so a report can be written as prose rather than as a
+    #: list of sentences somebody has to read the enum name off.
+    subject: str = ""
 
     def as_dict(self) -> dict:
-        return {"kind": self.kind.value, "detail": self.detail}
+        return {"kind": self.kind.value, "detail": self.detail, "subject": self.subject}
+
+
+#: How each kind reads to somebody who does not work on this platform.
+#:
+#: The enum name is precise and it is addressed to a model, which can act on
+#: `UNSTATED_BASIS` because the prompt that produced the answer used the same
+#: word. An auditor cannot, and the panel was showing them both names and the
+#: internal vocabulary of the snapshot - "the case holds it as MOVEMENT,
+#: UNSTATED" - at exactly the moment they most needed to know what to do next.
+_IN_ENGLISH: dict[GuardKind, str] = {
+    GuardKind.UNSOURCED_NUMBER: "quoted {subject}, which is not a figure this case holds",
+    GuardKind.UNSTATED_BASIS: ("called {subject} tax, and this case does not record that figure as tax"),
+    GuardKind.UNRETRIEVED_PROVISION: (
+        "named Article {subject} without retrieving it, so there is no text behind it"
+    ),
+    GuardKind.UNKNOWN_REFERENCE: "cited {subject}, which does not point at anything in this case",
+    GuardKind.FABRICATED_CITATION: "cited {subject}, which no regulation search returned",
+    GuardKind.INTERNAL_VOCABULARY: "used wording meant for this platform rather than for a reader",
+    GuardKind.ALTERED_ASSERTION: "changed or dropped text that had to stay as it was",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,14 +184,45 @@ class GuardReport:
 
     breaches: tuple[Breach, ...] = ()
 
+    def __post_init__(self) -> None:
+        """One complaint per cause, not one per occurrence.
+
+        `check_numbers` walks the figures in the text, so an answer that writes
+        the same invented number in two sentences produced the same complaint
+        twice - and the panel showed it twice, which reads as two things having
+        gone wrong. Deduplicated here rather than in each check, because the
+        property belongs to the report: `merge` combines four of them, and
+        `check_numbers` and `check_basis` can each reach the same figure.
+        """
+        object.__setattr__(self, "breaches", tuple(dict.fromkeys(self.breaches)))
+
     @property
     def clean(self) -> bool:
         return not self.breaches
 
     def summary(self) -> str:
+        """For the model. The enum name is the vocabulary its prompt uses."""
         if self.clean:
             return "clean"
         return "; ".join(f"{breach.kind.value}: {breach.detail}" for breach in self.breaches)
+
+    def explain(self) -> str:
+        """For the auditor. What the draft did, in words they can argue with.
+
+        No enum names and no internal vocabulary. Each breach becomes one line
+        saying what the answer did with what - which is the thing an auditor can
+        check against the case and disagree with, where "UNSTATED_BASIS" is a
+        thing they can only take on trust.
+        """
+        lines = []
+        for breach in self.breaches:
+            pattern = _IN_ENGLISH.get(breach.kind)
+            if pattern is None:
+                lines.append(breach.detail)
+                continue
+            subject = breach.subject or "a figure"
+            lines.append(f"It {pattern.format(subject=subject)}.")
+        return "\n".join(lines)
 
     def as_dict(self) -> dict:
         return {
@@ -198,6 +253,7 @@ def check_numbers(text: str, context: CaseContext, *, extra: Iterable[str] = ())
             Breach(
                 GuardKind.UNSOURCED_NUMBER,
                 f"'{token}' does not appear in the case data this was generated from.",
+                subject=token,
             )
         )
     return GuardReport(tuple(breaches))
@@ -272,6 +328,7 @@ def check_regulation(text: str, shown: str) -> GuardReport:
             GuardKind.UNRETRIEVED_PROVISION,
             f"Article {number} is named, but nothing in this case or this "
             "conversation retrieved it - so there is no text behind it.",
+            subject=str(number),
         )
         for number in sorted(provisions(text) - allowed)
     ]
@@ -311,6 +368,7 @@ def check_basis(text: str, context: CaseContext) -> GuardReport:
                 GuardKind.UNSTATED_BASIS,
                 f"'{token}' is described as tax, but the case holds it as {measures} - "
                 "no VAT figure in this case is that number.",
+                subject=token,
             )
         )
     return GuardReport(tuple(breaches))
@@ -331,7 +389,11 @@ def check_references(text: str, context: CaseContext) -> GuardReport:
         if parsed is not None and any(ref.startswith(f"{parsed.kind.value}:{parsed.key}") for ref in known):
             continue
         breaches.append(
-            Breach(GuardKind.UNKNOWN_REFERENCE, f"'{raw}' does not resolve to anything in this case.")
+            Breach(
+                GuardKind.UNKNOWN_REFERENCE,
+                f"'{raw}' does not resolve to anything in this case.",
+                subject=raw,
+            )
         )
     return GuardReport(tuple(breaches))
 
@@ -354,6 +416,7 @@ def check_citation(
                 Breach(
                     GuardKind.FABRICATED_CITATION,
                     f"'{text}' was cited but {source.describe().lower()}, so it cannot have been retrieved.",
+                    subject=text,
                 ),
             )
         )
@@ -365,6 +428,7 @@ def check_citation(
                 Breach(
                     GuardKind.FABRICATED_CITATION,
                     f"'{text}' was not among the passages the regulation source returned.",
+                    subject=text,
                 ),
             )
         )

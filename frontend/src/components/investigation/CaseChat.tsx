@@ -223,6 +223,11 @@ function Lookups({ calls }: { calls: ChatLookup[] }) {
  * and fixable rather than silent.
  */
 const LOOKUP_NAMES: Record<string, string> = {
+  // Not a tool. The entry the chat records when the deployment declares tool
+  // calling and the model refuses the request carrying it, so the answer that
+  // follows is one produced without looking anything up - which the auditor
+  // would otherwise have no way to tell from one where nothing needed looking up.
+  tool_calling: 'Could not look anything up',
   article_coverage: 'What the sweep made of an article',
   check_arithmetic: 'Recomputed a calculation',
   measure: 'Measured a population',

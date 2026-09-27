@@ -157,11 +157,21 @@ class TestNoFigureTheCaseDoesNotHold:
         # The rejected figure is named in the explanation - an auditor needs to
         # know which one failed - but the sentence asserting it never appears.
         assert drafted not in reply.body
-        assert "does not appear in the case data" in reply.body
+        assert "61,880.00" in reply.body
+        assert "not a figure this case holds" in reply.body
 
     async def test_and_the_refusal_says_what_went_wrong(self):
+        """In words the auditor can check, rather than in the guard's own.
+
+        The wording is deliberately the plain one: `UNSOURCED_NUMBER` and "the
+        case holds it as MOVEMENT, UNSTATED" are the vocabulary of the prompt
+        that produced the answer, which is what the model is told and nothing an
+        auditor can act on. The precise form still goes back to the model.
+        """
         reply = await answer(json.dumps({"answer": "The difference is SAR 61,880.00.", "answered": True}))
-        assert "figures this case does not hold" in reply.body
+        assert "have not shown it" in reply.body
+        assert "not a figure this case holds" in reply.body
+        assert "UNSOURCED_NUMBER" not in reply.body
 
     async def test_the_platforms_own_figure_passes(self):
         """The one the reconciliation actually produced."""
@@ -330,7 +340,7 @@ class TestTheOneRetry:
         adapter = Sequenced(_reply("The ratio is 12.398165 percent."))
         reply = await _ask(adapter)
         assert reply.unanswered
-        assert "figures this case does not hold" in reply.body
+        assert "not a figure this case holds" in reply.body
         assert "12.398165" in reply.body
         assert len(adapter.prompts) == 2
 

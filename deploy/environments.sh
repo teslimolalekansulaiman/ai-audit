@@ -36,7 +36,16 @@ case "${ENVIRONMENT}" in
     # What the operator declares the model can do. Named here rather than left
     # to the build's default because deploy.sh now passes it, and a variable
     # passed empty replaces a default rather than falling back to it.
-    CAPABILITIES=json_output,document_understanding,temperature
+    #
+    # tool_calling is what lets the case chat look something up before it
+    # answers - measure a population, read a provision - rather than answering
+    # from a snapshot written before the question was read. Declared here
+    # against gemma3:4b to find out whether it holds: a model that refuses the
+    # request costs this deployment the looking and not the answer, because the
+    # chat drops the tools and asks again, and records that it did. Watch a
+    # chat answer's trail for "Could not look anything up"; that is the signal
+    # to take it back out, or to put a larger model on GENERATION_MODEL.
+    CAPABILITIES=json_output,document_understanding,temperature,tool_calling
     REASONING_EFFORT=""
     # A model per role, and blank means "whichever LLM_DEFAULT_MODEL is".
     #
@@ -143,7 +152,14 @@ case "${ENVIRONMENT}" in
     #   REASONING_EFFORT=low
     # and the evidence to do it is finish_reason "length" with zero characters
     # written, on /llm/usage.
-    CAPABILITIES=json_output,document_understanding,temperature
+    #
+    # tool_calling is a different matter and is on: it is what lets the case
+    # chat measure a population or read a provision before answering, the model
+    # here supports it, and the adapter translates the calls both ways. Unlike
+    # reasoning_controls, a model that refuses it does not turn every call into
+    # an error - the chat drops the tools, answers anyway, and records that it
+    # could not look anything up.
+    CAPABILITIES=json_output,document_understanding,temperature,tool_calling
     REASONING_EFFORT=""
     # A model per role, and blank means "whichever LLM_DEFAULT_MODEL is".
     #
