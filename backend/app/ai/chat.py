@@ -337,7 +337,12 @@ async def ask(
         retrieved = json.dumps([call.as_dict() for call in tools.calls], default=str, ensure_ascii=False)
         report = (
             check_numbers(body, context, extra=allowed)
-            .merge(check_basis(body, context))
+            # The tool results here as well. A figure the VAT return files in a
+            # VAT column is tax on the taxpayer's own declaration, and without
+            # this the guard judged it only by whatever the snapshot happened to
+            # carry under the same value - which refused an answer for calling
+            # the taxpayer's VAT "tax".
+            .merge(check_basis(body, context, extra=allowed))
             .merge(check_references(body, context))
             .merge(check_regulation(body, f"{shown}\n{retrieved}"))
         )

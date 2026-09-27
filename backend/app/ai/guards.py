@@ -341,7 +341,50 @@ def check_regulation(text: str, shown: str) -> GuardReport:
     return GuardReport(tuple(breaches))
 
 
-def check_basis(text: str, context: CaseContext) -> GuardReport:
+#: The key a producer states a figure's basis under, in the snapshot and in a
+#: tool result alike.
+#:
+#: One convention rather than two because the model is told what it means once,
+#: and because a guard that understood only the snapshot's spelling is how a
+#: figure the taxpayer filed as VAT came to be refused for being called tax.
+MEASURES = "measures"
+
+
+def declared_bases(payload: Any) -> Iterator[tuple[str, Basis]]:
+    """Every figure a result states the basis of, with that basis.
+
+    The convention is local: a mapping under ``measures`` names the basis of its
+    siblings, so ``{"amount": "56594.40", "vat": "8489.16", "measures":
+    {"amount": "BASE", "vat": "TAX"}}`` says which of those two is the tax. A
+    tool opts in by stating it; nothing here reads a column's name, which is
+    what :class:`Basis` forbids and is the whole reason the basis has to be
+    stated rather than worked out.
+
+    Anything else is ignored rather than guessed at. A result that says nothing
+    about what its figures measure contributes nothing, and the figure is judged
+    on the snapshot alone exactly as before.
+    """
+    if isinstance(payload, dict):
+        stated = payload.get(MEASURES)
+        if isinstance(stated, Mapping):
+            for field_, basis_name in stated.items():
+                try:
+                    basis = Basis(str(basis_name))
+                except ValueError:
+                    continue
+                value = payload.get(field_)
+                if value is None or isinstance(value, (dict, list, tuple)):
+                    continue
+                for rendering in _renderings(str(value)):
+                    yield rendering, basis
+        for item in payload.values():
+            yield from declared_bases(item)
+    elif isinstance(payload, (list, tuple, set, frozenset)):
+        for item in payload:
+            yield from declared_bases(item)
+
+
+def check_basis(text: str, context: CaseContext, *, extra: Iterable[Any] = ()) -> GuardReport:
     """Rejects a figure called the tax that the case never said was tax.
 
     The failure this exists for passes every other guard. A hypothesis carries
@@ -356,7 +399,17 @@ def check_basis(text: str, context: CaseContext) -> GuardReport:
     :func:`check_numbers`' to reject, and reporting it twice would tell the
     auditor two things went wrong when one did.
     """
-    stated = context.bases()
+    stated = {key: set(value) for key, value in context.bases().items()}
+    # A basis a tool stated joins the snapshot's rather than replacing it, the
+    # same way a figure stated twice in the snapshot collects both. That is what
+    # settles the case this was failing: the VAT return files 8,489.16 in a VAT
+    # column, and a rule elsewhere carries the same value under no basis at all.
+    # Both are true, and the guard's own asymmetry then applies - the risk is a
+    # consideration described as tax, never a tax figure described too
+    # cautiously - so one producer calling it tax is enough to allow it.
+    for rendering, basis in declared_bases(list(extra)):
+        stated.setdefault(rendering, set()).add(basis)
+
     breaches = []
     for match in _AS_TAX.finditer(text):
         # A percentage is a rate, not an amount: "VAT is 15%" is the standard
