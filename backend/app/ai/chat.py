@@ -328,13 +328,21 @@ async def ask(
 
         attempted += 1
         body = str(payload.get("answer", "")).strip()
-        allowed = [
-            str(value) for call in tools.calls if call.ok and call.result for value in call.result.values()
-        ]
+        # The whole result of every call that worked, nested rows and all.
+        # `check_numbers` walks it. Flattening one level here is what made the
+        # guard reject the taxpayer's own declared figures: every tool that
+        # returns rows returns them as a list, and one level down is where all
+        # the money is.
+        allowed = [call.result for call in tools.calls if call.ok and call.result]
         retrieved = json.dumps([call.as_dict() for call in tools.calls], default=str, ensure_ascii=False)
         report = (
             check_numbers(body, context, extra=allowed)
-            .merge(check_basis(body, context))
+            # The tool results here as well. A figure the VAT return files in a
+            # VAT column is tax on the taxpayer's own declaration, and without
+            # this the guard judged it only by whatever the snapshot happened to
+            # carry under the same value - which refused an answer for calling
+            # the taxpayer's VAT "tax".
+            .merge(check_basis(body, context, extra=allowed))
             .merge(check_references(body, context))
             .merge(check_regulation(body, f"{shown}\n{retrieved}"))
         )

@@ -36,7 +36,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
@@ -52,6 +52,31 @@ SMALL_NUMBER = 100
 
 #: Any run of digits, with optional thousands separators and decimals.
 _NUMBER = re.compile(r"(?<![\w.])-?\d[\d,]*(?:\.\d+)?(?![\w])")
+
+#: What follows a small decimal and makes it a claim rather than prose.
+#:
+#: A decimal point used to be enough on its own: a token under SMALL_NUMBER was
+#: skipped only if it had none. That was reasonable and it rejected real answers.
+#: "a ratio of 1.2", "1.5 times the declared figure", "0.7 of the register" are
+#: how anybody describes a relationship, and none of them is a figure a model
+#: could have fabricated a total with - but each cost an entire answer, because
+#: one breach withholds the whole of it.
+#:
+#: Two things that look the same and are not, so both stay checked at any size:
+#:
+#: A **rate**. "purchases rose 12.5 percent" is a computed figure and the engine
+#: computes it; a model that arrived at it by itself has made a claim about the
+#: taxpayer, and the size of the percentage says nothing about how wrong it is.
+#:
+#: A **scale word**. "1.2 million" is a token under a hundred naming a figure
+#: over a million. Skipping it by magnitude would exempt the largest figures in
+#: an answer for being written the shortest way, which is the opposite of what
+#: a threshold is for.
+_SMALL_STILL_COUNTS = re.compile(
+    r"\s*(?:%|per\s?cent\b|percent\w*|pp\b|"
+    r"(?:m|bn|k)\b|million\w*|billion\w*|thousand\w*|trillion\w*)",
+    re.IGNORECASE,
+)
 
 #: Dates in the forms the platform emits them, skipped before number scanning.
 _DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}/\d{1,2}/\d{2,4}\b")
@@ -234,15 +259,21 @@ class GuardReport:
         return GuardReport(self.breaches + other.breaches)
 
 
-def check_numbers(text: str, context: CaseContext, *, extra: Iterable[str] = ()) -> GuardReport:
+def check_numbers(text: str, context: CaseContext, *, extra: Iterable[Any] = ()) -> GuardReport:
     """Rejects figures that appear nowhere in what the model was shown.
 
     ``extra`` admits figures the caller supplied outside the snapshot - a
     deadline in a letter, a figure from a tool result the model has just been
     handed - so the check stays about invention rather than about bookkeeping.
+
+    Nested structures are walked rather than stringified. A tool result is a
+    dict of rows, and admitting only its top-level scalars is what made this
+    guard reject the figures the platform itself had just returned - which is
+    not a stricter guard, it is a broken one: it rejects the answers that did
+    look things up and passes the ones that did not need to.
     """
     allowed = set(context.numbers())
-    for value in extra:
+    for value in scalars(extra):
         allowed.update(_renderings(value))
 
     breaches = []
@@ -335,7 +366,50 @@ def check_regulation(text: str, shown: str) -> GuardReport:
     return GuardReport(tuple(breaches))
 
 
-def check_basis(text: str, context: CaseContext) -> GuardReport:
+#: The key a producer states a figure's basis under, in the snapshot and in a
+#: tool result alike.
+#:
+#: One convention rather than two because the model is told what it means once,
+#: and because a guard that understood only the snapshot's spelling is how a
+#: figure the taxpayer filed as VAT came to be refused for being called tax.
+MEASURES = "measures"
+
+
+def declared_bases(payload: Any) -> Iterator[tuple[str, Basis]]:
+    """Every figure a result states the basis of, with that basis.
+
+    The convention is local: a mapping under ``measures`` names the basis of its
+    siblings, so ``{"amount": "56594.40", "vat": "8489.16", "measures":
+    {"amount": "BASE", "vat": "TAX"}}`` says which of those two is the tax. A
+    tool opts in by stating it; nothing here reads a column's name, which is
+    what :class:`Basis` forbids and is the whole reason the basis has to be
+    stated rather than worked out.
+
+    Anything else is ignored rather than guessed at. A result that says nothing
+    about what its figures measure contributes nothing, and the figure is judged
+    on the snapshot alone exactly as before.
+    """
+    if isinstance(payload, dict):
+        stated = payload.get(MEASURES)
+        if isinstance(stated, Mapping):
+            for field_, basis_name in stated.items():
+                try:
+                    basis = Basis(str(basis_name))
+                except ValueError:
+                    continue
+                value = payload.get(field_)
+                if value is None or isinstance(value, (dict, list, tuple)):
+                    continue
+                for rendering in _renderings(str(value)):
+                    yield rendering, basis
+        for item in payload.values():
+            yield from declared_bases(item)
+    elif isinstance(payload, (list, tuple, set, frozenset)):
+        for item in payload:
+            yield from declared_bases(item)
+
+
+def check_basis(text: str, context: CaseContext, *, extra: Iterable[Any] = ()) -> GuardReport:
     """Rejects a figure called the tax that the case never said was tax.
 
     The failure this exists for passes every other guard. A hypothesis carries
@@ -350,7 +424,17 @@ def check_basis(text: str, context: CaseContext) -> GuardReport:
     :func:`check_numbers`' to reject, and reporting it twice would tell the
     auditor two things went wrong when one did.
     """
-    stated = context.bases()
+    stated = {key: set(value) for key, value in context.bases().items()}
+    # A basis a tool stated joins the snapshot's rather than replacing it, the
+    # same way a figure stated twice in the snapshot collects both. That is what
+    # settles the case this was failing: the VAT return files 8,489.16 in a VAT
+    # column, and a rule elsewhere carries the same value under no basis at all.
+    # Both are true, and the guard's own asymmetry then applies - the risk is a
+    # consideration described as tax, never a tax figure described too
+    # cautiously - so one producer calling it tax is enough to allow it.
+    for rendering, basis in declared_bases(list(extra)):
+        stated.setdefault(rendering, set()).add(basis)
+
     breaches = []
     for match in _AS_TAX.finditer(text):
         # A percentage is a rate, not an amount: "VAT is 15%" is the standard
@@ -519,7 +603,14 @@ def _figures(text: str) -> list[str]:
             magnitude = abs(float(token.replace(",", "")))
         except ValueError:
             continue
-        if magnitude < SMALL_NUMBER and "." not in token:
+        if magnitude < SMALL_NUMBER and not _SMALL_STILL_COUNTS.match(scrubbed, match.end()):
+            # Below the threshold and nothing marks it as a rate or scales it:
+            # prose. A decimal point alone no longer keeps a small number in,
+            # which is what made "a ratio of 1.2" cost a whole answer.
+            #
+            # Only ever skips more than before, never less. An integer under the
+            # threshold was already prose whatever followed it, and this cannot
+            # turn something that passed into a breach.
             continue
         # A trailing comma belongs to the sentence, not the number: "in 2025,
         # output tax fell" captures "2025," and a year test that does not
@@ -530,6 +621,30 @@ def _figures(text: str) -> list[str]:
             continue
         found.append(token)
     return found
+
+
+def scalars(value: Any) -> Iterator[Any]:
+    """Every leaf inside a nested result, in no particular order.
+
+    Here because a caller that walked one level is how a guard meant to catch
+    invention came to reject the taxpayer's own declared figures. Every tool
+    that returns more than one of anything returns it as a list of rows -
+    `boxes`, `exceptions`, `rows`, `readings` - so flattening `result.values()`
+    produced one opaque string per list, and a membership test against it could
+    never match a figure inside. A model that read the VAT return and quoted
+    what the taxpayer declared was told the case does not hold it.
+
+    So the walk lives beside the check rather than at each call site. A caller
+    hands over whatever shape it has and cannot get this wrong again.
+    """
+    if isinstance(value, dict):
+        for item in value.values():
+            yield from scalars(item)
+    elif isinstance(value, (list, tuple, set, frozenset)):
+        for item in value:
+            yield from scalars(item)
+    else:
+        yield value
 
 
 def _renderings(value: str) -> set[str]:

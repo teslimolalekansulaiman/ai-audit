@@ -34,7 +34,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..domain.vat_return import BOXES_BY_CODE, BOXES_BY_KEY
+from ..domain.vat_return import BOXES_BY_CODE, BOXES_BY_KEY, BoxSection
 from ..investigation.enums import (
     REGISTER_DATASETS,
     DatasetKind,
@@ -52,6 +52,7 @@ from ..investigation.models import (
     VatReturnBox,
 )
 from ..probes.spec import Probe, SpecError, spec_language
+from .context import Basis
 from .regulation import RegulationSource, null_source
 
 #: Rows a single sample may return. A model asking to see lines is looking for a
@@ -529,18 +530,60 @@ async def _vat_return_boxes(ctx: ToolContext, args: dict[str, Any]) -> dict[str,
     )
     return {
         "source": "as declared by the taxpayer",
-        "boxes": [
-            {
-                "code": BOXES_BY_KEY[row.box_key].code if row.box_key in BOXES_BY_KEY else "",
-                "key": row.box_key,
-                "label": BOXES_BY_KEY[row.box_key].label if row.box_key in BOXES_BY_KEY else row.box_key,
-                "amount": _plain(row.amount),
-                "vat": _plain(row.vat),
-            }
-            for row in rows
-            if keys is None or row.box_key in keys
-        ],
+        "boxes": [_box_out(row) for row in rows if keys is None or row.box_key in keys],
     }
+
+
+def _box_out(row: Any) -> dict[str, Any]:
+    """One declared box, with what each of its figures measures.
+
+    The basis is stated rather than left for a reader to infer, because a
+    return's two columns are the one place where a consideration and the tax on
+    it sit side by side: half a million of purchases and half a million of VAT
+    on purchases are the same token in a prompt, and calling the first one tax
+    multiplies the taxpayer's exposure by roughly six.
+
+    Stated *by the form*, which is what makes this a statement and not a guess.
+    A sales or purchases box reports a value with the VAT on it beside; a
+    computation box reports a VAT amount and nothing else - box 13 is the VAT
+    due, box 16 the net VAT. So the section settles it, and the section is the
+    ZATCA return's own structure held as data in :mod:`app.domain.vat_return`.
+    Reading it off the column's *name* is what `Basis` forbids, and is a
+    different thing from reading it off the schema that defines the column.
+    """
+    box = BOXES_BY_KEY.get(row.box_key)
+    # A box this platform does not know: nothing states what its amount is, and
+    # UNSTATED is the honest answer rather than the likelier of two guesses.
+    amount_is = Basis.UNSTATED if box is None else _AMOUNT_BASIS[box.section]
+    measures = {"amount": amount_is.value}
+    if row.vat is not None:
+        measures["vat"] = Basis.TAX.value
+    return {
+        "code": box.code if box is not None else "",
+        "key": row.box_key,
+        "label": box.label if box is not None else row.box_key,
+        "amount": _plain(row.amount),
+        "vat": _plain(row.vat),
+        # Same key the case snapshot uses for the same purpose, so a model that
+        # has been told what `measures` means reads one convention and not two.
+        "measures": measures,
+    }
+
+
+#: What a box's `amount` column is, by the section of the return it sits in.
+#:
+#: Exhaustive over BoxSection deliberately: a section added to the form without
+#: a basis here would otherwise fall to whatever a dict lookup defaulted to, and
+#: the default that is safe (UNSTATED) and the default that is convenient (BASE)
+#: are not the same.
+_AMOUNT_BASIS: dict[BoxSection, Basis] = {
+    BoxSection.SALES: Basis.BASE,
+    BoxSection.PURCHASES: Basis.BASE,
+    # Boxes 13 to 16 are VAT figures in their own right - the VAT due, the
+    # corrections, the credit carried forward, the net. There is no separate
+    # VAT column against them because the amount *is* the VAT.
+    BoxSection.COMPUTATION: Basis.TAX,
+}
 
 
 async def _check_arithmetic(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
