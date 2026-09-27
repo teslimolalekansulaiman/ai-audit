@@ -174,13 +174,15 @@ class TestNothingInventedSurvives:
             criteria="c",
             engaging=(Engager("first limb", "LIMB_A"), Engager("second limb", "LIMB_B")),
         )
+        # One line, so it is sent as L1 and answered as L1 - and its verdict is
+        # still found under "r1", the reference this caller asked with.
         lines = [sweep.Line(row_id=None, ref="r1", counterparty="", description="d")]
         return asyncio.run(sweep._one_pass(None, "CASE", asking, lines, "trade", 10))
 
     def test_a_limb_the_question_never_declared_is_dropped(self, monkeypatch):
         got = self._verdicts(
             monkeypatch,
-            {"lines": [{"ref": "r1", "label": "ENGAGES", "reason": "r", "engaged_under": "LIMB_Z"}]},
+            {"lines": [{"ref": "L1", "label": "ENGAGES", "reason": "r", "engaged_under": "LIMB_Z"}]},
         )
         assert got["r1"].label is Label.ENGAGES
         assert got["r1"].engaged_under == ""
@@ -188,7 +190,7 @@ class TestNothingInventedSurvives:
     def test_a_declared_limb_is_kept(self, monkeypatch):
         got = self._verdicts(
             monkeypatch,
-            {"lines": [{"ref": "r1", "label": "ENGAGES", "reason": "r", "engaged_under": "LIMB_B"}]},
+            {"lines": [{"ref": "L1", "label": "ENGAGES", "reason": "r", "engaged_under": "LIMB_B"}]},
         )
         assert got["r1"].engaged_under == "LIMB_B"
 
@@ -198,7 +200,7 @@ class TestNothingInventedSurvives:
         Article 50 group that the same verdict says Article 50 does not reach."""
         got = self._verdicts(
             monkeypatch,
-            {"lines": [{"ref": "r1", "label": label, "reason": "r", "engaged_under": "LIMB_A"}]},
+            {"lines": [{"ref": "L1", "label": label, "reason": "r", "engaged_under": "LIMB_A"}]},
         )
         assert got["r1"].engaged_under == ""
 
@@ -208,7 +210,7 @@ class TestNothingInventedSurvives:
             {
                 "lines": [
                     {
-                        "ref": "r1",
+                        "ref": "L1",
                         "label": "NOT_ENGAGED",
                         "reason": "r",
                         "names_counterparty": "ABC Trading Co.",
@@ -219,7 +221,7 @@ class TestNothingInventedSurvives:
         assert got["r1"].counterparty_name == "ABC Trading Co."
 
     def test_a_line_that_names_nobody_carries_nothing(self, monkeypatch):
-        got = self._verdicts(monkeypatch, {"lines": [{"ref": "r1", "label": "NOT_ENGAGED", "reason": "r"}]})
+        got = self._verdicts(monkeypatch, {"lines": [{"ref": "L1", "label": "NOT_ENGAGED", "reason": "r"}]})
         assert got["r1"].counterparty_name == ""
         assert got["r1"].engaged_under == ""
 

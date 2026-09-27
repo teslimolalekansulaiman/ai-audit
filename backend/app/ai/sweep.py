@@ -1231,6 +1231,133 @@ async def classify(
     )
 
 
+#: What a line is called on the wire, and the one part of this exchange a model
+#: may not paraphrase: the tag goes out with the line and has to come back on
+#: the answer, or the answer is about nothing and is dropped.
+#:
+#: Positional and opaque on purpose. It used to be the caller's own reference,
+#: which for a register read once per distinct wording *is the wording* - so the
+#: model was shown ``<narrative> |  | <narrative>``, the same sentence twice
+#: with an empty column between, and asked to copy one of them back exactly. A
+#: model that collapsed a double space, restored the capitals the key had folded
+#: away, or answered with the second column instead of the first lost the line;
+#: and a register written in Arabic asked it to retype a sentence of Arabic
+#: character for character, sixty-five times, for the answers to be usable at
+#: all. Every line lost that way is reported as a description nobody could read,
+#: which is a statement about the register and was in fact one about the join.
+_TAG = "L{0}"
+
+
+def _tagged(batch: Sequence[Line]) -> dict[str, Line]:
+    """This batch by the tag it is sent under."""
+    return {_TAG.format(index): line for index, line in enumerate(batch, start=1)}
+
+
+def _folded(text: str) -> str:
+    """One narrative in the form two of them are compared in.
+
+    The same folding the readings are keyed by, kept here rather than imported:
+    ``app.ai`` is underneath ``app.investigation``, not beside it, and a
+    classifier that imported the investigation to compare two strings would
+    have the layering the other way round.
+    """
+    return re.sub(r"\s+", " ", (text or "").strip()).casefold()
+
+
+def _entries(payload: Any) -> list[dict[str, Any]]:
+    """The per-line objects, however the model wrapped them.
+
+    ``{"lines": [...]}`` is what is asked for. A bare array and a single object
+    are the two ways the envelope comes back wrong, and both carry the answer.
+    Reading only the asked-for shape reports a model that answered as one that
+    did not - and from the outside those two look identical, which is the whole
+    reason this function counts rather than shrugs.
+    """
+    found = payload.get("lines") if isinstance(payload, dict) else payload
+    if isinstance(found, dict):
+        found = [found]
+    if not isinstance(found, list):
+        found = [payload] if isinstance(payload, dict) and "ref" in payload else []
+    return [entry for entry in found if isinstance(entry, dict)]
+
+
+def _resolve(given: str, tags: dict[str, Line], described: dict[str, Line]) -> Line | None:
+    """The line an answer is about, from whatever the model put in ``ref``.
+
+    The tag first, with punctuation and case allowed, because ``[L3]``, ``l3``
+    and ``L3`` are one answer. Then the description, because a model that
+    ignored the tag and copied the narrative back has still said which line it
+    means, and discarding that would be losing a reading the model got right
+    over the label on its envelope. The fallback is only offered where the
+    wording is unique within the batch - two rows describing the same thing
+    cannot be told apart by their description, and guessing which one was meant
+    would attach a verdict to a row nobody read.
+    """
+    tag = re.sub(r"[^0-9A-Za-z]", "", given or "").upper()
+    if tag in tags:
+        return tags[tag]
+    return described.get(_folded(given))
+
+
+@dataclass(slots=True)
+class _Tally:
+    """What a pass got back, as against what it could use.
+
+    Kept because "the model returned nothing" and "the model returned sixty-five
+    answers and not one of them named a line we sent" arrive as the same empty
+    result and send an operator to different places. Reporting the first for the
+    second means going to look at a gateway that is working perfectly.
+    """
+
+    entries: int = 0
+    matched: int = 0
+    #: Answers naming a reference no line was sent under.
+    unmatched: int = 0
+    #: Answers whose label was not one of the four the question allows.
+    unlabelled: int = 0
+    #: Batches whose answer could not be read as an object at all.
+    unreadable: int = 0
+    #: Batches sent.
+    batches: int = 0
+    #: The first unreadable batch's reason, kept for a caller that runs out of
+    #: retries and has to say what came back.
+    error: Exception | None = None
+
+    def add(self, other: _Tally) -> None:
+        self.entries += other.entries
+        self.matched += other.matched
+        self.unmatched += other.unmatched
+        self.unlabelled += other.unlabelled
+        self.unreadable += other.unreadable
+        self.batches += other.batches
+        self.error = self.error or other.error
+
+
+async def _attempted(job: Awaitable[dict[str, Any]]) -> dict[str, Any] | Exception:
+    """One batch's answer, or the reason there is none.
+
+    A batch that came back unreadable costs that batch. It used to cost the
+    whole pass and both retries with it: the calls run under one ``gather``, so
+    the first unreadable answer discarded its siblings' results and raised
+    straight past the retry loop - and a single bad batch out of two could
+    leave sixty-five descriptions unread while reporting that the model had
+    answered none of them.
+
+    A stand-in is re-raised rather than collected. No model at all is not a
+    batch that failed, and absorbing it here would turn "nothing was connected"
+    into "the register could not be read" - the false pass rule 2 of this
+    codebase exists to prevent, one layer down.
+    """
+    from .investigator import StandInError
+
+    try:
+        return await job
+    except StandInError as error:
+        if error.stand_in:
+            raise
+        return error
+
+
 async def _one_pass(
     llm: LLMService,
     case_ref: str,
@@ -1238,6 +1365,7 @@ async def _one_pass(
     lines: Sequence[Line],
     trades: str,
     size: int,
+    tally: _Tally | None = None,
 ) -> dict[str, LineVerdict]:
     """One sweep over these lines at this batch size, keyed by reference.
 
@@ -1246,78 +1374,102 @@ async def _one_pass(
     from "the description does not say enough" - two facts that arrived as one
     sentence for as long as a miss was written straight out as UNCLEAR.
     """
-    by_ref = {line.ref: line for line in lines}
     declared = set(asking.keys)
     limbs = set(asking.limb_keys)
     batches = [lines[start : start + size] for start in range(0, len(lines), size)]
+    tagged = [_tagged(batch) for batch in batches]
     payloads = await _in_parallel(
         [
-            _complete(
-                llm,
-                prompts.LINE_CLASSIFICATION,
-                case_ref=case_ref,
-                agent="sweep-classification",
-                fields={
-                    "citation": asking.label,
-                    "obligation": asking.obligation or "(not stated)",
-                    "criteria": asking.criteria,
-                    # The limbs, in the same shape as the disqualifiers below
-                    # and for the same reason: a name in brackets is what the
-                    # verdict is checked against, and grouping on whatever
-                    # wording came back instead gives three headings for one
-                    # thing. Absent where a question has one test - and said so
-                    # out loud, because a blank section reads as an omission.
-                    "engaging": "\n".join(
-                        f"- [{limb.key}] {limb.fact}" if limb.key else f"- {limb.fact}"
-                        for limb in asking.limbs
-                    )
-                    or "(the criteria above have one limb - leave engaged_under empty)",
-                    # Named facts carry their name, so a verdict can say which
-                    # one applied rather than leaving the caller to group on
-                    # whatever wording came back. Unnamed ones read as before.
-                    "disqualifying": "\n".join(
-                        f"- [{fact.key}] {fact.fact}" if fact.key else f"- {fact.fact}"
-                        for fact in asking.exceptions
-                    )
-                    or "(none stated)",
-                    # Said explicitly when there are none. "(none stated)" and
-                    # an absent section read differently: the first tells the
-                    # reader nothing is established, so a line turning on one
-                    # of these facts is undecidable; the second leaves them to
-                    # assume.
-                    "established": "\n".join(f"- {f}" for f in asking.established)
-                    or "(nothing established - a line turning on one of these facts is UNCLEAR)",
-                    "activities": trades,
-                    "lines": "\n".join(
-                        f"{line.ref} | {line.counterparty} | {line.description}" for line in batch
-                    ),
-                },
-                # The one stage that is not judgement about an audit: criteria
-                # somebody else wrote, applied to forty short strings with the
-                # amounts already taken out. It is eighty per cent of a sweep's
-                # calls and the largest phase of a round, and on a reasoning
-                # model most of each call is spent thinking about a line that
-                # says "stationery".
-                role=ModelRole.CLASSIFICATION,
+            _attempted(
+                _complete(
+                    llm,
+                    prompts.LINE_CLASSIFICATION,
+                    case_ref=case_ref,
+                    agent="sweep-classification",
+                    fields={
+                        "citation": asking.label,
+                        "obligation": asking.obligation or "(not stated)",
+                        "criteria": asking.criteria,
+                        # The limbs, in the same shape as the disqualifiers below
+                        # and for the same reason: a name in brackets is what the
+                        # verdict is checked against, and grouping on whatever
+                        # wording came back instead gives three headings for one
+                        # thing. Absent where a question has one test - and said so
+                        # out loud, because a blank section reads as an omission.
+                        "engaging": "\n".join(
+                            f"- [{limb.key}] {limb.fact}" if limb.key else f"- {limb.fact}"
+                            for limb in asking.limbs
+                        )
+                        or "(the criteria above have one limb - leave engaged_under empty)",
+                        # Named facts carry their name, so a verdict can say which
+                        # one applied rather than leaving the caller to group on
+                        # whatever wording came back. Unnamed ones read as before.
+                        "disqualifying": "\n".join(
+                            f"- [{fact.key}] {fact.fact}" if fact.key else f"- {fact.fact}"
+                            for fact in asking.exceptions
+                        )
+                        or "(none stated)",
+                        # Said explicitly when there are none. "(none stated)" and
+                        # an absent section read differently: the first tells the
+                        # reader nothing is established, so a line turning on one
+                        # of these facts is undecidable; the second leaves them to
+                        # assume.
+                        "established": "\n".join(f"- {f}" for f in asking.established)
+                        or "(nothing established - a line turning on one of these facts is UNCLEAR)",
+                        "activities": trades,
+                        "lines": "\n".join(
+                            f"{tag} | {line.counterparty} | {line.description}" for tag, line in tags.items()
+                        ),
+                    },
+                    # The one stage that is not judgement about an audit: criteria
+                    # somebody else wrote, applied to forty short strings with the
+                    # amounts already taken out. It is eighty per cent of a sweep's
+                    # calls and the largest phase of a round, and on a reasoning
+                    # model most of each call is spent thinking about a line that
+                    # says "stationery".
+                    role=ModelRole.CLASSIFICATION,
+                )
             )
-            for batch in batches
+            for tags in tagged
         ]
     )
 
     # One batch's labels never depend on another's - a line is read against the
-    # criteria it was sent with, not against its neighbours.
+    # criteria it was sent with, not against its neighbours. The tags are a
+    # batch's own, so each payload is decoded against the batch it answers.
     found: dict[str, LineVerdict] = {}
-    for payload in payloads:
-        for entry in payload.get("lines", []):
-            if not isinstance(entry, dict):
+    failed = [payload for payload in payloads if isinstance(payload, Exception)]
+    if tally is not None:
+        tally.batches = len(tagged)
+        tally.unreadable = len(failed)
+        tally.error = failed[0] if failed else None
+    for tags, payload in zip(tagged, payloads, strict=True):
+        if isinstance(payload, Exception):
+            continue
+        # The description as a way back to a line, offered only where it is
+        # unique in the batch. Two rows describing the same purchase are one
+        # wording and cannot be told apart by it.
+        seen: dict[str, int] = {}
+        for line in tags.values():
+            seen[_folded(line.description)] = seen.get(_folded(line.description), 0) + 1
+        described = {
+            _folded(line.description): line for line in tags.values() if seen[_folded(line.description)] == 1
+        }
+        for entry in _entries(payload):
+            if tally is not None:
+                tally.entries += 1
+            line = _resolve(str(entry.get("ref", "")), tags, described)
+            if line is None:
+                if tally is not None:
+                    tally.unmatched += 1
                 continue
-            ref = str(entry.get("ref", "")).strip()
-            line = by_ref.get(ref)
-            if line is None or ref in found:
+            if line.ref in found:
                 continue
             try:
                 label = Label(str(entry.get("label", "")).strip().upper())
             except ValueError:
+                if tally is not None:
+                    tally.unlabelled += 1
                 continue
             # Nothing the model invented survives. A name outside the ones the
             # question declared is dropped, and the line keeps its label with
@@ -1330,9 +1482,14 @@ async def _one_pass(
             # and storing it would put a row into an Article 50 group that the
             # same verdict says Article 50 does not reach.
             engaged = str(entry.get("engaged_under", "") or "").strip().upper()
-            found[ref] = LineVerdict(
+            if tally is not None:
+                tally.matched += 1
+            # Keyed by the reference the *caller* sent, never by what came back:
+            # the tag is this exchange's business and the caller's reference is
+            # what its verdict has to be findable under.
+            found[line.ref] = LineVerdict(
                 row_id=line.row_id,
-                ref=ref,
+                ref=line.ref,
                 label=label,
                 reason=str(entry.get("reason", "")).strip(),
                 account_reference=str(entry.get("names_account", "") or "").strip(),
@@ -1341,6 +1498,47 @@ async def _one_pass(
                 engaged_under=(engaged if label is Label.ENGAGES and engaged in limbs else ""),
             )
     return found
+
+
+def _why_unanswered(tally: _Tally) -> str:
+    """Why these lines have no reading, in the terms of what came back.
+
+    Rule 2 of this codebase in one string: a check that did not look never
+    reports a pass, and a line nobody answered must say what stopped the answer
+    rather than borrow the wording of a description that did not say enough.
+    """
+    if tally.unreadable:
+        return (
+            f"No classification was returned for this line, after asking again. "
+            f"{tally.unreadable} of the {tally.batches} batch(es) sent came back in a shape "
+            f"that could not be read, so the lines in them were never assessed."
+        )
+    if not tally.entries:
+        return (
+            "No classification was returned for this line, after asking again at a quarter "
+            "of the batch size and again at a quarter of that. The model answered, but its "
+            "answer carried no per-line verdicts at all."
+        )
+    if not tally.matched:
+        return (
+            f"No classification was returned for this line, after asking again. The model "
+            f"returned {tally.entries} verdict(s), and none of them named a line that was "
+            f"sent - so nothing could be applied to any row. This is a fault in the exchange "
+            f"with the model, not a property of the register."
+        )
+    if tally.unmatched:
+        return (
+            f"No classification was returned for this line, after asking again. Of the "
+            f"{tally.entries} verdict(s) the model returned, {tally.unmatched} named a line "
+            f"that was not sent and could not be applied."
+        )
+    if tally.unlabelled:
+        return (
+            f"No classification was returned for this line, after asking again. "
+            f"{tally.unlabelled} of the {tally.entries} verdict(s) returned carried no label "
+            f"the question allows."
+        )
+    return "No classification was returned for this line, after asking again."
 
 
 async def apply_criteria(
@@ -1352,10 +1550,14 @@ async def apply_criteria(
 ) -> list[LineVerdict]:
     """Criteria applied to the lines, in batches, asking again for the misses.
 
-    Verdicts are matched back by the reference the line was sent with. A model
-    that renames, reorders or invents a reference loses that line rather than
-    having its answer applied to a neighbour: an unmatched verdict is dropped
-    and the line stays unassessed, which is true.
+    Verdicts are matched back by the tag the line was sent under - a short
+    positional token, not the caller's own reference, because the caller's
+    reference may be a whole narrative and a model asked to retype one of those
+    exactly will sooner or later not. A model that renames, reorders or invents
+    a tag loses that line rather than having its answer applied to a neighbour:
+    an unmatched verdict is dropped and the line stays unassessed, which is
+    true. What is no longer true is that such a loss reads as a register nobody
+    could describe; :func:`_why_unanswered` says which of the three it was.
 
     **A line that came back with nothing is asked again, smaller.** Thirty of
     sixty-seven Arabic purchase descriptions returned no entry at all, and each
@@ -1374,6 +1576,7 @@ async def apply_criteria(
     verdicts: dict[str, LineVerdict] = {}
     outstanding = list(lines)
     size = LINE_BATCH
+    tally = _Tally()
 
     for attempt in range(RETRY_PASSES + 1):
         if not outstanding:
@@ -1384,18 +1587,35 @@ async def apply_criteria(
             # rather than the same call again - a retry at the same size
             # reproduces the same overrun and costs another round trip.
             size = max(1, size // 4)
-        verdicts |= await _one_pass(llm, case_ref, asking, outstanding, trades, size)
+        pass_tally = _Tally()
+        verdicts |= await _one_pass(llm, case_ref, asking, outstanding, trades, size, pass_tally)
+        tally.add(pass_tally)
         outstanding = [line for line in outstanding if line.ref not in verdicts]
 
     # What no pass ever answered. Unassessed, which is accurate - and marked as
     # unanswered rather than undecided, so a screen can say "nobody got an
     # answer for these" instead of "the file does not say".
+    #
+    # The reason says which of the three it was, because they send whoever reads
+    # it to three different places: a model that wrote nothing, one that wrote
+    # answers about lines nobody sent, and one that wrote answers with a label
+    # outside the four. Told as one sentence they all read as an unreadable
+    # register, and the register is the only one of the three that is innocent.
+    # Nothing matched anywhere and every batch came back unreadable: this is a
+    # model that cannot answer this question in this shape, not a register
+    # nobody could describe, and the caller reports the two differently. Raised
+    # only now, because an unreadable answer is the overrun the smaller retry
+    # exists to cure - raising on the first one skipped the cure.
+    if tally.batches and tally.unreadable == tally.batches and not tally.matched and tally.error:
+        raise tally.error
+
+    missed = _why_unanswered(tally)
     for line in outstanding:
         verdicts[line.ref] = LineVerdict(
             row_id=line.row_id,
             ref=line.ref,
             label=Label.UNCLEAR,
-            reason="No classification was returned for this line, after asking again.",
+            reason=missed,
             answered=False,
         )
 

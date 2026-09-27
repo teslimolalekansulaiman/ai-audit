@@ -77,6 +77,18 @@ class Outcome(StrEnum):
     ANSWERED_NOTHING = "ANSWERED_NOTHING"
 
 
+def _first_reason(verdicts: list) -> str:
+    """The reason the classifier gave for the lines nobody answered.
+
+    One of them, not all: they share a cause, and rule 4 of this codebase is
+    that a screen of identical sentences hides the one that is not identical.
+    """
+    for verdict in verdicts:
+        if not getattr(verdict, "answered", True) and getattr(verdict, "reason", ""):
+            return str(verdict.reason)
+    return "The model configured for classification could not answer the question it was asked."
+
+
 async def run(
     session: AsyncSession,
     llm: LLMService,
@@ -193,10 +205,13 @@ async def run(
         "reason": (
             (
                 f"Nothing was read. All {unanswered} description(s) went to the model and none "
-                "came back with an answer it could use, after asking again at a quarter of the "
-                "batch size and again at a quarter of that. This check has not run over this "
-                "register - it has not found the register clean. The model configured for "
-                "classification could not answer the question it was asked."
+                "came back with an answer that could be applied to a row, after asking again "
+                "at a quarter of the batch size and again at a quarter of that. This check has "
+                "not run over this register - it has not found the register clean. " + _first_reason(verdicts)
+                # Why, in the classifier's own terms rather than in a guess made
+                # here. "The model would not answer" and "the model answered and
+                # the answers named nothing we sent" are one screen and two
+                # different places to go and look, and only the second is ours.
             )
             if nothing_answered
             else (
