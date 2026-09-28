@@ -261,3 +261,27 @@ class TestTheConversation:
 
     async def test_an_empty_question_is_refused_by_the_route(self, client):
         assert (await client.post("/api/rag/chat", json={"question": ""})).status_code == 422
+
+    async def test_the_answer_names_the_article_readably_not_only_by_identifier(self, client):
+        """The one thing an auditor asks of a regulatory answer: which article.
+
+        Checked through the search endpoint because the offline model cites
+        nothing, so there is no `cited` list to read on the chat row - what this
+        establishes is that the readable reference exists on the passage the
+        model is shown, which is where the chat takes it from."""
+        await ingest(client)
+        body = (await client.post("/api/rag/search", json={"query": "متطلبات الفاتورة الضريبية"})).json()
+        provision = body["retrieved_provisions"][0]
+        assert "Article" in provision["reference"], provision["reference"]
+        assert provision["citation_id"] != provision["reference"]
+
+    async def test_and_the_model_is_shown_that_reference_with_every_passage(self, client):
+        """It cannot name an article it was never given the name of."""
+        await ingest(client)
+        body = (await client.post("/api/rag/chat", json={"question": "متطلبات الفاتورة الضريبية"})).json()
+        assert "Article" in body["context_preview"]
+
+    async def test_a_turn_carries_a_place_for_the_readable_references(self, client):
+        await ingest(client)
+        body = (await client.post("/api/rag/chat", json={"question": "متطلبات الفاتورة"})).json()
+        assert body["messages"][-1]["cited"] == []  # the offline model cites nothing

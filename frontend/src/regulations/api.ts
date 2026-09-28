@@ -429,6 +429,12 @@ function toTurn(wire: any): CorpusTurn {
     carried: wire.carried ?? '',
     answered: Boolean(wire.answered),
     citations: wire.citations ?? [],
+    cited: (wire.cited ?? []).map((item: any) => ({
+      citationId: item.citation_id ?? '',
+      reference: item.reference ?? '',
+      article: item.article ?? '',
+      document: item.document ?? '',
+    })),
     rejectedCitations: wire.rejected_citations ?? [],
     statedVersusInferred: wire.stated_versus_inferred ?? [],
     retrievalConfidence: wire.retrieval_confidence ?? 'NONE',

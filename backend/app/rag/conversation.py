@@ -358,6 +358,7 @@ def record(session: AsyncSession, reply: Reply, *, actor: str = "Auditor") -> No
             body=reply.body,
             answered=reply.answered,
             citations=list(answer.citations) if answer else [],
+            cited=_cited(answer),
             rejected_citations=list(answer.rejected_citations) if answer else [],
             stated_versus_inferred=list(answer.stated_versus_inferred) if answer else [],
             retrieval_confidence=answer.retrieval_confidence.value if answer else "NONE",
@@ -374,6 +375,40 @@ def record(session: AsyncSession, reply: Reply, *, actor: str = "Auditor") -> No
 async def clear(session: AsyncSession) -> None:
     """Empties the thread. The corpus and its record of what was loaded stay."""
     await session.execute(delete(RegulationChatMessage))
+
+
+def _cited(answer: answering.Answer | None) -> list[dict]:
+    """The provisions the answer relied on, as an auditor refers to them.
+
+    Stored beside the identifiers rather than instead of them, and stored rather
+    than resolved when the thread is read. Both halves matter.
+
+    A citation identifier is what makes an answer checkable - it resolves to the
+    exact passage, in that language, in that version - and it is unreadable:
+    ``VAT_IR_ART3_P1_AR_V2025`` on a screen asks an auditor to decode a string
+    to find out which article they were just told about. The reference is the
+    same fact in their own words, and it was on every retrieved passage all
+    along.
+
+    Kept on the row because the corpus moves. An instrument can be reloaded, a
+    version superseded, an article renumbered by an amendment - and a reference
+    resolved at read time would then describe a passage this answer never saw.
+    The same reason the version is stored: what the answer rested on is a fact
+    about the answer, not a lookup.
+    """
+    if answer is None or answer.result is None:
+        return []
+    kept = set(answer.citations)
+    return [
+        {
+            "citation_id": evidence.citation_id,
+            "reference": evidence.reference,
+            "article": evidence.article_label or str(evidence.article_number or ""),
+            "document": evidence.document_title or evidence.document_code,
+        }
+        for evidence in answer.result.evidence
+        if evidence.citation_id in kept
+    ]
 
 
 def _versions(answer: answering.Answer | None) -> list[dict]:

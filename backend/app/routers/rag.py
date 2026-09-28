@@ -424,6 +424,7 @@ def _turn(message: RegulationChatMessage) -> dict[str, Any]:
         "carried": message.carried,
         "answered": message.answered,
         "citations": list(message.citations or []),
+        "cited": list(message.cited or []),
         "rejected_citations": list(message.rejected_citations or []),
         "stated_versus_inferred": list(message.stated_versus_inferred or []),
         "retrieval_confidence": message.retrieval_confidence,

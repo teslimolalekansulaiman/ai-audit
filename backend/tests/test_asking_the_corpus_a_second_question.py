@@ -388,3 +388,60 @@ class TestAFailedRewriteCostsTheRewriteNotTheAnswer:
             Broken(), question="And that?", history=[turn("auditor", "Anything")]
         )
         assert "retrieved less" in resolved.refused
+
+
+class TestTheProvisionIsNamedTheWayAnAuditorRefersToIt:
+    """An identifier makes an answer checkable and is unreadable.
+
+    ``VAT_IR_ART3_P1_AR_V2025`` resolves to the exact passage, in that language,
+    in that version - which is the whole point of it. It is also a string an
+    auditor has to decode to find out which article they were just told about,
+    and the reference they would write in a letter - "VAT Implementing
+    Regulations — Article 3(1)" - was on every retrieved passage all along."""
+
+    def test_a_cited_provision_carries_its_reference(self):
+        from types import SimpleNamespace
+
+        answer = SimpleNamespace(
+            citations=["VAT_IR_ART3_P1_AR_V2025"],
+            result=SimpleNamespace(
+                evidence=[
+                    SimpleNamespace(
+                        citation_id="VAT_IR_ART3_P1_AR_V2025",
+                        reference="VAT Implementing Regulations — Article 3(1)",
+                        article_label="الثالثة",
+                        article_number=3,
+                        document_title="VAT Implementing Regulations",
+                        document_code="VAT_IR",
+                    )
+                ]
+            ),
+        )
+        (cited,) = conversation._cited(answer)
+        assert cited["reference"] == "VAT Implementing Regulations — Article 3(1)"
+        assert cited["citation_id"] == "VAT_IR_ART3_P1_AR_V2025"
+
+    def test_a_retrieved_provision_the_answer_did_not_cite_is_left_out(self):
+        """Retrieved is not relied on. Listing every passage that came back as
+        though the answer rested on it is the overstatement this whole layer is
+        arranged against."""
+        from types import SimpleNamespace
+
+        def evidence(citation_id):
+            return SimpleNamespace(
+                citation_id=citation_id,
+                reference=f"Reg — {citation_id}",
+                article_label="",
+                article_number=1,
+                document_title="Reg",
+                document_code="REG",
+            )
+
+        answer = SimpleNamespace(
+            citations=["KEPT"],
+            result=SimpleNamespace(evidence=[evidence("KEPT"), evidence("RETRIEVED_ONLY")]),
+        )
+        assert [item["citation_id"] for item in conversation._cited(answer)] == ["KEPT"]
+
+    def test_nothing_retrieved_carries_nothing(self):
+        assert conversation._cited(None) == []

@@ -268,14 +268,36 @@ function Answered({ turn }: { turn: CorpusTurn }) {
 
       <p className="mt-2 text-sm leading-relaxed whitespace-pre-wrap text-slate-800">{turn.body}</p>
 
-      {turn.citations.length > 0 ? (
+      {/* The provision as an auditor refers to it, with the identifier under
+          it. Both, because they do different jobs: "VAT Implementing
+          Regulations — Article 3(1)" is what somebody reads and repeats in a
+          letter, and VAT_IR_ART3_P1_AR_V2025 is what resolves to the exact
+          passage in that language and that version. The identifier alone was
+          what this line used to show, which asked an auditor to decode a string
+          to find out which article they had just been told about. */}
+      {turn.cited.length > 0 || turn.citations.length > 0 ? (
         <div className="mt-2">
           <p className="text-[10px] font-medium tracking-wide text-slate-500 uppercase">
             Provisions relied on
           </p>
-          <p className="mt-0.5 font-mono text-[11px] leading-relaxed text-slate-600">
-            {turn.citations.join(', ')}
-          </p>
+          {turn.cited.length > 0 ? (
+            <ul className="mt-0.5 space-y-0.5">
+              {turn.cited.map((provision) => (
+                <li key={provision.citationId} className="text-[11px] leading-relaxed text-slate-700">
+                  {provision.reference || provision.document}
+                  <span className="ml-1.5 font-mono text-[10px] text-slate-400">
+                    {provision.citationId}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            /* A thread stored before the readable references were carried. The
+               identifiers still resolve, so the line still works. */
+            <p className="mt-0.5 font-mono text-[11px] leading-relaxed text-slate-600">
+              {turn.citations.join(', ')}
+            </p>
+          )}
         </div>
       ) : null}
 

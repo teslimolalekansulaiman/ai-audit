@@ -392,7 +392,15 @@ class RegulationChatMessage(Base):
 
     # ------------------------------------------------- what the answer rests on
     answered: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    #: The identifiers the answer cited, exactly as retrieval minted them. What
+    #: resolves back to the passage, and what the citation gate admitted.
     citations: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    #: The same provisions as an auditor refers to them - "VAT Implementing
+    #: Regulations — Article 3(1)" - carried beside the identifiers rather than
+    #: derived from them when the thread is read. An instrument can be reloaded
+    #: and an article renumbered by an amendment, and a reference resolved later
+    #: would then describe a passage this answer never saw.
+    cited: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
     #: Identifiers the model produced that were not retrieved, kept because a
     #: model reaching for one is a defect worth seeing rather than an error to
     #: swallow.
