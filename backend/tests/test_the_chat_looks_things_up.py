@@ -574,10 +574,14 @@ class TestItCanReadTheRegulationItIsToldToCite:
         """Which is the connection that makes the loop worth having. Without it a
         retrieved article is rejected exactly as an invented one is, and the
         search changes nothing."""
-        source = inspect.getsource(chat.ask)
-
-        assert 'check_regulation(body, f"{shown}\\n{retrieved}")' in source
-        assert "retrieved = json.dumps([call.as_dict() for call in tools.calls]" in source
+        # The guards moved into `_check`, which judges the lead and each point
+        # separately so one bad point can be dropped without costing the answer.
+        # What this test is about did not move: the retrieved results are still
+        # what `check_regulation` is given, and `ask` is still what gathers them.
+        assert 'check_regulation(text, f"{shown}\\n{retrieved}")' in inspect.getsource(chat._check)
+        assert "retrieved = json.dumps([call.as_dict() for call in tools.calls]" in inspect.getsource(
+            chat.ask
+        )
 
 
 class TestTheTrailAnAuditorReads:

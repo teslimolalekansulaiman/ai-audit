@@ -186,7 +186,17 @@ class TestADeclarationThatDoesNotHold:
         )
 
         assert answer.unanswered
-        assert "no model configured" in answer.body.lower()
+        # Not "no model configured", which is what this asserted and what the
+        # panel printed for two years of faults that were not that. A gateway
+        # nothing is listening on is a model configured and unreachable, and
+        # telling an auditor to go and configure one sends them to a setting that
+        # is already correct.
+        assert "no model configured" not in answer.body.lower()
+        # A gateway with nothing listening is the transport case, so the auditor
+        # is told the attempts were spent and that trying again is worth it -
+        # which for once is real advice rather than a shrug.
+        assert "could not get through" in answer.body
+        assert "LLMRequestError" in answer.body
 
 
 class TestOneComplaintPerCause:

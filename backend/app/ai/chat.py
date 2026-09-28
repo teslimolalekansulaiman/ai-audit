@@ -64,6 +64,7 @@ from ..llm import (
     requires,
     tool_result,
 )
+from ..llm.reading import why_not_an_object
 from ..probes.spec import spec_language
 from . import prompts
 from .context import CaseContext, EvidenceRef
@@ -100,11 +101,94 @@ TOOLS_PER_LOOKUP = 4
 
 #: Said when no model answered. The case data is all reachable without one, and
 #: saying where is more use than saying that something failed.
-_NO_MODEL = (
-    "I could not reach a model to answer that. The case data is all here - the validation, "
-    "reconciliation and flags tabs show it directly - but there is no model configured to "
-    "talk about it."
+#: Where the case data is, said the same way whichever of the faults below
+#: stopped the answer. An auditor who cannot get an answer here still has a
+#: case to work, and nothing about the platform's trouble changes that.
+_ELSEWHERE = "The case data is all here - the validation, reconciliation and flags tabs show it directly."
+
+#: No model at all: the offline stand-in answered. The only one of the three
+#: that is about configuration, and the only one this sentence used to be true
+#: of - it was printed for all three, so a gateway error and a model that ran
+#: out of room both reported themselves as a platform nobody had set up. A
+#: report that names the wrong fault is worse than one that names none: it sends
+#: whoever reads it to a setting that is already correct.
+_NO_MODEL = f"There is no model configured to answer questions about a case. {_ELSEWHERE}"
+
+
+#: Exception types that mean the request never got an answer.
+#:
+#: Named rather than imported, because this module holds no provider knowledge
+#: and an adapter's exception classes are exactly that. The adapter normalises
+#: what it caught into `LLMRequestError`; these are the shapes a transport
+#: failure arrives in when something else raised first.
+_UNREACHED = frozenset(
+    {
+        "LLMRequestError",
+        "ConnectError",
+        "ConnectTimeout",
+        "ReadTimeout",
+        "WriteTimeout",
+        "PoolTimeout",
+        "TimeoutException",
+        "RemoteProtocolError",
+        "TransportError",
+    }
 )
+
+
+def _call_failed(kind: str) -> str:
+    """A model is configured and the call to it raised.
+
+    "A model is configured" rather than "I reached a model", because the two are
+    not the same and this covers both: a gateway that refused the request was
+    reached, and one that is not listening was not. What holds either way is that
+    something is configured - so this is a deployment's trouble to fix, and not
+    the empty configuration the old wording sent people to look for.
+
+    A transport failure says so and says to try again, because for once that is
+    real advice: the adapter has already made three attempts with a wait between
+    them, so a failure that survived those is either a gateway that is down or a
+    network that is not carrying - and the auditor's own next attempt is a
+    minute later, which is the one thing that might have changed.
+    """
+    if kind in _UNREACHED:
+        return (
+            f"I could not get through to the model - three attempts, none of them answered "
+            f"({kind}). Asking again in a minute is worth trying; if it keeps happening the "
+            f"gateway or the network is down rather than anything being misconfigured. "
+            f"{_ELSEWHERE}"
+        )
+    return (
+        f"A model is configured for this and the call to it failed ({kind}). That is this "
+        f"deployment's trouble rather than anything about this case. {_ELSEWHERE}"
+    )
+
+
+def _not_an_object(result: CompletionResult) -> str:
+    """A model answered, and not with something that could be read.
+
+    The reason comes from `why_not_an_object`, which separates an answer cut off
+    mid-sentence from a budget spent entirely on reasoning with nothing written -
+    two faults that arrive identically and are fixed in opposite directions. It
+    was built for the round's own hypotheses and the chat never used it, so every
+    one of these arrived here as "no model configured".
+    """
+    return (
+        f"A model answered but not in a shape I could read. {_ELSEWHERE}\n\n"
+        f"{why_not_an_object(result.text, result.finish_reason)}"
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _Failed:
+    """A completion call that raised, carrying the exception's type and no more.
+
+    The type, never the message: a gateway's error text quotes the request back,
+    and a question about a case carries the taxpayer's figures with it.
+    """
+
+    kind: str
+
 
 #: An arithmetic expression written out in a question, e.g. "1500000 * 0.15".
 #: Deliberately narrow: only what `check_arithmetic` can evaluate exactly.
@@ -267,7 +351,18 @@ async def ask(
             lookups=_lookups_line(offered, LOOKUPS_PER_QUESTION - looked),
             correction=correction,
         )
-        if result is None and available and not refused_tools:
+        if isinstance(result, _Failed) and available and not refused_tools:
+            # A raised call on the first request that carried tools. This is what
+            # a model rejecting the tools parameter looks like from here, and
+            # recovering from it comes before reporting it: the answer from the
+            # case data alone is worth more than a sentence about the failure.
+            #
+            # On `_Failed` rather than on None, which is what it was when a
+            # raised call and an absent model shared one return value. Separating
+            # them broke this until the tests said so - the recovery is the
+            # reason the distinction has to be made here rather than only at the
+            # point of reporting.
+            #
             # Once, and only for the first call that carried them: a model that
             # rejected the declaration will reject it every time, and asking
             # again with the same tools is a second failed call for one answer.
@@ -287,6 +382,8 @@ async def ask(
                 )
             )
             continue
+        if isinstance(result, _Failed):
+            return Answer(body=_call_failed(result.kind), tool_calls=tools.calls, unanswered=True)
         if result is None:
             return Answer(body=_NO_MODEL, tool_calls=tools.calls, unanswered=True)
 
@@ -305,6 +402,12 @@ async def ask(
 
         payload = _payload(result)
         if payload is None:
+            # A model answered and it could not be read. Which of the two ways
+            # that happens - cut off, or the whole budget spent thinking -
+            # decides what to change, and they are fixed in opposite directions.
+            return Answer(body=_not_an_object(result), tool_calls=tools.calls, unanswered=True)
+        if payload.get("stand_in"):
+            # The offline adapter. The one case that really is a configuration.
             return Answer(body=_NO_MODEL, tool_calls=tools.calls, unanswered=True)
 
         # What the model asked to have computed, before it answers.
@@ -327,7 +430,6 @@ async def ask(
             continue
 
         attempted += 1
-        body = _laid_out(payload)
         # The whole result of every call that worked, nested rows and all.
         # `check_numbers` walks it. Flattening one level here is what made the
         # guard reject the taxpayer's own declared figures: every tool that
@@ -335,18 +437,10 @@ async def ask(
         # the money is.
         allowed = [call.result for call in tools.calls if call.ok and call.result]
         retrieved = json.dumps([call.as_dict() for call in tools.calls], default=str, ensure_ascii=False)
-        report = (
-            check_numbers(body, context, extra=allowed)
-            # The tool results here as well. A figure the VAT return files in a
-            # VAT column is tax on the taxpayer's own declaration, and without
-            # this the guard judged it only by whatever the snapshot happened to
-            # carry under the same value - which refused an answer for calling
-            # the taxpayer's VAT "tax".
-            .merge(check_basis(body, context, extra=allowed))
-            .merge(check_references(body, context))
-            .merge(check_regulation(body, f"{shown}\n{retrieved}"))
-        )
-        if report.clean:
+        checked = _check(payload, context, allowed=allowed, shown=shown, retrieved=retrieved)
+
+        if checked.clean:
+            body = _body(checked.lead, checked.kept)
             return Answer(
                 body=body,
                 citations=_resolvable(payload.get("citations"), context),
@@ -356,13 +450,41 @@ async def ask(
                 prompt_version=prompts.CASE_CHAT.version,
             )
         if attempted == 1:
-            correction = prompts.CASE_CHAT_CORRECTION.format(problem=report.summary())
+            # A whole clean answer beats a salvaged one, so the retry comes first
+            # and gets every complaint, not only the ones that cost a point.
+            correction = prompts.CASE_CHAT_CORRECTION.format(problem=checked.whole().summary())
 
-    # Twice is enough. The auditor is told what was wrong with it rather than
-    # that something was, so they can see whether the platform is missing a
-    # figure the case really holds or the model reached for one it never had.
+    # Twice is enough, and what is left is shown rather than thrown away.
+    #
+    # It used to be all or nothing: one refused figure withheld the answer
+    # entirely, so a reply with four sound points and one bad percentage read the
+    # same as a reply that was wrong throughout, and an auditor learns from that
+    # to stop asking. A point is a claim that stands alone - that is what made it
+    # a point - so the ones that hold are shown and the ones that do not are
+    # named as missing.
+    #
+    # Declared, never quietly dropped. Four findings shown where there were five
+    # reads as the whole picture, and that omission would be this platform's own
+    # failure mode reached through the door marked helpfulness.
+    #
+    # The lead is different and is not salvageable. It is the answer; a lead
+    # resting on a figure that was refused has nothing underneath it, and showing
+    # its points beneath a sentence nobody may read would be worse than the
+    # refusal. There the whole thing goes, as before.
+    if checked.salvageable:
+        return Answer(
+            body=_body(checked.lead, checked.kept, _withheld(checked.dropped)),
+            citations=_resolvable(payload.get("citations"), context),
+            tool_calls=tools.calls,
+            # Answered: what is shown was checked and holds. The note says what
+            # is not there, which is the honest shape of a partial answer.
+            unanswered=False,
+            model=llm.model_for(ModelRole.CASE_CHAT).model,
+            prompt_version=prompts.CASE_CHAT.version,
+        )
+
     return Answer(
-        body=_refused(report, looked=looked, could_look=bool(offered)),
+        body=_refused(checked.whole(), looked=looked, could_look=bool(offered)),
         tool_calls=tools.calls,
         unanswered=True,
         model=llm.model_for(ModelRole.CASE_CHAT).model,
@@ -537,7 +659,7 @@ async def _complete(
     tools_offered: tuple[dict[str, Any], ...] = (),
     lookups: str = "",
     correction: str = "",
-) -> CompletionResult | None:
+) -> CompletionResult | _Failed | None:
     """One model call. Returns None when no model answered.
 
     Returns the result rather than a parsed object, because a turn that asked to
@@ -585,8 +707,9 @@ async def _complete(
                 prompt_version=prompts.CASE_CHAT.version,
             ),
         )
-    except Exception:
-        return None
+    except Exception as failure:
+        # The type is enough to act on and is safe to show; see `_Failed`.
+        return _Failed(type(failure).__name__)
     return result
 
 
@@ -602,6 +725,98 @@ POINT = "- "
 #: auditor is reading a list rather than an answer, and the lead said the thing
 #: that mattered.
 MAX_POINTS = 12
+
+
+@dataclass(frozen=True, slots=True)
+class _Checked:
+    """One drafted answer with each part judged on its own.
+
+    The lead and the points are checked separately because they can be salvaged
+    separately. A point is a claim that stands alone - that is what made it a
+    point - so one carrying a figure the case does not hold can be dropped while
+    its neighbours stand. The lead cannot: it is the answer, and an answer whose
+    own sentence rests on a figure that was refused has nothing left to show.
+    """
+
+    lead: str
+    kept: tuple[str, ...]
+    #: One report per dropped point, in the order they were written.
+    dropped: tuple[GuardReport, ...]
+    #: The lead's own report, clean or not.
+    lead_report: GuardReport
+
+    @property
+    def clean(self) -> bool:
+        return self.lead_report.clean and not self.dropped
+
+    @property
+    def salvageable(self) -> bool:
+        """Something survived worth showing.
+
+        A clean lead is the whole requirement. Every point may have gone and the
+        lead still answers the question - it is the sentence written to be read
+        on its own.
+        """
+        return self.lead_report.clean and bool(self.lead.strip())
+
+    def whole(self) -> GuardReport:
+        """Every complaint at once, for the correction and for the refusal."""
+        report = self.lead_report
+        for dropped in self.dropped:
+            report = report.merge(dropped)
+        return report
+
+
+def _check(
+    payload: dict[str, Any],
+    context: CaseContext,
+    *,
+    allowed: list[Any],
+    shown: str,
+    retrieved: str,
+) -> _Checked:
+    """The four guards over the lead and over each point, separately."""
+
+    def judge(text: str) -> GuardReport:
+        return (
+            check_numbers(text, context, extra=allowed)
+            # The tool results here as well. A figure the VAT return files in a
+            # VAT column is tax on the taxpayer's own declaration, and without
+            # this the guard judged it only by whatever the snapshot happened to
+            # carry under the same value - which refused an answer for calling
+            # the taxpayer's VAT "tax".
+            .merge(check_basis(text, context, extra=allowed))
+            .merge(check_references(text, context))
+            .merge(check_regulation(text, f"{shown}\n{retrieved}"))
+        )
+
+    lead = str(payload.get("answer", "")).strip()
+    kept: list[str] = []
+    dropped: list[GuardReport] = []
+    for point in _points(payload, lead):
+        report = judge(point)
+        if report.clean:
+            kept.append(point)
+        else:
+            dropped.append(report)
+    return _Checked(lead=lead, kept=tuple(kept), dropped=tuple(dropped), lead_report=judge(lead))
+
+
+def _withheld(dropped: tuple[GuardReport, ...]) -> str:
+    """The line that says something is missing from what follows.
+
+    Said rather than left out, and this is the whole reason point-level
+    withholding is honest. Four findings shown where there were five reads as
+    the complete picture, and an auditor acting on it has been misled by an
+    omission nobody declared - which is the failure the whole platform is built
+    against, arriving through the door marked helpfulness.
+    """
+    count = len(dropped)
+    what = "One point is" if count == 1 else f"{count} points are"
+    report = dropped[0]
+    for other in dropped[1:]:
+        report = report.merge(other)
+    return f"{what} not shown here. {report.explain()}"
 
 
 def _laid_out(payload: dict[str, Any]) -> str:
@@ -622,18 +837,39 @@ def _laid_out(payload: dict[str, Any]) -> str:
     dash it adds anyway would otherwise arrive doubled.
     """
     lead = str(payload.get("answer", "")).strip()
+    return _body(lead, _points(payload, lead))
+
+
+def _points(payload: dict[str, Any], lead: str) -> tuple[str, ...]:
+    """The points the model offered, cleaned and bounded, before any judging.
+
+    Separate from laying them out because each is judged on its own now, and a
+    point that fails is dropped rather than costing the answer. Reading them out
+    once, here, is what keeps the checker and the layout agreeing on what a point
+    is - the alternative was parsing them back out of the body they had been
+    joined into.
+    """
     raw = payload.get("points")
-    points = []
+    points: list[str] = []
     for item in raw if isinstance(raw, list) else []:
         text = _unmarked(str(item))
         if text and text != lead:
             points.append(text)
         if len(points) == MAX_POINTS:
             break
-    if not points:
-        return lead
-    listed = "\n".join(f"{POINT}{point}" for point in points)
-    return f"{lead}\n\n{listed}" if lead else listed
+    return tuple(points)
+
+
+def _body(lead: str, points: tuple[str, ...], note: str = "") -> str:
+    """The lead, the points and any note about what is missing, as one string.
+
+    The note goes last. A point that could not be shown is a caveat on what is
+    above it, and a caveat read before the thing it qualifies is read twice.
+    """
+    blocks = [block for block in (lead, "\n".join(f"{POINT}{point}" for point in points)) if block]
+    if note:
+        blocks.append(note)
+    return "\n\n".join(blocks)
 
 
 #: Leading bullet, dash, asterisk or number a model added of its own accord.
@@ -646,11 +882,13 @@ def _unmarked(text: str) -> str:
 
 
 def _payload(result: CompletionResult) -> dict[str, Any] | None:
-    """The object the model answered with, or None when it did not answer one."""
-    payload = parse_object(result.text)
-    if payload is None or payload.get("stand_in"):
-        return None
-    return payload
+    """The object the model answered with, or None when it did not answer one.
+
+    A stand-in answer is not None: it parses, and it says which adapter produced
+    it. Collapsing the two here is what let "no model configured" be printed for
+    a model that had answered - the caller reads `stand_in` itself now.
+    """
+    return parse_object(result.text)
 
 
 def _lookups_line(offered: tuple[dict[str, Any], ...], left: int) -> str:
