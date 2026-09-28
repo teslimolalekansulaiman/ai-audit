@@ -51,7 +51,7 @@ from ..investigation.models import (
     TaxpayerRequest,
     VatReturnBox,
 )
-from ..probes.spec import Probe, SpecError, spec_language
+from ..probes.spec import Probe, ProbeField, ProbeShape, SpecError, spec_language
 from .context import Basis
 from .regulation import RegulationSource, null_source
 
@@ -311,8 +311,74 @@ async def _measure(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
         "covers": result.metrics.get("covers", ""),
         "against_covers": result.metrics.get("against_covers", ""),
         "period_warning": result.metrics.get("period_warning", ""),
+        # What the figures above measure, where the column summed settles it.
+        # See `_measured_bases`.
+        **_measured_bases(probe),
         "stored": False,
     }
+
+
+#: What a column is, where the column itself settles it.
+#:
+#: Stated by the producer, which here is the engine: it summed a named column of
+#: a named document, and `vat_charged` is the VAT while `amount_excl_vat` is the
+#: consideration it was charged on. That is the column's definition and not its
+#: name - reading a basis off a name is what `Basis` forbids, and `measure` is
+#: the only thing in a position to say which column its own arithmetic read.
+#:
+#: TAX appears only where a column can be nothing else. The guard's asymmetry
+#: decides the rest: a consideration called tax overstates the taxpayer's
+#: exposure several fold, and a tax figure described too cautiously costs an
+#: adjective. So anything arguable is left unstated, which leaves the guard
+#: exactly as strict as it is today.
+_FIELD_BASIS: dict[str, Basis] = {
+    # VAT, and nothing else it could be.
+    ProbeField.VAT_CHARGED.value: Basis.TAX,
+    ProbeField.IMPORT_VAT.value: Basis.TAX,
+    ProbeField.NON_RECOVERABLE_AMOUNT.value: Basis.TAX,
+    # The consideration. `total_incl_vat` carries VAT inside it and is still not
+    # the tax, which is the only claim this makes.
+    ProbeField.AMOUNT_EXCL_VAT.value: Basis.BASE,
+    ProbeField.TOTAL_INCL_VAT.value: Basis.BASE,
+    ProbeField.CUSTOMS_VALUE.value: Basis.BASE,
+    # What moved through an account: neither the tax nor a base under it.
+    ProbeField.DEPOSIT_AMOUNT.value: Basis.MOVEMENT,
+    ProbeField.WITHDRAWAL_AMOUNT.value: Basis.MOVEMENT,
+    ProbeField.RUNNING_BALANCE.value: Basis.MOVEMENT,
+    # Named and deliberately unstated. Customs duty is a tax and is not VAT, so
+    # calling it tax here would overstate a VAT exposure. A trial balance column
+    # is whatever its account is, which the column cannot say.
+    ProbeField.CUSTOMS_DUTY.value: Basis.UNSTATED,
+    ProbeField.OPENING_DEBIT.value: Basis.UNSTATED,
+    ProbeField.OPENING_CREDIT.value: Basis.UNSTATED,
+    ProbeField.PERIOD_DEBIT.value: Basis.UNSTATED,
+    ProbeField.PERIOD_CREDIT.value: Basis.UNSTATED,
+    ProbeField.CLOSING_DEBIT.value: Basis.UNSTATED,
+    ProbeField.CLOSING_CREDIT.value: Basis.UNSTATED,
+}
+
+#: Shapes whose `measured` is the summed column itself rather than something
+#: derived from it. A share is a ratio and a count is a count; neither is money,
+#: and labelling either would put a basis on a number that has none.
+_SUMS_ITS_COLUMN = frozenset({ProbeShape.SUM})
+
+
+def _measured_bases(probe: Probe) -> dict[str, Any]:
+    """`measures` for a probe's own figures, or nothing where none applies.
+
+    This is the gap that refused an answer twice. `check_basis` matches a figure
+    by value against whatever the snapshot says that value measures, and a rule
+    result carries its amount under no basis at all - so a model that measured
+    output VAT, got a figure and called it tax was told the case does not record
+    it as tax. It was the engine's own sum of the VAT column.
+    """
+    basis = _FIELD_BASIS.get(getattr(probe.measure, "value", ""))
+    if basis is None:
+        return {}
+    measures: dict[str, str] = {"amount_matched": basis.value}
+    if probe.shape in _SUMS_ITS_COLUMN:
+        measures["measured"] = basis.value
+    return {"measures": measures}
 
 
 async def _sample_rows(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
