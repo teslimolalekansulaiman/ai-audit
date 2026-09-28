@@ -32,7 +32,12 @@ from . import populations
 from .counterparty import COUNTERPARTY_QUESTION_KEY
 from .enums import GroupDecision
 from .populations import Population
-from .questions import COHERENCE_QUESTION_KEY, DEDUCTIBILITY_QUESTION_KEY, RECEIPT_QUESTION_KEY
+from .questions import (
+    COHERENCE_QUESTION_KEY,
+    DEDUCTIBILITY_QUESTION_KEY,
+    GOODS_QUESTION_KEY,
+    RECEIPT_QUESTION_KEY,
+)
 
 #: Where every citation below comes from, recorded so the transcription can be
 #: checked against its source rather than taken on trust.
@@ -177,6 +182,30 @@ _SETTLE = (
     ),
 )
 
+#: What an auditor can say about an imported line, and what each answer buys.
+#:
+#: No finding among them, and that is not an oversight: saying what goods were
+#: settles no question about tax. It decides which comparison the line belongs
+#: to, and the comparison is where a question is raised.
+_GOODS = (
+    Answer(
+        "ENGAGES",
+        "Goods of a kind the books should show",
+        "Placed under its kind, and counted into the comparison that reads that kind.",
+    ),
+    Answer(
+        "NOT_ENGAGED",
+        "Not goods - freight, duty or a service",
+        "Left out of the goods comparisons, which is what stops it moving a figure it is not part of.",
+    ),
+    Answer(
+        "UNCLEAR",
+        "Could not tell",
+        "Counted into no kind, and reported as value the comparison could not place.",
+    ),
+)
+
+
 _COHERENT = (
     Answer(
         "ENGAGES",
@@ -301,13 +330,34 @@ def rules() -> tuple[ReadingRule, ...]:
         decisions=(GroupDecision.REQUEST_INFORMATION, GroupDecision.DISREGARD),
     )
 
-    def imported(population: populations.Population) -> tuple[Question, ...]:
-        """The same two questions, put to a regime's declarations.
+    goods = Question(
+        key=GOODS_QUESTION_KEY,
+        asking="What the goods were, so the books can be asked where they landed",
+        population=None,
+        feeds="The fixed-asset comparison on the Reconciliation tab, and the stock ones beside it",
+        answers=_GOODS,
+        # No finding, because this answers nothing about tax. Machinery, raw
+        # materials and goods for resale arrive through the same column and
+        # belong against three different parts of the ledger; which one a line
+        # belongs to is what the comparisons need, and a difference *there* is
+        # where a question gets raised.
+        decisions=(GroupDecision.REQUEST_INFORMATION, GroupDecision.DISREGARD),
+    )
 
-        Both, because the rule states both: Article 50 blocks the input tax on
+    def imported(population: populations.Population) -> tuple[Question, ...]:
+        """The three questions put to a regime's declarations.
+
+        Two because the rule states two: Article 50 blocks the input tax on
         what it reaches, and Article 49 raises an observation where the nature
         of the purchase is not reflected in the sales. One reading settling
         both would make an auditor answer two questions with one button.
+
+        The third is not about tax at all. It asks what the goods *were*, which
+        is the fact the comparisons against the books need and the file does
+        not state: machinery, raw materials and stock arrive through the same
+        column and belong against three different parts of the ledger. It has
+        been an unsatisfiable precondition on `BOOKS_FIXED_ASSETS` since the
+        catalogue was written, so that comparison has never run.
         """
         return (
             replace(
@@ -316,6 +366,7 @@ def rules() -> tuple[ReadingRule, ...]:
                 feeds="IMP-BLK-001, the Article 50 finding on the imports",
             ),
             replace(coherent, population=population),
+            replace(goods, population=population),
         )
 
     return (

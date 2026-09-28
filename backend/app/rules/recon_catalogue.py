@@ -695,7 +695,10 @@ _BOOKS: tuple[ReconSpec, ...] = (
     ReconSpec(
         kind=ReconciliationKind.BOOKS_FIXED_ASSETS,
         title="Capital imports against fixed-asset movement in the books",
-        availability=ReconciliationAvailability.PARTIAL,
+        # READY since the goods question exists. It was PARTIAL and could never
+        # become anything else: GOODS_CLASSIFIED returned False on every case,
+        # so this comparison was declared, listed, and had never once run.
+        availability=ReconciliationAvailability.READY,
         requires=frozenset({DatasetKind.CUSTOMS_IMPORT, DatasetKind.TRIAL_BALANCE}),
         why="Whether imported capital equipment reached the asset records.",
         means=(

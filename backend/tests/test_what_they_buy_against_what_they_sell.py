@@ -70,14 +70,24 @@ class TestTheScheduleIsCoveredWhereItCanBe:
             rule = next(r for r in readings.rules() if r.number == number)
             assert rule.article == "Articles 50 and 49"
 
-    def test_the_import_rules_ask_both_questions(self):
-        """One button for both would have an auditor settle two things at
-        once, and they have different answers and different outcomes."""
+    def test_the_import_rules_ask_every_question_separately(self):
+        """One button for several would have an auditor settle them at once,
+        and they have different answers and different outcomes.
+
+        Three now. The two the rule states - Article 50 blocks the input tax on
+        what it reaches, Article 49 raises an observation where the purchases do
+        not reflect the sales - and a third that is about tax at all: what the
+        goods *were*, which is what the comparisons against the books need and
+        the declaration does not state.
+        """
+        from app.investigation.questions import GOODS_QUESTION_KEY
+
         for number in ("24", "26"):
             rule = next(r for r in readings.rules() if r.number == number)
             assert [q.key for q in rule.questions] == [
                 DEDUCTIBILITY_QUESTION_KEY,
                 COHERENCE_QUESTION_KEY,
+                GOODS_QUESTION_KEY,
             ]
 
     def test_the_two_import_rules_read_different_rows(self):
@@ -394,10 +404,10 @@ class TestTheScreenAndTheRoutes:
         assert got.status_code == 200
         assert [rule["number"] for rule in got.json()["rules"]] == ["15", "16", "22", "24", "26"]
 
-    async def test_a_rule_that_asks_twice_carries_two_questions(self, client, case_id):
+    async def test_a_rule_that_asks_more_than_once_carries_each_question(self, client, case_id):
         got = await client.get(f"/api/cases/{case_id}/investigation/readings")
         rules = {rule["number"]: rule for rule in got.json()["rules"]}
-        assert len(rules["24"]["questions"]) == 2
+        assert len(rules["24"]["questions"]) == 3
         assert len(rules["15"]["questions"]) == 1
 
     async def test_each_question_names_the_rows_it_reads(self, client, case_id):

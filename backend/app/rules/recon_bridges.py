@@ -24,9 +24,10 @@ from decimal import Decimal
 from ..domain.accounts import AccountRole
 from ..domain.money import ZERO, quantise
 from ..domain.vat_return import OUTPUT_VAT_BOXES, TOTAL_COMPONENTS
+from ..investigation import goods
 from ..investigation.bank_accounts import normalise as normalise_account
 from ..investigation.enums import DatasetKind, ExplanationCategory, ReconciliationKind
-from ..investigation.questions import EXCLUSION_LABELS, STATED_EXCLUSIONS
+from ..investigation.questions import EXCLUSION_LABELS, GOODS_QUESTION_KEY, STATED_EXCLUSIONS
 from ..investigation.questions import RECEIPT_QUESTION_KEY as RECEIPT_QUESTION
 from .recon_runner import builds
 from .reconciliation import (
@@ -788,6 +789,74 @@ def books_net_vat(ctx: RuleContext) -> Bridge | None:
         declared_source="VAT return, net VAT due or reclaimable",
         reconstructed_source=source,
     )
+
+
+@builds(ReconciliationKind.BOOKS_FIXED_ASSETS)
+def books_fixed_assets(ctx: RuleContext) -> Bridge | None:
+    """Capital goods imported against what the books added to fixed assets.
+
+    Declared in the catalogue since it was written and never once run: it is
+    gated on `GOODS_CLASSIFIED`, and until the goods question existed that
+    precondition returned False on every case. The gate was right. Machinery,
+    raw materials and stock arrive through the same column of the same file,
+    and a comparison that put *all* imports against fixed assets would report
+    a manufacturer's entire raw-material spend as assets nobody capitalised.
+
+    So the question is asked of the declarations first - what were these goods -
+    and only the lines an auditor has agreed are capital equipment reach this.
+
+    The direction that matters is one way. Assets bought at home are additions
+    with no import behind them, so additions above the imports are ordinary and
+    named as such; imports of capital equipment *above* what the books
+    capitalised are the case worth asking about, because the tax was recovered
+    on something the books did not record as an asset.
+    """
+    ledger, imports = ctx.ledger(), ctx.imports()
+    if ledger is None or imports is None:
+        return None
+
+    assets = ledger.by_role(AccountRole.FIXED_ASSETS)
+    additions = _one_side(assets, debit=True)
+    if additions is None:
+        return None
+
+    capital, unplaced = ZERO, ZERO
+    for line in imports.lines:
+        value = line.customs_value or ZERO
+        if not value:
+            continue
+        read = ctx.reading(GOODS_QUESTION_KEY, line.description)
+        placed = getattr(read, "engaged_under", "") if read is not None else ""
+        if placed == goods.CAPITAL_EQUIPMENT:
+            capital += value
+        elif read is None or getattr(read, "is_unclear", True):
+            unplaced += value
+
+    bridge = Bridge(
+        kind=ReconciliationKind.BOOKS_FIXED_ASSETS,
+        label="Capital goods imported against additions to fixed assets",
+        declared=quantise(capital),
+        reconstructed=quantise(additions),
+        declared_source=(
+            "Import declarations whose goods an auditor confirmed as capital equipment, at the "
+            "value customs assessed"
+        ),
+        reconstructed_source=(f"Trial balance, {len(assets)} fixed asset account(s), debits for the period"),
+    )
+    if unplaced:
+        # Rule 2 of this codebase, on the face of the comparison. Value whose
+        # kind nobody has agreed is not capital and is not *not* capital, and a
+        # difference read without knowing how much of the population was never
+        # placed is a difference read against a number that could still move.
+        bridge.items.append(
+            BridgeItem(
+                ExplanationCategory.CLASSIFICATION,
+                "Imported value whose kind has not been settled, which could still fall either side",
+                -quantise(unplaced),
+                "Import declarations, goods not yet classified or read as unclear",
+            )
+        )
+    return bridge
 
 
 @builds(ReconciliationKind.BOOKS_INVENTORY)

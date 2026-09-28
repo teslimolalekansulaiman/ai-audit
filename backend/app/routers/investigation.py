@@ -1491,7 +1491,7 @@ async def _asking(session, case_id: uuid.UUID, number: str, key: str):
     readings are shared - one answer per wording, whichever rule wanted it -
     while the rows are not.
     """
-    from ..investigation import coherence, deductibility
+    from ..investigation import coherence, deductibility, goods
 
     rule = next((r for r in readings_service.rules() if r.number == str(number)), None)
     question = next((q for q in rule.questions if q.key == key), None) if rule is not None else None
@@ -1500,11 +1500,16 @@ async def _asking(session, case_id: uuid.UUID, number: str, key: str):
             http_status.HTTP_404_NOT_FOUND,
             f"Rule {number} asks no question under {key!r} that this screen settles.",
         )
-    criteria = (
-        await coherence.asked_of(session, case_id)
-        if key == coherence.COHERENCE_QUESTION_KEY
-        else deductibility.DEDUCTIBILITY_QUESTION
-    )
+    # Which criteria the key stands for. Rule 16's are built from the
+    # taxpayer's own activities and the other two are fixed, so this is a
+    # lookup rather than a registry - three entries, and a fourth would be the
+    # point to make it one.
+    if key == coherence.COHERENCE_QUESTION_KEY:
+        criteria = await coherence.asked_of(session, case_id)
+    elif key == goods.GOODS_QUESTION_KEY:
+        criteria = goods.GOODS_QUESTION
+    else:
+        criteria = deductibility.DEDUCTIBILITY_QUESTION
     return question, criteria
 
 

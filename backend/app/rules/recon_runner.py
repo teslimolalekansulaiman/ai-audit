@@ -41,7 +41,7 @@ from ..investigation.enums import (
     ReconciliationKind,
     ReconciliationStatus,
 )
-from ..investigation.questions import RECEIPT_QUESTION_KEY
+from ..investigation.questions import GOODS_QUESTION_KEY, RECEIPT_QUESTION_KEY
 from .recon_catalogue import CATALOGUE, Blocker, Precondition, ReconSpec
 from .reconciliation import Bridge
 from .registry import RuleContext
@@ -189,8 +189,15 @@ def _met(ctx: RuleContext, condition: Precondition) -> bool:
         # useful answer than silence and a more honest one than a figure that
         # quietly assumed what the unread lines were.
         return bool(ctx.receipt_readings.get(RECEIPT_QUESTION_KEY))
-    # TREATMENTS_CONFIRMED, RESTRICTED_IDENTIFIED, GOODS_CLASSIFIED. Each needs
-    # a semantic classification this platform does not perform yet. They are
+    if condition.key == "GOODS_CLASSIFIED":
+        # Met on the same terms as the receipts: once an auditor has agreed at
+        # least one reading, not once every wording is agreed. What has not
+        # been placed is reported as value the comparison could not attribute,
+        # which is a more useful answer than silence and a more honest one than
+        # a figure that quietly assumed what the unread lines were.
+        return bool(ctx.receipt_readings.get(GOODS_QUESTION_KEY))
+    # TREATMENTS_CONFIRMED and RESTRICTED_IDENTIFIED. Both need a semantic
+    # classification this platform does not perform yet. They are
     # declared rather than omitted so the screen can
     # say which analysis is missing, and they must never become a document
     # request.

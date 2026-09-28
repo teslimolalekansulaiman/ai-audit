@@ -67,6 +67,22 @@ LIMB_QUESTION_KEY = "PR-BLK-LIMB"
 #: state. The limb is the citation; this is the shape of the population under it.
 NON_BUSINESS_QUESTION_KEY = "PR-BLK-G"
 
+#: Rules 24 and 26 - what the imported goods were, so a comparison knows which
+#: part of the books they should have landed in.
+#:
+#: Machinery, raw materials and goods for resale arrive through the same column
+#: of the same file and belong against three different parts of the ledger.
+#: `GOODS_CLASSIFIED` has been an unsatisfiable precondition since the
+#: reconciliation catalogue was written, and `BOOKS_FIXED_ASSETS` is gated on
+#: it - so that comparison has never run on any case.
+#:
+#: A third question of the import declarations rather than a fourth label on
+#: the two they already carry. What a line *is* and whether Article 50 reaches
+#: it are different questions of the same words: a forklift is capital and
+#: entirely deductible, and a reading stored under one key would answer the
+#: other with the wrong verdict.
+GOODS_QUESTION_KEY = "IMP-GOODS"
+
 
 # ------------------------------------------- what rule 22 takes out, and why
 #
@@ -112,6 +128,7 @@ __all__ = [
     "LIMB_QUESTION_KEY",
     "EXCLUSION_LABELS",
     "FINANCING",
+    "GOODS_QUESTION_KEY",
     "INTERNAL_TRANSFER",
     "NON_BUSINESS_QUESTION_KEY",
     "OTHER_NON_SUPPLY",
