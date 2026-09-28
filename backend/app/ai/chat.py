@@ -430,7 +430,6 @@ async def ask(
             continue
 
         attempted += 1
-        body = _laid_out(payload)
         # The whole result of every call that worked, nested rows and all.
         # `check_numbers` walks it. Flattening one level here is what made the
         # guard reject the taxpayer's own declared figures: every tool that
@@ -438,18 +437,10 @@ async def ask(
         # the money is.
         allowed = [call.result for call in tools.calls if call.ok and call.result]
         retrieved = json.dumps([call.as_dict() for call in tools.calls], default=str, ensure_ascii=False)
-        report = (
-            check_numbers(body, context, extra=allowed)
-            # The tool results here as well. A figure the VAT return files in a
-            # VAT column is tax on the taxpayer's own declaration, and without
-            # this the guard judged it only by whatever the snapshot happened to
-            # carry under the same value - which refused an answer for calling
-            # the taxpayer's VAT "tax".
-            .merge(check_basis(body, context, extra=allowed))
-            .merge(check_references(body, context))
-            .merge(check_regulation(body, f"{shown}\n{retrieved}"))
-        )
-        if report.clean:
+        checked = _check(payload, context, allowed=allowed, shown=shown, retrieved=retrieved)
+
+        if checked.clean:
+            body = _body(checked.lead, checked.kept)
             return Answer(
                 body=body,
                 citations=_resolvable(payload.get("citations"), context),
@@ -459,13 +450,41 @@ async def ask(
                 prompt_version=prompts.CASE_CHAT.version,
             )
         if attempted == 1:
-            correction = prompts.CASE_CHAT_CORRECTION.format(problem=report.summary())
+            # A whole clean answer beats a salvaged one, so the retry comes first
+            # and gets every complaint, not only the ones that cost a point.
+            correction = prompts.CASE_CHAT_CORRECTION.format(problem=checked.whole().summary())
 
-    # Twice is enough. The auditor is told what was wrong with it rather than
-    # that something was, so they can see whether the platform is missing a
-    # figure the case really holds or the model reached for one it never had.
+    # Twice is enough, and what is left is shown rather than thrown away.
+    #
+    # It used to be all or nothing: one refused figure withheld the answer
+    # entirely, so a reply with four sound points and one bad percentage read the
+    # same as a reply that was wrong throughout, and an auditor learns from that
+    # to stop asking. A point is a claim that stands alone - that is what made it
+    # a point - so the ones that hold are shown and the ones that do not are
+    # named as missing.
+    #
+    # Declared, never quietly dropped. Four findings shown where there were five
+    # reads as the whole picture, and that omission would be this platform's own
+    # failure mode reached through the door marked helpfulness.
+    #
+    # The lead is different and is not salvageable. It is the answer; a lead
+    # resting on a figure that was refused has nothing underneath it, and showing
+    # its points beneath a sentence nobody may read would be worse than the
+    # refusal. There the whole thing goes, as before.
+    if checked.salvageable:
+        return Answer(
+            body=_body(checked.lead, checked.kept, _withheld(checked.dropped)),
+            citations=_resolvable(payload.get("citations"), context),
+            tool_calls=tools.calls,
+            # Answered: what is shown was checked and holds. The note says what
+            # is not there, which is the honest shape of a partial answer.
+            unanswered=False,
+            model=llm.model_for(ModelRole.CASE_CHAT).model,
+            prompt_version=prompts.CASE_CHAT.version,
+        )
+
     return Answer(
-        body=_refused(report, looked=looked, could_look=bool(offered)),
+        body=_refused(checked.whole(), looked=looked, could_look=bool(offered)),
         tool_calls=tools.calls,
         unanswered=True,
         model=llm.model_for(ModelRole.CASE_CHAT).model,
@@ -708,6 +727,98 @@ POINT = "- "
 MAX_POINTS = 12
 
 
+@dataclass(frozen=True, slots=True)
+class _Checked:
+    """One drafted answer with each part judged on its own.
+
+    The lead and the points are checked separately because they can be salvaged
+    separately. A point is a claim that stands alone - that is what made it a
+    point - so one carrying a figure the case does not hold can be dropped while
+    its neighbours stand. The lead cannot: it is the answer, and an answer whose
+    own sentence rests on a figure that was refused has nothing left to show.
+    """
+
+    lead: str
+    kept: tuple[str, ...]
+    #: One report per dropped point, in the order they were written.
+    dropped: tuple[GuardReport, ...]
+    #: The lead's own report, clean or not.
+    lead_report: GuardReport
+
+    @property
+    def clean(self) -> bool:
+        return self.lead_report.clean and not self.dropped
+
+    @property
+    def salvageable(self) -> bool:
+        """Something survived worth showing.
+
+        A clean lead is the whole requirement. Every point may have gone and the
+        lead still answers the question - it is the sentence written to be read
+        on its own.
+        """
+        return self.lead_report.clean and bool(self.lead.strip())
+
+    def whole(self) -> GuardReport:
+        """Every complaint at once, for the correction and for the refusal."""
+        report = self.lead_report
+        for dropped in self.dropped:
+            report = report.merge(dropped)
+        return report
+
+
+def _check(
+    payload: dict[str, Any],
+    context: CaseContext,
+    *,
+    allowed: list[Any],
+    shown: str,
+    retrieved: str,
+) -> _Checked:
+    """The four guards over the lead and over each point, separately."""
+
+    def judge(text: str) -> GuardReport:
+        return (
+            check_numbers(text, context, extra=allowed)
+            # The tool results here as well. A figure the VAT return files in a
+            # VAT column is tax on the taxpayer's own declaration, and without
+            # this the guard judged it only by whatever the snapshot happened to
+            # carry under the same value - which refused an answer for calling
+            # the taxpayer's VAT "tax".
+            .merge(check_basis(text, context, extra=allowed))
+            .merge(check_references(text, context))
+            .merge(check_regulation(text, f"{shown}\n{retrieved}"))
+        )
+
+    lead = str(payload.get("answer", "")).strip()
+    kept: list[str] = []
+    dropped: list[GuardReport] = []
+    for point in _points(payload, lead):
+        report = judge(point)
+        if report.clean:
+            kept.append(point)
+        else:
+            dropped.append(report)
+    return _Checked(lead=lead, kept=tuple(kept), dropped=tuple(dropped), lead_report=judge(lead))
+
+
+def _withheld(dropped: tuple[GuardReport, ...]) -> str:
+    """The line that says something is missing from what follows.
+
+    Said rather than left out, and this is the whole reason point-level
+    withholding is honest. Four findings shown where there were five reads as
+    the complete picture, and an auditor acting on it has been misled by an
+    omission nobody declared - which is the failure the whole platform is built
+    against, arriving through the door marked helpfulness.
+    """
+    count = len(dropped)
+    what = "One point is" if count == 1 else f"{count} points are"
+    report = dropped[0]
+    for other in dropped[1:]:
+        report = report.merge(other)
+    return f"{what} not shown here. {report.explain()}"
+
+
 def _laid_out(payload: dict[str, Any]) -> str:
     """The lead and the points as one body, laid out here rather than by a model.
 
@@ -726,18 +837,39 @@ def _laid_out(payload: dict[str, Any]) -> str:
     dash it adds anyway would otherwise arrive doubled.
     """
     lead = str(payload.get("answer", "")).strip()
+    return _body(lead, _points(payload, lead))
+
+
+def _points(payload: dict[str, Any], lead: str) -> tuple[str, ...]:
+    """The points the model offered, cleaned and bounded, before any judging.
+
+    Separate from laying them out because each is judged on its own now, and a
+    point that fails is dropped rather than costing the answer. Reading them out
+    once, here, is what keeps the checker and the layout agreeing on what a point
+    is - the alternative was parsing them back out of the body they had been
+    joined into.
+    """
     raw = payload.get("points")
-    points = []
+    points: list[str] = []
     for item in raw if isinstance(raw, list) else []:
         text = _unmarked(str(item))
         if text and text != lead:
             points.append(text)
         if len(points) == MAX_POINTS:
             break
-    if not points:
-        return lead
-    listed = "\n".join(f"{POINT}{point}" for point in points)
-    return f"{lead}\n\n{listed}" if lead else listed
+    return tuple(points)
+
+
+def _body(lead: str, points: tuple[str, ...], note: str = "") -> str:
+    """The lead, the points and any note about what is missing, as one string.
+
+    The note goes last. A point that could not be shown is a caveat on what is
+    above it, and a caveat read before the thing it qualifies is read twice.
+    """
+    blocks = [block for block in (lead, "\n".join(f"{POINT}{point}" for point in points)) if block]
+    if note:
+        blocks.append(note)
+    return "\n\n".join(blocks)
 
 
 #: Leading bullet, dash, asterisk or number a model added of its own accord.
