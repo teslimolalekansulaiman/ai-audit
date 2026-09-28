@@ -151,14 +151,14 @@ export function ResponsePanel({ caseId, refreshKey = 0, onChanged }: ResponsePan
                 Open the decision
               </button>
             ) : null}
-            {clock.state === 'FIRST_REMINDER_DUE' || clock.state === 'SECOND_REMINDER_DUE' ? (
+            {clock.state === 'RUNG_DUE' ? (
               <button
                 type="button"
                 className="btn-primary"
                 disabled={busy}
                 onClick={() => void run(() => draftReminder(caseId, clock.requestId))}
               >
-                Draft {clock.state === 'FIRST_REMINDER_DUE' ? 'first' : 'second'} reminder
+                Draft {clock.rungLabel.toLowerCase()}
               </button>
             ) : null}
             {clock.days !== null ? (

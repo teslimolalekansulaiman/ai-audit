@@ -26,6 +26,7 @@ from enum import StrEnum
 
 from ..domain.documents import DocumentKind
 from .enums import CorrespondenceType
+from .sla import AUDIENCE_LABELS, Audience, Tone
 
 #: Terms that belong to the internal investigation and must never reach a
 #: taxpayer letter. Checked, not merely intended - see `internal_leaks`.
@@ -526,10 +527,17 @@ def compose_completeness_follow_up(
     )
 
 
-#: What a reminder is called, by number. Two rather than a generated ordinal,
-#: because the standard has two rungs and a third reminder is not a thing this
-#: platform sends - at that point the auditor is asked to decide instead.
-_REMINDER_NAMES: dict[int, str] = {1: "Reminder", 2: "Second reminder"}
+def _salutation(case: CaseHeader, audience: Audience) -> str:
+    """Who the letter opens to.
+
+    The taxpayer's own name where it goes to the company. An executive letter
+    goes to a person whose name this platform does not hold - it holds a company
+    and an audit - so it addresses the office rather than inventing a name, and
+    the auditor puts theirs in when they send it.
+    """
+    if audience is Audience.TAXPAYER:
+        return f"Dear {case.taxpayer_name},"
+    return f"To {AUDIENCE_LABELS[audience]}, {case.taxpayer_name},"
 
 
 def compose_reminder(
@@ -537,6 +545,9 @@ def compose_reminder(
     lines: list[ChaseLine],
     *,
     number: int,
+    name: str = "",
+    tone: Tone = Tone.GENTLE,
+    audience: Audience = Audience.TAXPAYER,
     request_number: str = "",
     request_sent_on: date | None = None,
     previous_reminders: Sequence[tuple[int, date]] = (),
@@ -552,32 +563,42 @@ def compose_reminder(
     this process, and the list here is computed at the moment of drafting.
 
     Two things separate this from a plain follow-up. It knows which rung of the
-    standard it is answering, so the letter can say that the first reminder went
-    out on a date and went unanswered - a fact the taxpayer can check and
-    dispute. And from the second rung it carries the taxpayer's obligation to
-    cooperate, quoted from what the retrieval returned.
+    ladder it is answering, so the letter can say that the earlier letters went
+    out on given dates and went unanswered - facts the taxpayer can check and
+    dispute. And from the escalation rungs it carries the taxpayer's obligation
+    to cooperate, quoted from what the retrieval returned.
 
-    Three rules the wording keeps:
+    The tone decides how it reads, not the number. A gentle reminder assumes the
+    first letter reached the wrong mailbox; an escalation says what happens if
+    nothing arrives; an executive letter is addressed to somebody who was not
+    party to the correspondence and has to be told what it concerns before being
+    told it is late. Keyed on the tone rather than on the rung because the ladder
+    is configuration - a department that drops a rung would otherwise silently
+    change which letter gets the provisions.
+
+    Four rules the wording keeps:
 
     * **Nothing implies the day counts came from the Regulations.** The letter
       names dates, never intervals, because "you have had twenty days" next to a
       quoted provision reads as a statutory deadline and there is not one.
     * **The consequence is what the Regulations allow, not a threat.** The audit
-      may be concluded on the information available. No penalty is mentioned in
-      either reminder, because whether one arises is not settled by silence and
-      is not this letter's to assert.
+      may be concluded on the information available. No penalty is mentioned at
+      any rung, because whether one arises is not settled by silence and is not
+      this letter's to assert - not even in the letter to the chief executive,
+      where the temptation is greatest.
     * **A provision that was not retrieved does not appear.** Passing none
       leaves the letter with no such paragraph at all, rather than a heading
       over an apology.
+    * **An executive letter says what it is about before it says it is late.**
+      The recipient has not seen the request, the reminders, or the items. A
+      letter that opens by escalating at somebody who does not know what it
+      concerns is one the department has to explain afterwards.
     """
-    if number not in _REMINDER_NAMES:
-        raise ValueError(
-            f"A reminder is the first or the second against the standard; got {number}. "
-            "Past the second rung the auditor decides rather than writes again."
-        )
+    if number < 1:
+        raise ValueError(f"A rung is numbered from one; got {number}.")
 
     period = _period_phrase(case)
-    name = _REMINDER_NAMES[number]
+    name = name or f"Reminder {number}"
     subject = f"{name} - outstanding information, VAT audit {period}"
 
     reference = f"our information request {request_number}" if request_number else "our information request"
@@ -593,7 +614,27 @@ def compose_reminder(
     )
 
     blocks = [
-        Block("salutation", BlockKind.ASSERTION, f"Dear {case.taxpayer_name},"),
+        Block("salutation", BlockKind.ASSERTION, _salutation(case, audience)),
+    ]
+
+    # The context paragraph an executive letter opens with, and the ordinary
+    # letters do not need. Its reader has not seen the request, the reminders or
+    # the items, and escalating at somebody who does not yet know what the
+    # letter concerns is how a department ends up explaining itself afterwards.
+    if tone is Tone.EXECUTIVE:
+        blocks.append(
+            Block(
+                "context",
+                BlockKind.ASSERTION,
+                f"This letter concerns a VAT audit of {case.taxpayer_name} for the period "
+                f"{period}. Information requested for that audit has not been provided, and "
+                "earlier correspondence to the company has not resolved it. It is addressed to "
+                "you because of your position in the company, not because of anything you are "
+                "personally said to have done.",
+            )
+        )
+
+    blocks += [
         # An assertion, not framing: it states which letters went out and when,
         # and the taxpayer is entitled to check those dates against their own
         # record. A generator free to rephrase it is free to get them wrong.
@@ -627,7 +668,11 @@ def compose_reminder(
         )
     )
 
-    if number >= 2:
+    # Said from the escalation rungs on, and not before. At the first gentle
+    # reminder the likeliest cause is a letter that reached the wrong mailbox,
+    # and answering an administrative slip with a consequence spends the
+    # escalation that the later rungs need.
+    if tone is not Tone.GENTLE:
         blocks.append(
             Block(
                 "consequence",
@@ -655,6 +700,9 @@ def compose_reminder(
         provenance={
             "composed_from": "response_standard",
             "reminder_number": number,
+            "rung_name": name,
+            "tone": tone.value,
+            "audience": audience.value,
             "request_number": request_number,
             "request_sent_on": request_sent_on.isoformat() if request_sent_on else None,
             "previous_reminders": [sent.isoformat() for _, sent in sorted(previous_reminders)],

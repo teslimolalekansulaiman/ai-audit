@@ -56,6 +56,14 @@ class Model(BaseModel):
 
 
 # ------------------------------------------- the response clock, on a request
+class RungDueOut(Model):
+    """One rung of the ladder and the date it falls due."""
+
+    rung: int
+    label: str
+    due_on: date
+
+
 class ResponseClockOut(Model):
     """Where one request stands against the service standard.
 
@@ -77,10 +85,22 @@ class ResponseClockOut(Model):
     #: The date the letter itself gave the taxpayer, which the auditor may have
     #: set to anything. Never conflated with the rungs below.
     due_on: date | None
-    first_due_on: date | None
-    second_due_on: date | None
+    #: The whole ladder, in order: which rung, what it is called, when it falls
+    #: due. A screen showing only the next step cannot say what comes after it,
+    #: and what comes after an escalation to the taxpayer is a letter to their
+    #: finance officer - which an auditor weighing an extension needs to see.
+    rung_dates: list[RungDueOut]
     decision_due_on: date | None
     next_action_on: date | None
+    #: The rung this clock is about: the one now due, or the last one sent.
+    rung: int | None
+    rung_label: str
+    rung_tone: str
+    rung_audience: str
+    #: True where the rung now due writes to somebody the case does not hold an
+    #: address for, so the screen asks for one rather than composing a letter
+    #: with nowhere to send it.
+    needs_an_address: bool
 
     outstanding: int
     total: int
@@ -110,10 +130,16 @@ class ResponseClockOut(Model):
             field=clock.field,
             sent_on=clock.sent_on,
             due_on=clock.due_on,
-            first_due_on=clock.first_due_on,
-            second_due_on=clock.second_due_on,
+            rung_dates=[
+                RungDueOut(rung=number, label=label, due_on=due) for number, label, due in clock.rung_dates
+            ],
             decision_due_on=clock.decision_due_on,
             next_action_on=clock.next_action_on,
+            rung=clock.rung,
+            rung_label=clock.rung_label,
+            rung_tone=clock.rung_tone.value if clock.rung_tone else "",
+            rung_audience=clock.rung_audience.value if clock.rung_audience else "",
+            needs_an_address=clock.needs_an_address,
             outstanding=clock.outstanding,
             total=clock.total,
             reminders_sent=list(clock.reminders_sent),
@@ -2603,6 +2629,10 @@ class DraftReminderBody(BaseModel):
     #: agree without anybody retyping either.
     due_at: date | None = None
     auditor_note: str = ""
+    #: Where an executive rung's letter goes. Required for those rungs and
+    #: ignored on the rest: the taxpayer's own address is on the case, and a
+    #: finance officer's is not a fact this platform holds about a company.
+    recipient: str = ""
 
 
 class GrantExtensionBody(BaseModel):

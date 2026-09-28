@@ -13,7 +13,7 @@ from ..db import get_session
 from ..domain.status import CaseStatus
 from ..investigation import clocks
 from ..investigation.schemas import ResponseClockOut
-from ..investigation.sla import ACTIONABLE, ResponseState, Thresholds
+from ..investigation.sla import ACTIONABLE, Ladder, ResponseState
 from ..observability import build_traced_llm_service
 from ..schemas import (
     AuditCaseCreate,
@@ -34,8 +34,8 @@ async def _with_response(session: AsyncSession, cases: list) -> list[AuditCaseOu
     many round trips as it has rows, which is invisible on a developer's dozen
     cases and unusable on a real officer's.
     """
-    standard = Thresholds.configured()
-    headline = await clocks.headline(session, [case.id for case in cases], thresholds=standard)
+    standard = Ladder.configured()
+    headline = await clocks.headline(session, [case.id for case in cases], ladder=standard)
     described = standard.describe()
     return [
         services.serialize_case(

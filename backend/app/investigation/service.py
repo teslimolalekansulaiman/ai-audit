@@ -110,6 +110,7 @@ from .models import (
 )
 from .orchestrator import build_rule_context
 from .shapes import DrawnSplit, Stored, shapes_for, splits_for
+from .sla import AUDIENCE_LABELS, Ladder, Tone
 
 #: The document behind each parsed dataset, for reporting what is missing.
 _DATASET_DOCUMENTS = {dataset: kind for kind, dataset in DOCUMENT_TO_DATASET.items()}
@@ -4649,15 +4650,24 @@ async def draft_reminder(
     *,
     due_at: date | None = None,
     auditor_note: str = "",
+    #: Where an executive rung's letter goes. The auditor supplies it: a finance
+    #: officer's address is not a fact this platform holds about a company.
+    recipient: str = "",
     regulation: RegulationSource | None = None,
 ) -> tuple[Correspondence | None, str]:
-    """Drafts the reminder that is next due on one request.
+    """Drafts the letter for the rung that is next due on one request.
 
-    The number is derived rather than asked for. An auditor cannot send a
-    second reminder before a first, and a screen that let them pick would make
+    The rung is derived rather than asked for. An auditor cannot send the
+    escalation before the reminders, and a screen that let them pick would make
     that possible by mistyping; the next unsent rung is a fact the record
-    already holds. Past the second there is no third letter - the auditor is
-    asked to decide instead, which is the point of the standard.
+    already holds. Past the last rung there is no further letter - the auditor
+    is asked to decide instead, which is the point of the standard.
+
+    The two executive rungs go to somebody this platform holds no address for,
+    so ``recipient`` is required for them and refused with a reason where it is
+    missing. It is not asked for on the taxpayer rungs, whose address is on the
+    case: demanding one there would be asking the auditor to retype what the
+    platform already knows.
 
     Composed, never sent. It lands in the composer as a draft and travels the
     approval path every other letter travels. Nothing in this platform puts a
@@ -4687,12 +4697,18 @@ async def draft_reminder(
         # chasing against is one the taxpayer can dispute on its face.
         return None, standing.reason
 
+    ladder = Ladder.configured()
     sent = set(standing.reminders_sent)
-    number = 1 if 1 not in sent else 2 if 2 not in sent else None
-    if number is None:
+    step = next((rung for rung in ladder.rungs if rung.number not in sent), None)
+    if step is None:
         return None, (
-            "Both reminders have been sent on this request. What is left is the decision at the "
-            "end of the standard, which is the auditor's to make."
+            "Every rung of the escalation has been sent on this request. What is left is the "
+            "decision at the end of the standard, which is the auditor's to make."
+        )
+    if step.executive and not recipient.strip():
+        return None, (
+            f"{step.label} goes to {AUDIENCE_LABELS[step.audience]}, whose address is not on this "
+            "case. Supply one and the letter will be drafted."
         )
 
     result = await completeness.assess(session, case_id)
@@ -4705,17 +4721,24 @@ async def draft_reminder(
             "There is nothing outstanding to remind them of."
         )
 
-    # The first reminder carries no regulatory reference, and this is where
-    # that is decided rather than in the composer. At day 20 the likeliest
+    # A gentle reminder carries no regulatory reference, and this is where that
+    # is decided rather than in the composer. At the first rung the likeliest
     # cause is a letter that reached the wrong mailbox; opening a first chase
     # with a legal provision reads as a threat over an administrative slip, and
-    # spends the escalation that the second rung needs.
-    provisions = await _cooperation_provisions(regulation) if number >= 2 else []
+    # spends the escalation the later rungs need.
+    #
+    # Keyed on the tone rather than on the number, because the ladder is
+    # configuration: a department that drops a gentle rung would otherwise
+    # silently change which letter carries the provisions.
+    provisions = await _cooperation_provisions(regulation) if step.tone is not Tone.GENTLE else []
 
     draft = corr.compose_reminder(
         header,
         lines,
-        number=number,
+        number=step.number,
+        name=step.label,
+        tone=step.tone,
+        audience=step.audience,
         request_number=request.request_number,
         request_sent_on=standing.sent_on,
         previous_reminders=standing.reminders_on,
@@ -4731,7 +4754,8 @@ async def draft_reminder(
         round_number=None,
         request_id=request_id,
         due_at=due_at or standing.next_action_on,
-        reminder_number=number,
+        reminder_number=step.number,
+        recipient=recipient.strip(),
         # Superseding only an unsent draft of the same rung on the same
         # request. Two things it deliberately does not touch: the first
         # reminder, which was sent and is part of what the taxpayer was told,
@@ -4739,7 +4763,7 @@ async def draft_reminder(
         # request, and drafting for the second ask must not quietly discard the
         # letter still waiting to go on the first.
         supersede_filter=and_(
-            Correspondence.reminder_number == number,
+            Correspondence.reminder_number == step.number,
             Correspondence.request_id == request_id,
         ),
     )
@@ -5093,6 +5117,9 @@ async def _store_draft(
     outcome_id: uuid.UUID | None = None,
     due_at=None,
     reminder_number: int | None = None,
+    #: Where the letter goes, where the auditor named somewhere the case does
+    #: not already hold. Empty on everything addressed to the taxpayer.
+    recipient: str = "",
 ) -> Correspondence:
     """Writes a new version, marking any earlier unapproved draft superseded."""
     previous = (
@@ -5145,6 +5172,7 @@ async def _store_draft(
         status=CorrespondenceStatus.DRAFT,
         round_number=round_number,
         reminder_number=reminder_number,
+        recipient=recipient,
         version=version,
         subject=draft.subject,
         body=composition.body,

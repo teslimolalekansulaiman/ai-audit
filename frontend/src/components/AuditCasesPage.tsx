@@ -46,7 +46,7 @@ const CHIPS: { key: string; label: string; dot: string; match: (state: ResponseS
     key: 'reminder',
     label: 'Reminder due',
     dot: 'bg-amber-500',
-    match: (state) => state === 'FIRST_REMINDER_DUE' || state === 'SECOND_REMINDER_DUE',
+    match: (state) => state === 'RUNG_DUE',
   },
   {
     key: 'decision',

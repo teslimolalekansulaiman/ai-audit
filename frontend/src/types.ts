@@ -60,10 +60,12 @@ export const RESPONSE_STATES = [
   'SENT_DATE_UNKNOWN',
   'AWAITING',
   'PARTIAL',
-  'FIRST_REMINDER_DUE',
-  'FIRST_REMINDER_SENT',
-  'SECOND_REMINDER_DUE',
-  'SECOND_REMINDER_SENT',
+  // Which rung is on the clock, not in the state. The ladder is configured —
+  // two gentle reminders, an escalation, then the finance officer and the chief
+  // executive — and a state per rung would need a new value every time the
+  // department changed its mind about how many there are.
+  'RUNG_DUE',
+  'RUNG_SENT',
   'DECISION_DUE',
   'NON_RESPONSE_RECORDED',
   'RECEIVED',
@@ -71,12 +73,17 @@ export const RESPONSE_STATES = [
 
 export type ResponseState = (typeof RESPONSE_STATES)[number]
 
-/** The three rungs that put a job in front of the auditor, rather than a wait. */
-export const ACTIONABLE_RESPONSE_STATES: readonly ResponseState[] = [
-  'FIRST_REMINDER_DUE',
-  'SECOND_REMINDER_DUE',
-  'DECISION_DUE',
-]
+/** What kind of letter a rung sends, which is what its badge is coloured by. */
+export const RUNG_TONES = ['GENTLE', 'ESCALATION', 'EXECUTIVE'] as const
+export type RungTone = (typeof RUNG_TONES)[number] | ''
+
+/** Who a rung writes to. The two executive ones need an address the case does
+ *  not hold, which the auditor supplies when the letter is drafted. */
+export const RUNG_AUDIENCES = ['TAXPAYER', 'CFO', 'CEO'] as const
+export type RungAudience = (typeof RUNG_AUDIENCES)[number] | ''
+
+/** The states that put a job in front of the auditor, rather than a wait. */
+export const ACTIONABLE_RESPONSE_STATES: readonly ResponseState[] = ['RUNG_DUE', 'DECISION_DUE']
 
 export interface ResponseClock {
   requestId: string
@@ -95,10 +102,18 @@ export interface ResponseClock {
   sentOn: string | null
   /** What the letter told the taxpayer, which the rungs below do not depend on. */
   dueOn: string | null
-  firstDueOn: string | null
-  secondDueOn: string | null
+  /** Every rung and when it falls due, in order. */
+  rungDates: { rung: number; label: string; dueOn: string }[]
   decisionDueOn: string | null
   nextActionOn: string | null
+  /** The rung this clock is about: the one now due, or the last one sent. */
+  rung: number | null
+  rungLabel: string
+  rungTone: RungTone
+  rungAudience: RungAudience
+  /** True where the rung now due writes to somebody the case holds no address
+   *  for, so the composer asks for one rather than addressing nothing. */
+  needsAnAddress: boolean
   outstanding: number
   total: number
   remindersSent: number[]

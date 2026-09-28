@@ -22,11 +22,12 @@ from app.investigation.enums import (
     RequestStatus,
 )
 from app.investigation.models import Correspondence, RequestItem, TaxpayerRequest
-from app.investigation.sla import ResponseState, Thresholds
+from app.investigation.sla import Audience, Ladder, ResponseState, Tone
 
 pytestmark = pytest.mark.anyio
 
-STANDARD = Thresholds()
+#: The two-rung ladder every day count in this file was written against.
+STANDARD = Ladder.build([(20, Tone.GENTLE, Audience.TAXPAYER), (40, Tone.GENTLE, Audience.TAXPAYER)], 60)
 
 
 def _ago(days: int) -> datetime:
@@ -91,7 +92,7 @@ async def _reminder(
 
 
 async def _state(session, case_id) -> ResponseState | None:
-    found = await clocks.headline(session, [uuid.UUID(str(case_id))], thresholds=STANDARD)
+    found = await clocks.headline(session, [uuid.UUID(str(case_id))], ladder=STANDARD)
     clock = found.get(uuid.UUID(str(case_id)))
     return clock.state if clock else None
 
@@ -108,19 +109,19 @@ class TestWhatTheRowShows:
 
     async def test_past_the_first_threshold_a_reminder_is_due(self, session, case_id):
         await _request(session, case_id, sent_days_ago=25)
-        assert await _state(session, case_id) is ResponseState.FIRST_REMINDER_DUE
+        assert await _state(session, case_id) is ResponseState.RUNG_DUE
 
     async def test_a_sent_reminder_settles_the_rung_it_answers(self, session, case_id):
         request = await _request(session, case_id, sent_days_ago=25)
         await _reminder(session, case_id, request, 1)
-        assert await _state(session, case_id) is ResponseState.FIRST_REMINDER_SENT
+        assert await _state(session, case_id) is ResponseState.RUNG_SENT
 
     async def test_a_drafted_reminder_settles_nothing(self, session, case_id):
         # A letter sitting in the composer has not reached the taxpayer, and
         # treating it as sent silences the rung that is asking for it to be.
         request = await _request(session, case_id, sent_days_ago=25)
         await _reminder(session, case_id, request, 1, status=CorrespondenceStatus.DRAFT)
-        assert await _state(session, case_id) is ResponseState.FIRST_REMINDER_DUE
+        assert await _state(session, case_id) is ResponseState.RUNG_DUE
 
     async def test_an_unnumbered_follow_up_is_not_counted_as_a_reminder(self, session, case_id):
         # The defect that made the column necessary: an auditor writing to the
@@ -140,7 +141,7 @@ class TestWhatTheRowShows:
             )
         )
         await session.commit()
-        assert await _state(session, case_id) is ResponseState.FIRST_REMINDER_DUE
+        assert await _state(session, case_id) is ResponseState.RUNG_DUE
 
     async def test_everything_received_reads_as_received(self, session, case_id):
         await _request(session, case_id, sent_days_ago=30, items=(RequestItemStatus.RECEIVED,) * 3)
@@ -164,7 +165,7 @@ class TestWhatTheRowShows:
             sent_days_ago=10,
             items=(RequestItemStatus.RECEIVED, RequestItemStatus.RECEIVED, RequestItemStatus.INSUFFICIENT),
         )
-        found = await clocks.for_case(session, uuid.UUID(str(case_id)), thresholds=STANDARD)
+        found = await clocks.for_case(session, uuid.UUID(str(case_id)), ladder=STANDARD)
         assert found[0].state is ResponseState.PARTIAL
         assert (found[0].outstanding, found[0].total) == (1, 3)
 
@@ -174,7 +175,7 @@ class TestWhatTheRowShows:
 
     async def test_a_sent_request_with_no_date_says_which_field_stopped_it(self, session, case_id):
         await _request(session, case_id, sent_days_ago=None)
-        found = await clocks.for_case(session, uuid.UUID(str(case_id)), thresholds=STANDARD)
+        found = await clocks.for_case(session, uuid.UUID(str(case_id)), ladder=STANDARD)
         assert found[0].state is ResponseState.SENT_DATE_UNKNOWN
         assert found[0].days is None
         assert found[0].field == "sent_at"
@@ -184,17 +185,17 @@ class TestACaseWithMoreThanOneRequest:
     async def test_every_request_keeps_its_own_clock(self, session, case_id):
         await _request(session, case_id, number="REQ-001", sent_days_ago=44)
         await _request(session, case_id, number="REQ-002", sent_days_ago=5)
-        found = await clocks.for_case(session, uuid.UUID(str(case_id)), thresholds=STANDARD)
+        found = await clocks.for_case(session, uuid.UUID(str(case_id)), ladder=STANDARD)
         assert {c.request_number for c in found} == {"REQ-001", "REQ-002"}
         assert {c.days for c in found} == {44, 5}
 
     async def test_the_row_shows_the_worst_of_them(self, session, case_id):
         await _request(session, case_id, number="REQ-001", sent_days_ago=5)
         await _request(session, case_id, number="REQ-002", sent_days_ago=44)
-        found = await clocks.headline(session, [uuid.UUID(str(case_id))], thresholds=STANDARD)
+        found = await clocks.headline(session, [uuid.UUID(str(case_id))], ladder=STANDARD)
         clock = found[uuid.UUID(str(case_id))]
         assert clock.request_number == "REQ-002"
-        assert clock.state is ResponseState.FIRST_REMINDER_DUE
+        assert clock.state is ResponseState.RUNG_DUE
 
     async def test_a_second_request_during_the_investigation_has_its_own_ladder(self, session, case_id):
         # The case is past requesting documents; the additional ask still runs
@@ -206,10 +207,10 @@ class TestACaseWithMoreThanOneRequest:
 
         found = {
             c.request_number: c
-            for c in await clocks.for_case(session, uuid.UUID(str(case_id)), thresholds=STANDARD)
+            for c in await clocks.for_case(session, uuid.UUID(str(case_id)), ladder=STANDARD)
         }
         assert found["REQ-001"].state is ResponseState.DECISION_DUE
-        assert found["REQ-002"].state is ResponseState.FIRST_REMINDER_DUE
+        assert found["REQ-002"].state is ResponseState.RUNG_DUE
 
 
 class TestStoppingTheClock:
@@ -221,7 +222,7 @@ class TestStoppingTheClock:
             extension_until=date.today() + timedelta(days=14),
             extension_reason="Agreed by telephone with the finance manager.",
         )
-        found = await clocks.for_case(session, uuid.UUID(str(case_id)), thresholds=STANDARD)
+        found = await clocks.for_case(session, uuid.UUID(str(case_id)), ladder=STANDARD)
         assert found[0].state is ResponseState.AWAITING
         assert found[0].extended
         assert found[0].extension_reason
@@ -236,7 +237,7 @@ class TestStoppingTheClock:
         )
         await _reminder(session, case_id, request, 1, days_ago=43)
         await _reminder(session, case_id, request, 2, days_ago=23)
-        found = await clocks.for_case(session, uuid.UUID(str(case_id)), thresholds=STANDARD)
+        found = await clocks.for_case(session, uuid.UUID(str(case_id)), ladder=STANDARD)
         assert found[0].state is ResponseState.DECISION_DUE, (
             "a deferred interruption is still an open decision; the case keeps its place in the counts"
         )
@@ -254,7 +255,8 @@ class TestTheCaseloadServesIt:
         await _request(session, case_id, sent_days_ago=25)
         rows = (await client.get("/api/cases")).json()
         response = next(r for r in rows if r["id"] == case_id)["response"]
-        assert response["state"] == "FIRST_REMINDER_DUE"
+        assert response["state"] == "RUNG_DUE"
+        assert response["rung"] == 1
         assert response["days"] == 25
         assert response["actionable"] is True
         assert "calendar days" in response["standard"], (
@@ -285,15 +287,13 @@ class TestTheCaseloadServesIt:
 
     async def test_the_state_filter_selects_one_rung(self, client, session, case_id):
         await _request(session, case_id, sent_days_ago=25)
-        assert (await client.get("/api/cases", params={"response": "FIRST_REMINDER_DUE"})).json()[0][
-            "id"
-        ] == case_id
+        assert (await client.get("/api/cases", params={"response": "RUNG_DUE"})).json()[0]["id"] == case_id
         assert (await client.get("/api/cases", params={"response": "AWAITING"})).json() == []
 
     async def test_the_case_itself_carries_the_same_state(self, client, session, case_id):
         await _request(session, case_id, sent_days_ago=25)
         one = (await client.get(f"/api/cases/{case_id}")).json()
-        assert one["response"]["state"] == "FIRST_REMINDER_DUE"
+        assert one["response"]["state"] == "RUNG_DUE"
 
     async def test_both_clocks_are_served_and_they_are_different_clocks(self, client, session, case_id):
         # Days-since-update counts our silence; the response clock counts

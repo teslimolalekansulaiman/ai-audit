@@ -28,7 +28,7 @@ from app.investigation.enums import (
 )
 from app.investigation.models import Correspondence, RequestItem, TaxpayerRequest
 from app.investigation.schemas import DeferFlagBody, GrantExtensionBody, RecordContactBody
-from app.investigation.sla import ResponseState
+from app.investigation.sla import Audience, ResponseState, Tone
 
 pytestmark = pytest.mark.anyio
 
@@ -111,16 +111,34 @@ class TestWhatTheLetterSays:
         assert "Obligation to cooperate" not in draft.body
         assert "Article" not in draft.body
 
-    def test_the_second_says_what_happens_next_without_threatening_a_penalty(self):
-        draft = compose_reminder(HEADER, OUTSTANDING, number=2)
+    def test_an_escalation_says_what_happens_next_without_threatening_a_penalty(self):
+        draft = compose_reminder(HEADER, OUTSTANDING, number=3, tone=Tone.ESCALATION)
         assert "concluded on the information available" in draft.body
         assert "penalty" not in draft.body.lower()
         assert "fine" not in draft.body.lower()
 
-    def test_neither_reminder_mentions_a_penalty(self):
-        for number in (1, 2):
-            body = compose_reminder(HEADER, OUTSTANDING, number=number).body.lower()
-            assert "penalty" not in body and "seiz" not in body
+    def test_a_gentle_reminder_does_not_say_it_at_all(self):
+        """At the first rungs the likeliest cause is a letter that reached the
+        wrong mailbox. Answering an administrative slip with a consequence
+        spends the escalation the later rungs need."""
+        draft = compose_reminder(HEADER, OUTSTANDING, number=1, tone=Tone.GENTLE)
+        assert "concluded on the information available" not in draft.body
+
+    def test_no_rung_mentions_a_penalty(self):
+        """Not even the letter to the chief executive, where the temptation is
+        greatest. Whether a penalty arises is not settled by silence and is not
+        this letter's to assert."""
+        for number, tone, audience in (
+            (1, Tone.GENTLE, Audience.TAXPAYER),
+            (2, Tone.GENTLE, Audience.TAXPAYER),
+            (3, Tone.ESCALATION, Audience.TAXPAYER),
+            (4, Tone.EXECUTIVE, Audience.CFO),
+            (5, Tone.EXECUTIVE, Audience.CEO),
+        ):
+            body = compose_reminder(
+                HEADER, OUTSTANDING, number=number, tone=tone, audience=audience
+            ).body.lower()
+            assert "penalty" not in body and "seiz" not in body, f"rung {number}"
 
     def test_the_letter_names_dates_and_never_intervals(self):
         # "You have had twenty days" beside a quoted provision reads as a
@@ -146,9 +164,30 @@ class TestWhatTheLetterSays:
         opening = next(block for block in draft.blocks if block.key == "opening")
         assert opening.frozen, "the taxpayer checks these dates against their own record"
 
-    def test_there_is_no_third_reminder(self):
-        with pytest.raises(ValueError, match="first or the second"):
-            compose_reminder(HEADER, OUTSTANDING, number=3)
+    def test_a_rung_is_numbered_from_one(self):
+        with pytest.raises(ValueError, match="numbered from one"):
+            compose_reminder(HEADER, OUTSTANDING, number=0)
+
+    def test_an_executive_letter_says_what_it_is_about_before_it_says_it_is_late(self):
+        """Its reader has not seen the request, the reminders or the items.
+        Escalating at somebody who does not know what the letter concerns is how
+        a department ends up explaining itself afterwards."""
+        draft = compose_reminder(
+            HEADER,
+            OUTSTANDING,
+            number=4,
+            name="Escalation to the CFO",
+            tone=Tone.EXECUTIVE,
+            audience=Audience.CFO,
+        )
+        assert "This letter concerns a VAT audit" in draft.body
+        assert "not because of anything you are personally said to have done" in draft.body
+
+    def test_and_addresses_the_office_rather_than_inventing_a_name(self):
+        """The platform holds a company and an audit, not a finance officer's
+        name. The auditor puts theirs in when they send it."""
+        draft = compose_reminder(HEADER, OUTSTANDING, number=4, tone=Tone.EXECUTIVE, audience=Audience.CFO)
+        assert draft.body.startswith("To the CFO,")
 
 
 # -------------------------------------------------------------- the service
@@ -213,16 +252,48 @@ class TestWhichReminderGetsDrafted:
         assert second is not None, reason
         assert second.reminder_number == 2
 
-    async def test_past_the_second_there_is_no_third_letter(self, session, case_id):
+    async def test_past_the_last_rung_there_is_no_further_letter(self, session, case_id):
         request = await _sent_request(session, case_id, days_ago=70)
-        first, _ = await service.draft_reminder(session, uuid.UUID(str(case_id)), request.id)
-        await _mark_sent(session, first, days_ago=50)
-        second, _ = await service.draft_reminder(session, uuid.UUID(str(case_id)), request.id)
-        await _mark_sent(session, second, days_ago=30)
+        for rung in range(1, 6):
+            record, reason = await service.draft_reminder(
+                session,
+                uuid.UUID(str(case_id)),
+                request.id,
+                recipient="cfo@example.com",
+            )
+            assert record is not None, f"rung {rung}: {reason}"
+            await _mark_sent(session, record, days_ago=60 - rung * 5)
 
-        third, reason = await service.draft_reminder(session, uuid.UUID(str(case_id)), request.id)
-        assert third is None
+        past, reason = await service.draft_reminder(
+            session, uuid.UUID(str(case_id)), request.id, recipient="cfo@example.com"
+        )
+        assert past is None
         assert "decision" in reason and "auditor" in reason
+
+    async def test_an_executive_rung_is_refused_without_an_address(self, session, case_id):
+        """A finance officer's address is not a fact this platform holds about a
+        company, and a letter with nowhere to go is not a draft."""
+        request = await _sent_request(session, case_id, days_ago=70)
+        for _ in range(3):
+            record, _ = await service.draft_reminder(session, uuid.UUID(str(case_id)), request.id)
+            await _mark_sent(session, record, days_ago=40)
+
+        record, reason = await service.draft_reminder(session, uuid.UUID(str(case_id)), request.id)
+        assert record is None
+        assert "the CFO" in reason and "address" in reason
+
+    async def test_and_drafted_once_one_is_supplied(self, session, case_id):
+        request = await _sent_request(session, case_id, days_ago=70)
+        for _ in range(3):
+            record, _ = await service.draft_reminder(session, uuid.UUID(str(case_id)), request.id)
+            await _mark_sent(session, record, days_ago=40)
+
+        record, reason = await service.draft_reminder(
+            session, uuid.UUID(str(case_id)), request.id, recipient="cfo@taxpayer.example"
+        )
+        assert record is not None, reason
+        assert record.recipient == "cfo@taxpayer.example"
+        assert record.reminder_number == 4
 
     async def test_a_request_with_no_sent_date_is_refused_with_the_reason(self, session, case_id):
         request = await _sent_request(session, case_id)
@@ -284,7 +355,8 @@ class TestWhatItChases:
         await service.draft_reminder(session, uuid.UUID(str(case_id)), request.id)
         await session.commit()
         standing = await clocks.for_case(session, uuid.UUID(str(case_id)))
-        assert standing[0].state is ResponseState.FIRST_REMINDER_DUE
+        assert standing[0].state is ResponseState.RUNG_DUE
+        assert standing[0].rung == 1
 
     async def test_a_draft_for_one_request_does_not_discard_anothers(self, session, case_id):
         # A case runs one clock per request. Superseding by rung alone would
@@ -318,14 +390,26 @@ class TestWhatItChases:
         assert record.request_id == request.id
 
 
+async def _climb_to(session, case_id, request, rung: int, *, regulation=None):
+    """Sends every rung below ``rung``, then drafts that one.
+
+    The provisions arrive at the escalation rather than at a fixed number,
+    because the ladder is configuration. A test that hard-coded "the second"
+    would pass on today's ladder and quietly test nothing on tomorrow's.
+    """
+    for _ in range(rung - 1):
+        record, reason = await service.draft_reminder(session, uuid.UUID(str(case_id)), request.id)
+        assert record is not None, reason
+        await _mark_sent(session, record, days_ago=20)
+    return await service.draft_reminder(session, uuid.UUID(str(case_id)), request.id, regulation=regulation)
+
+
 class TestTheCitationComesFromTheCorpus:
-    async def test_the_second_reminder_asks_about_the_obligation_not_an_article(self, session, case_id):
+    async def test_the_escalation_asks_about_the_obligation_not_an_article(self, session, case_id):
         corpus = _Corpus([COOPERATION])
         request = await _sent_request(session, case_id, days_ago=44)
-        first, _ = await service.draft_reminder(session, uuid.UUID(str(case_id)), request.id)
-        await _mark_sent(session, first, days_ago=20)
-        await service.draft_reminder(session, uuid.UUID(str(case_id)), request.id, regulation=corpus)
-        assert corpus.asked, "the second reminder retrieves rather than recites"
+        await _climb_to(session, case_id, request, 3, regulation=corpus)
+        assert corpus.asked, "the escalation retrieves rather than recites"
         query = corpus.asked[0]
         assert "cooperate" in query
         assert "64" not in query, "the question is about an obligation, not an article number"
@@ -333,13 +417,18 @@ class TestTheCitationComesFromTheCorpus:
     async def test_and_quotes_what_came_back(self, session, case_id):
         corpus = _Corpus([COOPERATION])
         request = await _sent_request(session, case_id, days_ago=44)
-        first, _ = await service.draft_reminder(session, uuid.UUID(str(case_id)), request.id)
-        await _mark_sent(session, first, days_ago=20)
-        second, _ = await service.draft_reminder(
-            session, uuid.UUID(str(case_id)), request.id, regulation=corpus
-        )
-        assert "Article 64(6)" in second.body
-        assert second.provenance["citations"] == ["7f3ac21"]
+        escalation, reason = await _climb_to(session, case_id, request, 3, regulation=corpus)
+        assert escalation is not None, reason
+        assert "Article 64(6)" in escalation.body
+        assert escalation.provenance["citations"] == ["7f3ac21"]
+
+    async def test_a_gentle_rung_never_asks_at_all(self, session, case_id):
+        """Opening a first chase with a legal provision reads as a threat over
+        an administrative slip, and spends the escalation the later rungs need."""
+        corpus = _Corpus([COOPERATION])
+        request = await _sent_request(session, case_id, days_ago=44)
+        await _climb_to(session, case_id, request, 2, regulation=corpus)
+        assert corpus.asked == []
 
     async def test_the_first_reminder_never_asks_at_all(self, session, case_id):
         corpus = _Corpus([COOPERATION])
@@ -455,7 +544,8 @@ class TestStoppingTheClock:
         )
         await session.commit()
         standing = (await clocks.for_case(session, uuid.UUID(str(case_id))))[0]
-        assert standing.state is ResponseState.FIRST_REMINDER_DUE
+        assert standing.state is ResponseState.RUNG_DUE
+        assert standing.rung == 1
         assert not standing.extended
 
     async def test_a_call_that_agreed_a_date_is_an_extension(self, session, case_id):
@@ -520,5 +610,5 @@ class TestThroughTheApi:
             json={"until": (date.today() + timedelta(days=7)).isoformat(), "reason": "Chasing."},
         )
         assert posted.status_code == 200, posted.text
-        assert posted.json()[0]["state"] == "FIRST_REMINDER_DUE"
+        assert posted.json()[0]["state"] == "RUNG_DUE"
         assert posted.json()[0]["snoozed_until"]

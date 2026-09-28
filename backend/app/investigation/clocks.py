@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .enums import CorrespondenceStatus, RequestItemStatus
 from .models import Correspondence, NonResponseDetermination, RequestItem, TaxpayerRequest
-from .sla import Clock, RequestFacts, Thresholds, clock, worst
+from .sla import Clock, Ladder, RequestFacts, clock, worst
 
 #: Item statuses that leave something still to arrive.
 #:
@@ -100,7 +100,7 @@ async def for_cases(
     case_ids: list[uuid.UUID],
     *,
     today: date | None = None,
-    thresholds: Thresholds | None = None,
+    ladder: Ladder | None = None,
 ) -> dict[uuid.UUID, list[Clock]]:
     """Every request's clock, per case, oldest request first.
 
@@ -109,7 +109,7 @@ async def for_cases(
     """
     if not case_ids:
         return {}
-    thresholds = thresholds or Thresholds.configured()
+    ladder = ladder or Ladder.configured()
 
     requests = (
         (
@@ -149,7 +149,7 @@ async def for_cases(
             snooze_reason=request.snooze_reason,
             determined_at=determined.get(request.id),
         )
-        by_case[request.case_id].append(clock(facts, today=today, thresholds=thresholds))
+        by_case[request.case_id].append(clock(facts, today=today, ladder=ladder))
     return dict(by_case)
 
 
@@ -158,10 +158,10 @@ async def for_case(
     case_id: uuid.UUID,
     *,
     today: date | None = None,
-    thresholds: Thresholds | None = None,
+    ladder: Ladder | None = None,
 ) -> list[Clock]:
     """Every request's clock on one case."""
-    found = await for_cases(session, [case_id], today=today, thresholds=thresholds)
+    found = await for_cases(session, [case_id], today=today, ladder=ladder)
     return found.get(case_id, [])
 
 
@@ -170,14 +170,14 @@ async def headline(
     case_ids: list[uuid.UUID],
     *,
     today: date | None = None,
-    thresholds: Thresholds | None = None,
+    ladder: Ladder | None = None,
 ) -> dict[uuid.UUID, Clock]:
     """The one clock a caseload row shows, per case.
 
     Cases with no request are absent: a row with no clock shows nothing, which
     is different from - and must never render as - a row that is on time.
     """
-    everything = await for_cases(session, case_ids, today=today, thresholds=thresholds)
+    everything = await for_cases(session, case_ids, today=today, ladder=ladder)
     return {case_id: found for case_id, clocks in everything.items() if (found := worst(clocks))}
 
 

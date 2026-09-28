@@ -361,15 +361,20 @@ SEED_CASES: list[dict[str, Any]] = [
         "manager": "Abdulrahman Al-Otaibi",
         "supervisor": "Bandar Al-Zahrani",
         "officer": "Mohammed Al-Balawi",
-        # Day 63, with both reminders sent - which is the only way the decision
-        # rung is reachable at all. A case at day 63 that nobody chased reports
-        # the first reminder as overdue, and seeding one would demonstrate the
-        # fairness rule rather than the decision.
+        # Day 63, with every rung of the ladder sent - which is the only way the
+        # decision rung is reachable at all. A case at day 63 that nobody chased
+        # reports the first reminder as overdue, and seeding one would
+        # demonstrate the fairness rule rather than the decision.
+        #
+        # Five dates because the ladder has five rungs: two gentle reminders, an
+        # escalation, then the finance officer and the chief executive. A seed
+        # that stopped at two would have gone quietly back to showing an
+        # escalation as overdue the moment the department lengthened the ladder.
         "response": {
             "request_number": "REQ-001",
             "sent_days_ago": 63,
             "due_days_after_sending": 20,
-            "reminders_sent_days_ago": [42, 22],
+            "reminders_sent_days_ago": [55, 48, 41, 36, 31],
             "items": [
                 (
                     "SALES_REGISTER",

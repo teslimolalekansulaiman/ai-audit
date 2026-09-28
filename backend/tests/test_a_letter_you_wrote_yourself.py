@@ -100,7 +100,7 @@ class TestTheClockRunsFromWhatWasSent:
         auditor, and that rule has to survive the clock arriving this way."""
         await _record(client, case_id, kind="INFORMATION_REQUEST", days_ago=88)
         [clock] = await _clocks(client, case_id)
-        assert clock["state"] == "FIRST_REMINDER_DUE"
+        assert clock["state"] == "RUNG_DUE"
         assert clock["actionable"] is True
 
     async def test_the_request_is_marked_sent_not_drafted(self, client, case_id):
@@ -160,14 +160,15 @@ class TestAChaseIsNotAnAsk:
         """The half that makes the feature usable rather than a trap. Without
         it: day 20 says "reminder due", the auditor sends one and records it,
         and the screen still says "reminder due" - forever."""
-        await _record(client, case_id, kind="INFORMATION_REQUEST", days_ago=30)
+        await _record(client, case_id, kind="INFORMATION_REQUEST", days_ago=10)
         [before] = await _clocks(client, case_id)
-        assert before["state"] == "FIRST_REMINDER_DUE"
+        assert before["state"] == "RUNG_DUE"
 
         await _record(client, case_id, kind="FOLLOW_UP_REQUEST", days_ago=2)
         after = await _clocks(client, case_id)
         assert len(after) == 1, "a chase must not open a second request"
-        assert after[0]["state"] == "FIRST_REMINDER_SENT"
+        assert after[0]["state"] == "RUNG_SENT"
+        assert after[0]["rung"] == 1
         assert after[0]["reminders_sent"] == [1]
 
     async def test_the_chase_does_not_restart_the_day_count(self, client, case_id):
@@ -180,11 +181,12 @@ class TestAChaseIsNotAnAsk:
         assert clock["days"] == 30
 
     async def test_a_second_chase_takes_the_second_rung(self, client, case_id):
-        await _record(client, case_id, kind="INFORMATION_REQUEST", days_ago=50)
-        await _record(client, case_id, kind="FOLLOW_UP_REQUEST", days_ago=20)
+        await _record(client, case_id, kind="INFORMATION_REQUEST", days_ago=17)
+        await _record(client, case_id, kind="FOLLOW_UP_REQUEST", days_ago=9)
         await _record(client, case_id, kind="FOLLOW_UP_REQUEST", days_ago=2)
         [clock] = await _clocks(client, case_id)
-        assert clock["state"] == "SECOND_REMINDER_SENT"
+        assert clock["state"] == "RUNG_SENT"
+        assert clock["rung"] == 2
 
     async def test_a_chase_with_nothing_to_chase_invents_no_request(self, client, case_id):
         """The platform has no record of the ask it refers to. Opening one would

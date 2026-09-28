@@ -53,9 +53,19 @@ class Settings(BaseSettings):
     #
     # Calendar days, because the platform holds no KSA holiday calendar and
     # inventing one would be a fabrication. Whatever counts them says so.
-    sla_first_reminder_days: int = 20
-    sla_second_reminder_days: int = 40
-    sla_decision_days: int = 60
+    # The ladder, as days:tone:audience steps. The audit team works two gentle
+    # reminders a week apart, an escalation at three weeks, then the finance
+    # officer and the chief executive five days apart after that.
+    #
+    # Tones: GENTLE, ESCALATION, EXECUTIVE. Audiences: TAXPAYER, CFO, CEO.
+    # A step that cannot be read stops the process from starting rather than
+    # being skipped - a ladder missing a rung escalates to the wrong person.
+    sla_ladder: str = (
+        "7:GENTLE:TAXPAYER,14:GENTLE:TAXPAYER,21:ESCALATION:TAXPAYER,26:EXECUTIVE:CFO,31:EXECUTIVE:CEO"
+    )
+    #: When the decision falls due, after the last rung. Five days past the
+    #: chief executive's letter, matching the rhythm of the two before it.
+    sla_decision_days: int = 36
 
     @property
     def sync_database_url(self) -> str:

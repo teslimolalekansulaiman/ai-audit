@@ -50,11 +50,9 @@ const RESPONSE_RANK: Record<ResponseState, number> = {
   SENT_DATE_UNKNOWN: 3,
   AWAITING: 4,
   PARTIAL: 5,
-  FIRST_REMINDER_SENT: 6,
-  SECOND_REMINDER_SENT: 7,
-  FIRST_REMINDER_DUE: 8,
-  SECOND_REMINDER_DUE: 9,
-  DECISION_DUE: 10,
+  RUNG_SENT: 6,
+  RUNG_DUE: 7,
+  DECISION_DUE: 8,
 }
 
 function sortValue(auditCase: AuditCase, key: SortKey): string | number {
@@ -70,7 +68,13 @@ function sortValue(auditCase: AuditCase, key: SortKey): string | number {
       // rung are split by the one that has been waiting longer, which is the
       // one an auditor should see first.
       return auditCase.response
-        ? RESPONSE_RANK[auditCase.response.state] * 100000 + (auditCase.response.days ?? 0)
+        ? // The rung breaks the tie inside a state, the way the backend's own
+          // ordering does: two cases are both RUNG_DUE and are not the same job
+          // when one waits on a gentle reminder and the other on a letter to
+          // the chief executive.
+          RESPONSE_RANK[auditCase.response.state] * 1000000 +
+          (auditCase.response.rung ?? 0) * 100000 +
+          (auditCase.response.days ?? 0)
         : -1
     case 'createdAt':
       return auditCase.createdAt

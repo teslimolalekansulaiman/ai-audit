@@ -64,13 +64,44 @@ const RESPONSE_STYLES: Record<ResponseState, string> = {
   SENT_DATE_UNKNOWN: 'bg-violet-50 text-violet-700 ring-violet-200',
   AWAITING: 'bg-slate-100 text-slate-600 ring-slate-200',
   PARTIAL: 'bg-sky-50 text-sky-800 ring-sky-200',
-  FIRST_REMINDER_DUE: 'bg-amber-500 text-white ring-amber-500',
-  FIRST_REMINDER_SENT: 'bg-amber-50 text-amber-800 ring-amber-200',
-  SECOND_REMINDER_DUE: 'bg-rose-500 text-white ring-rose-500',
-  SECOND_REMINDER_SENT: 'bg-rose-50 text-rose-700 ring-rose-200',
+  // Overridden by tone below. A rung state has no colour of its own because
+  // "reminder due" and "letter to the chief executive due" are the same state.
+  RUNG_DUE: 'bg-amber-500 text-white ring-amber-500',
+  RUNG_SENT: 'bg-amber-50 text-amber-800 ring-amber-200',
   DECISION_DUE: 'bg-rose-700 text-white ring-rose-700',
   NON_RESPONSE_RECORDED: 'bg-white text-slate-600 ring-slate-300',
   RECEIVED: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+}
+
+/**
+ * A rung's colour, by the kind of letter it sends rather than by its number.
+ *
+ * The ladder is configuration: two gentle reminders today, and whatever the
+ * department works to tomorrow. A palette keyed on the rung number would go
+ * wrong the moment they add one — the fourth rung would keep the third's
+ * colour and an escalation to the chief executive would arrive in amber.
+ * Keyed on the tone it stays right however long the ladder gets.
+ */
+const TONE_STYLES: Record<string, { due: string; sent: string }> = {
+  GENTLE: {
+    due: 'bg-amber-500 text-white ring-amber-500',
+    sent: 'bg-amber-50 text-amber-800 ring-amber-200',
+  },
+  ESCALATION: {
+    due: 'bg-rose-500 text-white ring-rose-500',
+    sent: 'bg-rose-50 text-rose-700 ring-rose-200',
+  },
+  EXECUTIVE: {
+    due: 'bg-rose-700 text-white ring-rose-700',
+    sent: 'bg-rose-100 text-rose-800 ring-rose-300',
+  },
+}
+
+function responseStyle(clock: ResponseClock): string {
+  const tone = TONE_STYLES[clock.rungTone]
+  if (tone && clock.state === 'RUNG_DUE') return tone.due
+  if (tone && clock.state === 'RUNG_SENT') return tone.sent
+  return RESPONSE_STYLES[clock.state]
 }
 
 interface ResponseBadgeProps {
@@ -108,7 +139,7 @@ export function ResponseBadge({ clock, withDays = true }: ResponseBadgeProps) {
       </span>
     )
   }
-  const style = RESPONSE_STYLES[clock.state] ?? RESPONSE_STYLES.AWAITING
+  const style = responseStyle(clock) ?? RESPONSE_STYLES.AWAITING
   const fraction =
     clock.state === 'PARTIAL' && clock.total ? ` · ${clock.total - clock.outstanding} of ${clock.total}` : ''
   // The reason is on the badge itself where the clock could not run, so the

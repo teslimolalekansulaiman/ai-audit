@@ -33,8 +33,8 @@ from app.seed_data import SEED_CASES
 
 #: What each named case is seeded to demonstrate.
 RUNGS: dict[str, ResponseState] = {
-    "First reminder test case": ResponseState.FIRST_REMINDER_DUE,
-    "Second reminder test case": ResponseState.SECOND_REMINDER_DUE,
+    "First reminder test case": ResponseState.RUNG_DUE,
+    "Second reminder test case": ResponseState.RUNG_DUE,
     "Decision due test case": ResponseState.DECISION_DUE,
 }
 
@@ -86,7 +86,7 @@ class TestTheThreeNamedCases:
             assert found.days is not None and found.days > 0
             assert found.sent_on is not None
 
-    async def test_the_decision_case_carries_both_reminders(self, seeded, session):
+    async def test_the_decision_case_carries_every_rung(self, seeded, session):
         """The fairness rule, from the other side.
 
         The decision rung is unreachable until both reminders have gone out, so
@@ -113,7 +113,11 @@ class TestTheThreeNamedCases:
             .scalars()
             .all()
         )
-        assert list(numbers) == [1, 2]
+        # Every rung, not two. The decision is unreachable until the ladder has
+        # been climbed to the end, so a seed that stopped short would quietly go
+        # back to demonstrating an overdue escalation the moment the department
+        # added a rung - which is the fairness rule, not the decision.
+        assert list(numbers) == [1, 2, 3, 4, 5]
 
     async def test_the_first_reminder_case_has_been_chased_by_nothing(self, seeded, session):
         case_id = await self._case_id(session, "First reminder test case")
@@ -132,7 +136,8 @@ class TestTheThreeNamedCases:
         case_id = await self._case_id(session, "Second reminder test case")
         found = (await clocks.for_case(session, case_id))[0]
 
-        assert found.state is ResponseState.SECOND_REMINDER_DUE
+        assert found.state is ResponseState.RUNG_DUE
+        assert found.rung == 2
         assert 0 < found.outstanding < found.total
 
     async def test_every_seeded_request_was_actually_sent(self, seeded, session):

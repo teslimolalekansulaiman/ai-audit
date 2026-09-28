@@ -22,6 +22,8 @@ import type {
   PenaltyPosition,
   ResponseClock,
   ResponseState,
+  RungAudience,
+  RungTone,
   Treatment,
   LlmTrace,
   StatusEvent,
@@ -67,10 +69,14 @@ interface WireResponseClock {
   field: string
   sent_on: string | null
   due_on: string | null
-  first_due_on: string | null
-  second_due_on: string | null
+  rung_dates: { rung: number; label: string; due_on: string }[]
   decision_due_on: string | null
   next_action_on: string | null
+  rung: number | null
+  rung_label: string
+  rung_tone: RungTone
+  rung_audience: RungAudience
+  needs_an_address: boolean
   outstanding: number
   total: number
   reminders_sent: number[]
@@ -217,10 +223,18 @@ export function toResponseClock(wire: WireResponseClock): ResponseClock {
     field: wire.field,
     sentOn: wire.sent_on,
     dueOn: wire.due_on,
-    firstDueOn: wire.first_due_on,
-    secondDueOn: wire.second_due_on,
+    rungDates: (wire.rung_dates ?? []).map((item: any) => ({
+      rung: item.rung,
+      label: item.label,
+      dueOn: item.due_on,
+    })),
     decisionDueOn: wire.decision_due_on,
     nextActionOn: wire.next_action_on,
+    rung: wire.rung ?? null,
+    rungLabel: wire.rung_label ?? '',
+    rungTone: wire.rung_tone ?? '',
+    rungAudience: wire.rung_audience ?? '',
+    needsAnAddress: Boolean(wire.needs_an_address),
     outstanding: wire.outstanding,
     total: wire.total,
     remindersSent: wire.reminders_sent,

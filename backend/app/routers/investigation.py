@@ -99,7 +99,7 @@ from ..investigation.models import (
     TaxpayerRequest,
 )
 from ..investigation.questions import DEDUCTIBILITY_QUESTION_KEY
-from ..investigation.sla import Thresholds
+from ..investigation.sla import Ladder
 from ..llm import LLMService
 from ..models import AuditCase, CaseDocument
 from ..observability import build_traced_llm_service
@@ -2829,9 +2829,9 @@ async def case_response_clocks(case_id: uuid.UUID, session: AsyncSession = Depen
     auditor looking at the case needs both.
     """
     await _require_case(session, case_id)
-    standard = Thresholds.configured()
+    standard = Ladder.configured()
     described = standard.describe()
-    found = await clocks.for_case(session, case_id, thresholds=standard)
+    found = await clocks.for_case(session, case_id, ladder=standard)
     return [S.ResponseClockOut.of(clock, described) for clock in found]
 
 
@@ -2872,6 +2872,7 @@ async def draft_reminder(
         request_id,
         due_at=payload.due_at,
         auditor_note=payload.auditor_note,
+        recipient=payload.recipient,
         regulation=regulation,
     )
     if record is None:
