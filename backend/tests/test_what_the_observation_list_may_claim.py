@@ -38,6 +38,7 @@ not: nine found and six shown looks exactly like six found.
 import uuid
 from datetime import date
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 
@@ -641,5 +642,12 @@ class TestWhatTheEnquiryIsToldWasAlreadyAsked:
 
 
 async def _any_context(session, case_id, *, round_number=0):
-    """Stands in for a context this test has no documents to build."""
-    return object()
+    """Stands in for a context this test has no documents to build.
+
+    It carries the case's period because a real context always does and the
+    enquiry reads it - a bare ``object()`` stood in until the questions started
+    being asked about a stated period rather than "the period under audit".
+    Nothing in this test turns on the dates; what is being tested is which
+    statements the enquiry is told were already raised.
+    """
+    return SimpleNamespace(period_from=date(2025, 1, 1), period_to=date(2025, 3, 31))

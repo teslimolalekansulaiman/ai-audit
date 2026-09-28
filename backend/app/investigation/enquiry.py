@@ -14,8 +14,16 @@ is still the first question worth asking, and the answer - stock was being built
 up, or sales were not all declared - decides whether there is an audit here at
 all.
 
-So this shows the model the figures and asks it for questions. Four properties
-hold it to something an auditor can argue with.
+So this shows the model the figures and asks it for questions. The figures are
+the case's whole arithmetic, not one document's: the registers, the bank, the
+declarations both ways, every box the return states, and the books broken down
+by what each account is for. That last one is what lets a question reach past
+the documents into the accounting - revenue that moved by more than the sales
+register accounts for, a work-in-progress addition no purchase explains, an
+output VAT control moving against the return - none of which is visible in a
+trial balance's two grand totals, and none of which any predefined rule asks.
+
+Four properties hold it to something an auditor can argue with.
 
 **The figures are Python's and the question is the model's.** What it is shown
 is counted from the parsed documents; what it returns is a sentence ending in a
@@ -49,8 +57,10 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 
 from ..ai.agents import AnalyticalEnquiryAgent
+from ..domain.accounts import ROLES
+from ..domain.vat_return import VAT_BOXES
 from ..llm import LLMService
-from ..rules.registry import RuleContext
+from ..rules.registry import LedgerAccountView, LedgerView, RuleContext
 from .enums import DatasetKind, Severity, SignalOrigin
 from .signals import Signal
 
@@ -67,6 +77,17 @@ _LIMIT = 300
 #: than trusted: the model was shown the totals and has no business restating
 #: them, and a restated total is one an auditor might read as measured.
 _NUMBERS = re.compile(r"\d[\d,]*(?:\.\d+)?")
+
+ZERO = Decimal("0.00")
+
+#: How a trial balance figure is signed when it is put in front of the model.
+#: Debits positive, so a revenue balance arrives negative and a credit movement
+#: reduces one. Said once here rather than in forty labels: one convention
+#: repeated on every line is forty lines the question has to be found among.
+_DEBIT_POSITIVE = (
+    "Trial balance amounts are stated debits-positive: a credit balance arrives as a negative "
+    "figure, so revenue, payables and the output VAT control normally sit below zero."
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,6 +123,16 @@ class Picture:
 
     figures: list[Figure] = field(default_factory=list)
     counts: list[Count] = field(default_factory=list)
+    #: How the figures are to be read, and what they do not cover. Prose, and
+    #: counted in Python like everything else here.
+    #:
+    #: It carries the half of working rule 2 that is easy to forget. A
+    #: population shown without saying what it left out is a population a
+    #: reader takes for the whole: nine unclassified accounts inside the
+    #: trial balance totals but under none of its headings turn "revenue
+    #: barely moved" into a statement about the file rather than about the
+    #: taxpayer, and only a note saying so lets anyone tell which.
+    notes: list[str] = field(default_factory=list)
     #: What has already been raised, so a question does not arrive twice.
     already_asked: tuple[str, ...] = ()
 
@@ -120,6 +151,12 @@ class Picture:
         parts = ["The figures counted from this case:", *(f.line() for f in self.figures)]
         if self.counts:
             parts += ["", "How much is in each document:", *(c.line() for c in self.counts)]
+        if self.notes:
+            parts += [
+                "",
+                "How to read these figures, and what they do not cover:",
+                *(f"- {note}" for note in self.notes),
+            ]
         if self.already_asked:
             parts += [
                 "",
@@ -185,9 +222,7 @@ def picture(ctx: RuleContext, *, already_asked: tuple[str, ...] = ()) -> Picture
 
     ledger = ctx.ledger()
     if ledger is not None:
-        found.figures.append(Figure("trial balance, total debits", ledger.total_debits, "trial balance"))
-        found.figures.append(Figure("trial balance, total credits", ledger.total_credits, "trial balance"))
-        found.counts.append(Count("trial balance", len(ledger.accounts), "trial balance"))
+        _books(ledger, found)
 
     for kind, name in (
         (DatasetKind.CUSTOMS_IMPORT, "import declarations"),
@@ -203,16 +238,154 @@ def picture(ctx: RuleContext, *, already_asked: tuple[str, ...] = ()) -> Picture
 
     vat_return = ctx.vat_return()
     if vat_return is not None:
-        for box, label in (
-            ("total_sales", "return, total sales"),
-            ("total_purchases", "return, total purchases"),
-            ("zero_rated_sales", "return, zero-rated sales"),
-        ):
-            stated = vat_return.amount(box)
+        # Every box the return states, named as the form names it, rather than
+        # three picked by hand. Two reasons, and the second is the one that
+        # matters. A hand-picked list is a list of the comparisons somebody
+        # thought of in advance, and working rule 1 is that the class of gap
+        # gets fixed rather than the instance. And one of the three was keyed
+        # `zero_rated_sales`, which is the canonical *column* name and not a
+        # box key at all - so that figure resolved to nothing on every case
+        # ever run through here, silently, which is exactly what a list
+        # maintained by hand beside a registry does.
+        for box in VAT_BOXES:
+            stated = vat_return.amount(box.key)
             if stated is not None:
-                found.figures.append(Figure(label, stated, "VAT return"))
+                found.figures.append(Figure(f"return, box {box.code} {box.label}", stated, "VAT return"))
+            tax = vat_return.vat(box.key) if box.has_vat else None
+            if tax is not None:
+                found.figures.append(
+                    Figure(f"return, box {box.code} {box.label}, the VAT on it", tax, "VAT return")
+                )
 
     return found
+
+
+def _books(ledger: LedgerView, found: Picture) -> None:
+    """The trial balance, by what each account is for rather than as two totals.
+
+    Until this, the books reached the model as total debits, total credits and
+    a row count - three figures which agree with each other on every trial
+    balance that balances, and so raise nothing. Every question worth asking of
+    a set of books is about a *part* of them: revenue that moved by more than
+    the sales register can account for, work in progress that took an addition
+    no purchase explains, an output VAT control that moved the wrong way
+    against the return. None of those is visible in a grand total, and a model
+    that cannot see something cannot ask about it.
+
+    Two things keep this from overstating what is known.
+
+    **Only roles an auditor confirmed.** :meth:`LedgerView.by_role` returns
+    settled accounts and nothing else, so a heading here is the auditor's
+    classification rather than a model's proposal. That gate is the whole
+    reason the taxonomy exists, and reasoning about a role nobody signed would
+    walk straight around it.
+
+    **What is not under a heading is said, not dropped.** Confirmation is per
+    account, and a real file is part-way through it for most of its life. The
+    unconfirmed accounts stay inside the totals - the file's own control, which
+    is a fact about the file - and a note names how many of them there are.
+    Working rule 1: a classification kept as a fast path reports how much of
+    the population it could not place, because an incompleteness that is
+    visible is a limitation and a silent one is a false pass.
+    """
+    found.figures.append(Figure("trial balance, total debits", ledger.total_debits, "trial balance"))
+    found.figures.append(Figure("trial balance, total credits", ledger.total_credits, "trial balance"))
+    found.counts.append(Count("trial balance", len(ledger.accounts), "trial balance"))
+
+    placed = False
+    for spec in ROLES:
+        accounts = ledger.by_role(spec.role)
+        if not accounts:
+            continue
+        for tier, value in _tiers(accounts):
+            placed = True
+            found.figures.append(Figure(f"{spec.label.lower()} in the books, {tier}", value, "trial balance"))
+
+    awaiting = ledger.awaiting_a_role
+    if placed:
+        found.notes.append(_DEBIT_POSITIVE)
+    if awaiting and placed:
+        subject = "account is" if len(awaiting) == 1 else "accounts are"
+        found.notes.append(
+            f"{len(awaiting)} of {len(ledger.accounts)} trial balance {subject} not classified yet. "
+            "Those accounts are inside the trial balance totals but under none of the headings "
+            "for a kind of account, so a heading may be missing part of its population."
+        )
+    elif awaiting:
+        found.notes.append(
+            f"No account on the trial balance has been classified yet ({len(ledger.accounts)} in "
+            "all), so the books are stated only as their totals. Nothing here says what any one "
+            "of those accounts is for."
+        )
+
+
+#: Each tier of a trial balance, in the order an auditor reads one: where the
+#: accounts started, what was posted to them, where they ended.
+#:
+#: The two period columns are reported apart rather than netted, because their
+#: difference is not the movement being asked about: a receivable billed a
+#: million and collected a million moved by nothing, and a question about the
+#: net would never be asked of it.
+_TIERS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("opening balance", ("opening_debit", "opening_credit")),
+    ("debits posted in the period", ("period_debit",)),
+    ("credits posted in the period", ("period_credit",)),
+    ("closing balance", ("closing_debit", "closing_credit")),
+)
+
+
+def _tiers(accounts: list[LedgerAccountView]):
+    """Each tier the file states for these accounts, skipping the empty ones.
+
+    A tier no column in the file carries, and a tier that nets to nothing,
+    raise the same question, which is none. Leaving them out is what keeps a
+    file with twenty roles in it to a readable page rather than eighty lines
+    of zeroes with six figures hidden among them.
+    """
+    for label, columns in _TIERS:
+        value = _net(accounts, *columns) if len(columns) == 2 else _side(accounts, columns[0])
+        if value:
+            yield label, value
+
+
+def _net(accounts: list[LedgerAccountView], debit: str, credit: str) -> Decimal | None:
+    """One tier of these accounts, debits less credits. None where unstated."""
+    stated = [
+        account
+        for account in accounts
+        if getattr(account, debit) is not None or getattr(account, credit) is not None
+    ]
+    if not stated:
+        return None
+    return sum(((getattr(a, debit) or ZERO) - (getattr(a, credit) or ZERO) for a in stated), ZERO)
+
+
+def _side(accounts: list[LedgerAccountView], column: str) -> Decimal | None:
+    """One column of these accounts. None where the file does not carry it."""
+    stated = [getattr(account, column) for account in accounts if getattr(account, column) is not None]
+    if not stated:
+        return None
+    return sum(stated, ZERO)
+
+
+def period_of(ctx: RuleContext) -> str:
+    """The period the questions are asked about, taken from the case.
+
+    Working rule 2: facts about the file come from the case, not from a
+    document that may be absent. The period is also what separates an ordinary
+    movement from one worth asking about - revenue doubling over a year and
+    revenue doubling over a month are different questions - so a model told
+    only "the period under audit" is being asked to judge a rate with the
+    denominator withheld.
+    """
+    start, end = ctx.period_from, ctx.period_to
+    if start and end:
+        return f"{start.isoformat()} to {end.isoformat()}"
+    if end:
+        return f"the period ending {end.isoformat()}"
+    if start:
+        return f"the period from {start.isoformat()}"
+    return ""
 
 
 async def ask(llm: LLMService, *, case_ref: str, found: Picture, period: str = "") -> Enquiry:

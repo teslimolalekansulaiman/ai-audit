@@ -507,7 +507,9 @@ async def _enquire(
 
     asked = tuple(signal.statement for signal in (*raised, *raised.immaterial))
     found = enquiry.picture(ctx, already_asked=asked)
-    return enquiry.to_signals(await enquiry.ask(llm, case_ref=case_ref, found=found))
+    return enquiry.to_signals(
+        await enquiry.ask(llm, case_ref=case_ref, found=found, period=enquiry.period_of(ctx))
+    )
 
 
 # ------------------------------------------------------------------ the work

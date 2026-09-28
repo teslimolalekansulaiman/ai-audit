@@ -2,8 +2,9 @@ import { useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import { PRIORITY_STYLES, documentLabel, humanise, sar } from '../../investigation/display'
 import type {
-  AskKind, DocumentKindOption, Hypothesis, HypothesisState, InvestigationView,
+  DocumentKindOption, Hypothesis, HypothesisState, InvestigationView,
 } from '../../investigation/types'
+import { AskTaxpayer } from './AskTaxpayer'
 import { Chip, EmptyState, Notice, Panel } from './primitives'
 
 /**
@@ -407,10 +408,6 @@ export function QuestionDetail({
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  //: Which ask composer is open, and what the last one became. Without the
-  //  second, pressing the button looks like it did nothing.
-  const [asking, setAsking] = useState<AskKind | null>(null)
-  const [asked, setAsked] = useState<string | null>(null)
 
   async function decide(state: HypothesisState) {
     if (!reason.trim()) {
@@ -435,6 +432,14 @@ export function QuestionDetail({
 
   return (
     <div className="space-y-3 border-t border-slate-200 px-4 py-3">
+      {/* Why the thing noticed might matter, in the words of whatever
+          noticed it. Recorded by the analytical enquiry and the description
+          sweep since both existed, and shown nowhere until now - so the
+          question arrived on screen as a bare sentence and an auditor had to
+          reconstruct what made anybody ask it. */}
+      {detail(hypothesis, 'why') ? (
+        <Field label="Why it may matter">{detail(hypothesis, 'why')}</Field>
+      ) : null}
       <Field label="Where it stands">{hypothesis.stateReason}</Field>
       {hypothesis.prediction ? (
         <Field label="What was predicted, before the test ran">{hypothesis.prediction}</Field>
@@ -496,6 +501,14 @@ export function QuestionDetail({
 
       {detail(hypothesis, 'would_settle_it') ? (
         <Field label="What would settle it">{detail(hypothesis, 'would_settle_it')}</Field>
+      ) : null}
+
+      {/* Named documents rather than a settled list of kinds, and kept apart
+          from "what would settle it" for that reason. A question that
+          nothing has tested yet has no DocumentKind list behind it, so this
+          is often the only thing on the panel that says where to look. */}
+      {detail(hypothesis, 'would_look_at') ? (
+        <Field label="What would bear on it">{detail(hypothesis, 'would_look_at')}</Field>
       ) : null}
 
       {hypothesis.observations.length > 0 ? (
@@ -603,37 +616,34 @@ export function QuestionDetail({
             >
               Not a finding
             </button>
-            <button
-              type="button"
-              onClick={() => setAsking(asking === 'INFORMATION' ? null : 'INFORMATION')}
-              disabled={busy}
-              className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-white disabled:opacity-50"
-            >
-              Ask for information
-            </button>
-            <button
-              type="button"
-              onClick={() => setAsking(asking === 'DOCUMENT' ? null : 'DOCUMENT')}
-              disabled={busy}
-              className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-white disabled:opacity-50"
-            >
-              Ask for a document
-            </button>
           </div>
 
-          {asking ? (
-            <ObservationAsk
-              caseId={caseId}
-              askKind={asking}
-              kindOptions={kindOptions}
-              subject={hypothesis.statement}
-              onCancel={() => setAsking(null)}
-              onAsked={(message) => { setAsking(null); setAsked(message); onRefresh() }}
-              onError={setError}
-            />
-          ) : null}
+          {/* The shared control, which this panel was the last surface not to
+              use. It kept a second composer of its own, and the two had
+              drifted in the way the lift exists to prevent: the shared one
+              opens with the request already written from what raised the
+              question, and this one opened an empty box on the panel that was
+              showing the material to fill it.
 
-          {asked ? <p className="mt-2 text-xs text-emerald-700">{asked}</p> : null}
+              `statement` is empty on a question nothing has explained yet,
+              which is most of them at PROPOSED, so the subject falls back to
+              the sentence the signal itself carried. A draft composed from an
+              empty subject is the empty box again under a different name.
+
+              No remediation is passed, and that is not an omission. A question
+              the investigation raised for itself has no rulebook wording
+              behind it, so the draft is an opener and the control says as
+              much. Handing it the document list instead would put "please
+              provide trial balance, purchase register" in a letter to a
+              taxpayer, which reads as a request nobody wrote. */}
+          <div className="mt-2 flex justify-end">
+            <AskTaxpayer
+              caseId={caseId}
+              subject={hypothesis.statement || hypothesis.signalStatement}
+              kindOptions={kindOptions}
+              onAsked={onRefresh}
+            />
+          </div>
         </div>
       )}
     </div>
@@ -657,109 +667,6 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
     <div>
       <p className="text-xs font-medium text-slate-700">{label}</p>
       <p className="mt-0.5 text-xs text-slate-600">{children}</p>
-    </div>
-  )
-}
-
-
-/**
- * Asking the taxpayer something about one observation.
- *
- * It joins the case's pending request like every other ask and leaves in the
- * same letter. An observation is not a flag, so there is nothing to attach the
- * item to - which is exactly why the case-level ask exists: the alternative is
- * filing it against the nearest issue that half fits.
- */
-function ObservationAsk({
-  caseId, askKind, kindOptions, subject, onCancel, onAsked, onError,
-}: {
-  caseId: string
-  askKind: AskKind
-  kindOptions: DocumentKindOption[]
-  subject: string
-  onCancel: () => void
-  onAsked: (message: string) => void
-  onError: (message: string | null) => void
-}) {
-  const [question, setQuestion] = useState('')
-  const [documentKind, setDocumentKind] = useState('')
-  const [busy, setBusy] = useState(false)
-
-  async function send() {
-    onError(null)
-    if (!question.trim()) { onError('Say what is being asked for.'); return }
-    if (askKind === 'DOCUMENT' && !documentKind) { onError('Name the document.'); return }
-    setBusy(true)
-    try {
-      const result = await investigationApi.askOnTheCase(caseId, {
-        askKind,
-        question: question.trim(),
-        documentKind: askKind === 'DOCUMENT' ? documentKind : null,
-        // The observation's own sentence, so the record says what prompted it.
-        rationale: `Asked about: ${subject}`,
-      })
-      onAsked(
-        `Added to ${result.requestNumber}. ${result.pendingItems} item(s) waiting — nothing is sent `
-        + 'until you finish the review.',
-      )
-    } catch (cause) {
-      onError(cause instanceof Error ? cause.message : 'The ask was not recorded.')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <div className="mt-2 rounded-lg border border-slate-200 bg-white p-3">
-      {askKind === 'DOCUMENT' ? (
-        <label className="block">
-          <span className="text-[11px] font-medium text-slate-600">Which document</span>
-          <select
-            value={documentKind}
-            onChange={(event) => setDocumentKind(event.target.value)}
-            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-          >
-            <option value="">Choose a document…</option>
-            {kindOptions.map((option) => (
-              <option key={option.value} value={option.value}>{option.label}</option>
-            ))}
-          </select>
-        </label>
-      ) : null}
-
-      <label className="mt-2 block">
-        <span className="text-[11px] font-medium text-slate-600">
-          {askKind === 'DOCUMENT' ? 'What is wanted, and for what period' : 'The question'}
-        </span>
-        <textarea
-          value={question}
-          onChange={(event) => setQuestion(event.target.value)}
-          rows={2}
-          placeholder={askKind === 'DOCUMENT'
-            ? 'The purchase invoices for the seven lines.'
-            : 'What were these purchases for?'}
-          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-        />
-      </label>
-
-      <div className="mt-2 flex justify-end gap-2">
-        <button
-          type="button"
-          onClick={onCancel}
-          disabled={busy}
-          className="rounded-lg px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-100 disabled:opacity-50"
-        >
-          Cancel
-        </button>
-        <button
-          type="button"
-          onClick={() => void send()}
-          disabled={busy}
-          className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
-        >
-          {busy ? 'Adding…' : 'Add to the request'}
-        </button>
-      </div>
     </div>
   )
 }
