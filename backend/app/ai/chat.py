@@ -64,6 +64,7 @@ from ..llm import (
     requires,
     tool_result,
 )
+from ..llm.reading import why_not_an_object
 from ..probes.spec import spec_language
 from . import prompts
 from .context import CaseContext, EvidenceRef
@@ -100,11 +101,94 @@ TOOLS_PER_LOOKUP = 4
 
 #: Said when no model answered. The case data is all reachable without one, and
 #: saying where is more use than saying that something failed.
-_NO_MODEL = (
-    "I could not reach a model to answer that. The case data is all here - the validation, "
-    "reconciliation and flags tabs show it directly - but there is no model configured to "
-    "talk about it."
+#: Where the case data is, said the same way whichever of the faults below
+#: stopped the answer. An auditor who cannot get an answer here still has a
+#: case to work, and nothing about the platform's trouble changes that.
+_ELSEWHERE = "The case data is all here - the validation, reconciliation and flags tabs show it directly."
+
+#: No model at all: the offline stand-in answered. The only one of the three
+#: that is about configuration, and the only one this sentence used to be true
+#: of - it was printed for all three, so a gateway error and a model that ran
+#: out of room both reported themselves as a platform nobody had set up. A
+#: report that names the wrong fault is worse than one that names none: it sends
+#: whoever reads it to a setting that is already correct.
+_NO_MODEL = f"There is no model configured to answer questions about a case. {_ELSEWHERE}"
+
+
+#: Exception types that mean the request never got an answer.
+#:
+#: Named rather than imported, because this module holds no provider knowledge
+#: and an adapter's exception classes are exactly that. The adapter normalises
+#: what it caught into `LLMRequestError`; these are the shapes a transport
+#: failure arrives in when something else raised first.
+_UNREACHED = frozenset(
+    {
+        "LLMRequestError",
+        "ConnectError",
+        "ConnectTimeout",
+        "ReadTimeout",
+        "WriteTimeout",
+        "PoolTimeout",
+        "TimeoutException",
+        "RemoteProtocolError",
+        "TransportError",
+    }
 )
+
+
+def _call_failed(kind: str) -> str:
+    """A model is configured and the call to it raised.
+
+    "A model is configured" rather than "I reached a model", because the two are
+    not the same and this covers both: a gateway that refused the request was
+    reached, and one that is not listening was not. What holds either way is that
+    something is configured - so this is a deployment's trouble to fix, and not
+    the empty configuration the old wording sent people to look for.
+
+    A transport failure says so and says to try again, because for once that is
+    real advice: the adapter has already made three attempts with a wait between
+    them, so a failure that survived those is either a gateway that is down or a
+    network that is not carrying - and the auditor's own next attempt is a
+    minute later, which is the one thing that might have changed.
+    """
+    if kind in _UNREACHED:
+        return (
+            f"I could not get through to the model - three attempts, none of them answered "
+            f"({kind}). Asking again in a minute is worth trying; if it keeps happening the "
+            f"gateway or the network is down rather than anything being misconfigured. "
+            f"{_ELSEWHERE}"
+        )
+    return (
+        f"A model is configured for this and the call to it failed ({kind}). That is this "
+        f"deployment's trouble rather than anything about this case. {_ELSEWHERE}"
+    )
+
+
+def _not_an_object(result: CompletionResult) -> str:
+    """A model answered, and not with something that could be read.
+
+    The reason comes from `why_not_an_object`, which separates an answer cut off
+    mid-sentence from a budget spent entirely on reasoning with nothing written -
+    two faults that arrive identically and are fixed in opposite directions. It
+    was built for the round's own hypotheses and the chat never used it, so every
+    one of these arrived here as "no model configured".
+    """
+    return (
+        f"A model answered but not in a shape I could read. {_ELSEWHERE}\n\n"
+        f"{why_not_an_object(result.text, result.finish_reason)}"
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _Failed:
+    """A completion call that raised, carrying the exception's type and no more.
+
+    The type, never the message: a gateway's error text quotes the request back,
+    and a question about a case carries the taxpayer's figures with it.
+    """
+
+    kind: str
+
 
 #: An arithmetic expression written out in a question, e.g. "1500000 * 0.15".
 #: Deliberately narrow: only what `check_arithmetic` can evaluate exactly.
@@ -267,7 +351,18 @@ async def ask(
             lookups=_lookups_line(offered, LOOKUPS_PER_QUESTION - looked),
             correction=correction,
         )
-        if result is None and available and not refused_tools:
+        if isinstance(result, _Failed) and available and not refused_tools:
+            # A raised call on the first request that carried tools. This is what
+            # a model rejecting the tools parameter looks like from here, and
+            # recovering from it comes before reporting it: the answer from the
+            # case data alone is worth more than a sentence about the failure.
+            #
+            # On `_Failed` rather than on None, which is what it was when a
+            # raised call and an absent model shared one return value. Separating
+            # them broke this until the tests said so - the recovery is the
+            # reason the distinction has to be made here rather than only at the
+            # point of reporting.
+            #
             # Once, and only for the first call that carried them: a model that
             # rejected the declaration will reject it every time, and asking
             # again with the same tools is a second failed call for one answer.
@@ -287,6 +382,8 @@ async def ask(
                 )
             )
             continue
+        if isinstance(result, _Failed):
+            return Answer(body=_call_failed(result.kind), tool_calls=tools.calls, unanswered=True)
         if result is None:
             return Answer(body=_NO_MODEL, tool_calls=tools.calls, unanswered=True)
 
@@ -305,6 +402,12 @@ async def ask(
 
         payload = _payload(result)
         if payload is None:
+            # A model answered and it could not be read. Which of the two ways
+            # that happens - cut off, or the whole budget spent thinking -
+            # decides what to change, and they are fixed in opposite directions.
+            return Answer(body=_not_an_object(result), tool_calls=tools.calls, unanswered=True)
+        if payload.get("stand_in"):
+            # The offline adapter. The one case that really is a configuration.
             return Answer(body=_NO_MODEL, tool_calls=tools.calls, unanswered=True)
 
         # What the model asked to have computed, before it answers.
@@ -537,7 +640,7 @@ async def _complete(
     tools_offered: tuple[dict[str, Any], ...] = (),
     lookups: str = "",
     correction: str = "",
-) -> CompletionResult | None:
+) -> CompletionResult | _Failed | None:
     """One model call. Returns None when no model answered.
 
     Returns the result rather than a parsed object, because a turn that asked to
@@ -585,8 +688,9 @@ async def _complete(
                 prompt_version=prompts.CASE_CHAT.version,
             ),
         )
-    except Exception:
-        return None
+    except Exception as failure:
+        # The type is enough to act on and is safe to show; see `_Failed`.
+        return _Failed(type(failure).__name__)
     return result
 
 
@@ -646,11 +750,13 @@ def _unmarked(text: str) -> str:
 
 
 def _payload(result: CompletionResult) -> dict[str, Any] | None:
-    """The object the model answered with, or None when it did not answer one."""
-    payload = parse_object(result.text)
-    if payload is None or payload.get("stand_in"):
-        return None
-    return payload
+    """The object the model answered with, or None when it did not answer one.
+
+    A stand-in answer is not None: it parses, and it says which adapter produced
+    it. Collapsing the two here is what let "no model configured" be printed for
+    a model that had answered - the caller reads `stand_in` itself now.
+    """
+    return parse_object(result.text)
 
 
 def _lookups_line(offered: tuple[dict[str, Any], ...], left: int) -> str:

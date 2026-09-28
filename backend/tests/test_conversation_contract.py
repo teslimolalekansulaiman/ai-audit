@@ -122,9 +122,16 @@ class TestMalformedOutputIsNeverRendered:
     """§17: safe error; raw JSON and the chat wrapper are not shown."""
 
     async def test_output_that_is_not_json_at_all_becomes_a_refusal(self):
-        reply = await answer("I'm sorry, I can't help with that right now.")
+        prose = "I'm sorry, I can't help with that right now."
+        reply = await answer(prose)
         assert reply.unanswered
-        assert "could not reach a model" in reply.body
+        # The contract of this class is that the refusal is safe and the raw
+        # output is not shown. It used to be checked by asserting the words
+        # "could not reach a model", which was a false report about a model that
+        # had just answered - so the assertion is on the contract now.
+        assert prose not in reply.body
+        assert "A model answered" in reply.body
+        assert "could not reach a model" not in reply.body
 
     async def test_a_truncated_object_becomes_a_refusal(self):
         reply = await answer('{"answer": "The sales difference is')
