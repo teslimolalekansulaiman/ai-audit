@@ -4,11 +4,16 @@ import { regulationsApi } from '../../regulations/api'
 import type { RagConfig, RegulationDocument } from '../../regulations/types'
 import { Notice } from '../investigation/primitives'
 import { StateNotice } from '../StateNotice'
+import { CorpusChat } from './CorpusChat'
 import { CorpusPanel } from './CorpusPanel'
 import { IngestPanel } from './IngestPanel'
 import { RetrievalConsole } from './RetrievalConsole'
 
+// "Ask" leads, because it is the tab most people open. The three behind it are
+// for whoever maintains the corpus; this one is for anybody who needs to know
+// what the law says, which on any given day is more people.
 const TABS = [
+  { key: 'ask', label: 'Ask the regulations' },
   { key: 'corpus', label: 'Loaded regulations' },
   { key: 'ingest', label: 'Load a regulation' },
   { key: 'retrieval', label: 'Retrieval console' },
@@ -17,17 +22,23 @@ const TABS = [
 type TabKey = (typeof TABS)[number]['key']
 
 /**
- * The regulatory knowledge layer, for whoever maintains it.
+ * The regulatory knowledge layer: what it holds, and what it can be asked.
  *
- * Three things in one place because they are one job: load an instrument,
- * check that its structure survived, and confirm that a question reaches the
- * right provision. Doing the first without the other two is how a corpus ends
- * up answering confidently and wrongly.
+ * Three of the four tabs are for whoever maintains the corpus, and they are one
+ * job: load an instrument, check that its structure survived, and confirm that
+ * a question reaches the right provision. Doing the first without the other two
+ * is how a corpus ends up answering confidently and wrongly.
+ *
+ * The fourth is for everybody else, and it leads. An auditor asking what a
+ * provision requires does not want the fusion arithmetic - they want an answer
+ * that cites the passage it came from, and a follow-up that works. The console
+ * stays because when the wrong provision comes back, reading a generated answer
+ * will never say which stage put it there.
  */
 export function RegulationsPage() {
   const [documents, setDocuments] = useState<RegulationDocument[] | null>(null)
   const [config, setConfig] = useState<RagConfig | null>(null)
-  const [tab, setTab] = useState<TabKey>('corpus')
+  const [tab, setTab] = useState<TabKey>('ask')
   const [error, setError] = useState<string | null>(null)
   const [embedding, setEmbedding] = useState(false)
   const [attempt, setAttempt] = useState(0)
@@ -132,6 +143,7 @@ export function RegulationsPage() {
         </div>
       ) : null}
 
+      {tab === 'ask' ? <CorpusChat documentsLoaded={config?.corpus.documents ?? 0} /> : null}
       {tab === 'corpus' ? <CorpusPanel documents={documents ?? []} onChanged={reload} /> : null}
       {tab === 'ingest' ? <IngestPanel onIngested={reload} /> : null}
       {tab === 'retrieval' ? <RetrievalConsole /> : null}

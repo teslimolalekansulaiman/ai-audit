@@ -10,7 +10,9 @@ import { ApiError } from '../lib/api'
 import type {
   ArticleDetail,
   ArticleSummary,
+  CorpusChat,
   CorpusSummary,
+  CorpusTurn,
   GroundedAnswer,
   IngestMetadata,
   IngestionReport,
@@ -388,4 +390,60 @@ export const regulationsApi = {
   evaluate(): Promise<any> {
     return request('/rag/evaluate', { method: 'POST', body: JSON.stringify({ store: true, top_k: 5 }) })
   },
+
+  async chat(): Promise<CorpusChat> {
+    return toChat(await request<any>('/rag/chat'))
+  },
+
+  async askTheCorpus(question: string): Promise<CorpusChat> {
+    const wire = await request<any>('/rag/chat', {
+      method: 'POST',
+      body: JSON.stringify({ question }),
+    })
+    // The POST answers with the whole thread rather than the one new turn, so
+    // the panel cannot drift from what was stored - the question as typed, the
+    // question as searched, and both sides in the order they happened.
+    return toChat({ ...wire, documents_loaded: -1, suggestions: [] })
+  },
+
+  clearChat(): Promise<void> {
+    return request<void>('/rag/chat', { method: 'DELETE' })
+  },
+}
+
+function toChat(wire: any): CorpusChat {
+  return {
+    messages: (wire.messages ?? []).map(toTurn),
+    documentsLoaded: wire.documents_loaded ?? 0,
+    suggestions: wire.suggestions ?? [],
+  }
+}
+
+function toTurn(wire: any): CorpusTurn {
+  return {
+    id: wire.id,
+    seq: wire.seq,
+    role: wire.role === 'auditor' ? 'auditor' : 'platform',
+    body: wire.body ?? '',
+    askedAs: wire.asked_as ?? '',
+    carried: wire.carried ?? '',
+    answered: Boolean(wire.answered),
+    citations: wire.citations ?? [],
+    rejectedCitations: wire.rejected_citations ?? [],
+    statedVersusInferred: wire.stated_versus_inferred ?? [],
+    retrievalConfidence: wire.retrieval_confidence ?? 'NONE',
+    retrievalBasis: wire.retrieval_basis ?? '',
+    versions: (wire.versions ?? []).map((item: any) => ({
+      document: item.document ?? '',
+      title: item.title ?? '',
+      version: item.version ?? '',
+      language: item.language ?? '',
+      basis: item.basis ?? '',
+      uncertain: Boolean(item.uncertain),
+    })),
+    notes: wire.notes ?? [],
+    model: wire.model ?? '',
+    actor: wire.actor ?? '',
+    createdAt: wire.created_at ?? null,
+  }
 }

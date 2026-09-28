@@ -221,3 +221,46 @@ export interface IngestMetadata {
   supersedesVersion: string
   notes: string
 }
+
+/**
+ * One turn of the conversation with the corpus.
+ *
+ * Wide because a regulatory answer is only as good as what it rests on, and
+ * everything it rests on is on the row: which question the corpus was actually
+ * searched with, which version of each instrument was read, how well retrieval
+ * scored, and any identifier the model reached for and did not get.
+ */
+export interface CorpusTurn {
+  id: string
+  seq: number
+  role: 'auditor' | 'platform'
+  body: string
+  /** The standalone question the corpus was searched with, where the follow-up
+   *  had to be rewritten to stand on its own. Empty where it already did. */
+  askedAs: string
+  carried: string
+  answered: boolean
+  citations: string[]
+  rejectedCitations: string[]
+  statedVersusInferred: { point: string; basis: string }[]
+  retrievalConfidence: string
+  retrievalBasis: string
+  versions: {
+    document: string
+    title: string
+    version: string
+    language: string
+    basis: string
+    uncertain: boolean
+  }[]
+  notes: string[]
+  model: string
+  actor: string
+  createdAt: string | null
+}
+
+export interface CorpusChat {
+  messages: CorpusTurn[]
+  documentsLoaded: number
+  suggestions: string[]
+}

@@ -308,9 +308,21 @@ async def answer(
     request: retrieval.Request,
     *,
     settings: RagSettings | None = None,
+    template=None,
+    extra_fields: dict | None = None,
 ) -> Answer:
-    """Retrieves, then answers from what was retrieved and nothing else."""
+    """Retrieves, then answers from what was retrieved and nothing else.
+
+    ``template`` and ``extra_fields`` exist so a caller that asks a differently
+    shaped question - a follow-up inside a conversation, say - reuses this
+    function rather than copying it. What would be copied is the citation gate:
+    :func:`validate_citations` is the last thing standing between an auditor and
+    an invented article number, and a second implementation of it beside this
+    one is a second thing to keep correct. Any template passed here has to ask
+    for the same JSON keys, which is the one obligation that comes with it.
+    """
     settings = settings or get_rag_settings()
+    template = template or prompts.REGULATORY_RAG
     result = await retrieval.search(session, llm, request, settings=settings)
     package = await context_builder.build(session, result, settings=settings)
     grade, basis = grade_retrieval(result, settings)
@@ -324,7 +336,7 @@ async def answer(
         result=result,
         package=package,
         notes=list(result.notes) + list(package.notes),
-        prompt_version=prompts.REGULATORY_RAG.version,
+        prompt_version=template.version,
     )
 
     if not package.blocks:
@@ -333,13 +345,14 @@ async def answer(
 
     payload, model = await complete_grounded(
         llm,
-        prompts.REGULATORY_RAG,
+        template,
         case_id=request.case_id,
-        agent="regulatory_rag",
+        agent=template.name,
         fields={
             "question": request.query,
             "period": _period(request),
             "context": package.render(),
+            **(extra_fields or {}),
         },
         sources=package.citation_ids,
     )

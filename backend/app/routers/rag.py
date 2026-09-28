@@ -25,16 +25,17 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..db import get_session
 from ..llm import LLMService
 from ..observability import build_traced_llm_service
-from ..rag import answering, context, evaluation, indexing, ingestion, retrieval
+from ..rag import answering, context, conversation, evaluation, indexing, ingestion, retrieval
 from ..rag.config import get_rag_settings
 from ..rag.models import (
     RagEvaluationRun,
+    RegulationChatMessage,
     RegulatoryChunk,
     RegulatoryDocument,
     RegulatoryDocumentVersion,
@@ -395,6 +396,87 @@ async def assess(payload: AssessRequest, session: AsyncSession = Depends(get_ses
         evidence_held=payload.evidence_held,
     )
     return {**outcome.as_dict(), "retrieval": outcome.result.as_dict() if outcome.result else None}
+
+
+# ------------------------------------------------------------ the conversation
+class ChatBody(BaseModel):
+    """One question put to the corpus."""
+
+    question: str = Field(min_length=1, max_length=2000)
+    actor: str = "Auditor"
+
+
+def _turn(message: RegulationChatMessage) -> dict[str, Any]:
+    """One turn as the panel reads it.
+
+    The rewrite, the confidence and the versions travel with the answer rather
+    than being kept for a debug screen. An auditor deciding whether to rely on
+    what they have just been told needs to know which text it came out of and
+    whether the corpus really answered - and a panel that shows only the prose
+    is asking them to trust it.
+    """
+    return {
+        "id": str(message.id),
+        "seq": message.seq,
+        "role": message.role,
+        "body": message.body,
+        "asked_as": message.asked_as,
+        "carried": message.carried,
+        "answered": message.answered,
+        "citations": list(message.citations or []),
+        "rejected_citations": list(message.rejected_citations or []),
+        "stated_versus_inferred": list(message.stated_versus_inferred or []),
+        "retrieval_confidence": message.retrieval_confidence,
+        "retrieval_basis": message.retrieval_basis,
+        "versions": list(message.versions or []),
+        "notes": list(message.notes or []),
+        "model": message.model,
+        "actor": message.actor,
+        "created_at": message.created_at.isoformat() if message.created_at else None,
+    }
+
+
+@router.get("/rag/chat")
+async def read_chat(session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
+    """The conversation so far, and whether there is a corpus to ask about."""
+    messages = await conversation.history(session)
+    loaded = await session.scalar(select(func.count()).select_from(RegulatoryDocumentVersion))
+    return {
+        "messages": [_turn(message) for message in messages],
+        "documents_loaded": int(loaded or 0),
+        "suggestions": conversation.SUGGESTIONS if not messages else [],
+    }
+
+
+@router.post("/rag/chat")
+async def ask_the_corpus(payload: ChatBody, session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
+    """Answers one question about the regulations, in the thread it belongs to.
+
+    The follow-up is made standalone before anything is retrieved, and what it
+    was turned into comes back with the answer. That is not a debug detail: a
+    wrong answer to the right question and a right answer to the wrong question
+    read identically, and only the rewrite separates them.
+    """
+    reply = await conversation.converse(
+        session,
+        _llm(),
+        question=payload.question,
+        history=await conversation.history(session),
+    )
+    conversation.record(session, reply, actor=payload.actor)
+    await session.commit()
+    messages = await conversation.history(session)
+    return {
+        "messages": [_turn(message) for message in messages],
+        "context_preview": reply.answer.package.render() if reply.answer and reply.answer.package else "",
+    }
+
+
+@router.delete("/rag/chat", status_code=status.HTTP_204_NO_CONTENT)
+async def clear_chat(session: AsyncSession = Depends(get_session)) -> None:
+    """Empties the thread. The corpus and everything loaded into it stay."""
+    await conversation.clear(session)
+    await session.commit()
 
 
 # ------------------------------------------------------------- configuration

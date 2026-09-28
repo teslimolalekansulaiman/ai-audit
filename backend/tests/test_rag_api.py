@@ -180,3 +180,84 @@ class TestSearchEndpoint:
         assert body["retrieval"]["top_k"]
         assert body["embedding_model"]
         assert body["corpus"]["articles"] == 3
+
+
+class TestTheConversation:
+    """Asking the corpus a question, and then a second one.
+
+    The offline model answers nothing, which is what makes these worth having:
+    the route has to come back with a readable thread, the version it searched
+    and an honest "not answered" rather than falling over on the way. Whether
+    the prose is any good needs a real model and is not testable here; whether
+    the thread, the rewrite and the grading survive the trip is.
+    """
+
+    async def test_an_empty_corpus_says_that_rather_than_that_it_found_nothing(self, client):
+        """Two sentences that look alike and send an auditor to different
+        places: one means look elsewhere, the other means load an instrument."""
+        body = (await client.post("/api/rag/chat", json={"question": "ما هي الفاتورة الضريبية؟"})).json()
+        answer = body["messages"][-1]
+        assert "No regulations are loaded" in answer["body"]
+        assert answer["answered"] is False
+
+    async def test_the_thread_comes_back_with_both_halves(self, client):
+        await ingest(client)
+        body = (await client.post("/api/rag/chat", json={"question": "ما هي متطلبات الفاتورة؟"})).json()
+        assert [message["role"] for message in body["messages"]] == ["auditor", "platform"]
+        assert body["messages"][0]["body"] == "ما هي متطلبات الفاتورة؟"
+
+    async def test_the_answer_names_which_text_it_read(self, client):
+        """With no audit period, "the regulations" means whichever version is in
+        force - and the same question against two versions of one instrument can
+        have two correct answers."""
+        await ingest(client)
+        body = (await client.post("/api/rag/chat", json={"question": "الفواتير الضريبية"})).json()
+        versions = body["messages"][-1]["versions"]
+        assert versions and versions[0]["document"] == "TEST_REG"
+
+    async def test_the_retrieval_grading_is_carried_not_the_models_opinion(self, client):
+        await ingest(client)
+        body = (await client.post("/api/rag/chat", json={"question": "الفواتير الضريبية"})).json()
+        answer = body["messages"][-1]
+        assert answer["retrieval_confidence"] in {"HIGH", "MEDIUM", "LOW", "NONE"}
+        assert answer["retrieval_basis"]
+
+    async def test_the_passages_it_was_given_come_back_with_it(self, client):
+        await ingest(client)
+        body = (await client.post("/api/rag/chat", json={"question": "الفواتير الضريبية"})).json()
+        assert body["context_preview"]
+
+    async def test_the_thread_survives_a_reload(self, client):
+        await ingest(client)
+        await client.post("/api/rag/chat", json={"question": "الفواتير الضريبية"})
+        body = (await client.get("/api/rag/chat")).json()
+        assert len(body["messages"]) == 2
+        assert body["documents_loaded"] == 1
+
+    async def test_a_second_question_keeps_the_first_exchange(self, client):
+        await ingest(client)
+        await client.post("/api/rag/chat", json={"question": "الفواتير الضريبية"})
+        body = (await client.post("/api/rag/chat", json={"question": "وماذا عن الاستثناءات؟"})).json()
+        assert [message["role"] for message in body["messages"]] == [
+            "auditor",
+            "platform",
+            "auditor",
+            "platform",
+        ]
+
+    async def test_openers_are_offered_until_something_is_asked(self, client):
+        await ingest(client)
+        assert (await client.get("/api/rag/chat")).json()["suggestions"]
+        await client.post("/api/rag/chat", json={"question": "الفواتير الضريبية"})
+        assert (await client.get("/api/rag/chat")).json()["suggestions"] == []
+
+    async def test_the_thread_can_be_emptied_without_touching_the_corpus(self, client):
+        await ingest(client)
+        await client.post("/api/rag/chat", json={"question": "الفواتير الضريبية"})
+        assert (await client.delete("/api/rag/chat")).status_code == 204
+        body = (await client.get("/api/rag/chat")).json()
+        assert body["messages"] == []
+        assert body["documents_loaded"] == 1
+
+    async def test_an_empty_question_is_refused_by_the_route(self, client):
+        assert (await client.post("/api/rag/chat", json={"question": ""})).status_code == 422

@@ -29,11 +29,13 @@ from datetime import date, datetime
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     Computed,
     Date,
     DateTime,
     ForeignKey,
+    Identity,
     Index,
     Integer,
     LargeBinary,
@@ -349,3 +351,63 @@ class RagEvaluationRun(Base):
     metrics: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     #: Per-case outcomes, so a regression can be traced to the question it broke.
     cases: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+
+
+class RegulationChatMessage(Base):
+    """One turn of a conversation with the corpus.
+
+    Kept in the database rather than the browser, and for a different reason
+    than the case chat's turns are. Those are part of how one audit was
+    conducted. These are part of how the regulatory layer itself was checked: an
+    answer that turns out to be wrong about what an article says is a defect in
+    retrieval, in the extraction, or in the corpus, and finding out which needs
+    the question, the passages it reached and the version they came from - six
+    months later, after the text has been reloaded twice.
+
+    Not bound to a case, which is the whole point of the screen it serves. A
+    question about what the law says has no taxpayer in it, and giving it one
+    would put the answer behind a case nobody is working.
+    """
+
+    __tablename__ = "regulation_chat_messages"
+
+    id: Mapped[uuid.UUID] = _pk()
+    #: Turn order. ``created_at`` cannot give it: both halves of an exchange are
+    #: written in one transaction and now() returns the transaction's own time,
+    #: so the two rows carry an identical timestamp.
+    seq: Mapped[int] = mapped_column(BigInteger, Identity(always=True), nullable=False)
+    #: "auditor" or "platform".
+    role: Mapped[str] = mapped_column(String(16), nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+
+    # ------------------------------------------- what was actually searched for
+    #: The standalone question the corpus was searched with, where it differs
+    #: from what was typed. Stored beside the question rather than instead of it:
+    #: the thread has to read back as the conversation that happened, and the
+    #: rewrite is how to tell a bad answer from a good answer to the wrong
+    #: question.
+    asked_as: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    #: What the rewrite says it carried across from earlier turns.
+    carried: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+
+    # ------------------------------------------------- what the answer rests on
+    answered: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    citations: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    #: Identifiers the model produced that were not retrieved, kept because a
+    #: model reaching for one is a defect worth seeing rather than an error to
+    #: swallow.
+    rejected_citations: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    stated_versus_inferred: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    #: How well the corpus answered, derived in Python from the retrieval
+    #: record. Never the model's own impression of itself.
+    retrieval_confidence: Mapped[str] = mapped_column(String(16), nullable=False, server_default="NONE")
+    retrieval_basis: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    #: Which version of each instrument was searched, and on what basis. The one
+    #: thing about a corpus answer that is not recoverable from the answer.
+    versions: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    notes: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+
+    model: Mapped[str] = mapped_column(String(120), nullable=False, server_default="")
+    prompt_version: Mapped[str] = mapped_column(String(32), nullable=False, server_default="")
+    actor: Mapped[str] = mapped_column(String(120), nullable=False, server_default="Auditor")
+    created_at: Mapped[datetime] = _now()
