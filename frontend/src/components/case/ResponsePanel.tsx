@@ -20,6 +20,7 @@ import {
   listResponseClocks,
   recordContact,
 } from '../../lib/api'
+import { useModalDismiss } from '../../hooks/useModalDismiss'
 import type { ResponseClock } from '../../types'
 import { ResponseBadge } from '../StatusBadge'
 import { DecisionModal } from './DecisionModal'
@@ -53,6 +54,13 @@ export function ResponsePanel({ caseId, refreshKey = 0, onChanged }: ResponsePan
   const [dialog, setDialog] = useState<Dialog>(null)
   const [target, setTarget] = useState<ResponseClock | null>(null)
   const [deciding, setDeciding] = useState<ResponseClock | null>(null)
+  /**
+   * The rung whose letter needs an address before it can be drafted.
+   *
+   * Its own state rather than a fourth entry in the `Dialog` union: every side
+   * door is a date plus a note, and this is one line of free text with neither.
+   */
+  const [addressing, setAddressing] = useState<ResponseClock | null>(null)
 
   const load = useCallback(async () => {
     try {
@@ -156,9 +164,19 @@ export function ResponsePanel({ caseId, refreshKey = 0, onChanged }: ResponsePan
                 type="button"
                 className="btn-primary"
                 disabled={busy}
-                onClick={() => void run(() => draftReminder(caseId, clock.requestId))}
+                onClick={() => {
+                  // A rung addressed past the correspondence cannot be drafted
+                  // until somebody says where it goes, so it asks first rather
+                  // than posting and reporting the refusal that comes back.
+                  if (clock.needsAnAddress) setAddressing(clock)
+                  else void run(() => draftReminder(caseId, clock.requestId, ''))
+                }}
               >
-                Draft {clock.rungLabel.toLowerCase()}
+                {/* First character only. `toLowerCase()` on the whole label
+                    turned "Escalation to the CFO" into "escalation to the cfo",
+                    and the acronym is the point of that label - it names the
+                    person the letter goes to. */}
+                Draft {clock.rungLabel.charAt(0).toLowerCase()}{clock.rungLabel.slice(1)}
               </button>
             ) : null}
             {clock.days !== null ? (
@@ -229,6 +247,20 @@ export function ResponsePanel({ caseId, refreshKey = 0, onChanged }: ResponsePan
                 note: body.note,
                 newDate: body.newDate || null,
               })
+            })
+          }
+        />
+      ) : null}
+
+      {addressing ? (
+        <ExecutiveAddress
+          clock={addressing}
+          busy={busy}
+          onClose={() => setAddressing(null)}
+          onSubmit={(recipient) =>
+            void run(async () => {
+              await draftReminder(caseId, addressing.requestId, recipient)
+              setAddressing(null)
             })
           }
         />
@@ -360,6 +392,97 @@ function SideDoor({ kind, clock, busy, onClose, onSubmit }: SideDoorProps) {
             onClick={() => onSubmit({ date, note, newDate })}
           >
             {copy.action}
+          </button>
+        </footer>
+      </div>
+    </div>
+  )
+}
+
+/* ------------------------------------------- the address an executive rung needs */
+
+/**
+ * Where the letter to an officer of the company goes.
+ *
+ * The last two rungs are addressed past the correspondence, to a finance
+ * officer and then to a chief executive. This platform holds a company and an
+ * audit; it does not hold either of those people, and the server refuses to
+ * draft such a letter without being told. So the auditor is asked here, before
+ * anything is posted, rather than being shown the refusal afterwards.
+ *
+ * One check, and it is the server's: that something was typed. No pattern, no
+ * '@', no domain. The platform sends nothing - the auditor sends it from their
+ * own mailbox - so a malformed address bounces in their own mail client within
+ * seconds, while a regex that rejects a real one blocks a day-26 escalation
+ * with no way to argue with it.
+ */
+function ExecutiveAddress({
+  clock,
+  busy,
+  onClose,
+  onSubmit,
+}: {
+  clock: ResponseClock
+  busy: boolean
+  onClose: () => void
+  onSubmit: (recipient: string) => void
+}) {
+  const [recipient, setRecipient] = useState('')
+  useModalDismiss(onClose)
+
+  return (
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/40 p-4">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="executive-address-title"
+        className="w-full max-w-lg overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl"
+      >
+        <header className="border-b border-slate-200 px-5 py-4">
+          <h2 id="executive-address-title" className="text-base font-semibold text-slate-900">
+            {clock.rungLabel}
+          </h2>
+          <p className="mt-0.5 text-xs text-slate-500">
+            {clock.requestNumber}
+            {clock.days === null ? '' : ` · currently day ${clock.days}`}
+          </p>
+        </header>
+        <div className="space-y-4 px-5 py-4">
+          <p className="text-sm text-slate-600">
+            This letter is addressed to an officer of the company rather than to the
+            correspondence. The platform holds the taxpayer and the audit; it holds no address
+            for that person, so the letter cannot be drafted until you give one.
+          </p>
+          <label className="block">
+            <span className="text-xs font-semibold tracking-wide text-slate-600 uppercase">
+              Where it goes <span className="text-rose-700">required</span>
+            </span>
+            <input
+              id="executive-address"
+              type="text"
+              value={recipient}
+              onChange={(event) => setRecipient(event.target.value)}
+              placeholder="Email address, or the name and office it is addressed to"
+              className="field-input mt-1"
+            />
+            <span className="mt-1 block text-xs text-slate-500">
+              Kept on the letter, so the record says who it went to. Nothing is sent from here —
+              the draft lands in the composer and you send it from your own mailbox.
+            </span>
+          </label>
+        </div>
+        <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3">
+          <span className="mr-auto text-xs text-slate-500">This drafts. Nothing is sent.</span>
+          <button type="button" className="btn-ghost" onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="btn-primary"
+            disabled={busy || !recipient.trim()}
+            onClick={() => onSubmit(recipient)}
+          >
+            Draft the letter
           </button>
         </footer>
       </div>

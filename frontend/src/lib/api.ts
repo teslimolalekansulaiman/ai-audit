@@ -735,10 +735,27 @@ export async function listResponseClocks(caseId: string): Promise<ResponseClock[
 }
 
 /** Drafts the reminder next due. Nothing is sent: it lands in the composer. */
-export async function draftReminder(caseId: string, requestId: string): Promise<void> {
+/**
+ * Drafts the rung that is next due on one request.
+ *
+ * Which rung that is stays the server's to decide - a caller choosing could
+ * ask for a second reminder before a first. What the caller must supply is the
+ * address for a rung that goes past the correspondence: the server refuses an
+ * executive rung without one, because a finance officer's email is not a fact
+ * this platform holds about a company. `clock.needsAnAddress` says when.
+ *
+ * Required rather than optional on purpose. Defaulting it to '' put an empty
+ * body on every call and made every CFO and CEO rung a 409 that nothing in the
+ * UI could explain.
+ */
+export async function draftReminder(
+  caseId: string,
+  requestId: string,
+  recipient: string,
+): Promise<void> {
   await request(`/cases/${caseId}/investigation/requests/${requestId}/reminder`, {
     method: 'POST',
-    body: JSON.stringify({}),
+    body: JSON.stringify({ recipient: recipient.trim() }),
   })
 }
 
