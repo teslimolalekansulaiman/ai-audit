@@ -1,0 +1,141 @@
+"""A deployment whose migrations have not run says so, once, at startup.
+
+This exists because of how it failed. Three penalty columns were added to the
+report, the code was deployed, and the migration was not run - so every query
+SQLAlchemy built for that table named columns the database had never heard of.
+What reached the auditor was "Something went wrong. Request failed (500)." on
+the one screen they needed, and nothing anywhere connected that to a pending
+migration. The code was right, the data was right, and the only thing wrong was
+a step somebody had still to run.
+
+A 500 is the worst possible way to report that, because it is the same thing a
+real bug looks like. So the schema is compared to the code once, at startup,
+where the answer costs one query and the line is the first thing anybody reads
+in the log.
+
+It reports and does not refuse. Holding the service down over a pending
+migration turns a broken screen into a broken deployment, and most of the API
+keeps working while the drift is on one table.
+"""
+
+import pytest
+from sqlalchemy import text
+
+from app.db import engine
+from app.main import _schema_drift
+
+pytestmark = pytest.mark.anyio
+
+
+async def _stamp(version: str | None) -> list[str]:
+    """Sets alembic_version to one row, or none, and returns what was there.
+
+    The table is created if it is missing, because the suite's database is
+    built from ``Base.metadata`` rather than by migrating - which is itself a
+    state the check has to answer for, and is tested separately below.
+    """
+    async with engine.begin() as connection:
+        await connection.execute(
+            text("CREATE TABLE IF NOT EXISTS alembic_version (version_num VARCHAR(32) NOT NULL)")
+        )
+        rows = await connection.execute(text("SELECT version_num FROM alembic_version"))
+        before = [row[0] for row in rows]
+        await connection.execute(text("DELETE FROM alembic_version"))
+        if version is not None:
+            await connection.execute(
+                text("INSERT INTO alembic_version (version_num) VALUES (:v)"), {"v": version}
+            )
+    return before
+
+
+async def _restore(versions: list[str]) -> None:
+    async with engine.begin() as connection:
+        await connection.execute(text("DELETE FROM alembic_version"))
+        for version in versions:
+            await connection.execute(
+                text("INSERT INTO alembic_version (version_num) VALUES (:v)"), {"v": version}
+            )
+
+
+class TestWhatItReports:
+    async def test_a_database_at_head_says_nothing(self, clean_tables):
+        """Silence is the whole point on a healthy deployment. A line every
+        startup is a line nobody reads by the third one."""
+        from pathlib import Path
+
+        from alembic.config import Config
+        from alembic.script import ScriptDirectory
+
+        import app
+
+        here = Path(app.__file__).resolve().parent.parent
+        head = ScriptDirectory.from_config(Config(str(here / "alembic.ini"))).get_current_head()
+
+        before = await _stamp(head)
+        try:
+            assert await _schema_drift() == ""
+        finally:
+            await _restore(before)
+
+    async def test_a_database_behind_names_both_revisions_and_the_command(self, clean_tables):
+        """Both, because "out of date" alone leaves somebody reading migration
+        files to work out how far. And the command, because the next thing they
+        need is not a diagnosis, it is the line to run."""
+        before = await _stamp("d5a81f3c60b7")
+        try:
+            drift = await _schema_drift()
+        finally:
+            await _restore(before)
+
+        assert "d5a81f3c60b7" in drift
+        assert "alembic upgrade head" in drift
+        assert "this code expects" in drift
+
+    async def test_a_database_with_no_migration_recorded_is_its_own_message(self, clean_tables):
+        """An empty table is not "behind by some revisions" - there is no
+        revision to name, and reporting one would be inventing it."""
+        before = await _stamp(None)
+        try:
+            drift = await _schema_drift()
+        finally:
+            await _restore(before)
+
+        assert "records no migration at all" in drift
+        assert "alembic upgrade head" in drift
+
+    async def test_a_database_that_was_never_migrated_is_answered_not_raised(self, clean_tables):
+        """The suite's own database is this: built from the metadata, with no
+        alembic_version table anywhere. Letting the query raise would report it
+        as "the check failed" rather than as what it found."""
+        async with engine.begin() as connection:
+            await connection.execute(text("DROP TABLE IF EXISTS alembic_version"))
+
+        drift = await _schema_drift()
+        assert "no alembic_version table" in drift
+        assert "alembic upgrade head" in drift
+
+
+class TestWhatItWillNotDo:
+    async def test_it_does_not_stop_the_application(self, clean_tables):
+        """The check reports; the app serves. A startup gate on a pending
+        migration would take the whole service down over one stale table, which
+        is a worse failure than the one it is reporting."""
+        import inspect
+
+        from app.main import lifespan
+
+        source = inspect.getsource(lifespan)
+        assert "raise" not in source
+        assert "sys.exit" not in source
+
+    async def test_and_a_check_that_cannot_run_is_not_fatal_either(self, clean_tables):
+        """An unreachable database is its own problem, already visible on the
+        first request. A diagnostic that can take the service down is not a
+        diagnostic."""
+        import inspect
+
+        from app.main import lifespan
+
+        source = inspect.getsource(lifespan)
+        assert "except Exception" in source
+        assert "logger.warning" in source
