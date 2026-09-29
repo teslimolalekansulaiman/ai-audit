@@ -369,11 +369,40 @@ def rules() -> tuple[ReadingRule, ...]:
             replace(goods, population=population),
         )
 
+    # The same question, put to the chart of accounts. The books answer
+    # something the registers cannot: a purchase register lists what was
+    # bought, and a trial balance names the places the money landed - and some
+    # of those names are the answer on their own. An account called "gifts to
+    # customers" or "عينات مجانية" is a statement about the nature of what is
+    # in it, and no arithmetic over the figures will ever find it.
+    #
+    # A second question on the same card rather than a card of its own,
+    # because it is not a second question: it is what was this money for,
+    # asked of the books. The reading store is keyed by wording, so an account
+    # name that also appears on an invoice line is read once and the answer
+    # applies to both.
+    #
+    # It raises no finding. A trial balance says what an account is called and
+    # what it moved by, and neither of those settles whether the tax on what is
+    # in it was recoverable - what the books can do is send the auditor to the
+    # right account with the right question, which is what the rule itself
+    # says to do.
+    in_the_books = replace(
+        restricted,
+        asking="Whether the account holds expenditure whose input tax is restricted",
+        population=populations.LEDGER_ACCOUNTS,
+        feeds=(
+            "A group of accounts with what each moved by, to put to the taxpayer: the trial "
+            "balance names them and cannot say what is in them"
+        ),
+        decisions=(GroupDecision.REQUEST_INFORMATION, GroupDecision.DISREGARD),
+    )
+
     return (
         ReadingRule(
             row=rule_schedule.row("15"),
-            title="Purchases whose input tax may be restricted",
-            questions=(restricted,),
+            title="Expenditure whose input tax may be restricted",
+            questions=(restricted, in_the_books),
         ),
         ReadingRule(
             row=rule_schedule.row("16"),
@@ -530,6 +559,7 @@ async def view(session, case_id) -> list:
                         if question.population is not None
                         else _bank_population(question.key)
                     ),
+                    population_key=question.population.key if question.population is not None else "",
                     available=bool(wordings),
                     unavailable_reason="" if wordings else absent,
                     awaiting=outstanding,

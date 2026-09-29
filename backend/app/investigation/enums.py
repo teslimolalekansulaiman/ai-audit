@@ -1410,6 +1410,7 @@ class ReadingSource(StrEnum):
 
     REGISTER_ROW = "REGISTER_ROW"
     BANK_LINE = "BANK_LINE"
+    LEDGER_ACCOUNT = "LEDGER_ACCOUNT"
 
 
 class AliasSource(StrEnum):

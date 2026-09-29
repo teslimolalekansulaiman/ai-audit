@@ -718,9 +718,7 @@ class CaseContext:
         from ..rules.recon_catalogue import out_of_reach, within_reach
 
         held = {
-            dataset
-            for kind in self.documents.held
-            if (dataset := DOCUMENT_TO_DATASET.get(kind)) is not None
+            dataset for kind in self.documents.held if (dataset := DOCUMENT_TO_DATASET.get(kind)) is not None
         }
         return {
             "can_be_drawn": [kind.value for kind in within_reach(held)],
@@ -1358,13 +1356,20 @@ async def _readings(session: AsyncSession, case_id: uuid.UUID) -> tuple[ReadingF
         for question in rule.questions:
             out.append(
                 ReadingFacts(
-                    # Addressed the way the screen addresses it: by rule and
-                    # question together. The question key alone is not an
-                    # identity - rules 15 and 24 ask the same question of the
-                    # purchase register and of the imports the border taxed,
-                    # and one reference for both would silently merge two
+                    # Addressed the way the screen addresses it: by the rule,
+                    # the question and the rows together. None of the three is
+                    # an identity on its own. Rules 15 and 24 ask the same
+                    # question of the purchase register and of the imports the
+                    # border taxed; rule 15 asks it of the purchase register
+                    # and of the chart of accounts, under one number. One
+                    # reference for two of those would silently merge
                     # populations with different answers and different counts.
-                    ref=EvidenceRef(RefKind.READING, f"{rule.number}.{question.key}"),
+                    ref=EvidenceRef(
+                        RefKind.READING,
+                        ".".join(
+                            part for part in (rule.number, question.key, question.population_key) if part
+                        ),
+                    ),
                     asking=question.asking,
                     feeds=question.feeds,
                     population=question.population,

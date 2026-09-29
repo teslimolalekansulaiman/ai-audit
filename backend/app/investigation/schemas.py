@@ -341,6 +341,12 @@ class ReadingQuestionOut(Model):
     asking: str
     #: What it is put to, and the check that consumes the answers.
     population: str
+    #: The population's own identifier, where the question has one. Carried
+    #: beside the label because the label is prose an auditor reads and this is
+    #: what tells two blocks apart: a rule can ask one question of two
+    #: documents - Article 50 is put to the purchase register and to the chart
+    #: of accounts - and the question key alone does not separate them.
+    population_key: str = ""
     feeds: str
     #: Whether the rows are on this case, and why not where they are absent.
     available: bool = False

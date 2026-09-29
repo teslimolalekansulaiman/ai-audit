@@ -2286,6 +2286,23 @@ class LedgerAccount(Base):
         """Whether the file said anything at all about what moved this period."""
         return self.period_debit is not None or self.period_credit is not None or self.period_net is not None
 
+    @property
+    def description(self) -> str | None:
+        """What this row describes, under the name every readable row uses.
+
+        A trial balance states it as the account's name. The questions put to a
+        description - what was this money for, is it the kind of thing this
+        business buys - are the same questions whether the text came off an
+        invoice line or off a chart of accounts, and an account called "gifts
+        to customers" answers one of them as directly as any purchase does.
+
+        Named rather than special-cased downstream so one reading pipeline can
+        be put to both. A second pipeline for the books would be a second place
+        for a judgement to hide, which is the defect the single pipeline
+        exists to prevent.
+        """
+        return self.account_name
+
 
 class CustomsDeclarationLine(Base):
     """One line of a customs register, in either direction.

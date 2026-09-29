@@ -35,7 +35,6 @@ from ..domain import article_50
 from ..llm.service import LLMService
 from ..models import AuditCase
 from . import group_store, reading_groups, receipts
-from .enums import ReadingSource
 from .populations import Population, rows_of
 
 
@@ -504,8 +503,11 @@ async def groups(
         money = population.money([row])
         return reading_groups.Member(
             row_id=getattr(row, "id", None),
-            source_kind=ReadingSource.REGISTER_ROW.value,
-            reference=str(getattr(row, "invoice_number", "") or ""),
+            source_kind=population.source_kind.value,
+            # What the row is called on the document it came from. An invoice
+            # has a number; an account has a code, and the code is what an
+            # evidence request for the entries behind it has to name.
+            reference=str(getattr(row, "invoice_number", "") or getattr(row, "gl_account_code", "") or ""),
             occurred_on=getattr(row, "invoice_date", None),
             counterparty=str(getattr(row, "counterparty_name", "") or ""),
             description=str(getattr(row, "description", "") or ""),

@@ -31,8 +31,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..domain.money import ZERO, quantise
-from .enums import DatasetKind
-from .models import CustomsDeclarationLine, Dataset, RegisterRow
+from .enums import DatasetKind, ReadingSource
+from .models import CustomsDeclarationLine, Dataset, LedgerAccount, RegisterRow
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +68,11 @@ class Population:
     #: Which of the dataset's rows belong to this population. Every row, for
     #: most of them; the import regimes are the exception and say why.
     belongs: Callable[[object], bool] | None = None
+    #: Which table a grouped row of this population lives in. Carried because
+    #: a row id alone is ambiguous across tables, and an exclusion recorded
+    #: against the wrong one would silently take somebody else's row out of a
+    #: different question's group.
+    source_kind: ReadingSource = ReadingSource.REGISTER_ROW
 
 
 def _register_money(rows: Sequence[object]) -> Money:
@@ -89,6 +94,26 @@ def _customs_money(rows: Sequence[object]) -> Money:
     return Money(
         amount=quantise(sum((getattr(r, "customs_value", None) or ZERO for r in rows), ZERO)),
         tax=quantise(sum((getattr(r, "import_vat", None) or ZERO for r in rows), ZERO)),
+    )
+
+
+def _account_money(rows: Sequence[object]) -> Money:
+    """What a group of accounts moved by, and no tax at all.
+
+    Magnitudes rather than a signed sum, because accounts engaging one question
+    need not stand on the same side: an expense debited and a revenue credited
+    both hold money, and adding them would net one against the other and report
+    a population smaller than either.
+
+    The tax is zero and means nothing was measured, not that nothing was found.
+    A trial balance carries no VAT column - the tax on what an account holds
+    lives in the control accounts and in the invoices behind it - so a figure
+    here would be invented. The row count beside it is what says which of the
+    two a zero is.
+    """
+    return Money(
+        amount=quantise(sum((abs(getattr(r, "period_movement", None) or ZERO) for r in rows), ZERO)),
+        tax=ZERO,
     )
 
 
@@ -153,6 +178,32 @@ IMPORTS_VAT_DEFERRED = Population(
 )
 
 
+#: The chart of accounts, read for what the account names say rather than for
+#: what the figures do.
+#:
+#: The books answer a question the registers cannot. A purchase register lists
+#: what was bought; a trial balance names the places the money landed, and some
+#: of those names are the answer on their own - an account called "gifts to
+#: customers" or "عينات مجانية" is a statement about the nature of what is in
+#: it. So the same question already put to the registers is put here, rather
+#: than a second card being built beside it: the question is what the money was
+#: for, and only the rows change.
+#:
+#: Every account, not a filtered set. Which of them engage a provision is the
+#: reading's answer and not this population's: a filter here would be a keyword
+#: list deciding the question before anybody was asked it, which is the defect
+#: the readings exist to replace.
+LEDGER_ACCOUNTS = Population(
+    key="LEDGER_ACCOUNTS",
+    label="Trial balance account names",
+    absent="No trial balance is attached to this case.",
+    dataset=DatasetKind.TRIAL_BALANCE,
+    model=LedgerAccount,
+    money=_account_money,
+    source_kind=ReadingSource.LEDGER_ACCOUNT,
+)
+
+
 async def rows_of(session: AsyncSession, case_id: uuid.UUID, population: Population) -> list[object]:
     """Every row of every current dataset of this kind that the case holds.
 
@@ -196,6 +247,7 @@ async def rows_of(session: AsyncSession, case_id: uuid.UUID, population: Populat
 __all__ = [
     "IMPORTS_VAT_DEFERRED",
     "IMPORTS_VAT_PAID",
+    "LEDGER_ACCOUNTS",
     "PURCHASES",
     "SALES",
     "Money",

@@ -350,18 +350,31 @@ class TestAReadingIsAProposalUntilSomebodyAgreesIt:
             assert not reading.settled
 
     async def test_the_same_question_of_two_populations_gets_two_references(self, session, case):
-        """Rules 15 and 24 both ask whether input tax is restricted.
+        """Three rules ask whether input tax is restricted, of three documents.
 
-        One of the purchase register, one of the imports the border taxed. A
-        single reference for both would merge two populations with different
+        The purchase register, the imports the border taxed, and the chart of
+        accounts - and the last of those shares a rule number with the first,
+        so neither the question key nor the rule number separates them. A
+        single reference for two of them would merge populations with different
         answers and different counts behind one number.
         """
         snapshot = await case_context.build(session, case.id, readings=True)
 
         refs = [str(reading.ref) for reading in snapshot.readings]
         assert len(refs) == len(set(refs))
-        assert "reading:15.PR-BLK" in refs
-        assert "reading:24.PR-BLK" in refs
+        assert "reading:15.PR-BLK.PURCHASES" in refs
+        assert "reading:15.PR-BLK.LEDGER_ACCOUNTS" in refs
+        assert "reading:24.PR-BLK.IMPORTS_VAT_PAID" in refs
+
+    async def test_a_question_with_no_population_of_its_own_is_named_by_its_rule(self, session, case):
+        """Rule 22's two questions are put to a population derived inside their
+        own service rather than read off a document, so there is no population
+        to name and the rule and question are the whole identity."""
+        snapshot = await case_context.build(session, case.id, readings=True)
+
+        refs = [str(reading.ref) for reading in snapshot.readings]
+        assert "reading:22.RULE-22" in refs
+        assert "reading:22.RULE-22-CP" in refs
 
     async def test_a_reading_is_citable(self, session, case):
         snapshot = await case_context.build(session, case.id, readings=True)

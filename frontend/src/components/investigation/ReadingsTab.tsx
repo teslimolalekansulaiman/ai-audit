@@ -201,9 +201,15 @@ export function RuleCard({
         ) : null}
       </header>
 
+      {/* Keyed by the question and the population, because a rule can ask one
+          question of two documents. Rule 15 asks whether input tax is
+          restricted of the purchase register and of the chart of accounts, and
+          they are one question by design — a reading is stored per wording, so
+          a description appearing in both is answered once. The key has to
+          separate the two blocks even though the question does not. */}
       {rule.questions.map((question) => (
         <QuestionBlock
-          key={question.key}
+          key={`${question.key}:${question.population}`}
           rule={rule}
           question={question}
           caseId={caseId}
