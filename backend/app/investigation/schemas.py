@@ -2830,6 +2830,12 @@ class ReportOut(Model):
     #: Finding id -> flag, rules, transactions, evidence, regulation.
     traceability: dict
     fields_needing_input: int
+    #: The penalty as the auditor set it before this version was generated.
+    #: Carried on the report rather than looked up, so a file holding two drafts
+    #: says what each of them stated.
+    penalty_position: PenaltyPosition
+    penalty_amount: Decimal | None
+    penalty_reason: str
     approved_by: str
     approved_at: datetime | None
     created_at: datetime
@@ -2837,7 +2843,24 @@ class ReportOut(Model):
 
 
 class ReportDraftBody(BaseModel):
+    """What generating the report needs, which is the penalty decision.
+
+    Asked at generation rather than stored on the case beforehand: it is the
+    last thing an auditor settles, and a field sitting empty on a case for six
+    weeks is a field somebody fills in to make a screen stop asking.
+
+    The amount is the auditor's. This platform computes none, proposes none and
+    holds no schedule to check one against - what it does is ask, keep what it
+    was told, and label it as theirs in the report.
+    """
+
     template_key: str | None = None
+    penalty_position: PenaltyPosition = PenaltyPosition.TO_BE_DETERMINED
+    #: Required where the position is REFERRED, and refused under any other.
+    penalty_amount: Decimal | None = None
+    #: Required with an amount. A figure with nothing behind it reads as the
+    #: platform's, and the platform worked nothing out.
+    penalty_reason: str = ""
 
 
 class ReportUpdate(BaseModel):

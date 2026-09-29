@@ -1,0 +1,107 @@
+"""The penalty on an audit report, and the one thing it must never become.
+
+Nothing in this platform computes a penalty. The Law sets a ceiling, the amount
+follows a published classification of violations, and the decision belongs to a
+process this platform is not part of. A figure this engine derived would be a
+number nobody is entitled to, and a number in a draft is a number that gets
+quoted - which is why there was deliberately no amount column anywhere.
+
+What the report now carries is a different thing: what the auditor typed, with
+the reason they gave, on the screen that generates it. A recorded human
+decision, the same kind of fact as the treatment and the basis stored beside a
+determination. The platform proposes none, suggests none, and checks none
+against a schedule it does not hold.
+
+So what is tested here is the difference. The engine asks, keeps what it was
+told, and refuses only the shapes that would put something self-contradictory in
+front of a taxpayer - never the figure itself, because there is nothing here
+entitled to judge it.
+"""
+
+from decimal import Decimal
+
+import pytest
+
+from app.investigation.enums import PenaltyPosition
+from app.investigation.report import check_penalty
+
+
+def complaint(position, amount=None, reason="") -> str:
+    return check_penalty(position, amount, reason)
+
+
+class TestWhatAReferredPenaltyNeeds:
+    def test_an_amount_and_a_reason_are_enough(self):
+        assert not complaint(PenaltyPosition.REFERRED, Decimal("50000.00"), "Records not produced.")
+
+    def test_referred_with_no_amount_is_refused(self):
+        """The report would say a penalty was referred and name none, which is a
+        sentence the taxpayer cannot answer."""
+        assert "needs the amount" in complaint(PenaltyPosition.REFERRED, None, "Records not produced.")
+
+    def test_referred_with_no_reason_is_refused(self):
+        """A figure with no account of where it came from reads as the
+        platform's, and the platform worked nothing out."""
+        assert "needs the reason" in complaint(PenaltyPosition.REFERRED, Decimal("50000.00"), "")
+
+    def test_a_reason_of_whitespace_is_not_a_reason(self):
+        assert "needs the reason" in complaint(PenaltyPosition.REFERRED, Decimal("1.00"), "   ")
+
+    @pytest.mark.parametrize("amount", ["0.00", "-1.00", "-50000.00"])
+    def test_an_amount_at_or_below_zero_is_refused(self, amount):
+        assert "above zero" in complaint(PenaltyPosition.REFERRED, Decimal(amount), "A reason.")
+
+
+class TestWhatTheOtherPositionsAllow:
+    @pytest.mark.parametrize("position", [PenaltyPosition.NOT_APPLICABLE, PenaltyPosition.TO_BE_DETERMINED])
+    def test_no_amount_is_the_whole_requirement(self, position):
+        assert not complaint(position)
+
+    @pytest.mark.parametrize("position", [PenaltyPosition.NOT_APPLICABLE, PenaltyPosition.TO_BE_DETERMINED])
+    def test_an_amount_beside_them_is_refused(self, position):
+        """A number next to "not applicable" contradicts the sentence beside it,
+        and one of the two is wrong on a document that goes out."""
+        assert "contradicts" in complaint(position, Decimal("50000.00"), "A reason.")
+
+    def test_and_the_refusal_names_the_position_as_the_auditor_sees_it(self):
+        assert "Not applicable" in complaint(PenaltyPosition.NOT_APPLICABLE, Decimal("10.00"), "A reason.")
+
+    def test_to_be_determined_is_a_real_answer_not_a_missing_one(self):
+        """An auditor who has not settled the point needs somewhere to say so.
+        Without it the only way to generate the report would be to assert one of
+        the other two, which is worse than saying it is open."""
+        assert not complaint(PenaltyPosition.TO_BE_DETERMINED)
+
+
+class TestWhatIsNeverChecked:
+    """The line this module does not cross.
+
+    There is no schedule in this platform to check an amount against, and
+    inventing a ceiling to validate one would be exactly the fabrication the
+    figure is carefully not.
+    """
+
+    def test_a_very_large_amount_is_accepted(self):
+        assert not complaint(PenaltyPosition.REFERRED, Decimal("999999999.99"), "A reason.")
+
+    def test_a_very_small_one_is_too(self):
+        assert not complaint(PenaltyPosition.REFERRED, Decimal("0.01"), "A reason.")
+
+    def test_nothing_reads_the_reason_beyond_whether_there_is_one(self):
+        """It is the auditor's characterisation. A platform that graded the
+        wording would be substituting its judgement for theirs on the one field
+        that exists to hold theirs."""
+        assert not complaint(PenaltyPosition.REFERRED, Decimal("50000.00"), "x")
+
+    def test_every_position_has_an_answer_one_way_or_the_other(self):
+        """No position falls through to a silent pass. A position added later
+        without a branch here would generate a report carrying whatever was
+        typed beside it, unchecked."""
+        for position in PenaltyPosition:
+            with_amount = complaint(position, Decimal("100.00"), "A reason.")
+            without = complaint(position)
+            assert isinstance(with_amount, str) and isinstance(without, str)
+            # Referred is the only one an amount is allowed under, and the only
+            # one that is refused without one.
+            assert bool(with_amount) is (position is not PenaltyPosition.REFERRED)
+            assert bool(without) is (position is PenaltyPosition.REFERRED)

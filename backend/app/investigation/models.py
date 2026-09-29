@@ -1120,7 +1120,27 @@ class ReportTemplate(Base):
 
 
 class AuditReport(Base):
-    """A draft report populated from one finalized outcome, and editable."""
+    """A draft report populated from one finalized outcome, and editable.
+
+    It carries the penalty the auditor settled on before it was generated, and
+    that needs saying carefully because the rule it looks like it breaks is a
+    real one. Nothing in this platform *computes* a penalty: the Law sets a
+    ceiling, the amount follows a published classification of violations, and
+    the decision belongs to a process this platform is not part of. A figure
+    this engine derived would be a number nobody is entitled to, and a number in
+    a draft is a number that gets quoted.
+
+    What is stored here is not that. It is what the auditor typed, with the
+    reason they gave for it, on the screen that generates the report - a
+    recorded human decision, the same kind of fact as the treatment and the
+    basis beside it. The platform proposes none, suggests none, and checks none
+    against a schedule it does not hold. It asks, it keeps what it was told, and
+    it labels it as theirs wherever it appears.
+
+    Versioned with the report rather than kept beside it, so a file that carries
+    two drafts says what each of them stated. An auditor who revised the figure
+    revised it in a version somebody can read.
+    """
 
     __tablename__ = "audit_reports"
 
@@ -1139,6 +1159,26 @@ class AuditReport(Base):
     sections: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
     #: Finding id -> the internal chain it traces back to.
     traceability: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+    # --------------------------------------------------- the auditor's penalty
+    #: Whether a penalty is in play, as the auditor recorded it. The same three
+    #: answers the determination screen offers, because it is the same question
+    #: and two vocabularies for one question is how a file comes to disagree
+    #: with itself.
+    penalty_position: Mapped[PenaltyPosition] = mapped_column(
+        SAEnum(PenaltyPosition, name="penalty_position", create_type=False),
+        nullable=False,
+        server_default=PenaltyPosition.TO_BE_DETERMINED.value,
+    )
+    #: What the auditor typed. Never computed, never proposed, never validated
+    #: against a schedule this platform does not hold. Null wherever the
+    #: position is not REFERRED - an amount under "not applicable" would be a
+    #: figure contradicting the sentence next to it.
+    penalty_amount: Mapped[Decimal | None] = _money(nullable=True)
+    #: Why, in the auditor's words. Required with an amount: a figure in a
+    #: report with no account of where it came from is the one thing worse than
+    #: no figure, because it reads as the platform's.
+    penalty_reason: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+
     approved_by: Mapped[str] = mapped_column(String(120), nullable=False, server_default="")
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = _now()

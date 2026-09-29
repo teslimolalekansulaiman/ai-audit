@@ -1142,6 +1142,10 @@ export type CorrespondenceKind =
       Its own kind because "has anybody written to the chief executive" is the
       question a sent list gets scanned for. */
   | 'EXECUTIVE_ESCALATION'
+  /** A notice about the taxpayer meant for publication rather than for them.
+      Drafted and approved here; marked sent once somebody has published it,
+      which this platform does not do and does not claim to. */
+  | 'PUBLIC_NOTICE'
   | 'FINDINGS_COMMUNICATION'
 
 export type CorrespondenceState =

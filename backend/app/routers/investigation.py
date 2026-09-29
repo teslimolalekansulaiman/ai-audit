@@ -3773,9 +3773,27 @@ async def draft_report(
             status_code=http_status.HTTP_409_CONFLICT,
             detail="Finalize the investigation before drafting the audit report.",
         )
+    # The auditor's penalty decision, checked for coherence before anything is
+    # generated. Nothing here proposes an amount or validates one against a
+    # schedule this platform does not hold - what it refuses is a report that
+    # would contradict itself: a penalty referred and not named, a figure with
+    # no reason behind it, or an amount sitting beside "not applicable".
+    complaint = report_service.check_penalty(
+        payload.penalty_position, payload.penalty_amount, payload.penalty_reason
+    )
+    if complaint:
+        raise HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail=complaint)
+
     extras = await service.report_extras(session, case_id)
     record = await report_service.draft(
-        session, case, finalized, template_key=payload.template_key, extras=extras
+        session,
+        case,
+        finalized,
+        template_key=payload.template_key,
+        extras=extras,
+        penalty_position=payload.penalty_position,
+        penalty_amount=payload.penalty_amount,
+        penalty_reason=payload.penalty_reason,
     )
     await service.record_event(
         session,
@@ -3783,7 +3801,17 @@ async def draft_report(
         round_number=finalized.round_number,
         event_type=EventType.REPORT_DRAFTED,
         title=f"Audit report drafted from outcome version {finalized.version}",
-        detail={"template": record.template_key, "version": record.version},
+        detail={
+            "template": record.template_key,
+            "version": record.version,
+            # On the event rather than only on the report, because the question
+            # asked afterwards is who set this and when - and an event log that
+            # records a report being generated and not what it said about the
+            # penalty answers half of it.
+            "penalty_position": record.penalty_position.value,
+            "penalty_amount": str(record.penalty_amount) if record.penalty_amount is not None else "",
+            "penalty_reason": record.penalty_reason,
+        },
     )
     return report_service.to_out(record, finalized.version)
 

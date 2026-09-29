@@ -35,7 +35,7 @@ from ..domain.money import money
 from ..models import AuditCase
 from . import docx_template
 from . import schemas as S
-from .enums import FieldSource, FieldType, ReportStatus
+from .enums import PENALTY_POSITION_LABELS, FieldSource, FieldType, PenaltyPosition, ReportStatus
 from .models import AuditReport, InvestigationOutcome, ReportTemplate
 
 logger = logging.getLogger(__name__)
@@ -740,6 +740,9 @@ def to_out(record: AuditReport, outcome_version: int) -> S.ReportOut:
         version=record.version,
         sections=sections,
         traceability=record.traceability or {},
+        penalty_position=record.penalty_position,
+        penalty_amount=record.penalty_amount,
+        penalty_reason=record.penalty_reason,
         fields_needing_input=needing,
         approved_by=record.approved_by,
         approved_at=record.approved_at,
@@ -827,6 +830,48 @@ def _narrative_concurrency() -> int:
     return max(1, get_llm_settings().llm_report_section_concurrency)
 
 
+def check_penalty(position: PenaltyPosition, amount: Decimal | None, reason: str) -> str:
+    """Whether the auditor's penalty decision holds together. Empty where it does.
+
+    Three refusals, and each is a shape that would put something untrue in a
+    report:
+
+    * **Referred with no amount.** The report would say a penalty was referred
+      and name none, which is a sentence the taxpayer cannot answer.
+    * **Referred with no reason.** A figure with no account of where it came
+      from reads as the platform's, and the platform computed nothing.
+    * **An amount under any other position.** A number beside "not applicable"
+      contradicts the sentence next to it, and one of the two is wrong on a
+      document that goes out.
+
+    Nothing here checks the figure itself. There is no schedule in this platform
+    to check it against, and inventing a ceiling to validate against would be
+    exactly the fabrication the amount is carefully not.
+    """
+    if position is PenaltyPosition.REFERRED:
+        if amount is None:
+            return (
+                "A referred penalty needs the amount. The report would otherwise say one was "
+                "referred and name none."
+            )
+        if amount <= 0:
+            return "A referred penalty needs an amount above zero."
+        if not reason.strip():
+            return (
+                "A penalty needs the reason it was set at that amount. It is your "
+                "characterisation, and a figure in a report with nothing behind it reads as "
+                "the platform's."
+            )
+        return ""
+    if amount is not None:
+        return (
+            f"An amount was given with the position '{PENALTY_POSITION_LABELS[position]}'. "
+            "Either refer the penalty or leave the amount empty - a figure beside that "
+            "sentence contradicts it."
+        )
+    return ""
+
+
 async def draft(
     session: AsyncSession,
     case: AuditCase,
@@ -834,8 +879,17 @@ async def draft(
     *,
     template_key: str | None = None,
     extras: dict | None = None,
+    penalty_position: PenaltyPosition = PenaltyPosition.TO_BE_DETERMINED,
+    penalty_amount: Decimal | None = None,
+    penalty_reason: str = "",
 ) -> AuditReport:
-    """Produces a new draft from the finalized outcome, superseding any earlier one."""
+    """Produces a new draft from the finalized outcome, superseding any earlier one.
+
+    The penalty travels in rather than being looked up, because it is a decision
+    the auditor takes on the way to pressing generate - not a fact the case
+    already holds. It is theirs: nothing here proposes an amount, and the
+    platform has no schedule to check one against.
+    """
     await ensure_default_template(session)
     key = template_key or DEFAULT_TEMPLATE_KEY
     template = await session.scalar(select(ReportTemplate).where(ReportTemplate.key == key))
@@ -862,6 +916,9 @@ async def draft(
         version=version + 1,
         sections=sections,
         traceability=traceability(outcome.snapshot or {}),
+        penalty_position=penalty_position,
+        penalty_amount=penalty_amount,
+        penalty_reason=penalty_reason.strip(),
     )
     session.add(record)
     await session.flush()

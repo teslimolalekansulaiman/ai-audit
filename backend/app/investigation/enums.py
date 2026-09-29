@@ -575,6 +575,16 @@ class CorrespondenceType(StrEnum):
     #: the question the sent list has to answer is who was written to - and a
     #: letter to the chief executive is the fact somebody scans that list for.
     EXECUTIVE_ESCALATION = "EXECUTIVE_ESCALATION"
+    #: A notice about the taxpayer meant for publication rather than for them.
+    #:
+    #: It shares this table because the question the case file answers is what
+    #: has gone out about this taxpayer, and an answer split across two tables
+    #: is one an auditor has to assemble. What it does not share is a reader:
+    #: it is drafted here, approved here, and marked sent when somebody has
+    #: published it - which the platform does not do and does not claim to. A
+    #: sent row says an auditor published it and is telling the case file so,
+    #: exactly as it does for every letter this platform never posted either.
+    PUBLIC_NOTICE = "PUBLIC_NOTICE"
     FINDINGS_COMMUNICATION = "FINDINGS_COMMUNICATION"
     #: What the taxpayer wrote back, pasted in by the auditor. Never sent by us.
     TAXPAYER_REPLY = "TAXPAYER_REPLY"

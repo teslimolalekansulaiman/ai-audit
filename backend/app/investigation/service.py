@@ -3705,6 +3705,7 @@ CORRESPONDENCE_LABELS = {
     CorrespondenceType.ADDITIONAL_REQUEST: "Additional documents requested",
     CorrespondenceType.ESCALATION: "Escalation",
     CorrespondenceType.EXECUTIVE_ESCALATION: "Escalation to an officer of the company",
+    CorrespondenceType.PUBLIC_NOTICE: "Notice for publication",
     CorrespondenceType.FINDINGS_COMMUNICATION: "Audit outcome",
     CorrespondenceType.TAXPAYER_REPLY: "Reply from the taxpayer",
 }
