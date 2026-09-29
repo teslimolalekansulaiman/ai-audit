@@ -1135,6 +1135,13 @@ export type CorrespondenceKind =
   /** Documents the investigation turned out to need. Not a chase: the opening
       request had no reason to ask for these, so nothing here is outstanding. */
   | 'ADDITIONAL_REQUEST'
+  /** A chase that has stopped being gentle: it says what happens if nothing
+      arrives and quotes the obligation to cooperate. */
+  | 'ESCALATION'
+  /** The same, addressed past the correspondence to an officer of the company.
+      Its own kind because "has anybody written to the chief executive" is the
+      question a sent list gets scanned for. */
+  | 'EXECUTIVE_ESCALATION'
   | 'FINDINGS_COMMUNICATION'
 
 export type CorrespondenceState =

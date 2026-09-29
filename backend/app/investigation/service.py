@@ -53,6 +53,7 @@ from . import schemas as S
 from .attribution import attribute
 from .consolidation import ConsolidatedIssue, consolidate
 from .enums import (
+    CHASING_KINDS,
     CLEAN_STATUSES,
     RECONCILIATION_SIDES,
     REQUEST_KINDS,
@@ -3692,10 +3693,18 @@ DRAFT_SOURCES = {
     "confirmed_findings": "the confirmed findings",
 }
 
+#: What each kind is called, wherever a letter is named to a person.
+#:
+#: Every kind, and a test says so. It is read with ``[]`` in three places - the
+#: sent list, the event log and the letter framing - so a kind added without an
+#: entry here does not degrade, it raises, on the first letter of that kind
+#: anybody drafts.
 CORRESPONDENCE_LABELS = {
     CorrespondenceType.INFORMATION_REQUEST: "Information request",
     CorrespondenceType.FOLLOW_UP_REQUEST: "Follow-up on information request",
     CorrespondenceType.ADDITIONAL_REQUEST: "Additional documents requested",
+    CorrespondenceType.ESCALATION: "Escalation",
+    CorrespondenceType.EXECUTIVE_ESCALATION: "Escalation to an officer of the company",
     CorrespondenceType.FINDINGS_COMMUNICATION: "Audit outcome",
     CorrespondenceType.TAXPAYER_REPLY: "Reply from the taxpayer",
 }
@@ -4023,27 +4032,32 @@ async def _request_behind(
       email. It carries no itemised asks - nobody built any - and says so
       rather than reporting nothing outstanding, which would be the false pass
       one layer up.
-    * A follow-up **attaches** to the request it is chasing as the next reminder
-      rung that has not been satisfied. Opening one instead would date the ask
-      to the day we chased it, and a taxpayer chased at day 20 would show as
-      having been asked that morning.
+    * A chase - a reminder or either escalation - **attaches** to the request it
+      is chasing as the next rung that has not been satisfied. Opening one
+      instead would date the ask to the day we chased it, and a taxpayer chased
+      at day 21 would show as having been asked that morning.
 
-    A follow-up with nothing to chase is left unlinked: the platform has no
-    record of the ask it refers to, and inventing one would put a date on a
-    letter nobody filed.
+    A chase with nothing to chase is left unlinked: the platform has no record
+    of the ask it refers to, and inventing one would put a date on a letter
+    nobody filed.
     """
     if record.request_id is not None or record.kind not in REQUEST_KINDS:
         return None, None
 
-    if record.kind is CorrespondenceType.FOLLOW_UP_REQUEST:
+    if record.kind in CHASING_KINDS:
         chasing = await _open_request_on(session, record.case_id)
         if chasing is None:
             return None, None
         sent = await clocks.for_case(session, record.case_id)
         standing = next((c for c in sent if c.request_id == chasing.id), None)
         already = set(standing.reminders_sent) if standing else set()
-        number = next((rung for rung in (1, 2) if rung not in already), None)
-        return chasing, number
+        # The next unsent rung of the configured ladder, not of a pair written
+        # here. This counted to two while the standard had two rungs, and an
+        # escalation an auditor sent themselves would have satisfied nothing
+        # from the third rung on - the ladder would have gone on reporting a
+        # letter as overdue after it had gone out.
+        step = next((rung for rung in Ladder.configured().rungs if rung.number not in already), None)
+        return chasing, step.number if step else None
 
     request = TaxpayerRequest(
         case_id=record.case_id,
@@ -4749,7 +4763,7 @@ async def draft_reminder(
     record = await _store_draft(
         session,
         case_id=case_id,
-        kind=CorrespondenceType.FOLLOW_UP_REQUEST,
+        kind=_kind_for(step.tone),
         draft=draft,
         round_number=None,
         request_id=request_id,
@@ -4768,6 +4782,22 @@ async def draft_reminder(
         ),
     )
     return record, ""
+
+
+#: What a rung's letter is filed as, by the tone it was written in.
+#:
+#: The tone decides both, so they cannot disagree: a letter that reads as an
+#: escalation and files as a follow-up would be findable under neither heading
+#: an auditor looks for.
+_KIND_FOR_TONE: dict[Tone, CorrespondenceType] = {
+    Tone.GENTLE: CorrespondenceType.FOLLOW_UP_REQUEST,
+    Tone.ESCALATION: CorrespondenceType.ESCALATION,
+    Tone.EXECUTIVE: CorrespondenceType.EXECUTIVE_ESCALATION,
+}
+
+
+def _kind_for(tone: Tone) -> CorrespondenceType:
+    return _KIND_FOR_TONE.get(tone, CorrespondenceType.FOLLOW_UP_REQUEST)
 
 
 async def _request_on_case(

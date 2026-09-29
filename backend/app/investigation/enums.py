@@ -530,12 +530,19 @@ SETTLED_DECISIONS = frozenset(
 class CorrespondenceType(StrEnum):
     """What one piece of correspondence on the case is.
 
-    Three of them ask the taxpayer for something, and they are not the same ask.
+    Five of them ask the taxpayer for something, and they are not the same ask.
     The opening request says what the audit needs to begin. A follow-up chases
     what that request asked for and did not get - the same items, named again.
     An additional request asks for something nobody had thought to ask for
     until the analysis ran, which is a different letter with a different reason
     behind it and a different thing to say if the taxpayer disputes it.
+
+    The two escalations chase the same items as a follow-up and are not filed
+    as one. They are what the sent list is scanned for: an auditor or a manager
+    asking "how far has this gone" is asking whether anybody wrote to the chief
+    executive, and a timeline showing five letters all headed "follow-up on
+    information request" cannot answer that. The kinds separate what the tone
+    and the recipient made different letters.
 
     They were one kind for a while, decided by whether any letter had gone out
     before. That answered "is this the first?" and nothing else, so a chase and
@@ -559,6 +566,15 @@ class CorrespondenceType(StrEnum):
     #: Documents the investigation turned out to need, which the opening request
     #: had no reason to ask for. Not a chase: nothing here was asked for before.
     ADDITIONAL_REQUEST = "ADDITIONAL_REQUEST"
+    #: A chase that has stopped being gentle. It says what happens if nothing
+    #: arrives and quotes the obligation to cooperate, which the reminders
+    #: before it deliberately do not.
+    ESCALATION = "ESCALATION"
+    #: The same escalation addressed past the correspondence, to an officer of
+    #: the company. A separate kind rather than a flag on the one above, because
+    #: the question the sent list has to answer is who was written to - and a
+    #: letter to the chief executive is the fact somebody scans that list for.
+    EXECUTIVE_ESCALATION = "EXECUTIVE_ESCALATION"
     FINDINGS_COMMUNICATION = "FINDINGS_COMMUNICATION"
     #: What the taxpayer wrote back, pasted in by the auditor. Never sent by us.
     TAXPAYER_REPLY = "TAXPAYER_REPLY"
@@ -582,6 +598,20 @@ REQUEST_KINDS: tuple[CorrespondenceType, ...] = (
     CorrespondenceType.INFORMATION_REQUEST,
     CorrespondenceType.FOLLOW_UP_REQUEST,
     CorrespondenceType.ADDITIONAL_REQUEST,
+    CorrespondenceType.ESCALATION,
+    CorrespondenceType.EXECUTIVE_ESCALATION,
+)
+
+#: The letters that chase what an earlier request asked for, as against the
+#: ones that ask for something new. Every rung of the escalation ladder is one:
+#: they restate the same outstanding items in a different tone, to a different
+#: reader, and none of them opens a request of its own - attaching to the one
+#: being chased is what stops a taxpayer chased at day 21 reading as one asked
+#: that morning.
+CHASING_KINDS: tuple[CorrespondenceType, ...] = (
+    CorrespondenceType.FOLLOW_UP_REQUEST,
+    CorrespondenceType.ESCALATION,
+    CorrespondenceType.EXECUTIVE_ESCALATION,
 )
 
 

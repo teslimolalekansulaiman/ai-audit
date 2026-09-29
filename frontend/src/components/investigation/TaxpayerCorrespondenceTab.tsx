@@ -29,6 +29,8 @@ const KINDS: { value: CorrespondenceKind; label: string }[] = [
   { value: 'INFORMATION_REQUEST', label: 'Information request' },
   { value: 'FOLLOW_UP_REQUEST', label: 'Follow-up on information request' },
   { value: 'ADDITIONAL_REQUEST', label: 'Additional documents requested' },
+  { value: 'ESCALATION', label: 'Escalation' },
+  { value: 'EXECUTIVE_ESCALATION', label: 'Escalation to an officer of the company' },
   { value: 'FINDINGS_COMMUNICATION', label: 'Audit outcome' },
 ]
 
