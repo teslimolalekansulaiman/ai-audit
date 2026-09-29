@@ -675,6 +675,91 @@ def books_revenue(ctx: RuleContext) -> Bridge | None:
     return bridge
 
 
+@builds(ReconciliationKind.BOOKS_REVENUE_VS_RETURN)
+def books_revenue_vs_return(ctx: RuleContext) -> Bridge | None:
+    """What the books earned, against what the return declared.
+
+    The sibling of the comparison above, and a different question. That one
+    asks whether the sales register carries everything the books recorded; this
+    asks whether the *return* does. A register can be complete against the
+    books and still not be what was filed, and plenty of returns are prepared
+    from something other than the register.
+
+    Three populations on the books' side, not one, and each is there because
+    leaving it out understates what the return should have carried:
+
+    **Revenue**, which is the obvious one.
+
+    **Money taken before the supply.** The tax point can fall on the payment,
+    so the return declares it; the accounts hold it as a liability until the
+    supply happens, so revenue does not. A books side without it reads low
+    against a return that included it, which looks like the return over-
+    declaring and is the taxpayer doing it correctly.
+
+    **Other income.** Not automatically a taxable supply and not automatically
+    outside the tax either - and the account label decides neither. Included so
+    the figure is on the screen next to the difference, rather than left out on
+    a guess about what is in it.
+
+    What the file could not supply is named rather than assumed to be nil. A
+    case where nobody confirmed an advances account and a case where the
+    taxpayer takes no advances produce the same figure, and only the first is a
+    reason to look again.
+    """
+    ledger, vat_return = ctx.ledger(), ctx.vat_return()
+    if ledger is None or vat_return is None:
+        return None
+
+    declared = _declared_sales(vat_return)
+    if declared is None:
+        return None
+
+    revenue = ledger.by_role(AccountRole.REVENUE_TRADING, AccountRole.REVENUE_OTHER)
+    advances = ledger.by_role(AccountRole.ADVANCES_RECEIVED)
+    earned = _movement(revenue)
+    taken = _movement(advances)
+    if earned is None and taken is None:
+        return None
+
+    booked = quantise((earned or ZERO) + (taken or ZERO))
+    other = ledger.by_role(AccountRole.REVENUE_OTHER)
+    parts = [
+        f"{len(revenue)} revenue account(s)" if revenue else "no revenue account confirmed",
+        (
+            f"{len(other)} of them confirmed as other income"
+            if other
+            else "none of them confirmed as other income"
+        ),
+        f"{len(advances)} advance account(s)" if advances else "no advance account confirmed",
+    ]
+
+    bridge = Bridge(
+        kind=ReconciliationKind.BOOKS_REVENUE_VS_RETURN,
+        label="Revenue, advances and other income against supplies declared",
+        declared=booked,
+        reconstructed=declared,
+        declared_source=(f"Trial balance: {', '.join(parts)}, {_basis(ledger, revenue + advances)}"),
+        reconstructed_source="VAT return, every supply declared before tax",
+    )
+
+    # The books carry revenue gross of what came back; the return's boxes are
+    # net of it. Named rather than folded into the figure above, because a
+    # sales return is a thing that happened and not an adjustment to arithmetic.
+    contra = ledger.by_role(AccountRole.REVENUE_CONTRA)
+    returned = _movement(contra)
+    if contra and returned:
+        bridge.items.append(
+            BridgeItem(
+                ExplanationCategory.CREDIT_NOTE,
+                f"Sales returns and discounts across {len(contra)} account(s), which the return's "
+                "boxes are already net of",
+                returned,
+                "Trial balance, accounts confirmed as sales returns and discounts",
+            )
+        )
+    return bridge
+
+
 def _vat_books_bridge(
     ctx: RuleContext,
     *,

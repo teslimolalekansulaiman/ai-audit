@@ -759,6 +759,19 @@ class ReconciliationKind(StrEnum):
 
     # --- the books, once an auditor has said what the accounts are for
     BOOKS_REVENUE = "BOOKS_REVENUE"
+    #: The books' own account of what they earned, against the return rather
+    #: than against the register. Distinct from BOOKS_REVENUE, which asks
+    #: whether the sales register carries everything the books recorded; this
+    #: asks whether the return declares it. A register can be complete against
+    #: the books and still not be what was filed, and a return can be filed
+    #: from something other than the register.
+    #:
+    #: The books' side is the three populations together - revenue, money taken
+    #: before the supply, and other income - because the tax point on an
+    #: advance falls on the payment while the accounts hold it as a liability,
+    #: and because income the books call "other" is not for that reason outside
+    #: the scope of the tax.
+    BOOKS_REVENUE_VS_RETURN = "BOOKS_REVENUE_VS_RETURN"
     BOOKS_OUTPUT_VAT = "BOOKS_OUTPUT_VAT"
     BOOKS_INPUT_VAT = "BOOKS_INPUT_VAT"
     BOOKS_NET_VAT = "BOOKS_NET_VAT"
@@ -891,6 +904,7 @@ RECONCILIATION_SIDES: dict[ReconciliationKind, ReconciliationSide] = {
     ReconciliationKind.RESTRICTED_INPUT_VS_RETURN: ReconciliationSide.PURCHASES,
     ReconciliationKind.OUT_OF_PERIOD_PURCHASES: ReconciliationSide.PURCHASES,
     ReconciliationKind.BOOKS_REVENUE: ReconciliationSide.BOOKS,
+    ReconciliationKind.BOOKS_REVENUE_VS_RETURN: ReconciliationSide.BOOKS,
     ReconciliationKind.BOOKS_OUTPUT_VAT: ReconciliationSide.BOOKS,
     ReconciliationKind.BOOKS_INPUT_VAT: ReconciliationSide.BOOKS,
     ReconciliationKind.BOOKS_NET_VAT: ReconciliationSide.BOOKS,

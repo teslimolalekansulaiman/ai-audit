@@ -1327,6 +1327,7 @@ _MEASURES: dict[ReconciliationKind, str] = {
     ReconciliationKind.TAXPAYER_IMPORTS_VS_CUSTOMS: "base",
     ReconciliationKind.TAXPAYER_IMPORTS_VS_PURCHASES: "base",
     ReconciliationKind.BOOKS_REVENUE: "base",
+    ReconciliationKind.BOOKS_REVENUE_VS_RETURN: "base",
     ReconciliationKind.BOOKS_OTHER_INCOME: "base",
     ReconciliationKind.BOOKS_OUTPUT_VAT: "tax",
     ReconciliationKind.BOOKS_INPUT_VAT: "tax",
@@ -1410,6 +1411,7 @@ _BRIDGE_LABELS: dict[ReconciliationKind, str] = {
         "The taxpayer's import listing against their purchase register"
     ),
     ReconciliationKind.BOOKS_REVENUE: "Revenue in the books",
+    ReconciliationKind.BOOKS_REVENUE_VS_RETURN: "What the books earned, against the return",
     ReconciliationKind.BOOKS_OUTPUT_VAT: "The output VAT control account",
     ReconciliationKind.BOOKS_INPUT_VAT: "The input VAT control account",
     ReconciliationKind.BOOKS_NET_VAT: "The net VAT position in the books",

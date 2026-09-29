@@ -621,6 +621,41 @@ _BOOKS: tuple[ReconSpec, ...] = (
         legal=("Art. 14", "Art. 32", "Art. 33"),
     ),
     ReconSpec(
+        kind=ReconciliationKind.BOOKS_REVENUE_VS_RETURN,
+        title="Revenue, advances and other income in the books against the return",
+        availability=ReconciliationAvailability.READY,
+        requires=frozenset({DatasetKind.TRIAL_BALANCE, DatasetKind.VAT_RETURN}),
+        why=(
+            "The books are an account of what the business earned that nobody compiled for a "
+            "return, and this is the one comparison that puts them against the return itself "
+            "rather than against the register. A register can be complete against the books and "
+            "still not be what was filed."
+        ),
+        means=(
+            "Three populations on the books' side, because the return should carry all three: "
+            "revenue, money taken before the supply - whose tax point can fall on the payment "
+            "while the accounts still hold it as a liability - and income the books call other, "
+            "which is not outside the tax for being called that. A difference either way is a "
+            "question for the taxpayer and not a finding: the books and the return are prepared "
+            "on different bases and the gap is where the reasons live."
+        ),
+        explains=(
+            "Money taken before the supply, declared when it was paid",
+            "Other income whose treatment nobody has established",
+            "Zero-rated, exempt and out-of-scope revenue",
+            "Sales returns the return's boxes are already net of",
+            "Revenue recognised in a period the return declares in another",
+        ),
+        next_step=(
+            "Settle what the other income and the advances are before reading the residual. "
+            "Only what is left after those is a question about completeness."
+        ),
+        request_if_unresolved="The general ledger entries behind the revenue and other income accounts.",
+        needs=(ROLES_CONFIRMED,),
+        unlocked_by=(DocumentKind.TRIAL_BALANCE, DocumentKind.VAT_RETURN),
+        legal=("Art. 14", "Art. 20", "Art. 23"),
+    ),
+    ReconSpec(
         kind=ReconciliationKind.BOOKS_OUTPUT_VAT,
         title="The output VAT control account against the return",
         availability=ReconciliationAvailability.READY,
