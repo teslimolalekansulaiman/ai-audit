@@ -101,6 +101,79 @@ class TestPressingGenerate:
         assert "SAR 50,000.00" in text
         assert "Records not produced" in text
 
+    async def test_not_applicable_generates_the_report_as_it_always_did(self, client, investigated):
+        """The commonest case, and the one that must not have changed.
+
+        Most audits raise no penalty question at all. On those the report has
+        to come out exactly as it did before any of this existed - the field
+        left for the auditor, not carrying a sentence about a penalty nobody
+        imposed. "Penalties imposed" asks what was imposed, and "not
+        applicable" is the audit saying none was.
+        """
+        await _confirm_a_finding(client, investigated)
+        await _finalize(client, investigated)
+        response = await client.post(
+            f"/api/cases/{investigated}/investigation/report",
+            json={
+                "template_key": None,
+                "penalty_position": "NOT_APPLICABLE",
+                "penalty_amount": None,
+                "penalty_reason": "",
+            },
+        )
+        assert response.status_code == 201, response.text
+        report = response.json()
+        assert report["penalty_position"] == "NOT_APPLICABLE"
+
+        penalty = [
+            block
+            for section in report["sections"]
+            for block in section["blocks"]
+            if block["field_source"] == "report.penalty"
+        ]
+        assert penalty, "the field should still be on the report"
+        assert penalty[0]["value"] == "", "nothing was imposed, so nothing is stated"
+        assert penalty[0]["source"] == "NEEDS_AUDITOR_INPUT"
+
+    async def test_and_the_document_says_nothing_about_a_penalty(self, client, investigated):
+        """Which is the whole of "as it used to be": a report on an audit that
+        raised no penalty reads as one."""
+        await _confirm_a_finding(client, investigated)
+        await _finalize(client, investigated)
+        await client.post(
+            f"/api/cases/{investigated}/investigation/report",
+            json={
+                "template_key": None,
+                "penalty_position": "NOT_APPLICABLE",
+                "penalty_amount": None,
+                "penalty_reason": "",
+            },
+        )
+        text = _docx_text(
+            (await client.get(f"/api/cases/{investigated}/investigation/report/export")).content
+        )
+        assert "Not applicable" not in text
+
+    async def test_the_position_is_still_on_the_record(self, client, investigated):
+        """Silent in the document is not silent on the file. What the auditor
+        chose stays on the row and on the event log, so the question "who said
+        no penalty arose, and when" has an answer."""
+        await _confirm_a_finding(client, investigated)
+        await _finalize(client, investigated)
+        await client.post(
+            f"/api/cases/{investigated}/investigation/report",
+            json={
+                "template_key": None,
+                "penalty_position": "NOT_APPLICABLE",
+                "penalty_amount": None,
+                "penalty_reason": "",
+            },
+        )
+        timeline = (await client.get(f"/api/cases/{investigated}/investigation/timeline")).json()
+        drafted = [e for e in timeline["entries"] if e["event_type"] == "REPORT_DRAFTED"]
+        assert drafted, "generating a report records an event"
+        assert drafted[-1]["detail"]["penalty_position"] == "NOT_APPLICABLE"
+
     async def test_a_position_carrying_no_amount_generates_too(self, client, investigated):
         """ "To be determined" is a real answer, and the commonest one at the
         moment an auditor first generates. It must not be a dead end."""

@@ -355,22 +355,29 @@ def _bullets(items) -> str:
 
 
 def _penalty_text(penalty: dict) -> str:
-    """The penalty the auditor set, as the report states it.
+    """What the report's "Penalties imposed" field says. Empty unless one is.
 
-    The position, the amount where there is one, and the reason in their own
-    words. Nothing here computes or checks any of it - the figure came from a
-    person and is reproduced.
+    The field asks what was *imposed*, and only a referral is that. "Not
+    applicable" and "to be determined" are the audit saying no penalty has been
+    imposed - and writing either of them into that field states something the
+    auditor did not: on an ordinary audit where nothing about a penalty arose,
+    the document would come back carrying a sentence about one.
+
+    So on those two the field is left exactly as it was before any of this
+    existed: the auditor's to write, or to leave. The position is still
+    recorded on the report row and on the event log, so nothing is lost from
+    the audit trail - it simply asserts nothing in a document that goes out.
 
     This is the field the export writes out, and for a while nothing wrote to
-    it. The three columns were stored on the row, shown on the screen and put
-    on the event log, and reached no block; a report exports its blocks, so an
-    auditor could set a referral and download a document silent about it. Every
-    part worked and the feature did not.
+    it at all. The three columns were stored on the row, shown on the screen
+    and put on the event log, and reached no block; a report exports its
+    blocks, so an auditor could set a referral and download a document silent
+    about it. Every part worked and the feature did not.
     """
-    if not penalty.get("position_label"):
+    if not penalty.get("imposed"):
         return ""
 
-    headline = penalty["position_label"]
+    headline = penalty.get("position_label", "")
     if penalty.get("amount"):
         headline += f" - {penalty['amount']}"
 
@@ -958,6 +965,7 @@ async def draft(
         {
             **(extras or {}),
             "penalty": {
+                "imposed": penalty_position is PenaltyPosition.REFERRED,
                 "position_label": PENALTY_POSITION_LABELS[penalty_position],
                 "amount": _money(penalty_amount),
                 "reason": penalty_reason.strip(),
