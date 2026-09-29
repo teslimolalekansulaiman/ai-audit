@@ -66,6 +66,14 @@ FIELD_SOURCES: dict[str, str] = {
     # Taxpayer documentation
     "documents required obtained": "outcome.documents",
     # Audit outcome
+    #
+    # "Penalties imposed" is the supplied template's own field, in a section
+    # that always renders. The penalty was written into "penalty consideration"
+    # first, which was wrong twice over: that label exists only in the fallback
+    # sections, so on the real document it reached nothing at all, and where it
+    # does exist it sits under a heading that asserts a non-response, which most
+    # audits do not have. The client's document already had the right field.
+    "penalties imposed": "report.penalty",
     "description of audit activities": "outcome.procedures",
     "audit findings": "outcome.findings",
     "assessment": "outcome.assessment",
@@ -346,6 +354,32 @@ def _bullets(items) -> str:
     return "\n".join(f"- {item}" for item in items if item)
 
 
+def _penalty_text(penalty: dict) -> str:
+    """The penalty the auditor set, as the report states it.
+
+    The position, the amount where there is one, and the reason in their own
+    words. Nothing here computes or checks any of it - the figure came from a
+    person and is reproduced.
+
+    This is the field the export writes out, and for a while nothing wrote to
+    it. The three columns were stored on the row, shown on the screen and put
+    on the event log, and reached no block; a report exports its blocks, so an
+    auditor could set a referral and download a document silent about it. Every
+    part worked and the feature did not.
+    """
+    if not penalty.get("position_label"):
+        return ""
+
+    headline = penalty["position_label"]
+    if penalty.get("amount"):
+        headline += f" - {penalty['amount']}"
+
+    lines = [headline]
+    if penalty.get("reason"):
+        lines.append(penalty["reason"])
+    return "\n\n".join(lines)
+
+
 def _carried_open_text(overrides: list[dict]) -> list[str]:
     """The Critical exceptions still open when this outcome was signed off.
 
@@ -597,6 +631,14 @@ def _resolve(source: str, case: AuditCase, snapshot: dict, extras: dict, overrid
                 for d in snapshot.get("non_response", [])
             ]
         ),
+        # What the auditor settled on for this audit, which is the figure the
+        # report exists to state. Read from the extras rather than the outcome:
+        # it is taken on the way to pressing generate, not a fact the case held
+        # beforehand.
+        "report.penalty": lambda: _penalty_text(extras.get("penalty") or {}),
+        # And, separately, the position taken on each unanswered request. A
+        # different question at a different scope - one silence, not the audit -
+        # so it keeps its own field.
         "outcome.penalty_consideration": lambda: _bullets(
             [
                 " - ".join(
@@ -904,7 +946,24 @@ async def draft(
         await session.scalar(select(func.max(AuditReport.version)).where(AuditReport.case_id == case.id))
     ) or 0
 
-    sections = populate(template, case, outcome, extras or {})
+    # Into the extras bag, which is where a fact the template asks for that does
+    # not live on the outcome belongs. Without this the three columns are stored
+    # and shown and reach no block - and a report exports only its blocks, so an
+    # auditor could set a referral of SAR 50,000, press Download as Word, and
+    # receive a document that says nothing about it.
+    sections = populate(
+        template,
+        case,
+        outcome,
+        {
+            **(extras or {}),
+            "penalty": {
+                "position_label": PENALTY_POSITION_LABELS[penalty_position],
+                "amount": _money(penalty_amount),
+                "reason": penalty_reason.strip(),
+            },
+        },
+    )
     await _draft_narratives(case, outcome, sections)
 
     record = AuditReport(

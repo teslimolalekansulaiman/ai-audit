@@ -1,6 +1,7 @@
 /** Client for the investigation workspace API. */
 
 import { ApiError } from '../lib/api'
+import type { PenaltyPosition } from '../types'
 import type {
   ActivityProfiles,
   CheckWithBasis,
@@ -18,7 +19,7 @@ import type {
   ReadingWordingsView,
   ReceiptsView,
   AgentFinding, AgentRun, AskDraft, AskKind, AssessmentView, AuditReport, AuditorDecisionKind,
-  ConfirmationResult, IssueAsk, ReviewCompleted, ReviewStatus,
+  ConfirmationResult, Determination, IssueAsk, ReviewCompleted, ReviewStatus,
   AskReading, ChatView, CompletenessView, Correspondence, ReplyReading,
   CorrespondenceView,
   EvidenceView, ExceptionLogView, ExceptionStatus, Finding, FindingDraft, FlagDetail, FlagsView,
@@ -1145,11 +1146,44 @@ export const investigationApi = {
     return request(`/cases/${caseId}/investigation/report`)
   },
 
-  draftReport(caseId: string, templateKey?: string): Promise<AuditReport> {
+  /**
+   * Generates a report version, carrying the penalty the auditor set.
+   *
+   * The penalty is required at the call rather than defaulted here. The server
+   * defaults an absent position to "to be determined" and accepts it, so a
+   * caller that omitted it would file a position nobody chose - and the event
+   * log could not afterwards tell that apart from one somebody did choose.
+   *
+   * The amount is a string all the way down. The column is Numeric(18,2) and
+   * pydantic parses a Decimal from a string exactly; a JS number would round
+   * the largest figures anybody enters, on a document that gets signed.
+   */
+  draftReport(
+    caseId: string,
+    penalty: { position: PenaltyPosition; amount: string | null; reason: string },
+    templateKey?: string,
+  ): Promise<AuditReport> {
     return request(`/cases/${caseId}/investigation/report`, {
       method: 'POST',
-      body: JSON.stringify({ template_key: templateKey ?? null }),
+      body: JSON.stringify({
+        template_key: templateKey ?? null,
+        penalty_position: penalty.position,
+        penalty_amount: penalty.amount,
+        penalty_reason: penalty.reason,
+      }),
     })
+  },
+
+  /**
+   * Every non-response decision recorded on the case.
+   *
+   * Read by the penalty screen, which shows them rather than acting on them:
+   * the report already prints these positions in its own section, so an
+   * auditor setting a position that contradicts one should find that out on
+   * the screen where they set it rather than from a reviewer.
+   */
+  determinations(caseId: string): Promise<Determination[]> {
+    return request(`/cases/${caseId}/investigation/determinations`)
   },
 
   /**

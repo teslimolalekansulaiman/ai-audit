@@ -23,7 +23,7 @@ from decimal import Decimal
 import pytest
 
 from app.investigation.enums import PenaltyPosition
-from app.investigation.report import check_penalty
+from app.investigation.report import _penalty_text, check_penalty
 
 
 def complaint(position, amount=None, reason="") -> str:
@@ -105,3 +105,83 @@ class TestWhatIsNeverChecked:
             # one that is refused without one.
             assert bool(with_amount) is (position is not PenaltyPosition.REFERRED)
             assert bool(without) is (position is PenaltyPosition.REFERRED)
+
+
+class TestHowTheReportStatesIt:
+    """The text that goes in the template's own penalty field."""
+
+    def test_the_position_leads_and_the_amount_follows_it(self):
+        assert _penalty_text(
+            {
+                "position_label": "Referred for penalty",
+                "amount": "SAR 50,000.00",
+                "reason": "Records not produced.",
+            }
+        ).startswith("Referred for penalty - SAR 50,000.00")
+
+    def test_the_reason_is_reproduced_under_it(self):
+        assert "Records not produced." in _penalty_text(
+            {
+                "position_label": "Referred for penalty",
+                "amount": "SAR 50,000.00",
+                "reason": "Records not produced.",
+            }
+        )
+
+    def test_a_position_with_no_amount_still_states_itself(self):
+        """ "To be determined" is the report's answer and has to appear as one.
+        Printing nothing would leave the field reading as though nobody was
+        asked."""
+        assert _penalty_text({"position_label": "To be determined", "amount": "", "reason": ""}) == (
+            "To be determined"
+        )
+
+    def test_nothing_at_all_renders_nothing(self):
+        """So the field reads as one the auditor still has to write, which is
+        what an unpopulated template field means everywhere else."""
+        assert _penalty_text({}) == ""
+
+
+class TestWhichFieldItLandsIn:
+    """The supplied template's own "Penalties imposed", not a field of ours.
+
+    It went to "penalty consideration" first, which was wrong twice over. That
+    label exists only in the fallback sections, so against the real document it
+    reached nothing at all - the figure was stored, shown and logged, and the
+    downloaded report said nothing about it. And in the fallback it sits under
+    "Information requested and not provided", a heading whose own existence
+    asserts a non-response, which most audits do not have.
+    """
+
+    def test_the_template_field_is_registered(self):
+        from app.investigation.report import FIELD_SOURCES
+
+        assert FIELD_SOURCES["penalties imposed"] == "report.penalty"
+
+    def test_and_it_is_the_supplied_documents_own_field(self):
+        """Not one this code invented. A department replacing the template
+        keeps its penalty populated by naming the field the same way."""
+        from app.investigation import docx_template
+        from app.investigation.report import TEMPLATE_FILE
+
+        _, sections = docx_template.parse(TEMPLATE_FILE.read_bytes())
+        outcome = next(s for s in sections if s["key"] == "audit_outcome")
+        assert any(f["label"] == "Penalties imposed" for f in outcome["fields"])
+
+    def test_that_section_is_never_dropped(self):
+        """Which is what makes the penalty reachable on every case. The one
+        section that is dropped when empty is the non-response one, and a
+        penalty is not evidence of a non-response."""
+        from app.investigation import docx_template
+        from app.investigation.report import TEMPLATE_FILE
+
+        _, sections = docx_template.parse(TEMPLATE_FILE.read_bytes())
+        outcome = next(s for s in sections if s["key"] == "audit_outcome")
+        assert not outcome.get("omit_when_empty")
+
+    def test_the_per_request_positions_keep_their_own_field(self):
+        """Two different questions - one silence against the whole audit - and
+        merging them would leave a reader unable to say which was which."""
+        from app.investigation.report import FIELD_SOURCES
+
+        assert FIELD_SOURCES["penalty consideration"] == "outcome.penalty_consideration"

@@ -2799,6 +2799,12 @@ class ReportBlock(Model):
     label: str
     value: str
     source: str
+    #: Where the value would have come from, as against ``source``, which is
+    #: the block's state. Carried to the screen so it can say which field on
+    #: this template holds a thing - the templates are the client's to replace,
+    #: and a screen keyed on a block key would be reading one document's
+    #: spelling. Defaulted for reports drafted before it was recorded.
+    field_source: str = ""
     #: Set when the template asks for something the case does not hold.
     guidance: str = ""
 

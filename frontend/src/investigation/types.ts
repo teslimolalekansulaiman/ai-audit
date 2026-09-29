@@ -1,5 +1,10 @@
 /** Types for the VAT investigation workspace, mirroring the backend API. */
 
+// Imported rather than restated. The report carries the same three answers the
+// determination screen offers, because it is the same question, and two
+// vocabularies for one question is how a file comes to disagree with itself.
+import type { PenaltyPosition } from '../types'
+
 export type Severity = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW' | 'INFO'
 export type RuleStatus =
   | 'PASSED'
@@ -1574,6 +1579,10 @@ export interface ReportBlock {
   label: string
   value: string
   source: BlockSource
+  /** Where the value would have come from, as against `source`, which is the
+      block's state. The penalty panel reads it to say whether this version's
+      document actually carries the penalty. */
+  fieldSource: string
   guidance: string
 }
 
@@ -1592,6 +1601,26 @@ export interface ReportTemplate {
   sectionCount: number
 }
 
+/**
+ * A non-response decision as it was recorded, read back.
+ *
+ * Frozen at the moment it was taken - the outstanding list and the day count
+ * are copies, not lookups - because the question the report answers is what
+ * was outstanding *when the decision was made*. Only the fields the penalty
+ * screen shows are named here; the row carries more.
+ */
+export interface Determination {
+  id: string
+  requestId: string
+  daysElapsed: number
+  treatmentLabel: string
+  penaltyPosition: PenaltyPosition
+  penaltyPositionLabel: string
+  penaltyLimbLabel: string
+  decidedBy: string
+  decidedAt: string
+}
+
 export interface AuditReport {
   id: string
   outcomeId: string
@@ -1603,6 +1632,14 @@ export interface AuditReport {
   sections: ReportSection[]
   traceability: Record<string, unknown>
   fieldsNeedingInput: number
+  /** The penalty as the auditor set it before this version was generated.
+      Carried on the version rather than looked up, so a file holding two
+      drafts says what each of them stated. */
+  penaltyPosition: PenaltyPosition
+  /** A string, not a number. The column is Numeric(18,2) and a JS float would
+      round the largest figures anybody enters, on a document that is signed. */
+  penaltyAmount: string | null
+  penaltyReason: string
   approvedBy: string
   approvedAt: string | null
   createdAt: string
