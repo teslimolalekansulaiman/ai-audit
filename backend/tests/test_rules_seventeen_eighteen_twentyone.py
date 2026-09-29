@@ -181,11 +181,20 @@ class TestWhatCustomersWereBilled:
         assert found.bridge.declared == D("1150.00")
         assert found.status is ReconciliationStatus.MATCHED
 
-    def test_billings_short_of_declared_sales_survive_as_a_difference(self):
+    def test_billings_short_of_declared_sales_are_measured_and_not_asked_about(self):
+        """The rule states one direction: الحركة المدينة *above* the supplies
+        declared. Below it is a property of how a business sells - a supply
+        settled in cash, by card or by offset raises no receivable at all - so
+        reporting it as an unexplained difference would put ordinary counter
+        trade in front of an auditor as a question for the taxpayer.
+
+        The figures are untouched. What changes is the conclusion drawn from
+        them, and the reason travels with it."""
         results = run(case(returned=_filed(), books=self._books(billed=D("400.00"))))
         found = _result(results, ReconciliationKind.BOOKS_RECEIVABLES)
-        assert found.status is ReconciliationStatus.UNEXPLAINED
         assert found.bridge.unexplained == D("-750.00")
+        assert found.status is not ReconciliationStatus.UNEXPLAINED
+        assert "raises no receivable" in found.notes[0]
 
     def test_a_trial_balance_stating_only_balances_declines_and_says_why(self):
         """The honest answer, and the one that took a precondition to get. The
@@ -197,7 +206,7 @@ class TestWhatCustomersWereBilled:
         found = _result(run(case(returned=_filed(), books=books)), ReconciliationKind.BOOKS_RECEIVABLES)
         assert found.bridge is None
         assert found.blocked is not None
-        assert "balances only" in found.blocked.says
+        assert "does not state the period's debits and credits separately" in found.blocked.says
 
     def test_an_unclassified_chart_blocks_it_on_the_auditor_not_the_taxpayer(self):
         """Nothing reads an account until somebody has said what it is for, and
@@ -304,13 +313,18 @@ class TestStockThatLeftTheWarehouse:
         """How 'for trading businesses' is expressed: by what the file holds,
         never by a sector. A taxpayer with no inventory accounts has no stock
         movement, and the comparison declines rather than being withheld from
-        an industry somebody listed."""
+        an industry somebody listed.
+
+        Not comparable rather than not run, because the engine did look: what
+        it found was a business with no stock in its books, and it says so."""
         books = ledger([account("4000", "Sales", credit=D("1000.00"), role=AccountRole.REVENUE_TRADING)])
         found = _result(
             run(case(returned=_filed(), books=books)),
             ReconciliationKind.BOOKS_INVENTORY_VS_SALES,
         )
-        assert found.status is ReconciliationStatus.NOT_RUN
+        assert found.status is ReconciliationStatus.NOT_COMPARABLE
+        assert found.ran is False
+        assert "No account confirmed as inventory was credited" in found.blocked.says
 
     def test_a_trial_balance_stating_only_balances_declines(self):
         books = ledger([_balances_only("1400", "Inventory", debit=D("600.00"), role=AccountRole.INVENTORY)])
@@ -319,7 +333,7 @@ class TestStockThatLeftTheWarehouse:
             ReconciliationKind.BOOKS_INVENTORY_VS_SALES,
         )
         assert found.bridge is None
-        assert "balances only" in found.blocked.says
+        assert "does not state the period's debits and credits separately" in found.blocked.says
 
 
 class TestBothReadTheReturnTheSameWay:

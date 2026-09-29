@@ -202,16 +202,29 @@ class TestNoQuestionReachesAnAuditorWithoutARule:
         for key in (receipts.RECEIPT_QUESTION_KEY, deductibility.DEDUCTIBILITY_QUESTION_KEY):
             assert readings.rule_for(key) is not None, f"{key} asks with no rule behind it"
 
-    def test_no_rule_asks_the_same_question_twice(self):
-        """Within a rule. *Across* rules a shared question is the point: rules
-        15, 24 and 26 all ask whether input tax is restricted, of different
-        populations, and a wording that appears in two of them is answered
-        once - which is what filing readings by question rather than by rule
-        buys. Two identical questions on one rule would just be two piles of
-        the same buttons."""
+    def test_no_rule_asks_the_same_question_of_the_same_rows_twice(self):
+        """A shared question is the point, and the rows are what separate two
+        askings of it.
+
+        Across rules: 15, 24 and 26 all ask whether input tax is restricted, of
+        the purchase register and of the two import regimes, and a wording
+        appearing in more than one of them is answered once - which is what
+        filing readings by question rather than by rule buys.
+
+        Within a rule, for the same reason: rule 15 asks it of the purchase
+        register and of the chart of accounts, because the books name places
+        the money landed that no register lists. What must not happen is the
+        same question over the same rows, which is two piles of identical
+        buttons and two counts of one thing.
+        """
         for rule in readings.rules():
-            keys = [question.key for question in rule.questions]
-            assert len(keys) == len(set(keys)), f"rule {rule.number} asks one question twice"
+            asked = [
+                (question.key, question.population.key if question.population else "")
+                for question in rule.questions
+            ]
+            assert len(asked) == len(set(asked)), (
+                f"rule {rule.number} asks one question of one population twice"
+            )
 
 
 # ------------------------------------------------------------------ the view
