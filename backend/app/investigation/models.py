@@ -2257,11 +2257,28 @@ class LedgerAccount(Base):
     period_credit: Mapped[Decimal | None] = _money(nullable=True)
     closing_debit: Mapped[Decimal | None] = _money(nullable=True)
     closing_credit: Mapped[Decimal | None] = _money(nullable=True)
+    #: The period's movement where the file wrote it as one signed figure and
+    #: said nothing about which side it fell on. Debit less credit.
+    #:
+    #: Kept out of the two columns above deliberately. A net movement is the
+    #: two sides already cancelled against each other - an account billed a
+    #: million and settled a million moved by nothing - and the comparisons
+    #: that need one side alone read those columns precisely because a figure
+    #: there was stated rather than inferred. Finding nothing, they decline and
+    #: say the file states the movement net, which is true; finding a net
+    #: figure written into them, they would report it as a gross one.
+    period_net: Mapped[Decimal | None] = _money(nullable=True)
     raw: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
 
     @property
     def period_movement(self) -> Decimal:
-        """Debit less credit for the period, which is how a control account moves."""
+        """Debit less credit for the period, which is how a control account moves.
+
+        From whichever of the two forms the file stated, because netting is all
+        this asks for and a net column answers it as well as the pair does.
+        """
+        if self.period_debit is None and self.period_credit is None:
+            return self.period_net or Decimal("0.00")
         return (self.period_debit or Decimal("0.00")) - (self.period_credit or Decimal("0.00"))
 
 

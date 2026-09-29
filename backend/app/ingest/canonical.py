@@ -110,6 +110,21 @@ class CanonicalField:
     #: a statement with separate money-in and money-out columns never consults
     #: its direction marker.
     moot_when: tuple[str, ...] = ()
+    #: Fields this one stands in for: where this column is bound, the parser
+    #: derives theirs from it, so their absence from the file is not a gap.
+    #: The other direction of :attr:`moot_when`, and a different question -
+    #: that one asks whether anything would read this field, this one asks
+    #: whether the file answered those fields by another route. Declared rather
+    #: than inferred from the reverse, because only some stand-ins carry the
+    #: figure: a Dr/Cr marker makes the debit and credit columns redundant
+    #: alongside a movement column and recovers nothing on its own.
+    #:
+    #: A stand-in may be weaker than what it replaces, and saying so is the
+    #: business of the rule that needs the difference rather than of the
+    #: structure report. A signed movement column answers "what moved" and not
+    #: "what was debited", and the checks that need one side alone decline and
+    #: name this as the reason.
+    substitutes: tuple[str, ...] = ()
     #: What the field is for, in an auditor's words. Shown on the confirmation
     #: screen, where a bare field name and a row of headings is a puzzle rather
     #: than a question. Empty where the name says it - nobody needs "invoice
@@ -140,6 +155,7 @@ def _f(
     stored_as: str = "",
     availability: Availability = Availability.IN_DOCUMENT,
     moot_when: tuple[str, ...] = (),
+    substitutes: tuple[str, ...] = (),
     purpose: str = "",
 ) -> CanonicalField:
     # By keyword: the dataclass has grown a field between two others before,
@@ -152,6 +168,7 @@ def _f(
         availability=availability,
         expected=expected,
         moot_when=moot_when,
+        substitutes=substitutes,
         purpose=purpose,
         aliases=aliases,
     )
@@ -1102,6 +1119,107 @@ TRIAL_BALANCE_FIELDS: tuple[CanonicalField, ...] = (
         "الرصيد الختامي دائن",
         "رصيد نهائي دائن",
         purpose=("The balance the account ends the period at, on the credit side."),
+    ),
+    # ----------------------------------------- the same figures, written once
+    #
+    # Beyond the six columns above, and load-bearing for the same reason the
+    # bank statement's direction marker is. There is no standard trial balance.
+    # Plenty of systems export one signed column per stage - a balance of
+    # -5,000 meaning a credit of 5,000 - and plenty export one movement column
+    # with a Dr/Cr marker beside it. A vocabulary that knows only the
+    # two-column form does not merely miss those files: it holds the auditor at
+    # a confirmation screen over columns it has no name for, and reports a
+    # perfectly ordinary trial balance as one it cannot read.
+    #
+    # Each is moot where its pair is present, so a file of the six-column shape
+    # is never asked about a column nothing would consult.
+    #
+    # A signed *balance* and a signed *movement* are not equally informative,
+    # and the parser and the comparisons downstream both say so. A balance of
+    # -5,000 is a credit of 5,000 and nothing is lost. A movement of 200 is a
+    # net figure that could be 200 debited, or a million debited against
+    # 999,800 credited - and the two comparisons that need one side on its own
+    # decline and say why rather than reading the net as either.
+    _f(
+        "opening_balance",
+        FieldType.MONEY,
+        "opening balance",
+        "opening",
+        "balance b/f",
+        "brought forward",
+        "b/f",
+        "beginning balance",
+        "الرصيد الافتتاحي",
+        "الرصيد الإفتتاحي",
+        "رصيد افتتاحي",
+        "رصيد أول المدة",
+        moot_when=("opening_debit", "opening_credit"),
+        substitutes=("opening_debit", "opening_credit"),
+        purpose=(
+            "The balance at the start of the period written as one signed figure, where the "
+            "file does not split it into debit and credit columns. Negative is read as a "
+            "credit balance, which loses nothing: a balance stands on one side or the other."
+        ),
+    ),
+    _f(
+        "period_movement",
+        FieldType.MONEY,
+        "movement",
+        "period movement",
+        "net movement",
+        "movement for the period",
+        "activity",
+        "period activity",
+        "transactions",
+        "الحركة",
+        "حركة الفترة",
+        "صافي الحركة",
+        moot_when=("period_debit", "period_credit"),
+        substitutes=("period_debit", "period_credit"),
+        purpose=(
+            "The period's movement written as one signed figure. Enough to walk the account "
+            "and to compare totals, and not enough for the two comparisons that need the "
+            "debits or the credits alone - what customers were billed, what stock went out - "
+            "because a net figure has already cancelled them against each other."
+        ),
+    ),
+    _f(
+        "movement_direction",
+        FieldType.CATEGORY,
+        "movement direction",
+        "dr cr",
+        "debit credit",
+        "dr/cr",
+        "cr dr",
+        "movement type",
+        "نوع الحركة",
+        "مدين دائن",
+        moot_when=("period_debit", "period_credit"),
+        purpose=(
+            "The marker beside a single movement column saying which side it fell on. Where "
+            "a file carries it the debits and the credits are recoverable from one column, "
+            "and every comparison runs; where it does not, the movement is net only."
+        ),
+    ),
+    _f(
+        "closing_balance",
+        FieldType.MONEY,
+        "closing balance",
+        "closing",
+        "balance c/f",
+        "carried forward",
+        "c/f",
+        "ending balance",
+        "الرصيد النهائي",
+        "الرصيد الختامي",
+        "رصيد نهائي",
+        "رصيد آخر المدة",
+        moot_when=("closing_debit", "closing_credit"),
+        substitutes=("closing_debit", "closing_credit"),
+        purpose=(
+            "The balance at the end of the period written as one signed figure. Negative is "
+            "read as a credit balance."
+        ),
     ),
 )
 

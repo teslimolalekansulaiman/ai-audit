@@ -425,11 +425,23 @@ class TestAFieldTheRowsDoNotCarry:
         # Every entry here is a deliberate one: the fact exists but not as one
         # attribute per row. Anything new appearing means a field was added
         # without deciding how this report should describe it.
+        #
+        # The trial balance's four are the single-column forms of the three
+        # tiers, plus the Dr/Cr marker that separates one of them. The parser
+        # converts each into the debit and credit columns the rules read, so
+        # the fact a file wrote in one column reaches a rule in two - which is
+        # the same thing the bank statement's three do, and which the report
+        # already has a word for.
         assert unreadable == {
             DocumentKind.SALES_REGISTER: [],
             DocumentKind.PURCHASE_REGISTER: [],
             DocumentKind.BANK_STATEMENT: ["closing_balance", "direction", "opening_balance"],
-            DocumentKind.TRIAL_BALANCE: [],
+            DocumentKind.TRIAL_BALANCE: [
+                "closing_balance",
+                "movement_direction",
+                "opening_balance",
+                "period_movement",
+            ],
             DocumentKind.CUSTOMS_IMPORT: [],
             DocumentKind.CUSTOMS_EXPORT: [],
             DocumentKind.TAXPAYER_IMPORTS: [],

@@ -18,7 +18,8 @@ from decimal import Decimal
 
 from ..domain.documents import DocumentKind
 from ..domain.money import quantise, total
-from .mapper import Mapping
+from .canonical import schema_for
+from .mapper import Mapping, Resolution
 from .tabular import ParsedTable, SkippedRow, parse_table
 
 #: Markers a statement uses when it writes one amount column and puts the
@@ -26,6 +27,14 @@ from .tabular import ParsedTable, SkippedRow, parse_table
 #: land with every movement as a deposit.
 _DEBIT_MARKERS = re.compile(r"\b(dr|debit|withdrawal|paid out|out|مدين)\b", re.IGNORECASE)
 _CREDIT_MARKERS = re.compile(r"\b(cr|credit|deposit|paid in|in|دائن)\b", re.IGNORECASE)
+
+#: The same marker on a ledger, where the vocabulary is narrower. A trial
+#: balance says debit or credit; "in", "out" and "deposit" are how money moves
+#: through a bank account and not how a posting is described, and a ledger
+#: reading them would take a row described as an inward transfer for a credit
+#: on the strength of the word.
+_LEDGER_DEBIT = re.compile(r"\b(dr|debit|مدين)\b", re.IGNORECASE)
+_LEDGER_CREDIT = re.compile(r"\b(cr|credit|دائن)\b", re.IGNORECASE)
 
 
 @dataclass(slots=True)
@@ -107,11 +116,37 @@ class LedgerAccount:
     period_credit: Decimal | None = None
     closing_debit: Decimal | None = None
     closing_credit: Decimal | None = None
+    #: The period's movement where the file stated it as one signed figure and
+    #: nothing said which side it fell on. Debit less credit, the sign
+    #: convention every other column here uses.
+    #:
+    #: Held apart from the two columns above rather than written into them,
+    #: which is the whole reason it exists. A net movement of 200 is 200
+    #: debited, or a million debited against 999,800 credited, and the two are
+    #: not the same fact. Writing it into ``period_debit`` would make the
+    #: second read as the first everywhere a comparison needs one side alone -
+    #: what customers were billed, what stock went out - and those comparisons
+    #: read those columns precisely because a figure in them was stated by the
+    #: file rather than inferred by us. So they find nothing here, decline, and
+    #: say that the file states the movement net.
+    period_net: Decimal | None = None
     raw: dict[str, str] = field(default_factory=dict)
 
     @property
     def period_movement(self) -> Decimal:
+        """Debit less credit, from whichever of the two forms the file stated.
+
+        Netting is all this asks for, so the net column answers it as well as
+        the pair does.
+        """
+        if self.period_debit is None and self.period_credit is None:
+            return self.period_net or Decimal("0.00")
         return (self.period_debit or Decimal("0.00")) - (self.period_credit or Decimal("0.00"))
+
+    @property
+    def states_movement(self) -> bool:
+        """Whether the file said anything at all about what moved this period."""
+        return self.period_debit is not None or self.period_credit is not None or self.period_net is not None
 
     @property
     def closing_balance(self) -> Decimal:
@@ -223,22 +258,28 @@ def parse_trial_balance(
             error=table.error,
         )
 
-    accounts = [
-        LedgerAccount(
-            row_number=record.row_number,
-            gl_account_code=record.get("gl_account_code"),
-            account_name=record.get("account_name"),
-            account_type=record.get("account_type"),
-            opening_debit=record.get("opening_debit"),
-            opening_credit=record.get("opening_credit"),
-            period_debit=record.get("period_debit"),
-            period_credit=record.get("period_credit"),
-            closing_debit=record.get("closing_debit"),
-            closing_credit=record.get("closing_credit"),
-            raw=dict(record.raw),
+    bound = frozenset(binding.field for binding in table.mapping.bindings if binding.bound)
+    accounts = []
+    for record in table.rows:
+        opening_debit, opening_credit = _split_balance(record, "opening")
+        closing_debit, closing_credit = _split_balance(record, "closing")
+        period_debit, period_credit, period_net = _split_movement(record, bound)
+        accounts.append(
+            LedgerAccount(
+                row_number=record.row_number,
+                gl_account_code=record.get("gl_account_code"),
+                account_name=record.get("account_name"),
+                account_type=record.get("account_type"),
+                opening_debit=opening_debit,
+                opening_credit=opening_credit,
+                period_debit=period_debit,
+                period_credit=period_credit,
+                closing_debit=closing_debit,
+                closing_credit=closing_credit,
+                period_net=period_net,
+                raw=dict(record.raw),
+            )
         )
-        for record in table.rows
-    ]
     return ParsedTrialBalance(
         kind=DocumentKind.TRIAL_BALANCE,
         sheet_name=table.sheet_name,
@@ -285,6 +326,87 @@ def _split_direction(
     return (amount, None) if deposit is not None else (None, amount)
 
 
+def _split_balance(record, tier: str) -> tuple[Decimal | None, Decimal | None]:
+    """A tier's balance as a debit and a credit, from either way it was written.
+
+    There is no standard trial balance. Plenty of systems present each tier as
+    two columns and plenty present it as one signed figure, and a parser that
+    reads only the first reports an ordinary export as one it cannot read.
+
+    A signed balance loses nothing, which is why this conversion is safe where
+    the movement's is not: a balance is a position and a position stands on one
+    side, so -5,000 is a credit of 5,000 and there is no second reading. Zero is
+    a stated balance of zero and lands on the debit side, because an account
+    that stated nothing and an account that stated nothing owing are different
+    answers and the checks downstream separate them by whether the column is
+    None.
+    """
+    debit = record.get(f"{tier}_debit")
+    credit = record.get(f"{tier}_credit")
+    if debit is not None or credit is not None:
+        return debit, credit
+    balance = record.get(f"{tier}_balance")
+    if balance is None:
+        return None, None
+    return (None, -balance) if balance < 0 else (balance, None)
+
+
+def _split_movement(record, bound: frozenset[str]) -> tuple[Decimal | None, Decimal | None, Decimal | None]:
+    """The period's debits, its credits, and its net - whichever the file stated.
+
+    Four shapes arrive and three of them are lossless. Two movement columns are
+    read exactly as they are. One column with a Dr/Cr marker beside it is the
+    ledger's version of what a bank does with a single Amount column, and the
+    marker separates it precisely. One column headed for a side - an export
+    writing only مدين - is that side, with a negative figure in it meaning the
+    other, the way a withdrawal written negative in a deposits column does.
+
+    The fourth is a single unmarked signed column, and it is the one that has to
+    stay apart. It says what the account moved by and not what was posted
+    through it, and no arithmetic recovers the second from the first. So it
+    lands in ``period_net``, where the comparisons that need one side alone will
+    not find it and will say why rather than reading a net figure as a gross
+    one.
+
+    Which shape a file is in is a fact about the file, so it is read from the
+    mapping rather than from the row. A two-column export leaving the credit
+    cell of a reversal blank is not a one-column export, and a negative debit on
+    such a row is what the taxpayer's own system wrote in the column it
+    labelled; only where a single column is carrying both sides does its sign
+    stand in for a direction nothing else states.
+    """
+    debit = record.get("period_debit")
+    credit = record.get("period_credit")
+    two_columns = "period_debit" in bound and "period_credit" in bound
+    if two_columns and (debit is not None or credit is not None):
+        return debit, credit, None
+
+    amount = debit if debit is not None else credit
+    headed = amount is not None
+    if not headed:
+        amount = record.get("period_movement")
+    if amount is None:
+        return None, None, None
+
+    # The marker decides wherever it is legible, and takes the magnitude with
+    # it. It is the file's own statement of the side; a sign is an inference
+    # from a convention the file never declared, so where the two disagree the
+    # statement wins.
+    marker = str(record.get("movement_direction") or "")
+    if marker:
+        if _LEDGER_DEBIT.search(marker):
+            return abs(amount), None, None
+        if _LEDGER_CREDIT.search(marker):
+            return None, abs(amount), None
+
+    if headed:
+        on_debit = debit is not None
+        if amount < 0:
+            on_debit = not on_debit
+        return (abs(amount), None, None) if on_debit else (None, abs(amount), None)
+    return None, None, amount
+
+
 def _statement_ends(table: ParsedTable) -> tuple[Decimal | None, Decimal | None]:
     """Opening and closing balances, wherever the statement stated them.
 
@@ -308,6 +430,39 @@ def _statement_ends(table: ParsedTable) -> tuple[Decimal | None, Decimal | None]
 
 
 def _unbound(table: ParsedTable) -> list[str]:
+    """Fields the schema declares that this file did not answer.
+
+    Two kinds of unbound field are not absences, and reporting either tells an
+    auditor that a perfectly ordinary export is short of columns.
+
+    ``NOT_NEEDED`` is the mapper's own finding that the field is redundant here:
+    the columns that make it so are bound, and nothing downstream reads it. A
+    six-column trial balance does not want its single-column variants listed as
+    missing.
+
+    And a field another bound column stands in for is one the parser derives
+    rather than one the file omitted. This is the same statement from the other
+    end, and it is what keeps the two shapes of a trial balance symmetrical: a
+    file writing one signed balance per tier is not missing four columns, it
+    wrote them as two.
+
+    What a stand-in cannot carry is a separate question, and not this one's. A
+    signed movement column answers how much the account moved and not how much
+    was posted each way, and the checks that need the second decline and name
+    it. An absence reported here would say the file failed to supply a column;
+    what is true is that it supplied a weaker one.
+    """
     if table.mapping is None:
         return []
-    return [b.field for b in table.mapping.bindings if b.column_index is None]
+    bound = {b.field for b in table.mapping.bindings if b.bound}
+    derived = {
+        name
+        for canonical in schema_for(table.kind)
+        if canonical.name in bound
+        for name in canonical.substitutes
+    }
+    return [
+        b.field
+        for b in table.mapping.bindings
+        if not b.bound and b.resolution is not Resolution.NOT_NEEDED and b.field not in derived
+    ]

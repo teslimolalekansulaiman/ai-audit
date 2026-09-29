@@ -818,6 +818,7 @@ async def _ingest_trial_balance(
                     period_credit=account.period_credit,
                     closing_debit=account.closing_debit,
                     closing_credit=account.closing_credit,
+                    period_net=account.period_net,
                     raw=raw,
                 )
             )
