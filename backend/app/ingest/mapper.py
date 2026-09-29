@@ -547,7 +547,16 @@ def map_headers(
             ),
             default=(0.0, ""),
         )
-        if not decisive and rival and confidence - rival < INDISTINGUISHABLE:
+        # A rival that reads the column *better* is not a tie, it is a loss, and
+        # the loser does not get asked about: it is processed after the winner
+        # and finds the column taken. A trial balance headed "Account" and
+        # "Account Name" is the case - the second word makes the name column an
+        # exact match and leaves "Account" to the type, which is what it holds.
+        # Asked about instead, the auditor answers the real question, the
+        # layout stays unsettled behind a second one nothing turns on, and the
+        # file never becomes readable.
+        contested = rival <= confidence and confidence - rival < INDISTINGUISHABLE
+        if not decisive and contested:
             bindings[name] = FieldBinding(
                 field=name,
                 resolution=Resolution.AMBIGUOUS,
