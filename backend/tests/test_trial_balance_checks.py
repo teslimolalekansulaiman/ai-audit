@@ -77,18 +77,18 @@ def account(
     closing_debit, closing_credit = (D(closing[0]), D(closing[1])) if closing else (None, None)
     settled = _CONFIRMED.get((kind or "").strip().upper()) if role is _CONFIRMED else role
     return LedgerAccountView(
-        row,
-        row,
-        code,
-        name,
-        kind,
-        None,
-        None,
-        period_debit,
-        period_credit,
-        closing_debit,
-        closing_credit,
-        settled,
+        row_id=row,
+        row_number=row,
+        gl_account_code=code,
+        account_name=name,
+        account_type=kind,
+        opening_debit=None,
+        opening_credit=None,
+        period_debit=period_debit,
+        period_credit=period_credit,
+        closing_debit=closing_debit,
+        closing_credit=closing_credit,
+        role=settled,
     )
 
 

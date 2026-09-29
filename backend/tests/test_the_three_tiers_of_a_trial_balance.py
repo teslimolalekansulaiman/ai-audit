@@ -58,18 +58,18 @@ def account(
     period_debit, period_credit = pair(period)
     closing_debit, closing_credit = pair(closing)
     return LedgerAccountView(
-        row,
-        row,
-        code,
-        name,
-        None,
-        opening_debit,
-        opening_credit,
-        period_debit,
-        period_credit,
-        closing_debit,
-        closing_credit,
-        None,
+        row_id=row,
+        row_number=row,
+        gl_account_code=code,
+        account_name=name,
+        account_type=None,
+        opening_debit=opening_debit,
+        opening_credit=opening_credit,
+        period_debit=period_debit,
+        period_credit=period_credit,
+        closing_debit=closing_debit,
+        closing_credit=closing_credit,
+        role=None,
     )
 
 

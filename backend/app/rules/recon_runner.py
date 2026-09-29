@@ -180,7 +180,7 @@ def _met(ctx: RuleContext, condition: Precondition) -> bool:
         return ledger is not None and ledger.roles_confirmed
     if condition.key == "MOVEMENT_STATED":
         ledger = ctx.ledger()
-        return ledger is not None and ledger.states_movement
+        return ledger is not None and ledger.states_both_sides
     if condition.key == "RECEIPTS_CLASSIFIED":
         # Met once an auditor has agreed at least one reading of the credit
         # side, not once every wording is agreed. Partial coverage is not a

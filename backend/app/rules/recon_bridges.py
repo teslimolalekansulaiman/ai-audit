@@ -56,12 +56,17 @@ def _movement(accounts: list[LedgerAccountView]) -> Decimal | None:
     difference between the two balances where it does not. Returns None where
     it states neither, because a group of accounts that said nothing has not
     moved by zero.
+
+    Either shape of a stated movement answers this. The question is what the
+    accounts moved by, which is the two sides netted against each other, and a
+    file that wrote the netting in one column has already answered it. Only the
+    comparisons below that want one side alone care which shape arrived.
     """
     if not accounts:
         return None
-    stated = [a for a in accounts if a.period_debit is not None or a.period_credit is not None]
+    stated = [a for a in accounts if a.states_movement]
     if stated:
-        return quantise(sum(((a.period_credit or ZERO) - (a.period_debit or ZERO) for a in stated), ZERO))
+        return quantise(sum((-a.period_movement for a in stated), ZERO))
     balanced = [
         a
         for a in accounts
@@ -85,15 +90,18 @@ def _movement(accounts: list[LedgerAccountView]) -> Decimal | None:
 def _one_side(accounts: list[LedgerAccountView], *, debit: bool) -> Decimal | None:
     """The period's debits, or its credits, on their own.
 
-    Read from the movement columns and from nothing else. A change in balance is
-    the two sides already netted against each other and cannot be separated back
-    out - an account billed a million and settled a million moved by nothing -
-    so an account stating no movement contributes nothing here rather than a
-    figure inferred from its balances. Returns None where no account in the
-    group stated any movement at all, which is the difference between a group
-    that moved by zero and a group that said nothing.
+    Read from the two movement columns and from nothing else. A change in
+    balance is the two sides already netted against each other and cannot be
+    separated back out - an account billed a million and settled a million
+    moved by nothing - so an account stating no movement contributes nothing
+    here rather than a figure inferred from its balances. A single net movement
+    column is the same netting written down by the taxpayer's own system rather
+    than computed here, and is no more separable, so it counts as stating
+    nothing for this purpose too. Returns None where no account in the group
+    stated both sides, which is the difference between a group that moved by
+    zero and a group that said nothing this can use.
     """
-    stated = [a for a in accounts if a.period_debit is not None or a.period_credit is not None]
+    stated = [a for a in accounts if a.states_both_sides]
     if not stated:
         return None
     return quantise(sum(((a.period_debit if debit else a.period_credit) or ZERO for a in stated), ZERO))
@@ -126,10 +134,15 @@ def _basis(ledger: LedgerView, accounts: list[LedgerAccountView]) -> str:
 
     A trial balance stating the period's movement and one stating only balances
     answer a slightly different question, and an auditor reading a difference
-    has to know which was available.
+    has to know which was available. A third shape says so too: a movement
+    written as one signed column is the taxpayer's own netting, which answers
+    this comparison exactly and answers the two that need a single side not at
+    all.
     """
-    if any(a.period_debit is not None or a.period_credit is not None for a in accounts):
+    if any(a.states_both_sides for a in accounts):
         return "the period's movement, as the trial balance states it"
+    if any(a.states_movement for a in accounts):
+        return "the period's movement, stated net of its two sides"
     return "the difference between opening and closing balances"
 
 

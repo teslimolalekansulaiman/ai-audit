@@ -96,8 +96,10 @@ MOVEMENT_STATED = Precondition(
     key="MOVEMENT_STATED",
     blocker=Blocker.EVIDENCE,
     says=(
-        "The trial balance states balances only. Debits and credits for the period are needed "
-        "separately here, and a change in balance nets them against each other."
+        "The trial balance does not state the period's debits and credits separately. This "
+        "comparison needs one side of the movement on its own, and neither a change in balance "
+        "nor a single net movement column can be taken apart into the two: an account billed a "
+        "million and settled a million moved by nothing."
     ),
 )
 

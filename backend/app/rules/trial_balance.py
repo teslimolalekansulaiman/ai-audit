@@ -81,9 +81,17 @@ def _closing(account: LedgerAccountView) -> Decimal | None:
 
 
 def _movement(account: LedgerAccountView) -> Decimal | None:
-    if account.period_debit is None and account.period_credit is None:
+    """The period's movement, from whichever shape the file stated it in.
+
+    Debit less credit where the two sides are stated, and the single signed
+    column where that is all the file wrote. Every check reading this asks only
+    what the account moved by, which a net column already answers; the checks
+    that need the two sides apart read them directly and decline where they are
+    not there.
+    """
+    if not account.states_movement:
         return None
-    return (account.period_debit or ZERO) - (account.period_credit or ZERO)
+    return account.period_movement
 
 
 # --------------------------------------------------------------- the structure
@@ -446,11 +454,19 @@ def _movement_available(ctx: RuleContext) -> RuleOutcome:
     account that was not reset it is several periods of it, and comparing it
     with one quarter's return would report a difference that is an artefact of
     the file.
+
+    Three answers, not two, because a file can state a movement and still not
+    state its sides. A movement written as one signed column is the taxpayer's
+    own netting: it measures the period exactly, and it cannot be taken apart
+    into what was billed and what was collected. Reporting that as a pass would
+    be silent about two comparisons that will decline; reporting it as the
+    balances case would understate a file that did state its movement.
     """
     view, declined = _view(ctx)
     if declined is not None:
         return declined
 
+    both_sides = [account for account in view.accounts if account.states_both_sides]
     with_movement = [account for account in view.accounts if _movement(account) is not None]
     with_balances = [
         account
@@ -460,15 +476,42 @@ def _movement_available(ctx: RuleContext) -> RuleOutcome:
     metrics = {
         "accounts": str(len(view.accounts)),
         "stating_a_movement": str(len(with_movement)),
+        "stating_both_sides": str(len(both_sides)),
         "stating_both_balances": str(len(with_balances)),
     }
-    if with_movement:
+    if both_sides:
         metrics["basis"] = "period movement, as stated"
         return passed(
-            f"{len(with_movement)} of {len(view.accounts)} account(s) state a movement for the "
-            "period, so activity is measured from the file rather than inferred.",
+            f"{len(both_sides)} of {len(view.accounts)} account(s) state the period's debits and "
+            "credits separately, so activity is measured from the file rather than inferred and "
+            "either side of it can be read on its own.",
             evaluated=len(view.accounts),
             **metrics,
+        )
+    if with_movement:
+        metrics["basis"] = "period movement, stated net of its two sides"
+        return RuleOutcome(
+            RuleStatus.WARNING,
+            f"{len(with_movement)} of {len(view.accounts)} account(s) state the period's movement "
+            "as a single net figure. What each account moved by is measured from the file, but "
+            "what was posted each way is not: an account billed a million and settled a million "
+            "moved by nothing. The comparisons needing one side alone - what customers were "
+            "billed, what stock went out - cannot run on this extract.",
+            records_evaluated=len(view.accounts),
+            exceptions=[
+                ExceptionRecord(
+                    reference="Period movement",
+                    computed={
+                        "state": "STATED NET",
+                        "available": "one signed movement column",
+                        "consequence": (
+                            "The period's debits and credits cannot be read apart from each other."
+                        ),
+                    },
+                    dataset_id=view.dataset_id,
+                )
+            ],
+            metrics=metrics,
         )
     if with_balances:
         metrics["basis"] = "the difference between two balances"
@@ -578,6 +621,55 @@ def _activity(ctx: RuleContext) -> RuleOutcome:
 
 # ------------------------------------------------------------------ registration
 # ------------------------------------------------------- the controls by tier
+def _net_control(
+    ctx: RuleContext,
+    view: LedgerView,
+    netted: list[LedgerAccountView],
+    net: str,
+    tier: str,
+    means: str,
+) -> RuleOutcome:
+    """The same control, on a file that stated its movement already netted.
+
+    Double entry says the debits of a complete ledger equal its credits, so the
+    net movements of every account in it add to nothing. The columns to check
+    that against are absent here; the statement it makes is not.
+    """
+    total = quantise(sum((getattr(account, net) or ZERO for account in netted), ZERO))
+    metrics = {
+        "accounts_tested": str(len(netted)),
+        "accounts_held": str(len(view.accounts)),
+        "basis": f"{tier} stated net of its two sides",
+        f"{tier}_net": str(total),
+        "difference": str(total),
+    }
+    if ctx.tolerance.within_aggregate(total):
+        return passed(
+            f"The {tier} of {len(netted)} account(s) nets to nothing, which is what double entry "
+            "requires of a complete ledger. This file states the movement as a single signed "
+            "figure per account, so what was posted each way is not tested - only that the two "
+            "sides of the period cancel.",
+            evaluated=len(netted),
+            **metrics,
+        )
+    return RuleOutcome(
+        RuleStatus.EXCEPTION,
+        f"The {tier} of {len(netted)} account(s) does not net to nothing: SAR {total:,} is left "
+        f"over. {means}",
+        records_evaluated=len(netted),
+        exceptions=[
+            ExceptionRecord(
+                reference=f"{tier.capitalize()} control, stated net",
+                computed=metrics,
+                amount=abs(total),
+                dataset_id=view.dataset_id,
+            )
+        ],
+        amount_affected=abs(total),
+        metrics=metrics,
+    )
+
+
 def _tier_control(
     ctx: RuleContext,
     *,
@@ -586,6 +678,7 @@ def _tier_control(
     tier: str,
     nothing: str,
     means: str,
+    net: str = "",
 ) -> RuleOutcome:
     """One tier of the trial balance, debits against credits.
 
@@ -600,6 +693,15 @@ def _tier_control(
     somewhere different: to last period, to the journals, or to the extract.
     Written once because the three differ in nothing but which pair of columns
     they add up, and three copies of this would be three behaviours drifting.
+
+    ``net`` names a single signed column to fall back on where the pair states
+    nothing, and is the difference between declining and asking a weaker
+    question. The control is that the two sides of the period are equal, and on
+    a file that netted them per account the same control survives as a sum: a
+    complete ledger's net movements add to nothing, because every debit in it
+    was somebody's credit. That tests strictly less than the pair - two errors
+    cancelling within an account are invisible to it - and far more than
+    silence, so it says which of the two it used.
     """
     view, declined = _view(ctx)
     if declined is not None:
@@ -610,6 +712,10 @@ def _tier_control(
         for account in view.accounts
         if getattr(account, debit) is not None or getattr(account, credit) is not None
     ]
+    if not stated and net:
+        netted = [a for a in view.accounts if getattr(a, net) is not None]
+        if netted:
+            return _net_control(ctx, view, netted, net, tier, means)
     if not stated:
         return not_run(nothing)
 
@@ -680,11 +786,13 @@ def _movement_control(ctx: RuleContext) -> RuleOutcome:
         ctx,
         debit="period_debit",
         credit="period_credit",
+        net="period_net",
         tier="movement",
         nothing=(
-            "No account on this trial balance states the period's debits and credits, so what was "
-            "posted during the period cannot be put against itself. A file of balances states "
-            "where the accounts stand and not what moved them."
+            "No account on this trial balance states the period's debits and credits, nor a "
+            "movement for it in any other form, so what was posted during the period cannot be "
+            "put against itself. A file of balances states where the accounts stand and not what "
+            "moved them."
         ),
         means=(
             "What was posted during the period does not balance. Double entry makes that "
@@ -852,7 +960,10 @@ rule(
         "The sum of the period's debit column against the sum of its credit column - the control "
         "double entry exists for. Double entry makes a difference impossible in a complete "
         "ledger, so one means this extract is part of a ledger rather than the whole of it, and "
-        "every population drawn from it is part of a population.",
+        "every population drawn from it is part of a population. On a file stating the movement "
+        "as one signed figure per account there are no columns to put against each other, and the "
+        "same control survives as a weaker one: the net movements of a complete ledger add to "
+        "nothing. The check says which of the two it used.",
         regulatory_tags=("books and records", "trial balance"),
     )
 )(_movement_control)
@@ -898,11 +1009,13 @@ rule(
         "TB-MOV-001",
         "The period's activity can be measured from this file",
         Severity.HIGH,
-        "Whether the accounts state a movement for the period, or only balances at each end, or "
-        "neither - and which of the three every later comparison is therefore working from. A "
-        "closing balance is not a period's activity unless the account was reset at the start of "
-        "it, and comparing one with a quarter's return reports a difference that is an artefact of "
-        "the file.",
+        "Whether the accounts state the period's debits and credits separately, or the movement "
+        "as one net figure, or only balances at each end, or none of those - and which of the "
+        "four every later comparison is therefore working from. A closing balance is not a "
+        "period's activity unless the account was reset at the start of it, and comparing one "
+        "with a quarter's return reports a difference that is an artefact of the file. A net "
+        "movement is the period's activity and is not either side of it, so the comparisons "
+        "asking what was billed or what went out cannot be drawn from it.",
         regulatory_tags=("books and records",),
     )
 )(_movement_available)

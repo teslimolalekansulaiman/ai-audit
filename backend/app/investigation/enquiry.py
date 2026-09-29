@@ -326,10 +326,18 @@ def _books(ledger: LedgerView, found: Picture) -> None:
 #: difference is not the movement being asked about: a receivable billed a
 #: million and collected a million moved by nothing, and a question about the
 #: net would never be asked of it.
+#:
+#: The net line beneath them is for the files that state only that. It is the
+#: same figure those two would have been netted into, which is exactly why it
+#: is labelled as a net rather than shown as a movement: a file writing it has
+#: already done the cancelling, and reading it as either side would be reading
+#: an answer the taxpayer's system did not give. A file stating both columns
+#: never carries it, so the line does not appear twice.
 _TIERS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("opening balance", ("opening_debit", "opening_credit")),
     ("debits posted in the period", ("period_debit",)),
     ("credits posted in the period", ("period_credit",)),
+    ("movement for the period, stated net of its two sides", ("period_net",)),
     ("closing balance", ("closing_debit", "closing_credit")),
 )
 

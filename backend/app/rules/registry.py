@@ -185,6 +185,16 @@ class LedgerAccountView:
     period_credit: Decimal | None
     closing_debit: Decimal | None
     closing_credit: Decimal | None
+    #: The period's movement where the file wrote it as one signed figure and
+    #: said nothing about which side it fell on. Debit less credit.
+    #:
+    #: Held apart from the two columns above, and every rule here depends on
+    #: that. A net movement is the two sides already cancelled against each
+    #: other - an account billed a million and settled a million moved by
+    #: nothing - so the checks needing one side alone find nothing here and say
+    #: the file states the movement net. The checks that only need the netting
+    #: read :attr:`period_movement`, which answers from either shape.
+    period_net: Decimal | None = None
     #: What an auditor confirmed this account is for, or None where they have
     #: not yet. None is the state the gate exists for: an account whose role a
     #: model proposed and nobody confirmed is not one a reconciliation may use,
@@ -198,7 +208,27 @@ class LedgerAccountView:
 
     @property
     def period_movement(self) -> Decimal:
+        """Debit less credit, from whichever shape the file stated.
+
+        Netting is all this asks for, and a net column already is the netting.
+        """
+        if self.period_debit is None and self.period_credit is None:
+            return self.period_net or Decimal("0.00")
         return (self.period_debit or Decimal("0.00")) - (self.period_credit or Decimal("0.00"))
+
+    @property
+    def states_movement(self) -> bool:
+        """Whether the file said anything at all about what moved this period.
+
+        Weaker than :attr:`states_both_sides` on purpose. This asks whether a
+        figure for the period exists; that asks whether it can be taken apart.
+        """
+        return self.period_debit is not None or self.period_credit is not None or self.period_net is not None
+
+    @property
+    def states_both_sides(self) -> bool:
+        """Whether the debits and the credits of the period are stated separately."""
+        return self.period_debit is not None or self.period_credit is not None
 
     @property
     def closing_balance(self) -> Decimal:
@@ -255,18 +285,31 @@ class LedgerView:
         return bool(self.accounts) and not self.awaiting_a_role
 
     @property
-    def states_movement(self) -> bool:
-        """Whether the file states the period's debits and credits, not only balances.
+    def states_both_sides(self) -> bool:
+        """Whether the file states the period's debits and credits separately.
 
-        The difference between two balances is a net figure, and a comparison
-        that needs one side of the movement on its own cannot be drawn from it:
-        a receivable billed a million and collected a million moved by nothing.
-        Asked of the file rather than of any one account, because a trial
-        balance carries these columns or it does not.
+        The gate for every comparison that needs one side of the movement on
+        its own. Neither the difference between two balances nor a single net
+        movement column can be taken apart into the two: a receivable billed a
+        million and collected a million moved by nothing, and both shapes say
+        so without saying what was billed. Asked of the file rather than of any
+        one account, because a trial balance carries these columns or it does
+        not.
+
+        This was called ``states_movement``, and the two are now distinct
+        questions: a file can state a movement and still not state its sides.
         """
-        return any(
-            account.period_debit is not None or account.period_credit is not None for account in self.accounts
-        )
+        return any(account.states_both_sides for account in self.accounts)
+
+    @property
+    def states_movement(self) -> bool:
+        """Whether any figure for the period can be taken from the file at all.
+
+        True of a net movement column as well as of a pair, because the checks
+        reading this only net the two against each other and a net column is
+        already that.
+        """
+        return any(account.states_movement for account in self.accounts)
 
 
 @dataclass(slots=True)

@@ -97,6 +97,13 @@ def _movement(accounts: list[LedgerAccountView]) -> _Movement | None:
                 start=Decimal(0),
             )
             return _Movement(quantise(total), basis, len(stated))
+    # Between the two: a movement the file stated already netted. It is the
+    # period's movement and not a balance, so it answers this question exactly;
+    # what it cannot answer is what was posted each way, and nothing here asks.
+    netted = [a for a in accounts if a.period_net is not None]
+    if netted:
+        total = sum((-a.period_movement for a in netted), start=Decimal(0))
+        return _Movement(quantise(total), "period movement, stated net", len(netted))
     return None
 
 

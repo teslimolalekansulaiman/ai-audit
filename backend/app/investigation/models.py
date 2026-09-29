@@ -2281,6 +2281,11 @@ class LedgerAccount(Base):
             return self.period_net or Decimal("0.00")
         return (self.period_debit or Decimal("0.00")) - (self.period_credit or Decimal("0.00"))
 
+    @property
+    def states_movement(self) -> bool:
+        """Whether the file said anything at all about what moved this period."""
+        return self.period_debit is not None or self.period_credit is not None or self.period_net is not None
+
 
 class CustomsDeclarationLine(Base):
     """One line of a customs register, in either direction.

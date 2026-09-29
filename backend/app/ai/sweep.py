@@ -1667,9 +1667,9 @@ def _account_money(rows: Sequence[object]) -> tuple[Decimal, Decimal, str]:
     total = Decimal(0)
     stated = False
     for row in rows:
-        if row.period_debit is not None or row.period_credit is not None:
+        if row.states_movement:
             stated = True
-            total += abs((row.period_debit or Decimal(0)) - (row.period_credit or Decimal(0)))
+            total += abs(row.period_movement)
             continue
         closing = (row.closing_debit or Decimal(0)) - (row.closing_credit or Decimal(0))
         opening = (row.opening_debit or Decimal(0)) - (row.opening_credit or Decimal(0))

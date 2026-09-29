@@ -79,18 +79,18 @@ def line(row: int, description: str, value: str) -> CustomsLineView:
 
 def asset(row: int, code: str, name: str, period: tuple[str, str]) -> LedgerAccountView:
     return LedgerAccountView(
-        row,
-        row,
-        code,
-        name,
-        None,
-        None,
-        None,
-        D(period[0]),
-        D(period[1]),
-        None,
-        None,
-        AccountRole.FIXED_ASSETS,
+        row_id=row,
+        row_number=row,
+        gl_account_code=code,
+        account_name=name,
+        account_type=None,
+        opening_debit=None,
+        opening_credit=None,
+        period_debit=D(period[0]),
+        period_credit=D(period[1]),
+        closing_debit=None,
+        closing_credit=None,
+        role=AccountRole.FIXED_ASSETS,
     )
 
 

@@ -36,7 +36,18 @@ D = Decimal
 
 def account(row: int, code: str, name: str, role: AccountRole, period: tuple[str, str]):
     return LedgerAccountView(
-        row, row, code, name, None, None, None, D(period[0]), D(period[1]), None, None, role
+        row_id=row,
+        row_number=row,
+        gl_account_code=code,
+        account_name=name,
+        account_type=None,
+        opening_debit=None,
+        opening_credit=None,
+        period_debit=D(period[0]),
+        period_credit=D(period[1]),
+        closing_debit=None,
+        closing_credit=None,
+        role=role,
     )
 
 
