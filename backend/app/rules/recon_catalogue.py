@@ -153,6 +153,55 @@ GOODS_CLASSIFIED = Precondition(
 )
 
 
+#: Stock that left the warehouse, which is what the comparison against declared
+#: supplies counts. The audit rule states it for goods and trading taxpayers,
+#: and this is how that is established: not by asking an auditor to declare a
+#: sector - there is no sector on this platform and inventing one would be a
+#: jurisdiction-below-KSA assumption of exactly the kind the engine refuses -
+#: but from the books themselves. A taxpayer whose confirmed accounts include
+#: inventory, and whose inventory was credited during the period, moved goods.
+#: One that has no inventory account, or has one that never moved, did not, and
+#: the comparison has nothing to count.
+#:
+#: EVIDENCE rather than CAPABILITY, because the analysis is written and it is
+#: the case that has nothing for it to read. No document is attached, so it
+#: never turns into a request: a service business is not missing a document.
+GOODS_MOVED = Precondition(
+    key="GOODS_MOVED",
+    blocker=Blocker.EVIDENCE,
+    says=(
+        "No account confirmed as inventory was credited during the period, so no stock left the "
+        "warehouse for this to count. On a business that holds no stock there is nothing here to "
+        "compare; on one that does, either the inventory accounts are not settled yet or the "
+        "extract does not carry their credits."
+    ),
+)
+
+
+class Asks(StrEnum):
+    """Which way a difference has to fall before it is worth a question.
+
+    Most comparisons conclude either way. Some do not, and the audit rules say
+    so explicitly: what customers were billed is asked about only where it
+    stands *above* the supplies declared, and stock released only where it
+    stands above them too. The other direction on each has an ordinary
+    explanation that is not evidence of anything - a supply settled in cash
+    raises no receivable, and a business selling at a margin declares more than
+    its stock cost - so reporting it as an unexplained difference would put a
+    property of ordinary trading in front of an auditor as a question for the
+    taxpayer.
+
+    Declared on the spec rather than branched on in the runner, because it is a
+    fact about what the comparison means and the registry is where those live.
+    """
+
+    EITHER_WAY = "EITHER_WAY"
+    #: Only where the first of the two figures stands above the second.
+    FIRST_ABOVE = "FIRST_ABOVE"
+    #: Only where the second stands above the first.
+    SECOND_ABOVE = "SECOND_ABOVE"
+
+
 @dataclass(frozen=True, slots=True)
 class ReconSpec:
     """One reconciliation: what it compares, what it needs, and what it means."""
@@ -184,6 +233,13 @@ class ReconSpec:
     #: "reconcile document A to document B", and an article attached to a
     #: numerical difference would be a fabricated basis.
     legal: tuple[str, ...] = ()
+    #: Which way a difference has to fall before it is a question. See
+    #: :class:`Asks`.
+    asks: Asks = Asks.EITHER_WAY
+    #: What the other direction means, where only one of them is a question.
+    #: Carried on the result as a note, so a difference that did not conclude
+    #: says why rather than looking like one nobody looked at.
+    other_way: str = ""
 
 
 #: The two registers against the return. The oldest comparisons on the platform
@@ -812,6 +868,14 @@ _BOOKS: tuple[ReconSpec, ...] = (
         ),
         request_if_unresolved="The receivables ledger showing the period's invoicing.",
         needs=(ROLES_CONFIRMED, MOVEMENT_STATED),
+        asks=Asks.FIRST_ABOVE,
+        other_way=(
+            "Customers billed below the supplies declared is ordinary and is not a question. A "
+            "supply settled in cash, by card or by offset raises no receivable at all, so a "
+            "taxpayer with any counter trade bills less through the ledger than they declare - "
+            "and the size of that gap is a property of how they sell rather than of what they "
+            "filed."
+        ),
         unlocked_by=(DocumentKind.TRIAL_BALANCE, DocumentKind.VAT_RETURN),
         legal=("Art. 20", "Art. 45"),
     ),
@@ -845,7 +909,14 @@ _BOOKS: tuple[ReconSpec, ...] = (
             "next evidence: the question is what the goods were issued for."
         ),
         request_if_unresolved="The inventory movement report for the period.",
-        needs=(ROLES_CONFIRMED, MOVEMENT_STATED),
+        needs=(ROLES_CONFIRMED, MOVEMENT_STATED, GOODS_MOVED),
+        asks=Asks.FIRST_ABOVE,
+        other_way=(
+            "Stock released below the supplies declared is the ordinary case and is not a "
+            "question. Inventory is credited at what the goods cost and a supply is declared at "
+            "what they sold for, so a business trading at any margin at all declares more than "
+            "the stock it released - the gap is the margin, and it is named as one."
+        ),
         unlocked_by=(DocumentKind.TRIAL_BALANCE, DocumentKind.VAT_RETURN),
         legal=("Art. 14", "Art. 15"),
     ),

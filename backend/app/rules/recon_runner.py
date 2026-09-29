@@ -34,7 +34,9 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from ..domain.accounts import AccountRole
 from ..domain.documents import DOCUMENT_KIND_LABELS, DocumentKind
+from ..domain.money import ZERO
 from ..investigation.enums import (
     DatasetKind,
     ReconciliationAvailability,
@@ -42,7 +44,7 @@ from ..investigation.enums import (
     ReconciliationStatus,
 )
 from ..investigation.questions import GOODS_QUESTION_KEY, RECEIPT_QUESTION_KEY
-from .recon_catalogue import CATALOGUE, Blocker, Precondition, ReconSpec
+from .recon_catalogue import CATALOGUE, Asks, Blocker, Precondition, ReconSpec
 from .reconciliation import Bridge
 from .registry import RuleContext
 
@@ -181,6 +183,20 @@ def _met(ctx: RuleContext, condition: Precondition) -> bool:
     if condition.key == "MOVEMENT_STATED":
         ledger = ctx.ledger()
         return ledger is not None and ledger.states_both_sides
+    if condition.key == "GOODS_MOVED":
+        # Inferred from the books and never declared. The audit rule states
+        # this comparison for goods and trading taxpayers, and there is no
+        # sector on this platform to key on - inventing one would be exactly
+        # the jurisdiction-below-KSA assumption the engine refuses. What the
+        # books say instead is sufficient and is a fact rather than a
+        # judgement: an account an auditor confirmed as inventory, credited
+        # during the period, is stock that left the warehouse. No such credit
+        # and there is nothing for this to count.
+        ledger = ctx.ledger()
+        if ledger is None:
+            return False
+        inventory = ledger.by_role(AccountRole.INVENTORY)
+        return any((account.period_credit or ZERO) > ZERO for account in inventory)
     if condition.key == "RECEIPTS_CLASSIFIED":
         # Met once an auditor has agreed at least one reading of the credit
         # side, not once every wording is agreed. Partial coverage is not a
@@ -210,18 +226,38 @@ def _met(ctx: RuleContext, condition: Precondition) -> bool:
     return False
 
 
-def _status_of(ctx: RuleContext, bridge: Bridge) -> ReconciliationStatus:
-    """Matched, explained or unexplained, from the figures alone."""
+def _status_of(ctx: RuleContext, spec: ReconSpec, bridge: Bridge) -> tuple[ReconciliationStatus, str]:
+    """Matched, explained or unexplained, with why it did not conclude.
+
+    From the figures alone, except for the one thing the figures cannot say:
+    which way a difference has to fall before it is worth a question. Most
+    comparisons conclude either way and this changes nothing for them. Two do
+    not, and for those an ordinary property of trading was being reported as an
+    unexplained difference - a taxpayer with counter trade bills less through
+    the receivables ledger than they declare, and a business selling at a
+    margin declares more than its stock cost. Neither is evidence of anything,
+    and both were arriving on the screen as a figure with a next step attached.
+
+    The residual is not touched. What changes is the conclusion drawn from it,
+    and the note says which direction it fell and what that direction means -
+    because a difference reported without one reads as a comparison nobody
+    looked at.
+    """
     unexplained = bridge.unexplained
     if unexplained is None:
-        return ReconciliationStatus.NOT_RUN
+        return ReconciliationStatus.NOT_RUN, ""
     if ctx.tolerance.within_aggregate(unexplained):
         # Within tolerance either way. Whether anything had to be explained to
         # get there is the difference between the two: a bridge that needed an
         # import VAT item to close is a different statement from one that
         # closed on its own, and an auditor reads them differently.
-        return ReconciliationStatus.EXPLAINED if bridge.items else ReconciliationStatus.MATCHED
-    return ReconciliationStatus.UNEXPLAINED
+        return (ReconciliationStatus.EXPLAINED if bridge.items else ReconciliationStatus.MATCHED), ""
+    ordinary = (spec.asks is Asks.FIRST_ABOVE and unexplained < ZERO) or (
+        spec.asks is Asks.SECOND_ABOVE and unexplained > ZERO
+    )
+    if ordinary:
+        return ReconciliationStatus.EXPLAINED, spec.other_way
+    return ReconciliationStatus.UNEXPLAINED, ""
 
 
 def run(ctx: RuleContext, specs: tuple[ReconSpec, ...] = CATALOGUE) -> list[Result]:
@@ -333,7 +369,8 @@ def run(ctx: RuleContext, specs: tuple[ReconSpec, ...] = CATALOGUE) -> list[Resu
             )
             continue
 
-        results.append(Result(spec=spec, status=_status_of(ctx, bridge), bridge=bridge))
+        status, note = _status_of(ctx, spec, bridge)
+        results.append(Result(spec=spec, status=status, bridge=bridge, notes=[note] if note else []))
     return results
 
 
