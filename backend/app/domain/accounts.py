@@ -74,6 +74,7 @@ class AccountRole(StrEnum):
     VAT_INPUT = "VAT_INPUT"
     VAT_PAYABLE = "VAT_PAYABLE"
     VAT_RECEIVABLE = "VAT_RECEIVABLE"
+    VAT_ADJUSTMENTS = "VAT_ADJUSTMENTS"
     VAT_SUSPENSE = "VAT_SUSPENSE"
     WITHHOLDING_TAX = "WITHHOLDING_TAX"
 
@@ -189,6 +190,16 @@ ROLES: tuple[RoleSpec, ...] = (
         Side.DEBIT,
         "VAT reclaimable from the authority",
         "The net position owed to the taxpayer, where the books carry it separately.",
+    ),
+    _spec(
+        AccountRole.VAT_ADJUSTMENTS,
+        AccountClass.LIABILITY,
+        Side.DEBIT,
+        "VAT adjustments",
+        "Corrections to the tax after it was first posted - a credit note, a bad debt relief, an "
+        "apportionment, a prior-period correction. The net position the books carry is the output "
+        "tax less the input tax and less these, so an account kept here and not read is a "
+        "difference against the return that nothing explains.",
     ),
     _spec(
         AccountRole.VAT_SUSPENSE,
@@ -378,6 +389,7 @@ VAT_CONTROL_ROLES: frozenset[AccountRole] = frozenset(
         AccountRole.VAT_INPUT,
         AccountRole.VAT_PAYABLE,
         AccountRole.VAT_RECEIVABLE,
+        AccountRole.VAT_ADJUSTMENTS,
         AccountRole.VAT_SUSPENSE,
     }
 )

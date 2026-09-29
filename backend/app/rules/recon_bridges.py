@@ -764,6 +764,22 @@ def books_net_vat(ctx: RuleContext) -> Bridge | None:
     direction: positive is owed to the authority and negative is reclaimable,
     on the return and in the books alike. Taking its magnitude would report a
     taxpayer reclaiming a million as differing from the books by two million.
+
+    **Adjustments are a third term, and only on the assembled basis.** The
+    audit rule constructs the books' net as the output tax less the input tax
+    less the adjustments, and an account holding credit notes, bad debt relief
+    or a prior-period correction is a real component of that. Where this
+    assembles the net from the two controls, it assembles all three: they are
+    three accounts, and the movement on one is not the movement on another.
+
+    Where the taxpayer keeps a net VAT account, it is not subtracted, because
+    whether an adjustment was posted through that account is something its own
+    postings decide and a trial balance does not say - and subtracting a figure
+    that is already inside it would manufacture exactly the difference this
+    comparison exists to find. What happens instead is that the adjustment
+    accounts are named, with their movement, beside the figure. An auditor
+    reading a difference then has the number that might explain it, without
+    this engine having decided a charting convention on their behalf.
     """
     ledger, vat_return = ctx.ledger(), ctx.vat_return()
     if ledger is None or vat_return is None:
@@ -773,25 +789,42 @@ def books_net_vat(ctx: RuleContext) -> Bridge | None:
     if declared is None:
         return None
 
+    corrected = ledger.by_role(AccountRole.VAT_ADJUSTMENTS)
+    adjustments = _movement(corrected)
+
     stated = ledger.by_role(AccountRole.VAT_PAYABLE, AccountRole.VAT_RECEIVABLE)
     booked = _movement(stated)
     if booked is not None:
         source = (
             f"Trial balance, {len(stated)} VAT payable or receivable account(s), {_basis(ledger, stated)}"
         )
+        if adjustments is not None:
+            source += (
+                f". {len(corrected)} adjustment account(s) moved by SAR {abs(adjustments):,}, not "
+                "taken off this figure: whether they were posted through the net account is a "
+                "question for the ledger and not for a trial balance"
+            )
     else:
         charged = ledger.by_role(AccountRole.VAT_OUTPUT)
         deducted = ledger.by_role(AccountRole.VAT_INPUT)
         output, inputs = _movement(charged), _movement(deducted)
         if output is None and inputs is None:
             return None
-        # Credits less debits, from _movement, on both. Output stands in credit
-        # so it arrives positive and input stands in debit so it arrives
+        # Credits less debits, from _movement, on all three. Output stands in
+        # credit so it arrives positive and input stands in debit so it arrives
         # negative, which makes the net their sum rather than their difference.
-        booked = quantise((output or ZERO) + (inputs or ZERO))
+        # An adjustment reducing the tax stands in debit and arrives negative
+        # too, so it is added for the same reason and reduces the net.
+        booked = quantise((output or ZERO) + (inputs or ZERO) + (adjustments or ZERO))
+        third = (
+            f"{len(corrected)} adjustment account(s)"
+            if adjustments is not None
+            else "no adjustment account confirmed"
+        )
         source = (
             f"Trial balance, no net VAT account: {len(charged)} output and {len(deducted)} input "
-            f"control account(s) set against each other, {_basis(ledger, charged + deducted)}"
+            f"control account(s) set against each other, less {third}, "
+            f"{_basis(ledger, charged + deducted + corrected)}"
         )
 
     return Bridge(

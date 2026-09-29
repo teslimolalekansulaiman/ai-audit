@@ -473,13 +473,8 @@ class TestAccountsTheScreenMustNotLose:
 
 
 class TestTheDatabaseAndTheCodeAgree:
-    def test_the_migration_declares_exactly_the_roles_the_engine_has(self):
-        """Two lists of the same thing, and the enum cannot be edited in place.
-
-        A role added to the taxonomy and not to the migration reaches a fresh
-        deployment as an invalid enum value: every confirmation using it fails
-        at the database, which is the worst place to find out.
-        """
+    @staticmethod
+    def _migration_0046():
         import importlib.util
         from pathlib import Path
 
@@ -487,11 +482,54 @@ class TestTheDatabaseAndTheCodeAgree:
         spec = importlib.util.spec_from_file_location("migration_0046", path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
+        return module
 
-        assert set(module._ROLES) == {role.value for role in AccountRole}, (
-            "the account_role enum in the migration and the taxonomy in the code have drifted"
+    @staticmethod
+    def _added_later() -> set[str]:
+        """Roles a later migration appended to the enum.
+
+        Postgres can add a value to an enum type and cannot remove one, so the
+        taxonomy grows across migrations rather than being restated: the type
+        is created once with the roles that existed then, and each role added
+        since is one ``ADD VALUE``. Read from the files rather than listed here,
+        because a list here is the same thing that drifted.
+        """
+        import re
+        from pathlib import Path
+
+        versions = Path(__file__).resolve().parents[1] / "alembic" / "versions"
+        pattern = re.compile(r"ALTER TYPE account_role ADD VALUE[^']*'([A-Z_]+)'")
+        return {
+            role
+            for path in versions.glob("*.py")
+            for role in pattern.findall(path.read_text(encoding="utf-8"))
+        }
+
+    def test_the_migrations_declare_exactly_the_roles_the_engine_has(self):
+        """Two lists of the same thing, and the enum cannot be edited in place.
+
+        A role added to the taxonomy and not to a migration reaches a fresh
+        deployment as an invalid enum value: every confirmation using it fails
+        at the database, which is the worst place to find out.
+
+        Both directions, because a role in the enum and not in the code is the
+        mirror of the same drift - an auditor can be handed a value the
+        taxonomy has no label or description for.
+        """
+        declared = set(self._migration_0046()._ROLES) | self._added_later()
+        assert declared == {role.value for role in AccountRole}, (
+            "the account_role enum in the migrations and the taxonomy in the code have drifted"
         )
-        assert set(module._SOURCES) == {source.value for source in RoleSource}
+
+    def test_a_role_added_after_the_type_existed_is_added_and_not_restated(self):
+        """The shape of the growth, pinned so the next one follows it. Rewriting
+        the type would take a lock on every column using it and would have to
+        be done on a live database; appending a value does not."""
+        assert "VAT_ADJUSTMENTS" in self._added_later()
+        assert "VAT_ADJUSTMENTS" not in set(self._migration_0046()._ROLES)
+
+    def test_the_sources_agree_too(self):
+        assert set(self._migration_0046()._SOURCES) == {source.value for source in RoleSource}
 
 
 class TestTheProposalIsStable:

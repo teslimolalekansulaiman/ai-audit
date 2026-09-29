@@ -200,10 +200,19 @@ class TestTheNetVatPositionInTheBooks:
 
 
 # ------------------------------------- 20: a figure says which column it is
-def _ledger_row(*, debit=None, credit=None, opening=None, closing=None):
-    return SimpleNamespace(
+def _ledger_row(*, debit=None, credit=None, net=None, opening=None, closing=None):
+    """One account, as the valuation receives it.
+
+    The real thing rather than a stand-in for it, because the valuation reads
+    the model's own answer to whether a movement was stated - and a file
+    writing that movement as one signed column states it in a place a
+    hand-built namespace would have to know about to imitate.
+    """
+    return LedgerAccount(
+        row_number=1,
         period_debit=debit,
         period_credit=credit,
+        period_net=net,
         opening_debit=opening,
         opening_credit=None,
         closing_debit=closing,
@@ -256,6 +265,15 @@ class TestEveryPopulationIsValuedByItsOwnColumns:
         amount, _, says = sweep._account_money([_ledger_row(opening=D("1000.00"), closing=D("4000.00"))])
         assert amount == D("3000.00")
         assert "change in each account's balance" in says
+
+    def test_a_movement_stated_net_is_a_stated_movement(self):
+        """A file writing one signed movement column has said what the account
+        moved by, which is what this values. Reading it as a file of balances
+        would fall back to a difference of balances that is not there, and
+        value the population at nothing."""
+        amount, _, says = sweep._account_money([_ledger_row(net=D("-2000.00"))])
+        assert amount == D("2000.00"), "a magnitude, as on every other basis here"
+        assert "period's movement" in says
 
     def test_a_population_with_no_vat_column_does_not_claim_tax_of_zero(self):
         """A zero on a list ordered by tax at stake reads as tax that was looked
