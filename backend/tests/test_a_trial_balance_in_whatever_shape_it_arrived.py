@@ -251,3 +251,78 @@ class TestWhatTheFileIsNotMissing:
         book = parse_trial_balance(_csv(SIX))
         for name in ("opening_balance", "period_movement", "movement_direction", "closing_balance"):
             assert name not in book.missing_fields
+
+
+class TestAColumnTwoFieldsBothClaim:
+    """The other way a structure gets read wrong, and the quieter one.
+
+    Everything above is about a file writing one column where the schema
+    expected two. This is a file writing a heading that several of the schema's
+    columns answer to equally well - and the failure it used to produce was the
+    worst kind, because every figure in it was plausible.
+
+    A trial balance whose only figure column says "Balance" scores identically
+    against the opening debit, the opening credit, the closing pair and the two
+    single-column variants: the word sits inside all of their vocabularies. The
+    allocator handed it to whichever the schema declared first, at full
+    confidence, and a closing position was filed as an opening one. Nothing
+    downstream can detect that. The figures are real, the shape is right, and
+    the period is wrong.
+    """
+
+    def test_a_bare_balance_column_is_the_closing_position(self):
+        """What a balance is on a document with a period on its header. Written
+        into the vocabulary rather than settled on score, because a tie between
+        six fields is not something to resolve by declaration order."""
+        book = parse_trial_balance(
+            _csv(["Code,Name,Balance", "4000,Sales,-1020000", "1200,Receivables,150000"])
+        )
+        sales, receivables = book.accounts
+        assert sales.closing_credit == Decimal("1020000.00")
+        assert receivables.closing_debit == Decimal("150000.00")
+
+    def test_and_it_is_not_read_as_an_opening_one(self):
+        """Stated separately because this is the defect, not the feature."""
+        for account in parse_trial_balance(_csv(["Code,Name,Balance", "4000,Sales,-1020000"])).accounts:
+            assert account.opening_debit is None
+            assert account.opening_credit is None
+
+    def test_a_heading_two_fields_read_equally_well_is_asked_about(self):
+        """The general case, for headings no vocabulary settles. Two fields
+        that read one column identically are a coin toss, and a coin toss over
+        which period a figure belongs to is not something to make silently."""
+        from app.domain.documents import DocumentKind
+        from app.ingest.mapper import Resolution, map_headers
+
+        mapping = map_headers(
+            ["Account code", "Account name", "Debit balance"],
+            DocumentKind.TRIAL_BALANCE,
+            header_row=0,
+        )
+        claimed = [b for b in mapping.bindings if b.bound and b.header == "Debit balance"]
+        asked = [b for b in mapping.bindings if b.resolution is Resolution.AMBIGUOUS]
+        assert not claimed or asked, "a column two fields read equally well was bound without asking"
+
+    def test_a_file_whose_figures_nothing_could_read_becomes_a_question(self):
+        """Not a refusal and not a silent pass. An optional column the
+        vocabulary failed on is unresolved rather than ambiguous, and the
+        confirmation screen used to ask only about ambiguous and required
+        ones - so a trial balance whose every figure column was headed in a
+        spelling nobody knew bound its account codes, produced rows, answered
+        nothing, and offered no way to fix it."""
+        book = parse_trial_balance(
+            _csv(
+                [
+                    "Acc No,Desc,Op. Bal Dr,Op. Bal Cr,Cl. Bal Dr,Cl. Bal Cr",
+                    "4000,Sales,0,120000,0,1020000",
+                ]
+            )
+        )
+        assert book.error is None, "a real trial balance is not refused over a heading"
+        assert book.mapping.figures_unbound is True
+        assert book.mapping.complete is False, "it has to reach the auditor's screen"
+
+    def test_a_file_whose_figures_bound_is_not_asked_about(self):
+        book = parse_trial_balance(_csv(SIX))
+        assert book.mapping.figures_unbound is False
+        assert book.mapping.complete is True

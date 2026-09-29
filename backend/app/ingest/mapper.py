@@ -36,7 +36,7 @@ from difflib import SequenceMatcher
 from enum import StrEnum
 
 from ..domain.documents import DocumentKind
-from .canonical import CanonicalField, mappable_fields, required_fields, schema_for
+from .canonical import CanonicalField, FieldType, mappable_fields, required_fields, schema_for
 
 #: At or above this a match is acted on without asking.
 CONFIDENT = 0.85
@@ -145,9 +145,34 @@ class Mapping:
         return tuple(b for b in self.bindings if b.field in required and not b.bound)
 
     @property
+    def figures_unbound(self) -> bool:
+        """Whether a sheet that has money columns bound none of them.
+
+        A document this engine reads is one it can add up, and a sheet whose
+        codes and names bound while every figure column did not is a file that
+        parses, produces rows, and answers nothing.
+
+        Nothing used to send that anywhere. An optional field the vocabulary
+        failed on is UNRESOLVED rather than AMBIGUOUS, and the confirmation
+        screen asks about required fields and ambiguous ones - so a trial
+        balance headed "Op. Bal Dr" and "Cl. Bal Cr" went through, bound its
+        account codes, and arrived on the validation screen as a file with
+        eleven declared fields absent and no way for anybody to fix it.
+
+        Reported here rather than as a failure, because the file is not
+        malformed and refusing it would be refusing a real trial balance over a
+        heading. It is a question for a person, which is what this screen is.
+        """
+        money = [f for f in mappable_fields(self.document_kind) if f.type is FieldType.MONEY]
+        if not money:
+            return False
+        bound = {b.field for b in self.bindings if b.bound}
+        return not any(f.name in bound for f in money)
+
+    @property
     def complete(self) -> bool:
-        """Every required field bound, and nothing left for a person to settle."""
-        return not self.unresolved_required and not self.ambiguous
+        """Every required field bound, nothing ambiguous, and figures to read."""
+        return not self.unresolved_required and not self.ambiguous and not self.figures_unbound
 
     @property
     def unmapped_headers(self) -> tuple[str, ...]:
@@ -489,6 +514,51 @@ def map_headers(
         # alias written out exactly and the other is not, and asking about that
         # would mean a confirmation on almost every well-formed register.
         decisive = confidence >= EXACT and runner_up < EXACT
+
+        # The same question on the other axis, and the one that decides which
+        # period a figure lands in. The check below asks whether two columns
+        # read as this field; this asks whether two fields read as this column.
+        #
+        # A trial balance whose only figure column is headed "Balance" is the
+        # case. It reads exactly as well as an opening balance and as a closing
+        # one - "balance" sits inside both aliases - so the allocator handed it
+        # to whichever of them the schema happens to declare first, and a
+        # closing position was filed as an opening one. Silently, and at full
+        # confidence. That is the defect the grouped header work was written
+        # about arriving by another route: a real figure against the wrong
+        # period, which nothing downstream can detect because every number is
+        # plausible.
+        # Every other field still without a column of its own, including ones
+        # already marked ambiguous. Testing membership of ``bindings`` instead
+        # would make the answer depend on which field the loop reached first:
+        # the last contender standing would find its rivals "resolved", take
+        # the column, and the coin toss would be back one position along.
+        def unplaced(field_name: str) -> bool:
+            held = bindings.get(field_name)
+            return held is None or not held.bound
+
+        rival, rival_name = max(
+            (
+                (found.confidence, other)
+                for other, candidates in scored.items()
+                if other != name and unplaced(other)
+                for found in candidates
+                if found.column_index == candidate.column_index
+            ),
+            default=(0.0, ""),
+        )
+        if not decisive and rival and confidence - rival < INDISTINGUISHABLE:
+            bindings[name] = FieldBinding(
+                field=name,
+                resolution=Resolution.AMBIGUOUS,
+                candidates=tuple(alternatives[:4]),
+                note=(
+                    f"'{raw[candidate.column_index]}' reads as {_readable(name)} and as "
+                    f"{_readable(rival_name)} equally well. Say which it is, or leave it "
+                    "unbound if this file does not carry this one."
+                ),
+            )
+            continue
 
         # Otherwise: two columns this field reads as equally well. Which one it
         # is decides what every downstream figure means, so it is not settled on

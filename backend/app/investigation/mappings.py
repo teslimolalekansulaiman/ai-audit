@@ -27,7 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..domain.documents import DocumentKind
 from ..ingest.canonical import schema_for
-from ..ingest.mapper import FieldBinding, Mapping, apply_confirmation
+from ..ingest.mapper import FieldBinding, Mapping, Resolution, apply_confirmation
 from ..ingest.profiles import remember
 from ..models import CaseDocument
 from . import schemas as S
@@ -230,7 +230,16 @@ def _open(mapping: Mapping) -> list[FieldBinding]:
     """
     seen: set[str] = set()
     fields: list[FieldBinding] = []
-    for binding in (*mapping.ambiguous, *mapping.unresolved_required):
+    unread_figures = (
+        tuple(
+            binding
+            for binding in mapping.bindings
+            if not binding.bound and binding.resolution is not Resolution.NOT_NEEDED
+        )
+        if mapping.figures_unbound
+        else ()
+    )
+    for binding in (*mapping.ambiguous, *mapping.unresolved_required, *unread_figures):
         if binding.field in seen:
             continue
         seen.add(binding.field)

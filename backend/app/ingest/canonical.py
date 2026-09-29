@@ -986,6 +986,14 @@ TRIAL_BALANCE_FIELDS: tuple[CanonicalField, ...] = (
         "gl code",
         "nominal code",
         "code",
+        # The abbreviations an export writes when the column is narrow. Not a
+        # long tail worth chasing - these three spellings cover what ledger
+        # software actually prints - and the cost of missing one is a required
+        # field unbound, which stops the file rather than misreading it.
+        "acc no",
+        "acct no",
+        "a/c no",
+        "acc code",
         "رمز الحساب",
         "رقم الحساب",
         "الرقم",
@@ -1001,6 +1009,7 @@ TRIAL_BALANCE_FIELDS: tuple[CanonicalField, ...] = (
         "account name",
         "account description",
         "description",
+        "desc",
         "account",
         "name",
         "اسم الحساب",
@@ -1206,10 +1215,20 @@ TRIAL_BALANCE_FIELDS: tuple[CanonicalField, ...] = (
         FieldType.MONEY,
         "closing balance",
         "closing",
+        # A trial balance whose only figure column says "balance" and nothing
+        # else is stating the position at the date it was drawn, which is the
+        # closing one: that is what a balance is on a document with a period on
+        # its header. Written out as this field's own alias rather than left to
+        # be settled on score, because the word sits inside the aliases of five
+        # other columns and scores identically against all of them - so without
+        # it the auditor is asked six questions about one column, or worse, the
+        # allocator picks one.
+        "balance",
         "balance c/f",
         "carried forward",
         "c/f",
         "ending balance",
+        "الرصيد",
         "الرصيد النهائي",
         "الرصيد الختامي",
         "رصيد نهائي",
