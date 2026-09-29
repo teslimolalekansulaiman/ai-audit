@@ -25,6 +25,7 @@ import type {
   EvidenceView, ExceptionLogView, ExceptionStatus, Finding, FindingDraft, FlagDetail, FlagsView,
   Hypothesis, HypothesisState, InvestigationSummary, InvestigationView, OutcomeView,
   InvestigatorView, MappingWorkView, ReconciliationView, RegulatoryView, ReportTemplate,
+  PublicNoticeProspect,
   RoundProgress, RoundSummary, SheetMapping, TaxpayerRequest,
   Breakdown,
   ConsolidatedIssue,
@@ -1135,6 +1136,27 @@ export const investigationApi = {
 
   async deleteFinding(caseId: string, findingId: string): Promise<void> {
     await request(`/cases/${caseId}/investigation/findings/${findingId}`, { method: 'DELETE' })
+  },
+
+  /* -------------------------------------------- the notice for publication */
+  /** What a notice about this taxpayer could rest on, and whether one may be composed. */
+  publicNoticeProspect(caseId: string): Promise<PublicNoticeProspect> {
+    return request(`/cases/${caseId}/investigation/correspondence/public-notice`)
+  },
+
+  /**
+   * Composes the notice and files it as a draft on the correspondence.
+   *
+   * The allegation is the auditor's and is required. The platform assembles the
+   * record - what was asked, what went out, what is outstanding, that a
+   * decision was recorded - and writes no part of the sentence saying what the
+   * taxpayer is said to have failed to do.
+   */
+  draftPublicNotice(caseId: string, allegation: string): Promise<Correspondence> {
+    return request(`/cases/${caseId}/investigation/correspondence/public-notice`, {
+      method: 'POST',
+      body: JSON.stringify({ allegation }),
+    })
   },
 
   /* --------------------------------------------------------- audit report */

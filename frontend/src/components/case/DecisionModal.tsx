@@ -231,6 +231,12 @@ function Prompt({
                   no part of. This platform also holds no record of prior penalty decisions against this taxpayer, so
                   it cannot tell you whether a repeat provision applies.
                 </li>
+                <li>
+                  A notice about this taxpayer may be published. It is composed under Correspondence to
+                  taxpayer, from the record of what was asked and what went out, and it needs a decision
+                  recorded here first — a notice published ahead of the decision that justifies it is a notice
+                  ahead of its own basis. What it alleges is yours to write; the platform publishes nothing.
+                </li>
               </ul>
             </Block>
           </>

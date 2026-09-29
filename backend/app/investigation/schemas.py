@@ -2683,6 +2683,60 @@ class DraftFindingsBody(BaseModel):
     finding_ids: list[uuid.UUID] = []
 
 
+class NoticeRequestOut(Model):
+    """One request a notice would rest on, and what went out chasing it."""
+
+    request_number: str
+    sent_on: date | None
+    items_asked: int
+    items_outstanding: int
+    #: The rung's name and the day it was sent. Named rather than counted:
+    #: "five letters" and "two reminders, an escalation and two letters to
+    #: officers of the company" are the same number and not the same record.
+    letters: list[tuple[str, date]] = []
+    decided: bool = False
+
+
+class NoticeBasisOut(Model):
+    """That a decision on one request's silence was recorded, and when."""
+
+    request_number: str
+    decided_on: date | None
+    decided_by: str = ""
+
+
+class PublicNoticeProspectOut(Model):
+    """What a notice on this case could rest on, before one is composed.
+
+    Returned whether or not it may be composed. An auditor told only "not yet"
+    learns nothing about how far the case has got, and the list of what went
+    out is what tells them which request to take a decision on.
+    """
+
+    available: bool
+    #: Why not, where it may not. Empty where it may.
+    reason: str = ""
+    requests: list[NoticeRequestOut] = []
+    basis: list[NoticeBasisOut] = []
+    #: Requests with no decision recorded. Shown, never a veto.
+    undecided: list[str] = []
+    already_drafted: int = 0
+    already_published: int = 0
+
+
+class DraftPublicNoticeBody(BaseModel):
+    """Compose the notice about the taxpayer that somebody else publishes.
+
+    One field, and it is required. The platform assembles the record - what was
+    asked, what went out, what is outstanding, that a decision was recorded -
+    and does not write the sentence saying what the taxpayer is said to have
+    failed to do. That is a judgement about a named company in public, so it is
+    the auditor's, and it is reproduced in the notice without a word changed.
+    """
+
+    allegation: str = Field(min_length=1)
+
+
 class CorrespondenceUpdate(BaseModel):
     subject: str | None = None
     body: str | None = None

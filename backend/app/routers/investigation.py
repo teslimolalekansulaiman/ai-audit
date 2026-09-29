@@ -45,6 +45,7 @@ from ..investigation import (
     group_store,
     hypothesis_service,
     mappings,
+    notice,
     progress,
     reading_groups,
     reading_service,
@@ -3377,6 +3378,72 @@ async def draft_findings_correspondence(
                 "one still under investigation is not that yet."
             ),
         )
+    return await service._correspondence_out(session, record)
+
+
+@router.get("/correspondence/public-notice", response_model=S.PublicNoticeProspectOut)
+async def read_public_notice_prospect(case_id: uuid.UUID, session: AsyncSession = Depends(get_session)):
+    """What a notice about this taxpayer could rest on, and whether one may be composed.
+
+    Answered in both directions on purpose. A screen told only "not yet" cannot
+    say how far the case has actually got, and what the auditor needs in order
+    to get there is the list of requests with no decision recorded against them.
+    """
+    await _require_case(session, case_id)
+    found = await notice.prospect(session, case_id)
+    return S.PublicNoticeProspectOut(
+        available=found.available,
+        reason=found.reason,
+        requests=[
+            S.NoticeRequestOut(
+                request_number=item.request_number,
+                sent_on=item.sent_on,
+                items_asked=item.items_asked,
+                items_outstanding=item.items_outstanding,
+                letters=item.letters,
+                decided=item.decided,
+            )
+            for item in found.requests
+        ],
+        basis=[
+            S.NoticeBasisOut(
+                request_number=item.request_number,
+                decided_on=item.decided_on,
+                decided_by=item.decided_by,
+            )
+            for item in found.basis
+        ],
+        undecided=list(found.undecided),
+        already_drafted=found.already_drafted,
+        already_published=found.already_published,
+    )
+
+
+@router.post(
+    "/correspondence/public-notice",
+    response_model=S.CorrespondenceOut,
+    status_code=http_status.HTTP_201_CREATED,
+)
+async def draft_public_notice(
+    case_id: uuid.UUID,
+    payload: S.DraftPublicNoticeBody,
+    session: AsyncSession = Depends(get_session),
+):
+    """Composes the notice meant for publication, and files it as a draft.
+
+    A draft, like every letter this platform composes, and nothing is published:
+    the platform has no access to any publication channel and does not claim
+    one. The row is marked sent when an auditor comes back and says they
+    published it, which is the same claim every sent letter on this case makes.
+    """
+    await _require_case(session, case_id)
+    record, reason = await notice.draft(session, case_id, allegation=payload.allegation)
+    if record is None:
+        raise HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail=reason)
+    # No event is recorded here: ``_store_draft`` already writes the
+    # CORRESPONDENCE_DRAFTED entry for every letter it files, and a second one
+    # from this route would put the same act on the history twice.
+    await session.commit()
     return await service._correspondence_out(session, record)
 
 

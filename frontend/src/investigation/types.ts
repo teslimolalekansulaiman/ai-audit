@@ -1153,6 +1153,41 @@ export type CorrespondenceKind =
   | 'PUBLIC_NOTICE'
   | 'FINDINGS_COMMUNICATION'
 
+/** One request a public notice would rest on, and what went out chasing it. */
+export interface NoticeRequestRow {
+  requestNumber: string
+  sentOn: string | null
+  itemsAsked: number
+  itemsOutstanding: number
+  /** The rung's name and the day it was sent, in order. */
+  letters: [string, string][]
+  decided: boolean
+}
+
+/** That a decision on one request's silence was recorded, and when. */
+export interface NoticeBasisRow {
+  requestNumber: string
+  decidedOn: string | null
+  decidedBy: string
+}
+
+/**
+ * What a notice about this taxpayer could rest on, before one is composed.
+ *
+ * Answered whether or not one may be composed. A screen told only "not yet"
+ * cannot say how far the case has got, and the list of requests with no
+ * decision against them is what says how to get there.
+ */
+export interface PublicNoticeProspect {
+  available: boolean
+  reason: string
+  requests: NoticeRequestRow[]
+  basis: NoticeBasisRow[]
+  undecided: string[]
+  alreadyDrafted: number
+  alreadyPublished: number
+}
+
 export type CorrespondenceState =
   | 'DRAFT' | 'IN_REVIEW' | 'APPROVED'
   /** Already sent, and recorded here afterwards. The platform sends nothing. */

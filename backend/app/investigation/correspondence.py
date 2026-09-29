@@ -717,6 +717,153 @@ def compose_reminder(
     )
 
 
+@dataclass(slots=True)
+class NoticeRequest:
+    """One request the notice rests on, as the record stands."""
+
+    request_number: str
+    sent_on: date | None
+    items_asked: int
+    items_outstanding: int
+    #: What went out chasing it: the rung's name, and the date it was sent.
+    #: Named rather than counted, because "five reminders" and "two reminders,
+    #: an escalation and two letters to officers of the company" are the same
+    #: number and not the same record.
+    letters: list[tuple[str, date]] = field(default_factory=list)
+
+
+@dataclass(slots=True)
+class NoticeBasis:
+    """That a decision on one unanswered request was recorded, and when.
+
+    The date and nothing else. What the auditor decided - the treatment, the
+    penalty position, the limb - is the internal vocabulary of the
+    determination screen, and a published document is the last place it
+    belongs. What publication rests on is that a person took a position on the
+    silence on a stated day, which is what this says.
+    """
+
+    request_number: str
+    decided_on: date | None
+    decided_by: str = ""
+
+
+def compose_public_notice(
+    case: CaseHeader,
+    *,
+    allegation: str,
+    requests: Sequence[NoticeRequest] = (),
+    basis: Sequence[NoticeBasis] = (),
+) -> Draft:
+    """A notice about the taxpayer, assembled for somebody else to publish.
+
+    Every other letter in this module is addressed to a reader who is party to
+    the audit. This one is not addressed to anybody: it is a statement about a
+    taxpayer, meant to appear where the public can read it, and that changes
+    two things.
+
+    **Every block is an ASSERTION, and there are no FRAME blocks at all.** The
+    split that licenses a model to write the framing of a reminder works there
+    because a reminder has framing that is not a claim - "if any of the above
+    has already been sent, please tell us when and we will trace it" is
+    courtesy. A notice published about a named taxpayer has no courtesy in it.
+    Every sentence is an assertion about a person, in public, so there is
+    nothing for a generator to operate on that would not be a claim. And the
+    fallback is silent by design: a model failure lands on the template and
+    only provenance records it, which is right for a chase and indefensible
+    where the wording of a published allegation would depend on whether a model
+    happened to answer.
+
+    **The characterisation is the auditor's, and is required.** What the
+    taxpayer is said to have failed to do is not seeded, not suggested and not
+    derived from the record: the record shows letters that went out and items
+    that did not arrive, and whether that amounts to something worth publishing
+    is a judgement with consequences for a named company. The platform
+    assembles what it can prove and holds the pen out.
+
+    What is assembled is therefore everything except the accusation: which
+    audit this is, what was asked for and when, what is still outstanding,
+    which letters went out and to whom, and that a decision on the silence was
+    recorded. Each of those is a line somebody can check.
+
+    No penalty is stated, at any point, for the same reason no rung of the
+    ladder states one: whether a penalty arises is not settled by silence, the
+    amount follows a classification this platform does not hold, and a figure
+    in a published document is a figure that gets quoted.
+    """
+    if not allegation.strip():
+        raise ValueError("A public notice states what the taxpayer is said to have failed to do.")
+
+    period = _period_phrase(case)
+    subject = f"Notice concerning {case.taxpayer_name} - VAT audit {period}"
+
+    blocks = [
+        Block("heading", BlockKind.ASSERTION, f"NOTICE CONCERNING {case.taxpayer_name.upper()}"),
+        Block(
+            "audit",
+            BlockKind.ASSERTION,
+            f"This notice concerns a VAT audit of {case.taxpayer_name} for the period {period}, "
+            f"under audit case {case.case_number}.",
+        ),
+        # The auditor's words, reproduced and not touched. It leads, because a
+        # notice that opens with a schedule of dates and reaches what it is
+        # about in the fifth paragraph is one nobody reads to the end.
+        Block("statement", BlockKind.ASSERTION, allegation.strip()),
+    ]
+
+    if requests:
+        lines = ["The record of what was requested:", ""]
+        for item in requests:
+            asked = f"{item.request_number}"
+            if item.sent_on:
+                asked += f", issued {item.sent_on.isoformat()}"
+            asked += (
+                f": {item.items_outstanding} of {item.items_asked} item(s) remain outstanding."
+                if item.items_asked
+                else ": no itemised list was recorded against it."
+            )
+            lines.append(asked)
+            for name, sent in sorted(item.letters, key=lambda pair: pair[1]):
+                lines.append(f"    {name}, sent {sent.isoformat()}")
+            lines.append("")
+        blocks.append(Block("requests", BlockKind.ASSERTION, "\n".join(lines).rstrip()))
+
+    if basis:
+        lines = ["A decision on the absence of a response was recorded:", ""]
+        for item in basis:
+            recorded = item.decided_on.isoformat() if item.decided_on else "on a date not recorded"
+            line = f"    {item.request_number}: {recorded}"
+            if item.decided_by:
+                line += f", by {item.decided_by}"
+            lines.append(line)
+        blocks.append(Block("basis", BlockKind.ASSERTION, "\n".join(lines).rstrip()))
+
+    blocks.append(
+        Block(
+            "authority",
+            BlockKind.ASSERTION,
+            "Zakat, Tax and Customs Authority\nVAT Audit",
+        )
+    )
+
+    return Draft(
+        subject=subject,
+        body=_render(blocks),
+        blocks=tuple(blocks),
+        provenance={
+            "composed_from": "public_notice",
+            "requests": [item.request_number for item in requests],
+            "letters_sent": sum(len(item.letters) for item in requests),
+            "determinations": [item.request_number for item in basis],
+            # Said explicitly rather than left to be inferred from the absence
+            # of a generation record. A reader asking who wrote a published
+            # allegation gets an answer on the row rather than from a silence.
+            "characterisation": "auditor",
+            "generator": "deterministic_template",
+        },
+    )
+
+
 def compose_findings_communication(
     case: CaseHeader,
     findings: list[FindingLine],

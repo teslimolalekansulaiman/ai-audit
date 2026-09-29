@@ -4,6 +4,7 @@ import type { Correspondence, CorrespondenceKind } from '../../investigation/typ
 import { formatBytes, formatDateTime } from '../../lib/format'
 import { CloseIcon, DownloadIcon, SpreadsheetIcon, TrashIcon, UploadIcon } from '../Icons'
 import { StateNotice } from '../StateNotice'
+import { PublicNoticeModal } from './PublicNoticeModal'
 import { Chip, EmptyState, Notice, Panel } from './primitives'
 
 const STATUS_TONE: Record<string, string> = {
@@ -83,6 +84,7 @@ export function TaxpayerCorrespondenceTab({
   const [error, setError] = useState<string | null>(null)
   const [reload, setReload] = useState(0)
   const [openDraftId, setOpenDraftId] = useState<string | null>(null)
+  const [composingNotice, setComposingNotice] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -119,6 +121,24 @@ export function TaxpayerCorrespondenceTab({
 
       {error ? <StateNotice tone="error" title="Could not load" message={error} /> : null}
 
+      {/* Always rendered, in every state.
+          It is the only signal on this screen that a notice exists at all, and
+          a control that appears when it becomes available is one the auditor
+          learns about only once they no longer need to be told. The modal says
+          whether it may actually be composed; this says where it lives. */}
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-5 py-3">
+        <div className="min-w-0">
+          <h2 className="text-sm font-semibold text-slate-900">Notice for publication</h2>
+          <p className="mt-0.5 text-xs text-slate-500">
+            A statement about this taxpayer rather than a letter to them, for the end of the
+            escalation. Composed here from the record; published by you, not by the platform.
+          </p>
+        </div>
+        <button type="button" className="btn-secondary shrink-0" onClick={() => setComposingNotice(true)}>
+          Compose a notice
+        </button>
+      </section>
+
       <section>
         <h2 className="text-sm font-semibold text-slate-900">Sent to the taxpayer</h2>
         <p className="mt-0.5 text-xs text-slate-500">
@@ -144,6 +164,21 @@ export function TaxpayerCorrespondenceTab({
           </ul>
         )}
       </section>
+
+      {composingNotice ? (
+        <PublicNoticeModal
+          caseId={caseId}
+          onClose={() => setComposingNotice(false)}
+          onDrafted={(correspondenceId) => {
+            setComposingNotice(false)
+            // Opened by id rather than cleared: the composer falls back to the
+            // first pending draft, which on a case already carrying a reminder
+            // draft is not the notice the auditor just composed.
+            setOpenDraftId(correspondenceId)
+            refresh()
+          }}
+        />
+      ) : null}
     </div>
   )
 }
@@ -180,6 +215,10 @@ function Composer({
   onChanged: () => void
 }) {
   const [kind, setKind] = useState<CorrespondenceKind>('INFORMATION_REQUEST')
+  // What is being recorded: a letter that was sent, or a notice that was
+  // published. The draft's own kind wins where there is one, because the
+  // button that produced it decided.
+  const published = (draft?.kind ?? kind) === 'PUBLIC_NOTICE'
   const [subject, setSubject] = useState('')
   const [body, setBody] = useState('')
   const [recipient, setRecipient] = useState('')
@@ -296,13 +335,16 @@ function Composer({
       <div className="space-y-3 px-5 py-4">
         {draft ? <DraftLine draft={draft} others={others} onOpenDraft={onOpenDraft} /> : null}
         <div className="grid gap-3 sm:grid-cols-3">
+          {/* A notice is not addressed to anybody: it is published. The column
+              holds where the thing went either way, and calling it "sent to"
+              over the name of a public platform reads as a letter to Absher. */}
           <label className="block text-xs font-medium text-slate-600">
-            Sent to
+            {published ? 'Where it was published' : 'Sent to'}
             <input
               type="text"
               value={recipient}
               onChange={(event) => setRecipient(event.target.value)}
-              placeholder="finance@taxpayer.example"
+              placeholder={published ? 'Absher' : 'finance@taxpayer.example'}
               className="field-input mt-1 w-full text-sm"
             />
           </label>
@@ -592,8 +634,14 @@ function RecordedLetter({
           <p className="text-sm font-semibold text-slate-900" dir="auto">{letter.subject}</p>
           <p className="mt-0.5 text-xs text-slate-500">
             {letter.kindLabel}
-            {letter.recipient ? ` · to ${letter.recipient}` : ''}
-            {letter.sentAt ? ` · sent ${formatDateTime(letter.sentAt)}` : ''}
+            {letter.recipient
+              ? letter.kind === 'PUBLIC_NOTICE'
+                ? ` · published on ${letter.recipient}`
+                : ` · to ${letter.recipient}`
+              : ''}
+            {letter.sentAt
+              ? ` · ${letter.kind === 'PUBLIC_NOTICE' ? 'published' : 'sent'} ${formatDateTime(letter.sentAt)}`
+              : ''}
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">

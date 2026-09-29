@@ -73,7 +73,14 @@ async def compose(
 ) -> Composition:
     """Rewrites a draft's framing, or returns it unchanged and says why."""
     frozen = draft.frozen_text()
-    if not draft.blocks or not frozen:
+    # Nothing frozen means nothing to hold a generator to; nothing unfrozen
+    # means nothing for it to write. The second case arrived with the public
+    # notice, whose every block is an assertion about a named taxpayer - there
+    # is no courtesy in a published allegation for a model to word. Without
+    # this, such a letter still made the call and still discarded the answer,
+    # and the wording of a published document would have depended on whether a
+    # model happened to reply.
+    if not draft.blocks or not frozen or all(block.frozen for block in draft.blocks):
         return Composition(
             body=draft.body,
             generated=False,
