@@ -426,3 +426,88 @@ class TestTheBoxOnTheReadingsTab:
         there is no role in them to confirm - so the button must not draw."""
         body = (await client.get(f"/api/cases/{case_id}/investigation/readings/15/PR-BLK/groups")).json()
         assert all(not group["approvable"] for group in body["groups"])
+
+    async def test_four_routes_describe_the_same_group_the_same_way(self, client, session):
+        """The flag is derived once, because four routes return a group.
+
+        Taking one row out of a group answers with the groups as they now stand,
+        and a flag computed in one route and defaulted in the other three would
+        make the approve button vanish the moment an auditor excluded a row - which
+        reads as something they did having settled the group.
+        """
+        case = await _case(session, "VAT-2026-20018")
+        await _with_chart(session, case)
+        await _read(session, case)
+        await session.commit()
+
+        base = f"/api/cases/{case.id}/investigation/readings/TB/{QUESTION}"
+        listed = (await client.get(f"{base}/groups")).json()["groups"]
+        revenue = next(g for g in listed if g["key"] == classification.REVENUE)
+        row = revenue["members"][0]["row_id"]
+
+        after = await client.post(
+            f"{base}/rows/{row}/override",
+            json={"action": "EXCLUDE", "reason": "Asked the taxpayer about this one."},
+        )
+        assert after.status_code == 200, after.text
+        again = next(g for g in after.json()["groups"] if g["key"] == classification.REVENUE)
+        assert again["approvable"] is True
+        assert again["excluded"] == 1
+
+
+@pytest.mark.asyncio
+class TestAskingForTheReading:
+    """The read route, on the card that is not a rule.
+
+    It matters that this reports rather than draws nothing, for the same reason it
+    mattered on the purchase register: a chart nobody has classified and a chart a
+    model could not be reached about produce the same empty screen, and only one of
+    them is somebody's gateway to fix.
+    """
+
+    async def test_it_says_what_came_of_the_attempt(self, client, session):
+        from app.investigation.reading_service import Outcome
+
+        case = await _case(session, "VAT-2026-20019")
+        await _with_chart(session, case)
+        await session.commit()
+
+        response = await client.post(f"/api/cases/{case.id}/investigation/readings/TB/{QUESTION}/read")
+        assert response.status_code == 200, response.text
+        run = response.json()["reading"]
+        assert run["outcome"] in {outcome.value for outcome in Outcome}
+        if run["outcome"] != Outcome.READ.value:
+            assert run["reason"], f"{run['outcome']} said nothing about itself"
+
+    async def test_a_case_with_no_trial_balance_has_nothing_to_read_rather_than_no_model(
+        self, client, session
+    ):
+        """Sending an operator to check a gateway over a document nobody uploaded
+        wastes the one thing the named outcomes exist to save."""
+        from app.investigation.reading_service import Outcome
+
+        case = await _case(session, "VAT-2026-20020")
+        await session.commit()
+
+        run = (await client.post(f"/api/cases/{case.id}/investigation/readings/TB/{QUESTION}/read")).json()[
+            "reading"
+        ]
+        assert run["outcome"] == Outcome.NOTHING_TO_READ.value
+        assert "trial balance" in run["reason"].lower()
+        assert run["read"] == 0
+
+    async def test_a_chart_already_read_is_not_read_again(self, client, session):
+        """The screen asks on every open. A hundred and nineteen accounts read once
+        stay read, which is the whole reason the store is keyed by wording."""
+        from app.investigation.reading_service import Outcome
+
+        case = await _case(session, "VAT-2026-20021")
+        await _with_chart(session, case)
+        await _read(session, case)
+        await session.commit()
+
+        run = (await client.post(f"/api/cases/{case.id}/investigation/readings/TB/{QUESTION}/read")).json()[
+            "reading"
+        ]
+        assert run["outcome"] == Outcome.NOTHING_OUTSTANDING.value
+        assert run["read"] == 0

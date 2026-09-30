@@ -1748,6 +1748,17 @@ async def _why_empty(session, case_id: uuid.UUID, key: str, question) -> str:
     return question.population.absent if question.population is not None else ""
 
 
+def _approvable(key: str) -> bool:
+    """Whether this question's groups can be approved rather than decided about.
+
+    One function, read by every route that describes a group, because four routes
+    return the same group and a flag derived in one of them is a flag the other
+    three get wrong. A group that lost its button after an auditor took one row
+    out of it would look settled by something they did.
+    """
+    return key == classification.ACCOUNT_ROLE_QUESTION_KEY
+
+
 def _group_out(group, state: dict, *, approvable: bool = False) -> S.ReadingGroupOut:
     """One group and whatever has been decided about it, in one shape.
 
@@ -1837,8 +1848,7 @@ async def read_reading_groups(
         # enforced by a button.
         decisions=[item.value for item in question.decisions],
         groups=[
-            _group_out(group, state, approvable=key == classification.ACCOUNT_ROLE_QUESTION_KEY)
-            for group in groups
+            _group_out(group, state, approvable=_approvable(key)) for group in groups
         ],
         available=bool(groups),
         reason="" if groups else await _why_empty(session, case_id, key, question),
@@ -1970,7 +1980,7 @@ async def decide_reading_group(
     await session.commit()
     state = await group_decisions.state_of(session, case_id, key)
     return {
-        "group": _group_out(group, state),
+        "group": _group_out(group, state, approvable=_approvable(key)),
         "recommendation_id": str(recommendation.id) if recommendation is not None else "",
         "decided_at": held.decided_at.isoformat() if held.decided_at else "",
     }
@@ -2112,7 +2122,7 @@ async def override_reading_row(
     await session.commit()
     groups = await _groups_of(session, case_id, key, question)
     state = await group_decisions.state_of(session, case_id, key)
-    return {"groups": [_group_out(group, state) for group in groups]}
+    return {"groups": [_group_out(group, state, approvable=_approvable(key)) for group in groups]}
 
 
 @router.delete("/readings/{number}/{key}/rows/{row_id}/override")
@@ -2145,7 +2155,10 @@ async def clear_reading_row_override(
     except LookupError as error:
         raise HTTPException(http_status.HTTP_404_NOT_FOUND, str(error)) from error
     state = await group_decisions.state_of(session, case_id, key)
-    return {"cleared": changed, "groups": [_group_out(group, state) for group in groups]}
+    return {
+        "cleared": changed,
+        "groups": [_group_out(group, state, approvable=_approvable(key)) for group in groups],
+    }
 
 
 # ----------------------------------------------- what a taxpayer buys and sells
