@@ -34,6 +34,8 @@ from ..investigation import (
     bank_accounts,
     breakdown,
     chat_service,
+    classification,
+    classification_service,
     clocks,
     completeness,
     counterparty,
@@ -1494,7 +1496,8 @@ async def _asking(session, case_id: uuid.UUID, number: str, key: str):
     """
     from ..investigation import coherence, deductibility, goods
 
-    rule = next((r for r in readings_service.rules() if r.number == str(number)), None)
+    cards = (*readings_service.rules(), readings_service.classification())
+    rule = next((r for r in cards if r.number == str(number)), None)
     question = next((q for q in rule.questions if q.key == key), None) if rule is not None else None
     if question is None or question.population is None:
         raise HTTPException(
@@ -1509,6 +1512,8 @@ async def _asking(session, case_id: uuid.UUID, number: str, key: str):
         criteria = await coherence.asked_of(session, case_id)
     elif key == goods.GOODS_QUESTION_KEY:
         criteria = goods.GOODS_QUESTION
+    elif key == classification.ACCOUNT_ROLE_QUESTION_KEY:
+        criteria = classification.ACCOUNT_ROLE_QUESTION
     else:
         criteria = deductibility.DEDUCTIBILITY_QUESTION
     return question, criteria
@@ -1687,7 +1692,12 @@ def _question_of(number: str, key: str):
     and rule 22's two questions have services of their own. A group is a group
     whichever service produced it.
     """
-    rule = next((r for r in readings_service.rules() if r.number == str(number)), None)
+    # The classification card, which is not one of the schedule's rules and is
+    # found by its code. Everything downstream treats the two alike - both hold
+    # questions with populations - so one lookup serves both, and the card does
+    # not need a second set of routes to be worked through.
+    cards = (*readings_service.rules(), readings_service.classification())
+    rule = next((r for r in cards if r.number == str(number)), None)
     question = next((q for q in rule.questions if q.key == key), None) if rule is not None else None
     if rule is None or question is None:
         raise HTTPException(
@@ -1703,6 +1713,11 @@ async def _groups_of(session, case_id: uuid.UUID, key: str, question):
         return await receipts_service.groups(session, case_id)
     if key == counterparty.COUNTERPARTY_QUESTION_KEY:
         return await counterparty.groups(session, case_id)
+    if key == classification.ACCOUNT_ROLE_QUESTION_KEY:
+        # Its headings are not its answers - forty-one roles grouped into the nine
+        # comparisons that read them - so it hands the grouper what only it knows
+        # rather than the grouper growing a branch for it.
+        return await classification_service.groups(session, case_id)
     from ..investigation import coherence, deductibility
 
     criteria = (
@@ -1813,6 +1828,57 @@ async def read_reading_groups(
         groups=[_group_out(group, state) for group in groups],
         available=bool(groups),
         reason="" if groups else await _why_empty(session, case_id, key, question),
+    )
+
+
+@router.post(
+    "/readings/{number}/{key}/groups/{group_key}/approve",
+    response_model=S.GroupApprovedOut,
+)
+async def approve_reading_group(
+    case_id: uuid.UUID,
+    number: str,
+    key: str,
+    group_key: str,
+    actor: Actor,
+    session: AsyncSession = Depends(get_session),
+):
+    """Confirms every account under one group, at the role its own reading names.
+
+    The classification's only question, and it is not a decision in the sense the
+    route below means: nothing is found and nothing is disallowed. What happens is
+    that twenty accounts are settled in one action instead of twenty, which is the
+    reason they are grouped at all.
+
+    The role is each account's own, never the group's. A group is several roles -
+    the VAT control accounts are six - and taking the heading as the answer would
+    confirm an input tax account as an output one because they were settled
+    together.
+    """
+    await _require_case(session, case_id)
+    _, question = _question_of(number, key)
+    if question.key != classification.ACCOUNT_ROLE_QUESTION_KEY:
+        raise HTTPException(
+            http_status.HTTP_404_NOT_FOUND,
+            f"{key!r} is settled one reading at a time and one decision at a time, not by "
+            "approving a group.",
+        )
+    try:
+        approved = await classification_service.approve(session, case_id, group_key, by=actor)
+    except LookupError as error:
+        raise HTTPException(http_status.HTTP_404_NOT_FOUND, str(error)) from error
+    except ValueError as error:
+        # A group with no role to confirm. Refused with the reason rather than
+        # approved as nothing, because a button that silently does nothing reads
+        # as work done.
+        raise HTTPException(http_status.HTTP_422_UNPROCESSABLE_ENTITY, str(error)) from error
+    await session.commit()
+    return S.GroupApprovedOut(
+        group=group_key,
+        confirmed=approved.confirmed,
+        agreed=approved.agreed,
+        unplaced=approved.unplaced,
+        withheld=approved.withheld,
     )
 
 

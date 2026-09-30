@@ -3510,6 +3510,30 @@ class ReadingGroupsOut(Model):
     reason: str = ""
 
 
+class GroupApprovedOut(Model):
+    """What approving one group of accounts actually did.
+
+    Four counts rather than one, because they answer four different questions and
+    a single "confirmed: 14" answers none of them. An auditor who approves twenty
+    accounts and is told fourteen has to be able to tell whether six repeated a
+    naming already settled, six could not be placed, or six were ones they took
+    out themselves.
+    """
+
+    group: str
+    #: Accounts whose role this confirmed.
+    confirmed: int = 0
+    #: Readings this agreed. Fewer than the accounts wherever a naming repeats,
+    #: which is the point of reading per wording rather than per row.
+    agreed: int = 0
+    #: Accounts in the group with no role to confirm. They stay unclassified
+    #: rather than inheriting the group's heading.
+    unplaced: int = 0
+    #: Rows the auditor took out of this decision. Their answer about a row, so it
+    #: is honoured and counted rather than folded into the total.
+    withheld: int = 0
+
+
 class GroupDecisionBody(Model):
     """What the auditor decided about one group."""
 

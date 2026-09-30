@@ -23,6 +23,7 @@ it already "read".
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from decimal import Decimal
 from enum import StrEnum
 
@@ -470,6 +471,10 @@ async def groups(
     case_id: uuid.UUID,
     question: Criteria,
     population: Population,
+    *,
+    regroup: Callable[[str, object | None], str] | None = None,
+    kinds: dict[str, reading_groups.Kind] | None = None,
+    labels: dict[str, str] | None = None,
 ) -> list[reading_groups.Group]:
     """This population, divided the way the question divides it.
 
@@ -481,6 +486,14 @@ async def groups(
 
     The money is Python's, as everywhere: the reading says what a line is and
     the rows say what it came to.
+
+    The three keyword arguments are one thing in three parts, passed straight
+    through to :func:`reading_groups.assemble`: a question whose own answers are
+    not the headings an auditor works says so here. The classification of a chart
+    of accounts is the case that needs it - its answers are forty-one roles and
+    its headings are the nine comparisons that read them - and it passes them
+    rather than getting a branch in this function, because a branch here is how
+    the next such question gets a second grouping pipeline.
     """
     case = await session.get(AuditCase, case_id)
     if case is None:
@@ -543,7 +556,16 @@ async def groups(
             )
         )
 
-    groups = reading_groups.assemble(question, members, overrides=overrides)
+    groups = reading_groups.assemble(
+        question,
+        members,
+        overrides=overrides,
+        regroup=regroup,
+        kinds=kinds,
+        # Where `assemble` looks for the heading of a key it did not produce
+        # itself. Named for rule 22's exclusions, which were the first such keys.
+        exclusions=labels,
+    )
 
     # Limb (g), divided into the kinds its rows fall into - where a second
     # reading has said what they are. Only for the question that has a (g):
