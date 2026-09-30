@@ -1474,7 +1474,12 @@ async def read_readings(case_id: uuid.UUID, session: AsyncSession = Depends(get_
     arrive cannot disagree.
     """
     await _require_case(session, case_id)
-    return S.ReadingsView(rules=await readings_service.view(session, case_id))
+    return S.ReadingsView(
+        rules=await readings_service.view(session, case_id),
+        # Beside them and not among them. It is the question five of them stand
+        # behind, and it is not a rule of the schedule.
+        classification=await readings_service.classification_view(session, case_id),
+    )
 
 
 class ReadingLabelBody(S.Model):
@@ -1743,8 +1748,13 @@ async def _why_empty(session, case_id: uuid.UUID, key: str, question) -> str:
     return question.population.absent if question.population is not None else ""
 
 
-def _group_out(group, state: dict) -> S.ReadingGroupOut:
-    """One group and whatever has been decided about it, in one shape."""
+def _group_out(group, state: dict, *, approvable: bool = False) -> S.ReadingGroupOut:
+    """One group and whatever has been decided about it, in one shape.
+
+    ``approvable`` is the question's, narrowed here by the group's own kind: only
+    the classification offers approval at all, and a group of accounts nobody
+    could place has no role to confirm even there.
+    """
     held = state.get(group.key, {})
     members = [str(row_id) for row_id in (held.get("members") or [])]
     now = {str(m.row_id) for m in group.members if m.row_id is not None}
@@ -1754,6 +1764,7 @@ def _group_out(group, state: dict) -> S.ReadingGroupOut:
         label=group.label,
         kind=group.kind.value,
         decidable=reading_groups.decidable(group.kind),
+        approvable=approvable and group.kind is not reading_groups.Kind.UNSETTLED,
         exception=group.exception,
         citation=group.citation,
         parent=group.parent,
@@ -1825,7 +1836,10 @@ async def read_reading_groups(
         # buttons where the provision raises an observation would be a rule
         # enforced by a button.
         decisions=[item.value for item in question.decisions],
-        groups=[_group_out(group, state) for group in groups],
+        groups=[
+            _group_out(group, state, approvable=key == classification.ACCOUNT_ROLE_QUESTION_KEY)
+            for group in groups
+        ],
         available=bool(groups),
         reason="" if groups else await _why_empty(session, case_id, key, question),
     )

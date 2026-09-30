@@ -1927,6 +1927,32 @@ export interface ReadingAnswer {
 
 export interface ReadingsView {
   rules: ReadingRule[]
+  /**
+   * What each account in the trial balance is for, which five of the rules
+   * stand behind: each reads the books by the role an auditor confirmed, so
+   * until this is settled all five decline.
+   *
+   * Its own field, in the same shape, because it is worked exactly as a rule is
+   * and is not one. The schedule holds twenty-seven rules; a card drawn among
+   * them acquires a rule number in every place that cites one, and the platform
+   * would be citing a rule nobody wrote. Its `instrument` and `article` are
+   * empty, which is what says on the screen whose words these are.
+   */
+  classification: ReadingRule | null
+}
+
+/** What approving one group of accounts did. */
+export interface GroupApproved {
+  group: string
+  /** Accounts whose role this confirmed. */
+  confirmed: number
+  /** Readings this agreed. Fewer than the accounts wherever a naming repeats. */
+  agreed: number
+  /** Accounts with no role to confirm. They stay unclassified rather than
+   *  inheriting the group's heading. */
+  unplaced: number
+  /** Rows the auditor took out of this decision themselves. */
+  withheld: number
 }
 
 /**
@@ -2292,6 +2318,19 @@ export interface ReadingGroup {
    *  not from this screen: there is nothing to confirm about rows the criteria
    *  never reached, and nothing to do about rows nobody has read. */
   decidable: boolean
+  /**
+   * Whether this group can be approved in one action: every account under it
+   * confirmed at the role its own reading names.
+   *
+   * Not the same set as `decidable`, and deliberately a second flag. A decision
+   * is taken about a population a rule has something to allege about; an
+   * approval settles what a population *is* before any rule reads it. So the
+   * accounts no comparison reads are approvable and not decidable — they are
+   * classified, they have to be confirmed for the coverage figure to mean
+   * anything, and there is nothing to allege about them — while a group nobody
+   * could place is neither.
+   */
+  approvable: boolean
   /** What the provision says would take this group back out. A heading with a
    *  count beside it reads as a finding unless something on it says otherwise. */
   exception: string

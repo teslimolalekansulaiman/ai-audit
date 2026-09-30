@@ -9,6 +9,7 @@ import type {
   ActivityProfilesRead,
   CounterpartiesView,
   FindingsPage,
+  GroupApproved,
   GroupDecisionResult,
   GroupsResult,
   ReadingGroups,
@@ -553,6 +554,25 @@ export const investigationApi = {
       `/cases/${caseId}/investigation/readings/${number}/${key}`
       + `/groups/${encodeURIComponent(groupKey)}/decision`,
       { method: 'POST', body: JSON.stringify({ decision, note }) },
+    )
+  },
+
+  /**
+   * Every account under one group confirmed at the role its own reading names.
+   *
+   * The classification's only action, and it is not a decision in the sense
+   * `decideGroup` means: nothing is found and nothing is disallowed. Twenty
+   * accounts are settled in one call instead of twenty, which is the reason they
+   * are grouped at all. The role is each account's, never the group's - a group
+   * is several roles, and the VAT control accounts are six.
+   */
+  approveGroup(
+    caseId: string, number: string, key: string, groupKey: string,
+  ): Promise<GroupApproved> {
+    return request(
+      `/cases/${caseId}/investigation/readings/${number}/${key}`
+      + `/groups/${encodeURIComponent(groupKey)}/approve`,
+      { method: 'POST' },
     )
   },
 

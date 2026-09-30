@@ -115,7 +115,8 @@ export function ReadingsTab({
   if (error) return <StateNotice tone="error" title="Could not load" message={error} />
   if (!view) return <StateNotice tone="loading" title="Loading" message="Fetching the readings." />
 
-  const questions = view.rules.flatMap((rule) => rule.questions)
+  const cards = view.classification ? [...view.rules, view.classification] : view.rules
+  const questions = cards.flatMap((rule) => rule.questions)
   const waiting = questions.reduce((sum, question) => sum + question.awaiting, 0)
   const workable = questions.some((question) => question.available)
 
@@ -140,6 +141,21 @@ export function ReadingsTab({
         {standing}
       </Notice>
 
+      {/* Above the rules, because five of them wait on it: each reads the books
+          by the purpose an auditor confirmed for each account, so until this is
+          settled all five decline and say which accounts stopped them. Drawn by
+          the same component in the same frame - it is worked exactly as they are
+          - and `numbered` is false, because it is not one of them. */}
+      {view.classification ? (
+        <RuleCard
+          key={view.classification.number}
+          rule={view.classification}
+          caseId={caseId}
+          onSettled={settled}
+          numbered={false}
+        />
+      ) : null}
+
       {view.rules.map((rule) => (
         <RuleCard key={rule.number} rule={rule} caseId={caseId} onSettled={settled} />
       ))}
@@ -148,11 +164,20 @@ export function ReadingsTab({
 }
 
 export function RuleCard({
-  rule, caseId, onSettled,
+  rule, caseId, onSettled, numbered = true,
 }: {
   rule: ReadingRule
   caseId: string
   onSettled: () => void
+  /**
+   * Whether this is one of the schedule's rules, and so carries its number.
+   *
+   * False on the trial balance classification, which is the question five of the
+   * rules stand behind and is not one of them. The schedule holds twenty-seven
+   * rules; a card headed "Rule TB" would be the platform citing a rule nobody
+   * wrote, which is the one thing the transcription exists to prevent.
+   */
+  numbered?: boolean
 }) {
   const waiting = rule.questions.reduce((sum, question) => sum + question.awaiting, 0)
   return (
@@ -160,7 +185,7 @@ export function RuleCard({
       <header className="border-b border-slate-200 px-5 py-4">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm font-semibold text-slate-900">
-            Rule {rule.number} — {rule.title}
+            {numbered ? `Rule ${rule.number} — ${rule.title}` : rule.title}
           </span>
           {/* The provision, as the schedule records it. Absent rather than
               guessed where nobody has recorded one. */}
@@ -225,7 +250,7 @@ export function RuleCard({
       <div className="border-t border-slate-200 px-5 py-4">
         <AskTaxpayer
           caseId={caseId}
-          subject={`Rule ${rule.number} — ${rule.title}`}
+          subject={numbered ? `Rule ${rule.number} — ${rule.title}` : rule.title}
           onAsked={onSettled}
         />
       </div>

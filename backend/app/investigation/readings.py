@@ -646,7 +646,12 @@ __all__ = [
 
 
 async def view(session, case_id) -> list:
-    """Each rule with this case's counts, and why one cannot be worked.
+    """The five rules with this case's counts, and why one cannot be worked.
+
+    The classification card is not among them - see :func:`classification_view`.
+    It is not a rule and must not be drawn as one: the schedule has twenty-seven
+    rules, and a card presented among them acquires a rule number in every place
+    that cites one.
 
     Model-free by construction: it reads what is stored and asks nothing.
 
@@ -665,11 +670,26 @@ async def view(session, case_id) -> list:
     something an auditor can act on; a rule quietly absent is a coverage claim
     nobody can check.
     """
+    return await _cards(session, case_id, rules())
+
+
+async def classification_view(session, case_id):
+    """The trial balance card, with this case's counts. One card, not a list.
+
+    Drawn by the same code as the rules and returned apart from them, which is
+    the arrangement the whole card rests on: it is worked exactly as they are, and
+    it is not one of them.
+    """
+    return (await _cards(session, case_id, (classification(),)))[0]
+
+
+async def _cards(session, case_id, cards) -> list:
+    """Whatever was asked for, with the counts each of its questions carries."""
     from . import coherence, counterparty, deductibility, reading_service, receipts_service
     from . import schemas as S
 
     found = []
-    for rule in rules():
+    for rule in cards:
         asked = []
         for question in rule.questions:
             if question.key == COUNTERPARTY_QUESTION_KEY:
@@ -752,4 +772,8 @@ async def _criteria(session, case_id, key: str, coherence, deductibility):
     """
     if key == COHERENCE_QUESTION_KEY:
         return await coherence.asked_of(session, case_id)
+    if key == ACCOUNT_ROLE_QUESTION_KEY:
+        from .classification import ACCOUNT_ROLE_QUESTION
+
+        return ACCOUNT_ROLE_QUESTION
     return deductibility.DEDUCTIBILITY_QUESTION

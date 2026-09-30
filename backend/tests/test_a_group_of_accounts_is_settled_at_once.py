@@ -333,3 +333,96 @@ class TestTheRouteBehindIt:
         )
         assert response.status_code == 404
         assert "approving a group" in response.json()["detail"]
+
+
+@pytest.mark.asyncio
+class TestTheBoxOnTheReadingsTab:
+    """Beside the five rules, in their frame, and not among them.
+
+    An auditor arrives at the Readings tab to settle judgements. The chart of
+    accounts is the largest of them and the one the other five wait on, so it
+    belongs here rather than under Received documents beside the file uploads -
+    which is where it was, and where sixty-seven readings of a different question
+    went unmade for the same reason.
+
+    What it must not do is arrive dressed as a rule. The schedule is a
+    transcription of an approved document holding twenty-seven rules; a card
+    served among them picks up a rule number in every place that cites one, and
+    the platform would be citing rule TB.
+    """
+
+    async def test_it_arrives_in_its_own_field(self, client, session):
+        case = await _case(session, "VAT-2026-20013")
+        await _with_chart(session, case)
+        await _read(session, case)
+        await session.commit()
+
+        body = (await client.get(f"/api/cases/{case.id}/investigation/readings")).json()
+        assert body["classification"] is not None
+        assert body["classification"]["number"] == "TB"
+        assert [rule["number"] for rule in body["rules"]] == ["15", "16", "22", "24", "26"]
+
+    async def test_it_carries_no_article_and_no_instrument(self, client, session):
+        """Which is what says on the screen whose words these are. An issue is
+        allowed to have no regulatory basis; it is not allowed to have one nobody
+        wrote."""
+        case = await _case(session, "VAT-2026-20014")
+        await _with_chart(session, case)
+        await session.commit()
+
+        card = (await client.get(f"/api/cases/{case.id}/investigation/readings")).json()["classification"]
+        assert card["article"] == ""
+        assert card["instrument"] == ""
+        assert card["rule_text"]
+        assert card["action"]
+
+    async def test_it_counts_what_is_outstanding_like_any_other_card(self, client, session):
+        """Six accounts, five distinct namings nobody has agreed. The tab's
+        standing line adds the card's outstanding count to the rules', because a
+        chart nobody has classified is the largest thing waiting on the auditor
+        and a count that left it out would say the case was nearly done."""
+        case = await _case(session, "VAT-2026-20015")
+        await _with_chart(session, case)
+        await _read(session, case)
+        await session.commit()
+
+        card = (await client.get(f"/api/cases/{case.id}/investigation/readings")).json()["classification"]
+        question = card["questions"][0]
+        assert question["available"] is True
+        assert question["awaiting"] == len(CHART)
+        assert question["settled"] == 0
+
+    async def test_a_case_with_no_trial_balance_says_so_rather_than_vanishing(self, client, session):
+        """Shown, not hidden. "No trial balance is attached" is something an
+        auditor can act on; a card quietly absent is a coverage claim nobody can
+        check - and five comparisons declining with no visible cause."""
+        case = await _case(session, "VAT-2026-20016")
+        await session.commit()
+
+        card = (await client.get(f"/api/cases/{case.id}/investigation/readings")).json()["classification"]
+        assert card["questions"][0]["available"] is False
+        assert "trial balance" in card["questions"][0]["unavailable_reason"].lower()
+
+    async def test_the_groups_say_which_can_be_approved(self, client, session):
+        """The flag the screen draws its one button from. Not the same set as the
+        decidable ones: the accounts no comparison reads are approvable and not
+        decidable, and the ones nobody could place are neither."""
+        case = await _case(session, "VAT-2026-20017")
+        await _with_chart(session, case)
+        await _read(session, case)
+        await session.commit()
+
+        body = (await client.get(f"/api/cases/{case.id}/investigation/readings/TB/{QUESTION}/groups")).json()
+        approvable = {g["key"] for g in body["groups"] if g["approvable"]}
+        assert approvable == {
+            classification.REVENUE,
+            classification.VAT_CONTROL,
+            classification.NOT_COMPARED,
+        }
+        assert all(not g["approvable"] for g in body["groups"] if g["kind"] == "UNSETTLED")
+
+    async def test_a_rules_groups_are_never_approvable(self, client, case_id):
+        """The other direction. Rule 15's readings name limbs of an article, and
+        there is no role in them to confirm - so the button must not draw."""
+        body = (await client.get(f"/api/cases/{case_id}/investigation/readings/15/PR-BLK/groups")).json()
+        assert all(not group["approvable"] for group in body["groups"])

@@ -38,7 +38,12 @@ import { useCallback, useEffect, useState } from 'react'
 import { ApiError } from '../../lib/api'
 import { investigationApi } from '../../investigation/api'
 import { sar } from '../../investigation/display'
-import type { GroupMember, ReadingGroup, ReadingGroups as GroupsView } from '../../investigation/types'
+import type {
+  GroupApproved,
+  GroupMember,
+  ReadingGroup,
+  ReadingGroups as GroupsView,
+} from '../../investigation/types'
 import { formatDay } from '../../lib/format'
 import { Chip, Notice } from './primitives'
 
@@ -421,10 +426,22 @@ function GroupCard({
         </div>
       ) : null}
 
-      {/* Only where a decision can be taken. There is nothing to confirm about
-          rows the criteria never reached and nothing to do about rows nobody
-          has read except read them, so those groups get no buttons at all. */}
-      {group.decidable ? (
+      {/* One bar or the other, never both, and on most groups neither.
+          Approval settles what a population is; a decision says what to do about
+          one. The classification offers only the first — it alleges nothing about
+          the taxpayer, so there is no finding to confirm — and the rules offer
+          only the second. A group nobody could place gets neither: there is
+          nothing to confirm about rows the criteria never reached, and nothing to
+          do about rows nobody has read except read them. */}
+      {group.approvable ? (
+        <ApproveBar
+          group={group}
+          caseId={caseId}
+          number={number}
+          question={question}
+          onChanged={onChanged}
+        />
+      ) : group.decidable ? (
         <DecisionBar
           group={group}
           decisions={decisions}
@@ -652,6 +669,113 @@ function Row({
         </tr>
       ) : null}
     </>
+  )
+}
+
+/**
+ * Every account under one group confirmed at once, at the role its reading names.
+ *
+ * The classification's only action. It is not a decision in the sense the bar
+ * below means — nothing is found and nothing is disallowed — so it asks a
+ * different question and reports a different thing: an auditor who approves
+ * twenty accounts and is told fourteen has to be able to tell whether six
+ * repeated a naming already settled or six could not be placed.
+ *
+ * The role is each account's, never the group's. That is enforced on the server,
+ * and this bar could not send one if it wanted to, which is the point.
+ */
+function ApproveBar({
+  group, caseId, number, question, onChanged,
+}: {
+  group: ReadingGroup
+  caseId: string
+  number: string
+  question: string
+  onChanged: () => void
+}) {
+  const [busy, setBusy] = useState(false)
+  const [asking, setAsking] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [done, setDone] = useState<GroupApproved | null>(null)
+  const covered = group.excluded > 0 ? group.selected : group.total
+
+  const approve = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      setDone(await investigationApi.approveGroup(caseId, number, question, group.key))
+      setAsking(false)
+      onChanged()
+    } catch (cause) {
+      setError(cause instanceof ApiError ? cause.message : 'Could not confirm those accounts.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="border-t border-slate-100 bg-slate-50/50 px-4 py-3">
+      {asking ? (
+        <div className="rounded-md border border-slate-300 bg-white px-3 py-2">
+          <p className="text-xs text-slate-800">
+            Confirm all {covered} account(s) in this group, each at the purpose its own reading
+            names?
+          </p>
+          <p className="mt-0.5 text-[11px] text-slate-500">
+            Every comparison that reads these accounts will sum them from here on, and a round has
+            to run for that to reach the findings. Any one of them can be changed afterwards.
+          </p>
+          <div className="mt-2 flex gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void approve()}
+              className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700 disabled:opacity-50"
+            >
+              {busy ? 'Confirming…' : `Yes, all ${covered}`}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setAsking(false)}
+              className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => { setError(null); setDone(null); setAsking(true) }}
+          className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700 disabled:opacity-50"
+        >
+          Confirm these {covered} account(s)
+        </button>
+      )}
+
+      {/* What it did, in the four counts rather than one. Six of twenty missing
+          is three different things to do next depending on which of them it
+          was. */}
+      {done ? (
+        <p className="mt-1.5 text-[11px] text-slate-600">
+          {done.confirmed} account(s) confirmed
+          {done.agreed !== done.confirmed ? ` from ${done.agreed} distinct naming(s)` : ''}.
+          {done.unplaced > 0
+            ? ` ${done.unplaced} had no purpose to confirm and stay unclassified.`
+            : ''}
+          {done.withheld > 0 ? ` ${done.withheld} you had taken out were left alone.` : ''}
+        </p>
+      ) : null}
+
+      <p className="mt-1.5 text-[11px] text-slate-500">
+        {group.excluded > 0
+          ? `This covers the ${group.selected} account(s) still selected.`
+          : `This covers all ${group.total} account(s).`}
+      </p>
+      {error ? <Notice tone="warn">{error}</Notice> : null}
+    </div>
   )
 }
 

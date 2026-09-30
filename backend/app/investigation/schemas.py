@@ -379,6 +379,17 @@ class ReadingRuleOut(Model):
 
 class ReadingsView(Model):
     rules: list[ReadingRuleOut] = []
+    #: What each account in the trial balance is for, which five of the rules
+    #: above stand behind: each reads the books by the role an auditor confirmed,
+    #: so until this is settled all five decline.
+    #:
+    #: Carried in its own field rather than among the rules, in the same shape,
+    #: because it is worked exactly as they are and is not one of them. The
+    #: schedule has twenty-seven rules; a card drawn among them picks up a rule
+    #: number in every place that cites one, and the platform would be citing a
+    #: rule nobody wrote. Its `instrument` and `article` are empty, which is what
+    #: says on the screen who its words belong to.
+    classification: ReadingRuleOut | None = None
 
 
 class PendingDecisions(Model):
@@ -3445,6 +3456,16 @@ class ReadingGroupOut(Model):
     #: population the criteria never reached, and nothing to do about one nobody
     #: has read except read it.
     decidable: bool = False
+    #: Whether this group can be approved in one action: every account under it
+    #: confirmed at the role its own reading names.
+    #:
+    #: Separate from `decidable`, and not the same set. A decision is taken about
+    #: a population a rule has something to allege about; an approval settles what
+    #: a population *is* before any rule reads it. So the accounts no comparison
+    #: reads are approvable and not decidable - they are classified, they have to
+    #: be confirmed for the coverage figure to mean anything, and there is nothing
+    #: to allege about them - while a group nobody could place is neither.
+    approvable: bool = False
     #: What the provision says would take this group back out. Empty where the
     #: question states none, which is most groups.
     exception: str = ""
