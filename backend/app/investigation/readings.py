@@ -33,11 +33,19 @@ from .counterparty import COUNTERPARTY_QUESTION_KEY
 from .enums import GroupDecision
 from .populations import Population
 from .questions import (
+    ACCOUNT_ROLE_QUESTION_KEY,
     COHERENCE_QUESTION_KEY,
     DEDUCTIBILITY_QUESTION_KEY,
     GOODS_QUESTION_KEY,
     RECEIPT_QUESTION_KEY,
 )
+
+#: What the classification card's readings, groups and decisions are filed under.
+#:
+#: A code rather than a number, and it has to stay one: the routes that serve a
+#: rule's readings take the rule number, and a card whose code could be mistaken
+#: for one would be served as a rule that the schedule does not contain.
+CLASSIFICATION_CODE = "TB"
 
 #: Where every citation below comes from, recorded so the transcription can be
 #: checked against its source rather than taken on trust.
@@ -296,6 +304,143 @@ _REGIME_CAVEAT = (
     "under neither regime - the file has not said - and appears on neither card rather than "
     "being folded into the larger one."
 )
+
+
+#: What an auditor says about a proposed role, and what each answer buys.
+#:
+#: Three, like every other reading question, and they mean here what they mean
+#: everywhere: this is right, this is not, and I could not tell. What is absent is
+#: a fourth meaning "right but I am unsure", because a confidence is not something
+#: an auditor can act on - either the accounts are summed from this one or they
+#: are not.
+#:
+#: Correcting a role is not one of these. It is not an answer to the question the
+#: model was asked; it is a different answer to the question the chart asks, and it
+#: arrives as the auditor naming the role themselves. Rejecting is what an auditor
+#: does when they do not yet know which role is right, and it leaves the account
+#: where an unclassified account belongs - visible, counted, and read by nothing.
+_CLASSIFIED = (
+    Answer(
+        "ENGAGES",
+        "Yes - the account is for this",
+        "The role is confirmed, and every comparison reading that role sums this account.",
+    ),
+    Answer(
+        "NOT_ENGAGED",
+        "No - it is for something else",
+        "The proposal is rejected and the account goes back to unclassified, where it is counted "
+        "as an account nothing was summed from rather than quietly left out.",
+    ),
+    Answer(
+        "UNCLEAR",
+        "Could not tell",
+        "Counted as an account nobody could place. Every figure taken from the books reports how "
+        "much of them sat here, which is what stops a partial classification reading as a whole one.",
+    ),
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ReadingCard:
+    """Something the Readings tab asks that is not one of the schedule's rules.
+
+    One card so far: what each account in a trial balance is for. It is not a
+    rule and must not be dressed as one - the schedule has twenty-seven rules, a
+    twenty-eighth would be a rule the approved document does not contain, and
+    :class:`ReadingRule` holds its schedule row precisely so a screen cannot
+    quote a rule that was written here instead of there.
+
+    What it is, is the question those rules stand behind. Five of them read the
+    books by the role an auditor confirmed each account as, so until this is
+    answered all five decline - correctly, and to nobody's benefit. So it sits
+    beside them, in the same grammar, and says in its own words what it is for
+    rather than borrowing a citation it does not have.
+    """
+
+    #: What its readings and its groups are filed under. Not a rule number, and
+    #: deliberately not shaped like one.
+    code: str
+    title: str
+    #: The document it is put to, in the words the schedule's own column uses.
+    document: str
+    #: What this card is for, in our words. Never presented as a rule's text:
+    #: the field it lands in is the same one, and the absence of an article
+    #: beside it is what says who wrote it.
+    purpose: str
+    #: What an auditor does with it.
+    action: str
+    questions: tuple[Question, ...]
+    caveat: str = ""
+
+    @property
+    def number(self) -> str:
+        """The handle a route and a stored group use. A code, not a number."""
+        return self.code
+
+    @property
+    def instrument(self) -> str:
+        """None. What an account is for is not a question any article settles,
+        and an issue is allowed to have no regulatory basis - it is not allowed
+        to have one nobody wrote."""
+        return ""
+
+    @property
+    def article(self) -> str:
+        return ""
+
+    @property
+    def rule_text(self) -> str:
+        return self.purpose
+
+
+@cache
+def classification() -> ReadingCard:
+    """The trial balance card: what each account is for, before any rule reads it.
+
+    Its answers come back as one of the taxonomy's roles because the taxonomy is
+    what the question declares as its limbs - see
+    :mod:`app.investigation.classification`. Which means the guarantee is the
+    pipeline's rather than this card's: a role nobody declared was invented and is
+    dropped before it is stored.
+    """
+    return ReadingCard(
+        code=CLASSIFICATION_CODE,
+        title="Trial balance readings and classification",
+        document="Trial balance",
+        purpose=(
+            "A trial balance is a list of names and figures, and which of those names holds the "
+            "revenue, which holds the tax and which holds what customers owe is not stated "
+            "anywhere in it. There is no standard chart of accounts, the names are in whichever "
+            "language the taxpayer keeps them in, and the resemblance between a name and its "
+            "purpose is the thing that misleads - an account called Sales is sometimes a "
+            "clearing account. So each account is read, and an auditor confirms what it is for "
+            "before any figure is summed from it."
+        ),
+        action=(
+            "Confirm or reject the proposed purpose for each group of accounts. Every comparison "
+            "against the books reads the accounts an auditor confirmed, so a group left "
+            "unconfirmed is a comparison that declines and says which accounts stopped it."
+        ),
+        questions=(
+            Question(
+                key=ACCOUNT_ROLE_QUESTION_KEY,
+                asking="What the account is for",
+                population=populations.LEDGER_ACCOUNTS,
+                feeds=(
+                    "Every comparison against the books: revenue and advances against the "
+                    "return, the VAT control accounts, what customers were billed, the stock "
+                    "released, and the accounts the Article 50 question is put to"
+                ),
+                answers=_CLASSIFIED,
+                # Nothing to confirm as a finding and nothing to disregard. A
+                # classification is not an allegation about the taxpayer - it is
+                # what the platform has to know before it can make one - so the
+                # two decisions a group offers are the two that mean something
+                # here, and they are the card's own rather than the schedule's.
+                decisions=(),
+            ),
+        ),
+    )
 
 
 @cache

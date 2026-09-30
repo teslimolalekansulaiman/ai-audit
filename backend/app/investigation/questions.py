@@ -67,6 +67,23 @@ LIMB_QUESTION_KEY = "PR-BLK-LIMB"
 #: state. The limb is the citation; this is the shape of the population under it.
 NON_BUSINESS_QUESTION_KEY = "PR-BLK-G"
 
+#: The trial balance - what each account is for, in the taxonomy's own words.
+#:
+#: Not a rule of the schedule, and deliberately not numbered like one. Every
+#: comparison against the books reads accounts by the role an auditor confirmed
+#: them as, so this is the question the five trial balance rules all stand
+#: behind - and until it is answered every one of them declines. The schedule has
+#: twenty-seven rules and this is none of them: it is what the platform has to
+#: establish before the rules it does contain can be put to the books.
+#:
+#: A reading question rather than a screen of its own because it is the same
+#: question in a different vocabulary. What is this account for is what was this
+#: money for, asked of a name in a chart instead of a line on an invoice, and the
+#: answers come back as one of the taxonomy's roles for the same reason a
+#: purchase reading comes back as one of Article 50's limbs: the list belongs to
+#: whoever is asking, and a name outside it was invented and is dropped.
+ACCOUNT_ROLE_QUESTION_KEY = "TB-ROLE"
+
 #: Rules 24 and 26 - what the imported goods were, so a comparison knows which
 #: part of the books they should have landed in.
 #:
@@ -123,6 +140,7 @@ EXCLUSION_LABELS: dict[str, str] = {
 }
 
 __all__ = [
+    "ACCOUNT_ROLE_QUESTION_KEY",
     "COHERENCE_QUESTION_KEY",
     "DEDUCTIBILITY_QUESTION_KEY",
     "LIMB_QUESTION_KEY",

@@ -36,7 +36,7 @@ from decimal import Decimal
 import pytest
 
 from app.domain.documents import DocumentKind
-from app.investigation import populations, readings
+from app.investigation import populations, readings, receipts
 from app.investigation.enums import DatasetKind, ParseStatus, ReadingSource
 from app.investigation.models import Dataset, LedgerAccount
 from app.investigation.questions import DEDUCTIBILITY_QUESTION_KEY
@@ -79,7 +79,7 @@ async def _case(session, number: str) -> AuditCase:
     return case
 
 
-async def _with_books(session, case) -> Dataset:
+async def _with_books(session, case, accounts=None) -> Dataset:
     document = CaseDocument(
         case_id=case.id,
         document_kind=DocumentKind.TRIAL_BALANCE,
@@ -111,7 +111,7 @@ async def _with_books(session, case) -> Dataset:
                 period_debit=Decimal(debit),
                 period_credit=Decimal(credit),
             )
-            for index, (code, name, debit, credit) in enumerate(ACCOUNTS)
+            for index, (code, name, debit, credit) in enumerate(ACCOUNTS if accounts is None else accounts)
         ]
     )
     await session.flush()
@@ -211,12 +211,42 @@ class TestWhatABooksRowIsWorth:
 
         assert populations.LEDGER_ACCOUNTS.money(rows).tax == Decimal("0.00")
 
-    async def test_the_account_name_is_what_gets_read(self, session):
+    async def test_the_code_and_the_name_together_are_what_gets_read(self, session):
+        """The name carries the meaning and the code makes it distinct.
+
+        A reading is stored against a fingerprint of this text and applied back
+        to every row carrying it, so two rows reading the same are one question
+        with one answer - which is what makes a hundred and nineteen accounts
+        cheap to settle and is only honest while the text tells them apart.
+        """
         case = await _case(session, "VAT-2026-10009")
         await _with_books(session, case)
         rows = await populations.rows_of(session, case.id, populations.LEDGER_ACCOUNTS)
 
-        assert [row.description for row in rows] == [name for _, name, _, _ in ACCOUNTS]
+        assert [row.description for row in rows] == [f"{code} - {name}" for code, name, _, _ in ACCOUNTS]
+
+    async def test_one_name_under_two_codes_is_two_wordings(self, session):
+        """The defect the code exists to prevent, on the chart that showed it.
+
+        A live trial balance carried مصاريف اخرى twice: once at 1151010006, a
+        landed cost held among the assets, and once at 3211020027, an operating
+        expense. Under the name alone those are one wording, read once, and
+        whichever answer came back is wrong about one of them - silently, because
+        a reading applied to every row carrying a wording does not report that
+        the rows disagreed.
+        """
+        case = await _case(session, "VAT-2026-10010")
+        await _with_books(
+            session,
+            case,
+            accounts=[
+                ("1151010006", "مصاريف اخرى", "12000.00", "0.00"),
+                ("3211020027", "مصاريف اخرى", "34000.00", "0.00"),
+            ],
+        )
+        rows = await populations.rows_of(session, case.id, populations.LEDGER_ACCOUNTS)
+
+        assert len(receipts.distinct(rows)) == 2
 
 
 class TestARowSaysWhichTableItCameFrom:

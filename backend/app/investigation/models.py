@@ -2300,8 +2300,22 @@ class LedgerAccount(Base):
         be put to both. A second pipeline for the books would be a second place
         for a judgement to hide, which is the defect the single pipeline
         exists to prevent.
+
+        **The code leads, because the name alone is not distinct.** A reading is
+        stored against a fingerprint of this text and applied back to every row
+        carrying it, so two rows reading the same are one question with one
+        answer. A live chart carried مصاريف اخرى twice - once at 1151010006,
+        a landed cost held in the asset section, and once at 3211020027, an
+        operating expense - and under the name alone those are one wording, read
+        once, and whichever answer came back would be wrong about one of them.
+        The code is also what makes the reading worth keeping: an account code is
+        the same next period when the name has been retyped.
         """
-        return self.account_name
+        code = (self.gl_account_code or "").strip()
+        name = (self.account_name or "").strip()
+        if code and name:
+            return f"{code} - {name}"
+        return name or code or None
 
 
 class CustomsDeclarationLine(Base):
