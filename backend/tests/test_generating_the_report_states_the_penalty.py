@@ -191,9 +191,18 @@ class TestPressingGenerate:
         assert response.status_code == 201, response.text
         assert response.json()["penalty_amount"] is None
 
-    async def test_a_self_contradictory_penalty_is_refused_and_says_why(self, client, investigated):
-        """A 409 the auditor can act on, not a 500. The screen keeps what they
-        typed and shows this sentence."""
+    async def test_a_self_contradictory_penalty_is_recorded_and_not_stated(self, client, investigated):
+        """It used to be a 409, and refusing the report was the wrong half.
+
+        A referral naming no amount cannot be written onto a page that goes out
+        - the taxpayer cannot answer a penalty with no figure. But the auditor
+        did choose the position, and withholding the whole report over an answer
+        they had not finished giving made settling the penalty a precondition of
+        producing the document they wanted in order to settle it.
+
+        So: stored as given, kept off the document, and the field says which
+        half does not hold.
+        """
         await _confirm_a_finding(client, investigated)
         await _finalize(client, investigated)
         response = await client.post(
@@ -205,8 +214,39 @@ class TestPressingGenerate:
                 "penalty_reason": "Because.",
             },
         )
-        assert response.status_code == 409
-        assert "needs the amount" in response.json()["detail"]
+        assert response.status_code == 201, response.text
+        report = response.json()
+        assert report["penalty_position"] == "REFERRED"
+
+        penalty = next(
+            block
+            for section in report["sections"]
+            for block in section["blocks"]
+            if block["field_source"] == "report.penalty"
+        )
+        assert penalty["value"] == "", "a referral with no figure states nothing"
+        assert penalty["source"] == "NEEDS_AUDITOR_INPUT"
+        assert "needs the amount" in penalty["guidance"]
+
+    async def test_and_the_document_carries_neither_half(self, client, investigated):
+        """The point of withholding it. A position on a page with no figure
+        beside it is the sentence this exists to prevent."""
+        await _confirm_a_finding(client, investigated)
+        await _finalize(client, investigated)
+        await client.post(
+            f"/api/cases/{investigated}/investigation/report",
+            json={
+                "template_key": None,
+                "penalty_position": "REFERRED",
+                "penalty_amount": None,
+                "penalty_reason": "Because.",
+            },
+        )
+        text = _docx_text(
+            (await client.get(f"/api/cases/{investigated}/investigation/report/export")).content
+        )
+        assert "Referred" not in text
+        assert "Because." not in text
 
     async def test_a_redraft_that_restates_the_penalty_keeps_it(self, client, investigated):
         """The screen carries the current version's penalty into the redraft,

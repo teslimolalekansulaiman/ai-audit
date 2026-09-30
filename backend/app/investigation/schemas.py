@@ -2920,22 +2920,27 @@ class ReportOut(Model):
 
 
 class ReportDraftBody(BaseModel):
-    """What generating the report needs, which is the penalty decision.
+    """What generating the report needs, and every field of it is optional.
 
-    Asked at generation rather than stored on the case beforehand: it is the
-    last thing an auditor settles, and a field sitting empty on a case for six
-    weeks is a field somebody fills in to make a screen stop asking.
+    Recorded at generation rather than stored on the case beforehand: the
+    penalty is the last thing an auditor settles, and a field sitting empty on a
+    case for six weeks is a field somebody fills in to make a screen stop
+    asking. Which is also why none of it is required to draft - demanding it in
+    front of the report produces exactly the answer that makes the demand go
+    away. An empty body is a draft with "to be determined" on its face.
 
     The amount is the auditor's. This platform computes none, proposes none and
-    holds no schedule to check one against - what it does is ask, keep what it
-    was told, and label it as theirs in the report.
+    holds no schedule to check one against - what it does is keep what it was
+    told, and label it as theirs in the report.
     """
 
     template_key: str | None = None
     penalty_position: PenaltyPosition = PenaltyPosition.TO_BE_DETERMINED
-    #: Required where the position is REFERRED, and refused under any other.
+    #: Meaningful only under REFERRED. Given under any other position it is
+    #: stored and withheld from the document, never refused - see
+    #: ``report.check_penalty``.
     penalty_amount: Decimal | None = None
-    #: Required with an amount. A figure with nothing behind it reads as the
+    #: Wanted with an amount. A figure with nothing behind it reads as the
     #: platform's, and the platform worked nothing out.
     penalty_reason: str = ""
 

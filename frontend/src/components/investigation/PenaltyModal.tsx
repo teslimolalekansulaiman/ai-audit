@@ -1,5 +1,5 @@
 /**
- * The penalty decision, asked once, immediately before a report version exists.
+ * The penalty decision, set on a report that already exists.
  *
  * Nothing in this platform computes a penalty. The Law sets a ceiling, the
  * amount follows a published classification of violations, and the decision
@@ -15,11 +15,16 @@
  * of a taxpayer: a penalty referred and not named, a figure with no account of
  * where it came from, or an amount sitting beside "not applicable".
  *
- * It stands in front of every act that creates a version, including a redraft,
- * because `draft()` writes whatever it is given onto the new row and never
- * reads the superseded one — so a redraft that skipped this would quietly
- * convert a stated referral into "to be determined" and leave the only copy of
- * the figure on a row nothing shows.
+ * It used to stand in front of drafting, and that was the wrong order: the
+ * penalty is the last thing an auditor settles, so a screen that withheld the
+ * report until they chose got a position picked to make it stop asking. Now the
+ * report drafts with "to be determined" on its face and this opens from the
+ * penalty panel when there is something to settle — which also means every
+ * combination it refuses here is one the auditor is actively setting, not one
+ * standing between them and a document.
+ *
+ * Saving redrafts, because `draft()` writes whatever it is given onto the new
+ * row and never reads the superseded one.
  */
 
 import { useState } from 'react'
@@ -38,9 +43,9 @@ export interface PenaltyDecision {
 
 /**
  * The same three answers the determination screen offers, worded as the server
- * words them. The refusal it sends back quotes its own label, and a screen
- * calling the position something else would show the auditor a complaint about
- * an option they cannot see.
+ * words them. The sentence it puts on a withheld penalty field quotes its own
+ * label, and a screen calling the position something else would show the auditor
+ * a complaint about an option they cannot see.
  */
 const POSITIONS: { value: PenaltyPosition; label: string; why: string }[] = [
   {
@@ -81,11 +86,14 @@ function printsBack(value: string): boolean {
 }
 
 /**
- * Every refusal the server would make, made here first and said in place.
+ * Every shape that cannot be stated on a document, said in place.
  *
  * Mirrors `check_penalty` exactly and adds nothing about the figure itself.
- * The client is not the guard — the server is, and its 409 is shown when it
- * disagrees — but a disabled button with no sentence beside it is a dead end.
+ * Nothing here can cost the auditor a report — the server drafts either way and
+ * withholds the penalty from the page, carrying these same sentences onto the
+ * field. What this does is catch an incomplete answer at the moment somebody is
+ * deliberately giving one, which is the only moment they can finish it; a
+ * disabled button with no sentence beside it is a dead end.
  */
 function complain(decision: PenaltyDecision | null): { amount: string; reason: string } {
   const complaint = { amount: '', reason: '' }
@@ -184,7 +192,10 @@ export function PenaltyModal({
 
           <fieldset>
             <legend className="text-xs font-semibold tracking-wide text-slate-600 uppercase">
-              Position <span className="text-rose-700">required</span>
+              {/* Not required to draft. One of the three is always in force —
+                  "to be determined" until somebody says otherwise — so this
+                  sets it rather than demanding it. */}
+              Position
             </legend>
             <div className="mt-2 space-y-2">
               {POSITIONS.map((option) => (

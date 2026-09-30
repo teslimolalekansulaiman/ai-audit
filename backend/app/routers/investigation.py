@@ -1847,9 +1847,7 @@ async def read_reading_groups(
         # buttons where the provision raises an observation would be a rule
         # enforced by a button.
         decisions=[item.value for item in question.decisions],
-        groups=[
-            _group_out(group, state, approvable=_approvable(key)) for group in groups
-        ],
+        groups=[_group_out(group, state, approvable=_approvable(key)) for group in groups],
         available=bool(groups),
         reason="" if groups else await _why_empty(session, case_id, key, question),
     )
@@ -1884,8 +1882,7 @@ async def approve_reading_group(
     if question.key != classification.ACCOUNT_ROLE_QUESTION_KEY:
         raise HTTPException(
             http_status.HTTP_404_NOT_FOUND,
-            f"{key!r} is settled one reading at a time and one decision at a time, not by "
-            "approving a group.",
+            f"{key!r} is settled one reading at a time and one decision at a time, not by approving a group.",
         )
     try:
         approved = await classification_service.approve(session, case_id, group_key, by=actor)
@@ -3933,17 +3930,19 @@ async def draft_report(
             status_code=http_status.HTTP_409_CONFLICT,
             detail="Finalize the investigation before drafting the audit report.",
         )
-    # The auditor's penalty decision, checked for coherence before anything is
-    # generated. Nothing here proposes an amount or validates one against a
-    # schedule this platform does not hold - what it refuses is a report that
-    # would contradict itself: a penalty referred and not named, a figure with
-    # no reason behind it, or an amount sitting beside "not applicable".
-    complaint = report_service.check_penalty(
-        payload.penalty_position, payload.penalty_amount, payload.penalty_reason
-    )
-    if complaint:
-        raise HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail=complaint)
-
+    # The penalty is recorded, not demanded. Generating the report is the whole
+    # of what this button does, and the position defaults to "to be determined"
+    # - which is a real answer rather than a missing one. An auditor who has not
+    # settled the penalty yet is the ordinary case at the point a draft is
+    # wanted, and a screen that refused them a report until they had is a screen
+    # that gets a position picked to make it stop asking.
+    #
+    # A penalty that does not hold together - a referral naming no amount, an
+    # amount beside a position that is not one - is still stored exactly as the
+    # auditor gave it. What it does not do is reach the document: ``draft``
+    # withholds it and the field says which half does not hold. Refusing the
+    # whole report over it confused two things, and only one of them was ever
+    # about what a document says.
     extras = await service.report_extras(session, case_id)
     record = await report_service.draft(
         session,
@@ -3954,6 +3953,9 @@ async def draft_report(
         penalty_position=payload.penalty_position,
         penalty_amount=payload.penalty_amount,
         penalty_reason=payload.penalty_reason,
+    )
+    withheld = report_service.check_penalty(
+        record.penalty_position, record.penalty_amount, record.penalty_reason
     )
     await service.record_event(
         session,
@@ -3971,6 +3973,10 @@ async def draft_report(
             "penalty_position": record.penalty_position.value,
             "penalty_amount": str(record.penalty_amount) if record.penalty_amount is not None else "",
             "penalty_reason": record.penalty_reason,
+            # Said on the record where it happened, because a penalty an auditor
+            # set and a report that does not state it is exactly the kind of
+            # difference somebody asks about later.
+            **({"penalty_withheld": withheld} if withheld else {}),
         },
     )
     return report_service.to_out(record, finalized.version)

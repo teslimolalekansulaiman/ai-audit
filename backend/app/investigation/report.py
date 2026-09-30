@@ -373,7 +373,16 @@ def _penalty_text(penalty: dict) -> str:
     and put on the event log, and reached no block; a report exports its
     blocks, so an auditor could set a referral and download a document silent
     about it. Every part worked and the feature did not.
+
+    ``withheld`` is the third way this comes back empty, and it is the one that
+    used to be a 409. A referral with no amount, or an amount beside a position
+    that is not one, is a penalty that cannot be *stated* - but it is not a
+    reason to withhold the whole report, and the auditor's answer is still
+    theirs. So it is recorded on the row and on the event log, kept off the
+    document, and the field says which half does not hold.
     """
+    if penalty.get("withheld"):
+        return ""
     if not penalty.get("imposed"):
         return ""
 
@@ -690,28 +699,72 @@ def populate(
     """Fills the template, marking anything the case cannot supply."""
     snapshot = outcome.snapshot or {}
     overrides = outcome.overrides or []
+    # What a resolver has to say about why it produced nothing. A field left
+    # empty because the case never held it and one left empty because the
+    # drafter declined to state what it holds are different facts, and the
+    # auditor is owed the second one. Keyed by field source, so a template that
+    # points two fields at the same source gets the same sentence on both.
+    notes = extras.get("field_notes") or {}
     sections = []
     for section in template.sections or []:
         blocks = []
         for field in section.get("fields", []):
+            # A template is data, and it is the client's to replace. A field
+            # without a key is one no block can be stored under and no edit can
+            # ever reach, so it is left out rather than allowed to take the
+            # report down - the same answer this engine gives a register whose
+            # column it cannot bind. A missing label is survivable: the key is
+            # what the auditor is shown until somebody fixes the template.
+            key = str(field.get("key") or "").strip()
+            if not key:
+                continue
             source = field.get("source", "")
-            value = _resolve(source, case, snapshot, extras, overrides)
-            # The template's own guidance always wins; ours only fills a gap.
+            # The template's own guidance beats our generic prompt, and is in
+            # turn beaten by anything said about this particular draft - a
+            # resolver that raised, or a note explaining what was withheld.
             supplied = field.get("guidance", "")
+            try:
+                value = _resolve(source, case, snapshot, extras, overrides)
+                failed = ""
+            except Exception as error:  # noqa: BLE001 - see below
+                # One field the case could not answer must not cost the report.
+                #
+                # Every resolver reads the case, the outcome snapshot or the
+                # extras, and any of them can meet a shape it was not written
+                # for - a record from before a column existed, a template
+                # pointing at a source that has since been renamed. Before this,
+                # one such field returned a 500 and the auditor got no report at
+                # all, with nothing on the screen saying which field or why.
+                #
+                # So the field becomes one the auditor completes, carrying what
+                # went wrong. That is what NEEDS_AUDITOR_INPUT already means, and
+                # it is the same rule the rest of the engine follows: a
+                # limitation of the file is reported against the part it
+                # actually reached, never as a refusal to produce anything.
+                value = ""
+                failed = f"{type(error).__name__}: {error}"
+                logger.exception("report field %r could not be resolved from %r", key, source)
             if value:
                 state = FieldSource.POPULATED
                 guidance = supplied
             else:
                 state = FieldSource.NEEDS_AUDITOR_INPUT
-                guidance = supplied or (
-                    "The auditor writes this section."
-                    if source == "auditor"
-                    else "Not available from the case record - auditor input required."
+                guidance = (
+                    f"This field could not be filled from the case record ({failed}). "
+                    "Write it here, and tell whoever maintains the template."
+                    if failed
+                    else notes.get(source)
+                    or supplied
+                    or (
+                        "The auditor writes this section."
+                        if source == "auditor"
+                        else "Not available from the case record - auditor input required."
+                    )
                 )
             blocks.append(
                 {
-                    "key": field["key"],
-                    "label": field["label"],
+                    "key": key,
+                    "label": str(field.get("label") or key),
                     "value": value,
                     "source": state.value,
                     # Where the value would have come from, kept beside where it
@@ -734,10 +787,19 @@ def populate(
             # everything asked for arrived on time. The heading itself is the
             # assertion, so the heading goes.
             continue
+        # The same two rules the fields above follow, for the same reason. A
+        # section with no key is one no block inside it can be addressed under
+        # and no edit can reach, so it is left out; a missing title is
+        # survivable, and the key is what the auditor is shown until somebody
+        # fixes the template. Both used to be unguarded subscripts, which is a
+        # supplied template taking the whole report down.
+        section_key = str(section.get("key") or "").strip()
+        if not section_key:
+            continue
         sections.append(
             {
-                "key": section["key"],
-                "title": section["title"],
+                "key": section_key,
+                "title": str(section.get("title") or section_key),
                 "guidance": section.get("guidance", ""),
                 "blocks": blocks,
             }
@@ -882,8 +944,12 @@ def _narrative_concurrency() -> int:
 def check_penalty(position: PenaltyPosition, amount: Decimal | None, reason: str) -> str:
     """Whether the auditor's penalty decision holds together. Empty where it does.
 
-    Three refusals, and each is a shape that would put something untrue in a
-    report:
+    Three shapes, and each would put something untrue in a report. This used to
+    refuse the whole draft, which confused two questions: whether the penalty
+    can be *stated on a document* - it cannot - and whether the auditor may have
+    the report at all. The answer to the second is always yes, so what this
+    returns now withholds the penalty from the document and is shown on the
+    field, while the row and the event log keep the auditor's answer as given.
 
     * **Referred with no amount.** The report would say a penalty was referred
       and name none, which is a sentence the taxpayer cannot answer.
@@ -896,6 +962,9 @@ def check_penalty(position: PenaltyPosition, amount: Decimal | None, reason: str
     Nothing here checks the figure itself. There is no schedule in this platform
     to check it against, and inventing a ceiling to validate against would be
     exactly the fabrication the amount is carefully not.
+
+    Each sentence is written to be read by the auditor on the field it emptied,
+    so it says what does not hold rather than what was rejected.
     """
     if position is PenaltyPosition.REFERRED:
         if amount is None:
@@ -939,6 +1008,16 @@ async def draft(
     already holds. It is theirs: nothing here proposes an amount, and the
     platform has no schedule to check one against.
     """
+    # What the auditor said is stored as they said it; what the document states
+    # is a narrower question. A referral with no amount would put a sentence on
+    # a page that goes out and name no figure, and an amount beside "not
+    # applicable" contradicts the words next to it - so those are withheld from
+    # the document and not from the record. Refusing the draft over either was
+    # the previous answer, and it made settling the penalty a precondition of
+    # producing the report an auditor wanted in order to settle it.
+    withheld = check_penalty(penalty_position, penalty_amount, penalty_reason)
+    notes = (extras or {}).get("field_notes") or {}
+
     await ensure_default_template(session)
     key = template_key or DEFAULT_TEMPLATE_KEY
     template = await session.scalar(select(ReportTemplate).where(ReportTemplate.key == key))
@@ -969,10 +1048,24 @@ async def draft(
                 "position_label": PENALTY_POSITION_LABELS[penalty_position],
                 "amount": _money(penalty_amount),
                 "reason": penalty_reason.strip(),
+                "withheld": withheld,
             },
+            # The field says why it is empty, in the sentence ``check_penalty``
+            # already wrote, instead of the generic "auditor input required"
+            # that would read as the drafter having nothing to say about it.
+            "field_notes": {**notes, "report.penalty": withheld} if withheld else notes,
         },
     )
-    await _draft_narratives(case, outcome, sections)
+    # Offering a first draft of the prose is the one part of this that reaches
+    # outside the process, and it is the one part nothing depends on: a section
+    # it does not write is a section the auditor writes, which is the state it
+    # was already in. ``_draft_narratives`` already tolerates a single section
+    # failing; this is the same judgement applied to the step as a whole, so a
+    # model that cannot be reached costs the prose and not the report.
+    try:
+        await _draft_narratives(case, outcome, sections)
+    except Exception:  # noqa: BLE001 - see above
+        logger.exception("narrative drafting failed for case %s; the sections stand as populated", case.id)
 
     record = AuditReport(
         case_id=case.id,
