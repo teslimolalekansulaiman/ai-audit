@@ -66,6 +66,19 @@ ENGAGED_UNPLACED = article_50.UNPLACED
 RESCUED = "REACHED_WITH_EXCEPTION"
 #: The criteria never reached it, and no declared exclusion was named.
 ORDINARY = "NOT_ENGAGED"
+#: Taken out, and no exception the question states was named.
+#:
+#: Only reachable on a question that names any: where none are named, an
+#: exclusion has nothing to be placed under and RESCUED is the whole answer.
+#:
+#: It is neither of the two things it sits between, and that is why it exists.
+#: It is not RESCUED, because the question's own exceptions are what rescue a
+#: line and none of them was established - reading it as rescued offers a finding
+#: over a population whose defence nobody identified. And it is not one of the
+#: named exclusions, because which one applied is exactly what is not known.
+#: Counted, visible, and nothing to decide: the honest answer is that the line is
+#: out and the reading did not say under what.
+EXCLUDED_UNNAMED = "EXCLUDED_UNNAMED"
 #: Read, and the description did not say enough.
 UNCLEAR = "UNCLEAR"
 #: Nothing has read it.
@@ -75,6 +88,7 @@ _BUILT_IN_LABELS: dict[str, str] = {
     ENGAGED: "Worth looking at",
     ENGAGED_UNPLACED: article_50.UNPLACED_LABEL,
     RESCUED: "Reached by the criteria, but an exception applies",
+    EXCLUDED_UNNAMED: "Taken out, and no stated exception was named",
     ORDINARY: "Ordinary business input",
     UNCLEAR: "Could not determine",
     UNREAD: "Not yet read",
@@ -243,12 +257,18 @@ def label_for(key: str, question: Criteria | None = None, exclusions: dict[str, 
     return ""
 
 
-def key_of(reading: object | None, *, limbs: Collection[str] = ()) -> str:
+def key_of(reading: object | None, *, limbs: Collection[str] = (), excluded: Collection[str] = ()) -> str:
     """Which group one reading puts its rows in.
 
     The whole taxonomy, in one function, so there is one answer to it. A screen
     that derived this and a rule that derived it separately would disagree the
     first time either changed.
+
+    ``excluded`` is the same thing on the other side of the answer: what the
+    question declares as its named exceptions. It changes only one case - a line
+    the reading took out without naming which fact did it - and it changes it
+    from "an exception applies" to "no stated exception was named", which is the
+    difference between a defence somebody identified and one nobody did.
 
     ``limbs`` is what the question declares, not merely whether it declares
     any. A stored reading carrying a limb the question no longer states is the
@@ -279,16 +299,35 @@ def key_of(reading: object | None, *, limbs: Collection[str] = ()) -> str:
     named = getattr(reading, "disqualifier", "") or ""
     if named:
         return named
-    return RESCUED if label is Label.EXCLUDED else ORDINARY
+    if label is not Label.EXCLUDED:
+        return ORDINARY
+    # Excluded, and the question named no fact it could be filed under. Where the
+    # question declares none that is the whole answer and RESCUED says it. Where
+    # it declares several, the reading had names available and used none, so what
+    # is known is that the line is out and not why - which is a weaker statement
+    # than "an exception applies" and must not be shown as that one.
+    return RESCUED if not excluded else EXCLUDED_UNNAMED
 
 
-def kind_of(key: str, question: Criteria | None = None, kinds: dict[str, Kind] | None = None) -> Kind:
+def kind_of(
+    key: str,
+    question: Criteria | None = None,
+    kinds: dict[str, Kind] | None = None,
+    *,
+    limbs: Collection[str] | None = None,
+) -> Kind:
     """What sort of group a key is.
 
     ``kinds`` is consulted first and holds only keys a caller introduced. It is
     the other half of ``assemble``'s ``regroup``: a key this module never
     produced has no sort this module can derive, and the fallback below would
     read it as a declared exclusion and file it with the settled rows.
+
+    ``limbs`` overrides the question's, for the same reason :func:`assemble`
+    takes it: on rule 15 the limbs were established by a second question, and
+    without them a line placed under a limb falls past every branch below to the
+    exclusion fallback - which reads a population the article reaches as one it
+    does not.
     """
     if kinds and key in kinds:
         return kinds[key]
@@ -296,11 +335,24 @@ def kind_of(key: str, question: Criteria | None = None, kinds: dict[str, Kind] |
         return Kind.UNSETTLED
     if key == RESCUED:
         return Kind.RESCUED
+    if key == EXCLUDED_UNNAMED:
+        # Out, and nothing to argue: the auditor cannot ask the taxpayer about an
+        # exception the reading did not identify. ORDINARY makes it undecidable,
+        # which is the point - the whole defect this key exists for was a finding
+        # offered over a population nobody could name a defence for.
+        return Kind.ORDINARY
+    if key in article_50.relief_keys():
+        # The article's own reliefs. Reached and taken back out by something the
+        # provision itself states, which is a real argument to have with the
+        # taxpayer - so decidable, unlike the exclusions that say the article
+        # never reached the line at all.
+        return Kind.RESCUED
     if key == ORDINARY:
         return Kind.ORDINARY
     if key in (ENGAGED, ENGAGED_UNPLACED):
         return Kind.ENGAGED
-    if question is not None and key in question.limb_keys:
+    declared = question.limb_keys if limbs is None and question is not None else (limbs or ())
+    if key in declared:
         return Kind.ENGAGED
     # A declared exclusion. Ordinary for the purposes of a finding: the line is
     # out, and the heading says under what.
@@ -332,6 +384,8 @@ def assemble(
     exceptions: Callable[[str], str] | None = None,
     regroup: Callable[[str, object | None], str] | None = None,
     kinds: dict[str, Kind] | None = None,
+    limbs: Collection[str] | None = None,
+    order: Callable[[str], int] | None = None,
 ) -> list[Group]:
     """Every group this population makes, worst first.
 
@@ -354,13 +408,30 @@ def assemble(
     runs before the auditor's overrides - their answer about a row is always the
     last word. ``kinds`` says what the keys it introduces are, because nothing
     here can derive that either.
+
+    ``limbs`` overrides what the question declares, for the one case where the
+    limbs were established by a different question from the one being grouped.
+    Rule 15 is that case and it is not an edge: asking whether a line engages
+    Article 50 and asking which of its seven limbs it engages are two readings on
+    purpose, because bundling them into one reply is what stopped any reply
+    arriving. The limbs are merged back onto the engagement readings before they
+    get here; this is the caller saying which limbs those are, and without it
+    every line the second reading placed collapses into one heading.
+
+    ``order`` sorts the groups within a kind, for a caller whose headings have an
+    order of their own. Article 50's do - the provision states them (a) to (g) -
+    and reading them in the article's sequence is what lets an auditor check the
+    screen against the law. Absent, the groups sort worst-first, which is the
+    right default for headings that are populations rather than provisions.
     """
     overrides = overrides or {}
-    limbs = frozenset(question.limb_keys)
+    limbs = frozenset(question.limb_keys if limbs is None else limbs)
+    excluded = frozenset(question.keys)
+    rank = order or (lambda key: 0)
     collected: dict[str, list[Member]] = {}
 
     for member, reading in members:
-        key = key_of(reading, limbs=limbs)
+        key = key_of(reading, limbs=limbs, excluded=excluded)
         if regroup is not None:
             key = regroup(key, reading) or key
         override = overrides.get(member.row_id) if member.row_id is not None else None
@@ -388,17 +459,19 @@ def assemble(
         Group(
             key=key,
             label=label_for(key, question, exclusions) or key,
-            kind=kind_of(key, question, kinds),
+            kind=kind_of(key, question, kinds, limbs=limbs),
             members=tuple(rows),
             exception=exceptions(key) if exceptions else _exception_for(key),
             citation=citations(key) if citations else _citation_for(key),
         )
         for key, rows in collected.items()
     ]
-    # Worst first, then by what rides on it. An auditor works the population
-    # that costs the most, and a list ordered by whatever the file happened to
-    # be sorted by is a list nobody can start.
-    groups.sort(key=lambda g: (_RANK[g.kind], -abs(g.tax), -abs(g.amount), g.label))
+    # Worst first, then the caller's own order where it has one, then by what
+    # rides on it. An auditor works the population that costs the most, and a
+    # list ordered by whatever the file happened to be sorted by is a list nobody
+    # can start - except where the headings are a provision's own paragraphs, and
+    # then their order is the provision's.
+    groups.sort(key=lambda g: (_RANK[g.kind], rank(g.key), -abs(g.tax), -abs(g.amount), g.label))
     return groups
 
 
@@ -472,14 +545,29 @@ def divide(groups: list[Group], parent_key: str, kind_of_row: Callable[[Member],
 
 
 def _exception_for(key: str) -> str:
-    """What the provision says would take this group back out, where it says so."""
+    """What the provision says would take this group back out, where it says so.
+
+    A limb carries its own. A relief carries none: it *is* the exception, and a
+    heading that answered "what would take this back out" with itself would read
+    as though the population could be rescued twice.
+    """
     found = article_50.limb(key)
     return found.exception if found is not None else ""
 
 
 def _citation_for(key: str) -> str:
+    """The provision this group is, where it is one.
+
+    A relief cites the chapeau or the limb it qualifies rather than a provision
+    of its own, and Article 50 states them inside the paragraphs they qualify -
+    so the citation is the article, without a paragraph letter. Naming one would
+    be citing a provision the relief does not have.
+    """
     found = article_50.limb(key)
-    return found.citation if found is not None else ""
+    if found is not None:
+        return found.citation
+    given = article_50.relief(key)
+    return f"{article_50.INSTRUMENT}, {article_50.ARTICLE}" if given is not None else ""
 
 
 #: What may be decided about a group, by what sort of group it is.
@@ -494,14 +582,15 @@ def decidable(kind: Kind) -> bool:
 __all__ = [
     "ENGAGED",
     "ENGAGED_UNPLACED",
-    "ORDINARY",
-    "RESCUED",
-    "UNCLEAR",
-    "UNREAD",
+    "EXCLUDED_UNNAMED",
     "Group",
     "Kind",
     "Member",
+    "ORDINARY",
     "Override",
+    "RESCUED",
+    "UNCLEAR",
+    "UNREAD",
     "assemble",
     "decidable",
     "key_of",

@@ -55,6 +55,26 @@ const KINDS: Record<string, { label: string; tone: string }> = {
   UNSETTLED: { label: 'Not settled', tone: 'bg-violet-50 text-violet-700 ring-violet-200' },
 }
 
+/**
+ * The same four kinds, on a question that classifies rather than finds.
+ *
+ * "Reached by the criteria" over a group of revenue accounts is wrong in a way
+ * that matters: nothing reached them, they were read and placed, and there is no
+ * allegation anywhere on the card. The kinds still rank the work — what a
+ * comparison is waiting on first, what nobody could place next, what nothing
+ * reads last — and only the words change.
+ *
+ * Which question this is comes from the decisions it offers, not from any one
+ * group: a classification alleges nothing, so it offers none, and it is the only
+ * question that does. Reading it off a group's own flags would put one wording
+ * on the groups an auditor can act on and another on the groups they cannot.
+ */
+const CLASSIFYING: Record<string, { label: string; tone: string }> = {
+  ENGAGED: { label: 'Ready to confirm', tone: 'bg-amber-50 text-amber-800 ring-amber-200' },
+  ORDINARY: { label: 'Nothing compares against it', tone: 'bg-slate-100 text-slate-600 ring-slate-200' },
+  UNSETTLED: { label: 'Not placed', tone: 'bg-violet-50 text-violet-700 ring-violet-200' },
+}
+
 /** What each decision is called, and what pressing it does. */
 const DECISIONS: Record<string, { label: string; effect: string }> = {
   CONFIRM_FINDING: {
@@ -278,6 +298,7 @@ export function ReadingGroups({
           key={group.key}
           group={group}
           child={group.parent !== ''}
+          classifying={view.decisions.length === 0}
           decisions={view.decisions}
           caseId={caseId}
           number={number}
@@ -290,7 +311,7 @@ export function ReadingGroups({
 }
 
 function GroupCard({
-  group, decisions, caseId, number, question, onChanged, child = false,
+  group, decisions, caseId, number, question, onChanged, child = false, classifying = false,
 }: {
   group: ReadingGroup
   decisions: string[]
@@ -298,6 +319,8 @@ function GroupCard({
   number: string
   question: string
   onChanged: () => void
+  /** Whether this question classifies rather than finds. See {@link CLASSIFYING}. */
+  classifying?: boolean
   /** One of the kinds a limb divides into, rather than a population of its
    *  own. Indented under the heading it divides, and drawn a shade quieter,
    *  because the limb is the argument and the kind is the shape of it. */
@@ -305,7 +328,8 @@ function GroupCard({
 }) {
   const [open, setOpen] = useState(false)
   const [all, setAll] = useState(false)
-  const kind = KINDS[group.kind] ?? KINDS.UNSETTLED
+  const kind =
+    (classifying ? CLASSIFYING[group.kind] : undefined) ?? KINDS[group.kind] ?? KINDS.UNSETTLED
   const rows = all ? group.members : group.members.slice(0, SHOWN)
 
   return (

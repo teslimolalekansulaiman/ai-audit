@@ -51,9 +51,29 @@ looked at, which is what the rule always claimed to do and did not.
 
 from __future__ import annotations
 
-from ..ai.criteria import Criteria, Engager
+from ..ai.criteria import Criteria, Disqualifier, Engager
 from ..domain import article_50
 from .questions import DEDUCTIBILITY_QUESTION_KEY, LIMB_QUESTION_KEY, NON_BUSINESS_QUESTION_KEY
+
+#: The two facts that take a line out because Article 50 never reached it.
+#:
+#: Not the article's, and deliberately not kept with the article's: a line that
+#: is raw materials was not rescued by an exception, it was never the kind of
+#: expenditure the provision is about. Filing the two together would put a
+#: population with nothing to argue about under a heading that says there is an
+#: argument, which is how a screen comes to offer a finding over a warehouse full
+#: of stock.
+#:
+#: They sort after every key the article states - see `article_50.order_of` -
+#: because they are not provisions and must not read as though they were.
+NOT_REACHED_BUSINESS_INPUT = "A50N_BUSINESS_INPUT"
+NOT_REACHED_NOT_A_SUPPLY = "A50N_NOT_A_SUPPLY"
+
+#: What each reads on a heading. Held beside the keys, like the article's own.
+NOT_REACHED_LABELS: dict[str, str] = {
+    NOT_REACHED_BUSINESS_INPUT: "An ordinary input to what this business sells",
+    NOT_REACHED_NOT_A_SUPPLY: "Not consideration for a supply to this business",
+}
 
 #: The key a reading is filed under is re-exported above rather than defined
 #: here, so every module that already reads it from this one still can. It
@@ -80,12 +100,39 @@ DEDUCTIBILITY_QUESTION = Criteria(
         "to private use as to the business's."
     ),
     disqualifying=(
-        "The line describes something plainly consumed in making the supplies this business "
-        "sells - goods bought to resell, raw materials, the premises it trades from, plant, "
-        "equipment, utilities, or services bought in to deliver what it sells.",
-        "The line describes a payment that is not consideration for a supply to this business at "
-        "all - a tax, a duty, a penalty, a bank charge, a payroll item, a transfer. Say in the "
-        "reason what it appears to be.",
+        # The article's own three, transcribed in app.domain.article_50 and read
+        # from there. Each is a document the auditor asks the taxpayer for, which
+        # is why they are named rather than left as one heading: "an exception
+        # applies" over forty lines is one letter that has to ask for three
+        # different things.
+        *(Disqualifier(fact=given.text, key=given.key, stated=True) for given in article_50.RELIEFS),
+        # And the question's own two, which are not the article's and must not be
+        # filed among them. Neither says an exception rescued the expenditure;
+        # both say it is not the kind of expenditure Article 50 reaches at all.
+        #
+        # They were unnamed for as long as this question existed, and being
+        # unnamed is what put them under "reached by the criteria, but an
+        # exception applies" - a decidable heading offering to confirm a finding
+        # over a million and a half riyals of raw materials and utilities.
+        Disqualifier(
+            fact=(
+                "The line describes something plainly consumed in making the supplies this "
+                "business sells - goods bought to resell, raw materials, the premises it "
+                "trades from, plant, equipment, utilities, or services bought in to deliver "
+                "what it sells."
+            ),
+            key=NOT_REACHED_BUSINESS_INPUT,
+            stated=True,
+        ),
+        Disqualifier(
+            fact=(
+                "The line describes a payment that is not consideration for a supply to this "
+                "business at all - a tax, a duty, a penalty, a bank charge, a payroll item, a "
+                "transfer. Say in the reason what it appears to be."
+            ),
+            key=NOT_REACHED_NOT_A_SUPPLY,
+            stated=True,
+        ),
     ),
     #: No limbs. This question asks one thing and the limb is asked after it.
     #:

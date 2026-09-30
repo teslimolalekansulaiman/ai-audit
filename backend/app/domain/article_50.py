@@ -200,6 +200,107 @@ LIMBS: tuple[Limb, ...] = (
     ),
 )
 
+
+@dataclass(frozen=True, slots=True)
+class Relief:
+    """One thing the article itself says takes expenditure back out.
+
+    Three, and they are not interchangeable. The chapeau's re-supply exception
+    qualifies every limb; the statutory obligation qualifies (b) and (c) only;
+    the definition of a restricted vehicle qualifies (d), (e) and (f) and is not
+    really an exception at all - a vehicle outside the definition was never
+    reached by those limbs in the first place.
+
+    Named, because the name is what an auditor asks the taxpayer for. A
+    population under one heading of "an exception applies" is one letter that has
+    to ask for three different things; under these it is three letters, each
+    asking for the one document that would settle it - the re-supply invoices,
+    the obligation, the vehicle registration.
+
+    **None of them is answerable from a description alone, and most lines will
+    not carry one.** A purchase description does not say whether a law obliges
+    this employer to feed its staff, or how many people a van seats. Where the
+    line does say so it is filed here; where it does not, it stays under its limb
+    with the exception printed on the card, which is the argument the auditor
+    goes on to have. Filing a line here on no evidence would take it out of the
+    finding, and that is the direction a wrong answer must not fall.
+    """
+
+    key: str
+    label: str
+    #: What the classifier is asked, in the form it is asked in.
+    text: str
+    #: The paragraph letters this reaches. Empty where it reaches all of them.
+    #: Read onto the heading so an auditor can see the argument is not available
+    #: against every limb.
+    paragraphs: tuple[str, ...] = ()
+
+    @property
+    def reaches(self) -> str:
+        """Which limbs it is an answer to, in words. Empty where it is all of them."""
+        if not self.paragraphs:
+            return ""
+        named = ", ".join(f"({letter})" for letter in self.paragraphs)
+        return f"an answer against {named} only"
+
+
+#: The article's own reliefs, in the order the article states them.
+#:
+#: The chapeau first because it qualifies everything below it, then the two the
+#: limbs state for themselves.
+RELIEFS: tuple[Relief, ...] = (
+    Relief(
+        key="A50X_RESUPPLY",
+        label="Re-supplied as a taxable supply",
+        text=(
+            "The line itself says the goods or services were bought to be supplied on - bought "
+            "for resale, for hire out, or to be provided to a customer as part of what this "
+            "business sells. The chapeau allows the deduction where they are re-supplied as "
+            "taxable supplies. Name this only where the line says so; a purchase that merely "
+            "could be resupplied is not one that was."
+        ),
+    ),
+    Relief(
+        key="A50X_STATUTORY",
+        label="Provided under a statutory obligation",
+        text=(
+            "The line itself says the service was provided to employees because a law in force "
+            "in the Kingdom requires this employer to provide it - compulsory medical cover, "
+            "meals a labour regulation obliges an employer to supply at the workplace. Name this "
+            "only where the line says so. Whether an obligation exists is a fact about the "
+            "employer and is not in a purchase description, so on most lines the right answer is "
+            "that it engages and the obligation is what the auditor asks about."
+        ),
+        paragraphs=("b", "c"),
+    ),
+    Relief(
+        key="A50X_NOT_RESTRICTED",
+        label="Not a restricted vehicle as defined",
+        text=(
+            "The line itself says the vehicle is outside the definition - it carries more than "
+            "ten persons, or it is heavy equipment, an emergency vehicle, held for re-supply, or "
+            "used exclusively for the activity and not available for private use. A bus, an "
+            "ambulance, a crane, a forklift. Name this only where the line says so: seating and "
+            "private availability are not in a description, and a vehicle nobody can place stays "
+            "under its limb."
+        ),
+        paragraphs=("d", "e", "f"),
+    ),
+)
+
+_RELIEFS_BY_KEY: dict[str, Relief] = {relief.key: relief for relief in RELIEFS}
+
+
+def relief(key: str) -> Relief | None:
+    """One relief by its key, or nothing for a key that is not one."""
+    return _RELIEFS_BY_KEY.get(key)
+
+
+def relief_keys() -> tuple[str, ...]:
+    """Every relief's key, in the article's order."""
+    return tuple(item.key for item in RELIEFS)
+
+
 #: Where a line engages the article and no limb could be established.
 #:
 #: Not a limb, and named so that it can never be mistaken for one. It is where
@@ -309,12 +410,44 @@ def limb(key: str) -> Limb | None:
     return _BY_KEY.get(key)
 
 
+#: Every key this article can produce, in the order the article states them:
+#: the seven limbs, then the line that engages without one, then the three
+#: reliefs. What an auditor reads down the screen is then the provision's own
+#: sequence rather than whichever population happened to be largest.
+_ORDER: dict[str, int] = {
+    **{item.key: index for index, item in enumerate(LIMBS)},
+    UNPLACED: len(LIMBS),
+    **{item.key: len(LIMBS) + 1 + index for index, item in enumerate(RELIEFS)},
+}
+
+
+def order_of(key: str) -> int:
+    """Where this key sits in the article's own sequence.
+
+    A key the article does not state sorts after every key it does, rather than
+    among them: the (g) kinds, the residuals and whatever a later question
+    introduces are not provisions and must not be interleaved with provisions.
+    """
+    return _ORDER.get(key, len(_ORDER))
+
+
 def label_for(key: str) -> str:
-    """What a group heading reads, for any key this module can produce."""
+    """What a group heading reads, for any key this module can produce.
+
+    Limbs, the residual, and the reliefs. A relief carries which limbs it answers
+    where it does not answer all of them: "Provided under a statutory obligation"
+    over a population that includes a vehicle line would be a defence the article
+    does not give against (d).
+    """
     if key == UNPLACED:
         return UNPLACED_LABEL
     found = _BY_KEY.get(key)
-    return found.label if found is not None else ""
+    if found is not None:
+        return found.label
+    given = _RELIEFS_BY_KEY.get(key)
+    if given is None:
+        return ""
+    return f"{given.label} - {given.reaches}" if given.reaches else given.label
 
 
 def keys() -> tuple[str, ...]:
@@ -326,22 +459,27 @@ __all__ = [
     "ARTICLE",
     "CHAPEAU",
     "INSTRUMENT",
+    "Kind",
     "LIMBS",
+    "Limb",
     "NON_BUSINESS_KINDS",
     "NON_BUSINESS_LIMB",
     "NON_BUSINESS_OTHER",
     "NON_BUSINESS_OTHER_LABEL",
+    "RELIEFS",
     "RESTRICTED_VEHICLE",
     "RESUPPLY_EXCEPTION",
+    "Relief",
     "SOURCE",
     "UNPLACED",
     "UNPLACED_LABEL",
-    "Kind",
-    "Limb",
     "keys",
     "kind",
     "kind_keys",
     "kind_label",
     "label_for",
     "limb",
+    "order_of",
+    "relief",
+    "relief_keys",
 ]

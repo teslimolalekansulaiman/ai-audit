@@ -556,12 +556,32 @@ async def groups(
             )
         )
 
+    # The limbs, the order and the headings for the keys this module's own
+    # question introduces. Rule 15 is the one question whose limbs were
+    # established by a second reading rather than declared on the question being
+    # grouped, and without saying so here every line the second reading placed
+    # under one of Article 50's seven paragraphs collapses into a single heading -
+    # which is what it did.
+    placed: tuple[str, ...] | None = None
+    sequence = None
+    if question.label == DEDUCTIBILITY_QUESTION.label:
+        from .deductibility import NOT_REACHED_LABELS
+
+        placed = LIMB_QUESTION.limb_keys
+        # The article's own order, so the screen reads (a) to (g) as the
+        # provision states them rather than largest-first. Everything the article
+        # does not state sorts after everything it does.
+        sequence = article_50.order_of
+        labels = {**NOT_REACHED_LABELS, **(labels or {})}
+
     groups = reading_groups.assemble(
         question,
         members,
         overrides=overrides,
         regroup=regroup,
         kinds=kinds,
+        limbs=placed,
+        order=sequence,
         # Where `assemble` looks for the heading of a key it did not produce
         # itself. Named for rule 22's exclusions, which were the first such keys.
         exclusions=labels,
