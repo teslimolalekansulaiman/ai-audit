@@ -683,6 +683,59 @@ async def classification_view(session, case_id):
     return (await _cards(session, case_id, (classification(),)))[0]
 
 
+async def outstanding(session, case_id) -> int:
+    """Every decision this case's readings are waiting on, as one number.
+
+    What the Readings section is for, counted across all of it. It used to be
+    two of its queues added together - the purchase descriptions and the bank
+    deposits - which was right when those were the only two panels and wrong
+    the moment rule 16, the two import regimes and the chart of accounts joined
+    them. A badge reading 4 over 4 purchase descriptions and 118 unclassified
+    accounts is not a small error: it is the false pass this engine exists to
+    refuse, arriving as a reassurance.
+
+    Counted through :func:`_outstanding`, which is the same routing the cards
+    go through, so the number beside the section and the numbers inside it
+    cannot disagree.
+
+    Deduplicated by question and population together. Neither is an identity on
+    its own - rule 15 asks one question of the purchase register and of the
+    chart of accounts, and rules 24 and 26 ask it of two different import
+    regimes - so a queue counted by key alone would be counted twice or once
+    depending on which rule reached it first.
+    """
+    seen: set[tuple[str, str]] = set()
+    total = 0
+    for rule in (*rules(), classification()):
+        for question in rule.questions:
+            key = (question.key, question.population.key if question.population else "")
+            if key in seen:
+                continue
+            seen.add(key)
+            total += await _outstanding(session, case_id, question)
+    return total
+
+
+async def _outstanding(session, case_id, question) -> int:
+    """How many decisions one question is waiting on, whichever way it counts.
+
+    The single place the three counting regimes are chosen between. Rule 22's
+    deposits and its counterparties each keep a count of their own - a deposit
+    reading that names an account nobody has established is outstanding even
+    though the reading itself is agreed, which no generic tally would know -
+    and everything else goes through the reading service. A second copy of this
+    branch is how two screens come to report different numbers for one queue.
+    """
+    from . import coherence, counterparty, deductibility, reading_service, receipts_service
+
+    if question.key == COUNTERPARTY_QUESTION_KEY:
+        return await counterparty.pending(session, case_id)
+    if question.population is None:
+        return await receipts_service.pending(session, case_id)
+    criteria = await _criteria(session, case_id, question.key, coherence, deductibility)
+    return await reading_service.pending(session, case_id, criteria, question.population)
+
+
 async def _cards(session, case_id, cards) -> list:
     """Whatever was asked for, with the counts each of its questions carries."""
     from . import coherence, counterparty, deductibility, reading_service, receipts_service
@@ -699,19 +752,19 @@ async def _cards(session, case_id, cards) -> list:
                 # which both of rule 22's questions answer the same way.
                 traced = await counterparty.view(session, case_id)
                 held = {"wordings": [{"key": row.key} for row in traced.traced]}
-                outstanding = await counterparty.pending(session, case_id)
+                waiting = await _outstanding(session, case_id, question)
                 absent = traced.reason or "No bank statement is attached to this case."
             elif question.population is None:
                 # A question with a service of its own. Rule 22's deposits
                 # carry accounts and a regime the generic runner knows nothing
                 # about, so it keeps its own view and its own count.
                 held = await receipts_service.view(session, case_id)
-                outstanding = await receipts_service.pending(session, case_id)
+                waiting = await _outstanding(session, case_id, question)
                 absent = "No bank statement is attached to this case."
             else:
                 criteria = await _criteria(session, case_id, question.key, coherence, deductibility)
                 held = await reading_service.view(session, case_id, criteria, question.population)
-                outstanding = await reading_service.pending(session, case_id, criteria, question.population)
+                waiting = await _outstanding(session, case_id, question)
                 absent = question.population.absent
             wordings = held.get("wordings") or []
             asked.append(
@@ -727,7 +780,7 @@ async def _cards(session, case_id, cards) -> list:
                     population_key=question.population.key if question.population is not None else "",
                     available=bool(wordings),
                     unavailable_reason="" if wordings else absent,
-                    awaiting=outstanding,
+                    awaiting=waiting,
                     settled=sum(1 for row in wordings if row.get("confirmed")),
                     answers=[
                         S.ReadingAnswer(value=a.value, label=a.label, effect=a.effect)

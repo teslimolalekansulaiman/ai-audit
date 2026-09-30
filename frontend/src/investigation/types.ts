@@ -1968,6 +1968,16 @@ export interface GroupApproved {
 export interface PendingDecisions {
   purchaseDescriptions: number
   bankDeposits: number
+  /**
+   * Every reading queue on this case, the two above among them.
+   *
+   * What a screen adds up. Their sum used to be, which meant a case with four
+   * purchase descriptions outstanding and a hundred and eighteen unclassified
+   * accounts showed 4 — and the control that runs the investigation now states
+   * this number before running, so an understated one is a reassurance the file
+   * does not support.
+   */
+  readings: number
 }
 
 /** One check a round run now would report differently. */

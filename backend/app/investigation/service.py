@@ -44,6 +44,7 @@ from . import (
     next_action,
     pending_round,
     progress,
+    readings,
     reassessment,
     receipts_service,
 )
@@ -315,11 +316,18 @@ async def summary(session: AsyncSession, case_id: uuid.UUID) -> S.InvestigationS
         rounds=rounds,
         latest_round=rounds[-1].round_number if rounds else None,
         readiness=_readiness(available, bool(evidence), len(unassigned), awaiting),
-        # Counted here rather than on the panels alone. Both are model-free by
-        # construction, so drawing them on every summary costs a query each.
+        # Counted here rather than on the panels alone. Model-free by
+        # construction, so drawing them on every summary costs queries and
+        # never a model call.
+        #
+        # ``readings`` is the whole of what the Readings section is waiting on
+        # and the two named queues are inside it. It is counted through the
+        # readings module, which is where the screen's own counts come from, so
+        # the number on the chip and the numbers under it cannot disagree.
         pending_decisions=S.PendingDecisions(
             purchase_descriptions=await deductibility_service.pending(session, case_id),
             bank_deposits=await receipts_service.pending(session, case_id),
+            readings=await readings.outstanding(session, case_id),
         ),
         # The last round from the list already loaded, rather than a second
         # query for the same row: it carries the id and the start time, which

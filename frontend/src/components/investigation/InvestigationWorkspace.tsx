@@ -16,8 +16,11 @@ import { RoundProgressModal } from './RoundProgressModal'
 import { DataDocumentsTab } from './DataDocumentsTab'
 import { FindingsTab } from './FindingsTab'
 import { JourneyStrip } from './JourneyStrip'
+import { ReadingsTab } from './ReadingsTab'
 import { ReportTab } from './ReportTab'
 import { RequestTracking } from './RequestTracking'
+import { RoundPending } from './RoundPending'
+import { RunInvestigation } from './RunInvestigation'
 import { TaxpayerCorrespondenceTab } from './TaxpayerCorrespondenceTab'
 
 interface Props {
@@ -216,10 +219,15 @@ export function InvestigationWorkspace({
   // round 2. In round 1 the whole tracking surface is absent rather than empty.
   const hasRequests = (evidence?.requests.length ?? 0) > 0
 
-  /** Every decision waiting on the auditor under Documents, as one number. */
-  const decisionsWaiting =
-    (summary.pendingDecisions?.purchaseDescriptions ?? 0) +
-    (summary.pendingDecisions?.bankDeposits ?? 0)
+  /**
+   * Every decision waiting on the auditor under Documents, as one number.
+   *
+   * Counted by the server across every reading queue, not added up here from
+   * two of them: the chart of accounts, rule 16's coherence and both import
+   * regimes are queues too, and a badge that left them out reported 4 over a
+   * hundred and twenty-two outstanding decisions.
+   */
+  const decisionsWaiting = summary.pendingDecisions?.readings ?? 0
 
   return (
     <div className="space-y-4">
@@ -234,11 +242,11 @@ export function InvestigationWorkspace({
             // in the meantime - which reads as the file being thin rather
             // than as work nobody was given.
             //
-            // It pointed at Documents, because that is where the panels sat.
-            // They are checks against named rules, so they now live on
-            // Analysis > Readings, and a badge left behind would send an
-            // auditor to the screen that no longer holds them.
-            const waiting = entry.key === 'analysis' ? decisionsWaiting : 0
+            // Documents, because the readings are settled there now: they are
+            // the last thing established about a file and the first thing the
+            // analysis reads. A badge on Analysis would send an auditor past
+            // the work to the screen that is waiting on it.
+            const waiting = entry.key === 'documents' ? decisionsWaiting : 0
             return (
               <button
                 key={entry.key}
@@ -318,11 +326,16 @@ export function InvestigationWorkspace({
           know to reach what changed. */}
       {tab === 'documents' ? (
         <div className="space-y-5">
+          {/* The count sits on Readings for the same reason it sits on this
+              tab: without it, the only way to discover sixty-seven outstanding
+              decisions is to open the section holding them, which is the thing
+              you would have to already know about. */}
           <SectionChips
             label="Document sections"
             sections={DOCUMENT_SECTIONS}
             active={documentSection}
             onSelect={setDocumentSection}
+            waiting={{ readings: decisionsWaiting }}
           />
 
           {documentSection === 'correspondence' ? (
@@ -351,6 +364,26 @@ export function InvestigationWorkspace({
               onDrafted={goToCorrespondence}
               key={`completeness:${reload}`}
             />
+          ) : documentSection === 'readings' ? (
+            /* The last thing done to a file, and the handoff out of this tab.
+               What the model read is on the screen, the auditor settles it, and
+               the button at the bottom runs the investigation against what they
+               settled - which is the order that stops a first round reporting
+               "could not classify" over work nobody had been given yet. */
+            <div className="space-y-4">
+              {summary.pendingRound ? (
+                <RoundPending pending={summary.pendingRound} isRunning={isRunning}
+                              onRunRound={() => void runRound('ENHANCED')} />
+              ) : null}
+              <ReadingsTab caseId={caseId} onRefresh={refresh} />
+              <RunInvestigation
+                waiting={decisionsWaiting}
+                hasRounds={hasRounds}
+                readiness={summary.readiness}
+                isRunning={isRunning}
+                onRunRound={() => void runRound(hasRounds ? 'ENHANCED' : 'INITIAL')}
+              />
+            </div>
           ) : (
             /* What arrived, in the order it arrives in: the files, then the
                email that came with them. Nothing else on this tab - the
@@ -373,7 +406,6 @@ export function InvestigationWorkspace({
           round={viewingRound ?? null}
           section={section}
           onSelectSection={setSection}
-          decisionsWaiting={decisionsWaiting}
           pendingRound={summary.pendingRound}
           isRunning={isRunning}
           //: The same call Received documents makes, from the screens where the

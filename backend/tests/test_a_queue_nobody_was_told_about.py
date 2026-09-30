@@ -199,7 +199,15 @@ class TestTheSummaryCarriesIt:
 
     async def test_a_case_with_nothing_attached_is_waiting_on_nothing(self, client, case_id):
         got = (await client.get(f"/api/cases/{case_id}/investigation/summary")).json()
-        assert got["pending_decisions"] == {"purchase_descriptions": 0, "bank_deposits": 0}
+        assert got["pending_decisions"] == {
+            "purchase_descriptions": 0,
+            "bank_deposits": 0,
+            # Every queue, not these two added up. The badge and the control
+            # that runs the investigation both state this number, and the two
+            # named above are inside it - see
+            # ``test_the_readings_are_settled_before_the_round``.
+            "readings": 0,
+        }
 
     async def test_an_unread_register_reaches_the_summary(self, client, case_id, pack):
         """The number an auditor sees before they have gone looking for it."""

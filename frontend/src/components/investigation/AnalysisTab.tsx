@@ -7,7 +7,6 @@ import type {
 } from '../../investigation/types'
 import { StateNotice } from '../StateNotice'
 import { AnalysisOverview } from './AnalysisOverview'
-import { ReadingsTab } from './ReadingsTab'
 import { RoundPending } from './RoundPending'
 import { SectionChips } from './primitives'
 import { InvestigationSection } from './InvestigationSection'
@@ -30,7 +29,6 @@ export function AnalysisTab({
   round,
   section,
   onSelectSection,
-  decisionsWaiting = 0,
   pendingRound,
   isRunning = false,
   onRunRound,
@@ -46,17 +44,15 @@ export function AnalysisTab({
   round: number | null
   section: AnalysisSectionKey
   onSelectSection: (section: AnalysisSectionKey) => void
-  //: Decisions the Readings section is waiting on, counted by the summary so
-  //  the chip, the tab badge and the panels cannot disagree.
-  decisionsWaiting?: number
   /** Decisions already made that no round has taken up, from the same summary
    *  and for the same reason. The sections that collect those decisions are
    *  the sections that have to say a round is owed on them. */
   pendingRound?: PendingRound
   isRunning?: boolean
-  /** Runs one, from the screen where the work was done. The button lived under
-   *  Received documents beside the file uploads, which is two tabs from
-   *  anywhere a reading is settled. */
+  /** Runs one, from the screen that is reporting on the last one. The
+   *  investigation is started from the end of Documents, once the readings it
+   *  consumes are settled; this is the re-run offered where a screen has just
+   *  said its figures are behind the auditor's decisions. */
   onRunRound?: () => void
   hasRounds: boolean
   //: For the document picker behind "ask for a document" on an issue. The
@@ -135,7 +131,6 @@ export function AnalysisTab({
         sections={ANALYSIS_SECTIONS}
         active={section}
         onSelect={onSelectSection}
-        waiting={{ readings: decisionsWaiting }}
       />
 
       {error ? <StateNotice tone="error" title="Could not load" message={error} /> : null}
@@ -150,21 +145,6 @@ export function AnalysisTab({
         validation
           ? <ValidationTab caseId={caseId} round={round} view={validation} />
           : <StateNotice tone="loading" title="Loading" message="Fetching the checks." />
-      ) : null}
-
-      {/* Between the checks and the comparisons: several of both wait on these
-          before they can conclude, and an auditor who has not settled them
-          reads NOT_RUN as a thin file rather than as an unanswered question. */}
-      {section === 'readings' ? (
-        <div className="space-y-4">
-          {/* Above the rules rather than below them. It is the answer to "I
-              pressed the buttons, now what?", and an answer under sixty-seven
-              rows is an answer nobody reaches. */}
-          {pendingRound ? (
-            <RoundPending pending={pendingRound} onRunRound={onRunRound} isRunning={isRunning} />
-          ) : null}
-          <ReadingsTab caseId={caseId} onRefresh={onRefresh} />
-        </div>
       ) : null}
 
       {section === 'reconciliation' ? (

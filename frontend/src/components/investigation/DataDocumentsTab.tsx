@@ -247,12 +247,14 @@ export function DataDocumentsTab({
         account in the books is for. Three questions about the file itself, in
         the order they have to be answered, and none of them guessed at.
 
-        What a purchase description means and what a deposit actually is used
-        to sit here too, and that is why they went unanswered: this screen is
-        where an auditor comes to put a spreadsheet on the case, so a judgement
-        parked at the bottom of it reads as part of the upload. They are checks
-        against named rules, and they live on Analysis > Readings with the rule
-        and the article that ask for them.
+        What a purchase description means and what a deposit actually is are the
+        same kind of question and are settled on Readings, the last section of
+        this tab, with the rule and the article that ask for them. They were at
+        the bottom of this screen once, without any of that, and went
+        unanswered: this is where an auditor comes to put a spreadsheet on the
+        case, so a bare judgement parked under the uploads reads as part of the
+        upload. What is here is what the file itself declares; what it means is
+        a section of its own, and the investigation runs from the end of it.
       */}
       <ColumnMapping caseId={caseId} onSettled={onRefresh} />
       <AccountRoles caseId={caseId} onSettled={onRefresh} />

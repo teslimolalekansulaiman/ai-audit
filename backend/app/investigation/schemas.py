@@ -393,16 +393,16 @@ class ReadingsView(Model):
 
 
 class PendingDecisions(Model):
-    """What is waiting on the auditor, by queue.
+    """What is waiting on the auditor before an investigation is worth running.
 
     Here because the panels that hold these decisions each drew their own count
     and drew it nowhere else, so the only way to learn that sixty-seven
     descriptions were waiting was to scroll to the panel holding them. A queue
-    nobody is told about is a queue nobody works, and the checks behind these
-    two report `NOT_RUN` for as long as it goes unworked - which reads on the
-    screen as a limitation of the file rather than as a task.
+    nobody is told about is a queue nobody works, and the checks behind them
+    report `NOT_RUN` for as long as it goes unworked - which reads on the screen
+    as a limitation of the file rather than as a task.
 
-    Both counts include what nothing has read yet. Unread and read-but-unagreed
+    Every count includes what nothing has read yet. Unread and read-but-unagreed
     are different states of one thing: a decision the check needs and does not
     have.
     """
@@ -411,10 +411,22 @@ class PendingDecisions(Model):
     purchase_descriptions: int = 0
     #: Distinct bank deposit wordings with no agreed reading.
     bank_deposits: int = 0
+    #: Every reading queue on this case, the two above among them: rule 16's
+    #: coherence, both import regimes, the chart of accounts and the bank
+    #: counterparties as well.
+    #:
+    #: The two fields above are kept because they name the queues an auditor
+    #: recognises, and they are no longer what a screen adds up. Their sum was
+    #: the badge and the section chip, which meant a case with four purchase
+    #: descriptions outstanding and a hundred and eighteen unclassified accounts
+    #: showed 4 - and the run control now states this number before running, so
+    #: an understated one is a reassurance the file does not support.
+    readings: int = 0
 
     @property
     def total(self) -> int:
-        return self.purchase_descriptions + self.bank_deposits
+        """Everything outstanding. The two named queues are inside it, not beside."""
+        return self.readings
 
 
 class RoundChangeOut(Model):

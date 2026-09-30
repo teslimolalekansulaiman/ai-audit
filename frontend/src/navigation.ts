@@ -20,7 +20,7 @@ export const INVESTIGATION_TABS = [
 ] as const
 
 /**
- * Documents holds three sections, in the order the work happens.
+ * Documents holds four sections, in the order the work happens.
  *
  * An audit starts by asking: an email goes to the taxpayer saying what is
  * required and enclosing the schedule they are to fill in. What comes back is
@@ -32,11 +32,24 @@ export const INVESTIGATION_TABS = [
  * other. Three things asked and one returned, or a schedule that came back
  * with two columns gone, are both visible only by holding the two sections
  * either side of it together, and every auditor was doing that from memory.
+ *
+ * The fourth is what the file's own words mean, and it is last because it is
+ * the last thing done to a file before anything is concluded from it. It sat
+ * under Analysis, which put it after the work that consumes it: the checks and
+ * the comparisons decline until these are settled, so an auditor ran an
+ * investigation, read a screen of "could not classify", went two levels down
+ * to settle the readings, and ran again. The second run was the real one and
+ * the first was a guaranteed under-report.
+ *
+ * So the whole tab is now one activity - get the file in, and establish what is
+ * in it - and the investigation runs from the end of it, against settled
+ * inputs. Which is the order an audit actually runs in.
  */
 export const DOCUMENT_SECTIONS = [
   { key: 'correspondence', label: 'Correspondence to taxpayer' },
   { key: 'received', label: 'Received documents' },
   { key: 'completeness', label: 'Completeness' },
+  { key: 'readings', label: 'Readings' },
 ] as const
 
 /**
@@ -55,12 +68,15 @@ export const FINDINGS_SECTIONS = [
 ] as const
 
 /**
- * Analysis holds four visible sections at a second level, and one hidden.
+ * Analysis holds three visible sections at a second level, and one hidden.
  *
  * They are sections rather than tabs because they are one activity seen at
- * different depths: what the files support, what the file's own words mean,
- * what reconciles, and what all of it adds up to as issues. Investigation is
- * last because it consumes the others.
+ * different depths: what the files support, what reconciles, and what all of it
+ * adds up to as issues. Investigation is last because it consumes the others.
+ *
+ * All three read; none of them asks. What the file's own words mean is settled
+ * on Documents, before a round runs, because every section here declines until
+ * it has been - see DOCUMENT_SECTIONS.
  */
 export const ANALYSIS_SECTIONS = [
   // Hidden, not removed. The section still builds and still renders if
@@ -69,14 +85,6 @@ export const ANALYSIS_SECTIONS = [
   // that it is not wanted on screen is a lighter one than that.
   { key: 'overview', label: 'Overview', hidden: true },
   { key: 'validation', label: 'Validation' },
-  // Between the checks and the comparisons, because that is where it sits in
-  // the work: several rules cannot conclude until somebody has settled what
-  // the file's own words mean, and until they do those rules report what they
-  // could not classify rather than a result. It lived under Received documents
-  // beside the file uploads, which is where an auditor looks for a spreadsheet
-  // and not for a decision - so the decisions went unmade and the checks that
-  // needed them reported NOT_RUN into an empty room.
-  { key: 'readings', label: 'Readings' },
   { key: 'reconciliation', label: 'Reconciliation' },
   { key: 'investigation', label: 'Investigation' },
   // A second presentation of the five above, added beside them rather than
