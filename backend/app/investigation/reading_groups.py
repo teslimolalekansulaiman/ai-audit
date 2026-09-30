@@ -90,7 +90,10 @@ class Kind(StrEnum):
     business inputs, and nothing to disregard about a group nobody has read.
     """
 
-    #: The criteria reached it. This is the population a finding would be about.
+    #: The criteria reached it. This is the population a finding would be about -
+    #: or, on a question that raises none, the population something is waiting on:
+    #: the accounts a comparison will read once an auditor has confirmed them.
+    #: Either way it is what the auditor works first, which is what this ranks.
     ENGAGED = "ENGAGED"
     #: The criteria reached it and an exception took it out. Worth reading,
     #: never a finding - and deliberately not filed with the ordinary rows.
