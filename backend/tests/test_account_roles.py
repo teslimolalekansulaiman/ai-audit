@@ -493,17 +493,33 @@ class TestTheDatabaseAndTheCodeAgree:
         is created once with the roles that existed then, and each role added
         since is one ``ADD VALUE``. Read from the files rather than listed here,
         because a list here is the same thing that drifted.
+
+        Two shapes, because both exist and neither is going to be rewritten as
+        the other: a migration adding one role writes it into the statement, and
+        one adding several declares the pairs and loops. The first is found in
+        the text and the second by importing the module, and a migration using
+        neither shape is a migration this does not see - which is why the test
+        below pins the shape rather than trusting it.
         """
+        import importlib.util
         import re
         from pathlib import Path
 
         versions = Path(__file__).resolve().parents[1] / "alembic" / "versions"
         pattern = re.compile(r"ALTER TYPE account_role ADD VALUE[^']*'([A-Z_]+)'")
-        return {
-            role
-            for path in versions.glob("*.py")
-            for role in pattern.findall(path.read_text(encoding="utf-8"))
-        }
+        found: set[str] = set()
+        for path in sorted(versions.glob("*.py")):
+            source = path.read_text(encoding="utf-8")
+            if "account_role" not in source:
+                continue
+            found |= set(pattern.findall(source))
+            spec = importlib.util.spec_from_file_location(f"migration_{path.stem}", path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            found |= {
+                value for enum_name, value in getattr(module, "_VALUES", ()) if enum_name == "account_role"
+            }
+        return found
 
     def test_the_migrations_declare_exactly_the_roles_the_engine_has(self):
         """Two lists of the same thing, and the enum cannot be edited in place.
@@ -525,8 +541,13 @@ class TestTheDatabaseAndTheCodeAgree:
         """The shape of the growth, pinned so the next one follows it. Rewriting
         the type would take a lock on every column using it and would have to
         be done on a live database; appending a value does not."""
-        assert "VAT_ADJUSTMENTS" in self._added_later()
+        later = self._added_later()
+        assert "VAT_ADJUSTMENTS" in later
         assert "VAT_ADJUSTMENTS" not in set(self._migration_0046()._ROLES)
+
+        # And the other shape: several roles declared as pairs and looped over.
+        assert "EMPLOYEE_RECEIVABLES" in later
+        assert "EMPLOYEE_RECEIVABLES" not in set(self._migration_0046()._ROLES)
 
     def test_the_sources_agree_too(self):
         assert set(self._migration_0046()._SOURCES) == {source.value for source in RoleSource}

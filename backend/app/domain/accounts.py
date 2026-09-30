@@ -68,6 +68,12 @@ class AccountRole(StrEnum):
     REVENUE_TRADING = "REVENUE_TRADING"
     REVENUE_OTHER = "REVENUE_OTHER"
     REVENUE_CONTRA = "REVENUE_CONTRA"
+    #: Goods that came back, as the books carry them on the stock side. A
+    #: child of the contra above because it is one, and separate because the
+    #: comparison of stock released against supplies declared needs the
+    #: returns that went back into the warehouse rather than the discount
+    #: allowed on an invoice.
+    SALES_RETURNS_INVENTORY = "SALES_RETURNS_INVENTORY"
 
     # --- the tax itself
     VAT_OUTPUT = "VAT_OUTPUT"
@@ -77,21 +83,58 @@ class AccountRole(StrEnum):
     VAT_ADJUSTMENTS = "VAT_ADJUSTMENTS"
     VAT_SUSPENSE = "VAT_SUSPENSE"
     WITHHOLDING_TAX = "WITHHOLDING_TAX"
+    #: Zakat and income tax. Not VAT, and the reason the distinction is worth a
+    #: role of its own: an account called ضريبة that is not the tax under audit
+    #: has to be somewhere the VAT comparisons will not read it.
+    ZAKAT_AND_INCOME_TAX = "ZAKAT_AND_INCOME_TAX"
 
     # --- what things cost
     COST_OF_SALES = "COST_OF_SALES"
     EXPENSE_OPERATING = "EXPENSE_OPERATING"
     EXPENSE_BLOCKED = "EXPENSE_BLOCKED"
+    #: What the business gave away rather than consumed. A role of its own
+    #: because a whole audit rule is about it and nothing else: the books are
+    #: asked whether they contain gifts or samples, and an account name is the
+    #: only place a trial balance ever answers that.
+    GIFTS_AND_SAMPLES = "GIFTS_AND_SAMPLES"
     DEPRECIATION = "DEPRECIATION"
 
     # --- working capital
     RECEIVABLES = "RECEIVABLES"
+    #: Customers at home and customers abroad, which the comparison against the
+    #: return has to keep apart. A receivable rises by the invoice total, tax
+    #: included - but an export is zero rated, so an exporter's receivable
+    #: rises by the net. Billings summed across both and put against sales
+    #: plus output tax reports the tax on the exports as a shortfall.
+    RECEIVABLES_DOMESTIC = "RECEIVABLES_DOMESTIC"
+    RECEIVABLES_EXPORT = "RECEIVABLES_EXPORT"
+    #: Money owed by the people who work there - a salary advance, a temporary
+    #: imprest, a travel float. Not a customer receivable, and the distinction
+    #: is load bearing: what customers were billed is read off the receivable
+    #: accounts, and an employee advance filed among them is added to what the
+    #: taxpayer is taken to have invoiced.
+    EMPLOYEE_RECEIVABLES = "EMPLOYEE_RECEIVABLES"
     PAYABLES = "PAYABLES"
     INVENTORY = "INVENTORY"
+    #: Materials and finished goods, which the comparison of stock released
+    #: against supplies declared has to keep apart. Crediting raw materials
+    #: moves them into production; crediting finished goods sends them out of
+    #: the door. Only the second is stock that left for a customer.
+    INVENTORY_RAW_MATERIALS = "INVENTORY_RAW_MATERIALS"
+    INVENTORY_FINISHED_GOODS = "INVENTORY_FINISHED_GOODS"
+    #: Freight, duty and clearing costs sitting in the asset section until they
+    #: are absorbed into the cost of the stock they belong to. Neither stock
+    #: nor an expense while they are there.
+    GOODS_IN_TRANSIT = "GOODS_IN_TRANSIT"
     CASH_AND_BANK = "CASH_AND_BANK"
     ADVANCES_RECEIVED = "ADVANCES_RECEIVED"
     ADVANCES_PAID = "ADVANCES_PAID"
     ACCRUALS = "ACCRUALS"
+    #: An estimate of an obligation whose amount or timing is not settled -
+    #: end of service, leave, zakat. Separate from an accrual, which is a known
+    #: amount for something already received, because the two answer different
+    #: questions about what the books owe.
+    PROVISIONS = "PROVISIONS"
 
     # --- what the business is built on
     FIXED_ASSETS = "FIXED_ASSETS"
@@ -127,14 +170,28 @@ class RoleSpec:
     #: One sentence: a picker that explains itself is a picker an auditor can
     #: disagree with.
     describes: str
+    #: The broader role this one is a kind of, where it is a kind of one.
+    #:
+    #: The taxonomy is two deep and no deeper. A rule asks for the parent -
+    #: every trade receivable, every kind of stock - and gets the children with
+    #: it, so a rule written before a child existed keeps working when one is
+    #: added. What the children buy is the cases where the parent is not
+    #: precise enough to compute with: exports raise a receivable net of tax
+    #: and domestic sales raise one gross, and raw materials leaving stock go
+    #: into production rather than out of the door.
+    #:
+    #: An auditor may confirm either. A chart that does not separate them is
+    #: answered at the parent and nothing is lost but the precision the file
+    #: never had.
+    parent: AccountRole | None = None
 
     @property
     def value(self) -> str:
         return self.role.value
 
 
-def _spec(role, account_class, side, label, describes) -> RoleSpec:
-    return RoleSpec(role, account_class, side, label, describes)
+def _spec(role, account_class, side, label, describes, parent=None) -> RoleSpec:
+    return RoleSpec(role, account_class, side, label, describes, parent)
 
 
 #: Every role, in the order an auditor reads a set of accounts: what the
@@ -162,6 +219,16 @@ ROLES: tuple[RoleSpec, ...] = (
         Side.DEBIT,
         "Sales returns and discounts",
         "Amounts reducing revenue: returns, rebates, discounts allowed.",
+    ),
+    _spec(
+        AccountRole.SALES_RETURNS_INVENTORY,
+        AccountClass.REVENUE,
+        Side.DEBIT,
+        "Sales returns, on the stock side",
+        "Goods that came back, as the books put them back into stock. The kind "
+        "of return the comparison of stock released against supplies declared "
+        "adds back, as distinct from a discount allowed on an invoice.",
+        AccountRole.REVENUE_CONTRA,
     ),
     _spec(
         AccountRole.VAT_OUTPUT,
@@ -216,6 +283,15 @@ ROLES: tuple[RoleSpec, ...] = (
         "Tax withheld on payments. Not VAT, and must not be read as it.",
     ),
     _spec(
+        AccountRole.ZAKAT_AND_INCOME_TAX,
+        AccountClass.EXPENSE,
+        Side.DEBIT,
+        "Zakat and income tax",
+        "Zakat, income tax and their provisions. Not VAT, and kept apart for "
+        "the reason withholding is: an account called ضريبة that is not the tax "
+        "under audit must not be read into the VAT comparisons.",
+    ),
+    _spec(
         AccountRole.COST_OF_SALES,
         AccountClass.EXPENSE,
         Side.DEBIT,
@@ -239,6 +315,15 @@ ROLES: tuple[RoleSpec, ...] = (
         "law's question; this says only which accounts to look at.",
     ),
     _spec(
+        AccountRole.GIFTS_AND_SAMPLES,
+        AccountClass.EXPENSE,
+        Side.DEBIT,
+        "Gifts and samples",
+        "What the business gave away rather than consumed - a gift, a free "
+        "sample, a promotional giveaway. Whether a deemed supply arises is the "
+        "law's question; this says which accounts to put it to.",
+    ),
+    _spec(
         AccountRole.DEPRECIATION,
         AccountClass.EXPENSE,
         Side.DEBIT,
@@ -253,6 +338,35 @@ ROLES: tuple[RoleSpec, ...] = (
         "What customers owe. The other side of a sale that has not been paid.",
     ),
     _spec(
+        AccountRole.RECEIVABLES_DOMESTIC,
+        AccountClass.ASSET,
+        Side.DEBIT,
+        "Trade receivables - domestic customers",
+        "Customers in the Kingdom, whose invoices carry output tax, so the "
+        "receivable rises by the total including it.",
+        AccountRole.RECEIVABLES,
+    ),
+    _spec(
+        AccountRole.RECEIVABLES_EXPORT,
+        AccountClass.ASSET,
+        Side.DEBIT,
+        "Trade receivables - customers abroad",
+        "Customers outside the Kingdom. An export is zero rated, so the "
+        "receivable rises by the net - which is why the two are not summed "
+        "before being put against sales plus the tax on them.",
+        AccountRole.RECEIVABLES,
+    ),
+    _spec(
+        AccountRole.EMPLOYEE_RECEIVABLES,
+        AccountClass.ASSET,
+        Side.DEBIT,
+        "Owed by employees",
+        "A salary advance, a temporary imprest, a travel float. A receivable, "
+        "and not a customer's: what customers were billed is read off the trade "
+        "accounts, and an employee advance among them is added to what the "
+        "taxpayer is taken to have invoiced.",
+    ),
+    _spec(
         AccountRole.PAYABLES,
         AccountClass.LIABILITY,
         Side.CREDIT,
@@ -265,6 +379,33 @@ ROLES: tuple[RoleSpec, ...] = (
         Side.DEBIT,
         "Inventory",
         "Stock held. A rise explains purchases that did not become sales.",
+    ),
+    _spec(
+        AccountRole.INVENTORY_RAW_MATERIALS,
+        AccountClass.ASSET,
+        Side.DEBIT,
+        "Inventory - raw materials",
+        "Materials waiting to be made into something. Credited when they go "
+        "into production, which is not stock leaving for a customer.",
+        AccountRole.INVENTORY,
+    ),
+    _spec(
+        AccountRole.INVENTORY_FINISHED_GOODS,
+        AccountClass.ASSET,
+        Side.DEBIT,
+        "Inventory - finished goods",
+        "Stock ready to sell. Credited when it goes out of the door, which is "
+        "the movement a supply is expected to stand behind.",
+        AccountRole.INVENTORY,
+    ),
+    _spec(
+        AccountRole.GOODS_IN_TRANSIT,
+        AccountClass.ASSET,
+        Side.DEBIT,
+        "Goods in transit and landed costs",
+        "Freight, duty and clearing charges held in the asset section until "
+        "they are absorbed into the cost of the stock they belong to. Neither "
+        "stock nor an expense while they sit there.",
     ),
     _spec(
         AccountRole.CASH_AND_BANK,
@@ -294,6 +435,16 @@ ROLES: tuple[RoleSpec, ...] = (
         Side.CREDIT,
         "Accruals and provisions",
         "Amounts recognised before an invoice exists. Rarely carries VAT.",
+    ),
+    _spec(
+        AccountRole.PROVISIONS,
+        AccountClass.LIABILITY,
+        Side.CREDIT,
+        "Provisions",
+        "An estimate of an obligation whose amount or timing is not settled - "
+        "end of service, leave, zakat. An accrual is a known amount for "
+        "something already received; this is not, and the two answer different "
+        "questions about what the books owe.",
     ),
     _spec(
         AccountRole.FIXED_ASSETS,
@@ -415,6 +566,40 @@ def class_of(role: AccountRole) -> AccountClass:
 
 def natural_side(role: AccountRole) -> Side:
     return _BY_ROLE[role].natural_side
+
+
+#: For every role that has kinds, the kinds. Built from the specs so a new child
+#: is a one-line change in one place and every rule that asks for its parent
+#: picks it up.
+_CHILDREN: dict[AccountRole, tuple[AccountRole, ...]] = {}
+for _spec_entry in ROLES:
+    if _spec_entry.parent is not None:
+        _CHILDREN[_spec_entry.parent] = (*_CHILDREN.get(_spec_entry.parent, ()), _spec_entry.role)
+
+
+def family(*roles: AccountRole) -> frozenset[AccountRole]:
+    """The roles asked for, and every kind of them.
+
+    A rule asks for what it means - every trade receivable, every kind of stock
+    - and does not have to know which kinds exist. This is the whole reason the
+    taxonomy has two levels: a rule written when ``RECEIVABLES`` was the only
+    receivable role keeps reading every receivable when an auditor starts
+    separating exports from domestic sales, instead of silently reading none.
+
+    Asking for a child is asking for that child alone. A rule that needs the
+    domestic half of a receivables balance - because those are the ones that
+    carry tax - asks for ``RECEIVABLES_DOMESTIC`` and gets exactly the accounts
+    an auditor confirmed as domestic. It does not get the ones still sitting at
+    the parent, because those are the ones nobody has separated yet, and a rule
+    that quietly counted them as domestic would report a number the file does
+    not support.
+    """
+    return frozenset({role for requested in roles for role in (requested, *_CHILDREN.get(requested, ()))})
+
+
+def parent_of(role: AccountRole) -> AccountRole | None:
+    """The broader role this one is a kind of, where it is a kind of one."""
+    return _BY_ROLE[role].parent
 
 
 def parse_role(value: object) -> AccountRole | None:

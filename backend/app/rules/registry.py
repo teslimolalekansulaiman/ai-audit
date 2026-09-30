@@ -17,7 +17,7 @@ from datetime import date
 from decimal import Decimal
 from typing import TYPE_CHECKING, Protocol
 
-from ..domain.accounts import AccountRole
+from ..domain.accounts import AccountRole, family
 from ..domain.documents import DocumentKind
 from ..domain.money import ZERO, MaterialityPolicy, TolerancePolicy, standard_rate_on
 from ..investigation.enums import DatasetKind, RuleCategory, RuleStatus, Severity
@@ -265,13 +265,20 @@ class LedgerView:
         return [account for account in self.accounts if account.matches(*words)]
 
     def by_role(self, *roles: AccountRole) -> list[LedgerAccountView]:
-        """The accounts an auditor confirmed as one of these roles.
+        """The accounts an auditor confirmed as one of these roles, or a kind of one.
 
         Confirmed only. An account whose role was proposed and not settled is
         absent from every one of these lists, which is what makes a rule reading
         them decline rather than analyse on a reading nobody signed.
+
+        Asking for a role asks for its kinds with it - see
+        :func:`app.domain.accounts.family`. A rule that wants every trade
+        receivable says ``RECEIVABLES`` and reads the domestic and the export
+        ones too; it does not have to be rewritten each time the taxonomy learns
+        a distinction, and more to the point it does not silently start reading
+        nothing the first time an auditor confirms the finer role.
         """
-        wanted = set(roles)
+        wanted = family(*roles)
         return [account for account in self.accounts if account.role in wanted]
 
     @property

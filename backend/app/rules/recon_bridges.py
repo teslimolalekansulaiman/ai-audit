@@ -1076,7 +1076,27 @@ def books_receivables(ctx: RuleContext) -> Bridge | None:
     honest one, because the two sides are indistinguishable inside a balance.
 
     Gross on both sides. A receivable is debited with the invoice total, tax
-    included, so the return side is its sales plus the output tax on them.
+    included, so the return side is its sales plus the output tax on them. That
+    holds however the supplies are rated: a zero rated one contributes its net
+    to the sales and nothing to the tax, which is what the receivable was
+    debited with.
+
+    Which is the whole reason the export receivables are taken out of the
+    residual where the file separates them. Both sides stay whole - every
+    receivable, every supply, all of the tax - because removing a population
+    from a comparison loses whatever it had to say. What the export half gets is
+    an explanation of its own: the debits on the export accounts against the
+    exports the return declares, two figures neither of which carries tax. Where
+    those agree the item is nothing and the difference was always the domestic
+    one; where they do not, the part that is theirs leaves the residual and is
+    named, so what is left is the receivables that could have carried tax
+    against the supplies that bore it.
+
+    Without that, a chart whose only billed customers were abroad put the whole
+    of the output tax opposite receivables that could not have held any, and the
+    tax read as a difference nobody could explain. Where the file makes no such
+    distinction, or the return states no exports, the gross comparison is what
+    the file supports and is what runs.
     """
     ledger, vat_return = ctx.ledger(), ctx.vat_return()
     if ledger is None or vat_return is None:
@@ -1091,7 +1111,7 @@ def books_receivables(ctx: RuleContext) -> Bridge | None:
     if net is None:
         return None
 
-    return Bridge(
+    bridge = Bridge(
         kind=ReconciliationKind.BOOKS_RECEIVABLES,
         label="Customers billed against supplies declared",
         declared=billed,
@@ -1099,6 +1119,22 @@ def books_receivables(ctx: RuleContext) -> Bridge | None:
         declared_source=(f"Trial balance, {len(receivables)} receivable account(s), debits for the period"),
         reconstructed_source="VAT return, total sales with the output tax on them",
     )
+
+    exports = vat_return.amount("exports")
+    abroad = [a for a in receivables if a.role is AccountRole.RECEIVABLES_EXPORT]
+    billed_abroad = _one_side(abroad, debit=True)
+    if exports is not None and billed_abroad is not None and billed_abroad != exports:
+        bridge.items.append(
+            BridgeItem(
+                ExplanationCategory.CLASSIFICATION,
+                f"Exports: {len(abroad)} account(s) billed customers abroad, against the exports "
+                "the return declares. Neither figure carries tax, so this part of the difference "
+                "is not about the output tax and is taken out of what is",
+                quantise(billed_abroad - exports),
+                "Trial balance, accounts confirmed as export receivables, against the return's exports",
+            )
+        )
+    return bridge
 
 
 @builds(ReconciliationKind.BOOKS_INVENTORY_VS_SALES)
@@ -1116,12 +1152,23 @@ def books_inventory_vs_sales(ctx: RuleContext) -> Bridge | None:
     rather than reversing the credit, so the credits are gross of returns while
     the return's boxes are net of them - and sales returns are added back so
     the two sides count the same movements.
+
+    Raw materials are left out where the file separates them, because crediting
+    them is not the movement this tests. Materials leaving a raw materials
+    account go into production; goods leaving a finished goods account go out of
+    the door, and only the second is a release a supply is expected to stand
+    behind. Counting both put this 23% above what left the warehouse on the
+    first real manufacturer's chart it was run against, and 23% of a cost of
+    sales is the size of a finding. A chart that holds its stock in one account
+    is read whole, because there the distinction is one the file never made.
     """
     ledger, vat_return = ctx.ledger(), ctx.vat_return()
     if ledger is None or vat_return is None:
         return None
 
-    inventory = ledger.by_role(AccountRole.INVENTORY)
+    held = ledger.by_role(AccountRole.INVENTORY)
+    raw = [a for a in held if a.role is AccountRole.INVENTORY_RAW_MATERIALS]
+    inventory = [a for a in held if a.role is not AccountRole.INVENTORY_RAW_MATERIALS]
     released = _one_side(inventory, debit=False)
     if released is None:
         return None
@@ -1130,12 +1177,15 @@ def books_inventory_vs_sales(ctx: RuleContext) -> Bridge | None:
     if declared is None:
         return None
 
+    aside = f", {len(raw)} raw materials account(s) left out as movement into production" if raw else ""
     bridge = Bridge(
         kind=ReconciliationKind.BOOKS_INVENTORY_VS_SALES,
         label="Stock released against supplies declared",
         declared=released,
         reconstructed=declared,
-        declared_source=(f"Trial balance, {len(inventory)} inventory account(s), credits for the period"),
+        declared_source=(
+            f"Trial balance, {len(inventory)} inventory account(s), credits for the period{aside}"
+        ),
         reconstructed_source="VAT return, total sales",
     )
 
