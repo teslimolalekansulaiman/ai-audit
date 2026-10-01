@@ -46,10 +46,11 @@ from app.domain.rule_schedule import row as schedule_row
 from app.ingest.canonical import TRIAL_BALANCE_FIELDS
 from app.investigation import classification, reading_groups
 from app.investigation.enums import ReconciliationKind, ReconciliationStatus
+from app.rules.recon_catalogue import Asks, spec_for
 from app.rules.recon_runner import run
 from app.rules.registry import LedgerAccountView, LedgerView
 
-from .spec_fixtures import case, vat_return
+from .spec_fixtures import case, ledger, vat_return
 
 D = Decimal
 
@@ -255,6 +256,87 @@ class TestRuleNineteenConcludesOnEveryShape:
         the first is a reason to look again."""
         found = _result(shape, ANSWERS["19"])
         assert "no adjustment account confirmed" in found.bridge.reconstructed_source
+
+
+class TestRuleNineteenAsksOnlyInTheAuthoritysFavour:
+    """ "If the difference is in ZATCA's favor, ask the taxpayer for
+    clarification." One direction, and the comparison asked both.
+
+    A taxpayer whose own books carry less tax than their return declared has
+    over-declared. They are out of pocket and the authority is not, and the
+    platform was writing to them about it - the same defect already found and
+    corrected on rules 22 and 23.
+
+    The direction is read off the sign, and the sign means one thing on both
+    sides of this comparison: positive is owed to the authority and negative is
+    reclaimable, on the return and in the books alike. That is what makes a
+    single direction correct across both regimes rather than only the payable
+    one, and the refund cases below are here because that is the half a reader
+    would reasonably doubt.
+    """
+
+    def _net(self, books: Decimal, returned: Decimal):
+        """A chart keeping one net VAT account, against a return stating its net."""
+        rows = [
+            _account(
+                "2100",
+                "VAT control",
+                AccountRole.VAT_PAYABLE,
+                opening_credit=D("0.00"),
+                closing_credit=books,
+                period_credit=books,
+                period_debit=D("0.00"),
+            )
+        ]
+        ctx = case(returned=vat_return(vats={"net_vat_due": returned}), books=ledger(rows))
+        return next(r for r in run(ctx) if r.kind is ReconciliationKind.BOOKS_NET_VAT)
+
+    def test_the_schedule_names_the_direction(self):
+        assert "in ZATCA's favor" in schedule_row("19").action
+
+    def test_the_spec_asks_the_way_the_schedule_does(self):
+        assert spec_for(ReconciliationKind.BOOKS_NET_VAT).asks is Asks.SECOND_ABOVE
+
+    # ------------------------------------------------- a position owed to the authority
+    def test_books_carrying_more_tax_than_the_return_declared_is_the_question(self):
+        found = self._net(books=D("150000.00"), returned=D("100000.00"))
+        assert found.status is ReconciliationStatus.UNEXPLAINED
+        assert found.bridge.unexplained == D("-50000.00")
+
+    def test_and_the_return_carrying_more_than_the_books_is_not(self):
+        """Over-declared. It costs the taxpayer, not the authority."""
+        found = self._net(books=D("100000.00"), returned=D("150000.00"))
+        assert found.status is ReconciliationStatus.EXPLAINED
+        assert found.notes, "closed with no reason given"
+        assert "in the authority's favour" in found.notes[0]
+
+    # ----------------------------------------------------------- a refund position
+    def test_a_refund_the_books_do_not_support_is_the_question(self):
+        """The return claimed 100,000 back and the books carry only 60,000 of
+        it. Both figures are negative and the question is the same one: the
+        books say more is owed to the authority than the return declared."""
+        found = self._net(books=D("-60000.00"), returned=D("-100000.00"))
+        assert found.status is ReconciliationStatus.UNEXPLAINED
+        assert found.bridge.unexplained == D("-40000.00")
+
+    def test_and_a_refund_the_taxpayer_under_claimed_is_not(self):
+        """The books carry a larger refund than the return asked for. The
+        taxpayer left money with the authority, which is not a question to put
+        to them."""
+        found = self._net(books=D("-100000.00"), returned=D("-60000.00"))
+        assert found.status is ReconciliationStatus.EXPLAINED
+        assert found.notes
+
+    def test_agreement_is_still_agreement(self):
+        found = self._net(books=D("100000.00"), returned=D("100000.00"))
+        assert found.status is ReconciliationStatus.MATCHED
+
+    def test_the_figures_survive_the_direction_being_closed(self):
+        """Closed as ordinary rather than closed over, so an auditor who thinks
+        the over-declaration is worth chasing can still see it."""
+        found = self._net(books=D("100000.00"), returned=D("150000.00"))
+        assert found.bridge.declared == D("150000.00")
+        assert found.bridge.reconstructed == D("100000.00")
 
 
 class TestRuleEighteenNeedsOneSideAndSaysSo:

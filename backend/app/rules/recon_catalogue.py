@@ -796,12 +796,13 @@ _BOOKS: tuple[ReconSpec, ...] = (
         requires=frozenset({DatasetKind.TRIAL_BALANCE, DatasetKind.VAT_RETURN}),
         why="Ties the accounting VAT position to the net position that was filed.",
         means=(
-            "A closing liability is not the same thing as a period's return liability. This "
-            "comparison needs a roll-forward before a difference means anything at all. Read the "
-            "basis before the figure: where the books keep a net VAT account this is what the "
-            "taxpayer stated, and where they do not it is the output and input control accounts "
-            "set against each other, which is the comparison assembling a figure the books never "
-            "posted."
+            "Only one direction concludes, and the audit rule says which: the books showing more "
+            "owed than the return declared. A closing liability is not the same thing as a "
+            "period's return liability, so this comparison needs a roll-forward before a "
+            "difference means anything at all. Read the basis before the figure: where the books "
+            "keep a net VAT account this is what the taxpayer stated, and where they do not it is "
+            "the output and input control accounts set against each other, which is the "
+            "comparison assembling a figure the books never posted."
         ),
         explains=(
             "The opening balance carried in",
@@ -814,6 +815,16 @@ _BOOKS: tuple[ReconSpec, ...] = (
             "Build the roll-forward. A raw balance difference here is almost always the opening position."
         ),
         request_if_unresolved="The VAT control account history, with payments and refunds.",
+        asks=Asks.SECOND_ABOVE,
+        other_way=(
+            "The return above the books is not a question. The audit rule asks only where the "
+            "difference is in the authority's favour, and this is the other one: the taxpayer "
+            "declared more tax than their own books carry, which costs them rather than the "
+            "authority. The ordinary causes are the ones this comparison already names - an "
+            "opening balance carried in, payments made or refunds received during the period, a "
+            "prior-period liability - and a taxpayer who has over-declared is not a taxpayer to "
+            "write to about it."
+        ),
         needs=(ROLES_CONFIRMED,),
         unlocked_by=(DocumentKind.TRIAL_BALANCE, DocumentKind.VAT_RETURN),
         legal=("Art. 45",),

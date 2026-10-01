@@ -169,7 +169,7 @@ class TestEveryOtherComparisonIsUnchanged:
         """The roster, pinned, so a comparison cannot quietly stop concluding
         one way or start concluding both.
 
-        Five now, and they arrived two ways. Two were a defect rather than a
+        Six now, and they arrived three ways. Two were a defect rather than a
         decision: each already stated its direction in its own prose - "Only one
         direction concludes. Receipts below declared sales is ordinary... and
         says nothing", and "the direction worth asking about" - while the field
@@ -177,16 +177,27 @@ class TestEveryOtherComparisonIsUnchanged:
         customers pay on terms had the ordinary gap between banking and
         declaring reported as an unexplained difference.
 
-        The fifth, the export comparison, was a decision and not a defect. Its
-        schedule asks only where the return is higher; its catalogue prose
-        argued both directions carry meaning, because customs above the box is
-        goods that left the country and appear in no export the taxpayer
-        declared. Nothing in the code could settle that, so it was put to the
-        auditor who owns the question and settled their way, for the schedule.
-        The lead the other direction carried is not dropped: goods reaching no
-        declaration at all are a missing sale, and a missing sale shows in the
-        sales register - which the export register is already put against, both
-        ways.
+        The export comparison was a decision and not a defect. Its schedule asks
+        only where the return is higher; its catalogue prose argued both
+        directions carry meaning, because customs above the box is goods that
+        left the country and appear in no export the taxpayer declared. Nothing
+        in the code could settle that, so it was put to the auditor who owns the
+        question and settled their way, for the schedule. The lead the other
+        direction carried is not dropped: goods reaching no declaration at all
+        are a missing sale, and a missing sale shows in the sales register -
+        which the export register is already put against, both ways.
+
+        The net VAT comparison was the third kind: a defect whose direction
+        needed a judgement before it could be corrected. Its schedule asks only
+        where the difference is in the authority's favour, which is not a plain
+        inequality like "if debit movements are higher" - and a net VAT position
+        can be a refund position, so which inequality it comes to is a reading
+        rather than a transcription. It was put to the auditor and settled, and
+        what settles it is that the sign carries one meaning on both sides of
+        that comparison: positive is owed and negative is reclaimable, on the
+        return and in the books alike. One inequality therefore holds across
+        both regimes, which is why the refund cases are tested beside the
+        payable ones.
 
         The rest ask both ways and should. The sales comparison asks whether the
         register supports the return, and both directions of that are worth an
@@ -206,6 +217,7 @@ class TestEveryOtherComparisonIsUnchanged:
             ReconciliationKind.BANK_RECEIPTS_VS_RETURN,
             ReconciliationKind.IMPORTS_PAID_VS_RETURN,
             ReconciliationKind.EXPORTS_VS_RETURN,
+            ReconciliationKind.BOOKS_NET_VAT,
         }
 
     def test_a_one_way_comparison_says_what_the_other_way_means(self):
