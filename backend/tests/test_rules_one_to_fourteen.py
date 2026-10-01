@@ -20,30 +20,39 @@ documents rather than about a row. Its checks declare themselves - see
 :mod:`app.rules.declared` - so the roster reads them from the declaration
 rather than from a sentence typed in here.
 
-One gap is recorded rather than papered over. **Rules 13 and 14 are two rows and
-one check.** The schedule splits them by direction and gives them different
-reasons: an invoice dated *after* the period is input tax deducted before the
-tax point arose, and one dated *before* it carries the schedule's own stated
-risk that the same invoice was deducted in the earlier period as well.
+Rules 13 and 14 were two rows and one check until recently, and the shape of
+the fix is worth stating because the obvious fix was the wrong one.
 
-The gap is narrower than it first looks, and the narrowing matters. Where
-*every* dated line falls outside the period, ``PR-PER-001`` hands off to a
-different answer altogether - the register and the case do not describe the same
-quarter - and that one does say how the file sits against the period. It is good
-behaviour and is tested below as such. It is also not rules 13 and 14: it is a
-statement about which quarter the file covers rather than about any line in it.
+The schedule splits them by direction and gives them different reasons: an
+invoice dated *after* the period is input tax deducted before the tax point
+arose, and one dated *before* it carries the schedule's own stated risk that the
+same invoice was deducted in the earlier period as well. ``PR-PER-001`` reported
+both as one population - "N invoice(s) dated outside the period" - with one
+note, "may be a timing difference", that named neither risk. An auditor asked to
+demonstrate rule 13 and an auditor asked to demonstrate rule 14 were shown the
+same row, and the only thing distinguishing them was a date the reader had to
+compare against the period themselves.
 
-The rows the schedule asks about are the ones on a register that is otherwise
-the right quarter, and there the check reports "{n} invoice(s) dated outside
-{from} to {to}" with the note "may be a timing difference" - one population, one
-reason, no side. The invoice date and both period bounds are already on the
-exception record, so the split is available from what is stored; the rule does
-not make it and the finding does not say which of the two risks it found.
+It is one check still. Two would have been the obvious move and would have been
+wrong: the consolidation layer groups findings by the shape of their own
+sentence, not by rule code, so wording the two sides differently is what makes
+them arrive as two causes - which is what the schedule asks for and what rule 4
+of the working rules requires. A second registered check would have bought the
+same outcome at the cost of a second row on every clean register.
 
-The tests below assert what it does, and the two marked ``xfail(strict)`` name
-what it does not. They are strict deliberately: the first draft of one of them
-compared the whole output and passed on the differing date strings alone, which
-proved nothing about whether the check distinguishes anything.
+So the summary names both counts, and each line carries which side it fell on
+and why that side matters. The reasons differ by register as well as by
+direction: the two purchase reasons are the schedule's own, and the sales ones
+are stated as questions about which period should carry the supply, because
+that is all a sales register supports. Inventing a sales consequence to match
+the purchase one would be inventing a rule the schedule does not state.
+
+One part was already right before any of this and is tested as such. Where
+*every* dated line falls outside the period, the check hands off to a different
+answer altogether - the register and the case do not describe the same quarter -
+and that one does say how the file sits against the period. It is not rules 13
+and 14: it is a statement about which quarter the file covers rather than about
+any line in it.
 """
 
 from datetime import date
@@ -463,32 +472,65 @@ class TestRulesThirteenAndFourteen:
         assert "which quarter the file covers" in found.summary
         assert found.amount_affected is None, "a misfiled register is not tax at risk"
 
-    @pytest.mark.xfail(
-        reason=(
-            "Gap, recorded rather than hidden. On a register that is otherwise the "
-            "right quarter the check reports one population - invoices outside the "
-            "period - with one reason, and does not say on which side of it each one "
-            "fell. So rule 13 and rule 14 arrive as one finding. The invoice date and "
-            "both period bounds are already on the exception record."
-        ),
-        strict=True,
-    )
     def test_the_finding_says_which_side_of_the_period_it_found(self):
         """Not "the dates differ" - of course they do. Whether the *reason* the
         check gives distinguishes a deduction taken before the tax point arose
-        from one at risk of having been taken twice."""
+        from one at risk of having been taken twice.
+
+        An earlier draft of this test compared the whole output and passed on
+        the differing date strings alone, which proved nothing: the auditor
+        reads the reason, not the row.
+        """
         before = _out(self._mixed(date(2024, 12, 20)), "PR-PER-001")
         after = _out(self._mixed(date(2025, 4, 10)), "PR-PER-001")
         assert _reason(before) != _reason(after), f"both read: {_reason(before)!r}"
 
-    @pytest.mark.xfail(
-        reason=(
-            "Gap. The schedule's reason for rule 14 - an earlier invoice date risks "
-            "the same invoice having been deducted in the earlier period - appears "
-            "nowhere in what the check reports."
-        ),
-        strict=True,
-    )
+    def test_a_later_invoice_names_the_tax_point(self):
+        """Rule 13's reason: deducted before the entitlement arose."""
+        found = _out(self._mixed(date(2025, 4, 10)), "PR-PER-001")
+        assert "tax point" in _said(found)
+        assert "duplicate" not in _said(found), "rule 14's reason on rule 13's finding"
+
     def test_an_earlier_invoice_names_the_duplicate_deduction_risk(self):
+        """Rule 14's reason, in the schedule's own terms."""
         found = _out(self._mixed(date(2024, 12, 20)), "PR-PER-001")
         assert "duplicate" in _said(found)
+        assert "tax point" not in _said(found), "rule 13's reason on rule 14's finding"
+
+    def test_each_line_says_which_side_it_fell_on(self):
+        """So a register holding both is two findings and not one. The
+        consolidation layer groups on the shape of the sentence, which is what
+        turns these into the two causes the schedule asks about."""
+        found = _out(self._mixed(date(2024, 12, 20), date(2025, 4, 10)), "PR-PER-001")
+        sides = {e.computed["falls"] for e in found.exceptions}
+        assert len(sides) == 2, sides
+
+    def test_the_summary_names_both_counts(self):
+        """One count hides the other. A register with two later invoices and
+        one earlier one is two questions, and the row says so before anybody
+        opens it."""
+        found = _out(self._mixed(date(2024, 12, 20), date(2025, 4, 10)), "PR-PER-001")
+        assert "1 dated after" in found.summary
+        assert "1 dated before" in found.summary
+
+    def test_the_sales_register_is_split_the_same_way_without_borrowing_the_reason(self):
+        """The split is structural and applies to both registers. The purchase
+        reasons are the schedule's and are purchase-specific, so the sales side
+        states what a sales register can support and no more - a consequence
+        invented to match would be a rule the schedule does not state."""
+        inside = [row(number=f"S-{n}", row_number=n, invoice_date=date(2025, 2, n)) for n in range(1, 4)]
+        stray = row(number="S-99", row_number=21, invoice_date=date(2024, 12, 20))
+        found = _out(_sales(inside + [stray], returned=vat_return()), "SR-PER-001")
+        said = _said(found)
+        assert "before the period under audit" in said
+        assert "duplicate" not in said
+        assert "tax point" not in said
+
+    def test_every_side_and_direction_has_a_reason(self):
+        """A rename of a register's name would otherwise fail on a case rather
+        than on the build - which is how it would be found."""
+        from app.rules.registers import _AFTER, _BEFORE, _SIDES, _WHY_IT_MATTERS
+
+        for side in _SIDES:
+            for direction in (_AFTER, _BEFORE):
+                assert _WHY_IT_MATTERS.get((side, direction)), (side, direction)

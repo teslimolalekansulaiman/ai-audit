@@ -170,6 +170,67 @@ def _identity(side: str):
     )
 
 
+#: Which side of the period a line fell on. The audit schedule asks these as
+#: two rules, not one, and gives them different reasons - so a finding that
+#: reports "outside the period" and stops answers neither of them.
+#:
+#: An auditor asked to demonstrate the later-dated rule and an auditor asked to
+#: demonstrate the earlier-dated one were being shown the same row with the same
+#: explanation, and the only thing that distinguished them was a date the reader
+#: had to compare against the period themselves.
+_AFTER = "after the period under audit"
+_BEFORE = "before the period under audit"
+
+#: Why each side matters, per register. The two purchase reasons are the
+#: schedule's own: a later invoice is input tax deducted before the tax point
+#: arose, and an earlier one carries the risk that the same invoice was also
+#: deducted in the period it belongs to.
+#:
+#: The sales reasons are stated as questions about which period should carry the
+#: supply, because that is all the register supports. Inventing a consequence
+#: for the sales side to match the purchase side would be inventing a rule the
+#: schedule does not state.
+#: The registers this file builds rules for, as ``_register_rules`` names them.
+#: Declared so the reasons below can be checked against it rather than failing
+#: on a case the first time somebody renames a side.
+_SIDES: tuple[str, ...] = ("sales", "purchase")
+
+_WHY_IT_MATTERS: dict[tuple[str, str], str] = {
+    ("purchase", _AFTER): (
+        "input tax deducted before the tax point arose; the invoice belongs to a later period"
+    ),
+    ("purchase", _BEFORE): (
+        "the risk is a duplicate deduction - the same invoice may also have been deducted in "
+        "the earlier period it is dated in"
+    ),
+    ("sales", _AFTER): "a supply the next period may be the one to declare",
+    ("sales", _BEFORE): "a supply an earlier period may already have declared",
+}
+
+
+def _which_side(when, ctx: RuleContext) -> str:
+    return _AFTER if when > ctx.period_to else _BEFORE
+
+
+def _outside_the_period(before: int, after: int, ctx: RuleContext) -> str:
+    """Both counts, named, because a sentence carrying one hides the other.
+
+    A register with two later invoices and one earlier one is two findings on
+    the schedule and was one line on the screen. Naming the split in the
+    summary is what lets the two be read apart before anybody opens a row.
+    """
+    counts = []
+    if after:
+        counts.append(f"{after} dated after {ctx.period_to}")
+    if before:
+        counts.append(f"{before} dated before {ctx.period_from}")
+    return (
+        f"{before + after} invoice(s) fall outside {ctx.period_from} to {ctx.period_to}: "
+        + " and ".join(counts)
+        + "."
+    )
+
+
 def _line_content(row) -> tuple:
     """What a row says beyond its invoice's identity - the line's own content."""
     return (
@@ -950,8 +1011,11 @@ def _register_rules(kind: DatasetKind, prefix: str, side: str, tax_id_severity: 
             "PER-001",
             f"{side.title()} invoices fall within the return period",
             Severity.MEDIUM,
-            "Invoice dates lie inside the period under audit. A line outside it may be a timing "
-            "difference rather than an error - the tax point cannot be determined from the register.",
+            "Invoice dates lie inside the period under audit, and a line outside it is reported "
+            "with the side it fell on: a later date and an earlier one are different questions "
+            "with different answers, and the schedule asks them separately. Either may be a "
+            "timing difference rather than an error - the tax point cannot be determined from "
+            "the register.",
             evidence_hints=(invoice_evidence, DocumentKind.CONTRACT),
             regulatory_tags=("tax point", "time of supply"),
         )
@@ -980,19 +1044,25 @@ def _register_rules(kind: DatasetKind, prefix: str, side: str, tax_id_severity: 
             )
         if len(outside) == len(dated):
             return _a_different_quarter(view, dated, ctx, side)
+        # Two populations, not one. The consolidation layer groups by the shape
+        # of a finding's own sentence, so wording the two sides differently is
+        # what makes them arrive as the two causes the schedule asks about -
+        # rather than as one cause whose rows happen to carry different dates.
+        after = sum(1 for r in outside if r.invoice_date > ctx.period_to)
         return RuleOutcome(
             RuleStatus.WARNING,
-            f"{len(outside)} invoice(s) dated outside {ctx.period_from} to {ctx.period_to}.",
+            _outside_the_period(len(outside) - after, after, ctx),
             records_evaluated=len(dated),
             exceptions=[
                 _exception(
                     r,
                     {
+                        "falls": _which_side(r.invoice_date, ctx),
                         "invoice_date": str(r.invoice_date),
                         "period_from": str(ctx.period_from),
                         "period_to": str(ctx.period_to),
                         "amount_excl_vat": str(r.amount_excl_vat),
-                        "note": "may be a timing difference",
+                        "note": _WHY_IT_MATTERS[(side, _which_side(r.invoice_date, ctx))],
                     },
                     view,
                     amount=r.amount_excl_vat,
