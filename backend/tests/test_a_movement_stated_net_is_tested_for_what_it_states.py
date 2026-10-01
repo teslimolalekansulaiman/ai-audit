@@ -230,11 +230,14 @@ class TestTheComparisonsNeedingOneSideFindNothing:
         from app.rules.recon_bridges import _basis
 
         ledger = LedgerView(dataset_id="tb", accounts=NETTED)
-        assert _basis(ledger, NETTED) == "the period's movement, stated net of its two sides"
+        # The prefix, because the sentence now also says how much of the chart
+        # the figure saw and these accounts carry no confirmed role. Which basis
+        # was chosen is what this asserts, and it leads.
+        assert _basis(ledger, NETTED).startswith("the period's movement, stated net of its two sides")
 
     def test_a_file_stating_neither_is_still_the_balances_basis(self):
         from app.rules.recon_bridges import _basis
 
         books = [account(2, "1100", "Receivables", opening="1000", closing="1300")]
         ledger = LedgerView(dataset_id="tb", accounts=books)
-        assert _basis(ledger, books) == "the difference between opening and closing balances"
+        assert _basis(ledger, books).startswith("the difference between opening and closing balances")

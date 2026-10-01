@@ -162,13 +162,20 @@ class TestTheQuestionIsAskedOfTheImports:
 
 
 class TestThePreconditionCanNowBeMet:
+    #: Which comparison the condition is being evaluated for. ``_met`` takes the
+    #: spec because one condition reads it - the roles a comparison waits on are
+    #: the roles that comparison sums - and this one does not, so any spec that
+    #: declares the condition will do. The one that actually declares it, so the
+    #: call is the call the runner makes.
+    SPEC = spec_for(ReconciliationKind.BOOKS_INVENTORY_VS_SALES)
+
     def test_nothing_classified_is_still_not_met(self):
-        assert _met(context([], ASSETS), GOODS_CLASSIFIED) is False
+        assert _met(context([], ASSETS), self.SPEC, GOODS_CLASSIFIED) is False
 
     def test_one_confirmed_reading_meets_it(self):
         ctx = context([], ASSETS, placed(**{"steel coil": goods.RAW_MATERIALS}))
 
-        assert _met(ctx, GOODS_CLASSIFIED) is True
+        assert _met(ctx, self.SPEC, GOODS_CLASSIFIED) is True
 
     def test_the_comparison_it_gates_now_has_a_builder(self):
         """It was declared, listed and unrunnable: PARTIAL with no builder,
