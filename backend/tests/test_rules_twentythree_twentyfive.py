@@ -135,13 +135,26 @@ class TestTheDirectionTheRuleAsksAbout:
         assert found[PAID].bridge.unexplained == Decimal("20000.00")
 
     def test_declarations_above_the_box_are_imports_never_deducted(self):
-        """The other direction, and it costs the taxpayer rather than the authority."""
+        """The other direction, and it is not a question.
+
+        It costs the taxpayer the input tax rather than the authority the output
+        tax, which is what rule 23's own action says by asking only "if the
+        amount in the VAT return is higher" - quoted at the top of this file.
+        The catalogue says the same twice over: "the direction worth asking
+        about" and a next step written for that direction alone.
+
+        The residual is untouched - it is still -20,000, and the sign is what
+        tells the two directions apart. What changed is the conclusion drawn
+        from it. This asserted UNEXPLAINED because that is what the engine did,
+        before the direction the rule states was declared on the spec.
+        """
         found = results(
             box8="30000.00",
             register=import_register([cleared("IMP-1", "50000.00", vat="7500.00")]),
         )
-        assert found[PAID].status is ReconciliationStatus.UNEXPLAINED
+        assert found[PAID].status is ReconciliationStatus.EXPLAINED
         assert found[PAID].bridge.unexplained == Decimal("-20000.00")
+        assert "cost the taxpayer the input tax" in found[PAID].notes[0]
 
     def test_the_deferred_regime_reads_the_same_way(self):
         found = results(
