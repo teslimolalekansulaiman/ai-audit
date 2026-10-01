@@ -462,6 +462,13 @@ _BORDER: tuple[ReconSpec, ...] = (
         request_if_unresolved=(
             "The customs clearance documents for the period, and the supplier invoices behind them."
         ),
+        asks=Asks.FIRST_ABOVE,
+        other_way=(
+            "Declarations above the box is not a question. Imports that cleared and were not "
+            "deducted cost the taxpayer the input tax rather than the authority the output tax, "
+            "and the ordinary reasons are a clearance in one period deducted in another or tax "
+            "that was never recoverable to begin with."
+        ),
         unlocked_by=(DocumentKind.CUSTOMS_IMPORT, DocumentKind.VAT_RETURN),
         legal=("Art. 49",),
     ),
@@ -1027,6 +1034,14 @@ _CASH: tuple[ReconSpec, ...] = (
         ),
         request_if_unresolved=(
             "The customer ledger or revenue detail for the period, and the bank statements for every account."
+        ),
+        asks=Asks.SECOND_ABOVE,
+        other_way=(
+            "Receipts below declared sales is not a question, and the audit rule asks only where "
+            "they exceed them. A supply on credit is declared when it is invoiced and banked when "
+            "it is paid, so a taxpayer with any terms at all receives less in a period than they "
+            "declare - and a supply settled in cash or by offset is never banked at all. The gap "
+            "is a property of how they are paid rather than of what they filed."
         ),
         needs=(RECEIPTS_CLASSIFIED,),
         unlocked_by=(DocumentKind.BANK_STATEMENT, DocumentKind.VAT_RETURN),

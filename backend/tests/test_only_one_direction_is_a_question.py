@@ -166,15 +166,34 @@ class TestTheGoodsGateIsInferred:
 
 class TestEveryOtherComparisonIsUnchanged:
     def test_a_difference_either_way_still_concludes(self):
-        """Only the two comparisons whose rules state a direction are one-way.
-        The sales comparison asks whether the register supports the return, and
-        both directions of that are worth an auditor's time."""
+        """The roster, pinned, so a comparison cannot quietly stop concluding
+        one way or start concluding both.
+
+        Four now, and the two that joined were a defect rather than a decision.
+        Each already stated its direction in its own prose - "Only one direction
+        concludes. Receipts below declared sales is ordinary... and says
+        nothing", and "the direction worth asking about" - while the field said
+        either way and the engine followed the field. So a taxpayer whose
+        customers pay on terms had the ordinary gap between banking and
+        declaring reported as an unexplained difference.
+
+        The rest ask both ways and should. The sales comparison asks whether the
+        register supports the return, and both directions of that are worth an
+        auditor's time. The deferred import regime asks both ways for a reason
+        of its own: the border collected nothing, so the box is where the import
+        is declared *and* where it is deducted - the return above the
+        declarations is an over-deduction and the declarations above the return
+        is goods that cleared and were never accounted for, and both cost the
+        authority.
+        """
         from app.rules.recon_catalogue import CATALOGUE, Asks
 
         one_way = {spec.kind for spec in CATALOGUE if spec.asks is not Asks.EITHER_WAY}
         assert one_way == {
             ReconciliationKind.BOOKS_RECEIVABLES,
             ReconciliationKind.BOOKS_INVENTORY_VS_SALES,
+            ReconciliationKind.BANK_RECEIPTS_VS_RETURN,
+            ReconciliationKind.IMPORTS_PAID_VS_RETURN,
         }
 
     def test_a_one_way_comparison_says_what_the_other_way_means(self):
