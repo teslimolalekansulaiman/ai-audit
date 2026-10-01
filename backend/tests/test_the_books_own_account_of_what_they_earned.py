@@ -134,12 +134,17 @@ class TestWhatTheFileCouldNotSupply:
     def test_and_neither_does_a_case_whose_accounts_nobody_settled(self):
         """Working rule 2's gate, and the decline names its cause rather than
         reporting a comparison that looked at nothing. An account whose role a
-        model proposed and nobody confirmed is not one a reconciliation may
-        use, and "settle what each account is for" is a next action."""
+        model proposed and nobody confirmed is not one a reconciliation may use.
+
+        The floor, and only the floor. A chart where some of what this reads has
+        been confirmed runs on that and reports the rest as value nobody placed -
+        see ``test_a_comparison_waits_on_what_it_reads``. This is the case below
+        it, where there is no population at all.
+        """
         books = ledger([account("4000", "Sales revenue", credit=D("1000.00"), role=None)])
         found = _books_vs_return(books)
         assert found.status is ReconciliationStatus.NOT_COMPARABLE
-        assert "have not been classified" in found.blocked.says
+        assert "no population to put against the other side" in found.blocked.says
 
 
 class TestSalesReturns:

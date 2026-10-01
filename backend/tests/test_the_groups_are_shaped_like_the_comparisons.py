@@ -82,6 +82,34 @@ class TestEveryRoleAComparisonReadsIsInAGroup:
         assert set(BOOKS) <= promised, [k.value for k in set(BOOKS) - promised]
 
 
+class TestTheGateReadsTheSameTable:
+    """And now the table is load-bearing twice.
+
+    ``classification.roles_for`` turns it into what a comparison waits on: the
+    gate asks whether any account has been confirmed as something this
+    comparison reads, rather than whether the whole chart is settled. Which means
+    a role the gate's set leaves out is a role an auditor can confirm without the
+    comparison noticing - the same defect as a group that does not name what it
+    opens, arriving one layer down.
+    """
+
+    @pytest.mark.parametrize("kind", BOOKS, ids=lambda k: k.value)
+    def test_every_role_the_builder_reads_is_one_the_gate_accepts(self, kind):
+        missing = _roles_read_by(kind) - classification.roles_for(kind)
+        assert not missing, (
+            f"{kind.value} sums accounts confirmed as "
+            f"{sorted(role.value for role in missing)}, and confirming one of those would not "
+            f"satisfy its gate - so the comparison would decline over accounts it had"
+        )
+
+    @pytest.mark.parametrize("kind", BOOKS, ids=lambda k: k.value)
+    def test_and_the_gate_has_a_set_at_all(self, kind):
+        """An empty set makes ``reads_anything`` false forever: the comparison
+        would decline on every case, including a fully classified chart, and the
+        sentence it declined with would name accounts the auditor had settled."""
+        assert classification.roles_for(kind), kind.value
+
+
 class TestTheTableCoversTheTaxonomy:
     def test_every_role_lands_in_exactly_one_group(self):
         """A role in two groups is an account that appears twice and can be

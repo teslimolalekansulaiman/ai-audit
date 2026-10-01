@@ -130,7 +130,7 @@ def _declared_output_vat(vat_return: object) -> Decimal:
 
 
 def _basis(ledger: LedgerView, accounts: list[LedgerAccountView]) -> str:
-    """Which columns the books figure came from. Said, never assumed.
+    """Which columns the books figure came from, and how much of the chart it saw.
 
     A trial balance stating the period's movement and one stating only balances
     answer a slightly different question, and an auditor reading a difference
@@ -138,12 +138,29 @@ def _basis(ledger: LedgerView, accounts: list[LedgerAccountView]) -> str:
     written as one signed column is the taxpayer's own netting, which answers
     this comparison exactly and answers the two that need a single side not at
     all.
+
+    And how far down the chart it got. These comparisons no longer wait for
+    every account to be classified - they draw on what an auditor confirmed -
+    which makes the accounts still unplaced part of what the figure means rather
+    than a reason there is no figure. The width they put on the answer is on the
+    bridge as a band; this is the sentence that says why the band is there, in
+    the same place the reader is already looking to find out where the figure
+    came from. An incompleteness stated is a limitation, and the same
+    incompleteness unstated is the false pass.
     """
     if any(a.states_both_sides for a in accounts):
-        return "the period's movement, as the trial balance states it"
-    if any(a.states_movement for a in accounts):
-        return "the period's movement, stated net of its two sides"
-    return "the difference between opening and closing balances"
+        basis = "the period's movement, as the trial balance states it"
+    elif any(a.states_movement for a in accounts):
+        basis = "the period's movement, stated net of its two sides"
+    else:
+        basis = "the difference between opening and closing balances"
+    unplaced = ledger.awaiting_a_role
+    if not unplaced:
+        return basis
+    return (
+        f"{basis}; {len(unplaced)} of {len(ledger.accounts)} account(s) on this chart are not "
+        "classified and any of them could belong here"
+    )
 
 
 # ------------------------------------------------------------ goods at the border

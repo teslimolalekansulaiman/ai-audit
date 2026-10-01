@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Protocol
 
 from ..domain.accounts import AccountRole, family
 from ..domain.documents import DocumentKind
-from ..domain.money import ZERO, MaterialityPolicy, TolerancePolicy, standard_rate_on
+from ..domain.money import ZERO, MaterialityPolicy, TolerancePolicy, quantise, standard_rate_on
 from ..investigation.enums import DatasetKind, RuleCategory, RuleStatus, Severity
 
 if TYPE_CHECKING:  # pragma: no cover - sign.py reads this module, so the cycle is real
@@ -288,8 +288,51 @@ class LedgerView:
 
     @property
     def roles_confirmed(self) -> bool:
-        """Whether every account on this trial balance has been settled."""
+        """Whether every account on this trial balance has been settled.
+
+        The strongest state, and no longer what any comparison waits on. A
+        comparison waits on having something of its own to sum - see
+        :meth:`reads_anything` - and reports the rest of the chart as value
+        nobody has placed. Requiring this was the gate, and it meant an auditor
+        who settled the five revenue accounts a comparison reads got nothing at
+        all until they had also settled the hundred and fourteen it does not.
+        """
         return bool(self.accounts) and not self.awaiting_a_role
+
+    def reads_anything(self, *roles: AccountRole) -> bool:
+        """Whether this chart has a confirmed account any of these roles covers.
+
+        What a comparison over the books actually needs. Below this there is no
+        population: a revenue comparison on a chart where nobody has confirmed a
+        revenue account is not a weak comparison, it is an empty one, and the
+        decline is the honest answer.
+
+        Above it the comparison draws on what was confirmed and the unplaced
+        remainder travels as :attr:`unplaced_movement` - which is how a figure
+        that may be understated is reported as a band rather than as a result.
+        """
+        return bool(self.by_role(*roles))
+
+    @property
+    def unplaced_movement(self) -> Decimal:
+        """What the accounts nobody has classified moved by, as a magnitude.
+
+        The width an unclassified chart puts on every comparison over the books.
+        An account nobody has placed could be on either side of any of them, and
+        the two ways of guessing are wrong in opposite directions: left out, it
+        understates the books and manufactures a clean match; put in, it
+        overstates them and manufactures a difference. So it is carried apart
+        and the answer becomes a band - the same treatment a bank narrative
+        nobody could read already gets.
+
+        Summed as absolute values rather than netted. Netting is what a
+        comparison does to accounts whose side it knows; these are accounts
+        whose side nobody knows, so a debit and a credit cancelling to nil would
+        report a chart as fully placed when neither account has been looked at.
+        """
+        return quantise(
+            sum((abs(account.period_movement) for account in self.awaiting_a_role), Decimal("0.00"))
+        )
 
     @property
     def states_both_sides(self) -> bool:

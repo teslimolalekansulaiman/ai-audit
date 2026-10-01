@@ -64,6 +64,7 @@ __all__ = [
     "Grouping",
     "grouping_for",
     "grouping_of",
+    "roles_for",
     "limbs",
     "regroup",
     "role_of",
@@ -357,6 +358,25 @@ LABELS: dict[str, str] = {group.key: group.label for group in GROUPINGS}
 def grouping_for(key: str) -> Grouping | None:
     """One grouping by its key, or nothing where the key is not one."""
     return _BY_KEY.get(key)
+
+
+def roles_for(kind: ReconciliationKind) -> frozenset[AccountRole]:
+    """The roles one comparison reads, from the groups that declare they open it.
+
+    Read off this table rather than declared a second time beside the
+    comparison, because a declaration beside it is the thing that drifts - and
+    this one is already guarded in both directions by
+    ``tests/test_the_groups_are_shaped_like_the_comparisons``: every role a
+    bridge sums is in a group that names the comparison, and no group claims a
+    comparison reading none of its roles. So the set this returns is the set the
+    builder actually reads, checked by the build rather than by memory.
+
+    The union across groups, because a comparison can read two of them: stock
+    released against supplies declared adds sales returns back so both sides
+    count the goods that went out, and that role sits with the revenue it
+    reduces.
+    """
+    return frozenset(role for group in GROUPINGS if kind in group.opens for role in group.roles)
 
 
 def grouping_of(role: AccountRole) -> str:

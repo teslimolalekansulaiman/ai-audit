@@ -76,10 +76,23 @@ class Precondition:
 #: Nothing reads a trial balance account until somebody has said what it is for.
 #: The guide puts this first among its interpretation rules, and it is the one
 #: precondition an auditor can clear without writing to anybody.
+#: Said only where this comparison has no population at all - no account on the
+#: chart confirmed as anything it reads. It used to be said whenever any account
+#: anywhere on the chart was unclassified, which is why it names the whole chart:
+#: an auditor who had settled the five revenue accounts the revenue comparison
+#: reads saw this sentence over the salaries account.
+#:
+#: A chart that is part classified no longer reaches here. The comparison runs on
+#: what was confirmed and the rest travels as value nobody has placed, which is
+#: said on the bridge where the figures are.
 ROLES_CONFIRMED = Precondition(
     key="ROLES_CONFIRMED",
     blocker=Blocker.MAPPING,
-    says="The trial balance accounts have not been classified. Settle what each account is for.",
+    says=(
+        "No account on the trial balance has been classified as anything this comparison reads, "
+        "so there is no population to put against the other side. Settle the accounts this "
+        "comparison needs and it runs on them."
+    ),
 )
 
 #: A balance that moved from 400 to 600 moved by 200 net, and that is all a

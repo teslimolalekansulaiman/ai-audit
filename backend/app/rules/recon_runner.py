@@ -36,7 +36,8 @@ from dataclasses import dataclass, field
 
 from ..domain.accounts import AccountRole
 from ..domain.documents import DOCUMENT_KIND_LABELS, DocumentKind
-from ..domain.money import ZERO
+from ..domain.money import ZERO, quantise
+from ..investigation.classification import roles_for
 from ..investigation.enums import (
     DatasetKind,
     ReconciliationAvailability,
@@ -44,7 +45,7 @@ from ..investigation.enums import (
     ReconciliationStatus,
 )
 from ..investigation.questions import GOODS_QUESTION_KEY, RECEIPT_QUESTION_KEY
-from .recon_catalogue import CATALOGUE, Asks, Blocker, Precondition, ReconSpec
+from .recon_catalogue import CATALOGUE, ROLES_CONFIRMED, Asks, Blocker, Precondition, ReconSpec
 from .reconciliation import Bridge
 from .registry import RuleContext
 
@@ -166,20 +167,47 @@ def unmet(ctx: RuleContext, spec: ReconSpec) -> Precondition | None:
     four blockers reads as a wall rather than as a next step.
     """
     for condition in spec.needs:
-        if not _met(ctx, condition):
+        if not _met(ctx, spec, condition):
             return condition
     return None
 
 
-def _met(ctx: RuleContext, condition: Precondition) -> bool:
+def _met(ctx: RuleContext, spec: ReconSpec, condition: Precondition) -> bool:
     """Whether one precondition holds on this case.
 
     A capability nobody has built never holds, and says so through the
     catalogue's own wording rather than through a special case here.
     """
     if condition.key == "ROLES_CONFIRMED":
+        # Whether this comparison has anything of its own to sum, not whether
+        # the whole chart is settled.
+        #
+        # It used to be the whole chart, and that made settling a hundred and
+        # fourteen accounts a comparison does not read a precondition of the
+        # five it does: an auditor who confirmed the revenue group got the same
+        # blank screen as one who had confirmed nothing, over a property of the
+        # salaries account. Which is working rule 2's other half - a check that
+        # could have tested something and declined is as misleading as one that
+        # passed without looking, and it fails in the direction that looks
+        # careful.
+        #
+        # So the floor is a population rather than a finished chart. Below it
+        # there is genuinely nothing to compare and the decline stands; above
+        # it the comparison draws on what was confirmed and the accounts nobody
+        # placed travel as a band - see ``run``.
+        #
+        # A finished chart holding none of them also passes, and that is not a
+        # loophole. This condition is about classification being outstanding. A
+        # taxpayer with no stock account has a chart that says so, and telling
+        # that auditor to settle the accounts this comparison needs sends them
+        # to work that does not exist - which is the same defect as the old gate
+        # with the sides swapped. Past here the comparison's own precondition
+        # says what is actually missing, or the builder finds no side and the
+        # runner says that.
         ledger = ctx.ledger()
-        return ledger is not None and ledger.roles_confirmed
+        if ledger is None:
+            return False
+        return ledger.reads_anything(*roles_for(spec.kind)) or ledger.roles_confirmed
     if condition.key == "MOVEMENT_STATED":
         ledger = ctx.ledger()
         return ledger is not None and ledger.states_both_sides
@@ -348,6 +376,8 @@ def run(ctx: RuleContext, specs: tuple[ReconSpec, ...] = CATALOGUE) -> list[Resu
             )
             continue
 
+        _widen_for_unplaced_accounts(ctx, spec, bridge)
+
         if not _concludes(ctx, bridge):
             # The figures are here and the answer depends on lines nobody has
             # placed. Reported with the bridge attached rather than as a blank:
@@ -372,6 +402,38 @@ def run(ctx: RuleContext, specs: tuple[ReconSpec, ...] = CATALOGUE) -> list[Resu
         status, note = _status_of(ctx, spec, bridge)
         results.append(Result(spec=spec, status=status, bridge=bridge, notes=[note] if note else []))
     return results
+
+
+def _widen_for_unplaced_accounts(ctx: RuleContext, spec: ReconSpec, bridge: Bridge) -> None:
+    """Carries the chart nobody has classified onto a books comparison as a band.
+
+    A comparison over the books now runs on the accounts an auditor confirmed
+    rather than waiting for all of them, and the accounts still unplaced are the
+    reason that figure may not be the whole of its side. Guessing either way is
+    wrong in opposite directions: left out they understate the books and
+    manufacture a clean match, put in they overstate them and manufacture a
+    difference. So they are carried apart, exactly as a bank narrative nobody
+    could read already is, and ``_concludes`` decides whether the answer survives
+    them. Where it does the comparison concludes; where it does not the figures
+    are shown with the unplaced accounts named as what to settle next.
+
+    Added to whatever the builder already put there rather than replacing it.
+    Two populations can be unsettled on one comparison - the credit side of a
+    bank statement and the chart it is put against - and a band that reported
+    only the later one would be narrower than the truth.
+
+    Only the comparisons that wait on the roles. The rest do not read the chart,
+    so an unclassified account says nothing about them.
+    """
+    if ROLES_CONFIRMED not in spec.needs:
+        return
+    ledger = ctx.ledger()
+    if ledger is None:
+        return
+    unplaced = ledger.unplaced_movement
+    if not unplaced:
+        return
+    bridge.uncertain = quantise((bridge.uncertain or ZERO) + unplaced)
 
 
 def _verdict(ctx: RuleContext, value) -> int:
