@@ -439,6 +439,14 @@ class RuleContext:
     #: a transfer from one of them is a transfer, and the same credit described
     #: the same way from an account nobody has established is a claim.
     taxpayer_accounts: frozenset[str] = frozenset()
+    #: Names the taxpayer is established to trade under, normalised. The other
+    #: half of the same fact, and here for the same reason: a narrative reading
+    #: "transfer to ABC Trading Co." names no account at all, so the accounts
+    #: alone could not check it - and the comparison read it as established
+    #: anyway, because a line that named nothing passed a test that only looked
+    #: at accounts. Held as references rather than as the rows that established
+    #: them; a rule has no business with an ORM row.
+    taxpayer_names: frozenset[str] = frozenset()
     #: What each distinct bank wording was read as, for the questions that have
     #: been asked of them, keyed question then wording fingerprint. Confirmed
     #: readings only: an unconfirmed one is a proposal, and a comparison built

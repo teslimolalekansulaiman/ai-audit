@@ -34,6 +34,7 @@ from dataclasses import dataclass
 
 from ..domain import identity
 from .bank_accounts import Known as KnownAccounts
+from .bank_accounts import normalise as normalise_account
 from .enums import OwnershipVerdict
 from .taxpayer_names import Known as KnownNames
 
@@ -67,30 +68,39 @@ class Ownership:
         return self.established
 
 
-def of(
+def against(
     *,
     account_reference: str = "",
     counterparty_name: str = "",
-    accounts: KnownAccounts | None = None,
-    names: KnownNames | None = None,
+    accounts: frozenset[str] = frozenset(),
+    names: frozenset[str] = frozenset(),
 ) -> Ownership:
-    """What is established about the other side of one line.
+    """The same three states, decided from normalised references.
 
-    The account is tried first because it is the stronger evidence: an account
-    number on the taxpayer's list came off a statement the auditor holds, while
-    a name matching the taxpayer's is a name matching a name.
+    The caller here is the rules layer, which holds the taxpayer's established
+    accounts and trading names as normalised references rather than as the rows
+    that established them - a rule has no business with an ORM row. The
+    decision lives here rather than there so that there is one of it: a deposit
+    the screen says stays in the comparison and a deposit the comparison keeps
+    are kept on the same evidence, and the two layers cannot drift apart.
+
+    They had drifted. The comparison checked the account and never the
+    counterparty, and read a line that named *neither* as established - so a
+    claim corroborated by nothing left the comparison while the same claim
+    naming an account nobody had established stayed in it. The guard was
+    defeated by naming less.
     """
     reference = (account_reference or "").strip()
     party = (counterparty_name or "").strip()
 
-    if reference and accounts is not None and accounts.holds(reference):
+    if reference and normalise_account(reference) in accounts:
         return Ownership(
             OwnershipVerdict.ESTABLISHED,
             named=reference,
             basis=f"The line names account {reference}, which is established as the taxpayer's.",
         )
 
-    if party and names is not None and names.holds(party):
+    if party and identity.normalise(party) in names:
         return Ownership(
             OwnershipVerdict.ESTABLISHED,
             named=party,
@@ -111,18 +121,10 @@ def of(
         )
 
     if party:
-        close = names.resembling(party) if names is not None else None
-        basis = f'The line names "{party}". Nothing on this case establishes that it is the taxpayer.'
-        if close is not None:
-            basis += (
-                f' It resembles "{close[0].name}", which is established - if they are the same '
-                "entity, say so and the name is remembered."
-            )
         return Ownership(
             OwnershipVerdict.NOT_ESTABLISHED,
             named=party,
-            basis=basis,
-            resembles=close[0].name if close is not None else "",
+            basis=f'The line names "{party}". Nothing on this case establishes that it is the taxpayer.',
         )
 
     return Ownership(
@@ -135,9 +137,68 @@ def of(
     )
 
 
+def of(
+    *,
+    account_reference: str = "",
+    counterparty_name: str = "",
+    accounts: KnownAccounts | None = None,
+    names: KnownNames | None = None,
+) -> Ownership:
+    """What is established about the other side of one line.
+
+    The account is tried first because it is the stronger evidence: an account
+    number on the taxpayer's list came off a statement the auditor holds, while
+    a name matching the taxpayer's is a name matching a name.
+
+    The three states are :func:`against`'s. What is added here is the
+    resemblance hint, which needs the rows rather than the references: a close
+    name is a question for the auditor, and asking it needs the name it is
+    close to.
+    """
+    reference = (account_reference or "").strip()
+    party = (counterparty_name or "").strip()
+
+    found = against(
+        account_reference=reference,
+        counterparty_name=party,
+        accounts=frozenset(accounts.accounts) if accounts is not None else frozenset(),
+        names=frozenset(names.names) if names is not None else frozenset(),
+    )
+    if found.verdict is not OwnershipVerdict.NOT_ESTABLISHED or found.named != party:
+        return found
+
+    close = names.resembling(party) if names is not None else None
+    if close is None:
+        return found
+    return Ownership(
+        found.verdict,
+        named=found.named,
+        basis=(
+            found.basis + f' It resembles "{close[0].name}", which is established - if they are '
+            "the same entity, say so and the name is remembered."
+        ),
+        resembles=close[0].name,
+    )
+
+
 def read(reading: object, accounts: KnownAccounts | None, names: KnownNames | None) -> Ownership:
     """The ownership of whatever one stored reading named."""
     return of(
+        account_reference=getattr(reading, "account_reference", "") or "",
+        counterparty_name=getattr(reading, "counterparty_name", "") or "",
+        accounts=accounts,
+        names=names,
+    )
+
+
+def read_against(reading: object, accounts: frozenset[str], names: frozenset[str]) -> Ownership:
+    """The ownership of one stored reading, for a caller holding references.
+
+    :func:`read`'s counterpart. Same two facts, same three states, and the
+    resemblance hint left off because the rules layer has no screen to offer it
+    on and would have to carry the rows to compose it.
+    """
+    return against(
         account_reference=getattr(reading, "account_reference", "") or "",
         counterparty_name=getattr(reading, "counterparty_name", "") or "",
         accounts=accounts,
@@ -166,4 +227,4 @@ def resembling_candidates(readings: object, names: KnownNames | None) -> tuple[t
     return tuple(found.values())
 
 
-__all__ = ["Ownership", "of", "read", "resembling_candidates"]
+__all__ = ["Ownership", "against", "of", "read", "read_against", "resembling_candidates"]

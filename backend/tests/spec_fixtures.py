@@ -243,17 +243,20 @@ def context(
     tin=TIN,
     vat_number=VAT_NUMBER,
     accounts=(),
+    names=(),
     readings=None,
     **datasets,
 ) -> RuleContext:
     """A context over whichever documents the test names.
 
-    ``accounts`` and ``readings`` are the two facts about the taxpayer that are
-    established outside the documents - which bank accounts are theirs, and what
-    each distinct bank wording has been agreed to mean. Both default to nothing,
-    so a test that says neither is testing a case where nobody has settled
-    either, which is where every case starts.
+    ``accounts``, ``names`` and ``readings`` are the facts about the taxpayer
+    that are established outside the documents - which bank accounts are
+    theirs, which names they trade under, and what each distinct bank wording
+    has been agreed to mean. All default to nothing, so a test that says none
+    of them is testing a case where nobody has settled any, which is where
+    every case starts.
     """
+    from app.domain.identity import normalise as normalise_name
     from app.investigation.bank_accounts import normalise
 
     return RuleContext(
@@ -266,6 +269,7 @@ def context(
         taxpayer_tin=tin,
         taxpayer_vat_number=vat_number,
         taxpayer_accounts=frozenset(normalise(a) for a in accounts),
+        taxpayer_names=frozenset(normalise_name(n) for n in names),
         receipt_readings=readings or {},
     )
 
@@ -273,6 +277,7 @@ def context(
 def case(
     *,
     accounts=(),
+    names=(),
     readings=None,
     sales=None,
     purchases=None,
@@ -318,6 +323,7 @@ def case(
         tin=tin,
         vat_number=vat_number,
         accounts=accounts,
+        names=names,
         readings=readings,
         **datasets,
     )

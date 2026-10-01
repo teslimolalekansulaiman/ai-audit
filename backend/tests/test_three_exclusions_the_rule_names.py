@@ -231,9 +231,12 @@ def _reading(label: Label, under: str = "", account: str = "") -> receipts.Readi
 class _Ctx:
     """The narrowest thing the bridge asks of a context."""
 
-    def __init__(self, readings: dict[str, receipts.Reading], accounts=()):
+    def __init__(self, readings: dict[str, receipts.Reading], accounts=(), names=()):
         self._readings = readings
         self.taxpayer_accounts = set(accounts)
+        #: Both halves of the ownership test, because the transfer claim is
+        #: settled on either and the bridge asks for both.
+        self.taxpayer_names = set(names)
 
     def reading(self, question, description):
         return self._readings.get(description)
@@ -252,10 +255,10 @@ class _Statement:
 
 
 class TestTheComparisonReportsEachExclusionByName:
-    def _found(self, readings, lines, accounts=()):
+    def _found(self, readings, lines, accounts=(), names=()):
         from app.rules.recon_bridges import _receipts
 
-        return _receipts(_Ctx(readings, accounts), _Statement(lines), RECEIPT_QUESTION_KEY)
+        return _receipts(_Ctx(readings, accounts, names), _Statement(lines), RECEIPT_QUESTION_KEY)
 
     def test_two_wordings_under_one_exclusion_are_one_heading(self):
         """The defect in one assertion. Grouped on the reason these were two
@@ -274,13 +277,20 @@ class TestTheComparisonReportsEachExclusionByName:
         assert stated is True
 
     def test_each_of_the_rules_three_is_its_own_heading(self):
+        """The transfer carries an account the taxpayer is established to hold,
+        and the other two carry nothing. That asymmetry is the rule's, not this
+        test's: التحويلات البينية is the one exclusion of the three that is a
+        claim about whose account the money came from, so it is the one that is
+        corroborated before it is applied. An owner's deposit and a financing
+        drawdown come from somebody who is not the taxpayer."""
         found = self._found(
             {
-                "t": _reading(Label.EXCLUDED, INTERNAL_TRANSFER),
+                "t": _reading(Label.EXCLUDED, INTERNAL_TRANSFER, account="9988"),
                 "o": _reading(Label.EXCLUDED, OWNER_FUNDING),
                 "f": _reading(Label.EXCLUDED, FINANCING),
             },
             [_Line("t", "10.00"), _Line("o", "20.00"), _Line("f", "30.00")],
+            accounts=("9988",),
         )
         assert set(found.excluded) == {
             EXCLUSION_LABELS[INTERNAL_TRANSFER],

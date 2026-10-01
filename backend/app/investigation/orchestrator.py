@@ -36,7 +36,7 @@ from ..rules.registry import (
     LedgerAccountView,
     LedgerView,
 )
-from . import bank_accounts, receipts
+from . import bank_accounts, receipts, taxpayer_names
 from .account_roles import confirmed_roles
 from .enums import (
     CLEAN_STATUSES,
@@ -445,6 +445,7 @@ async def build_rule_context(
         taxpayer_tin=tin,
         taxpayer_vat_number=vat_number,
         taxpayer_accounts=await _taxpayer_accounts(session, case_id),
+        taxpayer_names=await _taxpayer_names(session, case_id),
         receipt_readings=await _receipt_readings(session, case_id),
     )
 
@@ -491,6 +492,20 @@ async def _taxpayer_accounts(session: AsyncSession, case_id: uuid.UUID) -> froze
     if case is None:
         return frozenset()
     return frozenset((await bank_accounts.known(session, case.taxpayer_id)).accounts)
+
+
+async def _taxpayer_names(session: AsyncSession, case_id: uuid.UUID) -> frozenset[str]:
+    """The names established to be this taxpayer's own, normalised.
+
+    The companion to :func:`_taxpayer_accounts`, and reads only for the same
+    reason. A credit narrative naming a party rather than an account number is
+    the ordinary case on a real statement, and without these the comparison
+    could check the claim against nothing at all.
+    """
+    case = await session.get(AuditCase, case_id)
+    if case is None:
+        return frozenset()
+    return frozenset((await taxpayer_names.known(session, case.taxpayer_id)).names)
 
 
 async def run_round(
@@ -578,6 +593,7 @@ async def run_round(
         taxpayer_tin=tin,
         taxpayer_vat_number=vat_number,
         taxpayer_accounts=await _taxpayer_accounts(session, case_id),
+        taxpayer_names=await _taxpayer_names(session, case_id),
         receipt_readings=await _receipt_readings(session, case_id),
     )
 

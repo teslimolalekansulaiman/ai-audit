@@ -24,10 +24,15 @@ from decimal import Decimal
 from ..domain.accounts import AccountRole
 from ..domain.money import ZERO, quantise
 from ..domain.vat_return import OUTPUT_VAT_BOXES, TOTAL_COMPONENTS
-from ..investigation import goods
+from ..investigation import goods, ownership
 from ..investigation.bank_accounts import normalise as normalise_account
 from ..investigation.enums import DatasetKind, ExplanationCategory, ReconciliationKind
-from ..investigation.questions import EXCLUSION_LABELS, GOODS_QUESTION_KEY, STATED_EXCLUSIONS
+from ..investigation.questions import (
+    EXCLUSION_LABELS,
+    GOODS_QUESTION_KEY,
+    INTERNAL_TRANSFER,
+    STATED_EXCLUSIONS,
+)
 from ..investigation.questions import RECEIPT_QUESTION_KEY as RECEIPT_QUESTION
 from .recon_runner import builds
 from .reconciliation import (
@@ -344,9 +349,16 @@ def imports_vs_purchases(ctx: RuleContext) -> Bridge | None:
 
 
 # --------------------------------------------------------------- the money in
-#: What the transfers group is called when the accounts themselves establish it.
-#: Named here rather than taken from a model's wording, because this group is
-#: the one the file proves and it should read the same on every case.
+#: What a line comes out under when the file establishes the account it came
+#: from and the reading filed it under no exclusion of the rule's that turns on
+#: that - an insurance receipt from an account established as the taxpayer's
+#: own, say. Named here rather than taken from a model's wording, because this
+#: group is the one the file proves and it should read the same on every case.
+#:
+#: Deliberately not rule 22's own words. A corroborated transfer claim comes
+#: out under "Inter-account transfers", which is what the rule calls it; this
+#: heading says what the file establishes without re-filing the reading under a
+#: limb the reader did not choose.
 _OWN_ACCOUNTS = "Movements between accounts the taxpayer holds"
 
 #: An exclusion nobody filed under a heading.
@@ -414,13 +426,33 @@ class Receipts:
 def _receipts(ctx: RuleContext, statement: BankView, question: str) -> Receipts:
     """Every credit on the statement, put where its reading says.
 
-    A line whose wording claims a movement from an account nobody has
-    established is deliberately *not* excluded. The description is the
-    taxpayer's own word and the account is what would corroborate it; without
-    that, taking the line out would let anyone drop a deposit out of the
-    comparison by naming an account. It goes to the unplaced side, where it
+    A line whose wording claims a movement between the taxpayer's own accounts
+    is deliberately *not* excluded until something corroborates it. The
+    description is the taxpayer's own word about the taxpayer's own money, and
+    the account or the party it names is what would support it; without either,
+    taking the line out would let anyone drop a deposit out of the comparison
+    by typing "internal transfer". It goes to the unplaced side, where it
     widens the band and shows up in the question, which is where a claim
     nothing supports belongs.
+
+    Who decides that is :mod:`app.investigation.ownership`, and asking it is
+    the point. This loop used to decide for itself, and its version checked the
+    account reference and nothing else - so a claim naming an account nobody
+    had established stayed in the comparison, while the same claim naming
+    *nothing at all* left it, because a blank reference failed the test for
+    having a reference rather than for having no evidence. SAR 368,543,500 came
+    out of a comparison against declared sales of SAR 2.4m on the word
+    "transfer" alone, and the screen beside it said the line stayed in: the
+    Readings tab already ran the real three-state test and moved such a line to
+    "claimed as an inter-account transfer, with the other side not
+    established". Two layers, two answers, and the guard was defeated by naming
+    less.
+
+    Only the transfer claim turns on ownership. An owner's deposit and a
+    financing drawdown come from somebody who is not the taxpayer, so an
+    account that is not theirs is what the exclusion predicts rather than what
+    would undermine it, and demanding ownership evidence of those would hold
+    every one of them.
     """
     found = Receipts()
     for line in statement.lines:
@@ -459,6 +491,15 @@ def _receipts(ctx: RuleContext, statement: BankView, question: str) -> Receipts:
             else:
                 found.comparable = quantise(found.comparable + amount)
                 found.comparable_lines += 1
+        elif (getattr(read, "excluded_under", "") or "").strip() == INTERNAL_TRANSFER:
+            # The one exclusion that is a claim about whose account the money
+            # came from, so the one that has to be corroborated. Three states,
+            # and only the first takes the line out.
+            if ownership.read_against(read, ctx.taxpayer_accounts, ctx.taxpayer_names).supports_exclusion:
+                found.take(EXCLUSION_LABELS[INTERNAL_TRANSFER], amount, stated=True)
+            else:
+                found.unplaced = quantise(found.unplaced + amount)
+                found.unplaced_lines += 1
         elif established:
             found.take(_OWN_ACCOUNTS, amount, stated=True)
         elif named:
