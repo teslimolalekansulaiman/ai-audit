@@ -391,8 +391,7 @@ export function InvestigationWorkspace({
                going out belong. */
             <div className="space-y-5">
               <DataDocumentsTab caseId={caseId} summary={summary} isRunning={isRunning}
-                                onRefresh={refresh} onRunRound={runRound}
-                                onClearAnalysis={clearAnalysis} />
+                                onRefresh={refresh} onClearAnalysis={clearAnalysis} />
               <RecordTaxpayerReply caseId={caseId} onRecorded={refresh} />
             </div>
           )}

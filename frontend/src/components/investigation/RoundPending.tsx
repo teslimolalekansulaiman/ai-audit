@@ -11,11 +11,11 @@ import type { PendingRound, RoundChange } from '../../investigation/types'
  * exactly what they saw an hour ago, with nothing saying why.
  *
  * The reconciliation screen already answers this for its own figures. This is
- * the same answer on the two screens that hold the decisions rather than the
- * comparisons — and it carries the button, because the one that runs a round
- * lived under Received documents beside the file uploads, two tabs from
- * anywhere the work is done. An instruction to go and find a control is a
- * control nobody finds.
+ * the same answer on the screens that report on a round rather than start one —
+ * and it carries the button, because an instruction to go and find a control is
+ * a control nobody finds. The first run of a case is started from the end of
+ * Documents, once the readings it consumes are settled; this is the re-run
+ * offered where a screen has just said its figures are behind the auditor.
  *
  * Every word here works to keep it from reading as a result: it says "would",
  * it names the round as the thing that has not happened, and it says how many

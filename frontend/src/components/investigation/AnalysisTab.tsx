@@ -189,7 +189,7 @@ export function AnalysisTab({
           <StateNotice
             tone="empty"
             title="No investigation has been run"
-            message="Run the initial investigation from Documents. Validation and Reconciliation work from the attached files and have something to say already."
+            message="Settle the readings on Documents and run the investigation from the end of them. Validation and Reconciliation work from the attached files and have something to say already."
           />
         ) : flags ? (
           <div className="space-y-4">

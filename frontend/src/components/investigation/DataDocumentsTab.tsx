@@ -8,7 +8,7 @@ import type {
   DocumentKindOption, InvestigationSummary, PackSheet, PackSlot, SheetDetection,
 } from '../../investigation/types'
 import { ApiError } from '../../lib/api'
-import { CloseIcon, EyeIcon, SparkIcon, TrashIcon, UploadIcon } from '../Icons'
+import { CloseIcon, EyeIcon, TrashIcon, UploadIcon } from '../Icons'
 import { StateNotice } from '../StateNotice'
 import { Chip, Figure } from './primitives'
 
@@ -40,14 +40,15 @@ interface Challenge {
 interface Props {
   caseId: string
   summary: InvestigationSummary
+  //: Only to keep "Clear analysis" from firing mid-round now that this screen
+  //  no longer starts one.
   isRunning: boolean
   onRefresh: () => void
-  onRunRound: (trigger: 'INITIAL' | 'ENHANCED') => void
   onClearAnalysis: () => void
 }
 
 export function DataDocumentsTab({
-  caseId, summary, isRunning, onRefresh, onRunRound, onClearAnalysis,
+  caseId, summary, isRunning, onRefresh, onClearAnalysis,
 }: Props) {
   /** Two clicks, because this discards findings an auditor may have worked on. */
   const [confirmingClear, setConfirmingClear] = useState(false)
@@ -148,7 +149,6 @@ export function DataDocumentsTab({
   }
 
   const hasRounds = summary.rounds.length > 0
-  const nextTrigger = hasRounds ? 'ENHANCED' : 'INITIAL'
   // Kinds with nothing attached stay out of the way unless the pack pins them:
   // the three the arithmetic needs, and both directions of the customs
   // register. A slot that only appears once a file has been dropped on it is
@@ -163,7 +163,16 @@ export function DataDocumentsTab({
 
   return (
     <div className="space-y-5">
-      {/* Readiness: says plainly what will and will not run. */}
+      {/* Readiness: says plainly what will and will not run, and where the
+          control that runs it is.
+
+          It used to carry that control itself, which made this the primary
+          action of the tab - and the tab is now a sequence whose last step is
+          settling what the file's own words mean. A run from here skipped it,
+          which is the thing that made a first round report "could not
+          classify" over work nobody had been given. So the button is on
+          Readings, at the end, and this says so rather than leaving a panel
+          that promises a run with no way to start one. */}
       <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-brand-200 bg-brand-50/60 px-5 py-4">
         <div className="min-w-0">
           <p className="text-sm font-semibold text-brand-800">{summary.readiness.message}</p>
@@ -175,6 +184,10 @@ export function DataDocumentsTab({
               Will be skipped: {summary.readiness.will_skip.join(' · ')}
             </p>
           ) : null}
+          <p className="mt-1.5 text-xs text-brand-900/70">
+            Settle what the file says on <span className="font-semibold">Readings</span>, and run
+            the investigation from the end of it.
+          </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {/* Only once there is something to clear, and behind a confirmation:
@@ -217,20 +230,6 @@ export function DataDocumentsTab({
               </button>
             )
           ) : null}
-
-          <button
-            type="button"
-            className="btn-primary shrink-0"
-            disabled={!summary.readiness.can_run || isRunning}
-            onClick={() => onRunRound(nextTrigger)}
-          >
-            <SparkIcon />
-            {isRunning
-              ? 'Running…'
-              : hasRounds
-                ? `Run Enhanced Investigation (Round ${summary.rounds.length + 1})`
-                : 'Run Initial Investigation'}
-          </button>
         </div>
       </section>
 
