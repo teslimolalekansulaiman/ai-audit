@@ -607,14 +607,31 @@ const MEASURE_LABELS: Record<string, string> = {
  */
 function WouldBecome({ would }: { would: Provisional }) {
   const agreed = would.readingsSince === 1 ? '1 reading' : `${would.readingsSince} readings`
+  // A comparison whose conclusion the next round would withhold is not a
+  // figure to act on, so it does not get the sentence that names one. "This
+  // becomes SAR 368,543,500 (not comparable)" reads as a result and is the
+  // opposite of one: the figures stand and the answer turns on something
+  // nobody has established, which is a different instruction to the reader.
+  const withheld = would.status === 'NOT_COMPARABLE'
   return (
     <div className="border-t border-dashed border-violet-200 bg-violet-50/50 px-5 py-2.5">
       <p className="text-[11px] leading-relaxed text-violet-900">
         <span className="font-semibold">Not yet run.</span>{' '}
-        You have agreed {agreed} since this round. Run a round and this becomes{' '}
-        <span className="font-semibold tabular-nums">{sar(would.unexplained)}</span>
-        {would.status !== would.wasStatus ? ` (${humanise(would.status).toLowerCase()})` : null}
-        , from <span className="tabular-nums">{sar(would.wasUnexplained)}</span>.
+        You have agreed {agreed} since this round.{' '}
+        {withheld ? (
+          <>
+            Run a round and this <span className="font-semibold">no longer concludes</span> — the
+            figures stand, and the answer turns on value nobody has placed, rather than on the{' '}
+            <span className="tabular-nums">{sar(would.wasUnexplained)}</span> the round recorded.
+          </>
+        ) : (
+          <>
+            Run a round and this becomes{' '}
+            <span className="font-semibold tabular-nums">{sar(would.unexplained)}</span>
+            {would.status !== would.wasStatus ? ` (${humanise(would.status).toLowerCase()})` : null}
+            , from <span className="tabular-nums">{sar(would.wasUnexplained)}</span>.
+          </>
+        )}
       </p>
       <p className="mt-0.5 text-[11px] leading-relaxed text-violet-700/80">
         Nothing above has changed and nothing has been recorded — the figures on this page are

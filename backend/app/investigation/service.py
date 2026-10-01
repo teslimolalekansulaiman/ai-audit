@@ -1061,13 +1061,24 @@ def _mark_what_a_round_would_change(entries: list[S.ReconciliationOut], ctx, agr
         return
     for entry in entries:
         result = provisional.get(entry.kind)
-        # Only where the live run actually concluded. A comparison this context
+        # Only where the live run drew figures. A comparison this context
         # cannot draw - because a document has since been withdrawn, or because
         # the round held something the live view does not - has nothing to say
         # about what agreeing a reading would do, and previewing it as NOT_RUN
         # would tell an auditor their agreement is about to un-run a comparison
         # that it has no bearing on at all.
-        if result is None or not result.ran or result.bridge is None:
+        #
+        # The bridge is the discriminator and not the status. This asked for a
+        # concluded status too, which is a stricter test than it reads as: a
+        # comparison that was drawn and had its conclusion *withheld* - the
+        # figures stand, and the answer turns on value nobody has placed - has
+        # more to say than almost any other row, and it said nothing. An
+        # auditor who agrees seventy readings of one wording and moves this
+        # comparison from "SAR 366m unexplained" to "cannot conclude until
+        # somebody says whose account that money came from" needs to be told
+        # that, and under the old test the screen went quiet instead, which is
+        # the impression this whole preview exists to prevent.
+        if result is None or result.bridge is None:
             continue
         would = result.bridge.unexplained
         if would == entry.unexplained and result.status is entry.status:

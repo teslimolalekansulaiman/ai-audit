@@ -14,6 +14,23 @@ builds a live rule context on every request, and that context reads confirmed
 readings, so running the catalogue against it is exactly the next round's
 answer. Nothing is stored, nothing becomes a finding, and it is attached only
 where it differs - a preview equal to the stored figure is noise on every row.
+
+What "differs" means cost a second pass. The preview asked for a *concluded*
+status as well as figures, which reads as caution and is not: a comparison that
+was drawn and had its conclusion withheld - the figures stand, and the answer
+turns on value nobody has placed - has more to say than almost any other row,
+and it said nothing. That is the case this file was written about. Seventy
+deposits reading "تحويل داخلي" and naming no account do not leave the
+comparison, because the exclusion rule 22 states for them is the one of its
+three that has to be established; what agreeing them does is move the
+comparison from a difference of SAR 366m to a conclusion nobody can draw yet.
+An auditor who is told that goes and establishes the accounts. An auditor shown
+stale figures concludes the platform threw the work away, which is where this
+started.
+
+So the discriminator is the bridge and not the status, and the sentence shown
+depends on which: a figure where there is one to act on, and plainly no figure
+where the next round would withhold it.
 """
 
 import uuid
@@ -179,8 +196,17 @@ async def stored(session, round_, *, unexplained: str | None, status: Reconcilia
     await session.flush()
 
 
-async def agree(session, case, *, when: datetime, under: str = INTERNAL_TRANSFER):
-    """An auditor settling the wording, after the round ran."""
+async def agree(session, case, *, when: datetime, under: str = INTERNAL_TRANSFER, account: str = ""):
+    """An auditor settling the wording, after the round ran.
+
+    ``account`` is what corroborates it, and is deliberately empty by default.
+    "تحويل داخلي" and no more is the taxpayer's own word about the taxpayer's
+    own money: the exclusion rule 22 states for it is the one of the three that
+    has to be established before it is applied, so agreeing this reading alone
+    does not take the money out of the comparison. It moves the comparison from
+    a difference to a conclusion withheld, which is a change worth showing and
+    the one most of this file is now about.
+    """
     session.add(
         ReceiptReading(
             taxpayer_id=case.taxpayer_id,
@@ -190,11 +216,25 @@ async def agree(session, case, *, when: datetime, under: str = INTERNAL_TRANSFER
             label="NOT_ENGAGED",
             reason="A movement between the taxpayer's own accounts",
             disqualifier=under,
+            account_reference=account,
             confirmed=True,
             confirmed_by="A. Officer",
             confirmed_at=when,
         )
     )
+    await session.flush()
+
+
+async def establish(session, case, reference: str = "9988") -> None:
+    """The account the claim names, recorded as the taxpayer's own.
+
+    What turns the claim into the exclusion. Written through the store rather
+    than inserted, so the test establishes an account the way a case does.
+    """
+    from app.investigation import bank_accounts
+    from app.investigation.enums import AccountSource
+
+    await bank_accounts.remember(session, case.taxpayer_id, reference, source=AccountSource.STATEMENT)
     await session.flush()
 
 
@@ -282,15 +322,37 @@ class TestThePreviewCarriesBothFigures:
         assert would.was_unexplained == Decimal("366144568.39")
         assert would.was_status is ReconciliationStatus.UNEXPLAINED
 
-    async def test_the_agreed_exclusion_moves_the_residual(self, session):
-        """SAR 368,543,500 read as a movement between the taxpayer's own
-        accounts comes out of the comparison, and the preview says so before
-        anybody re-runs anything."""
+    async def test_agreeing_the_reading_withholds_the_conclusion(self, session):
+        """SAR 368,543,500 claimed as a movement between the taxpayer's own
+        accounts, with nothing naming whose account it came from. Agreeing that
+        reading does not take the money out of the comparison - the exclusion
+        rule 22 states for it is the one that has to be established - but it
+        does change the answer, from a difference of SAR 366m to a conclusion
+        withheld. That is the move the preview exists to show, and showing it
+        is what sends the auditor to the question rather than to the taxpayer.
+        """
         case, round_ = await case_with_a_round(session)
         await stored(session, round_, unexplained="366144568.39", status=ReconciliationStatus.UNEXPLAINED)
         await agree(session, case, when=round_.started_at + timedelta(hours=1))
 
         would = deposits(await service.reconciliation_view(session, case.id, None)).would_become
+        assert would is not None, "the preview never fired, so this proves nothing"
+        assert would.status is ReconciliationStatus.NOT_COMPARABLE
+        assert would.unexplained != Decimal("366144568.39")
+
+    async def test_and_establishing_the_account_takes_the_money_out(self, session):
+        """The other half, and the case the rule is written for. Once the
+        account the claim names is established as the taxpayer's, the exclusion
+        applies and the comparison concludes - and the preview says so with a
+        figure, because now there is one to act on."""
+        case, round_ = await case_with_a_round(session)
+        await stored(session, round_, unexplained="366144568.39", status=ReconciliationStatus.UNEXPLAINED)
+        await establish(session, case)
+        await agree(session, case, when=round_.started_at + timedelta(hours=1), account="9988")
+
+        would = deposits(await service.reconciliation_view(session, case.id, None)).would_become
+        assert would is not None, "the preview never fired, so this proves nothing"
+        assert would.status is not ReconciliationStatus.NOT_COMPARABLE
         assert would.unexplained != Decimal("366144568.39")
 
     async def test_nothing_is_written(self, session):
