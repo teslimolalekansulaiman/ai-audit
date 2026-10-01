@@ -169,13 +169,24 @@ class TestEveryOtherComparisonIsUnchanged:
         """The roster, pinned, so a comparison cannot quietly stop concluding
         one way or start concluding both.
 
-        Four now, and the two that joined were a defect rather than a decision.
-        Each already stated its direction in its own prose - "Only one direction
-        concludes. Receipts below declared sales is ordinary... and says
-        nothing", and "the direction worth asking about" - while the field said
-        either way and the engine followed the field. So a taxpayer whose
+        Five now, and they arrived two ways. Two were a defect rather than a
+        decision: each already stated its direction in its own prose - "Only one
+        direction concludes. Receipts below declared sales is ordinary... and
+        says nothing", and "the direction worth asking about" - while the field
+        said either way and the engine followed the field. So a taxpayer whose
         customers pay on terms had the ordinary gap between banking and
         declaring reported as an unexplained difference.
+
+        The fifth, the export comparison, was a decision and not a defect. Its
+        schedule asks only where the return is higher; its catalogue prose
+        argued both directions carry meaning, because customs above the box is
+        goods that left the country and appear in no export the taxpayer
+        declared. Nothing in the code could settle that, so it was put to the
+        auditor who owns the question and settled their way, for the schedule.
+        The lead the other direction carried is not dropped: goods reaching no
+        declaration at all are a missing sale, and a missing sale shows in the
+        sales register - which the export register is already put against, both
+        ways.
 
         The rest ask both ways and should. The sales comparison asks whether the
         register supports the return, and both directions of that are worth an
@@ -194,6 +205,7 @@ class TestEveryOtherComparisonIsUnchanged:
             ReconciliationKind.BOOKS_INVENTORY_VS_SALES,
             ReconciliationKind.BANK_RECEIPTS_VS_RETURN,
             ReconciliationKind.IMPORTS_PAID_VS_RETURN,
+            ReconciliationKind.EXPORTS_VS_RETURN,
         }
 
     def test_a_one_way_comparison_says_what_the_other_way_means(self):

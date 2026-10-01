@@ -16,17 +16,30 @@ transport, which leave no declaration behind because nothing crossed a border
 to be declared. That is narrow enough to name, and naming it is the difference
 between a comparison that bounds a question and one that declines to ask it.
 
-So it runs, and the two directions are kept apart because they are not the same
-statement:
+So it runs, and one direction is the question the schedule asks:
 
-    customs above the box   goods left the country and appear nowhere in what
-                            the taxpayer declared as exports
     the box above customs   part of the export claim rests on no declaration.
                             Ordinary where services were exported, and the
                             Art. 33 evidence question where they were not
+    customs above the box   goods left the country and appear nowhere in what
+                            the taxpayer declared *as exports* - which the
+                            schedule does not ask about, and which has ordinary
+                            causes that say nothing about the return: an agent
+                            or the customer's own declaration, a shipment and
+                            its invoice in different periods, customs value
+                            against commercial value. The goods may equally be
+                            declared and simply not as exports, carrying tax in
+                            full, which is the opposite of a shortfall.
 
-Neither is a finding, and nothing here decides which cause applies. The residual
-is the population to work.
+Both were reported as differences for a while, and the second is a real lead -
+goods that reached no declaration at all are a missing sale. It is the wrong
+comparison to chase it on. The sales register is where a missing sale shows,
+and the export register is already put against it; raising it here as well
+would be the same cause twice, one of them against the document that cannot
+answer it.
+
+Neither direction is a finding, and nothing here decides which cause applies.
+The residual is the population to work.
 """
 
 from __future__ import annotations
@@ -42,7 +55,7 @@ from app.investigation.enums import (
     ReconciliationStatus,
 )
 from app.investigation.shapes import Stored, shapes_for
-from app.rules.recon_catalogue import CATALOGUE
+from app.rules.recon_catalogue import CATALOGUE, Asks
 from app.rules.recon_runner import run
 from app.rules.triangle import SourceKey
 from tests.spec_fixtures import case, declaration, export_register, vat_return
@@ -111,16 +124,42 @@ class TestWhatTheFiguresSay:
         assert found.status is ReconciliationStatus.UNEXPLAINED
         assert found.bridge.unexplained == Decimal("20000.00")
 
-    def test_customs_above_the_box_is_goods_never_declared(self):
-        """The other direction, and a different statement about the taxpayer."""
+    def test_customs_above_the_box_is_not_this_rules_question(self):
+        """The schedule asks only where the return is higher. Goods that left
+        the country and are not in the export box may be declared as ordinary
+        taxed supplies, shipped on somebody else's declaration, or invoiced in
+        another period - none of which is a shortfall on the return."""
         found = result(box="30000.00", register=exported("50000.00"))
-        assert found.status is ReconciliationStatus.UNEXPLAINED
+        assert found.status is ReconciliationStatus.EXPLAINED
+
+    def test_and_says_so_rather_than_going_quiet(self):
+        """A direction closed without a reason reads as a comparison nobody
+        looked at. The note is what makes it a stated answer."""
+        found = result(box="30000.00", register=exported("50000.00"))
+        assert found.notes, "the ordinary direction concluded with no reason given"
+        assert "the schedule asks only where the return is higher" in found.notes[0].lower()
+
+    def test_the_figures_are_still_the_figures(self):
+        """Closed as ordinary, not closed over. An auditor reading the row sees
+        what customs cleared against what the box declared, and can disagree."""
+        found = result(box="30000.00", register=exported("50000.00"))
         assert found.bridge.unexplained == Decimal("-20000.00")
+        assert found.bridge.declared == Decimal("30000.00")
+        assert found.bridge.reconstructed == Decimal("50000.00")
+
+    def test_the_lead_it_sets_down_is_picked_up_elsewhere(self):
+        """Goods reaching no declaration at all is a missing sale, and the
+        register is where a missing sale shows. Closing the direction here is
+        only defensible because that comparison exists and asks both ways."""
+        other = next(s for s in CATALOGUE if s.kind is ReconciliationKind.EXPORTS_VS_SALES)
+        assert other.asks is Asks.EITHER_WAY
+        assert "missing sale" in other.means
 
     def test_the_two_directions_are_distinguishable_by_sign(self):
         """A screen that printed the magnitude alone would present the two as
-        one, and they are not one: an unsupported claim and an undeclared
-        export are answered by different evidence."""
+        one, and they are not one: an unsupported claim and an export declared
+        as something else are answered by different evidence - and under this
+        rule only the first is answered at all."""
         over = result(box="50000.00", register=exported("30000.00"))
         under = result(box="30000.00", register=exported("50000.00"))
         assert over.bridge.unexplained > 0 > under.bridge.unexplained

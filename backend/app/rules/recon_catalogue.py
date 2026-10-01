@@ -516,12 +516,13 @@ _BORDER: tuple[ReconSpec, ...] = (
             "rated one."
         ),
         means=(
-            "Not an equality, and the two directions do not mean the same thing. Customs above "
-            "the box is goods that left the country and appear nowhere in what the taxpayer "
-            "declared as exports. The box above customs is the part of the export claim no "
-            "declaration supports - which is ordinary where services were exported and is the "
-            "evidence question where they were not. Either way the residual bounds a population "
-            "rather than measuring an error, and nothing here says which of its causes applies."
+            "Not an equality, and only one direction concludes. The box above customs is the "
+            "part of the export claim no declaration supports - ordinary where services were "
+            "exported, and the Art. 33 evidence question where they were not. The residual "
+            "bounds a population rather than measuring an error, and nothing here says which of "
+            "its causes applies. Customs above the box is a different statement and not this "
+            "rule's question; where the concern is a supply that reached no declaration at all, "
+            "that is the export register against the sales register."
         ),
         explains=(
             "Exported services and international transport, declared in the same box and never "
@@ -536,6 +537,18 @@ _BORDER: tuple[ReconSpec, ...] = (
             "against the evidence conditions for zero rating."
         ),
         request_if_unresolved="The customs, commercial and transport evidence for the affected supplies.",
+        asks=Asks.FIRST_ABOVE,
+        other_way=(
+            "Customs above the box is not this rule's question. The schedule asks only where the "
+            "return is higher, and the ordinary causes of the other direction do not turn on what "
+            "was declared: goods exported on a customer's own declaration or through an agent, a "
+            "shipment cleared in one period and invoiced in another, and the customs value "
+            "against the commercial one. Goods that left the country may also be declared and "
+            "simply not as exports - as standard-rated supplies carrying tax in full - which is "
+            "the opposite of a shortfall. Where the concern is that they reached no declaration "
+            "at all, that is the export register against the sales register, which is the "
+            "comparison built to find a missing sale."
+        ),
         unlocked_by=(DocumentKind.CUSTOMS_EXPORT, DocumentKind.VAT_RETURN),
         legal=("Art. 32", "Art. 33"),
     ),

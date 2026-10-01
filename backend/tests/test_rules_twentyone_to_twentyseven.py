@@ -18,7 +18,7 @@ worth asking about" and asked both. So the direction is declared now, and these
 tests pin each one in both directions - because a comparison that asks the wrong
 way is not a wrong number, it is a letter to a taxpayer about nothing.
 
-One of the seven is deliberately left asking either way, and one is left open:
+One of the seven is deliberately left asking either way:
 
 **Rule 25** asks either way and that is correct, not an omission. Under deferral
 the border collected nothing, so the box does double duty - it is where the
@@ -28,12 +28,18 @@ above the return is goods that cleared and were never accounted for at all.
 Both cost the authority, which is the whole reason the two regimes are separate
 comparisons rather than one.
 
-**Rule 27** is the open one. The schedule asks only where the return is higher,
-and the catalogue argues both directions mean something - customs above the box
-is goods that left the country and appear in no export the taxpayer declared.
-The two readings are not reconcilable by looking harder at the code, so it still
-asks either way and the test below pins that rather than asserting a direction
-nobody has chosen.
+**Rule 27** was the open one and is now settled: it follows the schedule, and
+asks only where the return is higher. The catalogue had argued both directions
+carry meaning, because customs above the box is goods that left the country and
+appear in no export the taxpayer declared. That reading was not wrong about the
+lead - goods reaching no declaration at all are a missing sale - but it was
+wrong about where to chase it. A missing sale shows in the sales register, the
+export register is already put against that register, and raising it here as
+well would be the same cause on two comparisons, one of them against a document
+that cannot answer it. The other direction also has ordinary causes that say
+nothing about the return: an agent or the customer's own declaration, a shipment
+and its invoice falling in different periods, customs value against commercial
+value, and goods declared as standard-rated supplies rather than as exports.
 """
 
 from decimal import Decimal
@@ -66,7 +72,7 @@ ANSWERS = {
     "22": (ReconciliationKind.BANK_RECEIPTS_VS_RETURN, Asks.SECOND_ABOVE),
     "23": (ReconciliationKind.IMPORTS_PAID_VS_RETURN, Asks.FIRST_ABOVE),
     "25": (ReconciliationKind.IMPORTS_DEFERRED_VS_RETURN, Asks.EITHER_WAY),
-    "27": (ReconciliationKind.EXPORTS_VS_RETURN, Asks.EITHER_WAY),
+    "27": (ReconciliationKind.EXPORTS_VS_RETURN, Asks.FIRST_ABOVE),
 }
 
 
@@ -393,13 +399,14 @@ class TestRulesTwentyFourAndTwentySix:
 
 # ------------------------------------------------------- 27: the way out
 class TestRuleTwentySeven:
-    """Pinned as it behaves, not as either reading would have it.
+    """One direction, the schedule's: "if the amount reported in the VAT return
+    is higher, ask about the difference."
 
-    The schedule asks only where the return is higher. The catalogue argues both
-    directions carry meaning, because customs above the box is goods that left
-    the country and appear in no export the taxpayer declared. Until somebody
-    chooses, it asks either way, and this says so rather than asserting a
-    direction nobody has settled.
+    Customs above the box is goods that left the country and appear in no
+    export the taxpayer declared, which is a real lead and the wrong comparison
+    to chase it on - a missing sale shows in the sales register, which the
+    export register is already put against. Here it is closed as ordinary, with
+    the reason stated.
     """
 
     def _exports(self, box: str, value: str):
@@ -416,11 +423,18 @@ class TestRuleTwentySeven:
         found = _found(self._exports("9000.00", "7000.00"), ANSWERS["27"][0])
         assert found.status is ReconciliationStatus.UNEXPLAINED
 
-    def test_and_so_is_the_other_way_round_for_now(self):
-        """Which the schedule's action does not ask for. Recorded so the choice
-        is visible rather than discovered on a case."""
+    def test_and_the_other_way_round_is_not(self):
+        """The direction the schedule's action does not ask for."""
         found = _found(self._exports("5000.00", "7000.00"), ANSWERS["27"][0])
-        assert found.status is ReconciliationStatus.UNEXPLAINED
+        assert found.status is ReconciliationStatus.EXPLAINED
+        assert found.notes, "closed with no reason given"
+
+    def test_the_figures_survive_the_direction_being_closed(self):
+        """Closed as ordinary rather than closed over, so an auditor who thinks
+        the schedule is wrong here can see what it decided not to ask about."""
+        found = _found(self._exports("5000.00", "7000.00"), ANSWERS["27"][0])
+        assert found.bridge.declared == D("5000.00")
+        assert found.bridge.reconstructed == D("7000.00")
 
     def test_it_closes_on_nothing_it_cannot_measure(self):
         """No explanatory item for the exported services the box also holds.
