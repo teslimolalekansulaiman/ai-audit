@@ -618,6 +618,38 @@ async def _read_beyond_the_checks(
         progress.step(case.id, "reading-refused", f"Nothing was read beyond the checks: {refused}")
 
 
+@router.get("/pending", response_model=S.PendingOut)
+async def read_pending(case_id: uuid.UUID, session: AsyncSession = Depends(get_session)) -> S.PendingOut:
+    """What this case is still waiting on, read before a round rather than after.
+
+    The confirm queues used not to refuse a round and did not need to: the
+    checks inside decline for want of what they ask, so an auditor who ran
+    before settling got a screen of NOT_RUN. This is what the warning is built
+    from, so the choice - settle first, or run now and settle from the findings
+    - is made knowing what is outstanding.
+    """
+    from ..investigation.pending import what_is_pending
+
+    await _require_case(session, case_id)
+    found = await what_is_pending(session, case_id)
+    return S.PendingOut(
+        items=[
+            S.OutstandingOut(
+                kind=item.kind.value,
+                label=item.label,
+                waiting=item.waiting,
+                unlocks=item.unlocks,
+                settled_on=item.settled_on,
+                blocks_the_round=item.blocks_the_round,
+            )
+            for item in found.items
+        ],
+        waiting=found.waiting,
+        may_run=found.may_run,
+        settled=found.settled,
+    )
+
+
 @router.post("/rounds", response_model=S.RoundSummary, status_code=http_status.HTTP_201_CREATED)
 async def run_investigation_round(
     case_id: uuid.UUID, payload: S.RunRoundRequest, session: AsyncSession = Depends(get_session)
@@ -628,28 +660,25 @@ async def run_investigation_round(
 
     case = await _require_case(session, case_id)
 
-    # A round that silently skipped unnamed worksheets would report a clean
-    # analysis of part of the pack, and the part it left out is invisible in
-    # every number it produces. Better to refuse and say which sheets.
-    awaiting = (
-        (
-            await session.execute(
-                select(PackSheet)
-                .where(PackSheet.case_id == case_id, PackSheet.confirmed_at.is_(None))
-                .order_by(PackSheet.position)
-            )
-        )
-        .scalars()
-        .all()
-    )
-    if awaiting:
-        names = ", ".join(f"'{sheet.sheet_name}'" for sheet in awaiting[:5])
-        more = f" and {len(awaiting) - 5} more" if len(awaiting) > 5 else ""
+    # One refusal and no more. A worksheet nobody has named is parsed into
+    # nothing, so there is no population for a check to run over or to decline
+    # about - a round that skipped it would report a clean analysis of part of
+    # the pack, and the part it left out is invisible in every number.
+    #
+    # The reading queues used not to refuse either, and did not need to: the
+    # checks inside decline for want of what they ask. They are what /pending
+    # reports and the warning is built from, and the auditor decides.
+    from ..investigation.pending import what_is_pending
+
+    outstanding = await what_is_pending(session, case_id)
+    if outstanding.blocking:
+        stopped = outstanding.blocking[0]
         raise HTTPException(
             status_code=http_status.HTTP_409_CONFLICT,
             detail=(
-                f"{len(awaiting)} worksheet(s) are waiting for you to confirm what they are: "
-                f"{names}{more}. Confirm or set them aside before running the analysis."
+                f"{stopped.waiting} worksheet(s) are waiting for you to confirm what they are. "
+                f"{stopped.label.split(': ', 1)[-1]}. Confirm or set them aside before running "
+                f"the analysis."
             ),
         )
 
@@ -666,7 +695,9 @@ async def run_investigation_round(
     try:
         progress.step(case_id, "rules", "Running the validation rules and reconciling the registers")
         try:
-            round_ = await run_round(session, case_id, trigger=trigger)
+            round_ = await run_round(
+                session, case_id, trigger=trigger, on_proposals=payload.on_proposals
+            )
         except RoundLimitReached as limit:
             # Refused rather than silently created. "We still do not know" is a
             # real audit outcome, and a third round would let it be spent

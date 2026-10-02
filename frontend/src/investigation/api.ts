@@ -4,6 +4,7 @@ import { ApiError } from '../lib/api'
 import type { PenaltyPosition } from '../types'
 import type {
   ActivityProfiles,
+  PendingBeforeRunning,
   CheckWithBasis,
   ChecksView,
   ActivityProfilesRead,
@@ -302,10 +303,28 @@ export const investigationApi = {
     return request(`/cases/${caseId}/investigation/rounds/progress`)
   },
 
-  runRound(caseId: string, trigger: 'INITIAL' | 'ENHANCED'): Promise<RoundSummary> {
+  /** What the case is still waiting on, read before a round rather than after. */
+  pending(caseId: string): Promise<PendingBeforeRunning> {
+    return request(`/cases/${caseId}/investigation/pending`)
+  },
+
+  /**
+   * Runs a round.
+   *
+   * `onProposals` is the auditor's decision, taken at the warning: run on what
+   * a model read where nothing has been settled. It does not confirm anything
+   * - a confirmation is remembered for the taxpayer and reused on their later
+   * cases, so one nobody gave could never be told from a real one afterwards.
+   * The round proceeds on them and records that it did.
+   */
+  runRound(
+    caseId: string,
+    trigger: 'INITIAL' | 'ENHANCED',
+    onProposals = false,
+  ): Promise<RoundSummary> {
     return request(`/cases/${caseId}/investigation/rounds`, {
       method: 'POST',
-      body: JSON.stringify({ trigger }),
+      body: JSON.stringify({ trigger, on_proposals: onProposals }),
     })
   },
 

@@ -321,6 +321,23 @@ class Held:
         """Read and not yet agreed. Shown, and counted in nothing."""
         return tuple(read for read in self.readings.values() if not read.confirmed)
 
+    def taken(self, *, on_proposals: bool) -> dict[str, Reading]:
+        """The readings a round may work from.
+
+        The confirmed ones, which is the gate as it has always stood - or every
+        reading there is, where the auditor chose to proceed without settling
+        them. That choice does not make a proposal into an agreement: each
+        reading still carries :attr:`Reading.confirmed`, so anything that
+        rested on one can say which, and the store is untouched. A confirmation
+        is remembered for this taxpayer and reused on their later cases, so one
+        written that nobody gave is a fact no later round could tell from the
+        real thing.
+
+        Running on them and agreeing with them are different acts, and only the
+        second is the auditor's to make.
+        """
+        return dict(self.readings) if on_proposals else self.confirmed
+
 
 def with_limbs(engagement: Held, limbs: Held) -> Held:
     """One question's readings, carrying the limb a second question established.

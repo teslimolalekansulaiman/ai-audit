@@ -37,7 +37,7 @@ from ..rules.registry import (
     LedgerView,
 )
 from . import bank_accounts, receipts, taxpayer_names
-from .account_roles import confirmed_roles
+from .account_roles import roles_taken
 from .enums import (
     CLEAN_STATUSES,
     REGISTER_DATASETS,
@@ -134,7 +134,9 @@ async def _current_datasets(session: AsyncSession, case_id: uuid.UUID) -> list[D
     return list(result.scalars())
 
 
-async def _build_views(session: AsyncSession, datasets: list[Dataset]) -> dict[DatasetKind, object]:
+async def _build_views(
+    session: AsyncSession, datasets: list[Dataset], *, on_proposals: bool = False
+) -> dict[DatasetKind, object]:
     views: dict[DatasetKind, object] = {}
     for dataset in datasets:
         if dataset.parse_status.value == "FAILED":
@@ -233,10 +235,13 @@ async def _build_views(session: AsyncSession, datasets: list[Dataset]) -> dict[D
                     .order_by(LedgerAccount.row_number)
                 )
             ).scalars()
-            # What the auditor confirmed each account is for. Confirmed only:
-            # a role a model proposed and nobody settled reaches no rule, which
-            # is the gate rather than a formality.
-            roles = await confirmed_roles(session, dataset.case_id)
+            # What each account was taken to be, and whether anybody settled
+            # it. Confirmed only unless the auditor chose to run without the
+            # confirmations - and then the model's proposal, carried with the
+            # fact that it is one. Nothing is written either way: the store
+            # keeps proposals as proposals, because a confirmation is
+            # remembered for this taxpayer and reused on their later cases.
+            roles = await roles_taken(session, dataset.case_id, on_proposals=on_proposals)
             views[dataset.kind] = LedgerView(
                 dataset_id=dataset.id,
                 accounts=[
@@ -253,7 +258,8 @@ async def _build_views(session: AsyncSession, datasets: list[Dataset]) -> dict[D
                         closing_debit=a.closing_debit,
                         closing_credit=a.closing_credit,
                         period_net=a.period_net,
-                        role=roles.get((a.gl_account_code or "").strip()),
+                        role=_role_of(roles, a.gl_account_code),
+                        settled=_settled(roles, a.gl_account_code),
                     )
                     for a in accounts
                 ],
@@ -422,6 +428,7 @@ async def build_rule_context(
     round_number: int = 0,
     tolerance: TolerancePolicy | None = None,
     materiality: MaterialityPolicy | None = None,
+    on_proposals: bool = False,
 ) -> RuleContext:
     """The same context a round runs under, built outside a round.
 
@@ -431,7 +438,7 @@ async def build_rule_context(
     two ways of getting a different number from the same question.
     """
     datasets = await _current_datasets(session, case_id)
-    views = await _build_views(session, datasets)
+    views = await _build_views(session, datasets, on_proposals=on_proposals)
     vat_return = views.get(DatasetKind.VAT_RETURN)
     period_from, period_to = await _audit_period(session, case_id, vat_return)
     tin, vat_number = await _taxpayer(session, case_id)
@@ -446,21 +453,48 @@ async def build_rule_context(
         taxpayer_vat_number=vat_number,
         taxpayer_accounts=await _taxpayer_accounts(session, case_id),
         taxpayer_names=await _taxpayer_names(session, case_id),
-        receipt_readings=await _receipt_readings(session, case_id),
+        receipt_readings=await _receipt_readings(session, case_id, on_proposals=on_proposals),
+        on_proposals=on_proposals,
     )
 
 
-async def _receipt_readings(session: AsyncSession, case_id: uuid.UUID) -> dict[str, dict]:
+def _role_of(taken: dict, code: str | None) -> object | None:
+    """The role this round took one account to be, by its code."""
+    found = taken.get((code or "").strip())
+    return found[0] if found else None
+
+
+def _settled(taken: dict, code: str | None) -> bool:
+    """Whether that role is one an auditor agreed.
+
+    True where nothing was taken at all: the absence is the answer there, and
+    counting it as an unsettled basis would report a chart nobody has read as
+    one somebody half-read.
+    """
+    found = taken.get((code or "").strip())
+    return found[1] if found else True
+
+
+async def _receipt_readings(
+    session: AsyncSession, case_id: uuid.UUID, *, on_proposals: bool = False
+) -> dict[str, dict]:
     """The wordings an auditor has agreed a reading for, by question.
 
     More than one question is asked of a taxpayer's documents now - what a bank
     deposit is, and what a purchase line is - and they are kept apart by the key
     they are stored under rather than by having a store each.
 
-    Confirmed only. A reading the model produced and nobody checked is a
-    proposal, and a comparison built on proposals would put a figure on the
-    screen that nobody has stood behind - which is the whole reason the gate
-    is there.
+    Confirmed only, unless the auditor chose to run without the confirmations.
+    A reading the model produced and nobody checked is a proposal, and a
+    comparison built on proposals puts a figure on the screen that nobody has
+    stood behind - so that is a decision somebody takes at the warning before
+    the round, never a default, and it is recorded on the round.
+
+    Even then nothing becomes confirmed. Each reading carries whether anybody
+    agreed it, so what rested on a proposal can say so; the store is untouched,
+    because a confirmation is remembered for this taxpayer and reused on their
+    later cases, and one written that nobody gave is a fact no later round
+    could tell from the real thing.
     """
     case = await session.get(AuditCase, case_id)
     if case is None:
@@ -475,7 +509,7 @@ async def _receipt_readings(session: AsyncSession, case_id: uuid.UUID) -> dict[s
             held = receipts.with_limbs(
                 held, await receipts.held_for(session, case.taxpayer_id, LIMB_QUESTION_KEY)
             )
-        found[question] = held.confirmed
+        found[question] = held.taken(on_proposals=on_proposals)
     return found
 
 
@@ -515,6 +549,7 @@ async def run_round(
     trigger: RoundTrigger = RoundTrigger.INITIAL,
     tolerance: TolerancePolicy | None = None,
     materiality: MaterialityPolicy | None = None,
+    on_proposals: bool = False,
 ) -> InvestigationRound:
     """Executes one complete investigation round.
 
@@ -545,7 +580,15 @@ async def run_round(
         round_number=round_number,
         trigger=trigger,
         status=RoundStatus.RUNNING,
-        policy={"tolerance": tolerance.describe(), "materiality": materiality.describe()},
+        policy={
+            "tolerance": tolerance.describe(),
+            "materiality": materiality.describe(),
+            # What the checks were allowed to read. Beside the tolerance
+            # because it is the same kind of fact - a condition of this round,
+            # fixed before it ran - and because the question "what did round 2
+            # rest on" is asked months later about a round nobody remembers.
+            "basis": "PROPOSALS_INCLUDED" if on_proposals else "CONFIRMED_ONLY",
+        },
     )
     session.add(round_)
     await session.flush()
@@ -571,7 +614,7 @@ async def run_round(
                 round_id=round_.id, dataset_id=dataset.id, kind=dataset.kind, checksum=dataset.checksum
             )
         )
-    views = await _build_views(session, datasets)
+    views = await _build_views(session, datasets, on_proposals=on_proposals)
 
     # A bank statement the auditor obtained under the audit establishes the
     # account it is for without anybody confirming it again, so the round takes
@@ -594,7 +637,8 @@ async def run_round(
         taxpayer_vat_number=vat_number,
         taxpayer_accounts=await _taxpayer_accounts(session, case_id),
         taxpayer_names=await _taxpayer_names(session, case_id),
-        receipt_readings=await _receipt_readings(session, case_id),
+        receipt_readings=await _receipt_readings(session, case_id, on_proposals=on_proposals),
+        on_proposals=on_proposals,
     )
 
     # 2 - execute, with what the files themselves are already known to be.

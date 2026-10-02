@@ -364,6 +364,37 @@ async def confirmed_roles(session: AsyncSession, case_id: uuid.UUID) -> dict[str
     return {code: role for code, role in rows.tuples()}
 
 
+async def roles_taken(
+    session: AsyncSession, case_id: uuid.UUID, *, on_proposals: bool
+) -> dict[str, tuple[AccountRole, bool]]:
+    """What each account was taken to be, and whether anybody settled it.
+
+    The confirmed role where there is one. Where there is not and the auditor
+    chose to run without settling, the role a model proposed - and the second
+    element says which of the two it was, so every figure summed from the
+    account can say what it rested on.
+
+    Nothing is written. The proposal stays a proposal in the store: a
+    confirmation is remembered for this taxpayer and reused on their later
+    cases, so recording one nobody gave would settle that taxpayer's chart for
+    every case after this and leave no way to tell that nobody looked.
+    """
+    rows = await session.execute(
+        select(
+            CaseAccountRole.account_code,
+            CaseAccountRole.confirmed_role,
+            CaseAccountRole.proposed_role,
+        ).where(CaseAccountRole.case_id == case_id)
+    )
+    taken: dict[str, tuple[AccountRole, bool]] = {}
+    for code, confirmed, proposed in rows.tuples():
+        if confirmed is not None:
+            taken[code] = (confirmed, True)
+        elif on_proposals and proposed is not None:
+            taken[code] = (proposed, False)
+    return taken
+
+
 def role_out(row: CaseAccountRole) -> S.AccountRoleOut:
     """One account as the screen reads it."""
     return S.AccountRoleOut(

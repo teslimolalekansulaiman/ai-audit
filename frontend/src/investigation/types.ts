@@ -2554,3 +2554,24 @@ export interface ChecksView {
   established: number
   total: number
 }
+
+
+/** One queue of confirmations a case is waiting on, before a round is run. */
+export interface Outstanding {
+  /** DOCUMENT_KIND or READING. */
+  kind: string
+  label: string
+  waiting: number
+  unlocks: string
+  settled_on: string
+  /** True only for a worksheet nobody has named. Everything else is a warning. */
+  blocks_the_round: boolean
+}
+
+export interface PendingBeforeRunning {
+  items: Outstanding[]
+  waiting: number
+  /** Whether a round can be run at all. False only while a sheet is unnamed. */
+  may_run: boolean
+  settled: boolean
+}

@@ -1883,8 +1883,43 @@ class TimelineView(Model):
 
 
 # --------------------------------------------------------------- requests in
+class OutstandingOut(BaseModel):
+    """One queue of confirmations, and what it is holding up."""
+
+    #: DOCUMENT_KIND or READING.
+    kind: str
+    label: str
+    waiting: int
+    unlocks: str = ""
+    settled_on: str = ""
+    #: True only for a worksheet nobody has named. Everything else is a warning.
+    blocks_the_round: bool = False
+
+
+class PendingOut(BaseModel):
+    """What the case is waiting on, before a round is run.
+
+    Read before running so the auditor decides knowing what is outstanding,
+    rather than running and reading a screen of declines afterwards.
+    """
+
+    items: list[OutstandingOut] = []
+    waiting: int = 0
+    #: Whether a round can be run at all. False only while a sheet is unnamed.
+    may_run: bool = True
+    settled: bool = True
+
+
 class RunRoundRequest(BaseModel):
     trigger: str = "INITIAL"
+    #: Run on readings a model proposed and nobody has agreed.
+    #:
+    #: The auditor's decision, taken at the warning and recorded on the round.
+    #: It does not make those readings confirmed: a confirmation is remembered
+    #: at taxpayer level and reused across that taxpayer's later cases, so one
+    #: recorded that nobody gave is provenance no later round can tell from the
+    #: real thing. The round proceeds on them and says that it did.
+    on_proposals: bool = False
 
 
 class RecommendationUpdate(BaseModel):

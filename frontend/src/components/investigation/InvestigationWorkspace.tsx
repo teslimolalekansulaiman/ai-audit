@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
-import type { EvidenceView, InvestigationSummary, OutcomeView } from '../../investigation/types'
+import type {
+  EvidenceView,
+  InvestigationSummary,
+  OutcomeView,
+  PendingBeforeRunning,
+} from '../../investigation/types'
 import {
   DEFAULT_ANALYSIS_SECTION, DEFAULT_DOCUMENT_SECTION, DEFAULT_FINDINGS_SECTION,
   DOCUMENT_SECTIONS, FINDINGS_SECTIONS, INVESTIGATION_TABS,
@@ -21,6 +26,7 @@ import { ReportTab } from './ReportTab'
 import { RequestTracking } from './RequestTracking'
 import { RoundPending } from './RoundPending'
 import { RunInvestigation } from './RunInvestigation'
+import { StillPending } from './StillPending'
 import { TaxpayerCorrespondenceTab } from './TaxpayerCorrespondenceTab'
 
 interface Props {
@@ -74,6 +80,8 @@ export function InvestigationWorkspace({
   const [reload, setReload] = useState(0)
   const [isRunning, setIsRunning] = useState(false)
   /** The round the progress modal is reporting on, and how it ended. */
+  const [pending, setPending] = useState<PendingBeforeRunning | null>(null)
+  const [pendingTrigger, setPendingTrigger] = useState<'INITIAL' | 'ENHANCED'>('INITIAL')
   const [runningTrigger, setRunningTrigger] = useState<'INITIAL' | 'ENHANCED' | null>(null)
   const [runError, setRunError] = useState<string | null>(null)
   const [section, setSection] = useState<AnalysisSectionKey>(DEFAULT_ANALYSIS_SECTION)
@@ -166,13 +174,14 @@ export function InvestigationWorkspace({
   }, [caseId, pinnedRound, reload])
 
   const runRound = useCallback(
-    async (trigger: 'INITIAL' | 'ENHANCED') => {
+    async (trigger: 'INITIAL' | 'ENHANCED', onProposals = false) => {
       setIsRunning(true)
       setError(null)
       setRunError(null)
+      setPending(null)
       setRunningTrigger(trigger)
       try {
-        await investigationApi.runRound(caseId, trigger)
+        await investigationApi.runRound(caseId, trigger, onProposals)
         onPinRound(null)
         setRunningTrigger(null)
         refresh()
@@ -187,6 +196,33 @@ export function InvestigationWorkspace({
       }
     },
     [caseId, refresh, onPinRound],
+  )
+
+  /**
+   * What is outstanding, read before the round rather than discovered after it.
+   *
+   * None of it refuses - except a worksheet nobody has named, which the route
+   * refuses anyway. The point is that an auditor who ran before settling used
+   * to get a screen of NOT_RUN and only then learn why; this puts the same fact
+   * in front of the decision, with what settling each queue would unlock.
+   */
+  const askFirst = useCallback(
+    async (trigger: 'INITIAL' | 'ENHANCED') => {
+      try {
+        const found = await investigationApi.pending(caseId)
+        if (found.settled) {
+          void runRound(trigger)
+          return
+        }
+        setPendingTrigger(trigger)
+        setPending(found)
+      } catch {
+        // A pre-flight that could not be read is not a reason to stop: it was
+        // never the thing standing between the auditor and a round.
+        void runRound(trigger)
+      }
+    },
+    [caseId, runRound],
   )
 
   const clearAnalysis = useCallback(async () => {
@@ -373,7 +409,7 @@ export function InvestigationWorkspace({
             <div className="space-y-4">
               {summary.pendingRound ? (
                 <RoundPending pending={summary.pendingRound} isRunning={isRunning}
-                              onRunRound={() => void runRound('ENHANCED')} />
+                              onRunRound={() => void askFirst('ENHANCED')} />
               ) : null}
               <ReadingsTab caseId={caseId} onRefresh={refresh} />
               <RunInvestigation
@@ -381,7 +417,7 @@ export function InvestigationWorkspace({
                 hasRounds={hasRounds}
                 readiness={summary.readiness}
                 isRunning={isRunning}
-                onRunRound={() => void runRound(hasRounds ? 'ENHANCED' : 'INITIAL')}
+                onRunRound={() => void askFirst(hasRounds ? 'ENHANCED' : 'INITIAL')}
               />
             </div>
           ) : (
@@ -411,7 +447,7 @@ export function InvestigationWorkspace({
           //  decisions a round takes up are actually made. ENHANCED once a
           //  round exists, which on this banner it always does - it only shows
           //  where a round has already run and left work behind.
-          onRunRound={() => void runRound(hasRounds ? 'ENHANCED' : 'INITIAL')}
+          onRunRound={() => void askFirst(hasRounds ? 'ENHANCED' : 'INITIAL')}
           hasRounds={hasRounds}
           kindOptions={summary.kindOptions}
           onRaiseFinding={goToRaiseFinding}
@@ -419,6 +455,15 @@ export function InvestigationWorkspace({
           onGoToFindings={goToFindings}
           onRefresh={refresh}
           onClassifyAccounts={goToAccountRoles}
+        />
+      ) : null}
+
+      {pending ? (
+        <StillPending
+          pending={pending}
+          isRunning={isRunning}
+          onRun={(onProposals) => void runRound(pendingTrigger, onProposals)}
+          onClose={() => setPending(null)}
         />
       ) : null}
 

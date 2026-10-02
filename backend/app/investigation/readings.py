@@ -694,7 +694,7 @@ async def outstanding(session, case_id) -> int:
     accounts is not a small error: it is the false pass this engine exists to
     refuse, arriving as a reassurance.
 
-    Counted through :func:`_outstanding`, which is the same routing the cards
+    Counted through :func:`outstanding_for`, which is the same routing the cards
     go through, so the number beside the section and the numbers inside it
     cannot disagree.
 
@@ -712,12 +712,16 @@ async def outstanding(session, case_id) -> int:
             if key in seen:
                 continue
             seen.add(key)
-            total += await _outstanding(session, case_id, question)
+            total += await outstanding_for(session, case_id, question)
     return total
 
 
-async def _outstanding(session, case_id, question) -> int:
+async def outstanding_for(session, case_id, question) -> int:
     """How many decisions one question is waiting on, whichever way it counts.
+
+    Public because the pre-flight that tells an auditor what is still pending
+    before a round has to count the same queues the tabs count, and the warning
+    below is exactly why it may not count them its own way.
 
     The single place the three counting regimes are chosen between. Rule 22's
     deposits and its counterparties each keep a count of their own - a deposit
@@ -752,19 +756,19 @@ async def _cards(session, case_id, cards) -> list:
                 # which both of rule 22's questions answer the same way.
                 traced = await counterparty.view(session, case_id)
                 held = {"wordings": [{"key": row.key} for row in traced.traced]}
-                waiting = await _outstanding(session, case_id, question)
+                waiting = await outstanding_for(session, case_id, question)
                 absent = traced.reason or "No bank statement is attached to this case."
             elif question.population is None:
                 # A question with a service of its own. Rule 22's deposits
                 # carry accounts and a regime the generic runner knows nothing
                 # about, so it keeps its own view and its own count.
                 held = await receipts_service.view(session, case_id)
-                waiting = await _outstanding(session, case_id, question)
+                waiting = await outstanding_for(session, case_id, question)
                 absent = "No bank statement is attached to this case."
             else:
                 criteria = await _criteria(session, case_id, question.key, coherence, deductibility)
                 held = await reading_service.view(session, case_id, criteria, question.population)
-                waiting = await _outstanding(session, case_id, question)
+                waiting = await outstanding_for(session, case_id, question)
                 absent = question.population.absent
             wordings = held.get("wordings") or []
             asked.append(

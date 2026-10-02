@@ -195,11 +195,25 @@ class LedgerAccountView:
     #: the file states the movement net. The checks that only need the netting
     #: read :attr:`period_movement`, which answers from either shape.
     period_net: Decimal | None = None
-    #: What an auditor confirmed this account is for, or None where they have
-    #: not yet. None is the state the gate exists for: an account whose role a
-    #: model proposed and nobody confirmed is not one a reconciliation may use,
-    #: and a rule reading this must decline rather than fall back to the name.
+    #: What this round took the account to be, or None where it took nothing.
+    #:
+    #: The confirmed role, ordinarily - and a rule reading this still gets only
+    #: what an auditor settled, because that is what a round takes unless it was
+    #: told otherwise. Where the auditor chose to run without settling, this is
+    #: the role a model proposed and :attr:`settled` is False.
+    #:
+    #: None stays the state the gate exists for: an account nothing has read and
+    #: nobody has confirmed is not one a reconciliation may use, and a rule
+    #: reading this declines rather than falling back to the account's name.
     role: AccountRole | None = None
+    #: Whether :attr:`role` is what an auditor settled, as against what a model
+    #: proposed and a round was told to proceed on.
+    #:
+    #: True on an account with no role at all, because nothing was taken on a
+    #: proposal there either - the absence is the answer, and counting it as an
+    #: unsettled basis would report a chart nobody has read as a chart somebody
+    #: half-read.
+    settled: bool = True
 
     @property
     def reference(self) -> str:
@@ -283,8 +297,19 @@ class LedgerView:
 
     @property
     def awaiting_a_role(self) -> list[LedgerAccountView]:
-        """Accounts nobody has confirmed. What a declining rule counts."""
+        """Accounts this round took nothing to be. What a declining rule counts."""
         return [account for account in self.accounts if account.role is None]
+
+    @property
+    def taken_on_a_proposal(self) -> list[LedgerAccountView]:
+        """Accounts whose role is a model's reading that nobody has settled.
+
+        Empty on every round that was not told to proceed without the
+        confirmations, which is every round by default. Where it is not empty,
+        it is what a figure summed from this chart rested on and what an
+        auditor still owes a decision about.
+        """
+        return [account for account in self.accounts if account.role is not None and not account.settled]
 
     @property
     def roles_confirmed(self) -> bool:
@@ -447,11 +472,23 @@ class RuleContext:
     #: at accounts. Held as references rather than as the rows that established
     #: them; a rule has no business with an ORM row.
     taxpayer_names: frozenset[str] = frozenset()
-    #: What each distinct bank wording was read as, for the questions that have
-    #: been asked of them, keyed question then wording fingerprint. Confirmed
-    #: readings only: an unconfirmed one is a proposal, and a comparison built
-    #: on proposals would report a figure nobody has stood behind.
+    #: What each distinct wording was read as, for the questions that have been
+    #: asked of them, keyed question then wording fingerprint.
+    #:
+    #: Confirmed readings, unless :attr:`on_proposals` - then every reading
+    #: there is, each still carrying whether anybody agreed it. A comparison
+    #: built on proposals reports a figure nobody has stood behind, which is
+    #: why that is a decision an auditor takes rather than a default.
     receipt_readings: dict[str, dict[str, object]] = field(default_factory=dict)
+    #: Whether this round was told to proceed on readings nobody has settled.
+    #:
+    #: False is the default and the ordinary case: a check sees what an auditor
+    #: agreed, and declines where they have agreed nothing. True is the
+    #: auditor's own decision, taken at the warning before the round, and it
+    #: changes what a check may read and nothing else - no reading becomes
+    #: confirmed, no role is written, and every account and wording taken this
+    #: way still says that nobody settled it.
+    on_proposals: bool = False
 
     def reading(self, question: str, wording: str | None) -> object | None:
         """What one wording was read as, for one question."""

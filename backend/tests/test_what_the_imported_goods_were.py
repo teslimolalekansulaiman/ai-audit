@@ -260,14 +260,58 @@ class TestOnlyCapitalGoodsReachTheAssetComparison:
 
 
 class TestNothingIsComputedFromAnUnconfirmedReading:
-    def test_a_proposal_never_reaches_the_comparison(self):
-        """`ctx.receipt_readings` carries confirmed readings only - the
-        orchestrator loads `held.confirmed` - so a proposal nobody checked
-        cannot move a figure. This pins the contract at the point that matters."""
+    """The contract this check rests on, pinned at the point it is decided.
+
+    It was a source assertion - that the orchestrator's reader contained the
+    text ``held.confirmed`` - and it fired the moment that line learned a
+    second answer, which is what a tripwire is for. The contract it was
+    guarding is still true and is now conditional, so it is asserted here
+    rather than read off the source:
+
+        by default                      a proposal reaches no comparison, and a
+                                        figure moves only on what an auditor
+                                        settled
+        on the auditor's own decision   the round proceeds on the proposals and
+                                        records that it did, and *still* writes
+                                        no confirmation - a confirmation is
+                                        remembered for the taxpayer and reused
+                                        on their later cases, so one nobody gave
+                                        could never be told from a real one
+
+    Running on a reading and agreeing with it are different acts. The first is
+    a choice about this round; the second is a fact about the taxpayer.
+    """
+
+    def test_the_goods_question_is_one_of_the_ones_loaded(self):
+        """Without it this comparison has nothing to read, and the gate it
+        waited behind for its whole existence stays shut."""
         import inspect
 
         from app.investigation import orchestrator
 
-        source = inspect.getsource(orchestrator._receipt_readings)
-        assert "GOODS_QUESTION_KEY" in source
-        assert "held.confirmed" in source
+        assert "GOODS_QUESTION_KEY" in inspect.getsource(orchestrator._receipt_readings)
+
+    def test_a_proposal_never_reaches_the_comparison_by_default(self):
+        from app.ai.criteria import Label
+        from app.investigation.receipts import Held, Reading
+
+        held = Held(
+            {
+                "a": Reading(wording="a", key="a", label=Label.ENGAGES, reason="", confirmed=True),
+                "b": Reading(wording="b", key="b", label=Label.ENGAGES, reason=""),
+            }
+        )
+
+        assert set(held.taken(on_proposals=False)) == {"a"}
+
+    def test_and_reaches_it_only_where_the_auditor_said_to(self):
+        from app.ai.criteria import Label
+        from app.investigation.receipts import Held, Reading
+
+        held = Held({"b": Reading(wording="b", key="b", label=Label.ENGAGES, reason="")})
+
+        assert set(held.taken(on_proposals=True)) == {"b"}
+        # Taken, and still nobody's agreement. Which is what lets a figure
+        # summed from it say what it rested on.
+        assert held.taken(on_proposals=True)["b"].confirmed is False
+        assert held.confirmed == {}
