@@ -43,7 +43,7 @@ matters. A signal cannot reach it however large the number beside it, because
 what is large is the question rather than the error - and a screen of Criticals
 raised on questions is how a sign-off gate stops being read.
 
-Three things override the grid, and all three are the repository's own rules
+Four things override the grid, and all four are the repository's own rules
 rather than judgements added here.
 
 - **A limit of the file has no grade** (working rule 2b). Substituted supplier
@@ -51,6 +51,17 @@ rather than judgements added here.
 - **A check that did not run has no grade** (working rule 2). It has a reason
   and the field that stopped it, and grading it would turn an absence into a
   verdict in one direction or the other.
+- **A check that rested on a reading nobody settled is not established.** It
+  still has a grade, because it found something real: the arithmetic ran and the
+  figure is the figure. What it does not have is a population an auditor chose -
+  a model read the descriptions and the check computed over what that reading
+  selected - so the certainty is held at *indicated*, which is the state this
+  vocabulary already has for a difference whose cause is not established.
+  CRITICAL is the grade that refuses sign-off and it has to mean the engine
+  proved a figure wrong; proving arithmetic over a population somebody may
+  disagree with is a smaller claim, and reporting it as the larger one is how a
+  sign-off gate stops being read. This is not a confidence rating and could not
+  be one (working rule 3): it is the engine saying which of two things it did.
 - **The auditor may move it**, and the derived grade stays beside theirs. That
   is not implemented here - this module says where a grade comes from, and
   :class:`Grade` carries enough for the screen to show both.
@@ -202,6 +213,13 @@ class Grade:
     coverage: Decimal | None = None
     #: True where coverage held the grade below what the grid gave.
     capped: bool = False
+    #: What the check rested on that nobody settled, where it rested on
+    #: anything. Set and graded, not set and ungraded: the finding stands, and
+    #: the certainty it stands at is *indicated* rather than *established*.
+    rested_on: tuple[str, ...] = field(default_factory=tuple)
+    #: True where the unsettled basis held the certainty below the one the
+    #: rule family carries. False where the family was already no higher.
+    held_back: bool = False
     #: Why there is no severity. Empty on a graded item.
     ungraded_because: str = ""
     #: One line per input, for the "why this is High" block. Built here so the
@@ -255,6 +273,7 @@ def grade(
     coverage: Decimal | None = None,
     limitation: str = "",
     did_not_run: str = "",
+    rested_on: tuple[str, ...] = (),
 ) -> Grade:
     """The severity of one item, and the reasons that produced it.
 
@@ -262,8 +281,19 @@ def grade(
     checked before anything else: an item the file could not answer has no
     severity to compute, and computing one anyway is what turns a property of
     an export into a screen of Criticals against a taxpayer.
+
+    ``rested_on`` is not one of them. An item that rested on a reading nobody
+    settled is graded, because something was found; it is graded at *indicated*,
+    because what selected the population was a reading rather than an auditor.
     """
     band, share = band_for(tax_at_risk, net_vat)
+
+    # Before the grid, after the two ungraded cases. An item that is not graded
+    # at all does not need its certainty held down, and saying both would read
+    # as two reasons for one absence.
+    held_back = bool(rested_on) and certainty is Certainty.ESTABLISHED
+    if held_back:
+        certainty = Certainty.INDICATED
 
     if limitation:
         return Grade(
@@ -273,6 +303,8 @@ def grade(
             share=share,
             tax_at_risk=tax_at_risk,
             coverage=coverage,
+            rested_on=rested_on,
+            held_back=held_back,
             ungraded_because=limitation,
             because=("Not graded: this is a property of the file rather than a finding about the taxpayer.",),
         )
@@ -285,6 +317,8 @@ def grade(
             share=share,
             tax_at_risk=tax_at_risk,
             coverage=coverage,
+            rested_on=rested_on,
+            held_back=held_back,
             ungraded_because=did_not_run,
             because=("Not graded: the check did not run, so it has established nothing.",),
         )
@@ -311,6 +345,18 @@ def grade(
     else:
         reasons.append(f"Coverage - {coverage}% of the population")
 
+    if held_back:
+        reasons.append(
+            "Basis - this ran on a reading nobody has settled, so the certainty is held at "
+            "indicated: the arithmetic is sound and the population it ran over was chosen by a "
+            "reading rather than agreed by you"
+        )
+    elif rested_on:
+        reasons.append(
+            "Basis - this ran on a reading nobody has settled, which is no lower than the "
+            "certainty this check already carries"
+        )
+
     return Grade(
         severity=severity,
         band=band,
@@ -319,5 +365,7 @@ def grade(
         tax_at_risk=tax_at_risk,
         coverage=coverage,
         capped=capped,
+        rested_on=rested_on,
+        held_back=held_back,
         because=tuple(reasons),
     )

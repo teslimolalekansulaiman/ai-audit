@@ -337,6 +337,7 @@ export function DecisionDetail({
         <Block label="What it looks like on one transaction">{issue.example}</Block>
       ) : null}
       <Caveats reasons={issue.qualifiedBy} />
+      <RestedOn reasons={issue.restedOn} />
       {issue.remediation ? (
         <Block label="What would resolve it">{issue.remediation}</Block>
       ) : null}
@@ -386,6 +387,7 @@ export function DecisionDetail({
             subject={issue.headline}
             remediation={issue.remediation}
             count={issue.count}
+            unsettled={issue.restedOn.length > 0}
             onAsked={onDecided}
           />
         </div>
@@ -466,6 +468,7 @@ export function CheckDetail({
       ) : null}
 
       <Caveats reasons={result.qualifiedBy} />
+      <RestedOn reasons={result.restedOn} />
 
       {metrics.length > 0 ? (
         <div className="overflow-hidden rounded-lg border border-sand-rule">
@@ -578,6 +581,7 @@ function CheckDecision({
         caseId={caseId}
         subject={result.summary || `${result.ruleCode} — ${result.ruleName}`}
         count={result.recordsAffected}
+        unsettled={result.restedOn.length > 0}
         onAsked={onActed}
       />
       {notRun ? (
@@ -665,6 +669,38 @@ function Block({ label, children }: { label: string; children: React.ReactNode }
 }
 
 /** What a limitation of the file says about this verdict, where one does. */
+/**
+ * What the check rested on that nobody settled, and what to do about it.
+ *
+ * Deliberately not `Caveats`, and the two must never be drawn alike. A caveat
+ * says the finding is narrower than it looks because of a property of the file;
+ * this says the finding is as wide as it looks and the basis under it is a
+ * reading rather than an answer somebody gave. One is a reason to discount the
+ * finding, the other is a reason to go and settle something — so this one names
+ * the two ways out rather than leaving the auditor to infer them.
+ */
+function RestedOn({ reasons }: { reasons: string[] }) {
+  if (reasons.length === 0) return null
+  return (
+    <div className="space-y-1.5">
+      <p className="text-[10.5px] font-semibold tracking-wider text-ink-faint uppercase">
+        What this rested on
+      </p>
+      <div className="rounded-r-lg border-l-[3px] border-sand-rule bg-sand-paper px-4 py-3">
+        {reasons.map((why, index) => (
+          <p key={index} className="text-[13px] leading-relaxed text-ink-soft">
+            {why}
+          </p>
+        ))}
+        <p className="mt-2 text-[12px] leading-relaxed text-ink-muted">
+          The figures are the figures. What the lines were taken to mean is not settled, so this is
+          one to agree on the Readings tab or to put to the taxpayer — not one to confirm yet.
+        </p>
+      </div>
+    </div>
+  )
+}
+
 function Caveats({ reasons }: { reasons: string[] }) {
   if (reasons.length === 0) return null
   return (

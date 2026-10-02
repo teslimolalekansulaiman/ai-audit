@@ -329,6 +329,14 @@ class Item:
     measures: str = ""
     #: What would settle it, in the words of whatever produced it.
     settles_it: tuple[str, ...] = ()
+    #: What the check behind this read that nobody had settled.
+    #:
+    #: Not the same statement as an ungraded limit of the file, and the page has
+    #: to keep them apart. A limitation means the finding says nothing about the
+    #: taxpayer; this means the finding stands and the basis it stands on is a
+    #: reading rather than an answer somebody gave - so the thing to do about it
+    #: is to settle the reading or ask the taxpayer, never to confirm it.
+    rested_on: tuple[str, ...] = ()
     #: Document kinds that would answer it, labelled for the screen.
     documents: tuple[str, ...] = ()
     detail: Detail = None
@@ -628,12 +636,14 @@ def _validation_items(log, sections, net_vat: Decimal | None) -> tuple[Item, ...
         # comparing the two matches nothing and silently empties the table.
         members = [by_id[str(m)] for m in (issue.member_ids or []) if str(m) in by_id]
         certainty, measures = _reads_as(issue.rule_id)
+        rested_on = tuple(issue.rested_on or ())
         built = grade(
             tax_at_risk=issue.exposure if measures == TAX else None,
             net_vat=net_vat,
             certainty=certainty,
             coverage=read.get(issue.rule_id),
             limitation="; ".join(issue.qualified_by) if issue.qualified_by else "",
+            rested_on=rested_on,
         )
         items.append(
             Item(
@@ -649,6 +659,7 @@ def _validation_items(log, sections, net_vat: Decimal | None) -> tuple[Item, ...
                 at_stake=issue.exposure,
                 measures=measures,
                 settles_it=(issue.remediation,) if issue.remediation else (),
+                rested_on=rested_on,
                 documents=tuple(_label(d) for d in issue.required_documents),
                 detail=Rows(
                     columns=("Row", "Reference", "What the line says", "Amount"),
@@ -700,7 +711,7 @@ def _state_of(status: ExceptionStatus) -> State:
 def _advice_for_issue(issue, built: Grade) -> Advice:
     """What to do about a validation cause, read off what the round recorded.
 
-    Four branches, in the order an auditor would rule them out, and each
+    Five branches, in the order an auditor would rule them out, and each
     returns the reason that produced it. No model is consulted and no
     confidence is attached - a "HIGH" is not something anybody can disagree
     with, "the dates are on the file and nothing is outstanding" is.
@@ -710,6 +721,21 @@ def _advice_for_issue(issue, built: Grade) -> Advice:
             RecommendedAction.NOT_A_FINDING,
             "This is a property of the file rather than something the taxpayer did. It is worth "
             "knowing and it is not a finding against them.",
+        )
+    if built.rested_on:
+        # Before the document branch, and that is the point of it. What is
+        # unsettled here is what the file's own words mean, and no document on
+        # the taxonomy says what a description meant - an invoice for the same
+        # line describes it again in the same vocabulary. Either the auditor
+        # settles the reading on the Readings tab, or the taxpayer accounts for
+        # what the line was for; confirming it is the one thing that is not
+        # available, because what would be confirmed is a reading nobody gave.
+        return Advice(
+            RecommendedAction.ASK_FOR_INFORMATION,
+            "This rested on a reading nobody has settled: "
+            + " ".join(built.rested_on)
+            + " Settle it on the Readings tab if you can read it from the file, and otherwise the "
+            "taxpayer's own account of what these were for is the only place it can come from.",
         )
     if issue.required_documents:
         first = _label(issue.required_documents[0])
@@ -757,6 +783,7 @@ def _reconciliation_items(view, net_vat: Decimal | None) -> tuple[Item, ...]:
             # about which of them is wrong.
             certainty=Certainty.INDICATED,
             did_not_run=recon.blocked_by if blocked else "",
+            rested_on=tuple(recon.rested_on or ()),
         )
         corners = (
             Corner(recon.declared_source or "Declared", recon.declared, "as filed"),
@@ -780,6 +807,7 @@ def _reconciliation_items(view, net_vat: Decimal | None) -> tuple[Item, ...]:
                 advice=_advice_for_recon(recon, blocked),
                 at_stake=recon.unexplained,
                 measures=recon.measures,
+                rested_on=tuple(recon.rested_on or ()),
                 settles_it=tuple(
                     part for part in (recon.guidance.next_step, recon.guidance.request_if_unresolved) if part
                 ),
@@ -809,6 +837,22 @@ def _advice_for_recon(recon, blocked: bool) -> Advice:
         return Advice(
             RecommendedAction.ASK_FOR_DOCUMENT,
             f"Nothing could be compared: {recon.blocked_by or 'a document this needs is not attached'}.",
+        )
+    if recon.rested_on:
+        # A residual on a basis nobody agreed is not yet a difference to put to
+        # a taxpayer as a difference: move one account out of revenue and it may
+        # not be a residual at all. So the two ways out are both named, as they
+        # are on a validation cause - settle it, or ask - and the action is the
+        # ask because the taxpayer is who knows what their own accounts hold.
+        # A reason that said only "settle those" would recommend an ask and
+        # then argue for something else.
+        return Advice(
+            RecommendedAction.ASK_FOR_INFORMATION,
+            "This comparison rested on a reading nobody has settled: "
+            + " ".join(recon.rested_on)
+            + " Settle it yourself where the file says enough, and otherwise ask the taxpayer what "
+            "those accounts hold - until one of the two happens the difference could move either "
+            "way.",
         )
     return Advice(
         RecommendedAction.ASK_FOR_INFORMATION,

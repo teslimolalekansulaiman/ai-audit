@@ -110,7 +110,7 @@ from .models import (
     TaxpayerRequest,
     VatReturnBox,
 )
-from .orchestrator import build_rule_context
+from .orchestrator import build_rule_context, ran_on_proposals
 from .shapes import DrawnSplit, Stored, shapes_for, splits_for
 from .sla import AUDIENCE_LABELS, Ladder, Tone
 
@@ -953,7 +953,13 @@ async def reconciliation_view(
         entry.label = _BRIDGE_LABELS.get(entry.kind, entry.label)
         entry.guidance = _guidance(entry.kind)
 
-    ctx = await build_rule_context(session, case_id)
+    # On the round's own basis, for the same reason the exception log re-runs on
+    # it: these figures are compared against what the stored round concluded,
+    # and a live check reading less than the round read reports every books
+    # comparison as about to change when nothing has.
+    ctx = await build_rule_context(
+        session, case_id, on_proposals=await ran_on_proposals(session, case_id, round_number)
+    )
 
     # Split by what would fix it, which is the whole of how this screen decides
     # what to show. A comparison waiting on a document the case does not hold
@@ -5750,7 +5756,14 @@ async def exception_log(
     wanted = Phase(str(phase)) if phase is not None else None
 
     if rerun:
-        ctx = await build_rule_context(session, case_id)
+        # On the basis the round ran on, not on the default. A round the auditor
+        # told to proceed on unsettled readings produced the findings this
+        # screen is showing; re-running it confirmed-only would show the
+        # declines instead, so the auditor's own decision at the pre-flight
+        # would have had no visible effect on the page they took it for.
+        ctx = await build_rule_context(
+            session, case_id, on_proposals=await ran_on_proposals(session, case_id)
+        )
         ledger = await exception_log_service.rebuild(session, case_id, ctx, phase=wanted)
         found, result, held = ledger.exceptions, ledger.result, ledger.documents
         counts = ledger.counts()
@@ -5763,12 +5776,13 @@ async def exception_log(
     book = rulebook()
     issues = consolidate(found)
     explains = _explains(issues, observed, book)
+    rested = _rested(result)
     view = S.ExceptionLogView(
         phase=phase,
         documents_held=sorted(held, key=lambda kind: kind.value),
         observations=[S.DocumentObservationOut.model_validate(o.as_dict()) for o in observed],
         coverage=[_coverage_out(document) for document in covered],
-        issues=[_issue_out(issue, explains) for issue in issues],
+        issues=[_issue_out(issue, explains, rested) for issue in issues],
         exceptions=[
             S.SpecExceptionOut.model_validate(row, from_attributes=True)
             for row in exception_log_service.for_display(found)
@@ -5803,6 +5817,7 @@ async def exception_log(
             metrics={key: str(value) for key, value in outcome.metrics.items()},
             skipped_reason=outcome.skipped_reason,
             qualified_by=list(outcome.qualified_by),
+            rested_on=list(readings.what_was_trusted(outcome.rested_on)),
         )
         for outcome in result.outcomes
         if (rule := book.get(outcome.rule_id)) is not None
@@ -5926,8 +5941,28 @@ def _explains(
     return explains
 
 
+def _rested(result) -> dict[str, list[str]]:
+    """What each rule of one run read that nobody had settled, by rule id.
+
+    Read off the run rather than out of storage, because this view re-runs the
+    rulebook every time it is asked - so the record of what the checks rested on
+    has to come from the run the issues on screen came out of. A stored one
+    would belong to a different run, on a different basis, and would be read as
+    though it belonged to this one.
+    """
+    if result is None:
+        return {}
+    return {
+        outcome.rule_id: list(readings.what_was_trusted(outcome.rested_on))
+        for outcome in result.outcomes
+        if outcome.rested_on
+    }
+
+
 def _issue_out(
-    issue: ConsolidatedIssue, explains: dict[str, list[str]] | None = None
+    issue: ConsolidatedIssue,
+    explains: dict[str, list[str]] | None = None,
+    rested: dict[str, list[str]] | None = None,
 ) -> S.ConsolidatedIssueOut:
     """One consolidated cause, as the API states it."""
     return S.ConsolidatedIssueOut(
@@ -5950,6 +5985,11 @@ def _issue_out(
         still_present=issue.still_present,
         unconfirmed_reason=issue.unconfirmed_reason,
         qualified_by=list((explains or {}).get(issue.key, ())),
+        # By rule rather than by issue key: what a check rested on is a
+        # property of the check, and consolidation groups several findings of
+        # one rule into one cause. Every cause from that rule rested on the
+        # same reading, because the rule read it once.
+        rested_on=list((rested or {}).get(issue.rule_id, ())),
         references=list(issue.references),
         member_ids=[m.id for m in issue.members],
     )

@@ -55,6 +55,37 @@ class Model(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+def _as_said(value: object) -> object:
+    """A stored basis record, rendered into the sentence an auditor reads.
+
+    What the engines record is a count and a question's *key* - the words a
+    question is asked with belong to :mod:`app.investigation.readings`, where
+    the schedule's own vocabulary lives, and a second copy under ``app.rules``
+    would drift from it the first time a question was sharpened.
+
+    A validator rather than a conversion at each call site, because the same
+    column is served by a rule result, a consolidated issue and a reconciliation
+    and three screens rendering one record three ways is the drift this
+    repository keeps finding. A list of strings passes through untouched, so a
+    caller that has already composed the lines is not re-read.
+    """
+    if not value:
+        # A column read off a row the server default has not reached yet is
+        # None, not []. Coerced here rather than left to fail validation: the
+        # field is "what this rested on" and nothing is a complete answer.
+        return []
+    if not isinstance(value, list) or all(isinstance(item, str) for item in value):
+        return value
+    # Imported here: the renderer is in the layer that reads these schemas.
+    from .readings import what_was_trusted
+
+    return list(what_was_trusted(value))
+
+
+#: What a check read that nobody had settled, as sentences. See :func:`_as_said`.
+RestedOn = Annotated[list[str], BeforeValidator(_as_said)]
+
+
 # ------------------------------------------- the response clock, on a request
 class RungDueOut(Model):
     """One rung of the ladder and the date it falls due."""
@@ -516,6 +547,12 @@ class RuleResultOut(Model):
     #: elsewhere on the screen: an all-negative register and a Critical claiming
     #: a million riyals of over-declared tax are one fact and its artefact.
     qualified_by: list[str] = []
+    #: What this check read that nobody had settled, in the words the engine
+    #: recorded it with. A different statement from ``qualified_by`` and it has
+    #: to stay one: that is a property of the file which makes a finding
+    #: meaningless about the taxpayer, this is a finding the engine stands
+    #: behind on a basis the auditor has not agreed yet.
+    rested_on: RestedOn = []
     #: The rule's own statement of what it tests, carried so a screen can show
     #: it. A screen listing what passed needs this more than one listing what
     #: failed: a green row means nothing until the reader knows what it looked
@@ -930,6 +967,10 @@ class ConsolidatedIssueOut(Model):
     #: than one can apply: a scrubbed identifier is why the rule fired, and a
     #: negative register is why its amounts read the way they do.
     qualified_by: list[str] = []
+    #: What the check behind this read that nobody had settled. The finding
+    #: stands; what it rested on is a reading, and the thing to do about it is
+    #: to ask the taxpayer rather than to confirm it.
+    rested_on: RestedOn = []
     #: A sample of the affected records. Drill into the issue for all of them.
     references: list[str] = []
     #: The exception ids underneath, so a decision can be applied to all at once.
@@ -991,6 +1032,8 @@ class RuleOutcomeOut(Model):
     skipped_reason: str | None = None
     #: What a limitation of the file says about this finding.
     qualified_by: list[str] = []
+    #: What this rule read that nobody had settled, where it read any.
+    rested_on: RestedOn = []
 
 
 class FieldCoverageOut(Model):
@@ -1164,6 +1207,11 @@ class ReconciliationOut(Model):
     blocked_by: Annotated[str, BeforeValidator(lambda v: v or "")] = ""
     #: The catalogue's fixed reading of this comparison.
     guidance: ReconGuidanceOut = ReconGuidanceOut()
+    #: What this comparison read that nobody had settled. The chart, where it
+    #: reads the books: a residual built from accounts a model proposed roles
+    #: for is a real difference on a basis the auditor has not agreed, so it is
+    #: something to settle or put to the taxpayer rather than to reassess on.
+    rested_on: RestedOn = []
     #: What this comparison would say if a round ran now, where that differs
     #: from what it says. None where nothing has changed since the round.
     would_become: ProvisionalOut | None = None
@@ -2113,6 +2161,11 @@ class AskDraftBody(BaseModel):
     #: put to the taxpayer instead of leaving them to infer it.
     count: int = 0
     document_kind: DocumentKind | None = None
+    #: True where the finding rested on a reading nobody has settled. Sent from
+    #: the screen because the screen is where it is shown; it changes what the
+    #: draft asks for, from explaining a position to saying what the
+    #: transactions were for.
+    unsettled: bool = False
 
 
 class AskDraftOut(Model):
@@ -3389,6 +3442,14 @@ class GradeOut(Model):
     tax_at_risk: Decimal | None = None
     coverage: Decimal | None = None
     capped: bool = False
+    #: What the check rested on that nobody settled. Set and graded, which is
+    #: the difference from ``ungraded_because``: the finding stands, and the
+    #: certainty it stands at is *indicated* rather than *established*.
+    rested_on: list[str] = []
+    #: True where that basis held the certainty below the one the rule family
+    #: carries, so the screen can say the grade was held back rather than
+    #: leaving the auditor to compare the grid themselves.
+    held_back: bool = False
     ungraded_because: str = ""
     #: One line per input, for the "why this is High" block.
     because: list[str] = []
@@ -3425,6 +3486,10 @@ class FindingItemOut(Model):
     #: net VAT, and the screen labels the others by what they are.
     measures: str = ""
     settles_it: list[str] = []
+    #: What the check behind this read that nobody had settled. Carried on the
+    #: item as well as on the grade, because the panel states it as a fact about
+    #: the finding and the grade block states it as a reason for the severity.
+    rested_on: list[str] = []
     documents: list[str] = []
     #: The middle block of the panel, discriminated on its own ``kind``.
     #:

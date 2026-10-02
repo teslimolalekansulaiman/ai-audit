@@ -21,6 +21,7 @@ from ..domain.accounts import AccountRole, family
 from ..domain.documents import DocumentKind
 from ..domain.money import ZERO, MaterialityPolicy, TolerancePolicy, quantise, standard_rate_on
 from ..investigation.enums import DatasetKind, RuleCategory, RuleStatus, Severity
+from .unsettled import Trusted, Unsettled
 
 if TYPE_CHECKING:  # pragma: no cover - sign.py reads this module, so the cycle is real
     from .sign import Settlement
@@ -272,6 +273,10 @@ class LedgerView:
     unmapped_columns: list[str] = field(default_factory=list)
     total_debits: Decimal = Decimal("0.00")
     total_credits: Decimal = Decimal("0.00")
+    #: Where to record an account handed out on a role nobody settled. Wired in
+    #: by :meth:`RuleContext.__post_init__`, so a view built for a test and read
+    #: directly simply records nothing rather than failing.
+    unsettled: Unsettled | None = None
 
     def find(self, *words: str) -> list[LedgerAccountView]:
         """Accounts whose name mentions a word. See :meth:`LedgerAccountView.matches`
@@ -279,11 +284,15 @@ class LedgerView:
         return [account for account in self.accounts if account.matches(*words)]
 
     def by_role(self, *roles: AccountRole) -> list[LedgerAccountView]:
-        """The accounts an auditor confirmed as one of these roles, or a kind of one.
+        """The accounts this round took to be one of these roles, or a kind of one.
 
-        Confirmed only. An account whose role was proposed and not settled is
-        absent from every one of these lists, which is what makes a rule reading
-        them decline rather than analyse on a reading nobody signed.
+        What an auditor confirmed, ordinarily, and an account whose role was
+        proposed and not settled is absent - which is what makes a rule reading
+        this decline rather than analyse on a reading nobody signed. The
+        exception is a round the auditor told to proceed on proposals: then the
+        proposed role is handed out too, each account still saying that nobody
+        settled it, and every account handed out that way is recorded on
+        :attr:`unsettled` so the finding built from it can say what it rested on.
 
         Asking for a role asks for its kinds with it - see
         :func:`app.domain.accounts.family`. A rule that wants every trade
@@ -293,7 +302,12 @@ class LedgerView:
         nothing the first time an auditor confirms the finer role.
         """
         wanted = family(*roles)
-        return [account for account in self.accounts if account.role in wanted]
+        found = [account for account in self.accounts if account.role in wanted]
+        if self.unsettled is not None:
+            for account in found:
+                if not account.settled:
+                    self.unsettled.took_role(account.reference)
+        return found
 
     @property
     def awaiting_a_role(self) -> list[LedgerAccountView]:
@@ -489,12 +503,28 @@ class RuleContext:
     #: confirmed, no role is written, and every account and wording taken this
     #: way still says that nobody settled it.
     on_proposals: bool = False
+    #: What the checks read that nobody had settled, recorded as they read it.
+    #:
+    #: Written by :meth:`reading` and by :meth:`LedgerView.by_role`, cleared
+    #: between checks by whichever engine is running them, and read off onto the
+    #: outcome so a finding can say what it rested on. Empty on every ordinary
+    #: round, because an ordinary round is handed confirmed answers only.
+    unsettled: Unsettled = field(default_factory=Unsettled)
 
     def reading(self, question: str, wording: str | None) -> object | None:
-        """What one wording was read as, for one question."""
+        """What one wording was read as, for one question.
+
+        Records the read where what comes back is a reading nobody has agreed.
+        Here rather than in each rule because there are five call sites and one
+        of them is the Critical half of a pair: a check that silently rests on a
+        proposal is the thing this records against.
+        """
         from ..investigation.receipts import fingerprint
 
-        return self.receipt_readings.get(question, {}).get(fingerprint(wording))
+        found = self.receipt_readings.get(question, {}).get(fingerprint(wording))
+        if found is not None and not getattr(found, "confirmed", True):
+            self.unsettled.took_wording(question, fingerprint(wording))
+        return found
 
     def __post_init__(self) -> None:
         """Settle how each register writes its amounts, before any rule looks.
@@ -504,9 +534,18 @@ class RuleContext:
         honoured in two of three is not a guarantee. A rule cannot opt out of
         this and a rule written tomorrow inherits it, which is the difference
         between fixing the class of defect and fixing six of its instances.
+
+        The same argument puts the recorder's wiring here. A view that was never
+        given one records nothing, which on a round running on proposals is a
+        finding that does not say what it rested on - silently, and only on the
+        path that builds a context the other way.
         """
         from .sign import apply as _apply_sign
         from .sign import settle as _settle_sign
+
+        ledger = self.ledger()
+        if ledger is not None:
+            ledger.unsettled = self.unsettled
 
         declared = self.vat_return()
         for kind in (DatasetKind.SALES_REGISTER, DatasetKind.PURCHASE_REGISTER):
@@ -588,6 +627,14 @@ class RuleOutcome:
     #: explanation arrives with the finding instead of sitting elsewhere on the
     #: screen while a Critical claims a million riyals beside it.
     qualified_by: tuple[str, ...] = ()
+    #: What this check read that nobody had settled, where it read any.
+    #:
+    #: A different statement from ``qualified_by`` and it must stay one. A
+    #: limitation is a property of the file that makes a finding meaningless
+    #: about the taxpayer; this is a finding the engine stands behind on a basis
+    #: an auditor has not agreed - real, worth acting on, and not yet something
+    #: to put to a taxpayer as established. Empty on every ordinary round.
+    rested_on: tuple[Trusted, ...] = ()
 
     @property
     def records_affected(self) -> int:
@@ -880,7 +927,14 @@ def execute(
             )
             continue
         try:
+            # Cleared immediately before the rule and read immediately after,
+            # so what one check rested on belongs to that check. Accumulating
+            # across the loop would tag a register's VAT arithmetic with a
+            # reading it never asked for, and a caveat on a finding that does
+            # not need one is how a real finding comes to be discounted.
+            ctx.unsettled.clear()
             outcome = _qualified(candidate, candidate.evaluate(ctx), limitations)
+            outcome.rested_on = ctx.unsettled.trusted()
             results.append(ExecutedRule(candidate, outcome))
         except Exception as error:  # noqa: BLE001 - one bad rule must not stop a round
             results.append(

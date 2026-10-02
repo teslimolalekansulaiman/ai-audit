@@ -209,7 +209,15 @@ def vat_math_011(ctx: RuleContext, rule: SpecRule) -> Outcome:
         settled = read is not None and not getattr(read, "is_unclear", True)
         if settled:
             blocked = bool(getattr(read, "engages", False))
-            basis = "a reading of the description confirmed by an auditor"
+            # Which reading, said exactly. A round the auditor told to proceed
+            # on proposals is handed readings nobody has agreed, and a row that
+            # claimed one had been "confirmed by an auditor" would be the
+            # platform attributing its own answer to them.
+            basis = (
+                "a reading of the description confirmed by an auditor"
+                if getattr(read, "confirmed", False)
+                else "a reading of the description nobody has confirmed yet"
+            )
         else:
             blocked = is_blocked_expense(row.description, row.supply_category)
             basis = "a term in this check's word list"

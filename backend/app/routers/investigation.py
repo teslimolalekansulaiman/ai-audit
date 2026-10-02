@@ -2760,6 +2760,7 @@ async def draft_the_ask(
             remediation=payload.remediation,
             count=payload.count,
             document_kind=payload.document_kind,
+            unsettled=payload.unsettled,
         )
     )
     if not drafted.question:
@@ -4173,6 +4174,8 @@ def _item_out(item: findings_page.Item) -> S.FindingItemOut:
             tax_at_risk=item.grade.tax_at_risk,
             coverage=item.grade.coverage,
             capped=item.grade.capped,
+            rested_on=list(item.grade.rested_on),
+            held_back=item.grade.held_back,
             ungraded_because=item.grade.ungraded_because,
             because=list(item.grade.because),
         ),
@@ -4186,6 +4189,7 @@ def _item_out(item: findings_page.Item) -> S.FindingItemOut:
         at_stake=item.at_stake,
         measures=item.measures,
         settles_it=list(item.settles_it),
+        rested_on=list(item.rested_on),
         documents=list(item.documents),
         shows=_detail_out(item.detail),
     )

@@ -24,10 +24,12 @@ schedule. What is absent from the schedule stays absent here.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from functools import cache
 
 from ..domain import rule_schedule
+from ..rules import unsettled
 from . import populations
 from .counterparty import COUNTERPARTY_QUESTION_KEY
 from .enums import GroupDecision
@@ -633,6 +635,32 @@ def question_for(key: str) -> Question | None:
     return None
 
 
+def what_was_trusted(rested_on: Iterable[object]) -> tuple[str, ...]:
+    """What a check rested on that nobody settled, in sentences.
+
+    The one bridge between what the engine recorded and what an auditor reads.
+    The engine is under :mod:`app.rules` and carries a question's *key*, because
+    the words a question is asked with live here - in the schedule's own
+    vocabulary, revised whenever a question is sharpened - and a second copy in
+    that layer would drift from this one the first time it was.
+
+    Takes either shape, because both reach it: the engines hand over
+    :class:`~app.rules.unsettled.Trusted` objects on a live run, and a stored
+    round hands over the JSON they were written as. A row this version cannot
+    read is passed over rather than failing the page that asked what the round
+    found, and a question it does not know is described without being named -
+    thinner, and still true.
+    """
+    said: list[str] = []
+    for raw in rested_on:
+        took = raw if isinstance(raw, unsettled.Trusted) else unsettled.Trusted.from_json(raw)
+        if took is None:
+            continue
+        question = question_for(took.question) if took.question else None
+        said.append(unsettled.says(took, question.asking if question is not None else ""))
+    return tuple(said)
+
+
 __all__ = [
     "Answer",
     "Question",
@@ -642,6 +670,7 @@ __all__ = [
     "rule_for",
     "rules",
     "rules_for",
+    "what_was_trusted",
 ]
 
 

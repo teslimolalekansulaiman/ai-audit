@@ -738,6 +738,19 @@ function IssueRow({
               {why}
             </span>
           ))}
+          {/* Slate rather than amber, because it is a different statement. The
+              amber one says the finding is narrower than it looks; this one
+              says it is as wide as it looks and the basis under it is a reading
+              nobody has settled. Drawn alike, an auditor would read both as a
+              reason to discount the row. */}
+          {issue.restedOn.map((why, index) => (
+            <span
+              key={index}
+              className="mt-1.5 block rounded border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] leading-snug text-slate-600"
+            >
+              {why}
+            </span>
+          ))}
         </span>
         <Figure
           value={issue.exposure ? sar(issue.exposure) : '—'}

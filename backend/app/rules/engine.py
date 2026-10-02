@@ -32,6 +32,7 @@ from ..investigation.enums import DatasetKind, RuleStatus, Severity
 from .profile import DocumentObservation, profile, qualifying
 from .registry import RuleContext
 from .rulebook import Phase, SpecRule, implementation, rulebook
+from .unsettled import Trusted
 
 #: How a document kind maps to the dataset a rule reads.
 #:
@@ -116,6 +117,11 @@ class Outcome:
     #: explains itself through ``not_assessable``; most limitations withhold
     #: nothing and had no way to reach the findings they explain at all.
     qualified_by: tuple[str, ...] = ()
+    #: What this rule read that nobody had settled, where it read any. The same
+    #: record the registry's outcome carries, and it has to be on both: the
+    #: Critical half of the blocked-expense pair is ``VAT-MATH-011``, which is
+    #: here, and the Medium half is a registry rule, which is there.
+    rested_on: tuple[Trusted, ...] = ()
 
     @property
     def count(self) -> int:
@@ -364,7 +370,14 @@ def run(ctx: RuleContext, *, phase: Phase | None = None, only: Iterable[str] | N
             )
             continue
 
-        outcomes.append(_explain(_limit(_execute(rule, ctx), rule, limitations), rule, limitations))
+        # Cleared before the rule and read after it, so a reading nobody
+        # settled is attributed to the check that actually asked for it. The
+        # rulebook has sixty-three rules and one of them reads a reading; the
+        # other sixty-two are arithmetic and must not be made to look qualified.
+        ctx.unsettled.clear()
+        outcome = _explain(_limit(_execute(rule, ctx), rule, limitations), rule, limitations)
+        outcome.rested_on = ctx.unsettled.trusted()
+        outcomes.append(outcome)
 
     return Run(outcomes=outcomes, pending=pending)
 

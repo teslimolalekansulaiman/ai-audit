@@ -273,6 +273,14 @@ export interface RuleResult {
    */
   qualifiedBy: string[]
   /**
+   * What this check read that nobody had settled.
+   *
+   * A different statement from `qualifiedBy` and it has to stay one: that is a
+   * property of the file which makes a finding meaningless about the taxpayer,
+   * this is a finding the engine stands behind on a basis nobody has agreed.
+   */
+  restedOn: string[]
+  /**
    * The rule's own statement of what it tests. The screen listing what passed
    * needs it more than the one listing what failed — a green row means nothing
    * until the reader knows what it looked at.
@@ -511,6 +519,12 @@ export interface ConsolidatedIssue {
   unconfirmedReason: string
   /** Document-level observations explaining why this fired at all. */
   qualifiedBy: string[]
+  /**
+   * What the check behind this read that nobody had settled. The finding
+   * stands; the basis under it is a reading, so the thing to do is to settle it
+   * or ask the taxpayer rather than to confirm it.
+   */
+  restedOn: string[]
   references: string[]
   memberIds: string[]
 }
@@ -607,6 +621,13 @@ export interface Reconciliation {
    *  showing only numbers. */
   status: string
   blockedBy: string
+  /**
+   * What this comparison read that nobody had settled — the chart, where it
+   * reads the books. A residual built from accounts a model proposed roles for
+   * is a real difference on a basis nobody agreed, so it could move either way
+   * once they are settled.
+   */
+  restedOn: string[]
   guidance: ReconGuidance
   /** What this would conclude if a round ran now, where that differs from what
    *  the round recorded. Null where nothing has changed since — most rows,
@@ -2122,6 +2143,14 @@ export interface FindingGrade {
   coverage: string | null
   /** True where coverage held the grade below what the grid gave. */
   capped: boolean
+  /**
+   * What the check rested on that nobody settled. Set and graded, which is the
+   * difference from `ungradedBecause`: the finding stands, and the certainty it
+   * stands at is indicated rather than established.
+   */
+  restedOn: string[]
+  /** True where that basis held the certainty below the rule family's own. */
+  heldBack: boolean
   ungradedBecause: string
   /** One line per input, for the "why this is High" block. */
   because: string[]
@@ -2235,6 +2264,16 @@ export interface FindingItem {
    */
   measures: string
   settlesIt: string[]
+  /**
+   * What the check behind this read that nobody had settled.
+   *
+   * Not the same thing as a limit of the file, and the panel keeps them apart.
+   * A limitation means the finding says nothing about the taxpayer; this means
+   * the finding stands and what it stands on is a reading rather than an answer
+   * somebody gave — so the thing to do is settle the reading or ask, never
+   * confirm.
+   */
+  restedOn: string[]
   documents: string[]
   /**
    * The middle block of the panel, discriminated on its own `kind`.

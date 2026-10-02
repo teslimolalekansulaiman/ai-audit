@@ -48,6 +48,7 @@ from ..investigation.questions import GOODS_QUESTION_KEY, RECEIPT_QUESTION_KEY
 from .recon_catalogue import CATALOGUE, ROLES_CONFIRMED, Asks, Blocker, Precondition, ReconSpec
 from .reconciliation import Bridge
 from .registry import RuleContext
+from .unsettled import Trusted
 
 #: A builder takes the case and returns the two sides, or nothing where it
 #: cannot. Returning nothing is not an error - it is how a builder says the
@@ -108,6 +109,10 @@ class Result:
     blocked: Blocked | None = None
     #: Standing caveats about this result, beyond the catalogue's fixed text.
     notes: list[str] = field(default_factory=list)
+    #: What this comparison read that nobody had settled, where it read any.
+    #: The chart, ordinarily: a books comparison reads accounts by their role,
+    #: and on a round told to proceed on proposals those are a model's.
+    rested_on: tuple[Trusted, ...] = ()
 
     @property
     def kind(self) -> ReconciliationKind:
@@ -295,113 +300,119 @@ def run(ctx: RuleContext, specs: tuple[ReconSpec, ...] = CATALOGUE) -> list[Resu
     only what ran cannot tell an auditor that one more upload would buy them
     three more comparisons, and that is the most actionable thing this produces
     on a thin case.
+
+    What each comparison read that nobody had settled is recorded around the
+    attempt rather than inside it. A bridge over the books reads the chart by
+    the role an auditor confirmed, and on a round told to proceed on proposals
+    it reads what a model proposed instead - so the figure is real, the
+    comparison is worth drawing, and the difference it reports is not yet a
+    difference anybody can put to a taxpayer. Cleared per comparison, because
+    the sales-against-the-return bridge reads no chart at all and a caveat
+    copied onto it would be a caveat on the wrong figure.
     """
     results: list[Result] = []
     for spec in specs:
-        if spec.availability is ReconciliationAvailability.FUTURE:
-            results.append(
-                Result(
-                    spec=spec,
-                    status=ReconciliationStatus.NOT_RUN,
-                    blocked=Blocked(
-                        blocker=Blocker.CAPABILITY,
-                        says="This comparison is declared but not executed in this phase.",
-                    ),
-                )
-            )
-            continue
-
-        absent = missing_documents(ctx, spec)
-        if absent:
-            names = ", ".join(DOCUMENT_KIND_LABELS.get(kind, kind.value) for kind in absent)
-            results.append(
-                Result(
-                    spec=spec,
-                    status=ReconciliationStatus.NOT_RUN,
-                    blocked=Blocked(
-                        blocker=Blocker.EVIDENCE,
-                        says=f"Not on this case: {names}.",
-                        documents=absent,
-                    ),
-                )
-            )
-            continue
-
-        condition = unmet(ctx, spec)
-        if condition is not None:
-            # The evidence is here and the comparison still cannot be drawn.
-            # NOT_COMPARABLE rather than NOT_RUN, because the two ask different
-            # things of the auditor: one is an upload, this is not.
-            results.append(
-                Result(
-                    spec=spec,
-                    status=ReconciliationStatus.NOT_COMPARABLE,
-                    blocked=Blocked(blocker=condition.blocker, says=condition.says),
-                )
-            )
-            continue
-
-        builder = _BUILDERS.get(spec.kind)
-        if builder is None:
-            results.append(
-                Result(
-                    spec=spec,
-                    status=ReconciliationStatus.NOT_RUN,
-                    blocked=Blocked(
-                        blocker=Blocker.CAPABILITY,
-                        says="This comparison is in the catalogue and has no implementation yet.",
-                    ),
-                )
-            )
-            continue
-
-        bridge = builder(ctx)
-        if bridge is None or bridge.declared is None or bridge.reconstructed is None:
-            # The documents are here and one side of the comparison is still not
-            # stated - a return that leaves the box empty, a register with no
-            # rows of the kind this reads. Not a difference: an absence.
-            results.append(
-                Result(
-                    spec=spec,
-                    status=ReconciliationStatus.NOT_RUN,
-                    bridge=bridge,
-                    blocked=Blocked(
-                        blocker=Blocker.EVIDENCE,
-                        says=(
-                            "One side of this comparison is not stated on the documents held, so "
-                            "there is nothing to put against the other."
-                        ),
-                    ),
-                )
-            )
-            continue
-
-        _widen_for_unplaced_accounts(ctx, spec, bridge)
-
-        if not _concludes(ctx, bridge):
-            # The figures are here and the answer depends on lines nobody has
-            # placed. Reported with the bridge attached rather than as a blank:
-            # the auditor needs the exclusion chain in front of them, because
-            # what it points at is the unread lines rather than the taxpayer.
-            results.append(
-                Result(
-                    spec=spec,
-                    status=ReconciliationStatus.NOT_COMPARABLE,
-                    bridge=bridge,
-                    blocked=Blocked(
-                        blocker=Blocker.MAPPING,
-                        says=(
-                            "The answer turns on value nobody has placed on either side of this "
-                            "comparison. Settle those lines and it concludes either way."
-                        ),
-                    ),
-                )
-            )
-            continue
-
-        status, note = _status_of(ctx, spec, bridge)
-        results.append(Result(spec=spec, status=status, bridge=bridge, notes=[note] if note else []))
+        ctx.unsettled.clear()
+        result = _attempt(ctx, spec)
+        result.rested_on = ctx.unsettled.trusted()
+        results.append(result)
     return results
+
+
+def _attempt(ctx: RuleContext, spec: ReconSpec) -> Result:
+    """One comparison, run or not, and the conclusion either way.
+
+    Every path returns a :class:`Result`; none of them is an absence. A
+    comparison the catalogue declares and this phase does not execute, one
+    waiting on an upload, one whose precondition is unmet and one that drew
+    both figures are four different things to tell an auditor, and the status
+    on what comes back is which of them it was.
+    """
+    if spec.availability is ReconciliationAvailability.FUTURE:
+        return Result(
+            spec=spec,
+            status=ReconciliationStatus.NOT_RUN,
+            blocked=Blocked(
+                blocker=Blocker.CAPABILITY,
+                says="This comparison is declared but not executed in this phase.",
+            ),
+        )
+
+    absent = missing_documents(ctx, spec)
+    if absent:
+        names = ", ".join(DOCUMENT_KIND_LABELS.get(kind, kind.value) for kind in absent)
+        return Result(
+            spec=spec,
+            status=ReconciliationStatus.NOT_RUN,
+            blocked=Blocked(
+                blocker=Blocker.EVIDENCE,
+                says=f"Not on this case: {names}.",
+                documents=absent,
+            ),
+        )
+
+    condition = unmet(ctx, spec)
+    if condition is not None:
+        # The evidence is here and the comparison still cannot be drawn.
+        # NOT_COMPARABLE rather than NOT_RUN, because the two ask different
+        # things of the auditor: one is an upload, this is not.
+        return Result(
+            spec=spec,
+            status=ReconciliationStatus.NOT_COMPARABLE,
+            blocked=Blocked(blocker=condition.blocker, says=condition.says),
+        )
+
+    builder = _BUILDERS.get(spec.kind)
+    if builder is None:
+        return Result(
+            spec=spec,
+            status=ReconciliationStatus.NOT_RUN,
+            blocked=Blocked(
+                blocker=Blocker.CAPABILITY,
+                says="This comparison is in the catalogue and has no implementation yet.",
+            ),
+        )
+
+    bridge = builder(ctx)
+    if bridge is None or bridge.declared is None or bridge.reconstructed is None:
+        # The documents are here and one side of the comparison is still not
+        # stated - a return that leaves the box empty, a register with no
+        # rows of the kind this reads. Not a difference: an absence.
+        return Result(
+            spec=spec,
+            status=ReconciliationStatus.NOT_RUN,
+            bridge=bridge,
+            blocked=Blocked(
+                blocker=Blocker.EVIDENCE,
+                says=(
+                    "One side of this comparison is not stated on the documents held, so "
+                    "there is nothing to put against the other."
+                ),
+            ),
+        )
+
+    _widen_for_unplaced_accounts(ctx, spec, bridge)
+
+    if not _concludes(ctx, bridge):
+        # The figures are here and the answer depends on lines nobody has
+        # placed. Reported with the bridge attached rather than as a blank:
+        # the auditor needs the exclusion chain in front of them, because
+        # what it points at is the unread lines rather than the taxpayer.
+        return Result(
+            spec=spec,
+            status=ReconciliationStatus.NOT_COMPARABLE,
+            bridge=bridge,
+            blocked=Blocked(
+                blocker=Blocker.MAPPING,
+                says=(
+                    "The answer turns on value nobody has placed on either side of this "
+                    "comparison. Settle those lines and it concludes either way."
+                ),
+            ),
+        )
+
+    status, note = _status_of(ctx, spec, bridge)
+    return Result(spec=spec, status=status, bridge=bridge, notes=[note] if note else [])
 
 
 def _widen_for_unplaced_accounts(ctx: RuleContext, spec: ReconSpec, bridge: Bridge) -> None:

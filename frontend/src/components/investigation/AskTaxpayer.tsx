@@ -34,6 +34,7 @@ export function AskTaxpayer({
   subject,
   remediation = '',
   count = 0,
+  unsettled = false,
   kindOptions,
   onAsked,
   compact = false,
@@ -51,6 +52,15 @@ export function AskTaxpayer({
   remediation?: string
   /** Rows the finding reached, so the request states the size of what is asked. */
   count?: number
+  /**
+   * True where the finding rested on a reading nobody has settled.
+   *
+   * It changes what is being asked for, which is why the surface passes it
+   * rather than leaving the auditor to notice: a finding on a settled basis
+   * asks the taxpayer to explain a position, and this one asks them what the
+   * transactions were for — the thing nothing on the file established.
+   */
+  unsettled?: boolean
   /** Supplied where the screen already has them; fetched once where it does not. */
   kindOptions?: DocumentKindOption[]
   /** Called after an ask lands, for a screen that wants to refresh a count. */
@@ -103,6 +113,7 @@ export function AskTaxpayer({
         remediation,
         count,
         documentKind: asking === 'DOCUMENT' ? documentKind || null : null,
+        unsettled,
       })
       .then((written) => {
         if (!live) return
@@ -116,7 +127,7 @@ export function AskTaxpayer({
     // document would overwrite the sentence they are part-way through editing,
     // and the draft is about what was found rather than about which file holds it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [asking, caseId, count, remediation, subject])
+  }, [asking, caseId, count, remediation, subject, unsettled])
 
   function open(kind: AskKind) {
     setAsked(null)

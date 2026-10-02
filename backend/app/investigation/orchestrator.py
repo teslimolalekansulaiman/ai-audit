@@ -421,6 +421,48 @@ async def _register_rows(session: AsyncSession, executed: list[ExecutedRule]) ->
     return set(found.scalars())
 
 
+#: Where a round records what its checks were allowed to read.
+BASIS = "basis"
+
+#: The round was told to proceed on readings nobody had settled.
+PROPOSALS_INCLUDED = "PROPOSALS_INCLUDED"
+
+#: The ordinary case: the checks saw what an auditor agreed, and declined where
+#: they had agreed nothing.
+CONFIRMED_ONLY = "CONFIRMED_ONLY"
+
+
+async def ran_on_proposals(
+    session: AsyncSession, case_id: uuid.UUID, round_number: int | None = None
+) -> bool:
+    """Whether the round being read was told to proceed on unsettled readings.
+
+    Asked because several screens re-run the checks rather than reading the
+    stored result - which is right, since a stored verdict against a file that
+    has been replaced is worse than a slow page - and a re-run on a different
+    basis from the round it is showing is a screen that disagrees with itself.
+    Every books comparison would read "this would change if a round ran now",
+    on every row, because the re-run saw a chart the round had been told it
+    could read and it could not.
+
+    False where nothing has run and where the round recorded no basis at all,
+    which is the ordinary case and the safe one: a check that sees only what an
+    auditor agreed declines rather than concluding, and declining is visible.
+    """
+    round_ = await session.scalar(
+        select(InvestigationRound)
+        .where(
+            InvestigationRound.case_id == case_id,
+            *([InvestigationRound.round_number == round_number] if round_number is not None else []),
+        )
+        .order_by(InvestigationRound.round_number.desc())
+        .limit(1)
+    )
+    if round_ is None:
+        return False
+    return (round_.policy or {}).get(BASIS) == PROPOSALS_INCLUDED
+
+
 async def build_rule_context(
     session: AsyncSession,
     case_id: uuid.UUID,
@@ -587,7 +629,7 @@ async def run_round(
             # because it is the same kind of fact - a condition of this round,
             # fixed before it ran - and because the question "what did round 2
             # rest on" is asked months later about a round nobody remembers.
-            "basis": "PROPOSALS_INCLUDED" if on_proposals else "CONFIRMED_ONLY",
+            BASIS: PROPOSALS_INCLUDED if on_proposals else CONFIRMED_ONLY,
         },
     )
     session.add(round_)
@@ -667,6 +709,7 @@ async def run_round(
             skipped_reason=item.outcome.skipped_reason,
             summary=item.outcome.summary,
             qualified_by=list(item.outcome.qualified_by),
+            rested_on=[took.to_json() for took in item.outcome.rested_on],
         )
         session.add(record)
         await session.flush()

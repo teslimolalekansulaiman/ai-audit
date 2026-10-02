@@ -773,12 +773,37 @@ function Level({ caseId, round, entry }: {
         </div>
       ) : null}
 
+      {/* What the comparison read that nobody settled, where it read any.
+          Beside the residual rather than on a banner of its own, because it is
+          a property of this figure: move one account out of revenue and the
+          difference may not be a difference. */}
+      {entry.restedOn.length > 0 ? (
+        <div className="mt-3 rounded-r border-l-[3px] border-slate-300 bg-slate-50 px-4 py-3">
+          <p className="text-[10.5px] font-semibold tracking-wider text-slate-500 uppercase">
+            What this rested on
+          </p>
+          {entry.restedOn.map((why, index) => (
+            <p key={index} className="mt-1 text-[12px] leading-relaxed text-slate-600">
+              {why}
+            </p>
+          ))}
+          <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
+            Settle those and this concludes on figures you have agreed; until then the difference
+            could move either way.
+          </p>
+        </div>
+      ) : null}
+
       {/* A difference the file cannot close is one the taxpayer may be able to
           explain, and until now this screen could state the residual and offer
           nothing to do about it. The ask joins the case's one pending request
           rather than starting a letter of its own. */}
       <div className="mt-3 border-t border-slate-200 pt-3">
-        <AskTaxpayer caseId={caseId} subject={`${entry.kind} — ${entry.label}`} />
+        <AskTaxpayer
+          caseId={caseId}
+          subject={`${entry.kind} — ${entry.label}`}
+          unsettled={entry.restedOn.length > 0}
+        />
       </div>
     </div>
   )

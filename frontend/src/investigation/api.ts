@@ -848,6 +848,13 @@ export const investigationApi = {
       remediation?: string
       count?: number
       documentKind?: string | null
+      /**
+       * True where the finding rested on a reading nobody has settled. It
+       * changes what the draft asks for — from explaining a position to saying
+       * what the transactions were for, which is the thing the file did not
+       * establish.
+       */
+      unsettled?: boolean
     },
   ): Promise<AskDraft> {
     return request(`/cases/${caseId}/investigation/ask/draft`, {
@@ -858,6 +865,7 @@ export const investigationApi = {
         remediation: about.remediation ?? '',
         count: about.count ?? 0,
         document_kind: about.documentKind ?? null,
+        unsettled: about.unsettled ?? false,
       }),
     })
   },

@@ -64,6 +64,14 @@ class Material:
     #: size of what is being asked about rather than inferring it from a tone.
     count: int = 0
     document_kind: DocumentKind | None = None
+    #: True where what the finding rested on is a reading nobody has settled -
+    #: what the file's own words were taken to mean, rather than a figure.
+    #:
+    #: It changes what is being asked for, which is why it is here rather than
+    #: left to the auditor to type. A finding on a settled basis asks the
+    #: taxpayer to explain a position; this one asks them what the transactions
+    #: were for, because that is the thing nothing on the file established.
+    unsettled: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,6 +83,20 @@ class Draft:
     #: True where nothing but the subject was available, so the caller can say
     #: it is an opener rather than presenting it as the platform's own account.
     opener_only: bool = False
+
+
+#: What to ask for where the records did not establish what the lines were for.
+#:
+#: In a taxpayer's language and in nobody else's. The platform's own account of
+#: this is that a reading was taken and not settled, and that sentence is for
+#: the auditor's screen: a taxpayer asked about "a reading nobody confirmed"
+#: cannot act on it, and a letter under a statutory process that talks about the
+#: engine's internals is a letter about the wrong thing. What they can answer is
+#: what the transactions were for, which is exactly what was not established.
+_NATURE_NOT_ESTABLISHED = (
+    "The descriptions held for these do not establish what they were for, so please describe the "
+    "nature and business purpose of each"
+)
 
 
 #: The leading clause of a remediation, which is the part naming what to get.
@@ -163,6 +185,16 @@ def compose(material: Material) -> Draft:
         # The letter prints the document's own name as the heading above this,
         # so the line says what is wanted about it rather than naming it twice.
         scope = f"For the {rows} identified. " if rows else ""
+        if material.unsettled:
+            # The document and the account of it, because on this finding the
+            # document alone does not settle the question: an invoice for the
+            # same line describes it again in the same words that did not
+            # establish what it was for the first time.
+            tail = f" Specifically, {wanted}." if wanted else ""
+            return Draft(
+                question=f"{scope}{subject}.{tail} {_NATURE_NOT_ESTABLISHED}.",
+                basis=RULE_TEXT if wanted else SUBJECT_ONLY,
+            )
         if wanted:
             return Draft(question=f"{scope}{subject}. Specifically, {wanted}.", basis=RULE_TEXT)
         return Draft(question=f"{scope}{subject}.", basis=SUBJECT_ONLY, opener_only=not rows)
@@ -172,6 +204,19 @@ def compose(material: Material) -> Draft:
     # differently, and a letter that hides the difference gets answered as
     # though it were the smaller.
     affected = f" This affects {rows}." if rows else ""
+    if material.unsettled:
+        # Never an opener, whatever else the surface knew. What is being asked
+        # for is established - the nature of the transactions - so a draft
+        # presenting itself as a starting sentence would understate how finished
+        # it is, and an auditor told to rewrite it would rewrite it into the
+        # same request.
+        return Draft(
+            question=(
+                f"{subject}.{affected} {_NATURE_NOT_ESTABLISHED}, and provide any supporting "
+                "documentation."
+            ),
+            basis=RULE_TEXT if wanted else SUBJECT_ONLY,
+        )
     if wanted:
         return Draft(
             question=f"{subject}.{affected} Please provide {wanted}, or explain the position.",

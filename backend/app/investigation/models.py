@@ -465,6 +465,17 @@ class RuleResult(Base):
     #: explanation survives the round - a caveat that lives only in the request
     #: that produced it is a caveat nobody reads on the screen afterwards.
     qualified_by: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
+    #: What this check read that nobody had settled, where it read any. One
+    #: entry per kind of unsettled answer, as :class:`app.rules.unsettled.Trusted`
+    #: writes it.
+    #:
+    #: Stored rather than re-derived, and that is the difference from
+    #: ``qualified_by``: a limitation is a property of the file that is still
+    #: there next time anybody looks, while what a check rested on is a fact
+    #: about this run of it. An auditor who settles the readings afterwards has
+    #: not changed what the round did, and a screen that recomputed this would
+    #: quietly rewrite the round's own record of itself.
+    rested_on: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
 
     exceptions: Mapped[list["RuleException"]] = relationship(cascade="all, delete-orphan")
 
@@ -524,6 +535,11 @@ class Reconciliation(Base):
     unexplained: Mapped[Decimal | None] = _money(nullable=True)
     declared_source: Mapped[str] = mapped_column(String(160), nullable=False, default="")
     reconstructed_source: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    #: What this comparison read that nobody had settled. The chart, where it
+    #: reads the books: a figure built from accounts a model proposed roles for
+    #: is a real figure on a basis an auditor has not agreed, and a residual is
+    #: only a difference anybody can put to a taxpayer once they have.
+    rested_on: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
 
     items: Mapped[list["ReconciliationItem"]] = relationship(cascade="all, delete-orphan", lazy="selectin")
 
