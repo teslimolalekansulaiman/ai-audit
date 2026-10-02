@@ -95,6 +95,7 @@ from .criteria import (  # noqa: F401 - the sweep is still where callers import 
     Label,
     Line,
     LineVerdict,
+    Method,
 )
 from .parsing import parse_object
 
@@ -208,15 +209,6 @@ class Verdict(StrEnum):
     NO_OBLIGATION = "NO_OBLIGATION"
     #: Screening did not reach it. Never a silent state.
     NOT_SCREENED = "NOT_SCREENED"
-
-
-class Method(StrEnum):
-    """How a testable article would be tested."""
-
-    #: Turns on what the transactions are, which only descriptions can say.
-    READ_LINES = "READ_LINES"
-    #: Turns on a quantity, date, rate or threshold: Python can settle it.
-    MEASURE = "MEASURE"
 
 
 @dataclass(frozen=True, slots=True)
@@ -1075,6 +1067,16 @@ _READABLE = {
     DatasetKind.CUSTOMS_EXPORT: (CustomsDeclarationLine, _from_customs),
     DatasetKind.TRIAL_BALANCE: (LedgerAccount, _from_ledger),
 }
+
+#: The documents a line-reading pass can draw rows from at all.
+#:
+#: Public because something other than this module now has to be able to say
+#: that a document cannot be read that way. The regulatory entrance never
+#: needed to: an article whose rows were unreachable was simply not screened as
+#: testable against the file. An auditor who has written a rule is owed the
+#: reason, and a second list of these kinds written where the answer is given
+#: would drift the moment a reader is added here.
+READS_AS_LINES: frozenset[DatasetKind] = frozenset(_READABLE)
 
 
 #: Columns whose total is tax rather than consideration. Where a measurable

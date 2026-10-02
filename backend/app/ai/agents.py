@@ -242,6 +242,49 @@ class AskedForAgent(Agent):
         return await self._complete(case_id=case_id, kinds=kinds, subject=subject, body=body)
 
 
+class RuleBuilderAgent(Agent):
+    """Reads a check an auditor wrote and says how the platform would run it.
+
+    The second entrance to the machinery the regulatory sweep drives. There the
+    text being read is an article and the question is what the law demands of
+    this file; here it is a sentence an auditor typed and the question is which
+    of the platform's two machines can answer it. The answer is a plan, and the
+    plan is read back to its author before anything runs.
+
+    It returns a choice and the fields that choice takes - never a program. The
+    probe spec it proposes is parsed by the probe vocabulary and refused if it
+    names a column the document does not carry, and the criteria it proposes
+    are applied to descriptions by the same classifier an article's criteria
+    reach. Nothing it writes is compiled or executed.
+    """
+
+    spec = AgentSpec(
+        name="authored_rule",
+        role=ModelRole.AUDIT_REASONING,
+        prompt=prompts.AUTHORED_RULE,
+        requires=requires(Capability.JSON_OUTPUT),
+    )
+
+    async def run(
+        self,
+        *,
+        case_id: str,
+        name: str,
+        what: str,
+        documents: str,
+        logic: str,
+        regulation: str,
+    ) -> str:
+        return await self._complete(
+            case_id=case_id,
+            name=name,
+            what=what,
+            documents=documents,
+            logic=logic,
+            regulation=regulation,
+        )
+
+
 class TaxpayerReplyAgent(Agent):
     """Reads a taxpayer's reply against the things they were asked for.
 

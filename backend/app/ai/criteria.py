@@ -3,14 +3,16 @@
 A leaf. It imports nothing from this application, which is what lets both the
 regulatory sweep and the modules that ask their own questions depend on it
 without depending on each other - the sweep reaches back into the orchestrator
-to build a context, so anything importing the sweep to get these four types
-closed a circle.
+to build a context, so anything importing the sweep to get these types closed
+a circle.
 
-The four types here are the whole interface between "what is being asked" and
-"what a line was taken to be", and the vocabulary is deliberately tiny. There
-is no list of what a line may be: the labels are about *engagement* with
-criteria that arrive from outside, which is what lets the same code answer an
-article's question and a rule's without knowing which it has.
+The types here are the whole interface between "what is being asked" and "what
+a line was taken to be", and the vocabulary is deliberately tiny. There is no
+list of what a line may be: the labels are about *engagement* with criteria
+that arrive from outside, which is what lets the same code answer an article's
+question and a rule's without knowing which it has. :class:`Method` sits with
+them because the choice it names - arithmetic or reading - is made by both
+entrances before either reaches any of this.
 """
 
 from __future__ import annotations
@@ -18,6 +20,29 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from enum import StrEnum
+
+
+class Method(StrEnum):
+    """How a question would be answered: by arithmetic, or by reading.
+
+    The whole of the choice, and deliberately only two. Everything this platform
+    can settle without semantics is a quantity over columns the parser already
+    produces; everything else is what a description says. There is no third
+    machine, and a question that is neither is a question nobody here can run -
+    which is a real answer and the one worth saying out loud.
+
+    It lived in the regulatory sweep, which was the only thing choosing between
+    the two while an article was the only thing asking. An auditor writing a
+    rule in their own words reaches the same two, so the vocabulary belongs
+    here with the rest of what both entrances share. A second copy would drift,
+    and the drift would be two layers disagreeing about which half of the engine
+    a rule is for.
+    """
+
+    #: Turns on what the transactions are, which only descriptions can say.
+    READ_LINES = "READ_LINES"
+    #: Turns on a quantity, date, rate or threshold: Python can settle it.
+    MEASURE = "MEASURE"
 
 
 class Label(StrEnum):

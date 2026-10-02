@@ -29,6 +29,7 @@ from .agents import (
     CaseDraftAgent,
     DocumentAnalysisAgent,
     FlagHypothesisAgent,
+    RuleBuilderAgent,
     TaxpayerReplyAgent,
     VatInvestigationAgent,
 )
@@ -69,6 +70,7 @@ __all__ = [
     "RegulationSource",
     "RequestFacts",
     "RoundFacts",
+    "RuleBuilderAgent",
     "TaxpayerReplyAgent",
     "Tool",
     "ToolCall",

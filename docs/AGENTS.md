@@ -137,7 +137,7 @@ the call** (`app/llm/service.py:140`) — passing `tools` implies
 `TOOL_CALLING`, `json_output=True` implies `JSON_OUTPUT` — so a blank
 `requires` is not a gap where the call implies what it needs.
 
-### 4.1 `AUDIT_REASONING_MODEL` — 12 agents
+### 4.1 `AUDIT_REASONING_MODEL` — 13 agents
 
 | Agent | Where | Prompt (ver) | What it does |
 |---|---|---|---|
@@ -153,8 +153,9 @@ the call** (`app/llm/service.py:140`) — passing `tools` implies
 | `challenger` | `investigation/coordinator.py:613` | `challenger` 1.0.0 | Same name, second call site — argues the explanation is wrong. |
 | `sweep-screening` | `ai/sweep.py:648` | `article_screening` 1.0.0 | Every article in the corpus, judged against what the file contains. |
 | `sweep-examination` | `ai/sweep.py:698` | `article_examination` 3.0.0 | Every rule an article states, and how each would be tested. |
+| `authored_rule` | `ai/rule_builder.py` | `authored_rule` 1.0.0 | Reads a check an auditor wrote in their own words and says which of three things it is: a measurement the engine can run, criteria the classifier can apply, or neither — naming what is missing. Returns a choice and the fields it takes, never a program, and nothing it proposes runs before the auditor approves the read-back. |
 
-> Counting note: 14 rows, 13 distinct names — `challenger` is used at two call
+> Counting note: 13 rows, 12 distinct names — `challenger` is used at two call
 > sites and aggregates as one agent in `/api/llm/usage`.
 
 ### 4.2 `DOCUMENT_ANALYSIS_MODEL` — 6 agents
