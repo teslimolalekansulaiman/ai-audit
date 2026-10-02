@@ -337,6 +337,160 @@ class TestGroupedByCounterparty:
         # No variance anywhere on the row.
         assert not hasattr(row, "difference")
 
+    async def test_every_receipt_naming_nobody_is_one_row_as_well(self, session):
+        """The half of this that was missing, and it was the half that showed.
+
+        A statement whose narratives carry no party is one limitation of one
+        file. The group layer always collapsed them - UNNAMED says why - and
+        the view the screen reads bucketed them per row, so a statement with
+        seventy-eight unnamed credits drew one group and seventy-eight
+        identical cards all saying "the narrative names no counterparty". That
+        is the screen CLAUDE.md rule 4 exists to prevent, and it buried the
+        counterparties the check is actually about."""
+        case = await TestWhatItIsPutTo()._case(
+            session,
+            deposits=[
+                ("DEPOSIT", "1790000.00", None, ""),
+                ("CREDIT", "1409200.00", None, ""),
+                ("TRANSFER IN", "1200000.00", None, ""),
+            ],
+        )
+
+        found = await counterparty.view(session, case.id)
+
+        assert len(found.traced) == 1
+        assert found.traced[0].state is MatchState.NOT_READ
+        assert found.traced[0].count == 3
+        assert found.traced[0].received == Decimal("4399200.00")
+
+    async def test_the_view_and_the_groups_agree_about_the_same_receipts(self, session):
+        """Two renderings of one question, and they were disagreeing. Whatever
+        the right number of headings is, it cannot be one on one screen and
+        three on another about the same three rows."""
+        case = await TestWhatItIsPutTo()._case(
+            session,
+            deposits=[
+                ("DEPOSIT", "800000.00", None, ""),
+                ("CREDIT", "635000.00", None, ""),
+                ("TRANSFER IN", "500000.00", None, ""),
+            ],
+        )
+
+        found = await counterparty.view(session, case.id)
+        grouped = await counterparty.groups(session, case.id)
+
+        assert len(found.traced) == len(grouped) == 1
+        assert found.traced[0].count == len(grouped[0].members) == 3
+        assert found.traced[0].received == grouped[0].amount
+
+    async def test_the_row_is_named_after_none_of_them(self, session):
+        """A narrative carrying a legal form and nothing else normalises away to
+        nothing, which is what puts it here. Taking the heading from whichever
+        of them came first would label every unnamed receipt after one of
+        them, and the one it picked would look like the answer."""
+        case = await TestWhatItIsPutTo()._case(
+            session,
+            deposits=[("Transfer", "99000.00", None, ""), ("Deposit", "290000.00", None, "")],
+        )
+        from sqlalchemy import select
+
+        lines = (await session.execute(select(BankLine).order_by(BankLine.row_number))).scalars().all()
+        lines[0].counterparty_ref = "شركة"
+        await session.flush()
+
+        found = await counterparty.view(session, case.id)
+
+        assert len(found.traced) == 1
+        assert found.traced[0].name == ""
+        assert found.traced[0].key == ""
+
+    async def test_a_named_counterparty_is_still_its_own_row(self, session):
+        """Collapsing the unnamed must not collapse anything else: the three
+        parties the check is about are the point of it."""
+        case = await TestWhatItIsPutTo()._case(
+            session,
+            deposits=[
+                ("Incoming transfer - DEF LLC", "40000.00", None, ""),
+                ("Incoming transfer - GHI Co", "30000.00", None, ""),
+                ("DEPOSIT", "1000.00", None, ""),
+            ],
+        )
+        from sqlalchemy import select
+
+        lines = (await session.execute(select(BankLine).order_by(BankLine.row_number))).scalars().all()
+        lines[0].counterparty_ref = "DEF LLC"
+        lines[1].counterparty_ref = "GHI Co"
+        await session.flush()
+
+        found = await counterparty.view(session, case.id)
+
+        assert len(found.traced) == 3
+        assert sorted(row.count for row in found.traced) == [1, 1, 1]
+        assert sum(1 for row in found.traced if row.state is MatchState.NOT_READ) == 1
+
+    async def test_the_unnamed_row_is_never_traced_to_a_blank_customer(self, session):
+        """The lookup is done on the name and never on the bucket. A register
+        carrying a customer with no name at all normalises to the same empty
+        form these receipts do, and matching the two would report a party
+        neither document names."""
+        case = await TestWhatItIsPutTo()._case(session, deposits=[("DEPOSIT", "1000.00", None, "")])
+        document = CaseDocument(
+            case_id=case.id,
+            document_kind=DocumentKind.SALES_REGISTER,
+            filename="s.xlsx",
+            content_type="application/vnd.ms-excel",
+            size_bytes=1,
+            sha256=uuid.uuid4().hex,
+            data=b"x",
+        )
+        session.add(document)
+        await session.flush()
+        dataset = Dataset(
+            case_id=case.id,
+            document_id=document.id,
+            kind=DatasetKind.SALES_REGISTER,
+            version=1,
+            checksum=uuid.uuid4().hex,
+            parse_status=ParseStatus.PARSED,
+            is_current=True,
+        )
+        session.add(dataset)
+        await session.flush()
+        session.add(
+            RegisterRow(
+                dataset_id=dataset.id,
+                row_number=1,
+                invoice_number="INV-1",
+                counterparty_name="",
+                description="Goods",
+                amount_excl_vat=Decimal("900.00"),
+                vat_charged=Decimal("135.00"),
+            )
+        )
+        await session.flush()
+
+        found = await counterparty.view(session, case.id)
+
+        [row] = found.traced
+        assert row.state is MatchState.NOT_READ
+        assert row.customer == ""
+        assert row.invoiced == Decimal("0.00")
+        assert row.invoices == 0
+
+    async def test_collapsing_them_does_not_change_what_waits_on_the_auditor(self, session):
+        """A receipt naming nobody was never a decision somebody owed, and one
+        row of them is not one either."""
+        case = await TestWhatItIsPutTo()._case(
+            session,
+            deposits=[
+                ("DEPOSIT", "1000.00", None, ""),
+                ("CREDIT", "2000.00", None, ""),
+                ("TRANSFER IN", "3000.00", None, ""),
+            ],
+        )
+
+        assert await counterparty.pending(session, case.id) == 0
+
     async def test_only_the_untraced_wait_on_the_auditor(self, session):
         case = await TestWhatItIsPutTo()._case(
             session,

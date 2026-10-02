@@ -286,16 +286,32 @@ async def view(session: AsyncSession, case_id: uuid.UUID) -> View:
     customers = _sales_index(sales)
     invoices = _invoice_numbers(sales)
 
-    grouped: dict[str, list[Receipt]] = {}
-    answers: dict[str, tuple[MatchState, str, str]] = {}
-    labels: dict[str, str] = {}
+    # Keyed by whether a party was named *and* by the normalised name. The flag
+    # is what collapses every receipt naming nobody into one entry, and keying
+    # on the name alone would have done the same thing - it is empty for all of
+    # them. This keyed on the row instead, so each unnamed receipt became its
+    # own counterparty.
+    #
+    # :data:`UNNAMED` has always said why one entry is correct, and the group
+    # layer has always done it. The view the screen reads did not, so a
+    # statement with seventy-eight unnamed credits drew one group and
+    # seventy-eight identical cards saying the same sentence - which is the
+    # screen CLAUDE.md rule 4 exists to prevent, and it buried the three
+    # counterparties the check is actually about.
+    #
+    # The pair also keeps the customer lookup honest: it is done on the name,
+    # never on the bucket, so a sales register carrying a blank customer name
+    # cannot be found by the receipts that name nobody.
+    grouped: dict[tuple[bool, str], list[Receipt]] = {}
+    answers: dict[tuple[bool, str], tuple[MatchState, str, str]] = {}
+    labels: dict[tuple[bool, str], str] = {}
     for line in considered:
         read = held.of(line.description)
         named = (line.counterparty_ref or "").strip() or (
             (read.counterparty_name if read else "") or ""
         ).strip()
         state, customer, basis, key = trace(named, line.description or "", customers, invoices)
-        bucket = key or f"__unread__{line.id}"
+        bucket = (state is not MatchState.NOT_READ, key)
         grouped.setdefault(bucket, []).append(
             Receipt(
                 row_id=line.id,
@@ -311,12 +327,17 @@ async def view(session: AsyncSession, case_id: uuid.UUID) -> View:
 
     traced = []
     for bucket, rows in grouped.items():
+        identified, key = bucket
         state, customer, basis = answers[bucket]
-        known = customers.get(bucket)
+        known = customers.get(key) if identified else None
         traced.append(
             Traced(
-                name=labels[bucket],
-                key=bucket if state is not MatchState.NOT_READ else "",
+                # Empty on the unnamed entry whatever the first receipt carried.
+                # A narrative reading "شركة" and nothing else normalises away to
+                # nothing and names no party, and putting it at the head would
+                # label every unnamed receipt after one of them.
+                name=labels[bucket] if identified else "",
+                key=key if identified else "",
                 state=state,
                 receipts=tuple(rows),
                 customer=customer,
