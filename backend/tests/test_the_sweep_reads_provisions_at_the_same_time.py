@@ -150,7 +150,7 @@ def install(monkeypatch, *, articles, provisions_each=1, lines=3, pause=0.05) ->
     monkeypatch.setattr(sweep, "holdings", _holdings)
     monkeypatch.setattr(sweep.versioning, "resolve", _resolve)
     monkeypatch.setattr(sweep.indexing, "whole_articles", _whole)
-    monkeypatch.setattr(sweep, "_lines", _register)
+    monkeypatch.setattr(sweep, "lines_of", _register)
     monkeypatch.setattr(sweep, "quantify", _quantify)
     return watch
 

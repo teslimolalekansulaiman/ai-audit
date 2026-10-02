@@ -134,7 +134,7 @@ def install(monkeypatch, *, articles, held: Holdings, lines: int = 3) -> Calls:
     monkeypatch.setattr(sweep, "holdings", _holdings)
     monkeypatch.setattr(sweep.versioning, "resolve", _resolve)
     monkeypatch.setattr(sweep.indexing, "whole_articles", _whole)
-    monkeypatch.setattr(sweep, "_lines", _register)
+    monkeypatch.setattr(sweep, "lines_of", _register)
     monkeypatch.setattr(sweep, "quantify", _quantify)
     return calls
 

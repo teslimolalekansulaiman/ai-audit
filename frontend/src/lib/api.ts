@@ -889,3 +889,246 @@ export async function recordDetermination(
     }),
   })
 }
+
+/* ------------------------------------------- a check an auditor writes
+
+   Global, with no case in the path. The screen these serve is a sibling of
+   the case workspace, so the ordinary situation is an auditor with a check in
+   mind and no file open: reading the check needs no case, and only the trial
+   takes one.
+*/
+
+/** What the platform understood, and what it would run. Never a confidence. */
+export interface RulePlan {
+  /** DETERMINISTIC, SEMANTIC, NOT_EXPRESSIBLE or NOT_READ. */
+  answer: 'DETERMINISTIC' | 'SEMANTIC' | 'NOT_EXPRESSIBLE' | 'NOT_READ'
+  understood: string
+  document: string
+  documentLabel: string
+  reads: string[]
+  /** The compiled spec read back from the parsed spec, not a paraphrase. */
+  probe: {
+    says: string
+    shape: string
+    dataset: string
+    measure: string
+    groupBy: string
+    where: { field: string; says: string }[]
+    threshold: string
+    against: string
+    columns: string[]
+    /**
+     * The spec as the parser round-trips it. Held and returned, never read:
+     * the fields above are English, and a filter cannot be rebuilt from
+     * English. Rebuilding the trial's probe from the sentence would run a
+     * check without its filters - the approving-a-paraphrase defect, one step
+     * later.
+     */
+    spec: Record<string, unknown>
+  } | null
+  criteria: string
+  disqualifyingFacts: string[]
+  whatWouldSettleIt: string
+  /** NO_TEST, SPEC_REFUSED, DOCUMENT_NOT_READABLE or FACT_NOT_HELD. */
+  missing: string
+  reason: string
+  regulation: string
+  runnable: boolean
+}
+
+/** What came of putting the check to one real file. */
+export interface RuleTrial {
+  /** MEASURED, POPULATION, NOTHING_TO_READ or NOT_TRIED. */
+  outcome: 'MEASURED' | 'POPULATION' | 'NOTHING_TO_READ' | 'NOT_TRIED'
+  ran: boolean
+  caseId: string | null
+  caseNumber: string
+  taxpayer: string
+  rowsEvaluated: number
+  rowsMatched: number
+  measured: string
+  amountMatched: string
+  triggered: boolean
+  summary: string
+  described: number
+  wordings: number
+  note: string
+}
+
+export interface TrialCase {
+  caseId: string
+  caseNumber: string
+  taxpayer: string
+  rows: number
+}
+
+export interface RulePreview {
+  plan: RulePlan
+  trial: RuleTrial
+  cases: TrialCase[]
+}
+
+interface WirePlan {
+  answer: RulePlan['answer']
+  understood: string
+  document: string
+  document_label: string
+  reads: string[]
+  probe: {
+    says: string
+    shape: string
+    dataset: string
+    measure: string
+    group_by: string
+    where: { field: string; says: string }[]
+    threshold: string
+    against: string
+    columns: string[]
+    spec: Record<string, unknown>
+  } | null
+  criteria: string
+  disqualifying_facts: string[]
+  what_would_settle_it: string
+  missing: string
+  reason: string
+  regulation: string
+  runnable: boolean
+}
+
+interface WireTrialCase {
+  case_id: string
+  case_number: string
+  taxpayer: string
+  rows: number
+}
+
+interface WireTrial {
+  outcome: RuleTrial['outcome']
+  ran: boolean
+  case_id: string | null
+  case_number: string
+  taxpayer: string
+  rows_evaluated: number
+  rows_matched: number
+  measured: string
+  amount_matched: string
+  triggered: boolean
+  summary: string
+  described: number
+  wordings: number
+  note: string
+}
+
+function toPlan(wire: WirePlan): RulePlan {
+  return {
+    answer: wire.answer,
+    understood: wire.understood,
+    document: wire.document,
+    documentLabel: wire.document_label,
+    reads: wire.reads,
+    probe: wire.probe
+      ? {
+          says: wire.probe.says,
+          shape: wire.probe.shape,
+          dataset: wire.probe.dataset,
+          measure: wire.probe.measure,
+          groupBy: wire.probe.group_by,
+          where: wire.probe.where,
+          threshold: wire.probe.threshold,
+          against: wire.probe.against,
+          columns: wire.probe.columns,
+          spec: wire.probe.spec,
+        }
+      : null,
+    criteria: wire.criteria,
+    disqualifyingFacts: wire.disqualifying_facts,
+    whatWouldSettleIt: wire.what_would_settle_it,
+    missing: wire.missing,
+    reason: wire.reason,
+    regulation: wire.regulation,
+    runnable: wire.runnable,
+  }
+}
+
+function toTrial(wire: WireTrial): RuleTrial {
+  return {
+    outcome: wire.outcome,
+    ran: wire.ran,
+    caseId: wire.case_id,
+    caseNumber: wire.case_number,
+    taxpayer: wire.taxpayer,
+    rowsEvaluated: wire.rows_evaluated,
+    rowsMatched: wire.rows_matched,
+    measured: wire.measured,
+    amountMatched: wire.amount_matched,
+    triggered: wire.triggered,
+    summary: wire.summary,
+    described: wire.described,
+    wordings: wire.wordings,
+    note: wire.note,
+  }
+}
+
+/**
+ * Reads a draft into a plan, and names the cases it could be tried against.
+ *
+ * One call, deliberately: the cases come back with the plan so the auditor is
+ * not sent off to find a file, and they are the cases that could actually
+ * answer rather than the whole caseload.
+ */
+export async function readRuleDraft(
+  draft: {
+    name: string
+    whatShouldBeChecked: string
+    documents: string[]
+    regulation: string
+    expectedLogic: string
+    family: string
+    outcome: string
+  },
+  officer?: string,
+): Promise<RulePreview> {
+  const query = officer ? `?officer=${encodeURIComponent(officer)}` : ''
+  const wire = await request<{ plan: WirePlan; trial: WireTrial; cases: WireTrialCase[] }>(
+    `/rules/drafts/read${query}`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        name: draft.name,
+        what_should_be_checked: draft.whatShouldBeChecked,
+        documents: draft.documents,
+        regulation: draft.regulation,
+        expected_logic: draft.expectedLogic,
+        family: draft.family,
+        outcome: draft.outcome,
+      }),
+    },
+  )
+  return {
+    plan: toPlan(wire.plan),
+    trial: toTrial(wire.trial),
+    cases: wire.cases.map((row) => ({
+      caseId: row.case_id,
+      caseNumber: row.case_number,
+      taxpayer: row.taxpayer,
+      rows: row.rows,
+    })),
+  }
+}
+
+/** Runs the plan against one case. Reads only; writes nothing anywhere. */
+export async function tryRuleDraft(plan: RulePlan, caseId: string): Promise<RuleTrial> {
+  const wire = await request<WireTrial>('/rules/drafts/try', {
+    method: 'POST',
+    body: JSON.stringify({
+      case_id: caseId,
+      document: plan.document,
+      // Absent for a semantic check, which has no measurement to execute.
+      // Otherwise the spec exactly as the parser wrote it - not rebuilt from
+      // the sentence, which has no filters in it - and parsed again there, so
+      // a trial cannot run anything the probe vocabulary would refuse.
+      probe: plan.probe ? plan.probe.spec : null,
+    }),
+  })
+  return toTrial(wire)
+}

@@ -97,7 +97,7 @@ function Workspace() {
             }}
           />
         ) : view.kind === 'rules' ? (
-          <ValidationRulesPage />
+          <ValidationRulesPage officer={officer.name} />
         ) : activeCase ? (
           <CaseWorkspace
             /* Remounted per case, so the copilot panel and its half-typed

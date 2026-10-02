@@ -961,10 +961,16 @@ def choose(lines: list[Line], criteria: str, rule: str, budget: int = MAX_LINES)
     return picked, len(scored)
 
 
-async def _lines(
+async def lines_of(
     session: AsyncSession, case_id: uuid.UUID, dataset_kind: DatasetKind
 ) -> tuple[list[Line], int]:
     """The register's lines, stripped of everything the classifier must not see.
+
+    Public because the trial that puts an authored check to a real file has to
+    be able to say what a criteria pass *would* be put to - how many rows carry
+    a description at all, and how many distinct wordings they come to - without
+    running one and writing readings against a live case for a check nobody has
+    approved yet.
 
     Amounts are withheld. What a line *is* does not depend on what it cost, and
     a model shown the money will reach for it - both in its reasoning, which
@@ -1894,7 +1900,7 @@ async def run(
                 record.reason = f"{record.reason} {named}: no readable register was named.".strip()
                 continue
 
-            described, population = await _lines(session, case_id, kind)
+            described, population = await lines_of(session, case_id, kind)
             if not described:
                 record.reason = (
                     f"{record.reason} {named}: {plan.dataset} holds no line descriptions, "

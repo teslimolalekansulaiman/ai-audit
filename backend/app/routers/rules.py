@@ -1,0 +1,193 @@
+"""A check an auditor writes, read into a plan and tried against a real file.
+
+Global, with no case in the path, and that is the point rather than an
+omission. The screen this serves - All Rules - is a sibling of the case
+workspace, so there is routinely no case in hand when somebody writes a check.
+Reading the check needs none: what the platform can measure and what it can
+read are facts about the platform, so the answer is the same whichever file is
+open. Only the trial needs a case, and it takes one as an argument.
+
+Nothing here stores anything. A plan lives as long as the request that made it,
+which is why the trial endpoint is handed the spec back rather than a key: the
+parser validates it again, so a trial cannot run a measurement the probe
+vocabulary would refuse.
+"""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import status as http_status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from .. import schemas as S
+from ..ai.agents import RuleBuilderAgent
+from ..ai.rule_builder import Answer, Draft, Plan, read_draft
+from ..db import get_session
+from ..domain.documents import DOCUMENT_KIND_LABELS, DocumentKind
+from ..investigation import rule_trial
+from ..investigation.enums import DatasetKind
+from ..observability import build_traced_llm_service
+from ..probes.spec import Probe, SpecError
+from ..rules.catalogue import READ_AS_DATA
+
+router = APIRouter(prefix="/rules", tags=["rules"])
+
+#: What the form is allowed to name. The catalogue's own list, so a document
+#: the screen could never offer cannot arrive here either.
+_OFFERED = {kind.value: kind for kind in READ_AS_DATA}
+
+
+def _label(dataset: DatasetKind) -> str:
+    try:
+        return DOCUMENT_KIND_LABELS[DocumentKind(dataset.value)]
+    except (KeyError, ValueError):
+        return dataset.value.replace("_", " ").lower()
+
+
+def _documents(named: list[str]) -> tuple[DatasetKind, ...]:
+    """The documents the check names, refusing one the screen cannot offer.
+
+    Refused rather than dropped. A check read against fewer documents than its
+    author named is a different check, and it would read back as theirs.
+    """
+    out: list[DatasetKind] = []
+    for name in named:
+        kind = _OFFERED.get(str(name).strip().upper())
+        if kind is None:
+            raise HTTPException(
+                status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"{name} is not a document this platform parses into rows.",
+            )
+        if kind not in out:
+            out.append(kind)
+    return tuple(out)
+
+
+def _compiled(plan: Plan) -> S.CompiledProbeOut | None:
+    """The spec read back from the parsed spec, never from the words for it."""
+    probe = plan.probe
+    if probe is None:
+        return None
+    columns = sorted(
+        {f.value for f in (probe.measure, probe.group_by) if f is not None}
+        | {c.field.value for c in probe.where}
+    )
+    return S.CompiledProbeOut(
+        says=probe.describe(),
+        shape=probe.shape.value,
+        dataset=probe.dataset.value,
+        measure=probe.measure.value if probe.measure else "",
+        group_by=probe.group_by.value if probe.group_by else "",
+        where=[S.ProbeConditionOut(field=c.field.value, says=c.describe()) for c in probe.where],
+        threshold=(probe.threshold.describe(as_share=probe.unit == "share") if probe.threshold else ""),
+        against=probe.against.describe() if probe.against else "",
+        columns=columns,
+        spec=probe.to_json(),
+    )
+
+
+def _plan_out(plan: Plan) -> S.RulePlanOut:
+    return S.RulePlanOut(
+        answer=plan.answer.value,
+        understood=plan.understood,
+        document=plan.dataset.value if plan.dataset else "",
+        document_label=_label(plan.dataset) if plan.dataset else "",
+        reads=[kind.value for kind in plan.reads],
+        probe=_compiled(plan),
+        criteria=plan.criteria.criteria if plan.criteria else "",
+        disqualifying_facts=[fact.fact for fact in plan.criteria.exceptions] if plan.criteria else [],
+        what_would_settle_it=plan.what_would_settle_it,
+        missing=plan.missing.value if plan.missing else "",
+        reason=plan.reason,
+        regulation=plan.regulation,
+        runnable=plan.runnable,
+    )
+
+
+def _trial_out(trial: rule_trial.Trial) -> S.RuleTrialOut:
+    return S.RuleTrialOut(
+        outcome=trial.outcome.value,
+        ran=trial.ran,
+        case_id=trial.case_id,
+        case_number=trial.case_number,
+        taxpayer=trial.taxpayer,
+        rows_evaluated=trial.rows_evaluated,
+        rows_matched=trial.rows_matched,
+        measured="" if trial.measured is None else str(trial.measured),
+        amount_matched="" if trial.amount_matched is None else str(trial.amount_matched),
+        triggered=trial.triggered,
+        summary=trial.summary,
+        described=trial.described,
+        wordings=trial.wordings,
+        note=trial.note,
+    )
+
+
+@router.post("/drafts/read", response_model=S.RulePreviewOut)
+async def read_rule_draft(
+    payload: S.RuleDraftIn,
+    officer: str | None = Query(default=None, description="Narrow the trial cases to one officer"),
+    session: AsyncSession = Depends(get_session),
+) -> S.RulePreviewOut:
+    """Reads a draft into a plan, and names the cases it could be tried on.
+
+    One model call. The cases come back with it so the auditor is not asked to
+    go and find a file: they are the cases that could actually answer, which is
+    derivable the moment the plan names its documents.
+    """
+    llm, _ = build_traced_llm_service()
+    draft = Draft(
+        name=payload.name.strip(),
+        what_should_be_checked=payload.what_should_be_checked.strip(),
+        documents=_documents(payload.documents),
+        regulation=payload.regulation.strip(),
+        expected_logic=payload.expected_logic.strip(),
+        family=payload.family.strip(),
+        outcome=payload.outcome.strip(),
+    )
+    plan = await read_draft(RuleBuilderAgent(llm), case_ref="rule-builder", draft=draft)
+    cases = await rule_trial.candidates(session, plan, officer=(officer or "").strip())
+    return S.RulePreviewOut(
+        plan=_plan_out(plan),
+        # The fourth state, carried from the start rather than invented by the
+        # client: a check that has been read and not run is in a real state,
+        # and the sentence for it is written here beside the other three.
+        trial=_trial_out(rule_trial.before_any_trial(plan)),
+        cases=[
+            S.TrialCaseOut(
+                case_id=case.case_id,
+                case_number=case.case_number,
+                taxpayer=case.taxpayer,
+                rows=case.rows,
+            )
+            for case in cases
+        ],
+    )
+
+
+@router.post("/drafts/try", response_model=S.RuleTrialOut)
+async def try_rule_draft(
+    payload: S.RuleTrialIn, session: AsyncSession = Depends(get_session)
+) -> S.RuleTrialOut:
+    """Runs a plan against one case. Reads only, and writes nothing.
+
+    The plan is rebuilt from what the read handed back, so the measurement is
+    parsed a second time by the same parser: a spec edited in transit into one
+    that names a column the document does not carry is refused here exactly as
+    it would have been there.
+    """
+    document = _documents([payload.document])[0]
+    if payload.probe is None:
+        plan = Plan(answer=Answer.SEMANTIC, dataset=document)
+    else:
+        try:
+            probe = Probe.from_json({**payload.probe, "dataset": document.value})
+        except SpecError as error:
+            raise HTTPException(
+                status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"That measurement cannot be run as written: {error}",
+            ) from error
+        plan = Plan(answer=Answer.DETERMINISTIC, dataset=document, probe=probe)
+
+    trial = await rule_trial.try_it(session, plan, payload.case_id)
+    return _trial_out(trial)

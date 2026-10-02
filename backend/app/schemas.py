@@ -448,6 +448,153 @@ class ValidationRuleOut(BaseModel):
     switched_off: SwitchedOffOut | None = None
 
 
+# ------------------------------------------------- a check an auditor writes
+class RuleDraftIn(BaseModel):
+    """A check as the auditor wrote it, in the words the form collected.
+
+    ``family`` and ``outcome`` are carried and deliberately not read: they are
+    filing choices, and a check filed under one tab is not thereby that kind of
+    check. The reading sees the words and the documents only.
+    """
+
+    name: str = ""
+    what_should_be_checked: str
+    #: Dataset keys from the catalogue. The form cannot offer one the platform
+    #: does not parse, and one it does not recognise is refused rather than
+    #: quietly dropped - a check read against fewer documents than the auditor
+    #: named is not their check.
+    documents: list[str] = []
+    regulation: str = ""
+    expected_logic: str = ""
+    family: str = ""
+    outcome: str = ""
+
+
+class ProbeConditionOut(BaseModel):
+    """One filter of the compiled spec, as the parser renders it."""
+
+    field: str
+    says: str
+
+
+class CompiledProbeOut(BaseModel):
+    """The spec itself, read back - not a paraphrase of it.
+
+    ``says`` is ``Probe.describe()``, which renders the parsed spec rather than
+    the words that produced it, so approving the sentence is approving the thing
+    that will run. The columns are listed because "what data it will use" is a
+    question about columns and not only about documents.
+    """
+
+    says: str
+    shape: str
+    dataset: str
+    measure: str = ""
+    group_by: str = ""
+    where: list[ProbeConditionOut] = []
+    #: What makes the measure worth putting to an auditor, in English. Empty
+    #: where the check states none, which is reported rather than filled in.
+    threshold: str = ""
+    #: The other population, for a comparison.
+    against: str = ""
+    columns: list[str] = []
+    #: The spec as the parser round-trips it, for the trial to send back.
+    #:
+    #: Opaque to the client, which holds it and returns it rather than reading
+    #: it. It exists because the rendered fields above are English and the
+    #: filters and threshold cannot be reconstructed from English - a trial
+    #: rebuilt from the sentence would run a check without them, which is the
+    #: approving-a-paraphrase defect moved one step later. Both halves come off
+    #: the same parsed probe, so the sentence and the spec cannot disagree, and
+    #: the spec is parsed again before anything runs.
+    spec: dict = {}
+
+
+class RulePlanOut(BaseModel):
+    """How the platform would run one authored check.
+
+    No confidence, and no field one could be written into. What an auditor has
+    instead is ``understood`` and, for a measurement, the spec read back.
+    """
+
+    #: DETERMINISTIC, SEMANTIC, NOT_EXPRESSIBLE or NOT_READ.
+    answer: str
+    understood: str = ""
+    document: str = ""
+    document_label: str = ""
+    #: Every document the check reads, both sides of a comparison included.
+    reads: list[str] = []
+    probe: CompiledProbeOut | None = None
+    criteria: str = ""
+    disqualifying_facts: list[str] = []
+    what_would_settle_it: str = ""
+    #: NO_TEST, SPEC_REFUSED, DOCUMENT_NOT_READABLE or FACT_NOT_HELD. Empty on
+    #: anything but NOT_EXPRESSIBLE.
+    missing: str = ""
+    reason: str = ""
+    #: The auditor's own citation, carried unchanged. Never proposed.
+    regulation: str = ""
+    runnable: bool = False
+
+
+class TrialCaseOut(BaseModel):
+    """One case a check could be tried against."""
+
+    case_id: uuid.UUID
+    case_number: str
+    taxpayer: str
+    rows: int
+
+
+class RuleTrialOut(BaseModel):
+    """What came of putting the check to one real file.
+
+    The figures are that case's and not the check's, which ``note`` says in
+    words because a number on a screen beside a rule reads as a property of the
+    rule.
+    """
+
+    #: MEASURED, POPULATION, NOTHING_TO_READ or NOT_TRIED.
+    outcome: str
+    ran: bool
+    case_id: uuid.UUID | None = None
+    case_number: str = ""
+    taxpayer: str = ""
+    rows_evaluated: int = 0
+    rows_matched: int = 0
+    measured: str = ""
+    amount_matched: str = ""
+    triggered: bool = False
+    summary: str = ""
+    described: int = 0
+    wordings: int = 0
+    note: str = ""
+
+
+class RulePreviewOut(BaseModel):
+    """The plan, the state it starts in, and the cases it could be tried on."""
+
+    plan: RulePlanOut
+    #: Always NOT_TRIED here. It is carried rather than left to the client to
+    #: assume, so "read and never run" is a state the API states.
+    trial: RuleTrialOut
+    cases: list[TrialCaseOut] = []
+
+
+class RuleTrialIn(BaseModel):
+    """What to run, and where. Only what the engine needs to run it.
+
+    The spec arrives as the parser wrote it and is parsed again here, so a
+    trial cannot run anything the probe vocabulary would refuse. ``probe`` is
+    absent for a semantic check, which has no measurement to execute - what
+    comes back for one is the population it would be put to.
+    """
+
+    case_id: uuid.UUID
+    document: str
+    probe: dict | None = None
+
+
 class ValidationRuleGroupOut(BaseModel):
     """Every check in one family that reads one document type."""
 

@@ -33,7 +33,17 @@ import { StateNotice } from './StateNotice'
  * transparency page: a reader can only calibrate what a green screen means if
  * they can see where nothing is looking.
  */
-export function ValidationRulesPage() {
+interface ValidationRulesPageProps {
+  /**
+   * Whose caseload a trial may be run against. The page itself is global -
+   * this is a sibling of the case workspace, not a tab in it - so nothing
+   * here depends on a case being open; a check is read whether one is or not,
+   * and the officer only narrows which files it can be *tried* on.
+   */
+  officer?: string
+}
+
+export function ValidationRulesPage({ officer }: ValidationRulesPageProps) {
   const [families, setFamilies] = useState<RuleFamily[] | null>(null)
   const [active, setActive] = useState<CheckFamily>('VALIDATION')
   const [error, setError] = useState<string | null>(null)
@@ -228,6 +238,7 @@ export function ValidationRulesPage() {
           /* The documents on offer come from the catalogue this page already
              rendered, so the form cannot offer one the platform does not read. */
           documents={documentChoices}
+          officer={officer}
           draft={draft}
           onChange={setDraft}
           onClose={() => setWriting(false)}

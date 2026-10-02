@@ -188,6 +188,22 @@ class Plan:
         """Whether this plan names something the platform could execute."""
         return self.answer in (Answer.DETERMINISTIC, Answer.SEMANTIC)
 
+    @property
+    def reads(self) -> tuple[DatasetKind, ...]:
+        """Every document the check would read, in the order it reads them.
+
+        Two for a comparison, which is the whole reason this is not simply
+        :attr:`dataset`: a case holding the sales register and not the trial
+        balance can run half of a comparison, which is to say none of it, and a
+        trial offered against that case would be offering a figure the engine
+        is about to decline to produce.
+        """
+        if self.probe is not None:
+            if self.probe.against is None:
+                return (self.probe.dataset,)
+            return (self.probe.dataset, self.probe.against.dataset)
+        return (self.dataset,) if self.dataset is not None else ()
+
 
 def _label(dataset: DatasetKind) -> str:
     """The document's name as the screens write it, never a raw enum value."""

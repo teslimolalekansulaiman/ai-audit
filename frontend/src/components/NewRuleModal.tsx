@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { useModalDismiss } from '../hooks/useModalDismiss'
+import { ApiError, type RulePreview, readRuleDraft } from '../lib/api'
 import { Field } from './form/Field'
 import { CloseIcon } from './Icons'
+import { NewRulePreview } from './NewRulePreview'
 import { FAMILY_CHOICES, OUTCOME_CHOICES, type RuleDraft } from './newRuleDraft'
 
 /**
@@ -14,9 +16,10 @@ import { FAMILY_CHOICES, OUTCOME_CHOICES, type RuleDraft } from './newRuleDraft'
  *
  * What the form is for is the *question*. Which population, what has to be
  * true of it, what settles it when it is not, and what should happen then.
- * Turning that into something the engine executes is a later step and a
- * different kind of work, and it is deliberately not happening here yet - see
- * the note the form shows on submit.
+ * Submitting reads it into a plan and shows that plan back - the compiled spec
+ * in its own words, and what it did on a file the auditor already holds - so
+ * what gets approved is a result rather than a sentence. Keeping an approved
+ * check is the step after this one, and the panel says so.
  *
  * Two things it refuses to do, both for the same reason. It does not offer a
  * document the platform cannot read, because a rule written against one could
@@ -28,14 +31,22 @@ import { FAMILY_CHOICES, OUTCOME_CHOICES, type RuleDraft } from './newRuleDraft'
 interface NewRuleModalProps {
   /** The documents the platform reads, from the catalogue this page rendered. */
   documents: { value: string; label: string }[]
+  /**
+   * Whose caseload to offer a trial from. Narrowed the way the case list is
+   * narrowed: this adds a way to try a check, not a way to read a file the
+   * auditor is not on.
+   */
+  officer?: string
   draft: RuleDraft
   onChange: (draft: RuleDraft) => void
   onClose: () => void
 }
 
-export function NewRuleModal({ documents, draft, onChange, onClose }: NewRuleModalProps) {
+export function NewRuleModal({ documents, officer, draft, onChange, onClose }: NewRuleModalProps) {
   const [errors, setErrors] = useState<Partial<Record<keyof RuleDraft, string>>>({})
-  const [submitted, setSubmitted] = useState(false)
+  const [preview, setPreview] = useState<RulePreview | null>(null)
+  const [reading, setReading] = useState(false)
+  const [failed, setFailed] = useState('')
   const firstFieldRef = useRef<HTMLInputElement>(null)
 
   useModalDismiss(onClose)
@@ -55,7 +66,7 @@ export function NewRuleModal({ documents, draft, onChange, onClose }: NewRuleMod
       : [...draft.documents, value])
   }
 
-  function submit(event: React.FormEvent) {
+  async function submit(event: React.FormEvent) {
     event.preventDefault()
     const found: Partial<Record<keyof RuleDraft, string>> = {}
     if (!draft.name.trim()) found.name = 'Give it a name you would use when citing it.'
@@ -66,7 +77,19 @@ export function NewRuleModal({ documents, draft, onChange, onClose }: NewRuleMod
     if (draft.documents.length === 0) found.documents = 'Name at least one document it reads.'
     if (!draft.outcome) found.outcome = 'Say what should happen when it triggers.'
     setErrors(found)
-    setSubmitted(Object.keys(found).length === 0)
+    if (Object.keys(found).length > 0) return
+
+    setReading(true)
+    setFailed('')
+    try {
+      setPreview(await readRuleDraft(draft, officer))
+    } catch (error) {
+      // A reading that could not be fetched is a fact about the platform, and
+      // the form stays where it is rather than showing a panel about the check.
+      setFailed(error instanceof ApiError ? error.message : 'The check could not be read.')
+    } finally {
+      setReading(false)
+    }
   }
 
   const labelOf = (value: string) => documents.find((item) => item.value === value)?.label ?? value
@@ -104,8 +127,16 @@ export function NewRuleModal({ documents, draft, onChange, onClose }: NewRuleMod
           </button>
         </header>
 
-        {submitted ? (
-          <NotYetConnected draft={draft} labelOf={labelOf} onBack={() => setSubmitted(false)} onClose={onClose} />
+        {preview ? (
+          <NewRulePreview
+            draft={draft}
+            plan={preview.plan}
+            trial={preview.trial}
+            cases={preview.cases}
+            labelOf={labelOf}
+            onBack={() => setPreview(null)}
+            onClose={onClose}
+          />
         ) : (
           <>
             <form id="new-rule-form" onSubmit={submit} className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-5">
@@ -252,13 +283,20 @@ export function NewRuleModal({ documents, draft, onChange, onClose }: NewRuleMod
               </Field>
             </form>
 
-            <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-slate-200 bg-white px-6 py-4">
+            <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-white px-6 py-4">
               <p className="text-xs text-slate-500">
-                Nothing is activated when you submit. What you write here is read back to you first.
+                {failed || 'Nothing is activated. The check is read back to you, and run, before anything is kept.'}
               </p>
               <div className="flex gap-2">
                 <button type="button" onClick={onClose} className="btn-secondary">Cancel</button>
-                <button type="submit" form="new-rule-form" className="btn-primary">Submit</button>
+                <button
+                  type="submit"
+                  form="new-rule-form"
+                  disabled={reading}
+                  className="btn-primary disabled:opacity-60"
+                >
+                  {reading ? 'Reading it\u2026' : 'Read it back'}
+                </button>
               </div>
             </footer>
           </>
@@ -290,98 +328,5 @@ function Choice({
         <span className="mt-0.5 block text-[11px] leading-relaxed text-slate-500">{blurb}</span>
       </span>
     </label>
-  )
-}
-
-/**
- * What the form says instead of pretending.
- *
- * A dialog that takes a rule, closes, and shows a tick would tell the auditor
- * their check is running. It is not running, and they would find that out the
- * next time a case passed clean on the thing they wrote this to catch. So the
- * submit reads the rule back, says in terms that nothing was created, and
- * names the two steps that are missing.
- */
-function NotYetConnected({
-  draft, labelOf, onBack, onClose,
-}: {
-  draft: RuleDraft
-  labelOf: (value: string) => string
-  onBack: () => void
-  onClose: () => void
-}) {
-  const family = FAMILY_CHOICES.find((choice) => choice.value === draft.family)
-  const outcome = OUTCOME_CHOICES.find((choice) => choice.value === draft.outcome)
-
-  return (
-    <>
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-5">
-        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3">
-          <h3 className="text-sm font-semibold text-amber-900">No rule has been created</h3>
-          <p className="mt-1 text-xs leading-relaxed text-amber-800">
-            The step that turns what you wrote into something the engine can execute is not
-            connected yet, and neither is the store that would keep it. Your wording is below and
-            it is held for as long as this page is open — nothing has reached a case, and no check
-            will run because of it.
-          </p>
-        </div>
-
-        <dl className="divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white">
-          <Row label="Rule name" value={draft.name} />
-          <Row label="Kind of question" value={family?.label ?? ''} note={family?.blurb} />
-          <Row label="What should be checked" value={draft.whatShouldBeChecked} />
-          <Row label="Documents it reads" value={draft.documents.map(labelOf).join(', ')} />
-          <Row
-            label="Regulation or article"
-            value={draft.regulation}
-            empty="None stated — which is a real answer, and better than an invented one."
-          />
-          <Row
-            label="Calculation or expected logic"
-            value={draft.expectedLogic}
-            empty="None stated."
-          />
-          <Row label="When it triggers" value={outcome?.label ?? ''} note={outcome?.blurb} />
-        </dl>
-
-        <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
-          <h3 className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
-            What is still missing
-          </h3>
-          <ol className="mt-2 space-y-1.5 text-xs leading-relaxed text-slate-600">
-            <li>
-              <span className="font-medium text-slate-800">1 · Reading it.</span>{' '}
-              Working out whether the check turns on a quantity the engine can compute, on what the
-              descriptions say, or on something the platform cannot express yet — and saying which,
-              rather than approximating.
-            </li>
-            <li>
-              <span className="font-medium text-slate-800">2 · Showing you what it would do.</span>{' '}
-              The check read back in full, run against the case you have open, so you approve a
-              result and not a sentence. Nothing activates until you do.
-            </li>
-          </ol>
-        </div>
-      </div>
-
-      <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-slate-200 bg-white px-6 py-4">
-        <button type="button" onClick={onBack} className="btn-secondary">Back to the form</button>
-        <button type="button" onClick={onClose} className="btn-primary">Done</button>
-      </footer>
-    </>
-  )
-}
-
-function Row({
-  label, value, note, empty,
-}: { label: string; value: string; note?: string; empty?: string }) {
-  return (
-    <div className="px-4 py-2.5">
-      <dt className="text-[10px] tracking-wide text-slate-400 uppercase">{label}</dt>
-      <dd className="mt-0.5 text-xs leading-relaxed whitespace-pre-wrap text-slate-700">
-        {value || <span className="text-slate-400">{empty ?? 'Not stated'}</span>}
-      </dd>
-      {note ? <dd className="mt-0.5 text-[11px] text-slate-500">{note}</dd> : null}
-    </div>
   )
 }
