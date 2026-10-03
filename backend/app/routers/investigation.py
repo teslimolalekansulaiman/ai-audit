@@ -1592,6 +1592,30 @@ async def ask_for_one_reading(
     reported them identically.
     """
     await _require_case(session, case_id)
+    rule, asked = _question_of(number, key)
+    if asked.population is None:
+        # Not an error, and it used to be a 404. Rule 22's two questions are
+        # read by a service of their own, and the populations block asks every
+        # question's rows to be read without knowing which - so the refusal
+        # arrived on the card as "Rule 22 asks no question under 'RULE-22'",
+        # directly under the card that had just stated the question, while the
+        # panel below it had read all five wordings. Worse than the wrong
+        # sentence: the caller stopped on the error and never reloaded, so the
+        # populations stayed frozen at the snapshot taken before any reading
+        # existed - "Not yet read", seventy-eight transactions - for the rest of
+        # the session.
+        return {
+            "reading": {
+                "outcome": reading_service.Outcome.NOTHING_TO_READ.value,
+                "reason": (
+                    f"Rule {rule.number}'s {asked.asking[:1].lower()}{asked.asking[1:]} is read by a "
+                    "service of its own, on the panel below. There is nothing for this route to do."
+                ),
+                "read": 0,
+                "outstanding": 0,
+            },
+            "refines": False,
+        }
     question, criteria = await _asking(session, case_id, number, key)
     llm, _ = build_traced_llm_service()
     try:

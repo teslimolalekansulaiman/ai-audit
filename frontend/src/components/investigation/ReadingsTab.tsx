@@ -180,6 +180,19 @@ export function RuleCard({
   numbered?: boolean
 }) {
   const waiting = rule.questions.reduce((sum, question) => sum + question.awaiting, 0)
+  /* Bumped whenever anything under this card settles, so the populations
+     follow the readings.
+     
+     Here rather than at the call sites because the card is what holds both
+     halves. Rule 22's wordings are read and agreed in a panel that is a sibling
+     of the populations, not a child of them, so nothing told the populations
+     anything had happened: five wordings could be read and agreed while the
+     block above went on showing the snapshot taken before any of it. */
+  const [reload, setReload] = useState(0)
+  const recorded = useCallback(() => {
+    setReload((count) => count + 1)
+    onSettled()
+  }, [onSettled])
   return (
     <section className="rounded-xl border border-slate-200 bg-white">
       <header className="border-b border-slate-200 px-5 py-4">
@@ -238,8 +251,9 @@ export function RuleCard({
           rule={rule}
           question={question}
           caseId={caseId}
-          onSettled={onSettled}
+          onSettled={recorded}
           only={rule.questions.length === 1}
+          reload={reload}
         />
       ))}
 
@@ -260,13 +274,16 @@ export function RuleCard({
 
 /** One question under a rule: what it asks, what each answer does, and the rows. */
 function QuestionBlock({
-  rule, question, caseId, onSettled, only,
+  rule, question, caseId, onSettled, only, reload,
 }: {
   rule: ReadingRule
   question: ReadingQuestion
   caseId: string
   onSettled: () => void
   only: boolean
+  /** Bumped whenever anything settles, so the populations follow the readings
+   *  even when the panel that produced them is a sibling rather than a child. */
+  reload: number
 }) {
   const Panel = PANELS[question.key]
   const Context = CONTEXT[question.key]
@@ -315,6 +332,8 @@ function QuestionBlock({
               caseId={caseId}
               number={rule.number}
               question={question.key}
+              readElsewhere={question.readElsewhere}
+              reload={reload}
               onSettled={onSettled}
             />
 

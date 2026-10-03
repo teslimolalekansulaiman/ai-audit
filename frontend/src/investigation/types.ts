@@ -1930,6 +1930,18 @@ export interface ReadingQuestion {
   /** What it is put to, and the check that consumes the answers. */
   population: string
   feeds: string
+  /**
+   * Whether this question's reading is run by a service of its own rather than
+   * by the generic reader.
+   *
+   * True for rule 22's deposits, which carry accounts and a regime the generic
+   * runner knows nothing about. Said by the server so the screen does not keep
+   * the same fact a second time: when it did, the populations block asked the
+   * generic route to read rule 22, the route refused as it is built to, and the
+   * refusal landed on the card as "Rule 22 asks no question under 'RULE-22'"
+   * right under the card that had just stated the question.
+   */
+  readElsewhere: boolean
   /** Whether the rows are on this case, and why not where they are absent. */
   available: boolean
   unavailableReason: string

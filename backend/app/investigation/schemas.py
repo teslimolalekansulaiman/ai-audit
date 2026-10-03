@@ -379,6 +379,18 @@ class ReadingQuestionOut(Model):
     #: of accounts - and the question key alone does not separate them.
     population_key: str = ""
     feeds: str
+    #: Whether this question's reading is run by a service of its own rather
+    #: than by the generic reader.
+    #:
+    #: True for rule 22's two questions, whose deposits carry accounts and a
+    #: regime the generic runner knows nothing about. Said by the server rather
+    #: than worked out by the screen, because the screen's own list of which
+    #: panel settles which question is the same fact kept twice - and the first
+    #: time they drifted, the populations block asked the generic route to read
+    #: rule 22, the route refused as it is built to, and the refusal arrived on
+    #: the card as "Rule 22 asks no question under 'RULE-22'" directly under the
+    #: card that had just stated the question.
+    read_elsewhere: bool = False
     #: Whether the rows are on this case, and why not where they are absent.
     available: bool = False
     unavailable_reason: str = ""

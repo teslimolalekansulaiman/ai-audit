@@ -139,13 +139,32 @@ const RTL = /[؀-ۿݐ-ݿࢠ-ࣿﭐ-﷿ﹰ-﻿֐-׿]/
 const SHOWN = 12
 
 export function ReadingGroups({
-  caseId, number, question, onSettled,
+  caseId, number, question, readElsewhere = false, reload = 0, onSettled,
 }: {
   caseId: string
   /** The rule asking. The same question is put to three populations, so the
    *  rows cannot be found from the question key alone. */
   number: string
   question: string
+  /**
+   * Whether this question's reading is run by a service of its own.
+   *
+   * True for rule 22's deposits. The populations below are still this
+   * component's to draw — a group is a group whichever service produced it —
+   * but the reading is not this component's to start, and asking anyway is what
+   * put "Rule 22 asks no question under 'RULE-22'" on the card directly under
+   * the card that had just stated the question.
+   */
+  readElsewhere?: boolean
+  /**
+   * Bumped by the tab whenever anything settles, so the populations follow the
+   * readings.
+   *
+   * Needed because the panel that reads rule 22's deposits is a sibling of this
+   * one, not a child: five wordings could be read and agreed in it while these
+   * groups went on showing the snapshot taken before any of it happened.
+   */
+  reload?: number
   onSettled?: () => void
 }) {
   const [view, setView] = useState<GroupsView | null>(null)
@@ -171,7 +190,8 @@ export function ReadingGroups({
           setError(cause instanceof Error ? cause.message : 'Could not load the groups.')
           return null
         }),
-    [caseId, number, question],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [caseId, number, question, reload],
   )
 
   useEffect(() => { void load() }, [load])
@@ -189,7 +209,7 @@ export function ReadingGroups({
    * answered nothing must not trigger a second one on the view it just
    * returned. */
   useEffect(() => {
-    if (view === null || run !== null) return
+    if (view === null || run !== null || readElsewhere) return
     const unread = view.groups.find((group) => group.key === 'UNREAD')
     if (!unread || unread.total === 0) return
     setRun({ busy: true, reason: '' })
@@ -221,17 +241,22 @@ export function ReadingGroups({
           })
         }
       })
-      .catch((cause: unknown) =>
+      .catch((cause: unknown) => {
         setRun({
           busy: false,
           reason:
             cause instanceof Error
               ? cause.message
               : 'The reading could not be started, and nothing said why.',
-        }),
-      )
+        })
+        // Reload anyway. The populations on screen have to be the current ones
+        // whatever happened to the reading: stopping on the error is what left
+        // a card reading "Not yet read, 78 transactions" for the rest of a
+        // session in which every wording had in fact been read.
+        void load()
+      })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [caseId, number, question, view !== null])
+  }, [caseId, number, question, readElsewhere, view !== null])
 
   const changed = useCallback(() => {
     void load()

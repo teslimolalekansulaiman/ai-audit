@@ -811,6 +811,11 @@ async def _cards(session, case_id, cards) -> list:
                         else _bank_population(question.key)
                     ),
                     population_key=question.population.key if question.population is not None else "",
+                    # The same test the routes use. A question with no
+                    # population is one the generic reading service cannot run,
+                    # because what it would run over is not a population of rows
+                    # it knows how to fetch.
+                    read_elsewhere=question.population is None,
                     available=bool(wordings),
                     unavailable_reason="" if wordings else absent,
                     awaiting=waiting,
