@@ -121,6 +121,27 @@ export function ReceiptsReview({
     [view],
   )
 
+  /**
+   * Everything on this screen that is waiting on somebody, counted once.
+   *
+   * A name nobody has established counts for the reason an account does: it
+   * decides which side of the comparison a deposit falls on. Leaving it out
+   * put "All settled" over a quarter whose largest deposits were excluded on
+   * the word "internal" and nothing else - and the counterparty half is the
+   * one a narrative usually gives, because most lines name a party rather
+   * than an account.
+   */
+  const outstanding = useMemo(
+    () =>
+      view === null
+        ? 0
+        : view.awaitingReview +
+          view.unread +
+          view.unknownAccounts.length +
+          view.unknownCounterparties.length,
+    [view],
+  )
+
   async function run(work: () => Promise<unknown>) {
     setBusy(true)
     setError(null)
@@ -176,11 +197,8 @@ export function ReceiptsReview({
             of the comparison a deposit falls on are three states of one thing.
             Counting only the first two put "All settled" over five unestablished
             accounts and SAR 368,543,500 that had been settled by nobody. */}
-        {bare ? null : view.awaitingReview + view.unread + view.unknownAccounts.length > 0 ? (
-          <Chip
-            label={`${view.awaitingReview + view.unread + view.unknownAccounts.length} awaiting you`}
-            tone={TONES.UNCLEAR}
-          />
+        {bare ? null : outstanding > 0 ? (
+          <Chip label={`${outstanding} awaiting you`} tone={TONES.UNCLEAR} />
         ) : (
           <Chip label="All settled" tone={TONES.ENGAGES} />
         )}
@@ -196,6 +214,29 @@ export function ReceiptsReview({
         <UnknownAccounts
           caseId={caseId}
           references={view.unknownAccounts}
+          busy={busy}
+          onAdded={() => run(async () => undefined)}
+        />
+      ) : null}
+
+      {/* The same two questions about the parties the narratives name. Kept
+          apart from the accounts because the answer comes from somewhere
+          else: an account number is checked against a list, and a name is
+          checked against a name. */}
+      {view.resemblingCounterparties.length > 0 ? (
+        <ResemblingParties
+          caseId={caseId}
+          candidates={view.resemblingCounterparties}
+          busy={busy}
+          onAdded={() => run(async () => undefined)}
+        />
+      ) : null}
+
+      {view.unknownCounterparties.length > 0 ? (
+        <UnknownParties
+          caseId={caseId}
+          names={view.unknownCounterparties}
+          holders={view.namesEstablished}
           busy={busy}
           onAdded={() => run(async () => undefined)}
         />
@@ -282,6 +323,24 @@ function Wording({
                   taxpayer&rsquo;s — so it is not excluded.
                 </span>
               )}
+            </p>
+          ) : null}
+          {/* The other half of the same question, and the half a narrative
+              usually answers. "تحويل داخلي من ABC" says the transfer was
+              internal to the bank and names who sent it — and internal to a
+              bank is not internal to one taxpayer's accounts, because a
+              transfer inside one bank is still internal when it lands in
+              somebody else's account there. The sentence comes from Python and
+              names the holder the statement's own header gives, so an auditor
+              reads "the line names ABC; this statement is in the name of AAAA"
+              rather than having to go and find out whose account it is. */}
+          {row.counterpartyNamed ? (
+            <p
+              className={`mt-1 text-[11px] leading-relaxed ${
+                row.ownership === 'ESTABLISHED' ? 'text-slate-500' : 'text-amber-800'
+              }`}
+            >
+              {row.ownershipBasis || `Names "${row.counterpartyNamed}".`}
             </p>
           ) : null}
         </div>
@@ -424,6 +483,143 @@ function UnknownAccounts({
             className="rounded-md border border-amber-300 bg-white px-2.5 py-1 font-mono text-[11px] text-amber-900 transition hover:bg-amber-100 disabled:opacity-40"
           >
             {reference} — confirm as theirs
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * Parties whose name is close to one established as the taxpayer's.
+ *
+ * The question an auditor is the only one who can answer. A statement in the
+ * name of "AAAA" and a deposit claiming an internal transfer from "AAAA
+ * Alnoor" is either one entity written two ways or two entities, and nothing
+ * in the file settles which — so it is asked rather than decided. Accepting it
+ * on a similarity score would take SAR out of a comparison on a threshold,
+ * which is the keyword defect with an extra decimal place.
+ *
+ * Saying yes records the name as the taxpayer's with the auditor as its source,
+ * so a reader checking a clean result can see that this exclusion rests on
+ * somebody's judgement and not on a document.
+ */
+function ResemblingParties({
+  caseId, candidates, busy, onAdded,
+}: {
+  caseId: string
+  candidates: { named: string; resembles: string }[]
+  busy: boolean
+  onAdded: () => void
+}) {
+  const [working, setWorking] = useState('')
+
+  async function accept(named: string) {
+    setWorking(named)
+    try {
+      await investigationApi.addTaxpayerName(caseId, named)
+      onAdded()
+    } finally {
+      setWorking('')
+    }
+  }
+
+  return (
+    <div className="rounded-lg border border-violet-200 bg-violet-50 px-4 py-3">
+      <h4 className="text-xs font-semibold text-violet-900">
+        {candidates.length} name(s) close to one of the taxpayer&rsquo;s — your call
+      </h4>
+      <p className="mt-1 text-[11px] leading-relaxed text-violet-800">
+        Each of these was named as the other side of a transfer described as internal, and each
+        reads almost like a name already established as the taxpayer&rsquo;s. Almost is not the
+        same, so nothing has been assumed: until you say they are the same entity, the deposits
+        stay in the comparison.
+      </p>
+      <div className="mt-2 flex flex-col gap-1.5">
+        {candidates.map((candidate) => (
+          <div key={candidate.named} className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] text-violet-900" dir="auto">
+              <span className="font-medium">{candidate.named}</span>
+              {' — the same entity as '}
+              <span className="font-medium">{candidate.resembles}</span>?
+            </span>
+            <button
+              type="button"
+              disabled={busy || working === candidate.named}
+              onClick={() => accept(candidate.named)}
+              className="rounded-md border border-violet-300 bg-white px-2.5 py-1 text-[11px] font-medium text-violet-900 transition hover:bg-violet-100 disabled:opacity-40"
+            >
+              Yes, the same
+            </button>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * Parties named as the other side of an internal transfer that nobody has
+ * established as the taxpayer.
+ *
+ * The counterparty twin of `UnknownAccounts`, and on a real statement the one
+ * that carries the money: most narratives name who sent the transfer rather
+ * than which account it came from, so for as long as only accounts were
+ * checked these deposits left the comparison on the strength of the word
+ * "internal" — the taxpayer's own word about the taxpayer's own money.
+ *
+ * Where the statement's header names its holder, that is said: it is the fact
+ * that makes the question answerable rather than merely open.
+ */
+function UnknownParties({
+  caseId, names, holders, busy, onAdded,
+}: {
+  caseId: string
+  names: string[]
+  holders: string[]
+  busy: boolean
+  onAdded: () => void
+}) {
+  const [working, setWorking] = useState('')
+
+  async function accept(name: string) {
+    setWorking(name)
+    try {
+      await investigationApi.addTaxpayerName(caseId, name)
+      onAdded()
+    } finally {
+      setWorking('')
+    }
+  }
+
+  return (
+    <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3">
+      <h4 className="text-xs font-semibold text-amber-900">
+        {names.length} party(ies) named as internal that nobody has established
+      </h4>
+      <p className="mt-1 text-[11px] leading-relaxed text-amber-800">
+        A transfer described as internal is internal to the <em>bank</em>, and a transfer inside
+        one bank is still internal when it lands in somebody else&rsquo;s account there. So the
+        deposit comes out of the comparison only if the party it names is the taxpayer. These are
+        not on the list, so they stay in. Ask the taxpayer, or confirm one here if you already know
+        it is a name they trade under.
+      </p>
+      {holders.length > 0 ? (
+        <p className="mt-1 text-[11px] leading-relaxed text-amber-800">
+          Established so far: <span dir="auto">{holders.join(', ')}</span>.
+        </p>
+      ) : null}
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        {names.map((name) => (
+          <button
+            key={name}
+            type="button"
+            dir="auto"
+            disabled={busy || working === name}
+            onClick={() => accept(name)}
+            className="rounded-md border border-amber-300 bg-white px-2.5 py-1 text-[11px] text-amber-900 transition hover:bg-amber-100 disabled:opacity-40"
+          >
+            {name} — confirm as theirs
           </button>
         ))}
       </div>

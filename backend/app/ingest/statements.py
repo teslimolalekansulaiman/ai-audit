@@ -20,6 +20,7 @@ from ..domain.documents import DocumentKind
 from ..domain.money import quantise, total
 from .canonical import schema_for
 from .mapper import Mapping, Resolution
+from .preamble import Preamble
 from .tabular import ParsedTable, SkippedRow, parse_table
 
 #: Markers a statement uses when it writes one amount column and puts the
@@ -75,6 +76,11 @@ class ParsedStatement:
     mapping: Mapping | None = None
     opening_balance: Decimal | None = None
     closing_balance: Decimal | None = None
+    #: What the rows above the table said about the account itself - whose it
+    #: is, which one, and at which bank. The holder is what lets rule 22's
+    #: inter-account exclusion be checked at all: a deposit claiming a transfer
+    #: from "ABC" means nothing until there is something to put ABC beside.
+    preamble: Preamble = field(default_factory=Preamble)
     error: str | None = None
 
     @property
@@ -240,6 +246,7 @@ def parse_bank_statement(
         unmapped_columns=table.unmapped_columns,
         opening_balance=opening,
         closing_balance=closing,
+        preamble=table.preamble,
     )
 
 

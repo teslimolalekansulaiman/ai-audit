@@ -661,9 +661,14 @@ async def run_round(
     # A bank statement the auditor obtained under the audit establishes the
     # account it is for without anybody confirming it again, so the round takes
     # the case's statements onto the taxpayer's list before anything reads it.
+    # Both halves of it: the account the header states and the holder it names.
+    # Rule 22 excludes a transfer between the taxpayer's own accounts, and a
+    # line naming a company rather than an account had nothing to be checked
+    # against while only the first of the two was read.
     case = await session.get(AuditCase, case_id)
     if case is not None:
         await bank_accounts.adopt_from_statements(session, case_id, case.taxpayer_id)
+        await taxpayer_names.adopt_from_statements(session, case_id, case.taxpayer_id)
 
     vat_return = views.get(DatasetKind.VAT_RETURN)
     period_from, period_to = await _audit_period(session, case_id, vat_return)

@@ -169,7 +169,7 @@ def of(
 
     close = names.resembling(party) if names is not None else None
     if close is None:
-        return found
+        return _whose_account(found, names)
     return Ownership(
         found.verdict,
         named=found.named,
@@ -178,6 +178,42 @@ def of(
             "the same entity, say so and the name is remembered."
         ),
         resembles=close[0].name,
+    )
+
+
+def _whose_account(found: Ownership, names: KnownNames | None) -> Ownership:
+    """The same verdict, with the holder named where a statement names one.
+
+    Nothing about the decision changes here. What changes is the sentence an
+    auditor reads on the row: "the line names ABC and nothing establishes it is
+    the taxpayer" is true and nearly useless, while "the line names ABC, and
+    this statement is in the name of AAAA" is the same verdict carrying the
+    evidence, and it is the difference between an auditor having to go and find
+    out whose account it is and having been told.
+
+    **And it stops at the fact.** "So the money came from somewhere else" is a
+    conclusion this verdict does not support: ABC may be another name the
+    taxpayer trades under that nobody has established yet, which is exactly
+    what NOT_ESTABLISHED means. So the sentence names the holder and then says
+    what would have to be true for the exclusion to stand, which is the
+    question the auditor is being asked rather than an answer to it.
+
+    Only where a statement said so. A holder an auditor typed is their judgement
+    and is already covered by the ordinary sentence; quoting it back as though
+    the document stated it would dress a judgement as a fact.
+    """
+    holders = names.on_a_statement if names is not None else ()
+    if not holders or not found.named:
+        return found
+    whose = holders[0] if len(holders) == 1 else ", ".join(holders)
+    return Ownership(
+        found.verdict,
+        named=found.named,
+        basis=(
+            found.basis + f" This statement is in the name of {whose}, so the exclusion holds "
+            f'only if "{found.named}" is a name they also trade under.'
+        ),
+        resembles=found.resembles,
     )
 
 

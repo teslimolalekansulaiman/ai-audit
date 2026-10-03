@@ -1862,6 +1862,29 @@ export interface ReceiptWording {
    *  taking money out under anything else is a judgement the rule does not
    *  make, and an auditor should see which of the two they are agreeing. */
   exclusionStated: boolean
+  /**
+   * The party the wording names, where it names one rather than an account.
+   *
+   * "تحويل داخلي من ABC" says a transfer was internal to the bank and names
+   * who sent it. Internal to a bank is not the same as internal to one
+   * taxpayer's accounts — a transfer inside one bank is still internal when it
+   * lands in somebody else's account there — so the word decides nothing and
+   * this is what has to be checked.
+   */
+  counterpartyNamed: string
+  /** ESTABLISHED / NOT_ESTABLISHED / UNKNOWN. The third is a line that named
+   *  nobody, which is not a weaker version of the second. */
+  ownership: string
+  /** Why, in a sentence written in Python from what was looked for. Names the
+   *  holder the statement's own header gives, where it gives one. */
+  ownershipBasis: string
+  /** An established name this one is close to. A question for the auditor and
+   *  never an answer: a similarity score that took a deposit out of the
+   *  comparison would be the keyword defect with an extra decimal place. */
+  ownershipResembles: string
+  /** Whether the exclusion is backed by anything. False leaves the deposit in
+   *  the comparison, which is the whole point of asking. */
+  exclusionSupported: boolean
 }
 
 
@@ -2126,6 +2149,23 @@ export interface ReceiptsView {
   accounts: TaxpayerBankAccount[]
   /** Accounts a reading named that nobody has established. One question. */
   unknownAccounts: string[]
+  /**
+   * Parties a reading named as the other side of an internal transfer that
+   * nobody has established as the taxpayer. The counterparty half of
+   * `unknownAccounts`, and one question rather than one per party.
+   */
+  unknownCounterparties: string[]
+  /**
+   * Those close enough to an established name to be worth asking about.
+   *
+   * A different question from the one above and asked of somebody else: the
+   * unknown parties are for the taxpayer, and these are for the auditor, who
+   * is the only one who can say that two spellings are one entity.
+   */
+  resemblingCounterparties: { named: string; resembles: string }[]
+  /** Every name established as the taxpayer's, so a screen can say what the
+   *  comparison was made against rather than only what failed it. */
+  namesEstablished: string[]
   /**
    * Why the unread ones are unread. Null where nothing has ever tried, which
    * is its own answer: an unread wording used to look identical whether a

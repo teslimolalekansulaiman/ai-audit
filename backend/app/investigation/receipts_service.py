@@ -151,6 +151,12 @@ async def _read(session: AsyncSession, llm: LLMService, case_id: uuid.UUID) -> d
     # have been told who the taxpayer is, and a first round that asked without
     # it would store readings nothing could revise.
     await taxpayer_names.adopt_from_registration(session, case.taxpayer_id)
+    # And the name the statement itself is in, which is the stronger of the
+    # two and was read past for longer. "تحويل داخلي" says a transfer is
+    # internal to a bank, not that it stayed inside one taxpayer's accounts,
+    # so what settles it is whether the party the line names is the party the
+    # header names - and the header is three lines above the table.
+    await taxpayer_names.adopt_from_statements(session, case.id, case.taxpayer_id)
     trading = await taxpayer_names.known(session, case.taxpayer_id)
     held = await receipts.held_for(session, case.taxpayer_id, question)
     outstanding = receipts.unread(wordings, held)

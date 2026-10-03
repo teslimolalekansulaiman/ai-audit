@@ -208,6 +208,25 @@ class Dataset(Base):
     parse_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     period_from: Mapped[date | None] = mapped_column(Date, nullable=True)
     period_to: Mapped[date | None] = mapped_column(Date, nullable=True)
+    #: Whose account this document is, in the file's own words, where its header
+    #: said. Empty where it said nothing this platform could read.
+    #:
+    #: The strongest evidence there is about whether a party a line names is the
+    #: taxpayer, and for a long time it was thrown away: the parser scored its
+    #: way to the header row and started there. A deposit claiming an internal
+    #: transfer from "ABC" then had nothing to be put beside, so every one of
+    #: them sat unestablished - on a real file, 94% of the quarter's credits.
+    statement_holder: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    #: Which bank. Read because "internal transfer" means internal to a bank, so
+    #: an auditor reading the exclusion wants to know which one.
+    statement_bank: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    #: Labelled pairs above the table that no alias recognised, as they appeared.
+    #:
+    #: The incompleteness of the label vocabulary, made visible. A statement
+    #: whose header is written in words nobody listed is a gap somebody can see
+    #: and close, and the alternative is a header this platform cannot read
+    #: producing exactly the screen a header it read produces.
+    preamble_unread: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
     #: Totals computed arithmetically at parse time, never by a model.
     total_amount: Mapped[Decimal | None] = _money(nullable=True)
     total_vat: Mapped[Decimal | None] = _money(nullable=True)
@@ -222,11 +241,17 @@ class Dataset(Base):
     opening_balance: Mapped[Decimal | None] = _money(nullable=True)
     closing_balance: Mapped[Decimal | None] = _money(nullable=True)
     #: Which account this statement is for. Bank statements only, and absent
-    #: until somebody says - a great many exports do not state it, and guessing
-    #: would put every transfer exclusion on a parse of a header row. Absent is
-    #: reported rather than filled in: a case whose statements have no account
+    #: where the file does not say - a case whose statements have no account
     #: between them cannot say whether it holds all of the taxpayer's accounts
-    #: or one of four.
+    #: or one of four, and absent is reported rather than filled in.
+    #:
+    #: Written from the statement's own header where it states one under a
+    #: label :mod:`app.ingest.preamble` recognises. That module's refusal to
+    #: guess is what makes this safe: the whole weight of a transfer exclusion
+    #: rests on this field, so a value is taken only from a labelled cell, a
+    #: placeholder is not a value, and a label nobody listed comes back unread
+    #: rather than matched approximately. An auditor's entry is never
+    #: overwritten by a later parse.
     account_reference: Mapped[str | None] = mapped_column(String(64), nullable=True)
     is_current: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, index=True)
     created_at: Mapped[datetime] = _now()

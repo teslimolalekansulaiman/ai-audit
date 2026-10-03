@@ -1428,13 +1428,15 @@ class AliasSource(StrEnum):
     #: A trade name an auditor established and entered, or a close name they
     #: confirmed is the same entity. A judgement, and marked as one.
     AUDITOR = "AUDITOR"
-
-    # A bank statement's account holder would be the strongest source here -
-    # it is the bank's own record of whose account it is - and there is no
-    # value for it, because nothing parses one. A statement's header is
-    # unstructured and the ingest reads its rows; an enum member nobody can
-    # produce is a column declared and never filled, which reads on a screen
-    # as evidence the platform holds and does not.
+    #: The account holder printed on a bank statement the case holds.
+    #:
+    #: The strongest of the three, because it is the bank's own record of whose
+    #: account it is rather than a name somebody typed or a record somebody
+    #: opened the case under. There was no value here for a long time, and the
+    #: reason was honest while it lasted: nothing parsed one, and a member
+    #: nobody can produce reads on a screen as evidence the platform holds and
+    #: does not. :mod:`app.ingest.preamble` produces one now.
+    STATEMENT = "STATEMENT"
 
 
 class OwnershipVerdict(StrEnum):

@@ -21,12 +21,19 @@ confirmed is the same entity - is a judgement they made, and is marked as one so
 a reader checking a clean result can tell which exclusions rest on a document and
 which rest on somebody's word.
 
-A bank statement's account holder would be the strongest source of all, and it
-is absent: nothing parses one. The statements this platform ingests are read for
-their rows, and a holder name lives in an unstructured header. That is a real
-limit and it is stated rather than papered over - an auditor who knows the
-taxpayer trades as something else enters it, which is the same answer arrived at
-by the honest route.
+A bank statement's account holder is the strongest source of all - it is the
+bank's own record of whose account it is - and for a long time it was absent,
+because nothing parsed one. The statements this platform ingests were read for
+their rows, and a holder name lives in the block above them, which the table
+reader scored past as decoration. :mod:`app.ingest.preamble` reads it now, and
+what it costs when a header is written in words that module does not list is
+visible rather than silent.
+
+That changed one sentence an auditor reads, and no verdicts. "The line names
+ABC, and nothing establishes that it is the taxpayer" is true and nearly
+useless. "The line names ABC; this statement is in the name of AAAA" is the same
+verdict with the evidence in it, and the deposit stays in the comparison either
+way.
 
 Nothing here transliterates, and nothing matches approximately.
 :mod:`app.domain.identity` explains why: a threshold that quietly accepted "ABC
@@ -45,8 +52,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..domain import identity
-from .enums import AliasSource
-from .models import TaxpayerAlias
+from .enums import AliasSource, DatasetKind
+from .models import Dataset, TaxpayerAlias
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,6 +65,22 @@ class Known:
 
     def holds(self, name: str | None) -> bool:
         return identity.normalise(name) in self.names
+
+    @property
+    def on_a_statement(self) -> tuple[str, ...]:
+        """The names a bank statement the case holds prints as its account holder.
+
+        Separated from the rest because it answers a different question. The
+        others say whether a party is the taxpayer; this says who the account
+        belongs to, which is what lets a line naming somebody else be described
+        as naming somebody else rather than as naming nobody known.
+
+        "The line names ABC, and nothing establishes that it is the taxpayer" is
+        true and nearly useless. "The line names ABC; this statement is in the
+        name of AAAA" is the same verdict with the evidence in it, and an
+        auditor can act on the second.
+        """
+        return tuple(row.name for row in self.names.values() if row.source is AliasSource.STATEMENT)
 
     def basis(self, name: str | None) -> AliasSource | None:
         found = self.names.get(identity.normalise(name))
@@ -95,17 +118,25 @@ class Known:
                 best = (held, found)
         return best
 
+    #: The sources that are a document rather than somebody's judgement.
+    #:
+    #: Named rather than written inline because a source added later defaults
+    #: to the wrong side of this line in silence. A statement holder arrived
+    #: exactly that way: the strongest evidence of the three, and until it was
+    #: listed here it read as an auditor's word.
+    _FROM_A_DOCUMENT = frozenset({AliasSource.REGISTRATION, AliasSource.STATEMENT})
+
     @property
     def evidenced(self) -> tuple[str, ...]:
         """Those a document established, rather than somebody's word.
 
-        The taxpayer record is a document; a trade name an auditor typed is a
-        judgement. A reader checking a clean result against the exclusions that
-        produced it is entitled to know which, exactly as they are for the
-        accounts.
+        The taxpayer record is a document and so is a bank statement's own
+        header; a trade name an auditor typed is a judgement. A reader checking
+        a clean result against the exclusions that produced it is entitled to
+        know which, exactly as they are for the accounts.
         """
         return tuple(
-            sorted(alias.name for alias in self.names.values() if alias.source is AliasSource.REGISTRATION)
+            sorted(alias.name for alias in self.names.values() if alias.source in self._FROM_A_DOCUMENT)
         )
 
 
@@ -178,4 +209,65 @@ async def adopt_from_registration(session: AsyncSession, taxpayer_id: uuid.UUID)
     return (record.name,) if record is not None else ()
 
 
-__all__ = ["Known", "adopt_from_registration", "known", "remember"]
+async def held_by_statements(session: AsyncSession, case_id: uuid.UUID) -> tuple[str, ...]:
+    """The holders this case's bank statements print above their own tables.
+
+    Absent on an export that states no holder, and absent is reported rather
+    than guessed - :mod:`app.ingest.preamble` says why a label it does not
+    recognise comes back unread instead of being matched approximately.
+
+    In first-appearance order over the current datasets, which is the order the
+    auditor attached them in.
+    """
+    rows = (
+        (
+            await session.execute(
+                select(Dataset.statement_holder)
+                .where(
+                    Dataset.case_id == case_id,
+                    Dataset.kind == DatasetKind.BANK_STATEMENT,
+                    Dataset.is_current.is_(True),
+                )
+                .order_by(Dataset.created_at)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return tuple(holder for holder in rows if (holder or "").strip())
+
+
+async def adopt_from_statements(
+    session: AsyncSession, case_id: uuid.UUID, taxpayer_id: uuid.UUID
+) -> tuple[str, ...]:
+    """Remembers every holder this case's statements name. Returns the new ones.
+
+    The companion to :func:`app.investigation.bank_accounts.adopt_from_statements`
+    and the same argument: a statement the auditor obtained under the audit is
+    evidence about the taxpayer that needs no further confirmation, because it
+    is theirs by the fact of holding it. What this adds is the other half of
+    rule 22's comparison - the accounts list answers a line that names an
+    account, and until now nothing answered a line that names a company.
+
+    Run on every round rather than written at ingest, for the reason the
+    accounts have: it is idempotent, so a statement attached before this
+    platform could read a header is adopted the next time a round looks, with
+    no backfill. And it never overwrites, so an auditor who typed a trade name
+    keeps their own row.
+    """
+    added: list[str] = []
+    for holder in await held_by_statements(session, case_id):
+        record = await remember(session, taxpayer_id, holder, source=AliasSource.STATEMENT)
+        if record is not None:
+            added.append(record.name)
+    return tuple(added)
+
+
+__all__ = [
+    "Known",
+    "adopt_from_registration",
+    "adopt_from_statements",
+    "held_by_statements",
+    "known",
+    "remember",
+]

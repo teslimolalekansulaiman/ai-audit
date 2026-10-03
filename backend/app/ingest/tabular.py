@@ -28,6 +28,8 @@ from ..domain.documents import DocumentKind
 from ..domain.money import money, quantise
 from .canonical import CanonicalField, FieldType, mappable_fields
 from .mapper import Mapping, find_header_row, header_at, map_headers
+from .preamble import Preamble
+from .preamble import read as read_preamble
 from .workbook import is_blank_row, read_sheet, to_date, to_text
 
 #: Words that mark a summary line rather than a record, in either language.
@@ -70,6 +72,14 @@ class ParsedTable:
     rows: list[TableRow] = field(default_factory=list)
     skipped: list[SkippedRow] = field(default_factory=list)
     error: str | None = None
+    #: What the rows above the table said about the document itself.
+    #:
+    #: Read for every kind rather than only for a statement, because the cost of
+    #: reading it is one pass over rows already in memory and the cost of not
+    #: reading it was rule 22's whole inter-account exclusion: a deposit claiming
+    #: a transfer from "ABC" could not be put beside the fact, printed in the
+    #: file's own header, that the account belongs to somebody else.
+    preamble: Preamble = field(default_factory=Preamble)
 
     @property
     def ok(self) -> bool:
@@ -134,6 +144,7 @@ def parse_rows(
     if failure is not None:
         return ParsedTable(kind=kind, sheet_name=sheet_name, mapping=mapping, error=failure)
 
+    preamble = read_preamble(rows, header_index)
     schema = {f.name: f for f in mappable_fields(kind)}
     columns = {
         binding.field: binding.column_index
@@ -180,7 +191,14 @@ def parse_rows(
             SkippedRow(totals.row_number, "Every figure on this line is the sum of the lines above it.")
         )
 
-    return ParsedTable(kind=kind, sheet_name=sheet_name, mapping=mapping, rows=parsed, skipped=skipped)
+    return ParsedTable(
+        kind=kind,
+        sheet_name=sheet_name,
+        mapping=mapping,
+        rows=parsed,
+        skipped=skipped,
+        preamble=preamble,
+    )
 
 
 #: A file needs more lines than this before a last line summing them is read as

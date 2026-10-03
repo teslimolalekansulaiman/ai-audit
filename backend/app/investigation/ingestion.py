@@ -34,7 +34,8 @@ from ..ingest import (
 )
 from ..ingest.statements import parse_bank_statement, parse_trial_balance
 from ..ingest.workbook import read_sheet
-from ..models import CaseDocument
+from ..models import AuditCase, CaseDocument
+from . import taxpayer_names
 from .enums import REGISTER_DATASETS, ClassifiedBy, DatasetKind, ParseStatus
 from .models import (
     BankLine,
@@ -677,6 +678,12 @@ async def _ingest_bank_statement(
     missing: set[str] = set()
     opening: Decimal | None = None
     closing: Decimal | None = None
+    # What the header block said about the account itself. Read because rule
+    # 22's inter-account exclusion had nothing to check a claimed transfer
+    # against: the holder is the other side of that comparison and the file
+    # states it three lines above its own table.
+    holder = account = bank = ""
+    unread: list[dict] = []
 
     for index, (sheet, document) in enumerate(sources):
         parsed = await _parse_with_profile(
@@ -734,6 +741,24 @@ async def _ingest_bank_statement(
             closing = parsed.closing_balance
         if any(parsed.period):
             periods.append(parsed.period)
+        # The first sheet that says so wins. Several months of statements are
+        # one population and they are one account: a later sheet naming a
+        # different holder is a different account filed under one dataset, and
+        # taking the last would attribute the whole of it to whichever file the
+        # auditor happened to attach second.
+        if not holder and parsed.preamble.holder:
+            holder = parsed.preamble.holder
+        if not account and parsed.preamble.account:
+            account = parsed.preamble.account
+        if not bank and parsed.preamble.bank:
+            bank = parsed.preamble.bank
+        # Which file and tab each one came off, because a pack of twelve
+        # monthly statements that all state the holder under a label nobody
+        # listed is one gap to close, and one that only one of them states is
+        # a different thing to look at.
+        unread.extend(
+            {"label": said, "value": meant, "source": label} for said, meant in parsed.preamble.unread
+        )
 
     dataset.sheet_name = ", ".join(names)
     dataset.missing_fields = sorted(missing)
@@ -751,6 +776,29 @@ async def _ingest_bank_statement(
     # test without them.
     dataset.opening_balance = opening
     dataset.closing_balance = closing
+    # Truncated to what the column holds rather than refused. A header naming a
+    # holder longer than the column is still a header that named one, and the
+    # comparison it feeds is against a normalised form of it.
+    dataset.statement_holder = holder[:255]
+    dataset.statement_bank = bank[:255]
+    dataset.preamble_unread = unread
+    # The account the header states, into the field that already means it. The
+    # column had no writer at all, so the path from a statement to the
+    # taxpayer's established accounts - declared_by_statements, then
+    # adopt_from_statements - could never carry anything: it read a field
+    # nothing filled. An auditor's entry is left alone, because a parse does
+    # not get to revise a decision somebody made.
+    if account and not (dataset.account_reference or "").strip():
+        dataset.account_reference = account[:64]
+    # And the holder onto the taxpayer's established names, now rather than at
+    # the next round. The round adopts too - that is what carries a statement
+    # ingested before this platform could read a header - but the screens that
+    # settle these deposits read the list without writing to it, so a holder
+    # established only at round time would be invisible on a case whose
+    # wordings are all read and whose next round has not run.
+    case = await session.get(AuditCase, dataset.case_id)
+    if case is not None:
+        await taxpayer_names.adopt_from_statements(session, dataset.case_id, case.taxpayer_id)
     if periods:
         dataset.period_from = min(start for start, _ in periods if start)
         dataset.period_to = max(end for _, end in periods if end)
