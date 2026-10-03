@@ -117,6 +117,29 @@ export function InvestigationWorkspace({
   }, [onSelectTab])
 
   /**
+   * The way from a queue the round is waiting on to the screen that settles it.
+   *
+   * The dialog used to name the place and stop there - "Settled on: Documents,
+   * under Readings" - which is a direction, and the queue most worth settling
+   * is the one the auditor is least likely to have found. The place arrives as
+   * a value rather than as that sentence, so this is a lookup and not a parse
+   * of prose; anything it does not recognise leaves the dialog open rather
+   * than sending them somewhere arbitrary.
+   */
+  const goToSettle = useCallback((where: string) => {
+    if (where === 'RECEIVED_DOCUMENTS') {
+      onSelectTab('documents')
+      setDocumentSection('received')
+    } else if (where === 'READINGS') {
+      onSelectTab('documents')
+      setDocumentSection('readings')
+    } else {
+      return
+    }
+    setPending(null)
+  }, [onSelectTab])
+
+  /**
    * Where a finished review goes when it has nothing to ask the taxpayer.
    *
    * Sets the section as well as the tab, unlike the callback above: the default
@@ -463,6 +486,7 @@ export function InvestigationWorkspace({
           pending={pending}
           isRunning={isRunning}
           onRun={(onProposals) => void runRound(pendingTrigger, onProposals)}
+          onSettle={goToSettle}
           onClose={() => setPending(null)}
         />
       ) : null}

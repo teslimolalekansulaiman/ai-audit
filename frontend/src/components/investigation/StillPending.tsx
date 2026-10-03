@@ -1,5 +1,5 @@
 import { useModalDismiss } from '../../hooks/useModalDismiss'
-import type { PendingBeforeRunning } from '../../investigation/types'
+import type { Outstanding, PendingBeforeRunning } from '../../investigation/types'
 import { CloseIcon } from '../Icons'
 
 /**
@@ -13,11 +13,16 @@ import { CloseIcon } from '../Icons'
  *
  * **Three ways out, and they are genuinely different.**
  *
- * Settling first is the best answer and usually a few minutes' work.
+ * Settling first is the best answer and usually a few minutes' work. It is also
+ * the one an auditor could not act on from here: the dialog named the screen
+ * and left them to find it, and the queue most worth settling is the one they
+ * are least likely to have seen - which is the reason this dialog exists at
+ * all. Each row takes them there now.
  *
  * Running on what has been settled is what the platform has always done: the
  * checks that need an unsettled reading decline and name what stopped them,
- * which is honest and leaves the work where it was.
+ * which is honest and leaves the work where it was. It is also the answer to
+ * "I know about this and I want to run anyway".
  *
  * Running on what the model read is the new one, and the sentence under it is
  * the whole of what an auditor needs to weigh: the round proceeds, and nothing
@@ -26,19 +31,30 @@ import { CloseIcon } from '../Icons'
  * that nobody gave would settle that taxpayer's chart for every case after this
  * and leave the next auditor no way to tell. Running on a reading and agreeing
  * with it are different acts, and only the second is theirs to make.
+ *
+ * **One thing has no way out, and it is not this dialog being strict.** A
+ * worksheet nobody has named is parsed into nothing, so there is no population
+ * for a check to run over and nothing for it to decline about either. A round
+ * that went ahead would report a clean analysis of part of the pack, and the
+ * part it left out would be invisible in every number it produced. So where one
+ * of those is outstanding there is no disregarding it - only the way to the
+ * screen that names it, which is a minute's work and the shortest path to
+ * running.
  */
 
 interface StillPendingProps {
   pending: PendingBeforeRunning
   isRunning: boolean
   onRun: (onProposals: boolean) => void
+  /** Takes the auditor to the screen a queue is settled on, and closes this. */
+  onSettle: (where: string) => void
   onClose: () => void
 }
 
-export function StillPending({ pending, isRunning, onRun, onClose }: StillPendingProps) {
+export function StillPending({ pending, isRunning, onRun, onSettle, onClose }: StillPendingProps) {
   useModalDismiss(onClose)
 
-  const blocked = !pending.may_run
+  const blocked = !pending.mayRun
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm sm:p-6">
@@ -56,7 +72,7 @@ export function StillPending({ pending, isRunning, onRun, onClose }: StillPendin
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
               {blocked
-                ? 'One of these has to be settled before anything can be read.'
+                ? 'A worksheet nobody has named is parsed into nothing, so no check reaches it.'
                 : 'None of it stops the round. It changes what the round can conclude.'}
             </p>
           </div>
@@ -73,28 +89,7 @@ export function StillPending({ pending, isRunning, onRun, onClose }: StillPendin
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-6 py-5">
           <ul className="divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white">
             {pending.items.map((item) => (
-              <li key={`${item.kind}:${item.label}`} className="px-4 py-3">
-                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                  <span className="text-xs font-medium text-slate-800">{item.label}</span>
-                  <span
-                    className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
-                      item.blocks_the_round
-                        ? 'bg-rose-50 text-rose-700 ring-1 ring-rose-200'
-                        : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200'
-                    }`}
-                  >
-                    {item.blocks_the_round ? 'Stops the round' : `${item.waiting} waiting`}
-                  </span>
-                </div>
-                {item.unlocks ? (
-                  <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
-                    Settling it runs: {item.unlocks}
-                  </p>
-                ) : null}
-                {item.settled_on ? (
-                  <p className="mt-0.5 text-[11px] text-slate-400">Settled on: {item.settled_on}</p>
-                ) : null}
-              </li>
+              <Queue key={`${item.kind}:${item.label}`} item={item} onSettle={onSettle} />
             ))}
           </ul>
 
@@ -122,18 +117,24 @@ export function StillPending({ pending, isRunning, onRun, onClose }: StillPendin
         </div>
 
         <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-slate-200 bg-white px-6 py-4">
-          <button type="button" onClick={onClose} className="btn-secondary">
-            {blocked ? 'Close' : 'Settle them first'}
+          <button type="button" onClick={onClose} className="btn-ghost">
+            Close
           </button>
           {blocked ? null : (
             <>
+              {/* The disregard. Named for what the auditor is doing rather than
+                  for what the engine does with it: they have read the list and
+                  decided to go ahead without it. The round is the same one it
+                  has always been - the checks that need an unsettled reading
+                  decline and say so - and that is the honest cost, stated
+                  under the button rather than discovered on the results. */}
               <button
                 type="button"
                 disabled={isRunning}
                 onClick={() => onRun(false)}
                 className="btn-secondary disabled:opacity-60"
               >
-                Run on what I settled
+                Run anyway, without these
               </button>
               <button
                 type="button"
@@ -148,5 +149,48 @@ export function StillPending({ pending, isRunning, onRun, onClose }: StillPendin
         </footer>
       </div>
     </div>
+  )
+}
+
+/**
+ * One queue, and the way to the screen that settles it.
+ *
+ * The button is the point of the row. "Settled on: Documents, under Readings"
+ * is a direction, and a screen that gives directions is a screen that cannot do
+ * the thing itself - so the sentence stays as the label on a control that goes
+ * there, rather than as a line the auditor reads and then goes looking.
+ */
+function Queue({ item, onSettle }: { item: Outstanding; onSettle: (where: string) => void }) {
+  return (
+    <li className="px-4 py-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <span className="text-xs font-medium text-slate-800">{item.label}</span>
+        <span
+          className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+            item.blocksTheRound
+              ? 'bg-rose-50 text-rose-700 ring-1 ring-rose-200'
+              : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200'
+          }`}
+        >
+          {item.blocksTheRound ? 'Stops the round' : `${item.waiting} waiting`}
+        </span>
+      </div>
+      {item.unlocks ? (
+        <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
+          Settling it runs: {item.unlocks}
+        </p>
+      ) : null}
+      {item.settleAt ? (
+        <button
+          type="button"
+          onClick={() => onSettle(item.settleAt)}
+          className="mt-1.5 text-[11px] font-medium text-brand-700 underline-offset-2 transition hover:text-brand-900 hover:underline"
+        >
+          Take me to {item.settledOn} →
+        </button>
+      ) : item.settledOn ? (
+        <p className="mt-0.5 text-[11px] text-slate-400">Settled on: {item.settledOn}</p>
+      ) : null}
+    </li>
   )
 }

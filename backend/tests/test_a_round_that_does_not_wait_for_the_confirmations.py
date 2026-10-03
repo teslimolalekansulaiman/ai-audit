@@ -49,7 +49,7 @@ from app.investigation.models import (
     RegisterRow,
 )
 from app.investigation.orchestrator import build_rule_context
-from app.investigation.pending import Kind, what_is_pending
+from app.investigation.pending import _WHERE_IS, Kind, Where, what_is_pending
 from app.investigation.questions import DEDUCTIBILITY_QUESTION_KEY
 from app.models import AuditCase, CaseDocument, Taxpayer
 
@@ -205,6 +205,33 @@ class TestWhatIsPending:
         assert roles
         assert roles[0].unlocks
         assert roles[0].settled_on
+
+    async def test_and_names_the_screen_as_a_place_rather_than_as_a_sentence(self, session):
+        """A dialog that names a screen and stops there is giving directions,
+        and the queue most worth settling is the one the auditor is least
+        likely to have found. So the place is a value the screen can send them
+        to, and the sentence under it is that same value's name - one table, so
+        a reorganisation of the tabs cannot leave correct-sounding directions
+        to a section that moved."""
+        case = await _case(session)
+        await _trial_balance(session, case, confirmed=False)
+        session.add(
+            PackSheet(
+                case_id=case.id,
+                document_id=(await _dataset(session, case, DatasetKind.SALES_REGISTER)).document_id,
+                sheet_name="Sheet nobody has named",
+                position=9,
+            )
+        )
+        await session.flush()
+
+        found = await what_is_pending(session, case.id)
+        at = {item.kind: item.settle_at for item in found.items}
+
+        assert at[Kind.DOCUMENT_KIND] is Where.RECEIVED_DOCUMENTS
+        assert at[Kind.READING] is Where.READINGS
+        # The two cannot disagree: the sentence is derived from the place.
+        assert all(item.settled_on == _WHERE_IS[item.settle_at] for item in found.items)
 
     async def test_a_worksheet_nobody_has_named_is_the_one_that_still_refuses(self, session):
         """Not stubbornness: an unnamed sheet is parsed into nothing, so there

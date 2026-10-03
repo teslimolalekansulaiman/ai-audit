@@ -2657,21 +2657,39 @@ export interface ChecksView {
 
 
 /** One queue of confirmations a case is waiting on, before a round is run. */
+/**
+ * One queue of confirmations, and what it is holding up.
+ *
+ * Every field here is camelCase because `request` camelises every wire key
+ * before anything sees it. Declared in the wire's own snake_case, these three
+ * read as `undefined` at runtime while the compiler reports nothing wrong - the
+ * interface described a shape that never arrives, so there was nothing to
+ * disagree with. What that cost: `mayRun` read as undefined made `!mayRun`
+ * true on every case, so the dialog said "The round cannot run yet" over a
+ * queue that stops nothing and hid both ways of running; `blocksTheRound` read
+ * as undefined meant the one queue that does stop the round was never marked
+ * as doing so; and `settledOn` read as undefined meant the line saying where to
+ * go never rendered at all.
+ */
 export interface Outstanding {
   /** DOCUMENT_KIND or READING. */
   kind: string
   label: string
   waiting: number
   unlocks: string
-  settled_on: string
+  /** Where it is settled, in the words the tab bar uses for that screen. */
+  settledOn: string
+  /** The same place as a value, so a button can go there rather than the
+   *  sentence giving directions. RECEIVED_DOCUMENTS or READINGS. */
+  settleAt: string
   /** True only for a worksheet nobody has named. Everything else is a warning. */
-  blocks_the_round: boolean
+  blocksTheRound: boolean
 }
 
 export interface PendingBeforeRunning {
   items: Outstanding[]
   waiting: number
   /** Whether a round can be run at all. False only while a sheet is unnamed. */
-  may_run: boolean
+  mayRun: boolean
   settled: boolean
 }

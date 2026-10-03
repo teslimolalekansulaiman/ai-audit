@@ -1951,7 +1951,11 @@ class OutstandingOut(BaseModel):
     label: str
     waiting: int
     unlocks: str = ""
+    #: Where it is settled, in the words the tab bar uses.
     settled_on: str = ""
+    #: And the same place as a value, so the screen can offer a way there
+    #: rather than directions to it. RECEIVED_DOCUMENTS or READINGS.
+    settle_at: str = ""
     #: True only for a worksheet nobody has named. Everything else is a warning.
     blocks_the_round: bool = False
 

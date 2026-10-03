@@ -640,6 +640,7 @@ async def read_pending(case_id: uuid.UUID, session: AsyncSession = Depends(get_s
                 waiting=item.waiting,
                 unlocks=item.unlocks,
                 settled_on=item.settled_on,
+                settle_at=item.settle_at.value,
                 blocks_the_round=item.blocks_the_round,
             )
             for item in found.items

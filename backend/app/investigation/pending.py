@@ -52,6 +52,7 @@ __all__ = [
     "Kind",
     "Outstanding",
     "Pending",
+    "Where",
     "what_is_pending",
 ]
 
@@ -63,6 +64,34 @@ class Kind(StrEnum):
     DOCUMENT_KIND = "DOCUMENT_KIND"
     #: A reading question's rows, unread or read and not agreed.
     READING = "READING"
+
+
+class Where(StrEnum):
+    """The screen a queue is settled on.
+
+    Carried as a value rather than only as the sentence underneath, because a
+    screen that names a place without being able to go there is a screen giving
+    directions. An auditor told "Documents, under Readings" has been told where
+    it is and still has to find it, and the queue most worth settling is the one
+    they are least likely to have seen - which is the whole reason this dialog
+    exists.
+    """
+
+    #: The pack itself, where a worksheet is said to be something.
+    RECEIVED_DOCUMENTS = "RECEIVED_DOCUMENTS"
+    #: What the file's own words mean, settled before anything is concluded.
+    READINGS = "READINGS"
+
+
+#: What each place is called on screen.
+#:
+#: One table, so the sentence an auditor reads and the button that takes them
+#: there cannot name two different screens - which is how a reorganisation of
+#: the tabs leaves correct-sounding directions to a section that moved.
+_WHERE_IS: dict[Where, str] = {
+    Where.RECEIVED_DOCUMENTS: "Documents, under Received documents",
+    Where.READINGS: "Documents, under Readings",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,7 +106,12 @@ class Outstanding:
     #: What settling this would let run, in the words of the check it feeds.
     unlocks: str = ""
     #: Where the auditor goes to settle it.
-    settled_on: str = ""
+    settle_at: Where = Where.READINGS
+
+    @property
+    def settled_on(self) -> str:
+        """That place, in the words the tab bar uses for it."""
+        return _WHERE_IS[self.settle_at]
 
     @property
     def blocks_the_round(self) -> bool:
@@ -144,7 +178,7 @@ async def _document_kinds(session: AsyncSession, case_id: uuid.UUID) -> Outstand
         label=f"Worksheets waiting to be identified: {named}{more}",
         waiting=len(rows),
         unlocks="Everything. A sheet nobody has named is parsed into nothing, so no check reaches it.",
-        settled_on="Documents",
+        settle_at=Where.RECEIVED_DOCUMENTS,
     )
 
 
@@ -169,7 +203,7 @@ async def _readings(session: AsyncSession, case_id: uuid.UUID) -> list[Outstandi
                     label=f"{card.title} - {question.asking.lower()}",
                     waiting=waiting,
                     unlocks=question.feeds,
-                    settled_on="Documents, under Readings",
+                    settle_at=Where.READINGS,
                 )
             )
     return found
