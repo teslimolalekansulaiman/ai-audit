@@ -152,9 +152,16 @@ export function AskTaxpayer({
         // reading the letter a week later cannot tell.
         rationale: `Asked about: ${subject}`,
       })
+      // Where, not only when. "Nothing is sent until you finish the review"
+      // names an act and leaves the auditor to find the control that performs
+      // it - which is on another tab, under another section, and is the one
+      // thing that turns everything they have held into the letter. An auditor
+      // who adds eleven asks and never finds it has done the work and sent
+      // nothing.
       setAsked(
-        `Added to ${result.requestNumber}. ${result.pendingItems} item(s) held — nothing is sent `
-        + 'until you finish the review.',
+        `Added to ${result.requestNumber}. ${result.pendingItems} item(s) held. They leave `
+        + 'together as one letter when you press "Review is done" on Analysis → '
+        + 'Investigation; nothing is sent before that.',
       )
       setAsking(null)
       setQuestion('')

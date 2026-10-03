@@ -259,9 +259,21 @@ export function ReviewProgress({
     return () => { live = false }
   }, [caseId, reload])
 
-  if (!status || status.total === 0) return null
+  const pending = status ? status.pendingDocuments + status.pendingQuestions : 0
 
-  const pending = status.pendingDocuments + status.pendingQuestions
+  /**
+   * Shown while there is a review to finish, or asks waiting to leave on one.
+   *
+   * It used to be the first alone, and `total` is the round's flags - so on a
+   * case whose round raised nothing, or where the auditor's asks all came off
+   * the Readings cards, this bar did not render and the only control that turns
+   * held asks into a letter did not exist. The asks were recorded, the screen
+   * that recorded them said "nothing is sent until you finish the review", and
+   * there was nowhere to finish it. The route behind this never needed a flag:
+   * it drafts from the pending request, which is where every ask on every
+   * surface goes.
+   */
+  if (!status || (status.total === 0 && pending === 0)) return null
 
   async function finish(evenThoughUndecided = false) {
     setBusy(true); setError(null)
@@ -295,8 +307,14 @@ export function ReviewProgress({
     <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="text-xs text-slate-700">
+          {/* "0 of 0 decided" over a case whose asks all came off the Readings
+              cards reads as a review that did nothing. There is no review on
+              such a case - there are asks, waiting for the letter that carries
+              them - so the line says that instead. */}
           <span className="font-medium">
-            {count(status.decided)} of {count(status.total)} decided
+            {status.total === 0
+              ? `${count(pending)} ask(s) waiting to go out`
+              : `${count(status.decided)} of ${count(status.total)} decided`}
           </span>
           {status.decided > 0 ? (
             <span className="text-slate-500">

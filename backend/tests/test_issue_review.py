@@ -318,3 +318,70 @@ class TestAnAskThatBelongsToNoIssue:
         letters = (await client.get(f"/api/cases/{investigated}/investigation/correspondence")).json()
         drafted = next(letter for letter in letters["items"] if letter["id"] == body["correspondence_id"])
         assert "Who are the three largest suppliers?" in drafted["body"]
+
+
+class TestACaseWhoseOnlyWorkWasAsking:
+    """An auditor whose asks all came off the reading cards.
+
+    The ask control is on every surface: a validation issue, a reconciliation
+    that would not close, a reading awaiting agreement. On a case where the
+    round raised nothing - or where the auditor worked the Readings tab and
+    nothing else - every one of those asks is held against the case's pending
+    request, and the screen that recorded them says nothing is sent until the
+    review is finished.
+
+    Finishing it has to be possible. The route never needed a flag: it drafts
+    from the pending request, which is where every ask on every surface goes.
+    What did need one was the bar carrying the button, which rendered only where
+    the round had raised something to decide - so on such a case the asks were
+    recorded, the auditor was told to finish a review, and there was no control
+    anywhere that would finish it.
+    """
+
+    async def test_the_review_is_finishable_with_no_issues_to_decide(self, client, case_id):
+        asked = await client.post(
+            f"/api/cases/{case_id}/investigation/ask",
+            json={"ask_kind": "INFORMATION", "question": "What does account 1900 hold?"},
+        )
+        assert asked.status_code in (200, 201), asked.text
+
+        status = (await client.get(f"/api/cases/{case_id}/investigation/review-status")).json()
+        assert status["total"] == 0
+        assert status["pending_questions"] == 1
+
+        done = await client.post(f"/api/cases/{case_id}/investigation/review-complete", json={})
+
+        assert done.status_code == 200, done.text
+        assert done.json()["items_drafted"] == 1
+
+    async def test_and_the_ask_is_in_the_letter_it_drafted(self, client, case_id):
+        await client.post(
+            f"/api/cases/{case_id}/investigation/ask",
+            json={"ask_kind": "INFORMATION", "question": "What does account 1900 hold?"},
+        )
+        body = (await client.post(f"/api/cases/{case_id}/investigation/review-complete", json={})).json()
+
+        letters = (await client.get(f"/api/cases/{case_id}/investigation/correspondence")).json()
+        drafted = next(item for item in letters["items"] if item["id"] == body["correspondence_id"])
+        assert "What does account 1900 hold?" in drafted["body"]
+
+    async def test_the_screen_shows_the_control_wherever_an_ask_is_waiting(self):
+        """The bar renders on `total > 0` or on asks held, not on flags alone.
+
+        Read from the source for the reason every frontend rule here is: there
+        is no frontend test runner, and the property is one line of a condition
+        that was wrong in a way nothing could see.
+        """
+        import pathlib
+        import re
+
+        src = (
+            pathlib.Path(__file__).resolve().parents[2]
+            / "frontend/src/components/investigation/InvestigationSection.tsx"
+        )
+        guard = re.search(r"if \(!status \|\|(.*?)\) return null", src.read_text(encoding="utf-8"))
+        assert guard is not None, "the bar's render guard has moved"
+        assert "pending === 0" in guard.group(1), (
+            "the bar renders on the round's flags alone, so a case whose asks all came off the "
+            "reading cards has nowhere to finish the review and no way to send them"
+        )

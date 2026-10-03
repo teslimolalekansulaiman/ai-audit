@@ -3198,9 +3198,19 @@ async def review_status(session: AsyncSession, case_id: uuid.UUID) -> S.ReviewSt
     an auditor back through twenty-one cards looking for them.
     """
     status = S.ReviewStatusOut()
+    # Counted before the round is looked for, because an ask does not need one.
+    # The ask control is on every surface - a reading awaiting agreement, a
+    # reconciliation that would not close - and an auditor who worked those and
+    # nothing else has real work waiting to go out. Returning early on "no
+    # round" reported none of it, so the screen showed nothing held and the
+    # letter drafted nothing.
+    await _count_the_asks(session, case_id, status)
+
     round_ = await resolve_round(session, case_id, None)
     if round_ is None:
-        status.blocked_reason = "No round has run, so there is nothing to review."
+        status.can_complete = status.pending_questions + status.pending_documents > 0
+        if not status.can_complete:
+            status.blocked_reason = "No round has run, so there is nothing to review."
         return status
 
     rows = await _flag_rows(session, round_)
@@ -3239,21 +3249,15 @@ async def review_status(session: AsyncSession, case_id: uuid.UUID) -> S.ReviewSt
         else:
             status.not_findings += 1
 
-    request = await session.scalar(
-        select(TaxpayerRequest)
-        .where(TaxpayerRequest.case_id == case_id, TaxpayerRequest.status == RequestStatus.DRAFT)
-        .order_by(TaxpayerRequest.created_at.desc())
-        .limit(1)
-    )
-    if request is not None:
-        for item in request.items:
-            if item.ask_kind is AskKind.INFORMATION:
-                status.pending_questions += 1
-            else:
-                status.pending_documents += 1
-
-    status.can_complete = not status.undecided and status.total > 0
-    if status.total == 0:
+    # An ask held is work waiting to go out, and it is the only thing a letter
+    # is drafted from. So a review with asks on it can be finished whether or
+    # not the round raised anything to decide: it used to need a flag, which
+    # left an auditor who asked eleven things off the reading cards of a clean
+    # round with eleven asks recorded, a screen telling them to finish the
+    # review, and a refusal saying there was nothing to review.
+    pending = status.pending_questions + status.pending_documents
+    status.can_complete = not status.undecided and (status.total > 0 or pending > 0)
+    if status.total == 0 and pending == 0:
         status.blocked_reason = "This round raised no issues, so there is nothing to review."
     elif status.undecided:
         named = ", ".join(item.flag_code for item in status.undecided[:6])
@@ -3264,6 +3268,28 @@ async def review_status(session: AsyncSession, case_id: uuid.UUID) -> S.ReviewSt
             + ". A letter drafted now would read as a finished review."
         )
     return status
+
+
+async def _count_the_asks(session: AsyncSession, case_id: uuid.UUID, status: S.ReviewStatusOut) -> None:
+    """How much is held on this case's one pending request, by kind.
+
+    Its own function because it is read in two places now - before the round is
+    resolved and after the issues are counted - and two copies of a count is how
+    two screens come to disagree about how much work is waiting.
+    """
+    request = await session.scalar(
+        select(TaxpayerRequest)
+        .where(TaxpayerRequest.case_id == case_id, TaxpayerRequest.status == RequestStatus.DRAFT)
+        .order_by(TaxpayerRequest.created_at.desc())
+        .limit(1)
+    )
+    if request is None:
+        return
+    for item in request.items:
+        if item.ask_kind is AskKind.INFORMATION:
+            status.pending_questions += 1
+        else:
+            status.pending_documents += 1
 
 
 async def complete_review(
