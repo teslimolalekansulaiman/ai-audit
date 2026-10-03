@@ -151,7 +151,15 @@ async def _build_views(
                 amounts[box.box_key] = box.amount
                 vats[box.box_key] = box.vat
             views[dataset.kind] = ReturnView(
-                dataset.id, amounts, vats, dataset.period_from, dataset.period_to
+                dataset.id,
+                amounts,
+                vats,
+                dataset.period_from,
+                dataset.period_to,
+                # What the return said that nothing on our list recognised,
+                # carried so a check can tell a box the taxpayer left blank
+                # from one this platform could not find.
+                unread=tuple(dataset.unmapped_columns or ()),
             )
 
         elif dataset.kind in _REGISTER_KINDS:

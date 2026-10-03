@@ -111,12 +111,27 @@ class ReturnView:
     vats: dict[str, Decimal | None]
     period_from: date | None = None
     period_to: date | None = None
+    #: Rows the return states that no box on this platform's list matched.
+    #:
+    #: The difference between a box the taxpayer left blank and a box this
+    #: could not find, which is the difference between a finding about them and
+    #: a limitation of our reading. Without it they are the same absence: a real
+    #: return stating standard-rated purchases of SAR 400,000 under a wording
+    #: the list did not carry was reported as a Critical for leaving the box
+    #: empty, and the two comparisons that needed the figure declined for want
+    #: of a side the file had stated all along.
+    unread: tuple[str, ...] = ()
 
     def amount(self, key: str) -> Decimal | None:
         return self.amounts.get(key)
 
     def vat(self, key: str) -> Decimal | None:
         return self.vats.get(key)
+
+    @property
+    def read_every_row(self) -> bool:
+        """Whether every labelled row of the return reached a box."""
+        return not self.unread
 
 
 @dataclass(slots=True)

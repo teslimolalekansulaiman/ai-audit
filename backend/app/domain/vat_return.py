@@ -126,6 +126,9 @@ _BOX_WORDINGS: dict[str, tuple[str, ...]] = {
         "government supplies sales",
         "المبيعات الخاضعة للنسبة الأساسية",
         "مبيعات خاضعة للضريبة بالنسبة الأساسية",
+        # Sales through the government procurement platform, which the form
+        # names separately and which are standard rated like any other.
+        "المبيعات المتعلقة بمنصة اعتماد",
     ),
     "citizen_healthcare_education": (
         "private healthcare / education to citizens",
@@ -133,12 +136,18 @@ _BOX_WORDINGS: dict[str, tuple[str, ...]] = {
         "private healthcare private education",
         "الرعاية الصحية الخاصة والتعليم الخاص",
         "الرعاية الصحية الخاصة",
+        # As the form words it: sales to citizens, with the two services named
+        # in brackets after.
+        "المبيعات للمواطنين",
     ),
     "zero_rated_domestic_sales": (
         "zero rated domestic sales",
         "zero rated sales",
         "المبيعات المحلية الخاضعة لنسبة الصفر",
         "مبيعات خاضعة لنسبة الصفر",
+        # "الصفرية" rather than "نسبة الصفر", as the form writes it.
+        "المبيعات المحلية الخاضعة للنسبة الصفرية",
+        "المبيعات الخاضعة للنسبة الصفرية",
     ),
     "exports": (
         "exports",
@@ -155,20 +164,31 @@ _BOX_WORDINGS: dict[str, tuple[str, ...]] = {
     "standard_rated_purchases": (
         "standard rated domestic purchases",
         "standard rate domestic purchase",
+        "standard rated purchases",
         "المشتريات المحلية الخاضعة للنسبة الأساسية",
+        # The form's own wording, which does not say "المحلية". Every word of a
+        # listed wording has to appear in the label for the word match to fire,
+        # so the longer form matched nothing on a return written the shorter
+        # way - and a return stating SAR 400,000 of purchases read as a blank
+        # box.
+        "المشتريات الخاضعة للنسبة الأساسية",
     ),
     "imports_vat_at_customs": (
         "imports subject to vat paid at customs",
         "الواردات الخاضعة لضريبة القيمة المضافة المدفوعة في الجمارك",
+        # "الاستيرادات" and "التي تدفع", as the form writes them.
+        "الاستيرادات الخاضعة لضريبة القيمة المضافة التي تدفع في الجمارك",
     ),
     "imports_reverse_charge": (
         "imports subject to vat accounted for through reverse charge",
         "imports subject to vat accounted for through the reverse charge mechanism",
         "الواردات الخاضعة للاحتساب العكسي",
+        "الاستيرادات الخاضعة لضريبة القيمة المضافة التي تطبق عليها الية الاحتساب العكسي",
     ),
     "zero_rated_purchases": (
         "zero rated purchases",
         "المشتريات الخاضعة لنسبة الصفر",
+        "المشتريات الخاضعة للنسبة الصفرية",
     ),
     "exempt_purchases": (
         "exempt purchases",
@@ -181,7 +201,12 @@ _BOX_WORDINGS: dict[str, tuple[str, ...]] = {
     ),
     "total_vat_due": (
         "total vat due for current period",
+        "total vat due for the current tax period",
         "اجمالي ضريبة القيمة المضافة المستحقة للفترة الحالية",
+        # The form says "عن الفترة الضريبية الحالية". The stored wording said
+        # "للفترة", which is a different word, so no label carried every word
+        # of it and the box went unread.
+        "اجمالي ضريبة القيمة المضافة المستحقة عن الفترة الضريبية الحالية",
     ),
     "previous_period_corrections": (
         "corrections from previous period",
@@ -190,11 +215,17 @@ _BOX_WORDINGS: dict[str, tuple[str, ...]] = {
     "credit_carried_forward": (
         "vat credit carried forward",
         "ضريبة القيمة المضافة التي تم ترحيلها من فترات سابقة",
+        "ضريبة القيمة المضافة التي تم ترحيلها من الفترات السابقة",
     ),
     "net_vat_due": (
         "net vat due (or reclaimed)",
         "net vat due or reclaimed",
         "صافي الضريبة المستحقة او المستعادة للفترة الحالية",
+        # The form says "المستردة" and names no period. The stored wording said
+        # "المستعادة" and required "للفترة الحالية", so neither word match nor
+        # exact match could reach it.
+        "صافي الضريبة المستحقة او المستردة",
+        "صافي الضريبة المستحقة",
     ),
 }
 

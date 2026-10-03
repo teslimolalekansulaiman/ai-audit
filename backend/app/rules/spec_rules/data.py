@@ -85,6 +85,20 @@ def data_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
     A null box is not a zero. A return that leaves standard-rated sales blank
     is not declaring nil - it is failing to declare, and the two get different
     treatment.
+
+    **And a box this platform could not find is neither.** The two arrive here
+    as the same absence - no amount and no VAT against the key - and they are
+    opposite statements about the taxpayer. A real return stating standard-rated
+    purchases of SAR 400,000 under a wording the box list did not carry was
+    reported as a Critical for leaving the box empty: a finding that was false
+    about the taxpayer, correct about our reading, and pointed at the one party
+    who could do nothing about it.
+
+    So the check reports what it can stand behind. Where the return has rows
+    nothing matched, an absent box is a box this could not read, the finding
+    says so, and it names the rows - because the rows are what somebody has to
+    look at to close the gap. Where every row was read, an absent box really is
+    absent and the original finding is the right one.
     """
     view = ctx.vat_return()
     if view is None:
@@ -98,6 +112,25 @@ def data_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
         ("total_vat_due", "total VAT due"),
         ("net_vat_due", "net VAT due"),
     )
+    absent = [(key, label) for key, label in mandatory if view.amount(key) is None and view.vat(key) is None]
+    if not absent:
+        return passed(len(mandatory))
+
+    if not view.read_every_row:
+        # Not a failure of the return, so not a failure at all. Reported as a
+        # check that could not be made, naming the rows that stopped it: the
+        # return states figures this platform did not recognise, and until
+        # somebody says what they are the boxes cannot be called empty.
+        unread = ", ".join(f"'{row}'" for row in view.unread[:4])
+        more = f" and {len(view.unread) - 4} more" if len(view.unread) > 4 else ""
+        return not_run(
+            f"{len(absent)} mandatory box(es) have no figure, and this return carries "
+            f"{len(view.unread)} labelled row(s) that no box on this platform's list matched: "
+            f"{unread}{more}. A box nothing matched and a box left blank cannot be told apart "
+            "from here, and only one of them is the taxpayer's doing.",
+            "vat_return_boxes",
+        )
+
     found = [
         Failure(
             description=(
@@ -108,8 +141,7 @@ def data_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
             evidence_ref=label,
             detail={"box": key},
         )
-        for key, label in mandatory
-        if view.amount(key) is None and view.vat(key) is None
+        for key, label in absent
     ]
     return failures(found, len(mandatory))
 

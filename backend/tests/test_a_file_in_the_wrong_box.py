@@ -6,17 +6,23 @@ those is a reading of the file.
 
 The engine already refused the obvious version of this: a sheet whose columns
 confidently read as something else is held for a person. What it did not refuse
-was the quiet version. A VAT return whose tab is named "Sheet1" reads as
-nothing in particular - the words "sales" and "purchases" in its box
-descriptions score the two registers equally and neither wins - so nothing
-confidently contradicted the card, and it was filed as a sales register in
-silence. A whole population then sits on the wrong side of the return, and no
-later rule can notice: every rule reads a coherent register that happens to be
-the wrong one.
+was the quiet version. A VAT return whose tab is named "Sheet1" read as nothing
+in particular - the words "sales" and "purchases" in its box descriptions
+scored the two registers equally and neither won - so nothing confidently
+contradicted the card, and it was filed as a sales register in silence. A whole
+population then sits on the wrong side of the return, and no later rule can
+notice: every rule reads a coherent register that happens to be the wrong one.
 
 So the card has to be *supported* by the sheet, not merely escape being
 contradicted by it. Measured at the bar the confirmation check already uses,
 so the platform cannot propose a kind it would then object to.
+
+**That rule is what this file holds, and it is not the same as the gap that
+prompted it.** The sheet below is placed now - the box list learned the
+wordings a real return is written in, so three of its labels match and it reads
+as a return rather than as a tie between two registers. Every guarantee here
+survives that: the sheet still does not get filed on the card's say-so, by the
+better route of the engine being able to say what it is.
 """
 
 import io
@@ -85,27 +91,37 @@ class TestTheQuietVersion:
     async def test_an_untitled_return_is_no_longer_filed_as_a_register(self):
         assert _held(book("Sheet1", RETURN_ROWS), DocumentKind.SALES_REGISTER)
 
-    async def test_and_the_sheet_really_does_read_as_nothing(self):
-        """The reason it used to pass: no reading won, so none contradicted."""
+    async def test_and_the_sheet_reads_as_the_return_it_is(self):
+        """It used to read as nothing, and that was the gap rather than a
+        property worth keeping.
+
+        No reading won, so none contradicted the card, so the sheet was filed
+        on somebody's say-so. What was missing was in the box list: it carried
+        "standard rated domestic purchases" where returns are written "standard
+        rated purchases", and a wording longer than the form's can never match.
+        Three labels match now, and the sheet says what it is.
+        """
         found = classify_sheet("Sheet1", RETURN_ROWS)
 
-        assert found.kind is None
-        assert not found.confident
-        assert found.supports == frozenset()
+        assert found.kind is DocumentKind.VAT_RETURN
+        assert found.supports == frozenset({DocumentKind.VAT_RETURN})
 
     async def test_a_titled_return_is_held_too(self):
         assert _held(book("VAT Return Q1 2025", RETURN_ROWS), DocumentKind.SALES_REGISTER)
 
     async def test_the_message_says_what_it_does_read_as(self):
-        """Not "it reads as nothing", when it reads as something too quiet to act on.
+        """Not "it reads as nothing", when it reads as something.
 
         Telling an auditor the sheet says nothing about itself, at the moment
         they are deciding what it is, would be the platform misreporting its own
-        evidence.
+        evidence. It now reads as a return outright, so the card is contradicted
+        rather than merely unsupported - a stronger answer to the same question,
+        and the sheet is held either way.
         """
         report = check_consistency("VAT Return Q1 2025", RETURN_ROWS, DocumentKind.SALES_REGISTER)
 
-        assert report.verdict is Consistency.UNSUPPORTED
+        assert report.verdict is Consistency.CONTRADICTED
+        assert report.suggests is DocumentKind.VAT_RETURN
         assert "vat return" in report.reason
         assert "does not read as anything else" not in report.reason
 

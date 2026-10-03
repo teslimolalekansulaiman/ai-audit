@@ -462,7 +462,19 @@ def _figures(
         vat = numbers[1] if len(numbers) > 1 else None
 
     # Computation boxes report a single VAT figure, not a value and a VAT.
+    #
+    # Which column it is written in is the form's choice, and both are used. A
+    # return taking the first column it found read "net VAT due" as 0.00 off a
+    # form that writes 0 under Applied Amount and 67,500.00 under VAT amount -
+    # so the box was reported as unstated, the comparisons needing it declined,
+    # and the taxpayer was raised a Critical for leaving it blank.
+    #
+    # The box's figure is tax, so the VAT column is preferred where it carries
+    # one. A zero beside a figure is the empty cell written out, in whichever
+    # column it falls; two different non-zero figures is a form this cannot
+    # read either way, and the tax column is the one the box is about.
     if not box.has_vat and box.section.value == "COMPUTATION":
-        first = amount if amount is not None else vat
-        return None, first
+        stated = [value for value in (vat, amount) if value is not None]
+        figure = next((value for value in stated if value != 0), None)
+        return None, figure if figure is not None else (stated[0] if stated else None)
     return amount, vat
