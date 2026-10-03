@@ -28,12 +28,14 @@ from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..domain.accounts import AccountRole
+from ..ai.criteria import Label
+from ..domain.accounts import AccountRole, parse_role
 from ..models import AuditCase
 from . import account_roles, classification, populations, reading_groups, reading_service, receipts
 from .classification import ACCOUNT_ROLE_QUESTION, role_of
+from .receipts import Wording
 
-__all__ = ["Approved", "approve", "groups", "view"]
+__all__ = ["Approved", "approve", "groups", "name_roles", "view"]
 
 
 async def groups(session: AsyncSession, case_id: uuid.UUID) -> list[reading_groups.Group]:
@@ -136,3 +138,76 @@ async def approve(session: AsyncSession, case_id: uuid.UUID, group_key: str, *, 
         unplaced=unplaced,
         withheld=len(found.excluded),
     )
+
+
+async def name_roles(
+    session: AsyncSession, case_id: uuid.UUID, choices: dict[str, str], *, by: str
+) -> int:
+    """The auditor naming a role themselves, rather than answering a proposal.
+
+    The third thing an auditor can do about an account, and the one the card's
+    three answers deliberately do not cover: yes, no and could-not-tell are
+    answers to the question the model was asked, and "it is actually trade
+    payables" is a different answer to the question the chart asks. So it
+    arrives as a naming, and this is where a naming is recorded.
+
+    **Through both writes, like approving a group.** The role goes where every
+    rule reads it, and the reading goes to ENGAGES under that role, confirmed by
+    the auditor - which is what :func:`app.investigation.receipts.relabel`
+    already means by an auditor disagreeing with a reading, and it is theirs
+    whether or not it is the one the model proposed.
+
+    Writing only the first is what this did for a long time, and it did not
+    produce a wrong figure - it produced a screen that could never be finished.
+    Every count of what is outstanding is taken from the readings: the card
+    above, the section chip, the badge on the tab, and the pre-flight that says
+    what a round is waiting on. So an auditor could settle every account in the
+    chart and watch all four go on reporting the same accounts as waiting, with
+    nothing they could do from that screen to clear them.
+
+    Returns how many accounts were settled.
+    """
+    case = await session.get(AuditCase, case_id)
+    if case is None:
+        raise LookupError("case not found")
+
+    settled = await account_roles.confirm(session, case_id, choices=choices, confirmed_by=by)
+    if not settled:
+        return 0
+
+    # The account's own wording, which is what a reading is stored against: the
+    # code and the name together, because a chart carrying one name twice under
+    # two codes is two accounts and two questions - see LedgerAccount.description.
+    rows = await populations.rows_of(session, case_id, populations.LEDGER_ACCOUNTS)
+    wordings: dict[str, Wording] = {}
+    for wording in receipts.distinct(rows):
+        for row in wording.rows:
+            code = (getattr(row, "gl_account_code", "") or "").strip()
+            if code:
+                wordings.setdefault(code, wording)
+
+    for code, value in choices.items():
+        wording = wordings.get(code.strip())
+        if wording is None:
+            # An account the current trial balance does not hold. The role is
+            # still recorded against the case - it is the auditor's decision
+            # about a code - and there is no reading to carry it, because there
+            # is no row to read.
+            continue
+        role = parse_role(value) or AccountRole.UNCLASSIFIED
+        named = role is not AccountRole.UNCLASSIFIED
+        # Created first where nothing read it. A chart an auditor classified
+        # before any model saw it would otherwise have the roles and none of
+        # the readings, and the queue would stay full of accounts that are
+        # settled.
+        await receipts.record(session, case.taxpayer_id, ACCOUNT_ROLE_QUESTION.label, wording, None)
+        await receipts.relabel(
+            session,
+            case.taxpayer_id,
+            ACCOUNT_ROLE_QUESTION.label,
+            wording.key,
+            Label.ENGAGES if named else Label.UNCLEAR,
+            by=by,
+            engaged_under=role.value if named else "",
+        )
+    return len(settled)

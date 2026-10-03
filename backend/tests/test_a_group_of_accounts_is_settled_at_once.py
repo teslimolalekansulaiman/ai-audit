@@ -511,3 +511,109 @@ class TestAskingForTheReading:
         ]
         assert run["outcome"] == Outcome.NOTHING_OUTSTANDING.value
         assert run["read"] == 0
+
+
+class TestNamingARoleInstead:
+    """The third thing an auditor can do, and the only screen that could do it.
+
+    The card's three answers answer what the model was asked - yes, no, could
+    not tell - and none of them says "it is actually trade payables". That is a
+    different answer to the question the chart asks, and it arrives as the
+    auditor naming the role, which is what the account-by-account control is
+    for.
+
+    It wrote one of the two writes approving a group does. The role went where
+    every rule reads it, so no figure was ever wrong; the reading it answers was
+    left outstanding, and every count of what is waiting - the card, the section
+    chip, the tab badge, the pre-flight that says what a round needs - is taken
+    from the readings. So an auditor could settle the whole chart and watch all
+    four go on asking for it, with nothing on that screen able to clear them.
+    """
+
+    async def test_naming_a_role_writes_where_the_rules_read_it(self, session):
+        case = await _case(session, "VAT-2026-20031")
+        await _with_chart(session, case)
+        await _read(session, case)
+
+        settled = await classification_service.name_roles(
+            session, case.id, {"1900": AccountRole.RECEIVABLES_DOMESTIC.value}, by="A. Officer"
+        )
+
+        assert settled == 1
+        assert (await confirmed_roles(session, case.id))["1900"] == AccountRole.RECEIVABLES_DOMESTIC
+
+    async def test_and_agrees_the_reading_it_is_an_answer_to(self, session):
+        """The half that was missing. Without it the account is settled for the
+        rules and outstanding for every screen that counts."""
+        case = await _case(session, "VAT-2026-20032")
+        await _with_chart(session, case)
+        await _read(session, case)
+
+        await classification_service.name_roles(
+            session, case.id, {"1900": AccountRole.RECEIVABLES_DOMESTIC.value}, by="A. Officer"
+        )
+
+        held = await receipts.held_for(session, case.taxpayer_id, QUESTION)
+        read = held.readings[receipts.fingerprint("1900 - ص ل و")]
+        assert read.confirmed
+        # Recorded as the auditor's, because a role they chose is theirs whether
+        # or not it is the one the model proposed.
+        # And it carries the role the auditor named, not the one nobody could.
+        assert read.engaged_under == AccountRole.RECEIVABLES_DOMESTIC.value
+        assert classification.role_of(read) is AccountRole.RECEIVABLES_DOMESTIC
+
+    async def test_the_queue_it_was_holding_up_actually_empties(self, session):
+        """The point of the whole thing, measured the way the screens measure
+        it: through the count every one of them reads."""
+        from app.investigation import reading_service
+        from app.investigation.classification import ACCOUNT_ROLE_QUESTION
+        from app.investigation.populations import LEDGER_ACCOUNTS
+
+        case = await _case(session, "VAT-2026-20033")
+        await _with_chart(session, case)
+        await _read(session, case)
+
+        before = await reading_service.pending(session, case.id, ACCOUNT_ROLE_QUESTION, LEDGER_ACCOUNTS)
+        await classification_service.name_roles(
+            session,
+            case.id,
+            {code: role for code, _, role in CHART if role},
+            by="A. Officer",
+        )
+        after = await reading_service.pending(session, case.id, ACCOUNT_ROLE_QUESTION, LEDGER_ACCOUNTS)
+
+        assert before == len(CHART)
+        assert after == 1  # the one nobody could place, which is still a question
+
+    async def test_an_account_nothing_read_is_still_settled_by_naming_it(self, session):
+        """A chart an auditor classified before any model saw it would otherwise
+        have the roles and none of the readings, and the queue would stay full
+        of accounts that are settled."""
+        case = await _case(session, "VAT-2026-20034")
+        await _with_chart(session, case)
+
+        await classification_service.name_roles(
+            session, case.id, {"2200": AccountRole.PAYABLES.value}, by="A. Officer"
+        )
+
+        held = await receipts.held_for(session, case.taxpayer_id, QUESTION)
+        read = held.readings[receipts.fingerprint("2200 - دائنون تجاريون")]
+        assert read.confirmed
+        assert read.engaged_under == AccountRole.PAYABLES.value
+
+    async def test_a_role_nobody_could_name_is_recorded_as_that(self, session):
+        """UNCLASSIFIED is the taxonomy's own name for an account nobody could
+        place, not a failure to answer - so the reading says could-not-tell and
+        carries no role, rather than engaging under an empty one."""
+        case = await _case(session, "VAT-2026-20035")
+        await _with_chart(session, case)
+        await _read(session, case)
+
+        await classification_service.name_roles(
+            session, case.id, {"1900": AccountRole.UNCLASSIFIED.value}, by="A. Officer"
+        )
+
+        held = await receipts.held_for(session, case.taxpayer_id, QUESTION)
+        read = held.readings[receipts.fingerprint("1900 - ص ل و")]
+        assert read.label == Label.UNCLEAR.value
+        assert read.engaged_under == ""

@@ -34,6 +34,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ComponentType } from 'react'
 import { investigationApi } from '../../investigation/api'
+import { AccountRoles } from './AccountRoles'
 import type { ReadingQuestion, ReadingRule, ReadingsView } from '../../investigation/types'
 import { StateNotice } from '../StateNotice'
 import { ActivityProfilePanel } from './ActivityProfile'
@@ -147,13 +148,16 @@ export function ReadingsTab({
           the same component in the same frame - it is worked exactly as they are
           - and `numbered` is false, because it is not one of them. */}
       {view.classification ? (
-        <RuleCard
-          key={view.classification.number}
-          rule={view.classification}
-          caseId={caseId}
-          onSettled={settled}
-          numbered={false}
-        />
+        <>
+          <RuleCard
+            key={view.classification.number}
+            rule={view.classification}
+            caseId={caseId}
+            onSettled={settled}
+            numbered={false}
+          />
+          <NameARoleYourself caseId={caseId} onSettled={settled} />
+        </>
       ) : null}
 
       {view.rules.map((rule) => (
@@ -370,6 +374,55 @@ function QuestionBlock({
           </>
         )}
       </div>
+    </div>
+  )
+}
+
+/**
+ * The chart account by account, folded away under the card that groups it.
+ *
+ * The card's three answers are answers to what the model proposed - yes, no,
+ * could not tell - and none of them can say "it is actually trade payables".
+ * Correcting a role is a different answer to a different question: not what the
+ * model was asked, but what the chart asks, and it arrives as the auditor
+ * naming the role themselves. This is the only place they can.
+ *
+ * It lived on Received documents, two sections away, which is how one question
+ * came to be asked on two screens - and only the one here told the rest of the
+ * platform it had been settled, because every count of what is outstanding is
+ * taken from the readings and that screen wrote only the role. An auditor could
+ * settle the whole chart there and watch this card, the section chip, the tab
+ * badge and the pre-flight go on asking for it.
+ *
+ * Folded rather than removed, and folded rather than shown. The groups above
+ * are how the chart is settled and they settle all of it; this is for the
+ * account they disagree with, which is rare and has to be possible at any time -
+ * including on a chart that already reads as finished, because noticing that
+ * "Sales" is a clearing account is exactly the kind of thing that happens
+ * after the groups are confirmed.
+ */
+function NameARoleYourself({ caseId, onSettled }: { caseId: string; onSettled: () => void }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="rounded-lg border border-slate-200 bg-white">
+      <button
+        type="button"
+        onClick={() => setOpen((was) => !was)}
+        aria-expanded={open}
+        className="flex w-full items-baseline justify-between gap-3 px-4 py-2.5 text-left"
+      >
+        <span className="text-xs font-medium text-slate-700">
+          Name a role yourself, account by account
+        </span>
+        <span className="text-[11px] text-slate-500">
+          {open ? 'Hide' : 'The groups above settle the chart — open this to disagree with one'}
+        </span>
+      </button>
+      {open ? (
+        <div className="border-t border-slate-200">
+          <AccountRoles caseId={caseId} onSettled={onSettled} />
+        </div>
+      ) : null}
     </div>
   )
 }

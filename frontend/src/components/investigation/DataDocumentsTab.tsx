@@ -1,6 +1,5 @@
 import { useRef, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
-import { AccountRoles } from './AccountRoles'
 import { ColumnMapping } from './ColumnMapping'
 import { DocumentPreviewModal } from './DocumentPreviewModal'
 import { humanise, sar } from '../../investigation/display'
@@ -242,21 +241,26 @@ export function DataDocumentsTab({
       ) : null}
 
       {/*
-        Which document a sheet is, then which column is which, then what each
-        account in the books is for. Three questions about the file itself, in
-        the order they have to be answered, and none of them guessed at.
+        Which document a sheet is, then which column is which. Two questions
+        about the file itself, in the order they have to be answered, and
+        neither of them guessed at - a sheet nobody has named parses into
+        nothing, and a column nobody has bound is a figure read from the wrong
+        place.
 
-        What a purchase description means and what a deposit actually is are the
-        same kind of question and are settled on Readings, the last section of
-        this tab, with the rule and the article that ask for them. They were at
-        the bottom of this screen once, without any of that, and went
-        unanswered: this is where an auditor comes to put a spreadsheet on the
-        case, so a bare judgement parked under the uploads reads as part of the
-        upload. What is here is what the file itself declares; what it means is
-        a section of its own, and the investigation runs from the end of it.
+        What each account in the books is for used to be a third one here, and
+        it is not a question about the file: a trial balance states a code and a
+        name, and which of them holds the revenue is a reading of what those
+        words mean. That is the same kind of question as what a purchase
+        description means and what a deposit actually is, and all three are
+        settled on Readings, the last section of this tab, with the rule and the
+        article that ask for them. Two screens for one question is how an
+        auditor comes to settle the chart in one of them and find the other
+        still asking.
+
+        What is here is what the file itself declares; what it means is a
+        section of its own, and the investigation runs from the end of it.
       */}
       <ColumnMapping caseId={caseId} onSettled={onRefresh} />
-      <AccountRoles caseId={caseId} onSettled={onRefresh} />
 
       {challenged ? (
         <OverrideRequired

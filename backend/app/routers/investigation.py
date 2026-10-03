@@ -1149,11 +1149,21 @@ async def confirm_account_roles(
     renamed under the same code comes back to be looked at - which is the case
     worth being strict about, because a rename usually means the account now
     holds something else.
+
+    Through ``classification_service`` rather than straight to
+    ``account_roles.confirm``, because settling an account is two writes and
+    this route was doing one: the role went where the rules read it, and the
+    reading it answers was left outstanding. The rules were right either way and
+    the screens were not - every count of what is waiting is taken from the
+    readings - so an auditor could settle the whole chart and watch the card,
+    the chip, the tab badge and the pre-flight all go on asking for it.
     """
     await _require_case(session, case_id)
     payload.confirmed_by = actor  # the caller's claim is not evidence
     try:
-        await account_roles.confirm(session, case_id, choices=dict(payload.choices), confirmed_by=actor)
+        await classification_service.name_roles(
+            session, case_id, dict(payload.choices), by=actor
+        )
     except ValueError as error:
         raise HTTPException(
             status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(error)
