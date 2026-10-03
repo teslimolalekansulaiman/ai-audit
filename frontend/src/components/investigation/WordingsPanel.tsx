@@ -101,13 +101,24 @@ function groupsFor(question: ReadingQuestion) {
 }
 
 export function WordingsPanel({
-  caseId, number, question, onSettled,
+  caseId, number, question, reload = 0, onSettled,
 }: {
   caseId: string
   /** The rule asking. The same question is put to three different populations,
    *  so the rows cannot be found from the question key alone. */
   number: string
   question: ReadingQuestion
+  /**
+   * Bumped by the card whenever anything settles, so these wordings follow.
+   *
+   * This panel sits inside a collapsed `<details>`, whose children React mounts
+   * and fetches with the page — before the groups above have asked for the
+   * reading. Without this it never fetched again, so an auditor who opened it
+   * afterwards found twenty accounts listed as "Not read" while the groups
+   * directly above showed those same accounts classified and ready to confirm.
+   * The same rows, twice, disagreeing.
+   */
+  reload?: number
   onSettled?: () => void
 }) {
   const [view, setView] = useState<ReadingWordingsView | null>(null)
@@ -123,7 +134,8 @@ export function WordingsPanel({
         .catch((cause: unknown) =>
           setError(cause instanceof Error ? cause.message : 'Could not load these readings.'),
         ),
-    [caseId, number, question.key],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [caseId, number, question.key, reload],
   )
 
   useEffect(() => { void load() }, [load])

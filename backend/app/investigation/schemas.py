@@ -3617,6 +3617,11 @@ class ReadingGroupOut(Model):
     tally: dict[str, int] = {}
     #: Transactions carrying a verdict, however the auditor reached it.
     answered: int = 0
+    #: Rows whose reading an auditor has agreed. Distinct from ``answered``,
+    #: which counts the rows they worked one at a time: this says how much of
+    #: the group is settled however it was settled, and it is what lets a group
+    #: that has been confirmed stop drawing as one that is waiting.
+    settled: int = 0
     #: How many distinct descriptions the population is made of - whether forty
     #: rows are forty arguments or one reading applied forty times.
     wordings: int = 0

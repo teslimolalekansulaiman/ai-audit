@@ -153,6 +153,13 @@ class Member:
     #: same as a row answered "could not determine", and the tally keeps them
     #: apart because only the second is work somebody has done.
     verdict: str = ""
+    #: Whether the reading that placed this row has been agreed by an auditor.
+    #:
+    #: Carried on the row rather than derived by a screen, because the screen
+    #: has no reading to ask. Without it a group of twenty accounts an auditor
+    #: had just confirmed drew exactly as it had before they pressed the button,
+    #: chip and all - "Ready to confirm", over work that was finished.
+    settled: bool = False
 
     @property
     def selected(self) -> bool:
@@ -228,6 +235,18 @@ class Group:
     def answered(self) -> int:
         """Transactions carrying a verdict, however the auditor reached it."""
         return sum(1 for member in self.members if member.verdict)
+
+    @property
+    def settled(self) -> int:
+        """Rows whose reading an auditor has agreed.
+
+        Separate from :attr:`answered`, which counts the rows they worked one at
+        a time. This counts the rows the reading behind them is settled for,
+        however it was settled - by agreeing the wording, or by confirming the
+        whole group at once. It is what tells a group that has been confirmed
+        from one that is waiting, and the two used to draw identically.
+        """
+        return sum(1 for member in self.members if member.settled)
 
     @property
     def wordings(self) -> int:
@@ -442,6 +461,10 @@ def assemble(
             # row left it - a silent move reads as the model having placed it
             # there, which is a claim the record cannot support.
             moved_from, key = key, override.to_group
+        # Whether the reading behind this row has been agreed. Read here, where
+        # the reading is already in hand, rather than looked up again by
+        # whatever draws the group.
+        member = replace(member, settled=bool(getattr(reading, "confirmed", False)))
         placed = (
             member
             if override is None

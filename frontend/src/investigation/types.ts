@@ -2370,6 +2370,15 @@ export interface ReadingGroup {
   tally: Record<string, number>
   /** Transactions carrying a verdict, however the auditor reached it. */
   answered: number
+  /**
+   * Rows whose reading an auditor has agreed.
+   *
+   * Distinct from `answered`, which counts the rows they worked one at a time.
+   * This says how much of the group is settled however it was settled, and it
+   * is what lets a group that has been confirmed stop drawing as one that is
+   * waiting for somebody to confirm it.
+   */
+  settled: number
   key: string
   label: string
   /** ENGAGED, RESCUED, ORDINARY or UNSETTLED. What the auditor is looking at,

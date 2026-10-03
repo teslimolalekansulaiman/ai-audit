@@ -356,6 +356,7 @@ function QuestionBlock({
                     caseId={caseId}
                     number={rule.number}
                     question={question}
+                    reload={reload}
                     onSettled={onSettled}
                   />
                 )}

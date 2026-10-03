@@ -1840,6 +1840,7 @@ def _group_out(group, state: dict, *, approvable: bool = False) -> S.ReadingGrou
         wordings=group.wordings,
         tally=group.tally,
         answered=group.answered,
+        settled=group.settled,
         amount=group.amount,
         tax=group.tax,
         members=[

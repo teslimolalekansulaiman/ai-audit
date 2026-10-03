@@ -69,6 +69,15 @@ const KINDS: Record<string, { label: string; tone: string }> = {
  * question that does. Reading it off a group's own flags would put one wording
  * on the groups an auditor can act on and another on the groups they cannot.
  */
+/**
+ * What a group reads once every reading under it has been agreed.
+ *
+ * One chip for every question rather than one per kind, because it says
+ * something about the auditor's work rather than about the population: whatever
+ * the group is, it is settled, and there is nothing left on it to press.
+ */
+const SETTLED = { label: 'Confirmed', tone: 'bg-emerald-50 text-emerald-700 ring-emerald-200' }
+
 const CLASSIFYING: Record<string, { label: string; tone: string }> = {
   ENGAGED: { label: 'Ready to confirm', tone: 'bg-amber-50 text-amber-800 ring-amber-200' },
   ORDINARY: { label: 'Nothing compares against it', tone: 'bg-slate-100 text-slate-600 ring-slate-200' },
@@ -353,8 +362,18 @@ function GroupCard({
 }) {
   const [open, setOpen] = useState(false)
   const [all, setAll] = useState(false)
-  const kind =
-    (classifying ? CLASSIFYING[group.kind] : undefined) ?? KINDS[group.kind] ?? KINDS.UNSETTLED
+  /* A group every one of whose readings the auditor has agreed is finished, and
+     has to stop saying it is waiting for them.
+
+     The chip is otherwise the group's *kind* - what sort of population it is -
+     which does not change when somebody settles it. So an auditor who confirmed
+     twenty accounts watched the card redraw exactly as before, chip reading
+     "Ready to confirm" over work they had just done, and reasonably concluded
+     the button had not worked. */
+  const finished = group.total > 0 && group.settled >= group.total
+  const kind = finished
+    ? SETTLED
+    : (classifying ? CLASSIFYING[group.kind] : undefined) ?? KINDS[group.kind] ?? KINDS.UNSETTLED
   const rows = all ? group.members : group.members.slice(0, SHOWN)
 
   return (
@@ -747,6 +766,11 @@ function ApproveBar({
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState<GroupApproved | null>(null)
   const covered = group.excluded > 0 ? group.selected : group.total
+  /* Nothing left to confirm. The button used to stay, reading "Confirm these 6
+     account(s)" over six accounts already confirmed, so pressing it again
+     reported "6 confirmed from 0 distinct naming(s)" - which is what re-doing
+     settled work looks like from the inside, and reads as a failure. */
+  const finished = group.total > 0 && group.settled >= group.total
 
   const approve = async () => {
     setBusy(true)
@@ -793,6 +817,11 @@ function ApproveBar({
             </button>
           </div>
         </div>
+      ) : finished ? (
+        <p className="text-xs font-medium text-emerald-800">
+          All {group.total} account(s) in this group are confirmed. Every comparison that reads them
+          sums them from here on; run a round to carry that into the findings.
+        </p>
       ) : (
         <button
           type="button"
@@ -818,11 +847,13 @@ function ApproveBar({
         </p>
       ) : null}
 
-      <p className="mt-1.5 text-[11px] text-slate-500">
-        {group.excluded > 0
-          ? `This covers the ${group.selected} account(s) still selected.`
-          : `This covers all ${group.total} account(s).`}
-      </p>
+      {finished ? null : (
+        <p className="mt-1.5 text-[11px] text-slate-500">
+          {group.excluded > 0
+            ? `This covers the ${group.selected} account(s) still selected.`
+            : `This covers all ${group.total} account(s).`}
+        </p>
+      )}
       {error ? <Notice tone="warn">{error}</Notice> : null}
     </div>
   )

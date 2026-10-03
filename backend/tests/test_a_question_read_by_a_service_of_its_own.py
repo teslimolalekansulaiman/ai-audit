@@ -297,3 +297,61 @@ class TestTheRouteAnswersInsteadOfRefusing:
 
         assert response.status_code == 200
         assert "service of its own" not in response.text
+
+
+# ------------------------------------- a group somebody settled says it is settled
+class TestAConfirmedGroupSaysSo:
+    """The chip used to be the group's *kind*, which confirming does not change.
+
+    So an auditor who pressed "Confirm these 6 account(s)", watched the card
+    reload and found it reading "Ready to confirm" over the same six accounts
+    concluded the button had not worked - and pressing it again reported "6
+    account(s) confirmed from 0 distinct naming(s)", which is what re-doing
+    settled work looks like from the inside and reads as a failure.
+
+    The count is the group's own, taken from the reading that placed each row.
+    """
+
+    async def test_a_group_of_agreed_readings_counts_them(self, session):
+        case = await _case(session)
+        await _statement(session, case, confirmed=True)
+
+        groups = await receipts_service.groups(session, case.id)
+
+        assert groups
+        assert all(group.settled == group.total for group in groups)
+
+    async def test_a_group_nobody_has_agreed_counts_none(self, session):
+        case = await _case(session)
+        await _statement(session, case, confirmed=False)
+
+        groups = await receipts_service.groups(session, case.id)
+
+        assert groups
+        assert all(group.settled == 0 for group in groups)
+
+    async def test_it_is_not_the_same_thing_as_a_row_the_auditor_answered(self, session):
+        """``answered`` counts the rows they worked one at a time. A group can be
+        wholly settled with nobody having touched a single row, which is the
+        ordinary case and the one the chip is about."""
+        case = await _case(session)
+        await _statement(session, case, confirmed=True)
+
+        groups = await receipts_service.groups(session, case.id)
+
+        assert all(group.settled == group.total for group in groups)
+        assert all(group.answered == 0 for group in groups)
+
+    async def test_the_count_reaches_the_api(self, session):
+        """Where the screen reads it. A count the server derives and the client
+        cannot see is a count the client derives differently."""
+        from app.routers.investigation import _group_out
+
+        case = await _case(session)
+        await _statement(session, case, confirmed=True)
+
+        groups = await receipts_service.groups(session, case.id)
+        out = [_group_out(group, {}) for group in groups]
+
+        assert out
+        assert all(row.settled == row.total for row in out)
