@@ -651,17 +651,36 @@ def consolidate(results: list[ExecutedRule]) -> list[ConsolidatedFlag]:
         if not supporting:
             continue
 
+        # A corroborating rule reaches the same conclusion from another angle,
+        # and the flag's title is a claim about the rules it is named for.
+        #
+        # SALES-RECON says the sales register adds up to a different figure from
+        # the one on the return. Its corroboration is two trial balance checks,
+        # and neither of them reads the register. On a case where the register
+        # agreed with the return to the riyal and the *books* did not, they
+        # raised the flag by themselves - so the screen carried a Critical
+        # saying the register disagreed, over a reconciliation the same screen
+        # showed closing at zero, with the books' difference as its amount.
+        #
+        # So corroboration strengthens a flag that was raised and never raises
+        # one. What it corroborates stays visible either way: the rules are
+        # exceptions in their own right, and the difference they found is on the
+        # reconciliation beside them.
+        own = [r for r in supporting if r.rule.spec.code not in definition.context_rules]
+        if not own:
+            continue
+
         # Analytical rules summarise figures the primary rules already reported,
         # so they support the flag without contributing to its amounts.
-        primary = [
-            r
-            for r in supporting
-            if r.rule.spec.category is not RuleCategory.ANALYTICAL
-            and r.rule.spec.code not in definition.context_rules
-        ]
+        primary = [r for r in own if r.rule.spec.category is not RuleCategory.ANALYTICAL]
         superseding = [r for r in primary if r.rule.spec.code in definition.superseding_rules]
-        # Once a superseding rule has fired, it measures what is still outstanding.
-        contributing = superseding or primary or supporting
+        # Once a superseding rule has fired, it measures what is still
+        # outstanding. The last fallback is `own` rather than `supporting`,
+        # which is what let a corroborating rule set the amounts the comment on
+        # `context_rules` says it never does: a flag whose only firing rule is
+        # analytical still takes its figures from that rule, and one whose only
+        # firing rules corroborate no longer exists to take figures at all.
+        contributing = superseding or primary or own
 
         records = sum(r.outcome.records_affected for r in contributing)
         # Magnitude, not net, for the same reason the VAT below is: an
