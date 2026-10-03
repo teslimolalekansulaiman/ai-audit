@@ -3197,7 +3197,24 @@ async def review_status(session: AsyncSession, case_id: uuid.UUID) -> S.ReviewSt
     send. So the undecided are named, not counted - "four are undecided" sends
     an auditor back through twenty-one cards looking for them.
     """
+    from .pending import what_is_pending
+
     status = S.ReviewStatusOut()
+    # What else the case is waiting on, from the one place that counts the
+    # queues - the same function the round's pre-flight is built from, so the
+    # two screens cannot come to disagree about how much work is left.
+    status.outstanding = [
+        S.OutstandingOut(
+            kind=item.kind.value,
+            label=item.label,
+            waiting=item.waiting,
+            unlocks=item.unlocks,
+            settled_on=item.settled_on,
+            settle_at=item.settle_at.value,
+            blocks_the_round=item.blocks_the_round,
+        )
+        for item in (await what_is_pending(session, case_id)).items
+    ]
     # Counted before the round is looked for, because an ask does not need one.
     # The ask control is on every surface - a reading awaiting agreement, a
     # reconciliation that would not close - and an auditor who worked those and

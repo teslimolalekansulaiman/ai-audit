@@ -1007,6 +1007,16 @@ export interface ReviewStatus {
   undecided: UndecidedIssue[]
   pendingDocuments: number; pendingQuestions: number
   canComplete: boolean; blockedReason: string
+  /**
+   * What is still waiting elsewhere on the case - the reading queues, and a
+   * worksheet nobody has named.
+   *
+   * Carried on the review because the letter is the case's one letter and it
+   * goes out from wherever the auditor is standing. None of it blocks: these
+   * are settled by the auditor rather than owed by them, and a letter that
+   * waited for every queue would never be sent on a case with a long chart.
+   */
+  outstanding: Outstanding[]
 }
 
 /** What finishing the review produced. */

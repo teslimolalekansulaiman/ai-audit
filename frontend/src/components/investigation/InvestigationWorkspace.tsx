@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import type {
   EvidenceView,
@@ -26,6 +26,7 @@ import { ReportTab } from './ReportTab'
 import { RequestTracking } from './RequestTracking'
 import { RoundPending } from './RoundPending'
 import { RunInvestigation } from './RunInvestigation'
+import { ReviewProgress } from './InvestigationSection'
 import { StillPending } from './StillPending'
 import { TaxpayerCorrespondenceTab } from './TaxpayerCorrespondenceTab'
 
@@ -167,6 +168,35 @@ export function InvestigationWorkspace({
     setDocumentSection('correspondence')
     setReload((value) => value + 1)
   }, [onSelectTab])
+
+  /**
+   * What the control that turns every held ask into the case's one letter needs.
+   *
+   * On four screens rather than one, because the asking is on all of them: an
+   * auditor settling readings, working the completeness check or reading the
+   * validation results can ask the taxpayer from any of those cards, and the
+   * only place that turned the asks into a letter was Analysis, under
+   * Investigation. "Nothing is sent until you finish the review" is an
+   * instruction to go somewhere else, and an auditor who holds eleven asks and
+   * never finds the place has done the work and sent nothing.
+   *
+   * Props rather than a component: ReviewProgress holds the review's state, and
+   * one declared in here would be a new component on every render - remounting
+   * it, and losing the open dialog along with whatever the auditor was reading
+   * in it. One object, so the four placements cannot drift into four slightly
+   * different controls.
+   */
+  const finishing = useMemo(
+    () => ({
+      caseId,
+      reload,
+      onCompleted: refresh,
+      onGoToCorrespondence: goToCorrespondence,
+      onGoToFindings: goToFindings,
+      onGoToSettle: goToSettle,
+    }),
+    [caseId, reload, refresh, goToCorrespondence, goToFindings, goToSettle],
+  )
 
   useEffect(() => {
     let cancelled = false
@@ -417,12 +447,15 @@ export function InvestigationWorkspace({
               ) : null}
             </div>
           ) : documentSection === 'completeness' ? (
-            <CompletenessTab
-              caseId={caseId}
-              kindOptions={summary.kindOptions}
-              onDrafted={goToCorrespondence}
-              key={`completeness:${reload}`}
-            />
+            <div className="space-y-4">
+              <CompletenessTab
+                caseId={caseId}
+                kindOptions={summary.kindOptions}
+                onDrafted={goToCorrespondence}
+                key={`completeness:${reload}`}
+              />
+              <ReviewProgress {...finishing} />
+            </div>
           ) : documentSection === 'readings' ? (
             /* The last thing done to a file, and the handoff out of this tab.
                What the model read is on the screen, the auditor settles it, and
@@ -435,6 +468,7 @@ export function InvestigationWorkspace({
                               onRunRound={() => void askFirst('ENHANCED')} />
               ) : null}
               <ReadingsTab caseId={caseId} onRefresh={refresh} />
+              <ReviewProgress {...finishing} />
               <RunInvestigation
                 waiting={decisionsWaiting}
                 hasRounds={hasRounds}
@@ -478,6 +512,7 @@ export function InvestigationWorkspace({
           onGoToFindings={goToFindings}
           onRefresh={refresh}
           onClassifyAccounts={goToAccountRoles}
+          finishing={finishing}
         />
       ) : null}
 

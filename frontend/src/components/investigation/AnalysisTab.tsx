@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import type { ComponentProps } from 'react'
 import { investigationApi } from '../../investigation/api'
 import { ANALYSIS_SECTIONS, type AnalysisSectionKey } from '../../navigation'
 import type {
@@ -9,7 +10,7 @@ import { StateNotice } from '../StateNotice'
 import { AnalysisOverview } from './AnalysisOverview'
 import { RoundPending } from './RoundPending'
 import { SectionChips } from './primitives'
-import { InvestigationSection } from './InvestigationSection'
+import { InvestigationSection, ReviewProgress } from './InvestigationSection'
 import { OptionBFindings } from './OptionBFindings'
 import { QuestionsPanel } from './QuestionsPanel'
 import { ReconciliationTab } from './ReconciliationTab'
@@ -39,6 +40,7 @@ export function AnalysisTab({
   onGoToFindings,
   onRefresh,
   onClassifyAccounts,
+  finishing,
 }: {
   caseId: string
   round: number | null
@@ -70,6 +72,15 @@ export function AnalysisTab({
   /** Where to send an auditor whose comparisons are held on an unclassified
    *  chart of accounts. Optional so the tab renders without it. */
   onClassifyAccounts?: () => void
+  /**
+   * What the control that turns held asks into the case's one letter needs.
+   *
+   * Passed rather than built here, so the four screens that carry it carry the
+   * same one. Validation is where an auditor reads what each document failed
+   * on and asks the taxpayer about it; sending those asks used to mean finding
+   * a different section.
+   */
+  finishing?: ComponentProps<typeof ReviewProgress>
 }) {
   const [validation, setValidation] = useState<ValidationView | null>(null)
   const [reconciliation, setReconciliation] = useState<ReconciliationView | null>(null)
@@ -143,7 +154,12 @@ export function AnalysisTab({
 
       {section === 'validation' ? (
         validation
-          ? <ValidationTab caseId={caseId} round={round} view={validation} />
+          ? (
+            <div className="space-y-4">
+              <ValidationTab caseId={caseId} round={round} view={validation} />
+              {finishing ? <ReviewProgress {...finishing} /> : null}
+            </div>
+          )
           : <StateNotice tone="loading" title="Loading" message="Fetching the checks." />
       ) : null}
 

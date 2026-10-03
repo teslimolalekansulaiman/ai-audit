@@ -2104,6 +2104,19 @@ class ReviewStatusOut(Model):
     can_complete: bool = False
     #: Why not, where it would not. Empty when it would.
     blocked_reason: str = ""
+    #: What is still waiting elsewhere on this case - the reading queues, and a
+    #: worksheet nobody has named.
+    #:
+    #: Carried on the review rather than left to the screen that owns each
+    #: queue, because the letter is the case's one letter and it goes out from
+    #: wherever the auditor happens to be standing. Finishing from the Readings
+    #: tab while four comparisons are still undecided is a decision somebody is
+    #: entitled to make, and not one they should make without being told.
+    #:
+    #: None of it blocks: these are settled by the auditor, not owed by them,
+    #: and a letter that waited for every queue would never be sent on a case
+    #: with a long chart.
+    outstanding: list[OutstandingOut] = []
 
 
 class CompleteReviewBody(BaseModel):

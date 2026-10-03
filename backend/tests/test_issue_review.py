@@ -385,3 +385,97 @@ class TestACaseWhoseOnlyWorkWasAsking:
             "the bar renders on the round's flags alone, so a case whose asks all came off the "
             "reading cards has nowhere to finish the review and no way to send them"
         )
+
+
+class TestWhatElseIsWaiting:
+    """The bar stands on four screens now, and warns about the case.
+
+    The asking is on every surface - a reading awaiting agreement, the
+    completeness check, a validation result - so the control that turns the
+    asks into the letter is on them too. What it warns about cannot then be
+    what is on the screen the auditor happens to be standing on: finishing from
+    Readings with four comparisons undecided, or from Validation with sixty
+    accounts unclassified, is a decision they are entitled to make and should
+    not make without being told what it costs.
+
+    It never blocks. These are queues an auditor settles rather than things
+    they owe, and a letter that waited for every one of them would never be
+    sent on a case with a long chart. The refusal that does exist is about
+    undecided issues, and it is unchanged.
+    """
+
+    async def test_the_review_reports_the_queues_waiting_on_other_screens(self, client, investigated):
+        status = (await client.get(f"/api/cases/{investigated}/investigation/review-status")).json()
+
+        assert status["outstanding"], "the review says nothing about what is waiting elsewhere"
+        first = status["outstanding"][0]
+        assert first["waiting"] > 0
+        # Each one carries where it is settled, so the dialog can offer the way
+        # there rather than naming a screen the auditor has to go and find.
+        assert first["settle_at"] in {"RECEIVED_DOCUMENTS", "READINGS"}
+        assert first["settled_on"]
+
+    async def test_it_is_counted_the_same_way_the_round_s_pre_flight_counts_it(self, client, investigated):
+        """One function behind both. Two ways of counting one queue is how two
+        screens come to disagree about how much work is left - which is the
+        thing pending.py was written to stop."""
+        status = (await client.get(f"/api/cases/{investigated}/investigation/review-status")).json()
+        preflight = (await client.get(f"/api/cases/{investigated}/investigation/pending")).json()
+
+        assert [(item["label"], item["waiting"]) for item in status["outstanding"]] == [
+            (item["label"], item["waiting"]) for item in preflight["items"]
+        ]
+
+    async def test_but_none_of_it_stops_the_letter(self, client, investigated):
+        """A warning, not a gate. The auditor decides."""
+        await client.post(
+            f"/api/cases/{investigated}/investigation/ask",
+            json={"ask_kind": "INFORMATION", "question": "What does account 1900 hold?"},
+        )
+        await _decide_all(client, investigated)
+
+        status = (await client.get(f"/api/cases/{investigated}/investigation/review-status")).json()
+        assert status["outstanding"], "nothing outstanding, so this proves nothing"
+        assert status["can_complete"]
+
+        done = await client.post(f"/api/cases/{investigated}/investigation/review-complete", json={})
+        assert done.status_code == 200, done.text
+        assert done.json()["items_drafted"] == 1
+
+    def test_the_control_stands_on_every_screen_the_asking_happens_on(self):
+        """Four placements, from one set of props.
+
+        Read from the source because there is no frontend test runner, and
+        because the property worth holding is not that a component exists - it
+        is that the auditor can finish from where they are working. The asking
+        is on validation results, readings, the completeness check and the
+        issues; the letter was only on the last.
+        """
+        import pathlib
+
+        src = pathlib.Path(__file__).resolve().parents[2] / "frontend/src/components/investigation"
+        workspace = (src / "InvestigationWorkspace.tsx").read_text(encoding="utf-8")
+        analysis = (src / "AnalysisTab.tsx").read_text(encoding="utf-8")
+
+        # Readings and Completeness, placed in the workspace beside their tabs.
+        assert workspace.count("<ReviewProgress {...finishing} />") == 2
+        # Validation, which lives a level down and is handed the same props.
+        assert "finishing={finishing}" in workspace
+        assert "<ReviewProgress {...finishing} />" in analysis
+        # And the issues, which had it all along, through the section itself.
+        assert "<ReviewProgress" in (src / "InvestigationSection.tsx").read_text(encoding="utf-8")
+
+    def test_and_it_is_one_control_rather_than_four(self):
+        """Props, not a component built per screen. ReviewProgress holds the
+        review's state, so one declared inside a render would be a new
+        component every time - remounting it and closing the dialog the auditor
+        was reading."""
+        import pathlib
+
+        src = (
+            pathlib.Path(__file__).resolve().parents[2]
+            / "frontend/src/components/investigation/InvestigationWorkspace.tsx"
+        )
+        body = src.read_text(encoding="utf-8")
+        assert "const finishing = useMemo(" in body
+        assert "const FinishTheReview = useCallback" not in body

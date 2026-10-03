@@ -234,13 +234,15 @@ export function InvestigationSection({
  * and reads to the taxpayer exactly like one written after a full pass.
  */
 export function ReviewProgress({
-  caseId, reload, onCompleted, onGoToCorrespondence, onGoToFindings,
+  caseId, reload, onCompleted, onGoToCorrespondence, onGoToFindings, onGoToSettle,
 }: {
   caseId: string
   reload: number
   onCompleted: () => void
   onGoToCorrespondence?: () => void
   onGoToFindings?: () => void
+  /** The way to the screen one outstanding queue is settled on, by its place. */
+  onGoToSettle?: (where: string) => void
 }) {
   const [status, setStatus] = useState<ReviewStatus | null>(null)
   const [done, setDone] = useState<ReviewCompleted | null>(null)
@@ -260,6 +262,38 @@ export function ReviewProgress({
   }, [caseId, reload])
 
   const pending = status ? status.pendingDocuments + status.pendingQuestions : 0
+
+  /**
+   * Everything still waiting on the auditor, wherever it is waiting.
+   *
+   * The bar stands on four screens now, and the letter it drafts is the case's
+   * one letter - so what it warns about cannot be only what is on the screen
+   * the auditor happens to be standing on. An auditor finishing from Readings
+   * with four comparisons undecided, or from Validation with sixty accounts
+   * unclassified, is making a decision they are entitled to make and should not
+   * make without being told what it costs.
+   *
+   * Undecided issues first, because they are the ones that produce a letter
+   * reading like a finished review. None of it blocks: these are settled by
+   * the auditor rather than owed by them, and a letter that waited for every
+   * queue would never be sent on a case with a long chart.
+   */
+  const held: { key: string; label: string; detail: string; where: string }[] = status
+    ? [
+        ...status.undecided.map((item) => ({
+          key: item.flagId,
+          label: item.flagCode,
+          detail: item.title,
+          where: '',
+        })),
+        ...(status.outstanding ?? []).map((item) => ({
+          key: `${item.kind}:${item.label}`,
+          label: `${item.waiting} waiting`,
+          detail: item.label,
+          where: item.settleAt,
+        })),
+      ]
+    : []
 
   /**
    * Shown while there is a review to finish, or asks waiting to leave on one.
@@ -299,7 +333,7 @@ export function ReviewProgress({
    * whether they have read enough of the file belongs.
    */
   function press() {
-    if (status && status.undecided.length > 0) { setAsking(true); return }
+    if (held.length > 0) { setAsking(true); return }
     void finish()
   }
 
@@ -344,10 +378,18 @@ export function ReviewProgress({
       </div>
 
       {/* Named, not counted. An auditor told "four are undecided" has to go
-          back through every card to find which four. */}
+          back through every card to find which four. The issues by their code,
+          and anything waiting on another screen said as what it is - a queue
+          has no code to quote. */}
       {status.undecided.length > 0 ? (
         <p className="mt-2 text-[11px] text-slate-500">
           Still to decide: {status.undecided.map((item) => item.flagCode).join(', ')}
+        </p>
+      ) : null}
+      {(status.outstanding ?? []).length > 0 ? (
+        <p className="mt-1 text-[11px] text-slate-500">
+          Also waiting elsewhere: {(status.outstanding ?? []).length} queue(s),{' '}
+          {(status.outstanding ?? []).reduce((sum, item) => sum + item.waiting, 0)} decision(s).
         </p>
       ) : null}
 
@@ -357,30 +399,48 @@ export function ReviewProgress({
         </p>
       ) : null}
 
-      {/* What is undecided, put to the auditor before the letter is drafted.
-          Named rather than counted, for the same reason the line above names
-          them: "four are undecided" sends somebody back through every card
-          looking for which four. */}
-      {asking && status.undecided.length > 0 ? (
+      {/* Everything still waiting, put to the auditor before the letter is
+          drafted, and named rather than counted - "four are undecided" sends
+          somebody back through every card looking for which four.
+
+          Wherever it is waiting, not only on this screen. The bar stands on
+          four of them and the letter it drafts is the case's one letter, so an
+          auditor finishing from Readings has to be told about the comparisons
+          they have not decided exactly as one finishing from Investigation is
+          told about the chart they have not classified. */}
+      {asking && held.length > 0 ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm">
           <div
             role="dialog"
             aria-modal="true"
             aria-labelledby="undecided-title"
-            className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl"
+            className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl"
           >
             <h2 id="undecided-title" className="text-lg font-semibold text-slate-900">
-              {count(status.undecided.length)} still without a decision
+              {count(held.length)} thing(s) still waiting on you
             </h2>
             <p className="mt-1 text-sm text-slate-600">
-              The letter drafts from the asks you have held, whatever is left undecided. These
-              would not be in it.
+              The letter drafts from the asks you have held, whatever is left unsettled. None of
+              these would be in it, and settling one may change what you would ask.
             </p>
-            <ul className="mt-3 max-h-48 space-y-1.5 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-3">
-              {status.undecided.map((item) => (
-                <li key={item.flagId} className="flex items-start gap-2 text-xs">
-                  <span className="font-mono text-[11px] text-slate-400">{item.flagCode}</span>
-                  <span className="min-w-0 text-slate-700">{item.title}</span>
+            <ul className="mt-3 max-h-56 space-y-1.5 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-3">
+              {held.map((item) => (
+                <li key={item.key} className="flex items-start gap-2 text-xs">
+                  <span className="shrink-0 font-mono text-[11px] text-slate-400">{item.label}</span>
+                  <span className="min-w-0 flex-1 text-slate-700">{item.detail}</span>
+                  {/* The way there, on the row that names it. The same control
+                      the round's pre-flight offers, for the same reason: a
+                      screen that names a place it cannot take you to is a
+                      screen giving directions. */}
+                  {item.where && onGoToSettle ? (
+                    <button
+                      type="button"
+                      onClick={() => { setAsking(false); onGoToSettle(item.where) }}
+                      className="shrink-0 text-[11px] font-medium text-brand-700 hover:text-brand-900"
+                    >
+                      Settle it →
+                    </button>
+                  ) : null}
                 </li>
               ))}
             </ul>
