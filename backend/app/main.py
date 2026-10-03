@@ -5,9 +5,12 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi import status as http_status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy.exc import DBAPIError
 
 from .config import get_settings
 from .routers import assessments, cases, checks, documents, investigation, llm, rag, reference, rules
@@ -119,6 +122,68 @@ app.include_router(assessments.router, prefix=settings.api_prefix)
 app.include_router(investigation.router, prefix=settings.api_prefix)
 app.include_router(llm.router, prefix=settings.api_prefix)
 app.include_router(rag.router, prefix=settings.api_prefix)
+
+
+#: Postgres' own names for "the code asked for something this database has not
+#: got", which is what a pending migration looks like from inside a query.
+#:
+#: Matched on the name rather than on the class, because psycopg raises these
+#: through SQLAlchemy's wrapper and the wrapper is the same one an ordinary
+#: constraint violation arrives in. A constraint violation is a bug in the
+#: code; these four are a step somebody has still to run.
+_PENDING_MIGRATION = frozenset(
+    {
+        "UndefinedColumn",
+        "UndefinedTable",
+        "UndefinedObject",
+        # An enum value the code knows and the type does not. The columns are
+        # the usual shape of this; a new member of an existing enum is the one
+        # that reaches a query as a bad cast instead.
+        "InvalidTextRepresentation",
+    }
+)
+
+
+@app.exception_handler(DBAPIError)
+async def _database_error(_: Request, cause: DBAPIError) -> JSONResponse:
+    """A query the database could not answer, and whether that is anybody's bug.
+
+    :func:`_schema_drift` has said this at startup for a while, and saying it
+    there was not enough. The log line is read by whoever is looking at the
+    logs; what reached the auditor was still "Something went wrong. Request
+    failed (500)." on the one screen they needed, which is the same thing a
+    real bug looks like and the exact failure that function was written about.
+
+    So the answer is given where the question was asked. A database error that
+    names something the schema has not got is checked against the migrations
+    once, there and then - a query, on a path that is already failing - and
+    where the database really is behind, the response says so and says what to
+    run. Re-checked rather than remembered from startup, because the useful
+    case is somebody running the migration while the service is up, and a
+    remembered answer would go on blaming a migration that has since been run.
+
+    Everything else is reported as it was. A constraint violation, a deadlock
+    or a bad cast in code the schema supports perfectly is a bug, and dressing
+    it as a pending migration would send whoever reads it to the one place the
+    problem is not.
+    """
+    kind = type(getattr(cause, "orig", cause)).__name__
+    if kind in _PENDING_MIGRATION:
+        try:
+            drift = await _schema_drift()
+        except Exception:  # noqa: BLE001 - already on a failing path
+            drift = ""
+        if drift:
+            logger.error("SCHEMA OUT OF DATE. %s", drift)
+            return JSONResponse(
+                status_code=http_status.HTTP_503_SERVICE_UNAVAILABLE,
+                content={"detail": f"The database is behind this build. {drift}"},
+            )
+    logger.exception("Database error on %s", kind)
+    return JSONResponse(
+        status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={"detail": "The database could not answer that request."},
+    )
 
 
 @app.get("/health", tags=["meta"])

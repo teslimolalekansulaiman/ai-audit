@@ -18,6 +18,8 @@ migration turns a broken screen into a broken deployment, and most of the API
 keeps working while the drift is on one table.
 """
 
+import pathlib
+
 import pytest
 from sqlalchemy import text
 
@@ -139,3 +141,100 @@ class TestWhatItWillNotDo:
         source = inspect.getsource(lifespan)
         assert "except Exception" in source
         assert "logger.warning" in source
+
+
+class TestItAlsoSaysItWhereTheQuestionWasAsked:
+    """Saying it at startup was not enough, and the way it was not is the whole
+    reason this module exists.
+
+    The log line is read by whoever is reading the logs. What reached the
+    auditor was still "The investigation stopped. Request failed (500)." on the
+    screen they were working - which is the same thing a real bug looks like,
+    and is the exact failure the startup check was written about. It had the
+    sentence and no way to put it in front of anyone.
+
+    So a database error naming something the schema has not got is checked
+    against the migrations there and then, and where the database really is
+    behind, that is what comes back.
+    """
+
+    async def _handled(self, error):
+        from app.main import _database_error
+
+        return await _database_error(None, error)
+
+    def _undefined_column(self):
+        from psycopg.errors import UndefinedColumn
+        from sqlalchemy.exc import ProgrammingError
+
+        return ProgrammingError(
+            "SELECT datasets.statement_holder FROM datasets",
+            {},
+            UndefinedColumn("column datasets.statement_holder does not exist"),
+        )
+
+    async def test_a_query_for_a_column_the_schema_has_not_got_names_the_migration(self):
+        import json
+
+        before = await _stamp("0000deadbeef")
+        try:
+            got = await self._handled(self._undefined_column())
+        finally:
+            await _restore(before)
+
+        assert got.status_code == 503
+        detail = json.loads(got.body.decode())["detail"]
+        assert "behind this build" in detail
+        assert "alembic upgrade head" in detail
+
+    async def test_and_the_same_error_on_a_schema_that_is_current_is_still_a_bug(self):
+        """Reported as what it is. A query that names a missing column against a
+        database at the right revision is the code asking for something nothing
+        ever created, and sending whoever reads it to run a migration would send
+        them to the one place the problem is not."""
+        import json
+
+        from alembic.config import Config
+        from alembic.script import ScriptDirectory
+
+        here = pathlib.Path(__file__).resolve().parents[1]
+        head = ScriptDirectory.from_config(Config(str(here / "alembic.ini"))).get_heads()[0]
+
+        before = await _stamp(head)
+        try:
+            got = await self._handled(self._undefined_column())
+        finally:
+            await _restore(before)
+
+        assert got.status_code == 500
+        assert "migration" not in json.loads(got.body.decode())["detail"].lower()
+
+    async def test_a_constraint_violation_is_never_blamed_on_a_migration(self):
+        """A deadlock, a unique violation or a bad cast in code the schema
+        supports perfectly arrives in the same wrapper. Only the four errors
+        that mean "this database has not got that" are looked at."""
+        import json
+
+        from psycopg.errors import UniqueViolation
+        from sqlalchemy.exc import IntegrityError
+
+        before = await _stamp("0000deadbeef")
+        try:
+            got = await self._handled(IntegrityError("INSERT ...", {}, UniqueViolation("duplicate key")))
+        finally:
+            await _restore(before)
+
+        assert got.status_code == 500
+        assert "alembic" not in json.loads(got.body.decode())["detail"].lower()
+
+    async def test_it_is_asked_again_rather_than_remembered(self):
+        """The useful case is somebody running the migration while the service
+        is up. An answer cached at startup would go on blaming a migration that
+        has since been run, which is the same unhelpfulness pointed the other
+        way."""
+        import inspect
+
+        from app.main import _database_error
+
+        source = inspect.getsource(_database_error)
+        assert "await _schema_drift()" in source
