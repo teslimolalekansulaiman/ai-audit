@@ -45,6 +45,7 @@ import type {
   ReadingGroups as GroupsView,
 } from '../../investigation/types'
 import { formatDay } from '../../lib/format'
+import { AskTaxpayer } from './AskTaxpayer'
 import { Chip, Notice } from './primitives'
 
 /** What each kind of group is, for the chip beside its heading. */
@@ -148,9 +149,12 @@ const RTL = /[؀-ۿݐ-ݿࢠ-ࣿﭐ-﷿ﹰ-﻿֐-׿]/
 const SHOWN = 12
 
 export function ReadingGroups({
-  caseId, number, question, readElsewhere = false, reload = 0, onSettled,
+  caseId, number, question, ruleLabel = '', readElsewhere = false, reload = 0, onSettled,
 }: {
   caseId: string
+  /** What the rule is called. Carried so an ask raised over one of these
+   *  populations names the rule and the population rather than a group key. */
+  ruleLabel?: string
   /** The rule asking. The same question is put to three populations, so the
    *  rows cannot be found from the question key alone. */
   number: string
@@ -337,6 +341,7 @@ export function ReadingGroups({
           caseId={caseId}
           number={number}
           question={question}
+          ruleLabel={ruleLabel}
           onChanged={changed}
         />
       ))}
@@ -345,13 +350,16 @@ export function ReadingGroups({
 }
 
 function GroupCard({
-  group, decisions, caseId, number, question, onChanged, child = false, classifying = false,
+  group, decisions, caseId, number, question, ruleLabel, onChanged,
+  child = false, classifying = false,
 }: {
   group: ReadingGroup
   decisions: string[]
   caseId: string
   number: string
   question: string
+  /** What the rule is called, for the subject of an ask raised over this group. */
+  ruleLabel: string
   onChanged: () => void
   /** Whether this question classifies rather than finds. See {@link CLASSIFYING}. */
   classifying?: boolean
@@ -519,6 +527,13 @@ function GroupCard({
           onChanged={onChanged}
         />
       ) : null}
+
+      {/* Everything but the rows the criteria never reached. Nothing is in
+          question on those, and an ask box under every ordinary population is
+          noise on a card that already carries twenty. */}
+      {group.kind === 'ORDINARY' ? null : (
+        <AskBar group={group} ruleLabel={ruleLabel} caseId={caseId} onAsked={onChanged} />
+      )}
     </section>
   )
 }
@@ -855,6 +870,59 @@ function ApproveBar({
         </p>
       )}
       {error ? <Notice tone="warn">{error}</Notice> : null}
+    </div>
+  )
+}
+
+/**
+ * Asking the taxpayer about one population, from where the auditor is looking.
+ *
+ * The gap this closes: an auditor who confirmed twelve purchases as gifts had
+ * nowhere on the screen to ask about them. The card carries an ask control at
+ * its foot, but that is below every group and the whole wordings panel, and its
+ * subject is the rule rather than the population — so asking from there asks
+ * about "Rule 15" and not about the twelve lines just settled.
+ *
+ * **Deliberately not the same thing as "Request information".** That decision
+ * raises an entry in the evidence *plan*, scoped to the selected rows; the one
+ * letter is drafted from the case's pending request and nothing else, so a plan
+ * entry is something an auditor still intends to ask rather than something the
+ * taxpayer will be asked. Both are worth having and they are different stages,
+ * which is why each says which it is rather than one being folded into the
+ * other.
+ *
+ * What is asked follows what is settled. A group whose readings are all agreed
+ * is asked about as a population — here are twelve transactions, account for
+ * them. A group whose readings are not is asked the question underneath it: the
+ * records do not establish what these were for, so say what they were. That is
+ * the same distinction the drafting already makes for a finding that rested on
+ * an unsettled reading, reached from the other end.
+ */
+function AskBar({
+  group, ruleLabel, caseId, onAsked,
+}: {
+  group: ReadingGroup
+  /** What the rule is called, so the request names it rather than a group key. */
+  ruleLabel: string
+  caseId: string
+  onAsked: () => void
+}) {
+  return (
+    <div className="border-t border-slate-100 bg-white px-4 py-3">
+      <p className="mb-1.5 text-[11px] text-slate-500">
+        Joins the case&rsquo;s one pending request and leaves in the next letter, with every other
+        ask on this case.
+      </p>
+      <AskTaxpayer
+        caseId={caseId}
+        subject={ruleLabel ? `${ruleLabel} — ${group.label}` : group.label}
+        count={group.selected}
+        /* The readings under it are not all agreed, so what is unestablished is
+           what the lines were for - which is what the draft then asks. */
+        unsettled={group.settled < group.total}
+        onAsked={onAsked}
+        compact
+      />
     </div>
   )
 }

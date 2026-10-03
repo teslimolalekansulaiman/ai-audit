@@ -193,6 +193,10 @@ export function RuleCard({
     setReload((count) => count + 1)
     onSettled()
   }, [onSettled])
+  /* What this card calls the rule. Computed once and used by both ask controls
+     - the one over a population and the one at the foot of the card - so two
+     requests about the same rule do not reach the taxpayer under two names. */
+  const label = numbered ? `Rule ${rule.number} — ${rule.title}` : rule.title
   return (
     <section className="rounded-xl border border-slate-200 bg-white">
       <header className="border-b border-slate-200 px-5 py-4">
@@ -254,6 +258,7 @@ export function RuleCard({
           onSettled={recorded}
           only={rule.questions.length === 1}
           reload={reload}
+          ruleLabel={label}
         />
       ))}
 
@@ -262,11 +267,7 @@ export function RuleCard({
           case and leaves in the one letter, so asking here costs the taxpayer
           no extra email. */}
       <div className="border-t border-slate-200 px-5 py-4">
-        <AskTaxpayer
-          caseId={caseId}
-          subject={numbered ? `Rule ${rule.number} — ${rule.title}` : rule.title}
-          onAsked={onSettled}
-        />
+        <AskTaxpayer caseId={caseId} subject={label} onAsked={onSettled} />
       </div>
     </section>
   )
@@ -274,13 +275,16 @@ export function RuleCard({
 
 /** One question under a rule: what it asks, what each answer does, and the rows. */
 function QuestionBlock({
-  rule, question, caseId, onSettled, only, reload,
+  rule, question, caseId, onSettled, only, reload, ruleLabel,
 }: {
   rule: ReadingRule
   question: ReadingQuestion
   caseId: string
   onSettled: () => void
   only: boolean
+  /** What the card calls this rule, so an ask raised over one of its
+   *  populations reads the same as one raised over the rule itself. */
+  ruleLabel: string
   /** Bumped whenever anything settles, so the populations follow the readings
    *  even when the panel that produced them is a sibling rather than a child. */
   reload: number
@@ -332,6 +336,7 @@ function QuestionBlock({
               caseId={caseId}
               number={rule.number}
               question={question.key}
+              ruleLabel={ruleLabel}
               readElsewhere={question.readElsewhere}
               reload={reload}
               onSettled={onSettled}
