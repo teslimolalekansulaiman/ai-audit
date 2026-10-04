@@ -1,11 +1,20 @@
 import { useState } from 'react'
-import { ApiError, type RulePlan, type RuleTrial, type TrialCase, tryRuleDraft } from '../lib/api'
+import {
+  ApiError,
+  type PublishedRule,
+  type RulePlan,
+  type RuleStep,
+  type RuleTrial,
+  type TrialCase,
+  publishRule,
+  tryRuleDraft,
+} from '../lib/api'
 import { OUTCOME_CHOICES, type RuleDraft } from './newRuleDraft'
 
 /**
  * What the platform understood, what it would run, and what it did on a file.
  *
- * The panel that turns "approve a sentence" into "approve a result". Two
+ * The panel that turns "approve a sentence" into "approve a result". Four
  * things make it worth more than a summary would be.
  *
  * **The spec reads back as the spec.** "How it executes" is `Probe.describe()`
@@ -20,11 +29,18 @@ import { OUTCOME_CHOICES, type RuleDraft } from './newRuleDraft'
  * file they would have to invent. A register somebody typed to exercise their
  * own rule contains exactly the rows they had in mind.
  *
- * **Approving it unrun is allowed, and recorded as that.** There is often no
- * case: this screen is a sibling of the case workspace, not a tab inside one.
- * Refusing to read a check until a file is open would be declining where the
- * platform could answer, and running it against nothing would show a zero that
- * reads like a clean result. So "read, never run" is a state, and it says so.
+ * **And what is approved is the workflow, not a description of one.** The
+ * steps are rendered from the definition that would be stored - the capability
+ * that executes each one, what it reads, what it waits for - so approval lands
+ * on the executable thing. The auditor does not compose it and cannot edit a
+ * step: an interpreter that proposed a workflow an auditor then rewrote would
+ * be a workflow nobody had validated. They take it or send it back.
+ *
+ * **Approving it unrun is not allowed.** There is often no case: this screen is
+ * a sibling of the case workspace, not a tab inside one. Reading it without one
+ * is fine, and the fourth state exists for exactly that - but keeping a rule
+ * nothing has run is the engine's own spine turned around, and the store
+ * refuses it. So the button says why it is not offered yet.
  */
 
 interface NewRulePreviewProps {
@@ -32,17 +48,24 @@ interface NewRulePreviewProps {
   plan: RulePlan
   trial: RuleTrial
   cases: TrialCase[]
+  /** What would run if this were approved. Empty where nothing compiled. */
+  workflow: RuleStep[]
+  /** Why keeping it is not offered, where the reading itself was sound. */
+  cannotKeep: string
   labelOf: (value: string) => string
   onBack: () => void
   onClose: () => void
 }
 
 export function NewRulePreview({
-  draft, plan, trial, cases, labelOf, onBack, onClose,
+  draft, plan, trial, cases, workflow, cannotKeep, labelOf, onBack, onClose,
 }: NewRulePreviewProps) {
   const [result, setResult] = useState<RuleTrial>(trial)
   const [running, setRunning] = useState('')
   const [failed, setFailed] = useState('')
+  const [kept, setKept] = useState<PublishedRule | null>(null)
+  const [keeping, setKeeping] = useState(false)
+  const [refused, setRefused] = useState('')
 
   async function run(caseId: string) {
     setRunning(caseId)
@@ -53,6 +76,21 @@ export function NewRulePreview({
       setFailed(error instanceof ApiError ? error.message : 'The trial could not be run.')
     } finally {
       setRunning('')
+    }
+  }
+
+  async function keep() {
+    setKeeping(true)
+    setRefused('')
+    try {
+      setKept(await publishRule(draft, plan, result))
+    } catch (error) {
+      // A refusal is the store's, and it says which rule it is refusing and
+      // why. Shown as it came rather than restated, because the sentence it
+      // sends is the one that tells the auditor what to change.
+      setRefused(error instanceof ApiError ? error.message : 'The rule could not be kept.')
+    } finally {
+      setKeeping(false)
     }
   }
 
@@ -129,6 +167,9 @@ export function NewRulePreview({
         </dl>
         )}
 
+        {workflow.length ? <Workflow steps={workflow} labelOf={labelOf} /> : null}
+        {cannotKeep ? <CannotBeKept why={cannotKeep} /> : null}
+
         {plan.runnable ? (
           <TrialPanel
             result={result}
@@ -139,14 +180,128 @@ export function NewRulePreview({
           />
         ) : null}
 
-        {plan.runnable ? <NotKeptYet ran={result.ran} caseNumber={result.caseNumber} /> : null}
+        {kept ? <Kept rule={kept} /> : null}
       </div>
 
-      <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-slate-200 bg-white px-6 py-4">
-        <button type="button" onClick={onBack} className="btn-secondary">Edit the wording</button>
-        <button type="button" onClick={onClose} className="btn-primary">Done</button>
+      <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-white px-6 py-4">
+        <p className="max-w-md text-xs leading-relaxed text-slate-500">
+          {refused
+            || (kept
+              ? `Kept as ${kept.code} v${kept.version}. Cases that hold ${
+                  kept.documents.map(labelOf).join(' and ')
+                } will run it from their next round.`
+              : workflow.length === 0
+                ? 'There is no workflow to approve. Why not is above.'
+                : result.ran
+                  ? 'Approving keeps the workflow above, exactly as it reads, and runs it on later cases.'
+                  : 'Run it on a file first. A rule approved having never run is the one thing the store refuses.')}
+        </p>
+        <div className="flex gap-2">
+          {kept ? (
+            <button type="button" onClick={onClose} className="btn-primary">Done</button>
+          ) : (
+            <>
+              <button type="button" onClick={onBack} className="btn-secondary">
+                {/* The reject, where there is something to reject. Where there
+                    is not, it is the only thing left to do and says so. */}
+                {workflow.length ? 'Send it back' : 'Edit the wording'}
+              </button>
+              {workflow.length ? (
+                <button
+                  type="button"
+                  onClick={keep}
+                  disabled={keeping || !result.ran || workflow.length === 0}
+                  className="btn-primary disabled:opacity-50"
+                >
+                  {keeping ? 'Keeping it\u2026' : 'Approve this workflow'}
+                </button>
+              ) : null}
+            </>
+          )}
+        </div>
       </footer>
     </>
+  )
+}
+
+const CAPABILITIES: Record<string, string> = {
+  DETERMINISTIC_MEASURE: 'Measured by the engine',
+}
+
+/**
+ * The workflow the interpreter composed, as it would be stored and run.
+ *
+ * Rendered from the definition rather than described, and not editable: the
+ * auditor is approving a thing that has been validated end to end, and a step
+ * they could rewrite here would be a step nothing had validated. One step
+ * today, drawn as a numbered list because the second one is the point of
+ * storing it this way.
+ */
+function Workflow({ steps, labelOf }: { steps: RuleStep[]; labelOf: (value: string) => string }) {
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+      <h3 className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
+        What would run
+      </h3>
+      <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">
+        {steps.length === 1
+          ? 'One step. This is the workflow itself, not a description of it — approving keeps exactly this.'
+          : `${steps.length} steps, in order. This is the workflow itself, not a description of it.`}
+      </p>
+
+      <ol className="mt-2.5 space-y-2">
+        {steps.map((step, index) => (
+          <li key={step.id} className="flex gap-2.5 rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2">
+            <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-200 text-[10px] font-semibold text-slate-600 tabular-nums">
+              {index + 1}
+            </span>
+            <div className="min-w-0 space-y-1">
+              <p className="text-[10px] tracking-wide text-slate-400 uppercase">
+                {CAPABILITIES[step.capability] ?? step.capability} · {labelOf(step.dataset)}
+              </p>
+              <p className="text-xs leading-relaxed text-slate-700">{step.says}</p>
+              {step.dependsOn.length ? (
+                <p className="text-[11px] text-slate-500">
+                  Runs after step{step.dependsOn.length > 1 ? 's' : ''}{' '}
+                  {step.dependsOn.map((id) => steps.findIndex((s) => s.id === id) + 1).join(', ')}.
+                </p>
+              ) : null}
+              {step.gate ? (
+                <p className="rounded bg-amber-50 px-2 py-1 text-[11px] leading-relaxed text-amber-900">
+                  Waits for a reading{step.gateAsks ? `: ${step.gateAsks}` : ''}. It reads a field only
+                  that decision produces, so running it first would match nothing and report a clean
+                  zero — which is the false pass, not a result.
+                </p>
+              ) : null}
+            </div>
+          </li>
+        ))}
+      </ol>
+    </div>
+  )
+}
+
+/** What was kept, and which of the two approvals it was. */
+function Kept({ rule }: { rule: PublishedRule }) {
+  return (
+    <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3">
+      <h3 className="text-sm font-semibold text-emerald-900">
+        Kept as {rule.code} v{rule.version}
+      </h3>
+      <p className="mt-1 text-xs leading-relaxed text-emerald-800">
+        {rule.version > 1
+          ? `Version ${rule.version - 1} is retired, and goes on running on the cases that already hold it — a figure somebody signed off does not move because the rule was revised.`
+          : 'Nothing has run it yet beyond the trial. Cases that hold what it reads will pick it up on their next round.'}
+      </p>
+      <p className="mt-1.5 text-xs leading-relaxed text-emerald-800">
+        The record says{' '}
+        <span className="font-medium">
+          approved after running on {rule.triedOn || 'a case'} — {rule.rowsMatched.toLocaleString()} of{' '}
+          {rule.rowsEvaluated.toLocaleString()} rows matched
+        </span>
+        .
+      </p>
+    </div>
   )
 }
 
@@ -174,6 +329,24 @@ function CannotBeRun({ missing, reason }: { missing: string; reason: string }) {
         {MISSING[missing] ?? 'This cannot be run as written'}
       </h3>
       <p className="mt-1 text-xs leading-relaxed text-amber-800">{reason}</p>
+    </div>
+  )
+}
+
+/**
+ * A reading that was sound, and still cannot be kept.
+ *
+ * Distinct from CannotBeRun above, and the difference is the whole of why it
+ * exists: that one is a check the platform could not express, this one is a
+ * check it expressed, ran, and counted - and cannot store, because the
+ * capability it needs is one the platform has and an authored rule cannot yet
+ * drive. The figures below it are real and stay on the screen.
+ */
+function CannotBeKept({ why }: { why: string }) {
+  return (
+    <div className="rounded-xl border border-slate-300 bg-white px-4 py-3">
+      <h3 className="text-sm font-semibold text-slate-900">This one cannot be kept yet</h3>
+      <p className="mt-1 text-xs leading-relaxed text-slate-700">{why}</p>
     </div>
   )
 }
@@ -285,40 +458,6 @@ function Outcome({ result }: { result: RuleTrial }) {
         <p className="mt-2 text-[11px] text-slate-600">{result.summary}</p>
       ) : null}
       <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">{result.note}</p>
-    </div>
-  )
-}
-
-/**
- * The one step still to connect, and what the record will carry when it is.
- *
- * Named rather than drawn as a button that does nothing. And it states which
- * of the two approvals this would be, because only one of them is evidence.
- */
-function NotKeptYet({ ran, caseNumber }: { ran: boolean; caseNumber: string }) {
-  return (
-    <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
-      <h3 className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
-        What is still missing
-      </h3>
-      <p className="mt-2 text-xs leading-relaxed text-slate-600">
-        <span className="font-medium text-slate-800">Keeping it.</span>{' '}
-        Approving this and storing it against the taxpayer, so later rounds run it, is the one
-        step not connected yet. No rule has been created, and nothing will run because of this.
-      </p>
-      <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-        When it is, the record will say{' '}
-        {ran ? (
-          <span className="font-medium text-slate-800">
-            approved after running on {caseNumber}
-          </span>
-        ) : (
-          <span className="font-medium text-slate-800">
-            approved on the wording alone — never run against any file
-          </span>
-        )}
-        . Both are allowed. Only one of them is evidence, so the record keeps which.
-      </p>
     </div>
   )
 }

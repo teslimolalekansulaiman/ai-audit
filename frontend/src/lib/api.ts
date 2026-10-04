@@ -962,10 +962,63 @@ export interface TrialCase {
   rows: number
 }
 
+/** One step of what would run, as the interpreter composed it. */
+export interface RuleStep {
+  id: string
+  /** DETERMINISTIC_MEASURE today. The capability that executes it. */
+  capability: string
+  dataset: string
+  dependsOn: string[]
+  /**
+   * The reading question this step needs settled first, where it needs one.
+   *
+   * Derived from what the measurement reads rather than guessed: a field only
+   * a settled decision produces means the step waits for that decision.
+   */
+  gate: string
+  /** What that question asks, in its own words. A key is not reviewable. */
+  gateAsks: string
+  /** The measurement in its own words, read back from the parsed spec. */
+  says: string
+}
+
 export interface RulePreview {
   plan: RulePlan
   trial: RuleTrial
   cases: TrialCase[]
+  /** What would run if this were published. Empty where it did not compile. */
+  workflow: RuleStep[]
+  /**
+   * Why an approval is not offered, where the reading itself was sound.
+   *
+   * The semantic check, and only it: it reads and runs and its counts are
+   * real, and it cannot be kept. Without this the screen would show those
+   * counts beside an inert button, or say "run it first" about a check the
+   * auditor had just watched run.
+   */
+  cannotKeep: string
+}
+
+interface WireStep {
+  id: string
+  capability: string
+  dataset: string
+  depends_on: string[]
+  gate: string
+  gate_asks: string
+  says: string
+}
+
+function toStep(wire: WireStep): RuleStep {
+  return {
+    id: wire.id,
+    capability: wire.capability,
+    dataset: wire.dataset,
+    dependsOn: wire.depends_on ?? [],
+    gate: wire.gate ?? '',
+    gateAsks: wire.gate_asks ?? '',
+    says: wire.says ?? '',
+  }
 }
 
 interface WirePlan {
@@ -1089,7 +1142,13 @@ export async function readRuleDraft(
   officer?: string,
 ): Promise<RulePreview> {
   const query = officer ? `?officer=${encodeURIComponent(officer)}` : ''
-  const wire = await request<{ plan: WirePlan; trial: WireTrial; cases: WireTrialCase[] }>(
+  const wire = await request<{
+    plan: WirePlan
+    trial: WireTrial
+    cases: WireTrialCase[]
+    workflow: WireStep[]
+    cannot_keep: string
+  }>(
     `/rules/drafts/read${query}`,
     {
       method: 'POST',
@@ -1105,6 +1164,8 @@ export async function readRuleDraft(
     },
   )
   return {
+    workflow: (wire.workflow ?? []).map(toStep),
+    cannotKeep: wire.cannot_keep ?? '',
     plan: toPlan(wire.plan),
     trial: toTrial(wire.trial),
     cases: wire.cases.map((row) => ({
@@ -1131,4 +1192,124 @@ export async function tryRuleDraft(plan: RulePlan, caseId: string): Promise<Rule
     }),
   })
   return toTrial(wire)
+}
+
+/** A rule the platform holds, and the workflow that runs when it fires. */
+export interface PublishedRule {
+  code: string
+  version: number
+  title: string
+  question: string
+  understood: string
+  regulation: string
+  family: string
+  outcome: string
+  documents: string[]
+  steps: RuleStep[]
+  /** The case the trial ran on, and what it found there. */
+  triedOn: string
+  rowsEvaluated: number
+  rowsMatched: number
+  publishedBy: string
+  publishedAt: string
+  /** A later version has replaced it. It still runs where a case holds it. */
+  retired: boolean
+}
+
+interface WirePublishedRule {
+  code: string
+  version: number
+  title: string
+  question: string
+  understood: string
+  regulation: string
+  family: string
+  outcome: string
+  documents: string[]
+  steps: WireStep[]
+  tried_on: string
+  rows_evaluated: number
+  rows_matched: number
+  published_by: string
+  published_at: string
+  retired: boolean
+}
+
+function toPublished(wire: WirePublishedRule): PublishedRule {
+  return {
+    code: wire.code,
+    version: wire.version,
+    title: wire.title,
+    question: wire.question,
+    understood: wire.understood,
+    regulation: wire.regulation,
+    family: wire.family,
+    outcome: wire.outcome,
+    documents: wire.documents ?? [],
+    steps: (wire.steps ?? []).map(toStep),
+    triedOn: wire.tried_on,
+    rowsEvaluated: wire.rows_evaluated,
+    rowsMatched: wire.rows_matched,
+    publishedBy: wire.published_by,
+    publishedAt: wire.published_at,
+    retired: wire.retired,
+  }
+}
+
+/**
+ * Keeps an approved rule, and makes it the next case's too.
+ *
+ * The trial goes back as the try endpoint wrote it, because publishing refuses
+ * a rule nothing has run - the one condition on an approval being an approval
+ * of a result rather than of a sentence. The spec goes back as the parser
+ * wrote it, for the same reason the trial sends it that way.
+ */
+export async function publishRule(
+  draft: {
+    name: string
+    whatShouldBeChecked: string
+    regulation: string
+    family: string
+    outcome: string
+    /** Set to revise a rule already held. Absent publishes a new one. */
+    code?: string
+  },
+  plan: RulePlan,
+  trial: RuleTrial,
+): Promise<PublishedRule> {
+  const wire = await request<WirePublishedRule>('/rules/published', {
+    method: 'POST',
+    body: JSON.stringify({
+      name: draft.name,
+      what_should_be_checked: draft.whatShouldBeChecked,
+      regulation: draft.regulation,
+      family: draft.family,
+      outcome: draft.outcome,
+      code: draft.code ?? '',
+      understood: plan.understood,
+      document: plan.document,
+      probe: plan.probe ? plan.probe.spec : null,
+      trial: {
+        ran: trial.ran,
+        outcome: trial.outcome,
+        case_id: trial.caseId,
+        case_number: trial.caseNumber,
+        taxpayer: trial.taxpayer,
+        rows_evaluated: trial.rowsEvaluated,
+        rows_matched: trial.rowsMatched,
+        measured: trial.measured,
+        amount_matched: trial.amountMatched,
+        triggered: trial.triggered,
+        summary: trial.summary,
+      },
+    }),
+  })
+  return toPublished(wire)
+}
+
+/** Every rule the platform holds, newest version of each first. */
+export async function readPublishedRules(includeRetired = false): Promise<PublishedRule[]> {
+  const query = includeRetired ? '?include_retired=true' : ''
+  const wire = await request<WirePublishedRule[]>(`/rules/published${query}`)
+  return wire.map(toPublished)
 }

@@ -150,6 +150,8 @@ async def read_rule_draft(
     cases = await rule_trial.candidates(session, plan, officer=(officer or "").strip())
     return S.RulePreviewOut(
         plan=_plan_out(plan),
+        workflow=_workflow_out(plan),
+        cannot_keep=_cannot_keep(plan),
         # The fourth state, carried from the start rather than invented by the
         # client: a check that has been read and not run is in a real state,
         # and the sentence for it is written here beside the other three.
@@ -194,6 +196,75 @@ async def try_rule_draft(
     return _trial_out(trial)
 
 
+def _steps_out(definition: authored_rules.Definition) -> list[S.PublishedStepOut]:
+    """A workflow as a reader sees it, rendered from the parsed definition.
+
+    Through the parser rather than off the JSON, so what the auditor approves
+    in the preview and what the register shows afterwards are the same thing
+    read the same way - the discipline the compiled spec already follows.
+    """
+    asking = {key: getattr(q, "asking", "") for key, q in authored_rules.questions().items()}
+    steps: list[S.PublishedStepOut] = []
+    for step in definition.steps:
+        says = ""
+        if step.capability is authored_rules.Capability.DETERMINISTIC_MEASURE:
+            try:
+                says = Probe.from_json({**step.spec, "dataset": step.dataset.value}).describe()
+            except SpecError as error:  # pragma: no cover - read_definition parsed it already
+                says = f"Cannot be read back: {error}"
+        steps.append(
+            S.PublishedStepOut(
+                id=step.id,
+                capability=step.capability.value,
+                dataset=step.dataset.value,
+                depends_on=list(step.depends_on),
+                gate=step.gate,
+                gate_asks=asking.get(step.gate, ""),
+                says=says,
+            )
+        )
+    return steps
+
+
+def _workflow_out(plan: Plan) -> list[S.PublishedStepOut]:
+    """What would run if this plan were published, or nothing.
+
+    Empty where the check did not compile into a measurement - the plan says
+    why, and a workflow drawn for a check that cannot run would be the screen
+    claiming more than the reading found.
+    """
+    if plan.probe is None or plan.dataset is None:
+        return []
+    try:
+        return _steps_out(authored_rules.workflow_for(plan.probe, plan.dataset))
+    except (ValueError, authored_rules.UnsupportedCapability):
+        return []
+
+
+def _cannot_keep(plan: Plan) -> str:
+    """Why an approval is not offered, where the reading itself was fine.
+
+    One case, and it is the one nothing else on the screen covers. A semantic
+    check reads, runs, and reports real counts - and cannot be kept, because
+    driving the classifier from an authored rule is a capability the platform
+    *has* and the rule builder cannot reach. A screen that showed the figures
+    and then an inert button would be silent about the one thing the auditor
+    needs to know, and one that said "run it first" would be wrong about a
+    check they had just watched run.
+
+    Everything else is already said: NOT_READ and NOT_EXPRESSIBLE each have
+    their own banner, carrying the reason the reading gave.
+    """
+    if plan.probe is not None or plan.answer is not Answer.SEMANTIC:
+        return ""
+    # The registry's own sentence, not a second copy of it: a screen explaining
+    # the gap in its own words would go on explaining it after the gap closed.
+    return (
+        f"This check turns on {authored_rules.NOT_YET_COMPOSABLE['SEMANTIC_CLASSIFICATION']}. "
+        "The reading above is real and so are its counts. There is nothing to keep yet."
+    )
+
+
 def _published_out(record) -> S.PublishedRuleOut:
     """A stored rule as the register shows it.
 
@@ -202,32 +273,13 @@ def _published_out(record) -> S.PublishedRuleOut:
     already follows in rendering the spec from the parsed probe rather than
     from the words for it.
     """
-    steps: list[S.PublishedStepOut] = []
     try:
-        definition = authored_rules.read_definition(record.definition)
+        steps = _steps_out(authored_rules.read_definition(record.definition))
     except (ValueError, authored_rules.UnsupportedCapability) as error:
         # A stored definition this build cannot read. Said, not hidden: the
         # rule is live on the cases that hold it and a register that omitted it
         # would be a register nobody could use to find out why.
         steps = [S.PublishedStepOut(id="", capability="", dataset="", says=f"Cannot be read back: {error}")]
-    else:
-        for step in definition.steps:
-            says = ""
-            if step.capability is authored_rules.Capability.DETERMINISTIC_MEASURE:
-                try:
-                    says = Probe.from_json({**step.spec, "dataset": step.dataset.value}).describe()
-                except SpecError as error:  # pragma: no cover - read_definition already parsed it
-                    says = f"Cannot be read back: {error}"
-            steps.append(
-                S.PublishedStepOut(
-                    id=step.id,
-                    capability=step.capability.value,
-                    dataset=step.dataset.value,
-                    depends_on=list(step.depends_on),
-                    gate=step.gate,
-                    says=says,
-                )
-            )
 
     trial = record.trial or {}
     return S.PublishedRuleOut(

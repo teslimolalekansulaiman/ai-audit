@@ -17,9 +17,11 @@ import { FAMILY_CHOICES, OUTCOME_CHOICES, type RuleDraft } from './newRuleDraft'
  * What the form is for is the *question*. Which population, what has to be
  * true of it, what settles it when it is not, and what should happen then.
  * Submitting reads it into a plan and shows that plan back - the compiled spec
- * in its own words, and what it did on a file the auditor already holds - so
- * what gets approved is a result rather than a sentence. Keeping an approved
- * check is the step after this one, and the panel says so.
+ * in its own words, the workflow that would execute it, and what that workflow
+ * did on a file the auditor already holds - so what gets approved is a result
+ * rather than a sentence. The auditor approves that workflow or sends it back;
+ * they do not assemble it, because a step they had edited here would be a step
+ * nothing had validated.
  *
  * Two things it refuses to do, both for the same reason. It does not offer a
  * document the platform cannot read, because a rule written against one could
@@ -133,6 +135,8 @@ export function NewRuleModal({ documents, officer, draft, onChange, onClose }: N
             plan={preview.plan}
             trial={preview.trial}
             cases={preview.cases}
+            workflow={preview.workflow}
+            cannotKeep={preview.cannotKeep}
             labelOf={labelOf}
             onBack={() => setPreview(null)}
             onClose={onClose}

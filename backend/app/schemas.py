@@ -571,10 +571,38 @@ class RuleTrialOut(BaseModel):
     note: str = ""
 
 
+class PublishedStepOut(BaseModel):
+    """One step of a published rule, as the register shows it."""
+
+    id: str
+    capability: str
+    dataset: str
+    depends_on: list[str] = []
+    gate: str = ""
+    #: What the gate's question asks, in its own words. Carried beside the key
+    #: because a screen showing "TB-ROLE" is showing an auditor a handle, and
+    #: a handle is not something they can agree or disagree with.
+    gate_asks: str = ""
+    says: str = ""
+
+
 class RulePreviewOut(BaseModel):
     """The plan, the state it starts in, and the cases it could be tried on."""
 
     plan: RulePlanOut
+    #: What would run, step by step, if this were published.
+    #:
+    #: Shown so the auditor approves a workflow rather than a sentence about
+    #: one - the same discipline the compiled spec already follows. Empty where
+    #: the check could not be composed, which the plan says why.
+    workflow: list[PublishedStepOut] = []
+    #: Why an approval is not offered, where the reading itself was sound.
+    #:
+    #: The semantic check, and only it: it reads, runs, and reports real counts,
+    #: and cannot be kept because driving the classifier from an authored rule
+    #: is a capability the platform has and the rule builder cannot reach. The
+    #: other two unapprovable answers carry their own reason already.
+    cannot_keep: str = ""
     #: Always NOT_TRIED here. It is carried rather than left to the client to
     #: assume, so "read and never run" is a state the API states.
     trial: RuleTrialOut
@@ -625,17 +653,6 @@ class RulePublishIn(BaseModel):
     outcome: str = ""
     #: Set to revise an existing rule. Absent publishes a new one.
     code: str = ""
-
-
-class PublishedStepOut(BaseModel):
-    """One step of a published rule, as the register shows it."""
-
-    id: str
-    capability: str
-    dataset: str
-    depends_on: list[str] = []
-    gate: str = ""
-    says: str = ""
 
 
 class PublishedRuleOut(BaseModel):

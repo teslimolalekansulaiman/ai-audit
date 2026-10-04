@@ -908,3 +908,347 @@ class TestAskingForWhatWouldSettleIt:
         )
 
         assert asked == ()
+
+
+class TestTheWorkflowIsProposedWhole:
+    """The interpreter composes the workflow; the auditor takes it or sends it back.
+
+    The alternative was a form of steps for the auditor to assemble, and it was
+    the wrong half of the work to hand them. An auditor who knew which
+    capability executes a measurement over `account_role`, and that it has to
+    wait for a classification, would not have needed the rule builder; one who
+    did not would compose a workflow that compiles, publishes, and quietly
+    reports a clean zero for ever. So the proposal is whole and it is not
+    editable, and what makes that honest rather than opaque is that the thing
+    shown is the thing stored - rendered from the definition, through the same
+    parser the register reads it back with.
+
+    The gate is the part that could not be guessed, and is not. It is read off
+    what the measurement touches: a field only a settled decision produces
+    means the step waits for that decision. Nothing is inferred and no model is
+    asked, which is why the map below is a fact about the vocabulary rather
+    than an opinion about the rule.
+    """
+
+    def test_a_plain_measurement_waits_for_nothing(self):
+        """Most measurements read columns the file states. A gate nobody needs
+        would hold a rule for ever behind a decision about something else."""
+        assert authored_rules.gate_for(Probe.from_json(SPEC)) == ""
+
+    def test_a_measurement_reading_a_decision_waits_for_it(self):
+        """`account_role` is empty until somebody classifies the chart. Run
+        first, this matches no rows and reports a clean zero - the false pass
+        the whole engine is built to refuse, arrived at by arithmetic."""
+        assert authored_rules.gate_for(Probe.from_json(GATED_SPEC)) == "TB-ROLE"
+
+    def test_the_gate_it_names_is_a_question_the_platform_actually_asks(self):
+        """Read against the questions themselves, so the map cannot name one
+        that was renamed or dropped - which would publish rules that wait for
+        an answer nothing will ever give."""
+        asked = authored_rules.questions()
+
+        for field, gate in authored_rules._SETTLED_BY.items():
+            assert gate in asked, f"{field} waits for {gate}, which nothing asks"
+
+    def test_and_the_field_it_keys_on_is_one_a_measurement_can_read(self):
+        """The other half, and the quieter failure. A key that is not a field
+        in the probe vocabulary - a typo, or a field renamed since - matches
+        nothing a measurement ever touches, so the gate silently never fires
+        and the rule it should have held publishes and reports a clean zero.
+        Both halves of a closed list have to be checked or it is not closed."""
+        vocabulary = {field.value for field in ProbeField}
+
+        for field in authored_rules._SETTLED_BY:
+            assert field in vocabulary, f"{field} is not a field any measurement can read"
+
+    def test_the_list_is_closed_and_the_code_says_so(self):
+        """It is one entry, and the day a second field becomes reading-derived
+        it must be added or the rule reading it gets no gate. An
+        incompleteness that is declared is a limitation; a silent one is the
+        false pass this engine exists to refuse."""
+        import pathlib
+
+        source = pathlib.Path("app/investigation/authored_rules.py").read_text(encoding="utf-8")
+        declared = source[: source.index("_SETTLED_BY: dict[str, str]")]
+
+        assert "It is a closed list, and it says so." in declared
+        assert "report a clean zero" in declared
+
+    def test_a_measurement_grouping_by_a_decision_waits_too(self):
+        """Not only the filter. Counting distinct `account_role` values reads
+        the same decision, and a gate looking only at `where` would miss it -
+        which is how a rule comes to be published that counts nothing."""
+        grouped = Probe.from_json(
+            {
+                **GATED_SPEC,
+                "where": [],
+                "measure": None,
+                "shape": ProbeShape.DISTINCT.value,
+                "group_by": ProbeField.ACCOUNT_ROLE.value,
+            }
+        )
+
+        assert authored_rules.gate_for(grouped) == "TB-ROLE"
+
+    def test_the_workflow_carries_the_gate_it_derived(self):
+        plan = authored_rules.workflow_for(Probe.from_json(GATED_SPEC), DatasetKind.TRIAL_BALANCE)
+
+        assert [step.gate for step in plan.steps] == ["TB-ROLE"]
+
+    def test_and_one_step_is_still_a_workflow(self):
+        """Shaped as a list from the first row, so the second kind of step
+        needs no migration of the rules already live."""
+        plan = authored_rules.workflow_for(Probe.from_json(SPEC), DatasetKind.PURCHASE_REGISTER)
+
+        assert len(plan.steps) == 1
+        assert plan.steps[0].capability is Capability.DETERMINISTIC_MEASURE
+        assert plan.documents == (DatasetKind.PURCHASE_REGISTER,)
+
+
+class TestWhatIsApprovedIsWhatIsStored:
+    """The preview's workflow and the register's are the same read.
+
+    A screen that described the workflow in its own words could drift from the
+    definition, and if it did, what the auditor approved was the description.
+    Both sides go through ``_steps_out``, so this is a property of the code and
+    the tests below are what stops the shortcut coming back.
+    """
+
+    def _out(self, probe: dict, dataset: DatasetKind):
+        from app.routers import rules as router
+
+        return router._workflow_out(self._plan(Probe.from_json(probe), dataset))
+
+    def test_the_preview_says_what_would_run(self):
+        steps = self._out(SPEC, DatasetKind.PURCHASE_REGISTER)
+
+        assert [s.capability for s in steps] == [Capability.DETERMINISTIC_MEASURE.value]
+        assert steps[0].dataset == DatasetKind.PURCHASE_REGISTER.value
+        # The spec read back from the parsed probe, not a sentence about it.
+        assert steps[0].says == Probe.from_json(SPEC).describe()
+
+    def test_a_check_that_compiled_into_nothing_proposes_no_workflow(self):
+        """Rather than a step drawn for a check that cannot run, which would be
+        the screen claiming more than the reading found. The plan says why."""
+        from app.ai.rule_builder import Answer, Plan
+        from app.routers import rules as router
+
+        unread = Plan(answer=Answer.NOT_READ, understood="", dataset=None, probe=None)
+
+        assert router._workflow_out(unread) == []
+
+    def test_the_gate_arrives_as_a_question_and_not_as_a_handle(self):
+        """`TB-ROLE` is a key. An auditor cannot agree or disagree with a key,
+        so what the question asks is carried beside it."""
+        steps = self._out(GATED_SPEC, DatasetKind.TRIAL_BALANCE)
+
+        assert steps[0].gate == "TB-ROLE"
+        assert steps[0].gate_asks
+        assert steps[0].gate_asks == authored_rules.questions()["TB-ROLE"].asking
+
+    async def test_the_preview_proposes_the_same_steps_the_register_shows(self, client):
+        """Published from the preview's single-step shortcut, and read back by
+        the register: the two renderings must agree field for field, because
+        the auditor approved the first and the engine runs the second."""
+        from app.routers import rules as router
+
+        proposed = router._workflow_out(self._plan(Probe.from_json(SPEC), DatasetKind.PURCHASE_REGISTER))
+        made = await client.post(
+            "/api/rules/published",
+            json={
+                "name": "Purchases over the threshold",
+                "what_should_be_checked": "Everything on the register.",
+                "document": DatasetKind.PURCHASE_REGISTER.value,
+                "probe": SPEC,
+                "trial": TRIED,
+            },
+        )
+
+        assert made.status_code == 201, made.text
+        assert made.json()["steps"] == [step.model_dump() for step in proposed]
+
+    def _plan(self, probe: Probe, dataset: DatasetKind):
+        from app.ai.rule_builder import Answer, Plan
+
+        return Plan(answer=Answer.DETERMINISTIC, understood="", dataset=dataset, probe=probe)
+
+    async def test_a_draft_nothing_read_comes_back_with_no_workflow(self, client):
+        """The suite configures no model, so this is the path a test run takes.
+        A workflow drawn anyway would be a screen offering an approval of
+        something nothing had read."""
+        response = await client.post(
+            "/api/rules/drafts/read",
+            json={
+                "name": "Zero rated sales without an export document",
+                "what_should_be_checked": "Any sale at zero per cent to a local customer.",
+                "documents": [DatasetKind.SALES_REGISTER.value],
+            },
+        )
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["plan"]["answer"] == "NOT_READ"
+        assert body["workflow"] == []
+
+
+class TestTheScreenApprovesTheWorkflow:
+    """The form's half of it, read off the source.
+
+    There is no frontend test runner here, so these read the components the way
+    the rest of the suite reads a panel: what matters is not how the markup
+    looks but that the screen is wired to the three things the store needs -
+    the proposal, the approval, and the refusal to approve something unrun.
+    """
+
+    def _source(self, name: str) -> str:
+        import pathlib
+
+        return pathlib.Path(f"../frontend/src/components/{name}").read_text(encoding="utf-8")
+
+    def test_the_preview_renders_the_workflow_it_was_given(self):
+        """Not a sentence it composed. The steps arrive from the endpoint, so
+        what is on the screen is what the definition would store."""
+        source = self._source("NewRulePreview.tsx")
+
+        assert "workflow: RuleStep[]" in source
+        assert "<Workflow steps={workflow}" in source
+
+    def test_nothing_on_the_screen_edits_a_step(self):
+        """An auditor who could rewrite a step would be approving a workflow
+        nothing had validated - and the gate is the part they would remove."""
+        source = self._source("NewRulePreview.tsx")
+        workflow = source[source.index("function Workflow(") : source.index("/** What was kept")]
+
+        for editable in ("<input", "<select", "<textarea", "contentEditable", "onChange"):
+            assert editable not in workflow, editable
+
+    def test_approving_publishes_and_sending_it_back_does_not(self):
+        source = self._source("NewRulePreview.tsx")
+
+        assert "publishRule(draft, plan, result)" in source
+        assert "Approve this workflow" in source
+        assert "Send it back" in source
+
+    def test_there_is_no_approve_button_where_there_is_no_workflow(self):
+        """A disabled Approve beside a banner saying nothing read the check is
+        a control for an action that does not exist. Sending it back is the
+        only thing left, and the button says that instead."""
+        source = self._source("NewRulePreview.tsx")
+
+        assert "{workflow.length ? 'Send it back' : 'Edit the wording'}" in source
+        # The Approve button sits inside a guard on there being a workflow,
+        # asserted without pinning the indentation JSX happens to have today.
+        reject = source.index("'Send it back' : 'Edit the wording'")
+        approve = source.index("Approve this workflow", reject)
+        assert "workflow.length ? (" in source[reject:approve]
+
+    def test_the_button_is_refused_for_a_rule_nothing_has_run(self):
+        """The same condition the store enforces, enforced where the auditor
+        can see why - a disabled button beside the sentence that says what to
+        do about it, rather than a 409 after they press it."""
+        source = self._source("NewRulePreview.tsx")
+
+        assert "disabled={keeping || !result.ran || workflow.length === 0}" in source
+        assert "A rule approved having never run is the one thing the store refuses." in source
+
+    def test_the_gate_is_shown_as_the_question_it_asks(self):
+        """`gateAsks`, not `gate`. A key on the screen is a handle an auditor
+        cannot argue with, and arguing with it is the whole point of showing
+        them the workflow."""
+        source = self._source("NewRulePreview.tsx")
+
+        assert "step.gateAsks" in source
+
+    def test_the_screen_no_longer_says_keeping_it_is_unconnected(self):
+        """It said so honestly while it was true. Left standing afterwards it
+        would be the screen telling an auditor their approval did nothing."""
+        source = self._source("NewRulePreview.tsx")
+
+        assert "the one step not connected yet" not in source
+        assert "No rule has been created" not in source
+
+
+class TestAReadingThatCannotBeKept:
+    """The one answer that reads, runs, counts, and still cannot be stored.
+
+    A semantic check is not a check the platform cannot do - it is how
+    purchases, deposits and the chart of accounts are already classified. What
+    it cannot do is let an authored rule drive that, and the two are different
+    answers that send the auditor somewhere different. So the screen is given
+    the reason rather than an inert button beside real figures, and rather than
+    "run it first" about a check they had just watched run.
+
+    The sentence comes from ``NOT_YET_COMPOSABLE`` itself, which is what stops
+    a second copy of it going on explaining the gap after the gap has closed.
+    """
+
+    def _semantic(self):
+        from app.ai.criteria import Criteria
+        from app.ai.rule_builder import Answer, Plan
+
+        return Plan(
+            answer=Answer.SEMANTIC,
+            understood="Read each description.",
+            dataset=DatasetKind.PURCHASE_REGISTER,
+            criteria=Criteria(label="Hospitality", obligation="", criteria="It is hospitality."),
+        )
+
+    def test_a_semantic_check_is_told_why_not(self):
+        from app.routers import rules as router
+
+        why = router._cannot_keep(self._semantic())
+
+        assert why
+        assert authored_rules.NOT_YET_COMPOSABLE["SEMANTIC_CLASSIFICATION"] in why
+
+    def test_it_says_the_platform_can_do_it_and_the_rule_builder_cannot(self):
+        """Not "this platform cannot classify descriptions", which is false and
+        would send an auditor to ask for a feature that shipped."""
+        from app.routers import rules as router
+
+        why = router._cannot_keep(self._semantic())
+
+        assert "The platform does this" in why
+        assert "a rule an auditor writes cannot yet drive it" in why
+
+    def test_and_it_does_not_call_the_reading_wrong(self):
+        from app.routers import rules as router
+
+        assert "real" in router._cannot_keep(self._semantic())
+
+    def test_a_measurement_is_told_nothing_of_the_kind(self):
+        """It can be kept, so a sentence about why it cannot would be the
+        screen refusing an approval it is about to offer."""
+        from app.ai.rule_builder import Answer, Plan
+        from app.routers import rules as router
+
+        measurable = Plan(
+            answer=Answer.DETERMINISTIC,
+            understood="Sum the register.",
+            dataset=DatasetKind.PURCHASE_REGISTER,
+            probe=Probe.from_json(SPEC),
+        )
+
+        assert router._cannot_keep(measurable) == ""
+
+    def test_nor_is_a_check_that_already_carries_its_own_reason(self):
+        """NOT_READ and NOT_EXPRESSIBLE each have a banner holding the reason
+        the reading gave. A second sentence here would be the screen saying it
+        twice, and the two could disagree."""
+        from app.ai.rule_builder import Answer, Missing, Plan
+        from app.routers import rules as router
+
+        for answer, missing in ((Answer.NOT_READ, None), (Answer.NOT_EXPRESSIBLE, Missing.NO_TEST)):
+            plan = Plan(answer=answer, reason="Because.", missing=missing)
+            assert router._cannot_keep(plan) == "", answer
+
+    def test_the_screen_shows_it_and_tests_that_before_the_trial(self):
+        """The footer picks its sentence on the workflow being empty *before*
+        it picks on the trial, because a semantic check has run - so a chain
+        ordered the other way would tell the auditor to run what they ran."""
+        import pathlib
+
+        source = pathlib.Path("../frontend/src/components/NewRulePreview.tsx").read_text(encoding="utf-8")
+
+        assert "{cannotKeep ? <CannotBeKept why={cannotKeep} /> : null}" in source
+        assert source.index("workflow.length === 0") < source.index("Run it on a file first")

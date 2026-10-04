@@ -61,9 +61,14 @@ __all__ = [
     "UnsupportedCapability",
     "applicable_to",
     "current",
+    "gate_for",
     "materialise",
+    "next_code",
     "publish",
+    "questions",
     "read_definition",
+    "register",
+    "workflow_for",
 ]
 
 
@@ -595,3 +600,72 @@ async def ask_for_what_would_settle_it(
         )
         asked.append(kind.value)
     return tuple(asked)
+
+
+#: Fields no document states, that only a settled decision produces.
+#:
+#: A trial balance states a code, a name and figures. Which of those accounts
+#: holds the revenue is nowhere in the file - it is what an auditor confirmed,
+#: and `account_role` on a row is that confirmation and nothing else. So a
+#: measurement reading this field reads a decision, and running it before the
+#: decision is made does not fail: it matches no rows and reports a clean zero.
+#:
+#: Which makes the gate derivable rather than guessed. The planner does not
+#: decide that a rule needs a confirmation - it reads which fields the
+#: measurement touches and finds that one of them is produced by a question.
+#: Nothing is inferred and no model is asked; the map is a fact about the
+#: vocabulary.
+#:
+#: It is a closed list, and it says so. One entry is every field in the probe
+#: vocabulary whose value a reading writes *today*; a field that becomes
+#: reading-derived later and is not added here gets no gate, and a rule reading
+#: it would publish, run, match nothing and report a clean zero. That is why
+#: there is no fallback and no guess: both halves are checked - a key that is
+#: not a field in the vocabulary and a value that is not a question the
+#: platform asks are each a dead entry that would silently never fire, and
+#: ``tests/test_a_rule_the_next_case_also_gets.py`` fails on either.
+#:
+#: Keyed by the field's spec name rather than by :class:`ProbeField`, because
+#: the gate is read off the stored spec and that is the name a stored spec
+#: carries.
+_SETTLED_BY: dict[str, str] = {"account_role": "TB-ROLE"}
+
+
+def gate_for(probe: Probe) -> str:
+    """The question a measurement needs settled, where it reads one.
+
+    Empty for the ordinary measurement over columns a file states, which is
+    most of them - and a gate nobody needs would hold a rule for ever behind a
+    decision that has nothing to do with it.
+    """
+    touched = {f.value for f in (probe.measure, probe.group_by) if f is not None}
+    touched |= {condition.field.value for condition in probe.where}
+    for name in sorted(touched):
+        question = _SETTLED_BY.get(name)
+        if question is not None:
+            return question
+    return ""
+
+
+def workflow_for(probe: Probe, dataset: DatasetKind) -> Definition:
+    """The workflow one compiled measurement becomes.
+
+    One step today, because one measurement is one step - and the gate, where
+    the measurement reads something an auditor has to settle first. A rule
+    needing a classification *this platform does not already run* is a rule the
+    planner cannot compose, and :class:`UnsupportedCapability` is what says so
+    rather than a workflow that would decline for ever.
+    """
+    return read_definition(
+        {
+            "steps": [
+                {
+                    "id": "measure",
+                    "capability": Capability.DETERMINISTIC_MEASURE.value,
+                    "dataset": dataset.value,
+                    "spec": probe.to_json(),
+                    "gate": gate_for(probe),
+                }
+            ]
+        }
+    )
