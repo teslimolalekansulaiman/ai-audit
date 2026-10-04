@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api } from '../lib/api'
+import { api, type PublishedRule, readPublishedRules } from '../lib/api'
 import { investigationApi } from '../investigation/api'
 import type { CheckBasis } from '../investigation/types'
 import { RegulatoryBasis } from './investigation/RegulatoryBasis'
@@ -63,6 +63,25 @@ export function ValidationRulesPage({ officer }: ValidationRulesPageProps) {
   const [bases, setBases] = useState<Map<string, CheckBasis>>(new Map())
   const [establishing, setEstablishing] = useState(false)
   const established = [...bases.values()].filter((basis) => basis.established).length
+  /* The rules authored here, so approving one has a visible consequence. A
+     plain read of the store - no model, no case - which is why it may run on
+     page load where establishing a basis may not. */
+  const [authored, setAuthored] = useState<PublishedRule[]>([])
+
+  const loadAuthored = useCallback(
+    () =>
+      readPublishedRules()
+        .then(setAuthored)
+        .catch(() => {
+          /* The catalogue above is the page. A store that could not be read
+             shows no authored rules, which is what none looks like - and is
+             wrong in the safe direction: it understates what the platform
+             holds rather than claiming a rule that is not there. */
+        }),
+    [],
+  )
+
+  useEffect(() => { void loadAuthored() }, [loadAuthored])
 
   const loadBases = useCallback(
     () =>
@@ -108,6 +127,9 @@ export function ValidationRulesPage({ officer }: ValidationRulesPageProps) {
   const documentChoices = (families?.[0]?.groups ?? [])
     .filter((group) => group.documentKind)
     .map((group) => ({ value: group.documentKind, label: group.label }))
+
+  const labelOfDocument = (value: string) =>
+    documentChoices.find((choice) => choice.value === value)?.label ?? value
 
   const firstWithChecks = shown?.groups.find((group) => group.rules.length > 0)?.documentKind
   const isOpen = (group: ValidationRuleGroup) =>
@@ -225,6 +247,10 @@ export function ValidationRulesPage({ officer }: ValidationRulesPageProps) {
             </div>
           </div>
 
+          {authored.length ? (
+            <RulesWrittenHere rules={authored} labelOf={labelOfDocument} />
+          ) : null}
+
           <p className="mt-5 text-xs leading-relaxed text-slate-500">
             Anything else an auditor attaches — contracts, export documentation, payment evidence
             and the rest — is held against the case and read by a person. No deterministic check
@@ -241,10 +267,86 @@ export function ValidationRulesPage({ officer }: ValidationRulesPageProps) {
           officer={officer}
           draft={draft}
           onChange={setDraft}
-          onClose={() => setWriting(false)}
+          onClose={() => {
+            setWriting(false)
+            // An approval inside the dialog is a row in the store, and the
+            // list below has to show it without a reload of the page.
+            void loadAuthored()
+          }}
         />
       ) : null}
     </div>
+  )
+}
+
+/**
+ * The rules this office wrote, and what each of them runs.
+ *
+ * Listed apart from the catalogue above rather than mixed into it, because
+ * they are a different kind of thing and the difference matters to whoever is
+ * reading. The twenty-seven above come from the schedule and are the same on
+ * every installation; these were authored here, carry a version, and run only
+ * where a case holds what they read. Folding them into the tabs would make an
+ * authored check indistinguishable from one the schedule states.
+ *
+ * It exists so that approving a rule has a visible consequence. Without it an
+ * auditor approves a workflow, the dialog closes, and the only evidence it
+ * took is the next round on some other case.
+ */
+function RulesWrittenHere({
+  rules, labelOf,
+}: { rules: PublishedRule[]; labelOf: (value: string) => string }) {
+  return (
+    <section className="mt-6">
+      <h2 className="text-sm font-semibold text-slate-900">Rules written here</h2>
+      <p className="mt-1 text-xs leading-relaxed text-slate-500">
+        Authored on this installation rather than taken from the schedule, so each carries a
+        version and the trial that justified it. Revising one writes the next version beside it:
+        a case that already ran v1 goes on asking v1&rsquo;s question, which is what stops an edit
+        moving a figure somebody signed off.
+      </p>
+
+      <div className="mt-3 space-y-2">
+        {rules.map((rule) => (
+          <article
+            key={`${rule.code}-v${rule.version}`}
+            className="rounded-xl border border-slate-200 bg-white px-4 py-3"
+          >
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h3 className="text-sm font-medium text-slate-800">{rule.title}</h3>
+              <span className="text-[10px] tracking-wide text-slate-400 uppercase tabular-nums">
+                {rule.code} · v{rule.version}
+                {rule.documents.length ? ` · ${rule.documents.map(labelOf).join(' and ')}` : ''}
+              </span>
+            </div>
+            <p className="mt-1 text-xs leading-relaxed text-slate-600">{rule.question}</p>
+
+            <ol className="mt-2 space-y-1">
+              {rule.steps.map((step, index) => (
+                <li key={step.id} className="text-[11px] leading-relaxed text-slate-500">
+                  <span className="font-medium text-slate-600">{index + 1}.</span> {step.says}
+                  {step.gate ? (
+                    <span className="text-amber-800">
+                      {' '}
+                      Waits for a reading{step.gateAsks ? `: ${step.gateAsks}` : ''}.
+                    </span>
+                  ) : null}
+                </li>
+              ))}
+            </ol>
+
+            <p className="mt-1.5 text-[11px] text-slate-400">
+              {rule.triedOn
+                ? `Tried on ${rule.triedOn} — ${rule.rowsMatched.toLocaleString()} of ${
+                    rule.rowsEvaluated.toLocaleString()
+                  } rows matched.`
+                : 'No trial recorded against this version.'}
+              {rule.publishedBy ? ` Approved by ${rule.publishedBy}.` : ''}
+            </p>
+          </article>
+        ))}
+      </div>
+    </section>
   )
 }
 

@@ -1252,3 +1252,71 @@ class TestAReadingThatCannotBeKept:
 
         assert "{cannotKeep ? <CannotBeKept why={cannotKeep} /> : null}" in source
         assert source.index("workflow.length === 0") < source.index("Run it on a file first")
+
+
+class TestAnApprovedRuleIsVisibleAfterwards:
+    """The last thing a kept rule could not do: be seen.
+
+    An auditor approved a workflow, the dialog closed, and the only evidence
+    it had taken was the next round on some other case. The register endpoint
+    existed and nothing read it.
+
+    Listed apart from the catalogue rather than mixed into it, because they are
+    a different kind of thing and the difference matters to whoever reads it:
+    the schedule's checks are the same on every installation, these were
+    written here, carry a version, and run only where a case holds what they
+    read. Folded into the tabs, an authored check would be indistinguishable
+    from one the schedule states - which is rule 5 read backwards.
+    """
+
+    def _page(self) -> str:
+        import pathlib
+
+        return pathlib.Path("../frontend/src/components/ValidationRulesPage.tsx").read_text(encoding="utf-8")
+
+    def test_the_page_reads_the_store(self):
+        source = self._page()
+
+        assert "readPublishedRules()" in source
+        assert "<RulesWrittenHere rules={authored}" in source
+
+    def test_approving_one_shows_it_without_a_reload(self):
+        """The dialog closing is the only moment the list can be stale, and it
+        is the moment an auditor is looking for what they just approved."""
+        source = self._page()
+        closed = source.index("onClose={() => {")
+
+        assert "void loadAuthored()" in source[closed : closed + 400]
+
+    def test_it_is_listed_apart_from_the_schedule_and_says_which_it_is(self):
+        source = self._page()
+
+        assert "Rules written here" in source
+        assert "Authored on this installation rather than taken from the schedule" in source
+
+    def test_each_one_shows_its_version_and_what_it_runs(self):
+        """A rule without its version is a rule an auditor cannot tell from
+        the one it replaced, and the steps are what it actually does."""
+        source = self._page()
+        panel = source[source.index("function RulesWrittenHere(") :]
+        panel = panel[: panel.index("\n/**", 1)]
+
+        assert "v{rule.version}" in panel
+        assert "rule.steps.map" in panel
+        assert "step.says" in panel
+        assert "step.gateAsks" in panel
+
+    def test_and_the_trial_that_justified_it(self):
+        """Stored with the rule for exactly this: a reader asking why this
+        check exists gets the case it was watched on and what it found."""
+        source = self._page()
+
+        assert "Tried on ${rule.triedOn}" in source
+        assert "No trial recorded against this version." in source
+
+    def test_a_store_that_cannot_be_read_shows_none_rather_than_hiding_the_page(self):
+        """Wrong in the safe direction: it understates what the platform holds
+        rather than claiming a rule that is not there."""
+        source = self._page()
+
+        assert "understates what the platform" in source
