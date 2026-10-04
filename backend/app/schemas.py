@@ -595,6 +595,65 @@ class RuleTrialIn(BaseModel):
     probe: dict | None = None
 
 
+class RulePublishIn(BaseModel):
+    """An authored check, approved and kept for the cases after this one.
+
+    The spec and the trial both arrive as the read and the try handed them
+    back. Both are checked again here: the spec against the probe vocabulary,
+    and the trial against the one condition publishing has - that somebody
+    watched it run.
+    """
+
+    name: str
+    what_should_be_checked: str
+    document: str
+    probe: dict
+    #: What the trial returned, as the try endpoint wrote it. A rule nothing
+    #: ran is refused: approval of a result is the whole of what this step is.
+    trial: dict
+    understood: str = ""
+    regulation: str = ""
+    family: str = ""
+    outcome: str = ""
+    #: Set to revise an existing rule. Absent publishes a new one.
+    code: str = ""
+
+
+class PublishedStepOut(BaseModel):
+    """One step of a published rule, as the register shows it."""
+
+    id: str
+    capability: str
+    dataset: str
+    depends_on: list[str] = []
+    gate: str = ""
+    says: str = ""
+
+
+class PublishedRuleOut(BaseModel):
+    """A published rule: what it is for, and what actually runs."""
+
+    code: str
+    version: int
+    title: str
+    question: str
+    understood: str = ""
+    regulation: str = ""
+    family: str = ""
+    outcome: str = ""
+    documents: list[str] = []
+    steps: list[PublishedStepOut] = []
+    #: The trial that justified it - which case, and what it found there.
+    tried_on: str = ""
+    rows_evaluated: int = 0
+    rows_matched: int = 0
+    published_by: str = ""
+    published_at: str = ""
+    #: Set where a later version has replaced it. A retired version still runs
+    #: on the cases that already hold it.
+    retired: bool = False
+
+
 class ValidationRuleGroupOut(BaseModel):
     """Every check in one family that reads one document type."""
 

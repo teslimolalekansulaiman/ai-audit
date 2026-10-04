@@ -36,7 +36,7 @@ from ..rules.registry import (
     LedgerAccountView,
     LedgerView,
 )
-from . import bank_accounts, receipts, taxpayer_names
+from . import authored_rules, bank_accounts, receipts, taxpayer_names
 from .account_roles import roles_taken
 from .enums import (
     CLEAN_STATUSES,
@@ -904,6 +904,12 @@ async def _run_probes(session: AsyncSession, case_id: uuid.UUID, round_: Investi
     the number reproducible after whatever proposed the question has moved on.
     """
     await _ensure_catalogue_probes(session, case_id)
+    # And the rules an auditor wrote and published. Materialised the same way
+    # and for the same reason - written once per case, so the case keeps the
+    # question as it was asked - which is also what makes a published rule's
+    # version hold: the key carries it, so a case already running v1 is not
+    # moved onto v2 by somebody revising the rule.
+    await authored_rules.materialise(session, case_id)
     accepted = (
         (
             await session.execute(

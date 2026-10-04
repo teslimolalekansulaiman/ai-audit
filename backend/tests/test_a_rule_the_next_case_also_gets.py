@@ -1,0 +1,508 @@
+"""A check an auditor wrote, kept so the audit after this one gets it too.
+
+The builder could read a draft into a plan, compile the measurement into a spec
+its own parser validates, and run it against a real file - so what an auditor
+approved was a result rather than a sentence. Then the plan died with the
+request. ``app/routers/rules.py`` opened with "Nothing here stores anything",
+and the spec the planner built carried ``key: "awaiting-approval"``: shaped for
+a row nothing wrote. An auditor could author a check, watch it work on their own
+file, approve it, and have nothing at all.
+
+Four properties, and each of them is a decision that would look over-built
+without the reason beside it.
+
+**The definition is a workflow while every workflow has one step.** A published
+rule holds ordered steps, each naming the capability that executes it, what it
+reads, what it depends on and what has to be confirmed before the next. One
+kind of step compiles today. Storing that single shape instead would mean
+migrating every live rule the day the second arrives - and a rule whose stored
+form changed underneath it is exactly what versioning exists to prevent.
+
+**A capability the platform cannot compose is refused and named.** Not stored
+and left to decline on every case for ever, and not answered with "this
+platform cannot do that" when the truth is that it can and the rule builder
+cannot reach it yet. Those send an auditor somewhere different.
+
+**A version is a row, and a case keeps the one it got.** The key a case
+materialises carries the version, so a case that ran v1 goes on asking v1's
+question however often it is re-run, and v2 reaches the cases that had not seen
+the rule. Without it, revising a rule moves a figure somebody signed off.
+
+**And nothing is published untried.** The rest of this engine refuses to call a
+check passed when it did not look. A rule approved having never run is the same
+claim one layer up, and it is refused in the same way.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import date
+
+import pytest
+from sqlalchemy import select
+
+from app.domain.documents import DocumentKind
+from app.investigation import authored_rules
+from app.investigation.authored_rules import Capability, UnsupportedCapability
+from app.investigation.enums import DatasetKind, ParseStatus, ProbeOrigin
+from app.investigation.models import CaseProbe, Dataset, PublishedRule
+from app.models import AuditCase, CaseDocument, Taxpayer
+from app.probes.spec import Probe, ProbeField, ProbeShape
+
+pytestmark = pytest.mark.anyio
+
+_NEXT = [0]
+
+#: What the planner compiles a draft into: a measurement over a register.
+SPEC = Probe(
+    key="awaiting-approval",
+    title="A check the auditor wrote",
+    question="Everything on the register.",
+    dataset=DatasetKind.PURCHASE_REGISTER,
+    shape=ProbeShape.SUM,
+    measure=ProbeField.AMOUNT_EXCL_VAT,
+).to_json()
+
+#: A trial that ran, as the try endpoint hands it back. Publishing turns on it.
+TRIED = {"ran": True, "case_number": "VAT-2032-00001", "rows_evaluated": 120, "rows_matched": 3}
+
+
+def _definition(spec: dict | None = None) -> authored_rules.Definition:
+    return authored_rules.read_definition(
+        {
+            "steps": [
+                {
+                    "id": "measure",
+                    "capability": Capability.DETERMINISTIC_MEASURE.value,
+                    "dataset": DatasetKind.PURCHASE_REGISTER.value,
+                    "spec": spec if spec is not None else SPEC,
+                }
+            ]
+        }
+    )
+
+
+async def _publish(session, **rest) -> PublishedRule:
+    return await authored_rules.publish(
+        session,
+        code=rest.pop("code", "AUTH-0001"),
+        title=rest.pop("title", "Purchases over the threshold"),
+        question=rest.pop("question", "Everything on the register."),
+        definition=rest.pop("definition", None) or _definition(),
+        trial=rest.pop("trial", TRIED),
+        **rest,
+    )
+
+
+async def _case(session, *, documents: tuple[DatasetKind, ...] = ()) -> AuditCase:
+    _NEXT[0] += 1
+    serial = _NEXT[0]
+    taxpayer = Taxpayer(
+        name=f"Authored {serial}",
+        tin=f"30099{serial:05d}",
+        vat_number=f"30099{serial:05d}00003",
+        contact_phone="+966500000009",
+        contact_address="Riyadh",
+        email=f"a{serial}@example.test",
+    )
+    session.add(taxpayer)
+    await session.flush()
+    case = AuditCase(
+        case_number=f"VAT-2032-{serial:05d}",
+        taxpayer_id=taxpayer.id,
+        creation_reason="an authored rule",
+        tax_period_from=date(2024, 1, 1),
+        tax_period_to=date(2024, 3, 31),
+        audit_manager="M",
+        audit_supervisor="S",
+        audit_officer="O",
+    )
+    session.add(case)
+    await session.flush()
+    for kind in documents:
+        document = CaseDocument(
+            case_id=case.id,
+            document_kind=DocumentKind.PURCHASE_REGISTER,
+            filename="register.xlsx",
+            content_type="application/vnd.ms-excel",
+            size_bytes=16,
+            sha256=uuid.uuid4().hex,
+            data=b"x",
+        )
+        session.add(document)
+        await session.flush()
+        session.add(
+            Dataset(
+                case_id=case.id,
+                document_id=document.id,
+                kind=kind,
+                version=1,
+                checksum=uuid.uuid4().hex,
+                parse_status=ParseStatus.PARSED,
+                is_current=True,
+            )
+        )
+    await session.flush()
+    return case
+
+
+class TestItIsActuallyKept:
+    async def test_a_published_rule_is_a_row(self, session):
+        """The whole of what was missing. Everything below rests on it."""
+        record = await _publish(session)
+
+        assert record.code == "AUTH-0001"
+        assert record.version == 1
+        assert record.retired_at is None
+        held = await authored_rules.current(session, "AUTH-0001")
+        assert held is not None and held.id == record.id
+
+    async def test_it_keeps_both_halves(self, session):
+        """The business definition an auditor reads, and the thing that runs.
+
+        A store holding only the first is the saved description this was built
+        to stop being; only the second and nobody can say why the rule exists.
+        """
+        record = await _publish(
+            session, understood="Sum the register.", regulation="Article 50", family="Validation"
+        )
+
+        assert record.question and record.understood and record.regulation
+        assert record.definition["steps"][0]["capability"] == Capability.DETERMINISTIC_MEASURE.value
+        assert record.documents == [DatasetKind.PURCHASE_REGISTER.value]
+
+    async def test_and_the_trial_that_justified_it(self, session):
+        record = await _publish(session)
+
+        assert record.trial["case_number"] == "VAT-2032-00001"
+        assert record.trial["rows_evaluated"] == 120
+
+
+class TestNothingIsPublishedUntried:
+    async def test_a_rule_nothing_ran_is_refused(self, session):
+        """The engine's own spine, one layer up: a check that did not look
+        never reports a pass, so a rule nobody watched run is not approved."""
+        with pytest.raises(ValueError, match="has not been run"):
+            await _publish(session, trial={"ran": False})
+
+    async def test_and_so_is_one_with_no_trial_at_all(self, session):
+        with pytest.raises(ValueError, match="has not been run"):
+            await _publish(session, trial=None)
+
+
+class TestAVersionIsARowAndNeverAnEdit:
+    async def test_publishing_a_change_writes_the_next_version(self, session):
+        first = await _publish(session, title="As first written")
+        second = await _publish(session, title="As revised")
+
+        assert (first.version, second.version) == (1, 2)
+        assert first.retired_at is not None
+        assert second.retired_at is None
+
+    async def test_the_earlier_version_is_still_there_to_explain_a_round(self, session):
+        """ "What runs now" and "what ran on that case last quarter" are
+        different questions, and a store that could only answer the first would
+        make a signed-off round unexplainable."""
+        await _publish(session, title="As first written")
+        await _publish(session, title="As revised")
+
+        live = await authored_rules.register(session)
+        everything = await authored_rules.register(session, retired=True)
+
+        assert [r.version for r in live] == [2]
+        assert [r.version for r in everything] == [2, 1]
+
+    async def test_a_case_already_running_a_version_is_not_moved_onto_the_next(self, session):
+        """The guarantee the whole design turns on. An auditor revising a rule
+        must not change a figure somebody has already signed off."""
+        case = await _case(session, documents=(DatasetKind.PURCHASE_REGISTER,))
+        await _publish(session, title="As first written")
+        await authored_rules.materialise(session, case.id)
+
+        await _publish(session, title="As revised")
+        await authored_rules.materialise(session, case.id)
+
+        keys = sorted(
+            (await session.execute(select(CaseProbe.key).where(CaseProbe.case_id == case.id))).scalars()
+        )
+        assert keys == ["AUTH-0001-v1-measure"], keys
+
+    async def test_but_a_case_that_had_not_seen_it_gets_the_new_one(self, session):
+        await _publish(session, title="As first written")
+        await _publish(session, title="As revised")
+        case = await _case(session, documents=(DatasetKind.PURCHASE_REGISTER,))
+
+        await authored_rules.materialise(session, case.id)
+
+        keys = list(
+            (await session.execute(select(CaseProbe.key).where(CaseProbe.case_id == case.id))).scalars()
+        )
+        assert keys == ["AUTH-0001-v2-measure"]
+
+
+class TestItReachesTheCasesItAppliesTo:
+    async def test_a_case_holding_the_document_gets_it(self, session):
+        await _publish(session)
+        case = await _case(session, documents=(DatasetKind.PURCHASE_REGISTER,))
+
+        assert await authored_rules.materialise(session, case.id) == 1
+
+    async def test_a_case_without_it_does_not(self, session):
+        """A rule reading a register the case was never given would decline on
+        every round and report that it could not look - true, and noise on a
+        case that was never going to answer it."""
+        await _publish(session)
+        case = await _case(session, documents=(DatasetKind.SALES_REGISTER,))
+
+        assert await authored_rules.materialise(session, case.id) == 0
+
+    async def test_it_is_written_as_the_auditor_s_own_question(self, session):
+        """The origin reserved for exactly this. A reader checking a clean
+        round is entitled to know which questions were shipped and which an
+        auditor added."""
+        await _publish(session)
+        case = await _case(session, documents=(DatasetKind.PURCHASE_REGISTER,))
+        await authored_rules.materialise(session, case.id)
+
+        probe = (await session.execute(select(CaseProbe).where(CaseProbe.case_id == case.id))).scalar_one()
+        assert probe.origin is ProbeOrigin.AUDITOR
+        assert probe.spec["key"] == "AUTH-0001-v1-measure"
+
+    async def test_and_what_is_stored_is_what_executes(self, session):
+        """Read back through the parser, not the words for it. The probe runner
+        takes this spec and nothing rebuilds it from the rule's description."""
+        await _publish(session)
+        case = await _case(session, documents=(DatasetKind.PURCHASE_REGISTER,))
+        await authored_rules.materialise(session, case.id)
+
+        probe = (await session.execute(select(CaseProbe).where(CaseProbe.case_id == case.id))).scalar_one()
+        assert Probe.from_json(probe.spec).describe()
+
+    async def test_materialising_twice_writes_once(self, session):
+        case = await _case(session, documents=(DatasetKind.PURCHASE_REGISTER,))
+        await _publish(session)
+
+        assert await authored_rules.materialise(session, case.id) == 1
+        assert await authored_rules.materialise(session, case.id) == 0
+
+
+class TestACapabilityThatCannotBeComposedIsNamed:
+    def test_a_capability_the_platform_has_but_cannot_drive_says_so(self):
+        """Different from "this platform cannot do that", and it sends an
+        auditor somewhere different: the capability exists, and the rule
+        builder cannot reach it yet."""
+        with pytest.raises(UnsupportedCapability) as raised:
+            _definition_with("SEMANTIC_CLASSIFICATION")
+
+        said = str(raised.value)
+        assert "The platform does this" in said
+        assert "has not been published" in said
+
+    def test_a_capability_nobody_has_says_that_instead(self):
+        with pytest.raises(UnsupportedCapability) as raised:
+            _definition_with("READ_THE_TAXPAYERS_MIND")
+
+        assert "not a capability this platform has" in str(raised.value)
+
+    def test_and_a_measurement_that_will_not_compile_is_refused_before_it_is_stored(self):
+        """Parsed at the moment somebody is reading the refusal, rather than on
+        a case months later with nobody watching."""
+        with pytest.raises(ValueError, match="does not compile"):
+            _definition({"shape": "SUM", "measure": "NOT_A_COLUMN"})
+
+
+def _definition_with(capability: str):
+    return authored_rules.read_definition(
+        {
+            "steps": [
+                {
+                    "id": "step",
+                    "capability": capability,
+                    "dataset": DatasetKind.PURCHASE_REGISTER.value,
+                    "spec": {},
+                }
+            ]
+        }
+    )
+
+
+class TestTheDefinitionIsStepShapedFromTheStart:
+    def test_a_step_carries_what_a_later_one_will_need(self):
+        """Nothing emits a dependency or a gate yet. They are in the stored
+        shape so the rule that eventually has one is the same shape as the
+        rules already published - the alternative is migrating live rules, and
+        a rule whose stored form changed is what versioning exists to prevent."""
+        definition = authored_rules.read_definition(
+            {
+                "steps": [
+                    {
+                        "id": "measure",
+                        "capability": Capability.DETERMINISTIC_MEASURE.value,
+                        "dataset": DatasetKind.PURCHASE_REGISTER.value,
+                        "spec": SPEC,
+                        "depends_on": [],
+                        "gate": "",
+                    }
+                ]
+            }
+        )
+        step = definition.steps[0]
+
+        assert (step.depends_on, step.gate) == ((), "")
+        assert definition.to_json()["steps"][0]["depends_on"] == []
+
+    def test_a_dependency_on_a_step_that_does_not_come_first_is_refused(self):
+        with pytest.raises(ValueError, match="does not come before it"):
+            authored_rules.read_definition(
+                {
+                    "steps": [
+                        {
+                            "id": "measure",
+                            "capability": Capability.DETERMINISTIC_MEASURE.value,
+                            "dataset": DatasetKind.PURCHASE_REGISTER.value,
+                            "spec": SPEC,
+                            "depends_on": ["classify"],
+                        }
+                    ]
+                }
+            )
+
+    def test_the_documents_are_derived_from_the_steps(self):
+        """Never stated beside them, so a definition cannot claim to need a
+        document no step reads - which would make it inapplicable to cases it
+        could have answered."""
+        assert _definition().documents == (DatasetKind.PURCHASE_REGISTER,)
+
+
+class TestThroughTheApi:
+    """The two endpoints an auditor's screen calls, and what they refuse."""
+
+    async def _body(self, **rest) -> dict:
+        body = {
+            "name": "Purchases over the threshold",
+            "what_should_be_checked": "Everything on the register.",
+            "document": DatasetKind.PURCHASE_REGISTER.value,
+            "probe": SPEC,
+            "trial": TRIED,
+            "understood": "Sum the register.",
+            "regulation": "Article 50",
+            "family": "Validation",
+        }
+        body.update(rest)
+        return body
+
+    async def test_publishing_returns_the_rule_and_what_runs(self, client):
+        made = await client.post("/api/rules/published", json=await self._body())
+
+        assert made.status_code == 201, made.text
+        body = made.json()
+        assert body["code"].startswith("AUTH-")
+        assert body["version"] == 1
+        # Read back through the parser rather than off the JSON, so what an
+        # auditor sees in the register is what would execute.
+        assert body["steps"][0]["capability"] == Capability.DETERMINISTIC_MEASURE.value
+        assert body["steps"][0]["says"]
+        assert body["documents"] == [DatasetKind.PURCHASE_REGISTER.value]
+        assert body["tried_on"] == "VAT-2032-00001"
+
+    async def test_it_is_in_the_register_afterwards(self, client):
+        await client.post("/api/rules/published", json=await self._body())
+
+        listed = (await client.get("/api/rules/published")).json()
+
+        assert [r["title"] for r in listed] == ["Purchases over the threshold"]
+
+    async def test_a_rule_nothing_ran_is_refused_with_the_reason(self, client):
+        refused = await client.post("/api/rules/published", json=await self._body(trial={"ran": False}))
+
+        assert refused.status_code == 409
+        assert "has not been run" in refused.json()["detail"]
+
+    async def test_a_measurement_that_will_not_compile_is_refused(self, client):
+        """Parsed a second time here by the same parser, so a spec edited in
+        transit into one naming a column the document does not carry is refused
+        exactly as it would have been in the preview."""
+        refused = await client.post(
+            "/api/rules/published",
+            json=await self._body(probe={**SPEC, "measure": "NOT_A_COLUMN"}),
+        )
+
+        assert refused.status_code == 422
+        assert "cannot be published as written" in refused.json()["detail"]
+
+    async def test_a_second_publish_of_the_same_code_is_the_next_version(self, client):
+        first = (await client.post("/api/rules/published", json=await self._body())).json()
+
+        second = (
+            await client.post(
+                "/api/rules/published",
+                json=await self._body(code=first["code"], name="As revised"),
+            )
+        ).json()
+
+        assert (first["version"], second["version"]) == (1, 2)
+        live = (await client.get("/api/rules/published")).json()
+        assert [r["version"] for r in live] == [2]
+        everything = (await client.get("/api/rules/published?include_retired=true")).json()
+        assert [(r["version"], r["retired"]) for r in everything] == [(2, False), (1, True)]
+
+
+class TestItActuallyRunsOnTheNextCase:
+    """The acceptance criterion, measured through a real round.
+
+    Publishing a rule is worth nothing until a case that never heard of it
+    executes it and records what it found. This is that, end to end: publish
+    through the endpoint, run a round on a case built by the ordinary
+    fixtures, and read the result off the round.
+    """
+
+    async def test_a_case_that_never_saw_the_rule_runs_it_and_records_the_answer(self, client, case_id, pack):
+        from app.investigation.models import InvestigationRound, ProbeResult
+
+        made = await client.post(
+            "/api/rules/published",
+            json={
+                "name": "Everything the purchase register carries",
+                "what_should_be_checked": "Sum the register.",
+                "document": DatasetKind.PURCHASE_REGISTER.value,
+                "probe": SPEC,
+                "trial": TRIED,
+            },
+        )
+        assert made.status_code == 201, made.text
+        code = made.json()["code"]
+
+        from tests.conftest import attach  # the same upload path the app uses
+
+        await attach(client, case_id, "VAT_RETURN", "return.xlsx", pack.vat_return)
+        await attach(client, case_id, "PURCHASE_REGISTER", "purchases.xlsx", pack.purchase_register)
+        ran = await client.post(f"/api/cases/{case_id}/investigation/rounds", json={"trigger": "INITIAL"})
+        assert ran.status_code == 201, ran.text
+
+        from sqlalchemy import select as sa_select
+
+        from app.db import SessionLocal
+
+        async with SessionLocal() as read:
+            probe = (
+                await read.execute(sa_select(CaseProbe).where(CaseProbe.key == f"{code}-v1-measure"))
+            ).scalar_one()
+            round_ = (
+                await read.execute(
+                    sa_select(InvestigationRound)
+                    .where(InvestigationRound.case_id == uuid.UUID(case_id))
+                    .order_by(InvestigationRound.round_number.desc())
+                    .limit(1)
+                )
+            ).scalar_one()
+            result = (
+                await read.execute(
+                    sa_select(ProbeResult).where(
+                        ProbeResult.probe_id == probe.id, ProbeResult.round_id == round_.id
+                    )
+                )
+            ).scalar_one()
+
+        # It ran, over the case's own rows, and the answer is on the round.
+        assert result.rows_evaluated > 0
+        assert result.status.value != "NOT_RUN"

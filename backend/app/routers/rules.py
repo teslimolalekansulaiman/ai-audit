@@ -24,7 +24,8 @@ from ..ai.agents import RuleBuilderAgent
 from ..ai.rule_builder import Answer, Draft, Plan, read_draft
 from ..db import get_session
 from ..domain.documents import DOCUMENT_KIND_LABELS, DocumentKind
-from ..investigation import rule_trial
+from ..identity import Actor
+from ..investigation import authored_rules, rule_trial
 from ..investigation.enums import DatasetKind
 from ..observability import build_traced_llm_service
 from ..probes.spec import Probe, SpecError
@@ -191,3 +192,139 @@ async def try_rule_draft(
 
     trial = await rule_trial.try_it(session, plan, payload.case_id)
     return _trial_out(trial)
+
+
+def _published_out(record) -> S.PublishedRuleOut:
+    """A stored rule as the register shows it.
+
+    The steps are read back through the parser rather than off the JSON, so
+    what a reader sees is what would execute - the same discipline the preview
+    already follows in rendering the spec from the parsed probe rather than
+    from the words for it.
+    """
+    steps: list[S.PublishedStepOut] = []
+    try:
+        definition = authored_rules.read_definition(record.definition)
+    except (ValueError, authored_rules.UnsupportedCapability) as error:
+        # A stored definition this build cannot read. Said, not hidden: the
+        # rule is live on the cases that hold it and a register that omitted it
+        # would be a register nobody could use to find out why.
+        steps = [S.PublishedStepOut(id="", capability="", dataset="", says=f"Cannot be read back: {error}")]
+    else:
+        for step in definition.steps:
+            says = ""
+            if step.capability is authored_rules.Capability.DETERMINISTIC_MEASURE:
+                try:
+                    says = Probe.from_json({**step.spec, "dataset": step.dataset.value}).describe()
+                except SpecError as error:  # pragma: no cover - read_definition already parsed it
+                    says = f"Cannot be read back: {error}"
+            steps.append(
+                S.PublishedStepOut(
+                    id=step.id,
+                    capability=step.capability.value,
+                    dataset=step.dataset.value,
+                    depends_on=list(step.depends_on),
+                    gate=step.gate,
+                    says=says,
+                )
+            )
+
+    trial = record.trial or {}
+    return S.PublishedRuleOut(
+        code=record.code,
+        version=record.version,
+        title=record.title,
+        question=record.question,
+        understood=record.understood,
+        regulation=record.regulation,
+        family=record.family,
+        outcome=record.outcome,
+        documents=list(record.documents or []),
+        steps=steps,
+        tried_on=str(trial.get("case_number") or ""),
+        rows_evaluated=int(trial.get("rows_evaluated") or 0),
+        rows_matched=int(trial.get("rows_matched") or 0),
+        published_by=record.published_by,
+        published_at=record.published_at.isoformat() if record.published_at else "",
+        retired=record.retired_at is not None,
+    )
+
+
+@router.post("/published", response_model=S.PublishedRuleOut, status_code=http_status.HTTP_201_CREATED)
+async def publish_rule(
+    payload: S.RulePublishIn,
+    actor: Actor,
+    session: AsyncSession = Depends(get_session),
+) -> S.PublishedRuleOut:
+    """Keeps an approved check, and makes it the next case's too.
+
+    The step after the preview, and the one the modal has always said was
+    coming. What is stored is both halves: the business definition an auditor
+    reads, and the workflow that executes - steps, each naming the capability
+    that runs it.
+
+    Three refusals, and each is a rule that would otherwise be published and
+    then do nothing useful for ever:
+
+    - a measurement the probe vocabulary will not take, parsed here as it was
+      parsed in the preview, so a spec edited in transit is refused;
+    - a capability no step can execute, named rather than stored;
+    - a rule nothing has run, because approving a result is what this step is.
+    """
+    document = _documents([payload.document])[0]
+    try:
+        definition = authored_rules.read_definition(
+            {
+                "steps": [
+                    {
+                        "id": "measure",
+                        "capability": authored_rules.Capability.DETERMINISTIC_MEASURE.value,
+                        "dataset": document.value,
+                        "spec": payload.probe,
+                    }
+                ]
+            }
+        )
+    except authored_rules.UnsupportedCapability as error:
+        raise HTTPException(
+            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(error)
+        ) from error
+    except ValueError as error:
+        raise HTTPException(
+            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"That rule cannot be published as written: {error}",
+        ) from error
+
+    code = payload.code.strip().upper() or await authored_rules.next_code(session)
+    try:
+        record = await authored_rules.publish(
+            session,
+            code=code,
+            title=payload.name.strip(),
+            question=payload.what_should_be_checked.strip(),
+            definition=definition,
+            understood=payload.understood.strip(),
+            regulation=payload.regulation.strip(),
+            family=payload.family.strip(),
+            outcome=payload.outcome.strip(),
+            trial=payload.trial,
+            published_by=actor,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail=str(error)) from error
+    await session.commit()
+    return _published_out(record)
+
+
+@router.get("/published", response_model=list[S.PublishedRuleOut])
+async def read_published_rules(
+    include_retired: bool = Query(default=False, description="Also return versions a later one replaced"),
+    session: AsyncSession = Depends(get_session),
+) -> list[S.PublishedRuleOut]:
+    """Every authored rule the platform holds, newest version of each first.
+
+    Retired versions are off by default and available on request, because the
+    question "what runs now" and the question "what ran on that case last
+    quarter" are different ones and the second has to be answerable.
+    """
+    return [_published_out(r) for r in await authored_rules.register(session, retired=include_retired)]

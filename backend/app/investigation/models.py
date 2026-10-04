@@ -318,6 +318,65 @@ class CaseProbe(Base):
     created_at: Mapped[datetime] = _now()
 
 
+class PublishedRule(Base):
+    """A check an auditor wrote, kept for every case after the one it was tried on.
+
+    The rule builder could read a draft, compile the measurement, and run it on
+    a real file - and then the plan died with the request. The spec it built
+    even carried ``key: "awaiting-approval"``, shaped for this row and written
+    nowhere. An auditor could author a check, watch it work, approve it, and
+    have nothing the next case could use.
+
+    **A version is a row, and rows are never edited.** Publishing a change
+    writes the next version and retires the one before it. A case materialises
+    a step under a key carrying the version, so a case that ran v1 goes on
+    asking v1's question however often it is re-run and v2 reaches the cases
+    that had not seen the rule - which is what stops an edit moving a figure
+    somebody has already signed off.
+
+    **The definition is a workflow, even while every workflow has one step.**
+    See :mod:`app.investigation.authored_rules`: a stored shape that has to
+    change is a migration of live rules, and the second step kind is coming.
+
+    **And the trial is stored with it.** What makes an approval an approval of
+    a result rather than of a sentence is that somebody watched it run, and the
+    case it ran on is part of the record of why this rule exists.
+    """
+
+    __tablename__ = "published_rules"
+    __table_args__ = (UniqueConstraint("code", "version", name="uq_published_rule_version"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    #: Stable across versions. What a case's probe key is built from.
+    code: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    #: What the auditor said they wanted checked, in their words.
+    question: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: The check restated as the reading took it - what the auditor approved.
+    understood: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: Whatever they cited, verbatim. Never proposed and never completed.
+    regulation: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    family: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    outcome: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+
+    #: The executable half: ordered steps, each naming its capability, what it
+    #: reads, what it depends on and what has to be confirmed before the next.
+    definition: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    #: The datasets its steps read, derived from them. What makes a case
+    #: applicable, denormalised so the question can be asked in one query.
+    documents: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    #: The trial that justified publishing: the case, and what it found there.
+    trial: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+
+    published_by: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    published_at: Mapped[datetime] = _now()
+    #: Set when a later version replaced it. A retired version still executes
+    #: on the cases that already hold it; it simply reaches no new ones.
+    retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class ProbeResult(Base):
     """What one probe measured in one round."""
 
