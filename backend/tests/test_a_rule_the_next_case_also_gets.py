@@ -48,7 +48,15 @@ from app.investigation.authored_rules import Capability, UnsupportedCapability
 from app.investigation.enums import DatasetKind, ParseStatus, ProbeOrigin
 from app.investigation.models import CaseProbe, Dataset, LedgerAccount, PublishedRule
 from app.models import AuditCase, CaseDocument, Taxpayer
-from app.probes.spec import CompareOp, Condition, Probe, ProbeField, ProbeShape
+from app.probes.spec import (
+    CompareOp,
+    Condition,
+    Probe,
+    ProbeField,
+    ProbeShape,
+    Threshold,
+    ThresholdOp,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -763,3 +771,140 @@ class TestTheGateInARealRound:
         assert result.status.value == "NOT_RUN"
         assert result.measured is None
         assert "outstanding" in result.skipped_reason
+
+
+#: A measure that flags on anything, naming the document that would settle it.
+#: The threshold is nothing-above-zero so the trigger is the subject of the
+#: test rather than the arithmetic reaching it.
+ASKING_SPEC = Probe(
+    key="awaiting-approval",
+    title="Revenue the books recorded",
+    question="Sum the period's credits.",
+    dataset=DatasetKind.TRIAL_BALANCE,
+    shape=ProbeShape.SUM,
+    measure=ProbeField.PERIOD_CREDIT,
+    threshold=Threshold(op=ThresholdOp.GT, value=Decimal("0")),
+    needs=(DocumentKind.GENERAL_LEDGER,),
+).to_json()
+
+
+class TestAskingForWhatWouldSettleIt:
+    """The last thing a published rule could not do.
+
+    It could measure, flag, and sit there: the auditor read a figure outside
+    its threshold and the document that would have settled it was not on the
+    case and nobody asked for it.
+
+    The trigger is arithmetic. The step flagged, which is the threshold it was
+    published with; `needs` names what would settle it, which the spec carries;
+    and the case either holds that document or does not, which is a row. No
+    model decides that evidence is insufficient - here it means the thing that
+    would settle it is absent, and that is countable.
+    """
+
+    async def _ran(self, client, session):
+        case = await _case(session, documents=(DatasetKind.TRIAL_BALANCE,))
+        await _accounts(session, case)
+        await session.commit()
+
+        made = await client.post(
+            "/api/rules/published",
+            json={
+                "name": "Revenue the books recorded",
+                "what_should_be_checked": "Sum the period's credits.",
+                "document": DatasetKind.TRIAL_BALANCE.value,
+                "probe": ASKING_SPEC,
+                "trial": TRIED,
+            },
+        )
+        assert made.status_code == 201, made.text
+        ran = await client.post(f"/api/cases/{case.id}/investigation/rounds", json={"trigger": "INITIAL"})
+        assert ran.status_code == 201, ran.text
+        return case
+
+    async def _asked_for(self, client, case) -> list[dict]:
+        """Every item the case's pending request holds for the ledger."""
+        view = (await client.get(f"/api/cases/{case.id}/investigation/evidence")).json()
+        return [
+            item
+            for request in view.get("requests", [])
+            for item in request.get("items", [])
+            if item.get("document_kind") == DocumentKind.GENERAL_LEDGER.value
+        ]
+
+    async def test_a_flagged_rule_asks_for_the_document_that_would_settle_it(self, client, session):
+        case = await self._ran(client, session)
+
+        asked = await self._asked_for(client, case)
+
+        assert asked, "the rule flagged and asked for nothing"
+
+    async def test_the_ask_says_what_measured_and_why(self, client, session):
+        """A bare document name tells the taxpayer nothing about what it is
+        for, and tells the auditor reading the letter a month later nothing
+        about what asked for it."""
+        case = await self._ran(client, session)
+
+        said = " ".join(item["description"] for item in await self._asked_for(client, case))
+
+        assert "outside what the rule allows" in said
+        assert "not on the case" in said
+
+    async def test_nothing_is_sent(self, client, session):
+        """It joins the case's one pending request and waits with every other
+        ask, leaving in the single letter when the review is finished - which
+        is what stops a rule that flags on forty cases sending forty emails."""
+        case = await self._ran(client, session)
+
+        status = (await client.get(f"/api/cases/{case.id}/investigation/review-status")).json()
+        assert status["pending_documents"] >= 1
+
+    async def test_running_the_round_again_asks_once(self, client, session):
+        """A rule re-measuring the same gap every round must not put the
+        sentence into the letter four times."""
+        case = await self._ran(client, session)
+        again = await client.post(f"/api/cases/{case.id}/investigation/rounds", json={"trigger": "ENHANCED"})
+        assert again.status_code == 201, again.text
+
+        assert len(await self._asked_for(client, case)) == 1
+
+    async def test_a_rule_that_did_not_flag_asks_for_nothing(self, session):
+        """The threshold is the whole trigger. A measure inside it has found
+        nothing to ask about."""
+        case = await _case(session, documents=(DatasetKind.TRIAL_BALANCE,))
+
+        asked = await authored_rules.ask_for_what_would_settle_it(
+            session,
+            case.id,
+            probe=Probe.from_json(ASKING_SPEC),
+            flagged=False,
+            measured=Decimal("0"),
+            round_number=1,
+        )
+
+        assert asked == ()
+
+    async def test_and_a_document_already_on_the_case_is_not_asked_for(self, session):
+        """One the auditor can already read. Asking the taxpayer to send it
+        again is how a letter comes to contain items that make its author look
+        as though they had not looked."""
+        case = await _case(session, documents=(DatasetKind.TRIAL_BALANCE,))
+        held = Probe.from_json({**ASKING_SPEC, "needs": [DocumentKind.TRIAL_BALANCE.value]})
+
+        asked = await authored_rules.ask_for_what_would_settle_it(
+            session, case.id, probe=held, flagged=True, measured=Decimal("1"), round_number=1
+        )
+
+        assert asked == ()
+
+    async def test_a_rule_naming_nothing_that_would_settle_it_asks_for_nothing(self, session):
+        """An authored rule need not say what would settle it, and one that
+        does not is not thereby asking for everything."""
+        case = await _case(session, documents=(DatasetKind.TRIAL_BALANCE,))
+        silent = Probe.from_json({**ASKING_SPEC, "needs": []})
+
+        asked = await authored_rules.ask_for_what_would_settle_it(
+            session, case.id, probe=silent, flagged=True, measured=Decimal("1"), round_number=1
+        )
+
+        assert asked == ()

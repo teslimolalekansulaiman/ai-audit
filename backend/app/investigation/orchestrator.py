@@ -959,6 +959,23 @@ async def _run_probes(session: AsyncSession, case_id: uuid.UUID, round_: Investi
             continue
 
         outcome = run_probe(probe, ctx)
+        # A published rule that measured outside its threshold, where what
+        # would settle it is not on the case, asks for it. Only for the rules
+        # an auditor published: a catalogue probe's evidence is the flag
+        # layer's business, and asking twice for one gap is how a letter comes
+        # to repeat itself.
+        if record.origin is ProbeOrigin.AUDITOR:
+            await authored_rules.ask_for_what_would_settle_it(
+                session,
+                case_id,
+                probe=probe,
+                # Converted rather than compared: the runner has its own status
+                # enum and the stored one is built from it the same way two
+                # lines below. `is` across two enums is quietly always False.
+                flagged=ProbeOutcome(outcome.status.value) is ProbeOutcome.FLAGGED,
+                measured=outcome.measured,
+                round_number=round_.round_number,
+            )
         session.add(
             ProbeResult(
                 round_id=round_.id,

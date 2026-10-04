@@ -512,3 +512,86 @@ async def gate_is_open(session: AsyncSession, case_id: uuid.UUID, gate: str) -> 
             "nothing and report a clean zero."
         )
     return True, ""
+
+
+async def ask_for_what_would_settle_it(
+    session: AsyncSession,
+    case_id: uuid.UUID,
+    *,
+    probe: Probe,
+    flagged: bool,
+    measured: object,
+    round_number: int,
+) -> tuple[str, ...]:
+    """Asks the taxpayer for what a flagged step needs and the case has not got.
+
+    The last thing an authored rule could not do. A published rule could
+    measure, flag and sit there: the auditor read a figure outside its
+    threshold, and the document that would have settled it was not on the case
+    and nobody asked for it.
+
+    **The trigger is arithmetic, not judgement.** The step flagged, which is the
+    threshold it was published with; ``needs`` names what would settle it, which
+    the spec carries; and the case either holds that document or does not, which
+    is a row. No model decides that evidence is insufficient - "insufficient"
+    here means the thing that would settle it is absent, and that is countable.
+
+    **Only what is absent.** A document already on the case is one the auditor
+    can read, and asking the taxpayer to send it again is how a letter comes to
+    contain items that make its author look as though they had not looked.
+
+    **And nothing is sent.** The ask joins the case's one pending request and
+    waits there with every other ask on the case, leaving in the single letter
+    when the auditor finishes the review - which is what stops a rule that
+    flags on forty cases sending forty emails. Making the same ask twice is one
+    ask; ``ask_about_flag`` has deduplicated identical items since it was
+    written, so a rule re-measuring the same gap each round adds nothing.
+
+    Returns what it asked for, which is what the round records.
+    """
+    from . import schemas as S
+    from . import service
+    from .enums import AskKind
+    from .ingestion import DOCUMENT_TO_DATASET
+
+    if not flagged or not probe.needs:
+        return ()
+
+    held = set(
+        (
+            await session.execute(
+                select(Dataset.kind).where(Dataset.case_id == case_id, Dataset.is_current.is_(True))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    asked: list[str] = []
+    for kind in probe.needs:
+        dataset = DOCUMENT_TO_DATASET.get(kind)
+        if dataset is not None and dataset in held:
+            continue
+        # What was measured and why that is the question, in the figures the
+        # step actually produced. An auditor reading the letter a month later
+        # can tell what asked for this, and the taxpayer can tell what it is
+        # about - which a bare document name cannot do either of.
+        said = probe.describe()
+        wanted = (
+            f"{said} This came to {measured}, which is outside what the rule allows, and the "
+            "document that would settle it is not on the case."
+        )
+        await service.ask_about_flag(
+            session,
+            case_id,
+            None,
+            S.IssueAskBody(
+                ask_kind=AskKind.DOCUMENT,
+                question=wanted,
+                document_kind=kind,
+                decided_by="",
+                rationale=f"Asked by {probe.title or probe.key}, which measured outside its threshold.",
+            ),
+            round_number,
+        )
+        asked.append(kind.value)
+    return tuple(asked)
