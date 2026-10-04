@@ -304,6 +304,16 @@ class CaseProbe(Base):
     )
     #: The whole spec, frozen. This is what is executed, not the Python object.
     spec: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    #: A reading question whose answers this probe needs before it means
+    #: anything. Empty where it needs none, which is almost all of them.
+    #:
+    #: The gate a published rule's step declares, carried onto the case because
+    #: the case is where it is enforced. A measure over accounts an auditor has
+    #: not classified does not read zero accounts and report a clean zero - it
+    #: does not run, and says which question is holding it. That is the engine's
+    #: own rule about a check that did not look, applied to a check whose input
+    #: is a decision somebody has still to make.
+    waits_for: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     origin: Mapped[ProbeOrigin] = mapped_column(
         SAEnum(ProbeOrigin, name="probe_origin"), nullable=False, default=ProbeOrigin.CATALOGUE
     )

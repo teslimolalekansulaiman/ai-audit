@@ -606,8 +606,16 @@ class RulePublishIn(BaseModel):
 
     name: str
     what_should_be_checked: str
-    document: str
-    probe: dict
+    #: The single-step shortcut the preview produces: one document and one
+    #: measurement. Kept because it is what the screen has, and because a rule
+    #: with one step should not have to be written as a workflow to be saved.
+    document: str = ""
+    probe: dict | None = None
+    #: The workflow, where the rule has more than one step. Each step names the
+    #: capability that runs it, what it reads, what it depends on, and the
+    #: reading question whose answers it needs before it means anything.
+    #: Given instead of ``document``/``probe``, never beside them.
+    steps: list[dict] | None = None
     #: What the trial returned, as the try endpoint wrote it. A rule nothing
     #: ran is refused: approval of a result is the whole of what this step is.
     trial: dict

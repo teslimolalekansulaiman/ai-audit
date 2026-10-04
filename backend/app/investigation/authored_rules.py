@@ -103,6 +103,22 @@ NOT_YET_COMPOSABLE: dict[str, str] = {
 }
 
 
+def questions() -> dict[str, object]:
+    """Every reading question this platform asks, by key.
+
+    What a gate may name. Read from the questions themselves rather than
+    listed here, so a gate cannot name one the platform stopped asking and a
+    question added later is immediately gateable.
+    """
+    from . import readings
+
+    found: dict[str, object] = {}
+    for card in (*readings.rules(), readings.classification()):
+        for question in card.questions:
+            found.setdefault(question.key, question)
+    return found
+
+
 class UnsupportedCapability(Exception):
     """A definition names something no step can execute.
 
@@ -240,6 +256,15 @@ def read_definition(value: dict) -> Definition:
         for other in depends:
             if other not in seen:
                 raise ValueError(f"Step {step_id!r} depends on {other!r}, which does not come before it.")
+        gate = str(raw.get("gate") or "").strip()
+        if gate and gate not in questions():
+            # Named rather than silently ignored. A gate nothing recognises
+            # would let the step run on an input nobody settled, which is the
+            # clean zero the gate exists to prevent.
+            raise ValueError(
+                f"Step {step_id!r} waits on {gate!r}, which is not a question this platform asks. "
+                f"It asks: {', '.join(sorted(questions()))}."
+            )
         steps.append(
             Step(
                 id=step_id,
@@ -247,7 +272,7 @@ def read_definition(value: dict) -> Definition:
                 dataset=dataset,
                 spec=spec,
                 depends_on=depends,
-                gate=str(raw.get("gate") or "").strip(),
+                gate=gate,
             )
         )
     return Definition(steps=tuple(steps))
@@ -424,6 +449,10 @@ async def materialise(session: AsyncSession, case_id: uuid.UUID) -> int:
                     # which is the origin reserved for exactly this.
                     origin=ProbeOrigin.AUDITOR,
                     status=ProbeState.ACCEPTED,
+                    # What has to be settled before this means anything. The
+                    # round enforces it; the case carries it, because the case
+                    # is where the question is settled.
+                    waits_for=step.gate,
                 )
             )
             written += 1
@@ -454,3 +483,32 @@ async def register(session: AsyncSession, *, retired: bool = False) -> list[Publ
     if not retired:
         query = query.where(PublishedRule.retired_at.is_(None))
     return list((await session.execute(query)).scalars().all())
+
+
+async def gate_is_open(session: AsyncSession, case_id: uuid.UUID, gate: str) -> tuple[bool, str]:
+    """Whether the decision a step waits on has been made. And if not, what is left.
+
+    Counted through :func:`app.investigation.readings.outstanding_for`, which is
+    the single place the counting regimes are chosen between - so a gate cannot
+    come to a different answer from the tab badge, the section chip and the
+    round's own pre-flight about whether the same queue is settled.
+
+    A gate naming a question this build no longer asks is closed, and says so.
+    Letting it open would run a measure over an input nobody settled, which is
+    the clean zero the gate exists to prevent.
+    """
+    from . import readings
+
+    question = questions().get(gate)
+    if question is None:
+        return False, f"{gate} is not a question this platform asks, so nothing can settle it."
+
+    waiting = await readings.outstanding_for(session, case_id, question)
+    if waiting:
+        asking = getattr(question, "asking", gate)
+        return False, (
+            f"{waiting} decision(s) are outstanding on {asking.lower()}. This measure reads what "
+            "that settles, so it has not been run: over an unsettled population it would read "
+            "nothing and report a clean zero."
+        )
+    return True, ""

@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import date
+from decimal import Decimal
 
 import pytest
 from sqlalchemy import select
@@ -45,9 +46,9 @@ from app.domain.documents import DocumentKind
 from app.investigation import authored_rules
 from app.investigation.authored_rules import Capability, UnsupportedCapability
 from app.investigation.enums import DatasetKind, ParseStatus, ProbeOrigin
-from app.investigation.models import CaseProbe, Dataset, PublishedRule
+from app.investigation.models import CaseProbe, Dataset, LedgerAccount, PublishedRule
 from app.models import AuditCase, CaseDocument, Taxpayer
-from app.probes.spec import Probe, ProbeField, ProbeShape
+from app.probes.spec import CompareOp, Condition, Probe, ProbeField, ProbeShape
 
 pytestmark = pytest.mark.anyio
 
@@ -506,3 +507,259 @@ class TestItActuallyRunsOnTheNextCase:
         # It ran, over the case's own rows, and the answer is on the round.
         assert result.rows_evaluated > 0
         assert result.status.value != "NOT_RUN"
+
+
+#: A measure that reads what a classification settled: the accounts an auditor
+#: confirmed are revenue. Before they confirm, `account_role` is empty on every
+#: row - so this reads nothing and reports a clean zero, which is the whole
+#: reason the step declares what it waits for.
+GATED_SPEC = Probe(
+    key="awaiting-approval",
+    title="What the books say revenue moved by",
+    question="Sum the accounts confirmed as revenue.",
+    dataset=DatasetKind.TRIAL_BALANCE,
+    shape=ProbeShape.SUM,
+    measure=ProbeField.PERIOD_CREDIT,
+    where=(Condition(field=ProbeField.ACCOUNT_ROLE, op=CompareOp.EQ, value="REVENUE_TRADING"),),
+).to_json()
+
+
+def _gated_steps(gate: str = "TB-ROLE") -> list[dict]:
+    return [
+        {
+            "id": "measure",
+            "capability": Capability.DETERMINISTIC_MEASURE.value,
+            "dataset": DatasetKind.TRIAL_BALANCE.value,
+            "spec": GATED_SPEC,
+            "gate": gate,
+        }
+    ]
+
+
+async def _accounts(session, case: AuditCase) -> None:
+    """A chart with accounts nobody has classified, which is what TB-ROLE asks about."""
+    dataset = (
+        await session.execute(
+            select(Dataset).where(Dataset.case_id == case.id, Dataset.kind == DatasetKind.TRIAL_BALANCE)
+        )
+    ).scalar_one()
+    for index, (code, name) in enumerate(
+        (("411101", "ايرادات مبيعات محلية"), ("511101", "تكلفة البضاعة المباعة")), start=1
+    ):
+        session.add(
+            LedgerAccount(
+                dataset_id=dataset.id,
+                row_number=index,
+                gl_account_code=code,
+                account_name=name,
+                period_debit=Decimal("0.00"),
+                period_credit=Decimal("1000.00"),
+            )
+        )
+    await session.flush()
+
+
+class TestAStepThatWaitsForADecision:
+    """The sequencing the whole workflow shape exists for.
+
+    A measure reading the roles an auditor confirmed cannot run before they
+    confirm them. Not because it would fail - it would succeed, read zero
+    accounts, and report a clean zero, which is the false pass this engine is
+    built to refuse. So the step says what it waits on, and the round enforces
+    it against the same counter the screens use.
+    """
+
+    def test_a_step_can_declare_what_it_waits_for(self):
+        definition = authored_rules.read_definition({"steps": _gated_steps()})
+
+        assert definition.steps[0].gate == "TB-ROLE"
+
+    def test_a_gate_naming_no_question_this_platform_asks_is_refused(self):
+        """Named rather than ignored. A gate nothing recognises would let the
+        step run on an input nobody settled."""
+        with pytest.raises(ValueError, match="not a question this platform asks"):
+            authored_rules.read_definition({"steps": _gated_steps("WHATEVER-YOU-LIKE")})
+
+    def test_and_the_refusal_says_which_questions_there_are(self):
+        with pytest.raises(ValueError, match="TB-ROLE"):
+            authored_rules.read_definition({"steps": _gated_steps("WHATEVER-YOU-LIKE")})
+
+    async def test_the_gate_reaches_the_case(self, session):
+        case = await _case(session, documents=(DatasetKind.TRIAL_BALANCE,))
+        await _publish(session, definition=authored_rules.read_definition({"steps": _gated_steps()}))
+        await authored_rules.materialise(session, case.id)
+
+        probe = (await session.execute(select(CaseProbe).where(CaseProbe.case_id == case.id))).scalar_one()
+        assert probe.waits_for == "TB-ROLE"
+
+    async def test_an_unsettled_question_holds_the_step_and_says_why(self, session):
+        """The reason names the decision, because the auditor is the one who
+        can open it."""
+        case = await _case(session, documents=(DatasetKind.TRIAL_BALANCE,))
+        await _accounts(session, case)
+
+        open_, why = await authored_rules.gate_is_open(session, case.id, "TB-ROLE")
+
+        assert open_ is False
+        assert "outstanding" in why
+        assert "clean zero" in why
+
+    async def test_a_question_with_nothing_outstanding_opens_it(self, session):
+        """Nothing to settle is settled. A case whose trial balance carries no
+        accounts has no classification waiting on anybody, and a gate that
+        stayed shut over an empty queue would hold the rule for ever."""
+        case = await _case(session)
+
+        open_, why = await authored_rules.gate_is_open(session, case.id, "TB-ROLE")
+
+        assert open_ is True
+        assert why == ""
+
+    async def test_a_gate_the_platform_no_longer_asks_stays_shut(self, session):
+        """A rule published against a question since withdrawn. Shut, and said:
+        letting it open would run the measure over an input nobody settled."""
+        case = await _case(session)
+
+        open_, why = await authored_rules.gate_is_open(session, case.id, "A-QUESTION-NOBODY-ASKS")
+
+        assert open_ is False
+        assert "nothing can settle it" in why
+
+
+class TestAWorkflowOfMoreThanOneStep:
+    async def test_a_rule_can_be_published_as_several_steps(self, client):
+        """What the store was shaped for from the first row. Two steps, the
+        second waiting on a decision, stored and read back as a workflow."""
+        made = await client.post(
+            "/api/rules/published",
+            json={
+                "name": "Revenue the books recorded, once the chart is settled",
+                "what_should_be_checked": "Sum the confirmed revenue accounts.",
+                "steps": [
+                    {
+                        "id": "unclassified",
+                        "capability": Capability.DETERMINISTIC_MEASURE.value,
+                        "dataset": DatasetKind.TRIAL_BALANCE.value,
+                        "spec": {**GATED_SPEC, "where": []},
+                    },
+                    {
+                        "id": "revenue",
+                        "capability": Capability.DETERMINISTIC_MEASURE.value,
+                        "dataset": DatasetKind.TRIAL_BALANCE.value,
+                        "spec": GATED_SPEC,
+                        "depends_on": ["unclassified"],
+                        "gate": "TB-ROLE",
+                    },
+                ],
+                "trial": TRIED,
+            },
+        )
+
+        assert made.status_code == 201, made.text
+        body = made.json()
+        assert [s["id"] for s in body["steps"]] == ["unclassified", "revenue"]
+        assert body["steps"][1]["depends_on"] == ["unclassified"]
+        assert body["steps"][1]["gate"] == "TB-ROLE"
+
+    async def test_both_shapes_at_once_is_refused(self, client):
+        """Two answers to what the rule does is one more than the engine runs."""
+        refused = await client.post(
+            "/api/rules/published",
+            json={
+                "name": "Both ways at once",
+                "what_should_be_checked": "Sum it.",
+                "document": DatasetKind.PURCHASE_REGISTER.value,
+                "probe": SPEC,
+                "steps": _gated_steps(),
+                "trial": TRIED,
+            },
+        )
+
+        assert refused.status_code == 422
+        assert "not as both" in refused.json()["detail"]
+
+    async def test_every_step_reaches_the_case(self, session):
+        case = await _case(session, documents=(DatasetKind.TRIAL_BALANCE,))
+        definition = authored_rules.read_definition(
+            {
+                "steps": [
+                    {
+                        "id": "all",
+                        "capability": Capability.DETERMINISTIC_MEASURE.value,
+                        "dataset": DatasetKind.TRIAL_BALANCE.value,
+                        "spec": {**GATED_SPEC, "where": []},
+                    },
+                    {
+                        "id": "revenue",
+                        "capability": Capability.DETERMINISTIC_MEASURE.value,
+                        "dataset": DatasetKind.TRIAL_BALANCE.value,
+                        "spec": GATED_SPEC,
+                        "depends_on": ["all"],
+                        "gate": "TB-ROLE",
+                    },
+                ]
+            }
+        )
+        await _publish(session, definition=definition)
+
+        assert await authored_rules.materialise(session, case.id) == 2
+        keys = sorted(
+            (await session.execute(select(CaseProbe.key).where(CaseProbe.case_id == case.id))).scalars()
+        )
+        assert keys == ["AUTH-0001-v1-all", "AUTH-0001-v1-revenue"]
+
+
+class TestTheGateInARealRound:
+    """What the gate is for, measured where it matters.
+
+    A measure over the accounts an auditor confirmed, run before they confirm
+    any, does not fail. It reads zero accounts, sums nothing, and reports a
+    clean zero - which is indistinguishable from a taxpayer with no revenue.
+    That is the false pass this engine refuses everywhere else, and a rule an
+    auditor wrote is not exempt from it.
+    """
+
+    async def test_the_measure_does_not_run_while_the_chart_is_unclassified(self, client, session):
+        from app.investigation.models import InvestigationRound, ProbeResult
+
+        case = await _case(session, documents=(DatasetKind.TRIAL_BALANCE,))
+        await _accounts(session, case)
+        await session.commit()
+
+        made = await client.post(
+            "/api/rules/published",
+            json={
+                "name": "What the books say revenue moved by",
+                "what_should_be_checked": "Sum the accounts confirmed as revenue.",
+                "steps": _gated_steps(),
+                "trial": TRIED,
+            },
+        )
+        assert made.status_code == 201, made.text
+        code = made.json()["code"]
+
+        ran = await client.post(f"/api/cases/{case.id}/investigation/rounds", json={"trigger": "INITIAL"})
+        assert ran.status_code == 201, ran.text
+
+        probe = (
+            await session.execute(select(CaseProbe).where(CaseProbe.key == f"{code}-v1-measure"))
+        ).scalar_one()
+        round_ = (
+            await session.execute(
+                select(InvestigationRound)
+                .where(InvestigationRound.case_id == case.id)
+                .order_by(InvestigationRound.round_number.desc())
+                .limit(1)
+            )
+        ).scalar_one()
+        result = (
+            await session.execute(
+                select(ProbeResult).where(ProbeResult.probe_id == probe.id, ProbeResult.round_id == round_.id)
+            )
+        ).scalar_one()
+
+        assert probe.waits_for == "TB-ROLE"
+        # Not a zero. Not run, with the decision that is holding it named.
+        assert result.status.value == "NOT_RUN"
+        assert result.measured is None
+        assert "outstanding" in result.skipped_reason

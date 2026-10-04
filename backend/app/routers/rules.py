@@ -271,20 +271,31 @@ async def publish_rule(
     - a capability no step can execute, named rather than stored;
     - a rule nothing has run, because approving a result is what this step is.
     """
-    document = _documents([payload.document])[0]
-    try:
-        definition = authored_rules.read_definition(
-            {
-                "steps": [
-                    {
-                        "id": "measure",
-                        "capability": authored_rules.Capability.DETERMINISTIC_MEASURE.value,
-                        "dataset": document.value,
-                        "spec": payload.probe,
-                    }
-                ]
-            }
+    if payload.steps and (payload.probe or payload.document):
+        raise HTTPException(
+            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                "A rule is given as a workflow or as a single measurement, not as both. Two "
+                "answers to what this rule does is one more than the engine can execute."
+            ),
         )
+    if payload.steps:
+        steps = payload.steps
+    else:
+        # The single-step shortcut the preview produces. Written as a workflow
+        # of one, so what is stored has the same shape whichever way it arrived
+        # and nothing has to be migrated when a rule grows a second step.
+        document = _documents([payload.document])[0]
+        steps = [
+            {
+                "id": "measure",
+                "capability": authored_rules.Capability.DETERMINISTIC_MEASURE.value,
+                "dataset": document.value,
+                "spec": payload.probe or {},
+            }
+        ]
+    try:
+        definition = authored_rules.read_definition({"steps": steps})
     except authored_rules.UnsupportedCapability as error:
         raise HTTPException(
             status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(error)

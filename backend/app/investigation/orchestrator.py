@@ -923,6 +923,25 @@ async def _run_probes(session: AsyncSession, case_id: uuid.UUID, round_: Investi
     )
 
     for record in accepted:
+        # A step whose input is a decision somebody has still to make. Not run,
+        # and the reason names the decision - because a measure over accounts
+        # nobody has classified reads zero accounts and reports a clean zero,
+        # which is the false pass the whole engine refuses. The next round runs
+        # it, which is also how such a rule resumes with nobody re-publishing.
+        if record.waits_for:
+            open_, why = await authored_rules.gate_is_open(session, case_id, record.waits_for)
+            if not open_:
+                session.add(
+                    ProbeResult(
+                        round_id=round_.id,
+                        probe_id=record.id,
+                        status=ProbeOutcome.NOT_RUN,
+                        summary="Waiting on a decision this measure reads.",
+                        skipped_reason=why,
+                    )
+                )
+                continue
+
         try:
             probe = Probe.from_json(record.spec)
         except SpecError as error:
