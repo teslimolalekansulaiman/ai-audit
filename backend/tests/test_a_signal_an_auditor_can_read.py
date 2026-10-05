@@ -254,3 +254,49 @@ class TestEverySignalSitsUnderItsDocument:
         )
 
         assert "subject={issue.fault || issue.headline}" in panel
+
+
+class TestTheDropAnythingZoneIsOff:
+    """The panel at the top of Received documents, and why it is hidden.
+
+    It read any workbook, identified every sheet on its own and refused to
+    guess - a sound way in for a pack that arrives as one file of twelve tabs.
+    Nobody was using it. Each document slot below takes its own files, which is
+    how the pack is actually assembled, so a second way in that nobody took was
+    a panel the eye had to skip before reaching the one they wanted.
+
+    Hidden rather than deleted, and tested rather than trusted: a switch that
+    nothing holds is a switch that comes back on with the next edit to the file
+    it lives in.
+    """
+
+    def _tab(self) -> str:
+        return pathlib.Path(
+            "../frontend/src/components/investigation/DataDocumentsTab.tsx"
+        ).read_text(encoding="utf-8")
+
+    def test_it_is_off(self):
+        assert "const SHOW_THE_DROP_ZONE = false" in self._tab()
+
+    def test_and_the_page_asks_before_drawing_it(self):
+        """Off at the declaration and still rendered unconditionally is the
+        way a flag like this quietly does nothing."""
+        source = self._tab()
+
+        assert "{SHOW_THE_DROP_ZONE ? (" in source
+
+    def test_the_component_is_still_there_to_turn_back_on(self):
+        """The reason it is off is about how this office works rather than
+        about the code, so the code stays."""
+        source = self._tab()
+
+        assert "function DropZone(" in source
+        assert "Drop Excel workbooks here" in source
+
+    def test_every_slot_still_takes_its_own_files(self):
+        """The thing that makes hiding it safe. Were this the only way in,
+        turning it off would leave an auditor with no way to attach a document
+        at all."""
+        source = self._tab()
+
+        assert "onUpload={(files) => upload(slot.documentKind, files, slot.documentKind)}" in source

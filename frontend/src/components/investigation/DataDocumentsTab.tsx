@@ -311,10 +311,12 @@ export function DataDocumentsTab({
           twelve files, or a whole pack as three tabs of one.
         </p>
 
-        <DropZone
-          busy={busy === 'pack'}
-          onUpload={(files) => upload(null, files, 'pack')}
-        />
+        {SHOW_THE_DROP_ZONE ? (
+          <DropZone
+            busy={busy === 'pack'}
+            onUpload={(files) => upload(null, files, 'pack')}
+          />
+        ) : null}
 
         {detections.length > 0 ? (
           <DetectionReport detections={detections} onDismiss={() => setDetections([])} />
@@ -411,6 +413,23 @@ function rowNoun(documentKind: string): string {
 function countSheets(summary: InvestigationSummary): number {
   return summary.pack.reduce((total, slot) => total + slot.sheets.length, 0) + summary.unassigned.length
 }
+
+/**
+ * Whether the drop-anything zone is on the page.
+ *
+ * Off: nobody was using it. Every slot below takes its own files, which is how
+ * the pack is actually assembled - a trial balance goes to the trial balance
+ * card - and a second way in that nobody took was a panel the eye had to skip
+ * before reaching the one they wanted.
+ *
+ * A switch rather than a deletion because the feature is sound and the reason
+ * it is off is about how this office works rather than about the code: it
+ * reads any workbook, identifies each sheet on its own and refuses to guess,
+ * which is the right way in for a pack that arrives as one file of twelve tabs.
+ * One line turns it back on, and the tests below hold it where it is until
+ * somebody does.
+ */
+const SHOW_THE_DROP_ZONE = false
 
 /** The way in: any workbook, any number, nothing chosen up front. */
 function DropZone({ busy, onUpload }: { busy: boolean; onUpload: (files: FileList | null) => void }) {
