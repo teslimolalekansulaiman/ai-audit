@@ -109,7 +109,7 @@ def bank_rec_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
                 description=(
                     "The money banked does not agree with what the sales register says was "
                     f"collected. Deposits total {sar(deposits)}, while the register implies receipts "
-                    f"of {sar(expected)} — {sar(gross)} of gross sales, less {sar(outstanding)} still "
+                    f"of {sar(expected)} - {sar(gross)} of gross sales, less {sar(outstanding)} still "
                     f"outstanding on credit, less {sar(refunds)} refunded. That leaves "
                     f"{sar(abs(difference))} {direction}. Two ordinary receipts would land in this "
                     "account and are in none of the attached documents: advances, and collections of "
@@ -158,7 +158,7 @@ def bank_rec_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
                 f"{line.transaction_date.isoformat() if line.transaction_date else 'an unstated date'} "
                 "ties to no invoice in the sales register. Its narration reads "
                 f'"{line.description or "nothing at all"}". Money in the bank normally answers to a '
-                "sale, so a receipt no invoice accounts for still has a source somewhere — an "
+                "sale, so a receipt no invoice accounts for still has a source somewhere - an "
                 "advance, a transfer between the taxpayer's own accounts, a loan, or a sale that "
                 "was never recorded."
             ),
@@ -342,7 +342,7 @@ def bank_rec_010(ctx: RuleContext, rule: SpecRule) -> Outcome:
                     f"{row.invoice_date.isoformat()}, was never collected. The register marks it "
                     "unpaid at the period end, and no receipt on the bank statement matches it. An "
                     "invoice that is neither paid nor still owed was raised and then went away, "
-                    "which is what a cancelled sale with no credit note looks like — so either a "
+                    "which is what a cancelled sale with no credit note looks like - so either a "
                     "receivable is still carrying it, or the sale did not stand."
                 ),
                 evidence_ref=row.reference,
@@ -394,7 +394,7 @@ def bank_rec_011(ctx: RuleContext, rule: SpecRule) -> Outcome:
                     f"Deposit of {sar(line.deposit_amount)} on "
                     f"{line.transaction_date.isoformat() if line.transaction_date else 'an unstated date'} "
                     "has nothing behind it. No sale in the register matches the amount, and the "
-                    f"narration ({line.description or 'none given'}) names no other source either — "
+                    f"narration ({line.description or 'none given'}) names no other source either - "
                     "not a loan, a transfer between the taxpayer's own accounts, a refund or an "
                     "injection of capital. Every receipt has a source, and this one is unstated."
                 ),
@@ -446,7 +446,7 @@ def bank_rec_012(ctx: RuleContext, rule: SpecRule) -> Outcome:
                 description=(
                     "The credit notes issued and the money refunded do not agree. "
                     f"{len(notes)} credit note(s) worth {sar(credited)} were raised, and {sar(paid)} "
-                    f"left the bank as a refund — {sar(abs(difference))} more {gap}. A credit note "
+                    f"left the bank as a refund - {sar(abs(difference))} more {gap}. A credit note "
                     "reverses a supply and takes the output VAT down with it, so the money normally "
                     "goes back; where it did not, the VAT came down without the sale being undone. "
                     "A note settled by offset against a later invoice would also read this way."
@@ -512,7 +512,7 @@ def bank_gl_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
                 description=(
                     "The cash book does not agree with the bank. The ledger's bank account(s) "
                     f"({names}) close at {sar(book)}, while the statement's closing balance is "
-                    f"{sar(closing)} — a difference of {sar(abs(difference))}. The two are brought "
+                    f"{sar(closing)} - a difference of {sar(abs(difference))}. The two are brought "
                     "together by deposits in transit, cheques not yet presented and bank errors, so "
                     "that is what those items would have to come to; whatever they do not cover is "
                     "an entry one side has and the other does not."

@@ -4,7 +4,7 @@
  * What it replaces: a page of cards, each folded shut, each opening onto more
  * cards. An auditor reading a case had to click to find out whether there was
  * anything to read, and the section that actually gated sign-off was a
- * disclosure triangle labelled "Record a disposition" — a phrase that names the
+ * disclosure triangle labelled "Record a disposition" - a phrase that names the
  * thing you do to it rather than the thing it is.
  *
  * Three claims are separable, and the tabs are the separation:
@@ -19,7 +19,7 @@
  * them means the taxpayer is compliant. Off the default view is fine. Absent
  * is not.
  *
- * Within a tab the rail groups by what produced the finding — the causes
+ * Within a tab the rail groups by what produced the finding - the causes
  * needing a decision first, then each register, then the reviews that read the
  * file as a body of trading rather than line by line. Selection replaces
  * expansion, so the number of things on screen never changes.
@@ -367,7 +367,7 @@ export function DecisionDetail({
                 <span className="font-mono text-[11px] text-ink-faint">{row.evidenceRef}</span>
                 <span className="min-w-0 flex-1 text-xs text-ink-soft">{row.description}</span>
                 <span className="shrink-0 font-mono text-[11px] tabular-nums text-ink-soft">
-                  {row.amountSar ? sar(row.amountSar) : '—'}
+                  {row.amountSar ? sar(row.amountSar) : '-'}
                 </span>
               </li>
             ))}
@@ -471,7 +471,7 @@ export function CheckDetail({
       {passed ? (
         <p className="text-xs leading-relaxed text-ink-muted">
           A pass is a statement about the {count(result.recordsEvaluated)} row(s) above and nothing
-          else. Where that is fewer than the population, the rest were not tested — and a check that
+          else. Where that is fewer than the population, the rest were not tested - and a check that
           could not look has found nothing rather than found nothing wrong.
         </p>
       ) : null}
@@ -588,7 +588,7 @@ function CheckDecision({
       </p>
       <AskTaxpayer
         caseId={caseId}
-        subject={result.summary || `${result.ruleCode} — ${result.ruleName}`}
+        subject={result.summary || `${result.ruleCode} - ${result.ruleName}`}
         count={result.recordsAffected}
         unsettled={result.restedOn.length > 0}
         onAsked={onActed}
@@ -596,7 +596,7 @@ function CheckDecision({
       {notRun ? (
         <p className="mt-2 text-xs leading-relaxed text-ink-muted">
           There is nothing here to confirm as a finding. This check never examined a row, so what it
-          says is about the file rather than about the taxpayer — ask for what it needs, and it will
+          says is about the file rather than about the taxpayer - ask for what it needs, and it will
           run on the next round.
         </p>
       ) : (
@@ -685,7 +685,7 @@ function Block({ label, children }: { label: string; children: React.ReactNode }
  * says the finding is narrower than it looks because of a property of the file;
  * this says the finding is as wide as it looks and the basis under it is a
  * reading rather than an answer somebody gave. One is a reason to discount the
- * finding, the other is a reason to go and settle something — so this one names
+ * finding, the other is a reason to go and settle something - so this one names
  * the two ways out rather than leaving the auditor to infer them.
  */
 function RestedOn({ reasons }: { reasons: string[] }) {
@@ -703,7 +703,7 @@ function RestedOn({ reasons }: { reasons: string[] }) {
         ))}
         <p className="mt-2 text-[12px] leading-relaxed text-ink-muted">
           The figures are the figures. What the lines were taken to mean is not settled, so this is
-          one to agree on the Readings tab or to put to the taxpayer — not one to confirm yet.
+          one to agree on the Readings tab or to put to the taxpayer - not one to confirm yet.
         </p>
       </div>
     </div>

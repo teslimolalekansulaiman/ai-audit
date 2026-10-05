@@ -65,13 +65,13 @@ def holds(rows: list[dict], where: str) -> None:
     """
     identity = Counter((row["request_id"], row["kind"]) for row in live(rows))
     twice = {key: count for key, count in identity.items() if count > 1}
-    assert not twice, f"{where}: two live drafts about the same thing — {twice}"
+    assert not twice, f"{where}: two live drafts about the same thing - {twice}"
 
     # A letter that went out is a fact, and the same fact recorded twice means
     # the case file says the taxpayer was written to twice when they were not.
     posted = Counter((row["subject"], row["body"]) for row in sent(rows))
     repeated = {subject for (subject, _), count in posted.items() if count > 1}
-    assert not repeated, f"{where}: the same letter recorded as sent twice — {repeated}"
+    assert not repeated, f"{where}: the same letter recorded as sent twice - {repeated}"
 
     for row in sent(rows):
         assert row["sent_at"], f"{where}: {row['subject']} is SENT with no date on it"

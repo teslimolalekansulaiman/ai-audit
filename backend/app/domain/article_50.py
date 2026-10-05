@@ -167,14 +167,14 @@ LIMBS: tuple[Limb, ...] = (
     Limb(
         key="A50_VEHICLE_ACQUISITION",
         paragraph="d",
-        label="Restricted motor vehicles — purchase or lease",
+        label="Restricted motor vehicles - purchase or lease",
         text="The purchase or lease of a restricted vehicle.",
         exception=_VEHICLE_EXCEPTION,
     ),
     Limb(
         key="A50_VEHICLE_UPKEEP",
         paragraph="e",
-        label="Restricted motor vehicles — insurance, repair & maintenance",
+        label="Restricted motor vehicles - insurance, repair & maintenance",
         text=(
             "Insurance on a restricted vehicle, or carrying out any repair, modification, "
             "maintenance or other similar service on one."
@@ -184,7 +184,7 @@ LIMBS: tuple[Limb, ...] = (
     Limb(
         key="A50_VEHICLE_FUEL",
         paragraph="f",
-        label="Restricted motor vehicles — fuel",
+        label="Restricted motor vehicles - fuel",
         text="The supply of fuel used in a restricted vehicle.",
         exception=_VEHICLE_EXCEPTION,
     ),

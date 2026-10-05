@@ -22,7 +22,7 @@ const SOURCE_LABEL: Record<string, string> = {
   NEEDS_AUDITOR_INPUT: 'Needs auditor input',
   // Distinct from Populated on purpose: one came from the case record, the
   // other was written from the confirmed findings and needs reading.
-  DRAFTED: 'Drafted — review',
+  DRAFTED: 'Drafted - review',
 }
 
 /**
@@ -57,7 +57,7 @@ export function ReportTab({
    * It used to stand between the auditor and their report: the button opened
    * this, the position was required, and nothing was generated until one was
    * picked. That is the wrong order. An auditor wanting a draft has usually not
-   * settled the penalty yet — it is the last thing decided, not the first — and
+   * settled the penalty yet - it is the last thing decided, not the first - and
    * a screen that withholds the report until they choose is a screen that gets a
    * position picked to make it stop asking, which is worse than no answer.
    *
@@ -122,7 +122,7 @@ export function ReportTab({
    * and setting the penalty all come through here with a penalty to record.
    *
    * It is always given one because `draft()` on the server writes whatever it is
-   * given and never reads the superseded row — so a redraft that sent nothing
+   * given and never reads the superseded row - so a redraft that sent nothing
    * would convert a stated referral into "to be determined" in one click and
    * leave the only copy of the figure on a row nothing shows.
    */
@@ -135,8 +135,8 @@ export function ReportTab({
     } catch (cause) {
       // The modal is left open with what was typed still in the boxes, because
       // closing would make them retype it. Nothing about the penalty is refused
-      // any more — a shape that cannot go on the page is recorded and withheld
-      // from it — so what reaches here is the outcome no longer being finalized,
+      // any more - a shape that cannot go on the page is recorded and withheld
+      // from it - so what reaches here is the outcome no longer being finalized,
       // or the request not arriving.
       setError(cause instanceof Error ? cause.message : 'Could not draft the report.')
     } finally {
@@ -204,7 +204,7 @@ export function ReportTab({
             {report
               ? `Version ${report.version} · built from investigation outcome v${report.outcomeVersion} · ${
                   report.fieldsNeedingInput} field(s) need auditor input`
-              : 'Populated from the finalized outcome. The penalty is set on the report once you have one — it is the last thing settled, not the first.'}
+              : 'Populated from the finalized outcome. The penalty is set on the report once you have one - it is the last thing settled, not the first.'}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -356,7 +356,7 @@ const PENALTY_LABELS: Record<string, string> = {
  *
  * The export writes out section blocks, so a penalty that reaches no block
  * reaches no document. On the supplied template it lands in "Penalties
- * imposed" under Audit Outcome, a section that always renders — but the
+ * imposed" under Audit Outcome, a section that always renders - but the
  * template is the client's to replace and the field is not always written, so
  * this reads the block back. There are three answers and the auditor needs all
  * three: it went on the page; the template has nowhere to put it; or it was
@@ -373,7 +373,7 @@ function carriage(report: AuditReport): string {
     return `Written into "${block.label}" below, and into the Word export with it.`
   }
   // Empty for one of two reasons, and they are not the same news. A position
-  // that imposed nothing states nothing — which is how an ordinary audit reads
+  // that imposed nothing states nothing - which is how an ordinary audit reads
   // and needs no explaining. A penalty that does not hold together was kept off
   // the page deliberately, and the block's guidance carries the server's
   // sentence saying which half does not hold.
@@ -387,7 +387,7 @@ function PenaltyPanel({ report, onChange }: { report: AuditReport; onChange: () 
   return (
     <Panel
       title="The penalty on this version"
-      subtitle="Set on the report once you have one — it is the last thing an audit settles, not the first. The platform computes none and proposes none."
+      subtitle="Set on the report once you have one - it is the last thing an audit settles, not the first. The platform computes none and proposes none."
     >
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0 space-y-1">
@@ -405,7 +405,7 @@ function PenaltyPanel({ report, onChange }: { report: AuditReport; onChange: () 
           <p className="text-[11px] text-slate-400">{carriage(report)}</p>
         </div>
         <button type="button" className="btn-ghost shrink-0" onClick={onChange}>
-          Change the penalty — redrafts
+          Change the penalty - redrafts
         </button>
       </div>
     </Panel>

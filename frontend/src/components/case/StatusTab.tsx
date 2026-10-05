@@ -154,8 +154,8 @@ export function StatusTab({ auditCase, onCaseChanged, onOpenRound }: StatusTabPr
         <section className="rounded-xl border border-slate-200 bg-white px-5 py-4">
           <h3 className="text-sm font-semibold text-slate-900">Case history</h3>
           <p className="mt-0.5 text-xs text-slate-500">
-            Every stage this case moved through and everything that happened inside it — uploads,
-            rounds, flags, regulatory sweeps, evidence requests and letters — oldest first.
+            Every stage this case moved through and everything that happened inside it - uploads,
+            rounds, flags, regulatory sweeps, evidence requests and letters - oldest first.
           </p>
           <div className="mt-4">
             {events === null ? (

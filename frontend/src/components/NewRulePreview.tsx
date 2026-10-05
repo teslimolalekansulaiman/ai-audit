@@ -139,7 +139,7 @@ export function NewRulePreview({
             value={plan.probe ? plan.probe.threshold : plan.criteria ? 'Any line that engages the criteria.' : ''}
             empty={
               plan.probe
-                ? 'No threshold — it reports the figure rather than flagging it.'
+                ? 'No threshold - it reports the figure rather than flagging it.'
                 : 'Nothing was compiled.'
             }
           />
@@ -162,7 +162,7 @@ export function NewRulePreview({
           <Row
             label="Regulation or article"
             value={plan.regulation}
-            empty="None stated — which is a real answer, and better than an invented one."
+            empty="None stated - which is a real answer, and better than an invented one."
           />
         </dl>
         )}
@@ -245,7 +245,7 @@ function Workflow({ steps, labelOf }: { steps: RuleStep[]; labelOf: (value: stri
       </h3>
       <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">
         {steps.length === 1
-          ? 'One step. This is the workflow itself, not a description of it — approving keeps exactly this.'
+          ? 'One step. This is the workflow itself, not a description of it - approving keeps exactly this.'
           : `${steps.length} steps, in order. This is the workflow itself, not a description of it.`}
       </p>
 
@@ -270,7 +270,7 @@ function Workflow({ steps, labelOf }: { steps: RuleStep[]; labelOf: (value: stri
                 <p className="rounded bg-amber-50 px-2 py-1 text-[11px] leading-relaxed text-amber-900">
                   Waits for a reading{step.gateAsks ? `: ${step.gateAsks}` : ''}. It reads a field only
                   that decision produces, so running it first would match nothing and report a clean
-                  zero — which is the false pass, not a result.
+                  zero - which is the false pass, not a result.
                 </p>
               ) : null}
             </div>
@@ -290,13 +290,13 @@ function Kept({ rule }: { rule: PublishedRule }) {
       </h3>
       <p className="mt-1 text-xs leading-relaxed text-emerald-800">
         {rule.version > 1
-          ? `Version ${rule.version - 1} is retired, and goes on running on the cases that already hold it — a figure somebody signed off does not move because the rule was revised.`
+          ? `Version ${rule.version - 1} is retired, and goes on running on the cases that already hold it - a figure somebody signed off does not move because the rule was revised.`
           : 'Nothing has run it yet beyond the trial. Cases that hold what it reads will pick it up on their next round.'}
       </p>
       <p className="mt-1.5 text-xs leading-relaxed text-emerald-800">
         The record says{' '}
         <span className="font-medium">
-          approved after running on {rule.triedOn || 'a case'} — {rule.rowsMatched.toLocaleString()} of{' '}
+          approved after running on {rule.triedOn || 'a case'} - {rule.rowsMatched.toLocaleString()} of{' '}
           {rule.rowsEvaluated.toLocaleString()} rows matched
         </span>
         .
@@ -373,7 +373,7 @@ function TrialPanel({
         Try it on a real file
       </h3>
       <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">
-        A check can read back perfectly and still match nothing, or match every row — and the
+        A check can read back perfectly and still match nothing, or match every row - and the
         second one raises a finding per line. One count shows which. These are your cases that
         hold what it reads; nothing is written to any of them.
       </p>
@@ -381,7 +381,7 @@ function TrialPanel({
       {cases.length === 0 ? (
         <p className="mt-2.5 rounded-lg bg-slate-50 px-3 py-2 text-[11px] text-slate-500">
           None of your cases holds the document this check reads, so there is nothing to try it
-          on yet. It can still be approved — it will be recorded as never having been run.
+          on yet. It can still be approved - it will be recorded as never having been run.
         </p>
       ) : (
         <div className="mt-2.5 flex flex-wrap gap-1.5">

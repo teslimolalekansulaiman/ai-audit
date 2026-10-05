@@ -107,7 +107,7 @@ export function AnalysisTab({
      *
      * `Promise.all` rejects with whichever error arrived first and says
      * nothing about where it came from, so six endpoints collapsed into
-     * "Could not load the analysis — Request failed (500)". That is a screen
+     * "Could not load the analysis - Request failed (500)". That is a screen
      * telling an auditor something is broken and telling whoever has to fix it
      * nothing at all: the same message covers a reconciliation that threw, an
      * evidence plan that threw, and the case not existing.
@@ -140,7 +140,7 @@ export function AnalysisTab({
       const named = ['validation', 'reconciliation', 'flags', 'evidence', 'exception log', 'questions']
       const broken = results.flatMap((result, index) =>
         result.status === 'rejected'
-          ? [`${named[index]} — ${result.reason instanceof Error ? result.reason.message : 'failed'}`]
+          ? [`${named[index]} - ${result.reason instanceof Error ? result.reason.message : 'failed'}`]
           : [],
       )
       setError(broken.length ? broken.join('\n') : null)

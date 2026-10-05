@@ -2,8 +2,8 @@
  * Settling a column binding the mapper could not.
  *
  * This screen exists because the alternative is guessing. A header that reads
- * equally as two canonical fields — "Tax Number" and "VAT Number" side by side
- * — has no right answer inside the file, and binding the wrong one means every
+ * equally as two canonical fields - "Tax Number" and "VAT Number" side by side
+ * - has no right answer inside the file, and binding the wrong one means every
  * VAT registration check afterwards runs against the wrong column and reports
  * confidently about nothing.
  *
@@ -11,7 +11,7 @@
  * the columns the mapper already thinks are plausible, so nobody retypes a
  * header and turns a typo into a silently wrong binding. And the answer is
  * remembered against a hash of the header row, so the same export resolves
- * itself next quarter while a layout that has changed comes back — which is
+ * itself next quarter while a layout that has changed comes back - which is
  * precisely the moment a column has moved under you.
  */
 
@@ -49,7 +49,7 @@ export function ColumnMapping({ caseId, onSettled }: { caseId: string; onSettled
    * The sheets whose kind has stored layouts that this header row missed.
    *
    * The two reasons this screen appears, which it could not previously tell
-   * apart. Nothing stored is an ordinary first question — a new client, a new
+   * apart. Nothing stored is an ordinary first question - a new client, a new
    * quarter, a new accounting system. Something stored that missed means the
    * layout has moved, which is the case the header-row hash exists to catch and
    * the one where the answer wants checking rather than repeating.
@@ -74,7 +74,7 @@ export function ColumnMapping({ caseId, onSettled }: { caseId: string; onSettled
       <div className="space-y-4 px-5 py-4">
         <p className="text-xs leading-relaxed text-slate-600">
           Nothing is analysed on a guessed column. Each answer is remembered against this file&apos;s
-          header row, so the same export will not be asked about again — and one whose columns have
+          header row, so the same export will not be asked about again - and one whose columns have
           moved will be.
         </p>
         {/*
@@ -87,7 +87,7 @@ export function ColumnMapping({ caseId, onSettled }: { caseId: string; onSettled
           <Notice tone="warn">
             {count(moved.length)} of these sheet(s) are a document type whose layout has been
             confirmed before, and their header rows match none of those. Either this is a
-            different export, or a column has been renamed, inserted or reordered since — worth
+            different export, or a column has been renamed, inserted or reordered since - worth
             reading the headers against what you expect before answering.
           </Notice>
         ) : null}
@@ -123,7 +123,7 @@ function SheetCard({
   const answered = sheet.needsConfirmation.every((binding) => binding.field in choices)
 
   // Which columns are spoken for already. Every field is offered every column,
-  // because the mapper is occasionally wrong — but on this sheet five of them
+  // because the mapper is occasionally wrong - but on this sheet five of them
   // were bound at full confidence and were being offered as though free.
   const taken = useMemo(() => {
     const map = new Map<number, string>()
@@ -201,7 +201,7 @@ function SheetCard({
 }
 
 /**
- * Below this, the mapper had a candidate but would not act on it — which is
+ * Below this, the mapper had a candidate but would not act on it - which is
  * exactly the case where "not in this file" is the likely answer, so it leads.
  * Above it there is a column worth proposing and the candidates lead instead.
  * The same number the mapper uses to decide whether to ask at all.
@@ -307,8 +307,8 @@ function ColumnButton({
   selected: boolean
   onClick: () => void
 }) {
-  // A column already bound is shown rather than hidden — the mapper is
-  // occasionally wrong and the auditor has to be able to overrule it — but it
+  // A column already bound is shown rather than hidden - the mapper is
+  // occasionally wrong and the auditor has to be able to overrule it - but it
   // says what it is spoken for, because choosing it takes the column away from
   // a field that is currently correct and nothing else on the screen says so.
   return (

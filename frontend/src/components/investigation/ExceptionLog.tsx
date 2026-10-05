@@ -148,7 +148,7 @@ export function ExceptionLog({
       ) : liveIssues.length === 0 ? (
         <Notice>
           No exceptions from the {count(view.outcomes.length)} rule(s) that ran. This is not a clean bill
-          of health on its own — see what could not run below.
+          of health on its own - see what could not run below.
         </Notice>
       ) : (
         /* Collapsed, because the Investigation section already carries these
@@ -303,7 +303,7 @@ function ExceptionRow({
             </span>
           ) : null}
         </span>
-        <Figure value={found.amountSar ? sar(found.amountSar) : '—'} className="mt-0.5 shrink-0" />
+        <Figure value={found.amountSar ? sar(found.amountSar) : '-'} className="mt-0.5 shrink-0" />
       </button>
 
       {open ? (
@@ -330,7 +330,7 @@ function ExceptionRow({
             <p className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-700">
               <span className="font-medium">Note: </span>
               {found.note}
-              {found.resolvedBy ? <span className="text-slate-500"> — {found.resolvedBy}</span> : null}
+              {found.resolvedBy ? <span className="text-slate-500"> - {found.resolvedBy}</span> : null}
             </p>
           ) : null}
 
@@ -562,7 +562,7 @@ function OutcomesPanel({ outcomes }: { outcomes: RuleOutcome[] }) {
  *
  * Sits above the issues because it changes how they read. An anonymised
  * extract makes every identifier check fire on every row, and those findings
- * are about the substitution rather than about the taxpayer — told that once,
+ * are about the substitution rather than about the taxpayer - told that once,
  * an auditor reads past a screen of them; not told it, they work through
  * seventy-eight rows before working it out.
  */
@@ -571,7 +571,7 @@ function OutcomesPanel({ outcomes }: { outcomes: RuleOutcome[] }) {
  *
  * The population every verdict below is a statement about. A register carrying
  * eight of its fourteen declared fields will pass a great many checks, and each
- * of those passes covers a narrower file than it appears to — so the gaps are
+ * of those passes covers a narrower file than it appears to - so the gaps are
  * listed before the verdicts, with the checks each gap cost named against it.
  */
 function CoveragePanel({ coverage }: { coverage: DocumentCoverage[] }) {
@@ -753,7 +753,7 @@ function IssueRow({
           ))}
         </span>
         <Figure
-          value={issue.exposure ? sar(issue.exposure) : '—'}
+          value={issue.exposure ? sar(issue.exposure) : '-'}
           className={`mt-0.5 shrink-0 ${sev === 'critical' ? 'text-rose-700' : ''}`}
         />
       </button>
@@ -784,7 +784,7 @@ function IssueRow({
                     <span className="font-mono text-[11px] text-slate-500">{row.evidenceRef}</span>
                     <span className="min-w-0 flex-1 text-xs text-slate-700">{row.description}</span>
                     <Figure
-                      value={row.amountSar ? sar(row.amountSar) : '—'}
+                      value={row.amountSar ? sar(row.amountSar) : '-'}
                       className="shrink-0 text-[11px]"
                     />
                   </li>

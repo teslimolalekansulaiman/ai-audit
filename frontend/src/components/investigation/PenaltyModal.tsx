@@ -8,7 +8,7 @@
  * number that gets quoted.
  *
  * So this screen asks and keeps what it is told. It proposes nothing, suggests
- * nothing, pre-selects nothing, and checks the figure against nothing — there
+ * nothing, pre-selects nothing, and checks the figure against nothing - there
  * is no schedule here to check it against, and inventing a ceiling to validate
  * against would be exactly the fabrication the amount is carefully not. What it
  * does refuse is a shape that would put something self-contradictory in front
@@ -19,7 +19,7 @@
  * penalty is the last thing an auditor settles, so a screen that withheld the
  * report until they chose got a position picked to make it stop asking. Now the
  * report drafts with "to be determined" on its face and this opens from the
- * penalty panel when there is something to settle — which also means every
+ * penalty panel when there is something to settle - which also means every
  * combination it refuses here is one the auditor is actively setting, not one
  * standing between them and a document.
  *
@@ -65,7 +65,7 @@ const POSITIONS: { value: PenaltyPosition; label: string; why: string }[] = [
   },
 ]
 
-/** Digits with at most two decimals. Not a judgement about the figure — a
+/** Digits with at most two decimals. Not a judgement about the figure - a
  *  statement about what the column can carry. Postgres would round a third
  *  decimal silently, and the report would state an amount nobody typed. */
 const WELL_FORMED = /^\d{1,16}(\.\d{1,2})?$/
@@ -89,7 +89,7 @@ function printsBack(value: string): boolean {
  * Every shape that cannot be stated on a document, said in place.
  *
  * Mirrors `check_penalty` exactly and adds nothing about the figure itself.
- * Nothing here can cost the auditor a report — the server drafts either way and
+ * Nothing here can cost the auditor a report - the server drafts either way and
  * withholds the penalty from the page, carrying these same sentences onto the
  * field. What this does is catch an incomplete answer at the moment somebody is
  * deliberately giving one, which is the only moment they can finish it; a
@@ -117,7 +117,7 @@ function complain(decision: PenaltyDecision | null): { amount: string; reason: s
 
   if (amount) {
     const label = POSITIONS.find((item) => item.value === decision.position)?.label ?? ''
-    complaint.amount = `An amount was given with the position ‘${label}’. Either refer the penalty or clear the amount — a figure beside that sentence contradicts it.`
+    complaint.amount = `An amount was given with the position ‘${label}’. Either refer the penalty or clear the amount - a figure beside that sentence contradicts it.`
   }
   return complaint
 }
@@ -192,8 +192,8 @@ export function PenaltyModal({
 
           <fieldset>
             <legend className="text-xs font-semibold tracking-wide text-slate-600 uppercase">
-              {/* Not required to draft. One of the three is always in force —
-                  "to be determined" until somebody says otherwise — so this
+              {/* Not required to draft. One of the three is always in force -
+                  "to be determined" until somebody says otherwise - so this
                   sets it rather than demanding it. */}
               Position
             </legend>
@@ -281,8 +281,8 @@ export function PenaltyModal({
               {disagreeing.length === 1 ? 'A decision' : `${disagreeing.length} decisions`} recorded
               on this case {disagreeing.length === 1 ? 'takes' : 'take'} a different position, and
               the report prints {disagreeing.length === 1 ? 'it' : 'them'} in its own section. Both
-              can be true — the decisions are about single unanswered requests and this is about the
-              audit — but the document will carry both sentences.
+              can be true - the decisions are about single unanswered requests and this is about the
+              audit - but the document will carry both sentences.
             </p>
           ) : null}
         </div>
@@ -325,7 +325,7 @@ function ReadBack({ value }: { value: string }) {
  * section whatever is chosen here, so an auditor whose choice contradicts one
  * should find that out on this screen rather than from a reviewer. Selecting
  * from them would be wrong twice over: a default is the system deciding
- * quietly, and they answer a narrower question — one unanswered request, not
+ * quietly, and they answer a narrower question - one unanswered request, not
  * the audit.
  */
 function Recorded({ rows }: { rows: Determination[] }) {
@@ -344,7 +344,7 @@ function Recorded({ rows }: { rows: Determination[] }) {
           {rows.map((row) => (
             <li key={row.id}>
               <span className="font-medium text-slate-900">{row.penaltyPositionLabel}</span>
-              {row.penaltyLimbLabel ? ` — ${row.penaltyLimbLabel}` : ''} · recorded{' '}
+              {row.penaltyLimbLabel ? ` - ${row.penaltyLimbLabel}` : ''} · recorded{' '}
               {formatDay(row.decidedAt)}
               {row.decidedBy ? ` by ${row.decidedBy}` : ''}
             </li>

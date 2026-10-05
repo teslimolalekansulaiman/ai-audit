@@ -63,7 +63,7 @@ def seq_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
                         f"The '{prefix or 'unprefixed'}' invoice series skips {missing} "
                         f"number(s): {label}. Invoice numbers run without gaps, so each missing "
                         "number is an invoice that was either issued and left out of this "
-                        "register, or cancelled — and a cancellation should have evidence "
+                        "register, or cancelled - and a cancellation should have evidence "
                         "behind it."
                     ),
                     evidence_ref=label,
@@ -317,7 +317,7 @@ def cut_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
                     description=(
                         f"{label.capitalize()} line {row.reference} is dated "
                         f"{row.invoice_date.isoformat()}, inside this return period, but its own "
-                        f"description says the supply took place in {outside} — before the "
+                        f"description says the supply took place in {outside} - before the "
                         "period began. VAT is due in the period the supply happened, not the "
                         "period the paperwork was raised, so on the face of the description this "
                         "belongs in an earlier return."
@@ -620,7 +620,7 @@ def _ordering_check(view: RegisterView, *, by, inverted, value, subject: str, ag
                     f"In the '{prefix or 'unprefixed'}' series, {len(breaks):,} of "
                     f"{len(ordered):,} invoices ({share:.0%}) do not follow "
                     f"{against}. At that scale this is not a list of individual invoices to look "
-                    f"at — the {subject} does not track the order of issue at all, which is a "
+                    f"at - the {subject} does not track the order of issue at all, which is a "
                     "fact about how this register was produced rather than about any one "
                     "invoice. The most likely explanation is that the export is simply sorted or "
                     f"numbered some other way. Examples: {examples}."
@@ -726,7 +726,7 @@ def _duplicate_check(view: RegisterView, key, singular, label: str) -> Outcome:
                 f"{label.capitalize()} {rows[0].reference} appears on {len(rows)} rows, and those "
                 f"rows give different values for its {_listed(list(disagrees))}. One "
                 f"{label} has one of each, so these are not several lines of the same "
-                f"{label} — they are different {label}s carrying the same reference, which means "
+                f"{label} - they are different {label}s carrying the same reference, which means "
                 "the reference identifies nothing."
             ),
             evidence_ref=rows[0].reference,
@@ -748,8 +748,8 @@ def _duplicate_check(view: RegisterView, key, singular, label: str) -> Outcome:
             Failure(
                 description=(
                     f"{label.capitalize()} {rows[0].reference} is recorded {len(rows)} times. "
-                    "The copies are identical in every field — same date, same party, same "
-                    f"amounts (rows {', '.join(str(r.row_number) for r in rows)}) — so only one "
+                    "The copies are identical in every field - same date, same party, same "
+                    f"amounts (rows {', '.join(str(r.row_number) for r in rows)}) - so only one "
                     f"of them can be a real {label}, and the rest count the same tax twice."
                 ),
                 evidence_ref=rows[0].reference,

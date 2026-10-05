@@ -16,7 +16,7 @@
  */
 export const HIDDEN_ON_VALIDATION = {
   /**
-   * "Where the money is" and "How much was looked at" — {@link
+   * "Where the money is" and "How much was looked at" - {@link
    * ../ValidationFigures}. Two bars above the findings: open exposure ranked by
    * the VAT each finding puts in question, and the share of each population the
    * checks reached.
@@ -26,7 +26,7 @@ export const HIDDEN_ON_VALIDATION = {
   /**
    * The rose banner counting open Critical exceptions and what they are worth.
    * Drawn by `ExceptionLog` when it leads a page, so hiding it here hides it on
-   * Validation only — Reconciliation draws the same banner and still does. The
+   * Validation only - Reconciliation draws the same banner and still does. The
    * sign-off gate it describes is untouched: a Critical left open still blocks
    * finalisation and is still recorded as carried open, whether or not a banner
    * says so first.

@@ -240,11 +240,11 @@ export interface CorpusTurn {
   askedAs: string
   carried: string
   answered: boolean
-  /** The identifiers the answer cited — what resolves back to the exact
+  /** The identifiers the answer cited - what resolves back to the exact
    *  passage, in that language and that version. */
   citations: string[]
   /** The same provisions as an auditor refers to them: "VAT Implementing
-   *  Regulations — Article 3(1)". Carried beside the identifiers rather than
+   *  Regulations - Article 3(1)". Carried beside the identifiers rather than
    *  derived from them, because the corpus moves and a reference resolved later
    *  could describe a passage this answer never saw. */
   cited: {

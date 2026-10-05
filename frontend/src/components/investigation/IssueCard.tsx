@@ -130,7 +130,7 @@ export function IssueCard({
             ))}
             {flag.foundBy.length > 1 ? (
               <span className="text-[11px] text-slate-500">
-                — {flag.foundBy.length} checks, one cause
+                - {flag.foundBy.length} checks, one cause
               </span>
             ) : null}
           </div>

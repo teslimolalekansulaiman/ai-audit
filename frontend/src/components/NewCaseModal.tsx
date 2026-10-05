@@ -709,7 +709,7 @@ export function NewCaseModal({ onCreate, onClose }: NewCaseModalProps) {
                 hint={
                   form.size
                     ? `Officers who work ${form.size === 'LARGE' ? 'large' : 'small and medium'} taxpayers.`
-                    : 'Choose the taxpayer size first — it decides who may be assigned.'
+                    : 'Choose the taxpayer size first - it decides who may be assigned.'
                 }
               >
                 <select
@@ -722,7 +722,7 @@ export function NewCaseModal({ onCreate, onClose }: NewCaseModalProps) {
                   <option value="">Select officer</option>
                   {eligibleOfficers.map((person) => (
                     <option key={person.name} value={person.name}>
-                      {person.name} — {person.title}
+                      {person.name} - {person.title}
                     </option>
                   ))}
                 </select>

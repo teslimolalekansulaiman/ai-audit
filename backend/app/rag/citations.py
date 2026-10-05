@@ -114,7 +114,7 @@ def reference(
     paragraph: str = "",
     subparagraph: str = "",
 ) -> str:
-    """The human reference an auditor reads: *… — Article 53(5)*.
+    """The human reference an auditor reads: *… - Article 53(5)*.
 
     Built only from parts that were actually extracted. A provision whose
     number could not be read is referenced by its document and page rather than
@@ -127,4 +127,4 @@ def reference(
     tail = f"({paragraph})" if paragraph else ""
     if subparagraph:
         tail = f"{tail}({subparagraph})" if tail else f"({subparagraph})"
-    return f"{document_title} — Article {label}{tail}"
+    return f"{document_title} - Article {label}{tail}"

@@ -266,7 +266,7 @@ export interface RuleResult {
   amountAffected: string | null; vatImpact: string | null
   metrics: Record<string, string>; skippedReason: string | null; summary: string
   /**
-   * What a limitation of the file says about this finding — established before
+   * What a limitation of the file says about this finding - established before
    * any rule ran, by looking at the document rather than at a row. Shown with
    * the finding, because an all-negative register and a Critical claiming a
    * million riyals of over-declared tax are one fact and its artefact.
@@ -282,7 +282,7 @@ export interface RuleResult {
   restedOn: string[]
   /**
    * The rule's own statement of what it tests. The screen listing what passed
-   * needs it more than the one listing what failed — a green row means nothing
+   * needs it more than the one listing what failed - a green row means nothing
    * until the reader knows what it looked at.
    */
   whatIsChecked: string
@@ -294,7 +294,7 @@ export interface RuleExceptionRow {
 
 export interface ValidationSection {
   key: string; label: string; available: boolean; recordsAnalysed: number
-  /** The population this section tests, where it tests one — empty on the
+  /** The population this section tests, where it tests one - empty on the
       sections that test the file as a whole. It is what lets a fact about a
       document be shown on that document's own card without this screen
       keeping its own copy of which key means which file. */
@@ -506,7 +506,7 @@ export interface ConsolidatedIssue {
   headline: string
   /**
    * The fault alone, with nothing after it. What a request to the taxpayer is
-   * about — the draft states the count itself, so a subject carrying one too
+   * about - the draft states the count itself, so a subject carrying one too
    * would say it twice.
    */
   fault: string
@@ -516,7 +516,7 @@ export interface ConsolidatedIssue {
    * neither of them and groups with the other cross-document signals.
    */
   documentKind: string
-  /** One member's own unaltered sentence — something to go and look at. */
+  /** One member's own unaltered sentence - something to go and look at. */
   example: string
   remediation: string
   requiredDocuments: string[]
@@ -543,7 +543,7 @@ export interface ConsolidatedIssue {
 
 /** One canonical field, and how much of it the file supplied. */
 export interface FieldCoverage {
-  /** The spec's name for it — what to call it when asking for it again. */
+  /** The spec's name for it - what to call it when asking for it again. */
   name: string
   type: string
   required: boolean
@@ -621,7 +621,7 @@ export interface ReconGuidance {
 }
 export interface Reconciliation {
   kind: string; label: string; declared: string | null; reconstructed: string | null
-  /** How much of the difference has a known cause — the third of the four. */
+  /** How much of the difference has a known cause - the third of the four. */
   explained: string | null
   unexplained: string | null
   declaredSource: string; reconstructedSource: string; items: ReconciliationItem[]
@@ -642,7 +642,7 @@ export interface Reconciliation {
   status: string
   blockedBy: string
   /**
-   * What this comparison read that nobody had settled — the chart, where it
+   * What this comparison read that nobody had settled - the chart, where it
    * reads the books. A residual built from accounts a model proposed roles for
    * is a real difference on a basis nobody agreed, so it could move either way
    * once they are settled.
@@ -650,7 +650,7 @@ export interface Reconciliation {
   restedOn: string[]
   guidance: ReconGuidance
   /** What this would conclude if a round ran now, where that differs from what
-   *  the round recorded. Null where nothing has changed since — most rows,
+   *  the round recorded. Null where nothing has changed since - most rows,
    *  most of the time, which is what makes a row that has one worth reading. */
   wouldBecome: Provisional | null
 }
@@ -660,7 +660,7 @@ export interface Reconciliation {
  *
  * A confirmed reading does not reach a finding until a round runs, so an
  * auditor who settles sixty-seven readings and opens this screen sees the
- * figures they saw before — and concludes the platform threw the work away.
+ * figures they saw before - and concludes the platform threw the work away.
  * This is the answer to that, and it is labelled as provisional wherever it
  * appears: a figure that looks like a result and was never recorded against a
  * round is worse than no figure, because nobody can cite it.
@@ -681,7 +681,7 @@ export interface BreakdownLine {
   rowId: string; rowNumber: number; reference: string; invoiceDate: string
   counterparty: string; description: string
   amount: string | null
-  /** The line's other half — the net beside the VAT, or the VAT beside the net. */
+  /** The line's other half - the net beside the VAT, or the VAT beside the net. */
   counterpart: string | null
 }
 
@@ -700,7 +700,7 @@ export interface BreakdownItem {
  * which: a declared figure is boxes on a form with no transactions behind it at
  * all, a reconstructed one is a population that can be listed, an explained one
  * is the reconciling items, and an unexplained one is a residual that nothing
- * stands behind — which is the whole reason it needs evidence.
+ * stands behind - which is the whole reason it needs evidence.
  */
 export interface Breakdown {
   kind: string
@@ -736,11 +736,11 @@ export interface ReconciliationLeg {
   left: string
   right: string
   label: string
-  /** What a difference on this edge points at — different for each of the three. */
+  /** What a difference on this edge points at - different for each of the three. */
   meaning: string
   netDifference: string | null
   vatDifference: string | null
-  /** The one figure this edge turns on — the tax where it measures tax, the
+  /** The one figure this edge turns on - the tax where it measures tax, the
    *  consideration where it measures consideration. */
   difference: string | null
   /** Empty when drawn; otherwise which source was missing. */
@@ -756,7 +756,7 @@ export interface ReconciliationLeg {
  *
  * Two sources say the numbers differ. Three can say which of them is wrong,
  * because when two agree and one does not, the odd one out is where the error
- * is — and no pair of two-way reconciliations reaches that conclusion.
+ * is - and no pair of two-way reconciliations reaches that conclusion.
  */
 /** What became of one reference across the two populations. */
 export type MatchState = 'MATCHED' | 'AMBIGUOUS' | 'ONLY_LEFT' | 'ONLY_RIGHT'
@@ -793,8 +793,8 @@ export interface SplitPart {
  * One population divided into parts, each answering to its own counterpart.
  *
  * Not a triangle and not a single pair. Where one document divides into parts
- * that each answer to a different part of another — the import register split
- * by regime, against the two boxes the return holds for it — drawing two
+ * that each answer to a different part of another - the import register split
+ * by regime, against the two boxes the return holds for it - drawing two
  * unrelated two-way comparisons loses the fact that the parts add up, which is
  * the most useful thing about the picture.
  */
@@ -856,7 +856,7 @@ export interface SideVerdict {
   /** NET, RECONCILED, RATE, CLASSIFICATION or POPULATION. */
   question: string
   taxGap: string | null
-  /** UNDERSTATED, OVERSTATED or AGREES — what the return did with the tax. */
+  /** UNDERSTATED, OVERSTATED or AGREES - what the return did with the tax. */
   direction: string
   declaredRate: string | null
   reconstructedRate: string | null
@@ -877,7 +877,7 @@ export interface ReconciliationSide {
   /** Every closed loop of sources this side makes. Empty on the net position
    *  and on cash, which is a statement rather than an omission: nothing joins
    *  the bank, the books and the registers in a third edge. The border makes
-   *  two — imports and exports — which are separate pictures. */
+   *  two - imports and exports - which are separate pictures. */
   triangles: Triangle[]
   /** Forks: one population divided into parts that each answer to their own
    *  counterpart. Empty for a side that divides nothing. */
@@ -914,7 +914,7 @@ export interface Unlock {
   titles: string[]
 }
 export interface HeldCause {
-  /** MAPPING or CAPABILITY. Evidence never reaches here — it is an upload. */
+  /** MAPPING or CAPABILITY. Evidence never reaches here - it is an upload. */
   blocker: string
   says: string
   titles: string[]
@@ -1299,7 +1299,7 @@ export type OutcomeState = 'IN_PROGRESS' | 'READY_FOR_FINALIZATION' | 'FINALIZED
 /**
  * Which route a finding took onto the file.
  *
- * Both are the auditor's — nothing here is written by the engine — but they are
+ * Both are the auditor's - nothing here is written by the engine - but they are
  * not the same claim. One was confirmed from a check that measured a
  * population; the other the auditor wrote themselves, about something the
  * rulebook does not look for. The screen says which, because only the first has
@@ -1399,8 +1399,8 @@ export interface FinalizeWarning {
 /**
  * A reason finalizing is refused rather than merely questioned.
  *
- * The way past one is to deal with the exception it names — correct it and mark
- * it resolved, or accept it with a reason — not to acknowledge it here.
+ * The way past one is to deal with the exception it names - correct it and mark
+ * it resolved, or accept it with a reason - not to acknowledge it here.
  */
 export interface FinalizeBlocker {
   code: string
@@ -1470,7 +1470,7 @@ export type AskState =
 export type ReplyStance = 'ANSWERED' | 'SENDING' | 'WITHHELD' | 'ADDRESSED'
 
 /** Something the taxpayer's reply raised that answers no ask.
- *  It settles nothing and moves nothing — it is shown, and that is all. */
+ *  It settles nothing and moves nothing - it is shown, and that is all. */
 export interface ReplyNote {
   note: string
   /** Their own words, verified against the reply before storage. */
@@ -1546,8 +1546,8 @@ export interface CompletenessBasis {
   templatesRead: number
   templatesUnreadable: string[]
   requestItems: number
-  /** Items on a request drafted and not yet sent. Not compared — nobody has
-   *  been asked for them — and reported so a draft is not invisible. */
+  /** Items on a request drafted and not yet sent. Not compared - nobody has
+   *  been asked for them - and reported so a draft is not invisible. */
   requestItemsNotSent: number
   documentsReceived: number
   /** Replies from the taxpayer on the record. */
@@ -1884,7 +1884,7 @@ export interface ReceiptWording {
   accountEstablished: boolean
   /** Which of rule 22's exclusions took it out, where one did. Empty on a
    *  wording that engages, one nobody could decide, and one filed under
-   *  nothing — which is a real answer and not a missing one. */
+   *  nothing - which is a real answer and not a missing one. */
   excludedUnder: string
   /** What that exclusion reads as. Empty where it is filed under nothing. */
   excludedUnderLabel: string
@@ -1897,8 +1897,8 @@ export interface ReceiptWording {
    *
    * "تحويل داخلي من ABC" says a transfer was internal to the bank and names
    * who sent it. Internal to a bank is not the same as internal to one
-   * taxpayer's accounts — a transfer inside one bank is still internal when it
-   * lands in somebody else's account there — so the word decides nothing and
+   * taxpayer's accounts - a transfer inside one bank is still internal when it
+   * lands in somebody else's account there - so the word decides nothing and
    * this is what has to be checked.
    */
   counterpartyNamed: string
@@ -1946,7 +1946,7 @@ export interface ReadingRule {
    *
    * The column that tells two rules apart when their text does not. Rules 24
    * and 26 state the same test and the same action word for word and differ
-   * only here — one is imports the border collected tax on, the other imports
+   * only here - one is imports the border collected tax on, the other imports
    * cleared with the tax deferred to the return. Without it on screen the two
    * cards read as duplicates, and an auditor reasonably asks for one of them
    * to be deleted.
@@ -1969,8 +1969,8 @@ export interface ReadingRule {
  * One thing a rule asks of its rows.
  *
  * A rule can ask more than one. Rules 24 and 26 state two consequences in a
- * single sentence — Article 50 blocks the input tax, Article 49 raises an
- * observation — and those are two questions of the same declarations with
+ * single sentence - Article 50 blocks the input tax, Article 49 raises an
+ * observation - and those are two questions of the same declarations with
  * different answers. One pile of buttons for both would have an auditor settle
  * two things with one press.
  */
@@ -2045,7 +2045,7 @@ export interface GroupApproved {
  * What is waiting on the auditor, by queue.
  *
  * Carried on the summary rather than read off each panel, because each panel
- * drew its own count and drew it nowhere else — so the only way to learn that
+ * drew its own count and drew it nowhere else - so the only way to learn that
  * sixty-seven descriptions were waiting was to scroll to the panel holding
  * them. The checks behind these report NOT_RUN for as long as the queue goes
  * unworked, which reads on the screen as a limitation of the file rather than
@@ -2059,7 +2059,7 @@ export interface PendingDecisions {
    *
    * What a screen adds up. Their sum used to be, which meant a case with four
    * purchase descriptions outstanding and a hundred and eighteen unclassified
-   * accounts showed 4 — and the control that runs the investigation now states
+   * accounts showed 4 - and the control that runs the investigation now states
    * this number before running, so an understated one is a reassurance the file
    * does not support.
    */
@@ -2072,7 +2072,7 @@ export interface RoundChange {
   ruleName: string
   /** What the round recorded. Carried beside what it would become, so the
    *  reader is not made to find the current figure elsewhere on the page and
-   *  compare by eye — which is how a provisional number gets mistaken for a
+   *  compare by eye - which is how a provisional number gets mistaken for a
    *  recorded one. */
   wasStatus: RuleStatus
   wasRecords: number
@@ -2087,7 +2087,7 @@ export interface RoundChange {
  *
  * The other half of {@link PendingDecisions}. That one says how many decisions
  * are waiting on the auditor; this says how many the auditor has made that no
- * check has yet taken up — opposite states of one queue, and an auditor shown
+ * check has yet taken up - opposite states of one queue, and an auditor shown
  * the first without the second is told what is left and never that the rest
  * landed.
  *
@@ -2113,7 +2113,7 @@ export interface ReadingWording {
   /** How many of the rule's rows carry this wording. */
   lines: number
   /** What those rows come to, and the tax on them. Python's, never the
-   *  model's — the reading says what a line is and the rows say what it cost. */
+   *  model's - the reading says what a line is and the rows say what it cost. */
   amount: string
   vat: string
   /** ENGAGES / NOT_ENGAGED / EXCLUDED / UNCLEAR, or empty where unread. */
@@ -2146,7 +2146,7 @@ export interface ReadingWordingsView {
   awaitingReview: number
   /** Not read at all. */
   unread: number
-  /** Everything unsettled, under one number — unread and read-but-unagreed
+  /** Everything unsettled, under one number - unread and read-but-unagreed
    *  are two states of one thing: a decision the check needs and lacks. */
   notClassified: number
   lines: number
@@ -2174,7 +2174,7 @@ export interface ReceiptsView {
   wordings: ReceiptWording[]
   /** Read and not yet agreed. These are what the comparisons wait on. */
   awaitingReview: number
-  /** Not read at all. Neither included nor excluded — they widen the band. */
+  /** Not read at all. Neither included nor excluded - they widen the band. */
   unread: number
   accounts: TaxpayerBankAccount[]
   /** Accounts a reading named that nobody has established. One question. */
@@ -2288,7 +2288,7 @@ export interface FindingReading {
   asking: string
   population: string
   feeds: string
-  /** What the schedule applies the rule to — see {@link ReadingRule.document}. */
+  /** What the schedule applies the rule to - see {@link ReadingRule.document}. */
   document: string
   article: string
   instrument: string
@@ -2317,7 +2317,7 @@ export interface FindingLimitation {
   qualifies: string[]
 }
 
-/** The middle block of the panel — the only part that changes with the group. */
+/** The middle block of the panel - the only part that changes with the group. */
 export type FindingDetail =
   | FindingRows
   | FindingComparison
@@ -2352,7 +2352,7 @@ export interface FindingItem {
    * Not the same thing as a limit of the file, and the panel keeps them apart.
    * A limitation means the finding says nothing about the taxpayer; this means
    * the finding stands and what it stands on is a reading rather than an answer
-   * somebody gave — so the thing to do is settle the reading or ask, never
+   * somebody gave - so the thing to do is settle the reading or ask, never
    * confirm.
    */
   restedOn: string[]
@@ -2361,7 +2361,7 @@ export interface FindingItem {
    * The middle block of the panel, discriminated on its own `kind`.
    *
    * Called `shows` and not `detail` because `detail` is one of the API
-   * client's opaque keys — its inner keys are deliberately left in snake case,
+   * client's opaque keys - its inner keys are deliberately left in snake case,
    * so a field with that name would arrive half-converted and render blanks
    * without anything throwing.
    */
@@ -2400,7 +2400,7 @@ export interface GroupMember {
   rowId: string | null
   /** Which table it came from. A row id alone is ambiguous across tables. */
   sourceKind: string
-  /** What the file calls it — an invoice number, or the statement's row. */
+  /** What the file calls it - an invoice number, or the statement's row. */
   reference: string
   occurredOn: string | null
   counterparty: string
@@ -2408,12 +2408,12 @@ export interface GroupMember {
   amount: string
   tax: string
   /** The wording whose reading placed it here. Empty where the grouping is not
-   *  by wording — the counterparty question groups by the party. */
+   *  by wording - the counterparty question groups by the party. */
   wordingKey: string
   /** Why the reading put it here, in the reader's words. */
   reason: string
   /** What the auditor decided about this transaction, where they worked the
-   *  group row by row. Empty on a row nobody has answered — which is not the
+   *  group row by row. Empty on a row nobody has answered - which is not the
    *  same as one answered 'could not determine': the first is work not
    *  started, the second is work finished that needs the taxpayer. */
   verdict: string
@@ -2431,7 +2431,7 @@ export interface GroupMember {
 export interface ReadingGroup {
   /** The group this one divides, where it divides one. Empty on a group that
    *  stands on its own. A child carries its parent's citation rather than one
-   *  of its own — 'gifts' is not a limb of Article 50, and the limb is what
+   *  of its own - 'gifts' is not a limb of Article 50, and the limb is what
    *  reaches the expenditure. */
   parent: string
   /** What the auditor has decided across this population, keyed by verdict.
@@ -2465,9 +2465,9 @@ export interface ReadingGroup {
    * Not the same set as `decidable`, and deliberately a second flag. A decision
    * is taken about a population a rule has something to allege about; an
    * approval settles what a population *is* before any rule reads it. So the
-   * accounts no comparison reads are approvable and not decidable — they are
+   * accounts no comparison reads are approvable and not decidable - they are
    * classified, they have to be confirmed for the coverage figure to mean
-   * anything, and there is nothing to allege about them — while a group nobody
+   * anything, and there is nothing to allege about them - while a group nobody
    * could place is neither.
    */
   approvable: boolean
@@ -2479,7 +2479,7 @@ export interface ReadingGroup {
   total: number
   selected: number
   excluded: number
-  /** How many distinct descriptions the population is made of — whether forty
+  /** How many distinct descriptions the population is made of - whether forty
    *  rows are forty arguments or one reading applied forty times. */
   wordings: number
   /** What the **selected** rows come to, never the population's total. */
@@ -2509,7 +2509,7 @@ export interface ReadingGroups {
   question: string
   asking: string
   /** What the rule permits. Rule 16 raises an observation and never disallows,
-   *  so it offers no "confirm finding" — and the API refuses one anyway. */
+   *  so it offers no "confirm finding" - and the API refuses one anyway. */
   decisions: string[]
   groups: ReadingGroup[]
   available: boolean
@@ -2653,7 +2653,7 @@ export interface CheckBasis {
    *  from is what a reader needs in order to judge it. */
   source: string
   /** How well the corpus answered. Never how sure a model is that the taxpayer
-   *  broke the rule — those are different things. */
+   *  broke the rule - those are different things. */
   retrievalConfidence: string
   confidenceBasis: string
   provisions: BasisProvision[]

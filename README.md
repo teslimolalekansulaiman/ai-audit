@@ -34,14 +34,14 @@ No credentials are needed. `.env.example` leaves `LLM_TARGET=echo`, and every
 rule, the exception log, reconciliation and the reports are deterministic
 Python that runs in full without a model. Only the AI investigator and the case
 chat want one, and without it they say so rather than failing. Point them at a
-model when you have one — see [docs/RUNNING-WITH-A-MODEL.md](docs/RUNNING-WITH-A-MODEL.md).
+model when you have one - see [docs/RUNNING-WITH-A-MODEL.md](docs/RUNNING-WITH-A-MODEL.md).
 
 ### Auditing your own register
 
 The engine reads whatever column names a real export happens to use, so a
 register from any accounting system can be attached as-is:
 
-1. Open a case, or create one — the tax period you give it is the period every
+1. Open a case, or create one - the tax period you give it is the period every
    cut-off rule measures against.
 2. **Data & Documents** → drop the workbook in. Every sheet of every workbook is
    read and identified on its own, so a whole pack can arrive as one file.
@@ -49,7 +49,7 @@ register from any accounting system can be attached as-is:
    with its confidence and reasoning; nothing is analysed until you accept it or
    correct it. This is deliberate: a sheet analysed as the wrong document type
    produces findings that look real.
-4. **Validation & Calculations** — the rules run against what is attached. Read
+4. **Validation & Calculations** - the rules run against what is attached. Read
    the two panels above the findings first: what the documents *are*, and what
    they *gave the rules to check*. A file supplying eight of fourteen declared
    fields will pass a great many checks, and each of those passes covers a
@@ -112,21 +112,21 @@ npm run dev                 # proxies /api to http://127.0.0.1:8000
 
 ## Features
 
-**Case workspace** — opening a case from the list adds it to the sidebar, where
+**Case workspace** - opening a case from the list adds it to the sidebar, where
 it stays available alongside any other open cases. Each open case carries the
 investigation workspace and the case's own context:
 
-*Regulations* — a workspace of its own, beside the case list. Load a ZATCA
+*Regulations* - a workspace of its own, beside the case list. Load a ZATCA
 instrument and see what the extraction made of its legal hierarchy *before* it
 is indexed; read the articles back one at a time; and run the retrieval console,
 which shows the normalised question, which version of the law was searched and
 why, every candidate each retrieval arm produced with its rank and score, the
-fusion arithmetic, and the exact text that would have gone to the model —
+fusion arithmetic, and the exact text that would have gone to the model -
 without calling one. See [docs/REGULATORY-RAG.md](docs/REGULATORY-RAG.md).
 
 *Investigation*
 
-- **Data & Documents** — the landing tab. Attach the taxpayer's Excel workbooks
+- **Data & Documents** - the landing tab. Attach the taxpayer's Excel workbooks
   by drag and drop or the Insert files button, several at once, into typed
   slots (VAT return, sales register, purchase register, and evidence kinds).
   Each upload is validated as a real workbook rather than by extension, headers
@@ -135,58 +135,58 @@ without calling one. See [docs/REGULATORY-RAG.md](docs/REGULATORY-RAG.md).
   rejected file never discards the rest of the batch. The tab states plainly
   which analyses will run on what is present and which will be skipped, before
   a round is started.
-- **Validation & Calculations** — every rule that ran, grouped by dataset, with
+- **Validation & Calculations** - every rule that ran, grouped by dataset, with
   its status, the records it evaluated and the exceptions it raised down to the
   invoice line and the arithmetic behind each one.
-- **Reconciliation** — declared against reconstructed, for sales, purchases,
+- **Reconciliation** - declared against reconstructed, for sales, purchases,
   output VAT and input VAT, with each reconciling item categorised and the
   remainder left explicitly unexplained.
-- **Audit Flags** — consolidated findings-in-waiting, each carrying the rules
+- **Audit Flags** - consolidated findings-in-waiting, each carrying the rules
   that raised it, its lifecycle since the previous round, the amount affected
   and the VAT impact where one can be calculated.
-- **Evidence Requests** — what to ask the taxpayer for, with a stated sampling
+- **Evidence Requests** - what to ask the taxpayer for, with a stated sampling
   method and sample. The auditor approves, rejects, edits the wording, changes
   the scope, replaces the sample, adds items the system did not propose, or
   removes their own. Each request carries its **taxpayer correspondence**: a
   drafted letter, editable, with the full version history beside it.
-- **Tax & Regulatory Analysis** — for each flag, the facts established, the
+- **Tax & Regulatory Analysis** - for each flag, the facts established, the
   conditions still to establish, and passages retrieved from the regulatory
   corpus, restricted to the text that was in force during the case's own audit
   period. Nothing is cited that retrieval did not return.
-- **Investigation Outcome** — the control point between investigation and
+- **Investigation Outcome** - the control point between investigation and
   reporting. Status, summary cards, what was reviewed, the final reconciliation
   position, and a table of every material issue with its current status. Each
-  confirmed finding is fully editable — title, observation, amount, VAT impact,
+  confirmed finding is fully editable - title, observation, amount, VAT impact,
   regulatory reference, comments. The **Finalize investigation** gate sits at the
   bottom.
-- **Audit Report** — inactive until the investigation is finalized. Populates a
+- **Audit Report** - inactive until the investigation is finalized. Populates a
   supplied template from the finalized outcome, marks anything the case cannot
   supply as needing auditor input, and stays editable throughout. The taxpayer
   findings communication is drafted from the same place, separately.
-- **Investigation History** — every round, upload, request, letter, decision and
+- **Investigation History** - every round, upload, request, letter, decision and
   finalization, in order, with any earlier round readable exactly as it stood.
 
 *Case*
 
-- **Case details** — taxpayer registration, audit scope and assigned team.
-- **Status history** — the full transition trail, and the control to advance the
+- **Case details** - taxpayer registration, audit scope and assigned team.
+- **Status history** - the full transition trail, and the control to advance the
   case through the workflow.
 
-**Audit Cases page** — sortable table of every case showing the company name,
+**Audit Cases page** - sortable table of every case showing the company name,
 TIN, VAT registration number, case number, creation date, last status update and
 days since that update. Cases idle for more than 14 days are highlighted amber,
 more than 30 days rose. Search covers company name, case number, TIN and VAT
 number; results can also be filtered by status.
 
-**Create case** — a three-section form:
+**Create case** - a three-section form:
 
-1. **Taxpayer information** — name, contact phone, address, email, taxpayer size
+1. **Taxpayer information** - name, contact phone, address, email, taxpayer size
    (Small / Medium / Large), one or more GASTAT economic activities, TIN and VAT
    registration number.
-2. **Audit case information** — audit case ID, whether the taxpayer has been
+2. **Audit case information** - audit case ID, whether the taxpayer has been
    audited before and what was found, case creation reason, tax period, tax type
    (fixed to VAT) and place of audit (fixed to Desk Audit).
-3. **Assigned audit team** — audit manager, supervisor and officer.
+3. **Assigned audit team** - audit manager, supervisor and officer.
 
 Three things can be generated rather than typed: the **audit case ID** (fetched
 from the server, which allocates the next free number for the year), the **VAT
@@ -211,20 +211,20 @@ replacing anything an earlier round produced.
 
 ### Three layers, kept apart
 
-**Deterministic** — Python and SQL compute every figure. All money is `Decimal`,
+**Deterministic** - Python and SQL compute every figure. All money is `Decimal`,
 converted through `str()` so a float read out of a spreadsheet keeps the value
 the sheet displayed rather than acquiring binary noise. Tolerances are explicit
 and snapshotted into the round: ±0.02 on an invoice line, ±1.00 on an aggregate,
-±0.0015 on an implied VAT rate — wide enough that 15% of SAR 33.33 rounding to
+±0.0015 on an implied VAT rate - wide enough that 15% of SAR 33.33 rounding to
 SAR 5.00 is not an exception, narrow enough that 5% charged instead of 15% is.
 **No arithmetic is ever asked of a model.**
 
-**AI investigation** — proposes explanations for a flag the deterministic layer
+**AI investigation** - proposes explanations for a flag the deterministic layer
 already raised. It receives aggregates, never a register, and its output is
 stored in its own table, labelled in the UI as a hypothesis, and never mixed
 with a measured value.
 
-**Regulatory** — retrieves passages from an ingested corpus and cites what it
+**Regulatory** - retrieves passages from an ingested corpus and cites what it
 retrieved, with the corpus named. When no corpus is loaded the tab says so.
 **A regulation is never recalled from a model's memory**, because a fabricated
 article number is worse than none.
@@ -240,7 +240,7 @@ Three distinct things, in the data model and in the UI:
 | **Finding** | An assessed position on the case | **Only an auditor's decision** |
 
 Rules live in `app/rules/` as a declarative `RuleSpec` plus a pure evaluation
-function, registered by decorator — never in a React component. A rule whose
+function, registered by decorator - never in a React component. A rule whose
 required dataset is absent is recorded as `NOT_RUN` with the missing dataset
 named. **A result is never fabricated for a check that could not run.**
 
@@ -249,7 +249,7 @@ named. **A result is never fabricated for a check that could not run.**
 Import VAT and reverse charge appear on the return but not in the purchase
 register, so a naive comparison would raise a difference against every importer.
 They are computed as explicit reconciling items on the input VAT bridge, leaving
-only the genuinely unexplained remainder — the demo pack's 38 zero-VAT imports
+only the genuinely unexplained remainder - the demo pack's 38 zero-VAT imports
 reconcile to nil while its planted sales variance does not.
 
 ### Taxpayer correspondence
@@ -258,8 +258,8 @@ Correspondence runs throughout the audit, not only at the end. Two kinds, kept
 separate: an **information / document request** mid-audit, and a **findings
 communication** once the outcome is finalized. Both are drafted, never sent.
 
-A draft is composed from what the auditor approved — the request items, or the
-confirmed findings — rather than written by a model. A model that paraphrases a
+A draft is composed from what the auditor approved - the request items, or the
+confirmed findings - rather than written by a model. A model that paraphrases a
 finding can quietly change what the audit asserts, and this text goes to a
 taxpayer. Composition is in `app/investigation/correspondence.py` as pure
 functions, so what a letter will and will not say is testable.
@@ -295,7 +295,7 @@ from reappearing as a finding because it once existed.
 Finalizing is an explicit act. Before it, the platform checks for open
 high-priority flags, outstanding evidence requests, issues still marked as
 needing evidence, material issues with no decision, and unresolved
-reconciliations — and warns. It does not block: an auditor may professionally
+reconciliations - and warns. It does not block: an auditor may professionally
 conclude an audit with evidence still missing, so the warnings are shown, the
 auditor confirms, and what was outstanding is recorded against the version.
 
@@ -310,14 +310,14 @@ guidance. Send a different template and the report follows it.
 
 A field's source is looked up by its label, so a template that names a field
 the same way populates without a change. Anything unrecognised is left for the
-auditor rather than guessed at — which is what makes an unfamiliar template safe
+auditor rather than guessed at - which is what makes an unfamiliar template safe
 to accept. On the demo case 20 of 35 fields populate; the other 15 (priority
 rating, audit case type, rulings, penalties) are not held on the case, so they
 come back empty, carrying the template's own hint. Every block is editable and
 an edited one is marked as the auditor's.
 
 **Download as Word** writes the draft back into the same `.docx`, so what comes
-out is the client's template with its value cells filled — not a document of our
+out is the client's template with its value cells filled - not a document of our
 own that resembles it. The label rows, formatting and namespace declarations are
 untouched, and a field with no value keeps whatever the template had there.
 
@@ -328,19 +328,19 @@ method and a named sample. The auditor approves what they want, a request is
 raised and sent, and the taxpayer's response is attached against the request
 item that asked for it. The next round runs over the enlarged evidence base and
 records, per flag, whether the new evidence resolved it, partially resolved it,
-left it unchanged, or was insufficient — with the amount the evidence explained
+left it unchanged, or was insufficient - with the amount the evidence explained
 carried alongside the amount still outstanding.
 
 ## KSA tax identifier rules
 
-Enforced in three places — the browser (immediate feedback), the API (Pydantic
-validators), and PostgreSQL (`CHECK` constraints) — so a malformed identifier
+Enforced in three places - the browser (immediate feedback), the API (Pydantic
+validators), and PostgreSQL (`CHECK` constraints) - so a malformed identifier
 cannot enter the database by any route.
 
-**TIN** — 10 digits, leading digit `3`. The 10th digit is a check digit in
+**TIN** - 10 digits, leading digit `3`. The 10th digit is a check digit in
 ZATCA's scheme.
 
-**VAT registration number** — 15 digits:
+**VAT registration number** - 15 digits:
 
 ```
 3 0 8 7 6 5 4 3 2 1   0 0 1   0 3
@@ -351,7 +351,7 @@ ZATCA's scheme.
 | -------- | -------- | ------------------------------------------ |
 | TIN      | 1–10     | The taxpayer's TIN                         |
 | Branch   | 11–13    | Establishment / branch serial, e.g. `001`  |
-| Tax type | 14–15    | `03` — the VAT tax-type segment            |
+| Tax type | 14–15    | `03` - the VAT tax-type segment            |
 
 Which is why every KSA VAT number both starts and ends with `3`, and why the
 first ten digits must equal the taxpayer's TIN.
@@ -361,7 +361,7 @@ first ten digits must equal the taxpayer's TIN.
 > never rejected on a checksum that would have to be guessed.
 
 **Economic activities** follow GASTAT's classification, which is ISIC Rev. 4 at
-section and division level — 21 sections, 87 divisions. Division 92 (gambling
+section and division level - 21 sections, 87 divisions. Division 92 (gambling
 and betting) is deliberately excluded, as the activity is prohibited in the
 Kingdom and never appears on a Saudi registration.
 
@@ -484,7 +484,7 @@ rounds without touching what an earlier round analysed.
 
 `llm_traces` is written in its own transaction and references a case by its case
 number rather than a foreign key, so a trace survives a rollback of the request
-that produced it — an audit trail that disappears with the failure it should
+that produced it - an audit trail that disappears with the failure it should
 explain is no audit trail.
 
 A taxpayer is identified by their TIN and can be audited repeatedly, so
@@ -674,7 +674,7 @@ benchmarked against each other, and a rollback costs nothing.
 
 Nothing is loaded at startup. With an empty corpus the Tax & Regulatory
 Analysis tab reports that no corpus is loaded and every finding is stated
-without a regulatory basis — which is the correct answer, not a degraded one.
+without a regulatory basis - which is the correct answer, not a degraded one.
 See [docs/REGULATORY-RAG.md](docs/REGULATORY-RAG.md) for the design, the
 retrieval benchmark and the known weaknesses.
 

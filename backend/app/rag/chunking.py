@@ -363,7 +363,7 @@ def _heading_for(provision: Provision, chapter: Provision | None, document_title
         parts.append(f"{label}: {chapter.title}" if chapter.title else label)
     article = f"Article {provision.number_label}".strip()
     parts.append(f"{article}: {provision.title}" if provision.title else article)
-    return " — ".join(part for part in parts if part)
+    return " - ".join(part for part in parts if part)
 
 
 def _chunk(

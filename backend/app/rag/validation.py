@@ -85,7 +85,7 @@ class Report:
         counts = Counter(check.verdict for check in self.checks)
         return (
             f"{self.document}: {self.pages} page(s), {self.articles} article(s), "
-            f"{self.chunks} chunk(s) — {counts[Verdict.PASSED]} check(s) passed, "
+            f"{self.chunks} chunk(s) - {counts[Verdict.PASSED]} check(s) passed, "
             f"{counts[Verdict.WARNING]} warning(s), {counts[Verdict.FAILED]} failure(s), "
             f"{counts[Verdict.NOT_RUN]} not run."
         )

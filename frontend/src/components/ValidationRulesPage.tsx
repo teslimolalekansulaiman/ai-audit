@@ -252,8 +252,8 @@ export function ValidationRulesPage({ officer }: ValidationRulesPageProps) {
           ) : null}
 
           <p className="mt-5 text-xs leading-relaxed text-slate-500">
-            Anything else an auditor attaches — contracts, export documentation, payment evidence
-            and the rest — is held against the case and read by a person. No deterministic check
+            Anything else an auditor attaches - contracts, export documentation, payment evidence
+            and the rest - is held against the case and read by a person. No deterministic check
             examines it, which is not the same as it having passed one.
           </p>
         </>
@@ -337,7 +337,7 @@ function RulesWrittenHere({
 
             <p className="mt-1.5 text-[11px] text-slate-400">
               {rule.triedOn
-                ? `Tried on ${rule.triedOn} — ${rule.rowsMatched.toLocaleString()} of ${
+                ? `Tried on ${rule.triedOn} - ${rule.rowsMatched.toLocaleString()} of ${
                     rule.rowsEvaluated.toLocaleString()
                   } rows matched.`
                 : 'No trial recorded against this version.'}
@@ -526,7 +526,7 @@ function RuleRow({ rule, basis }: { rule: ValidationRule; basis?: CheckBasis }) 
              worth a question has none, and writing one in to fill the column
              would state a rule nobody wrote. */
           <span className="text-slate-400">
-            No single threshold — the check reports what it measured
+            No single threshold - the check reports what it measured
           </span>
         )}
       </td>

@@ -108,7 +108,7 @@ export function EvidencePlan({
           </ul>
           <p className="mt-2 text-xs text-emerald-900/80">
             A request stops being a plan once it exists, so it is worked from{' '}
-            <strong className="font-semibold">Documents → Received documents</strong> — that is where
+            <strong className="font-semibold">Documents → Received documents</strong> - that is where
             it is sent and where the answers are tracked against it.
           </p>
         </div>
@@ -161,7 +161,7 @@ function RecommendationCard({
   const [scope, setScope] = useState(recommendation.scopeNote ?? '')
   const [sampleCount, setSampleCount] = useState(String(recommendation.sampleCount))
   const decided = recommendation.status !== 'PROPOSED'
-  // Not asked for because the case already holds it — a decision by the plan,
+  // Not asked for because the case already holds it - a decision by the plan,
   // not a judgement by the auditor, and the two must not read the same.
   const withheld = recommendation.status === 'REJECTED' && Boolean(recommendation.evidenceHeld)
   const counterparties = recommendation.scope.counterparties ?? []

@@ -137,7 +137,7 @@ export function ReadingsTab({
       <Notice>
         These checks reach their answer by reading what the file says, so each one waits on you
         to agree the reading before it can conclude. Until you do, the check reports what it
-        could not classify rather than a result — and a round has to run for your decisions to
+        could not classify rather than a result - and a round has to run for your decisions to
         reach the findings.
         {standing}
       </Notice>
@@ -200,13 +200,13 @@ export function RuleCard({
   /* What this card calls the rule. Computed once and used by both ask controls
      - the one over a population and the one at the foot of the card - so two
      requests about the same rule do not reach the taxpayer under two names. */
-  const label = numbered ? `Rule ${rule.number} — ${rule.title}` : rule.title
+  const label = numbered ? `Rule ${rule.number} - ${rule.title}` : rule.title
   return (
     <section className="rounded-xl border border-slate-200 bg-white">
       <header className="border-b border-slate-200 px-5 py-4">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm font-semibold text-slate-900">
-            {numbered ? `Rule ${rule.number} — ${rule.title}` : rule.title}
+            {numbered ? `Rule ${rule.number} - ${rule.title}` : rule.title}
           </span>
           {/* The provision, as the schedule records it. Absent rather than
               guessed where nobody has recorded one. */}
@@ -250,7 +250,7 @@ export function RuleCard({
       {/* Keyed by the question and the population, because a rule can ask one
           question of two documents. Rule 15 asks whether input tax is
           restricted of the purchase register and of the chart of accounts, and
-          they are one question by design — a reading is stored per wording, so
+          they are one question by design - a reading is stored per wording, so
           a description appearing in both is answered once. The key has to
           separate the two blocks even though the question does not. */}
       {rule.questions.map((question) => (
@@ -415,7 +415,7 @@ function NameARoleYourself({ caseId, onSettled }: { caseId: string; onSettled: (
           Name a role yourself, account by account
         </span>
         <span className="text-[11px] text-slate-500">
-          {open ? 'Hide' : 'The groups above settle the chart — open this to disagree with one'}
+          {open ? 'Hide' : 'The groups above settle the chart - open this to disagree with one'}
         </span>
       </button>
       {open ? (

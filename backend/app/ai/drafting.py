@@ -218,7 +218,7 @@ async def _frame(
 
 def _describe(blocks: tuple[Block, ...]) -> str:
     return "\n\n".join(
-        f"[{block.key} — {'FIXED, reproduce exactly' if block.frozen else 'yours to write'}]\n{block.text}"
+        f"[{block.key} - {'FIXED, reproduce exactly' if block.frozen else 'yours to write'}]\n{block.text}"
         for block in blocks
     )
 

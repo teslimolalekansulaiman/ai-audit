@@ -1814,7 +1814,7 @@ class RequestItemOut(Model):
     #: DOCUMENT or INFORMATION. Both arrive in one letter; they are told apart
     #: because a file closes one and the taxpayer's own words close the other.
     ask_kind: AskKind = AskKind.DOCUMENT
-    #: Absent on a question. A screen showing "—" against an information ask is
+    #: Absent on a question. A screen showing "-" against an information ask is
     #: correct; one showing a document kind would be naming a file nobody asked
     #: the taxpayer for.
     document_kind: DocumentKind | None = None

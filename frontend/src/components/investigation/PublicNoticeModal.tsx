@@ -1,8 +1,8 @@
 /**
  * The notice about the taxpayer that somebody else publishes.
  *
- * At the end of the ladder — five letters out, nothing back, a decision
- * recorded on the silence — the department publishes a notice. This screen
+ * At the end of the ladder - five letters out, nothing back, a decision
+ * recorded on the silence - the department publishes a notice. This screen
  * assembles what that notice rests on and asks the auditor for the one part of
  * it the platform will not write.
  *
@@ -12,7 +12,7 @@
  * **Nothing is published from here.** The platform has no access to any
  * publication channel and claims none. What this produces is a draft on the
  * correspondence, which the auditor edits, publishes themselves, and then comes
- * back and marks as sent — the same claim every other sent letter on the case
+ * back and marks as sent - the same claim every other sent letter on the case
  * makes.
  *
  * **The accusation is the auditor's.** Everything the platform assembles is a
@@ -192,7 +192,7 @@ export function PublicNoticeModal({
  *
  * Not decoration. Somebody about to publish an allegation against a named
  * company should be able to see, on the same screen, exactly which letters went
- * out and on what days — because that is what the notice will state, and
+ * out and on what days - because that is what the notice will state, and
  * because a record that does not support the sentence is the thing to notice
  * before it is published rather than after.
  */
@@ -267,8 +267,8 @@ function Record({ prospect }: { prospect: PublicNoticeProspect }) {
         {prospect.undecided.length ? (
           <p className="mt-1 text-xs text-slate-500">
             {prospect.undecided.join(', ')} {prospect.undecided.length === 1 ? 'has' : 'have'} no
-            decision recorded. That does not stop the notice — a live request alongside a dead one
-            is ordinary — but the notice will say so.
+            decision recorded. That does not stop the notice - a live request alongside a dead one
+            is ordinary - but the notice will say so.
           </p>
         ) : null}
       </div>

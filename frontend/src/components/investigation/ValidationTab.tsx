@@ -163,7 +163,7 @@ export function CompletenessPanel({
       <div className="border-b border-slate-100 px-5 py-4">
         <h2 className="text-sm font-semibold text-slate-900">What round {roundNumber} examined</h2>
         <p className="mt-0.5 text-xs text-slate-500">
-          Pinned to the round. Replacing a file does not change it — that takes a new round.
+          Pinned to the round. Replacing a file does not change it - that takes a new round.
         </p>
       </div>
 
@@ -256,7 +256,7 @@ export function CompletenessPanel({
             <li key={gap.ruleCode} className="flex flex-wrap items-baseline gap-x-2 px-5 py-2 text-xs">
               <span className="font-mono text-[11px] text-slate-500">{gap.ruleCode}</span>
               <span className="text-slate-700">{gap.ruleName}</span>
-              <span className="text-slate-500">— {gap.reason}</span>
+              <span className="text-slate-500">- {gap.reason}</span>
             </li>
           ))}
         </ul>

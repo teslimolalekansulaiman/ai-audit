@@ -150,16 +150,16 @@ function arrivalAnswer(asked: AskedItem[], unconfirmed: number): Answer {
     // incomplete. This card used to read "2 of 4 have not arrived" as fact with
     // an amber banner beside it saying nothing in the unread email counted -
     // the false pass this screen exists to prevent, printed as the headline.
-    verdict = `Cannot say yet — ${unconfirmed} recorded ${plural(unconfirmed, 'message')} ${plural(unconfirmed, 'has', 'have')} not been read back to you.`
+    verdict = `Cannot say yet - ${unconfirmed} recorded ${plural(unconfirmed, 'message')} ${plural(unconfirmed, 'has', 'have')} not been read back to you.`
   } else if (missing) {
-    verdict = `No — ${missing} of ${asked.length} ${plural(missing, 'has', 'have')} not arrived.`
+    verdict = `No - ${missing} of ${asked.length} ${plural(missing, 'has', 'have')} not arrived.`
   } else if (open) {
     // Not "yes". Every document arrived, and something asked for is still
     // unanswered - it just is not a document, so no file was ever going to
     // settle it. Saying yes here is the overstatement this card exists to avoid.
     verdict = `Every document asked for arrived. ${open} ${plural(open, 'ask is', 'asks are')} still open.`
   } else {
-    verdict = `Yes — all ${here + written} arrived or were answered.`
+    verdict = `Yes - all ${here + written} arrived or were answered.`
   }
 
   const notes: string[] = []
@@ -214,13 +214,13 @@ function shapeAnswer(asked: AskedItem[], gaps: CompletenessGap[]): Answer {
 
   let verdict: string
   if (!compared && !gone) {
-    verdict = 'Not checked — no blank schedule was sent.'
+    verdict = 'Not checked - no blank schedule was sent.'
   } else if (!compared) {
-    verdict = `Cannot say — ${plural(gone, 'the schedule we sent has', 'neither schedule has')} come back.`
+    verdict = `Cannot say - ${plural(gone, 'the schedule we sent has', 'neither schedule has')} come back.`
   } else if (differing) {
-    verdict = `Yes — ${differing} of the ${compared} ${plural(compared, 'schedule', 'schedules')} that came back changed shape.`
+    verdict = `Yes - ${differing} of the ${compared} ${plural(compared, 'schedule', 'schedules')} that came back changed shape.`
   } else {
-    verdict = `No — ${plural(compared, 'the schedule', `all ${compared} schedules`)} came back as sent.`
+    verdict = `No - ${plural(compared, 'the schedule', `all ${compared} schedules`)} came back as sent.`
   }
 
   // How many of the compared rows were held to the stronger test. The rest were
@@ -254,10 +254,10 @@ function shapeAnswer(asked: AskedItem[], gaps: CompletenessGap[]): Answer {
     ].filter((segment) => segment.count > 0),
     note: [
       onSchema > 0
-        ? `${onSchema} ${plural(onSchema, 'document was', 'documents were')} measured against the columns the analysis reads rather than against a schedule we sent — which says the file can be worked with, not that it came back as asked.`
+        ? `${onSchema} ${plural(onSchema, 'document was', 'documents were')} measured against the columns the analysis reads rather than against a schedule we sent - which says the file can be worked with, not that it came back as asked.`
         : '',
       cannot.length
-        ? `Shape could not be checked on ${cannot.join(', and ')} — there is nothing to compare against, which is not the same as unchanged.`
+        ? `Shape could not be checked on ${cannot.join(', and ')} - there is nothing to compare against, which is not the same as unchanged.`
         : '',
       !cannot.length && !onSchema ? 'Everything that arrived was compared against the schedule it was sent on.' : '',
     ]
@@ -411,7 +411,7 @@ function shapeOf(item: AskedItem, gaps: CompletenessGap[]): ShapeCell {
   if (!item.shapeChecked) {
     return item.arrived
       ? { tone: 'unchecked', label: 'Not checked' }
-      : { tone: 'none', label: '—' }
+      : { tone: 'none', label: '-' }
   }
   const removed = mine.find((gap) => gap.code === 'COLUMNS_REMOVED')
   if (removed) {
@@ -498,7 +498,7 @@ function Ledger({
       title="The ask ledger"
       subtitle={
         chase.length
-          ? `${chase.length} of ${view.asked.length} need something from the taxpayer. Nothing here is a finding — what each one means is yours to decide.`
+          ? `${chase.length} of ${view.asked.length} need something from the taxpayer. Nothing here is a finding - what each one means is yours to decide.`
           : `All ${view.asked.length} arrived in the shape they were asked for.`
       }
       action={chase.length ? <FollowUpButton caseId={caseId} count={chase.length} onDrafted={onDrafted} /> : null}
@@ -533,7 +533,7 @@ function Ledger({
       ) : (
         <p className="px-5 py-6 text-sm text-slate-500">
           Nothing on the record names a document. The emails were recorded, and what they ask for
-          has not been confirmed yet — see the line above.
+          has not been confirmed yet - see the line above.
         </p>
       )}
     </Panel>
@@ -598,7 +598,7 @@ function Row({ item, gaps }: { item: AskedItem; gaps: CompletenessGap[] }) {
 
         <span>
           {shape.tone === 'none' ? (
-            <span className="text-xs text-slate-400">—</span>
+            <span className="text-xs text-slate-400">-</span>
           ) : (
             <Chip label={shape.label} tone={SHAPE_TONE[shape.tone]} />
           )}
@@ -630,8 +630,8 @@ function Row({ item, gaps }: { item: AskedItem; gaps: CompletenessGap[] }) {
               {item.shapeChecked
                 ? 'Compared against the blank schedule that went out.'
                 : item.arrived
-                  ? 'Not checked. No blank schedule went out for this, so there is nothing to compare its columns against — which is not a statement that the file is unchanged.'
-                  : 'Not applicable — nothing came back to compare.'}
+                  ? 'Not checked. No blank schedule went out for this, so there is nothing to compare its columns against - which is not a statement that the file is unchanged.'
+                  : 'Not applicable - nothing came back to compare.'}
             </dd>
           </dl>
 
@@ -758,7 +758,7 @@ function Folds({ view }: { view: CompletenessView }) {
       {view.unplacedReplies.length ? (
         <Fold title={`${view.unplacedReplies.length} confirmed ${plural(view.unplacedReplies.length, 'answer')} no longer matched to a row`}>
           <p className="mb-2 text-xs text-slate-500">
-            You confirmed these, and the ask each pointed at has since changed — usually because the
+            You confirmed these, and the ask each pointed at has since changed - usually because the
             file arrived and its schedule folded into the document's own row. They are shown rather
             than dropped.
           </p>

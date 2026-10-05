@@ -851,7 +851,7 @@ async def run_round(
                 case_id=case_id,
                 round_number=round_number,
                 event_type=EventType.FLAG_RAISED if prior is None else EventType.FLAG_UPDATED,
-                title=f"{definition.title} — {transition.value.replace('_', ' ').lower()}",
+                title=f"{definition.title} - {transition.value.replace('_', ' ').lower()}",
                 detail={
                     "flag_code": definition.code,
                     "severity": flag_data.severity.value,

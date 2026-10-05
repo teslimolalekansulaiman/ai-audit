@@ -5,7 +5,7 @@ import type { ReconciliationLeg } from '../../investigation/types'
  *
  * Shared by every picture on the reconciliation tab so that a dashed line means
  * one thing everywhere. An edge is drawn and settled, drawn and showing a gap,
- * waiting on a document the case does not hold, or *held* — both documents are
+ * waiting on a document the case does not hold, or *held* - both documents are
  * here and the comparison still cannot be made. The last two look different on
  * purpose: an upload answers a blocked edge and answers a held one never, and a
  * screen that drew them the same way would have the auditor write to the

@@ -67,7 +67,7 @@ export function ReviewCompleteModal({
               <>
                 The {count(result.itemsDrafted)} ask(s) you held while working have been gathered
                 into one letter, <span className="font-medium text-ink">{result.requestNumber}</span>.
-                Nothing has been sent — it is waiting under Correspondence to taxpayer for you to
+                Nothing has been sent - it is waiting under Correspondence to taxpayer for you to
                 read and send.
               </>
             ) : (

@@ -69,7 +69,7 @@ export function PeriodStrip({ rows }: { rows: RuleExceptionRow[] }) {
         {placed.map((point, index) => (
           <span
             key={`${point.reference}-${index}`}
-            title={`${point.reference} — ${new Date(point.at).toISOString().slice(0, 10)}`}
+            title={`${point.reference} - ${new Date(point.at).toISOString().slice(0, 10)}`}
             className={`absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-white ${
               point.before || point.after ? 'bg-rose-500' : 'bg-brand-600'
             }`}

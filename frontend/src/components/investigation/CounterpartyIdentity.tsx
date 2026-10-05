@@ -118,7 +118,7 @@ function Party({ party }: { party: TracedCounterparty }) {
             The sales register holds {party.invoices} invoice(s) to{' '}
             {party.customer || party.name} totalling{' '}
             <span className="font-mono tabular-nums">{sar(party.invoiced)}</span>. Shown beside the
-            receipts and not against them — one receipt settles several invoices, and one invoice is
+            receipts and not against them - one receipt settles several invoices, and one invoice is
             paid in instalments.
           </p>
         ) : null}
@@ -147,13 +147,13 @@ function Party({ party }: { party: TracedCounterparty }) {
               <tr key={receipt.rowId || receipt.rowNumber}>
                 <td className="px-3 py-1.5 align-top font-mono text-[11px]">{receipt.rowNumber}</td>
                 <td className="px-2 py-1.5 align-top whitespace-nowrap">
-                  {receipt.occurredOn || '—'}
+                  {receipt.occurredOn || '-'}
                 </td>
                 <td
                   className="max-w-[24rem] px-2 py-1.5 align-top"
                   dir={RTL.test(receipt.described) ? 'rtl' : 'ltr'}
                 >
-                  {receipt.described || '—'}
+                  {receipt.described || '-'}
                 </td>
                 <td className="px-3 py-1.5 text-right align-top font-mono tabular-nums">
                   {sar(receipt.amount)}

@@ -105,7 +105,7 @@ export function StillPending({ pending, isRunning, onRun, onSettle, onClose }: S
               </p>
               <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
                 <span className="font-medium text-slate-800">On what the model read.</span>{' '}
-                The checks run on the proposals, so you get the figures and the comparisons now —
+                The checks run on the proposals, so you get the figures and the comparisons now -
                 and <span className="font-medium text-slate-800">nothing becomes confirmed</span>.
                 A confirmation is remembered for this taxpayer and reused on their later cases, so
                 one recorded that nobody gave could never be told from a real decision afterwards.

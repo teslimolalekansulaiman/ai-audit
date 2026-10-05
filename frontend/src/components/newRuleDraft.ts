@@ -38,12 +38,12 @@ export const FAMILY_CHOICES: { value: CheckFamily; label: string; blurb: string 
   {
     value: 'VALIDATION',
     label: 'Validation',
-    blurb: 'Whether a row is right in itself — arithmetic, a format, a date, a duplicate.',
+    blurb: 'Whether a row is right in itself - arithmetic, a format, a date, a duplicate.',
   },
   {
     value: 'COMPLETENESS',
     label: 'Completeness',
-    blurb: 'Whether anything is missing — a column, a gap in a series, a schedule never returned.',
+    blurb: 'Whether anything is missing - a column, a gap in a series, a schedule never returned.',
   },
   {
     value: 'RECONCILIATION',

@@ -199,7 +199,7 @@ export function humanise(value: string): string {
 
 /** SAR with thousands separators and two decimals; em dash when absent. */
 export function sar(value: string | number | null | undefined): string {
-  if (value === null || value === undefined || value === '') return '—'
+  if (value === null || value === undefined || value === '') return '-'
   const numeric = typeof value === 'number' ? value : Number(value)
   if (!Number.isFinite(numeric)) return String(value)
   return numeric.toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })

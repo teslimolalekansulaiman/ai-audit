@@ -123,7 +123,7 @@ def cn_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
                 description=(
                     f"Invoice {invoice.reference} has been credited for more than it was ever "
                     f"raised for. {len(against)} credit note(s) totalling {sar(total)} are set "
-                    f"against it, and the invoice itself came to {sar(gross)} — {sar(excess)} more "
+                    f"against it, and the invoice itself came to {sar(gross)} - {sar(excess)} more "
                     "credited than charged. A supply can be reversed at most once, so the excess "
                     "reduces output VAT on a sale that was never made: either a note is set against "
                     "the wrong invoice, or one of them is a duplicate."
@@ -187,7 +187,7 @@ def cn_003(ctx: RuleContext, rule: SpecRule) -> Outcome:
                     f"{note.invoice_date.isoformat()}, {where} the return period "
                     f"{start.isoformat()} to {end.isoformat()}, yet it appears in this period's "
                     "register. A credit note belongs to the period its own tax point falls in, so "
-                    f"taking it here moves the reduction — and the tax it saves — {moved}."
+                    f"taking it here moves the reduction - and the tax it saves - {moved}."
                 ),
                 evidence_ref=note.reference,
                 amount_sar=abs(money_or_zero(note.vat_charged)),
@@ -346,7 +346,7 @@ def cut_004(ctx: RuleContext, rule: SpecRule) -> Outcome:
                     f"{start.isoformat()}, and the register does not record it as paid. The tax "
                     "point is the earliest of the invoice, the payment and the supply, so an "
                     "invoice raised before the period and paid in none of it has no trigger inside "
-                    "these dates — and belongs in the earlier return."
+                    "these dates - and belongs in the earlier return."
                 ),
                 evidence_ref=row.reference,
                 amount_sar=row.total_incl_vat,

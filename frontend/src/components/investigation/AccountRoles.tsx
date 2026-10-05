@@ -12,7 +12,7 @@
  * role for every account, with a reason the auditor can disagree with. Accounts
  * confirmed on an earlier case for the same taxpayer come back already filled
  * in, marked as such. And the whole chart can be accepted in one action, so the
- * usual case — a proposal that is right — costs a click rather than four hundred.
+ * usual case - a proposal that is right - costs a click rather than four hundred.
  *
  * What it will not do is settle anything by itself. Every check that reads the
  * books declines until an auditor has been through this, and says how much is
@@ -37,7 +37,7 @@ const SOURCE_LABELS: Record<string, string> = {
 /**
  * How strongly each source reads at a glance. A previously confirmed account is
  * the auditor's own past decision and wants a different weight from a model's
- * reading of a name — the point of showing the source at all is that they are
+ * reading of a name - the point of showing the source at all is that they are
  * not the same evidence.
  */
 const SOURCE_TONE: Record<string, string> = {
@@ -142,13 +142,13 @@ export function AccountRoles({ caseId, onSettled }: { caseId: string; onSettled?
       subtitle={
         settled
           ? `All ${count(view.total)} account(s) settled.`
-          : `${count(view.outstanding)} of ${count(view.total)} account(s) still to confirm — ${outstandingReads(view)}.`
+          : `${count(view.outstanding)} of ${count(view.total)} account(s) still to confirm - ${outstandingReads(view)}.`
       }
     >
       <div className="space-y-4 px-5 py-4">
         <p className="text-xs leading-relaxed text-slate-600">
           Nothing that reads the books runs until these are settled. An account called
-          &ldquo;Sales&rdquo; is sometimes a clearing account, and no file says which — so the
+          &ldquo;Sales&rdquo; is sometimes a clearing account, and no file says which - so the
           proposals below are read from the account&apos;s code and name and are not relied on
           until you confirm them. What you confirm is remembered for this taxpayer&apos;s future
           cases; an account renamed under the same code comes back.
@@ -156,7 +156,7 @@ export function AccountRoles({ caseId, onSettled }: { caseId: string; onSettled?
             <>
               {' '}
               Anything marked <span className="font-medium text-slate-700">Confirmed before</span>{' '}
-              is already filled in from an earlier case — accepting the screen as it stands
+              is already filled in from an earlier case - accepting the screen as it stands
               records those unchanged.
             </>
           ) : null}
@@ -188,7 +188,7 @@ export function AccountRoles({ caseId, onSettled }: { caseId: string; onSettled?
         {/*
           Sticky, because the alternative was what it used to be: one action at
           the foot of four hundred rows, so accepting a chart that was right
-          meant scrolling past every row of it to reach the button — and editing
+          meant scrolling past every row of it to reach the button - and editing
           row 387 meant scrolling the other way to save it.
         */}
         <div

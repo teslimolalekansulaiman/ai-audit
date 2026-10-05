@@ -1,7 +1,7 @@
 /**
  * The handoff out of Documents: everything is established, now analyse it.
  *
- * Documents is one activity — get the file in, and settle what is in it — and
+ * Documents is one activity - get the file in, and settle what is in it - and
  * this is its last control. The order matters more than the placement: every
  * check that reads the file's own words declines until somebody has settled
  * them, so a round run before this screen has been worked reports what it could
@@ -10,7 +10,7 @@
  * been given yet.
  *
  * What it will not do is refuse over an unsettled reading. Running with some
- * outstanding is a real choice — a register of ten thousand descriptions is not
+ * outstanding is a real choice - a register of ten thousand descriptions is not
  * settled in one sitting, and a first look at what the deterministic checks say
  * is worth having. So it runs, and says what it is about to do with the part
  * nobody has settled. That is the same rule the engine follows everywhere else:
@@ -18,7 +18,7 @@
  * a false pass.
  *
  * The one thing it does refuse is a case with nothing on it. That is not a
- * caveat to state — there is no population for a round to look at — and it is
+ * caveat to state - there is no population for a round to look at - and it is
  * the readiness gate the control on Received documents already carried.
  */
 
@@ -65,7 +65,7 @@ export function RunInvestigation({
               : outstanding
                 ? `${waiting} reading${waiting === 1 ? '' : 's'} ${
                     waiting === 1 ? 'is' : 'are'
-                  } still waiting on you. Running now is fine — the checks that read them will report those lines as unclassified rather than pass over them.`
+                  } still waiting on you. Running now is fine - the checks that read them will report those lines as unclassified rather than pass over them.`
                 : 'Everything read has been settled. The checks, the comparisons and the findings will be built from what you confirmed.'}
           </p>
         </div>

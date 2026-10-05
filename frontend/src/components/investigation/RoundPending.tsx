@@ -5,13 +5,13 @@ import type { PendingRound, RoundChange } from '../../investigation/types'
  * What the auditor has settled that no round has taken up, and the button.
  *
  * A confirmed reading does not reach a finding until a round runs. That is
- * right — the round is the record, and a figure nobody can point at a round
+ * right - the round is the record, and a figure nobody can point at a round
  * for is a figure nobody can cite. It also means an auditor who works through
  * sixty-seven descriptions, agrees every one, and looks at the screen sees
  * exactly what they saw an hour ago, with nothing saying why.
  *
  * The reconciliation screen already answers this for its own figures. This is
- * the same answer on the screens that report on a round rather than start one —
+ * the same answer on the screens that report on a round rather than start one -
  * and it carries the button, because an instruction to go and find a control is
  * a control nobody finds. The first run of a case is started from the end of
  * Documents, once the readings it consumes are settled; this is the re-run
@@ -60,7 +60,7 @@ export function RoundPending({
         <div className="min-w-0 grow">
           <p className="text-xs leading-relaxed text-violet-900">
             <span className="font-semibold">Recorded, and not yet taken up.</span>{' '}
-            You have agreed {agreed} since this round ran. They are saved against the taxpayer —
+            You have agreed {agreed} since this round ran. They are saved against the taxpayer -
             a round has to run before any check reads them.
           </p>
 
@@ -87,7 +87,7 @@ export function RoundPending({
             ) : (
               // Said out loud rather than left as a blank space. An auditor who
               // settled sixty-seven wordings and is shown nothing cannot tell
-              // "no check moves on these" from "we did not look" — and those
+              // "no check moves on these" from "we did not look" - and those
               // are opposite facts.
               <p className="mt-1.5 text-[11px] leading-relaxed text-violet-800">
                 No check would conclude differently on them. Running a round still records that
@@ -96,7 +96,7 @@ export function RoundPending({
             )
           ) : (
             <p className="mt-1.5 text-[11px] leading-relaxed text-violet-700/80">
-              What they would change has not been worked out here — run a round to find out.
+              What they would change has not been worked out here - run a round to find out.
             </p>
           )}
 
@@ -138,7 +138,7 @@ function Change({ change }: { change: RoundChange }) {
     <>
       <span className="font-medium">{change.ruleName}</span>
       <span className="text-violet-700/80"> · {change.ruleCode}</span>
-      {' — '}
+      {' - '}
       {moved ? (
         <>
           {humanise(change.wasStatus).toLowerCase()} → {humanise(change.status).toLowerCase()}

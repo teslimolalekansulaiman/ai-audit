@@ -46,13 +46,13 @@ const TREATMENTS: { value: Treatment; label: string; why: string }[] = [
     label: 'Refer for additional measures to obtain the documents',
     why: 'Hand it on rather than conclude on it here.',
   },
-  { value: 'OTHER', label: 'Other — describe', why: '' },
+  { value: 'OTHER', label: 'Other - describe', why: '' },
 ]
 
 const POSITIONS: { value: PenaltyPosition; label: string }[] = [
   { value: 'NOT_APPLICABLE', label: 'Not applicable' },
   { value: 'TO_BE_DETERMINED', label: 'To be determined' },
-  { value: 'REFERRED', label: 'Refer for penalty — under:' },
+  { value: 'REFERRED', label: 'Refer for penalty - under:' },
 ]
 
 const LIMBS: { value: PenaltyLimb; label: string }[] = [
@@ -129,7 +129,7 @@ function Prompt({
   return (
     <>
       <header className="border-b border-rose-200 bg-rose-50 px-6 py-5">
-        <h2 className="text-lg font-semibold text-slate-900">End of the response standard — no response</h2>
+        <h2 className="text-lg font-semibold text-slate-900">End of the response standard - no response</h2>
         <p className="mt-0.5 text-sm text-rose-800">Request {requestNumber}</p>
         <p className="mt-2 text-sm font-semibold text-rose-900">
           What happens next is your decision. Nothing below has been applied.
@@ -234,7 +234,7 @@ function Prompt({
                 <li>
                   A notice about this taxpayer may be published. It is composed under Correspondence to
                   taxpayer, from the record of what was asked and what went out, and it needs a decision
-                  recorded here first — a notice published ahead of the decision that justifies it is a notice
+                  recorded here first - a notice published ahead of the decision that justifies it is a notice
                   ahead of its own basis. What it alleges is yours to write; the platform publishes nothing.
                 </li>
               </ul>

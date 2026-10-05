@@ -124,7 +124,7 @@ export function ResponsePanel({ caseId, refreshKey = 0, onChanged }: ResponsePan
       <section className="mt-4" aria-label="Response standard">
         <p className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-600">
           No request to the taxpayer is on the record, so no response clock is running and no
-          reminder is due. The clock starts when a request letter is recorded as sent — from
+          reminder is due. The clock starts when a request letter is recorded as sent - from
           Correspondence, or from the letter the review composes.
         </p>
       </section>
@@ -466,7 +466,7 @@ function ExecutiveAddress({
               className="field-input mt-1"
             />
             <span className="mt-1 block text-xs text-slate-500">
-              Kept on the letter, so the record says who it went to. Nothing is sent from here —
+              Kept on the letter, so the record says who it went to. Nothing is sent from here -
               the draft lands in the composer and you send it from your own mailbox.
             </span>
           </label>

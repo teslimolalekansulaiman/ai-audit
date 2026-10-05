@@ -97,7 +97,7 @@ def _pk() -> Mapped[uuid.UUID]:
 
 
 def _money(**kw) -> Mapped[Decimal | None]:
-    """Numeric(18,2) — exact, never float."""
+    """Numeric(18,2) - exact, never float."""
     return mapped_column(Numeric(18, 2), **kw)
 
 

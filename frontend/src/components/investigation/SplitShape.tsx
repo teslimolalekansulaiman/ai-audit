@@ -14,8 +14,8 @@ import { DASH, STROKE, toneOf } from './edgeTone'
  * imports and the register holds one population; which box a declaration
  * belongs to is settled by whether the border collected tax on it. Read as two
  * separate comparisons, a shortfall on one box beside an excess on the other
- * looks like two unrelated differences. Read as a fork — which is what they are,
- * because the parts add to a fixed whole — they are one movement of value
+ * looks like two unrelated differences. Read as a fork - which is what they are,
+ * because the parts add to a fixed whole - they are one movement of value
  * between two boxes, and that is a different question to put to the taxpayer.
  *
  * The parts are never summed here. Each edge carries the residual the round
@@ -109,7 +109,7 @@ export function SplitShape({ split }: { split: Split }) {
               <span className="shrink-0 font-medium tabular-nums text-slate-700">
                 {part.leg.difference !== null
                   ? sar(part.leg.difference)
-                  : part.leg.held || part.leg.blocked || '—'}
+                  : part.leg.held || part.leg.blocked || '-'}
               </span>
             </li>
           ))}
@@ -128,7 +128,7 @@ export function SplitShape({ split }: { split: Split }) {
 }
 
 /** One end of the fork. A source that is absent or unusable is drawn, never
- *  omitted — a comparison an auditor cannot see is missing reads as a clean
+ *  omitted - a comparison an auditor cannot see is missing reads as a clean
  *  result they have no reason to doubt. */
 function Node({
   at, label, source, anchor,

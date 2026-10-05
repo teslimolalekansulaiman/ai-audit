@@ -7,8 +7,8 @@ a benchmark scored against a different file is not comparable.
 
 | File | Instrument | Language | Version |
 |---|---|---|---|
-| `vat-law-ar.pdf` | نظام ضريبة القيمة المضافة — VAT Law, Royal Decree M/113 as amended by M/52 and Royal Order A/638 | Arabic | 53 articles |
-| `vat-implementing-regulations-ar.pdf` | اللائحة التنفيذية لنظام ضريبة القيمة المضافة — VAT Implementing Regulations, tenth version | Arabic | 79 articles plus two inserted by amendment |
+| `vat-law-ar.pdf` | نظام ضريبة القيمة المضافة - VAT Law, Royal Decree M/113 as amended by M/52 and Royal Order A/638 | Arabic | 53 articles |
+| `vat-implementing-regulations-ar.pdf` | اللائحة التنفيذية لنظام ضريبة القيمة المضافة - VAT Implementing Regulations, tenth version | Arabic | 79 articles plus two inserted by amendment |
 
 Both are the Arabic texts, which are the authoritative ones. Neither carries an
 English text, and that is visible in the benchmark: questions asked in English

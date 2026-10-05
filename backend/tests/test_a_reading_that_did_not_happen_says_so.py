@@ -92,9 +92,9 @@ class TestTheGroupsAreNamedForAnAuditor:
             "A50_ENTERTAINMENT": "Entertainment, sports & cultural",
             "A50_HOSPITALITY": "Catering, food & hospitality",
             "A50_EMPLOYEE_COVER": "Employee insurance & healthcare",
-            "A50_VEHICLE_ACQUISITION": "Restricted motor vehicles — purchase or lease",
-            "A50_VEHICLE_UPKEEP": "Restricted motor vehicles — insurance, repair & maintenance",
-            "A50_VEHICLE_FUEL": "Restricted motor vehicles — fuel",
+            "A50_VEHICLE_ACQUISITION": "Restricted motor vehicles - purchase or lease",
+            "A50_VEHICLE_UPKEEP": "Restricted motor vehicles - insurance, repair & maintenance",
+            "A50_VEHICLE_FUEL": "Restricted motor vehicles - fuel",
             "A50_NON_BUSINESS": "Private / non-business goods & services",
         }
         assert {limb.key: limb.label for limb in article_50.LIMBS} == expected

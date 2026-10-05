@@ -285,7 +285,7 @@ export function DataDocumentsTab({
               <ul className="mt-1.5 space-y-1">
                 {rejections.map((rejection) => (
                   <li key={rejection.filename} className="text-sm text-amber-800">
-                    <span className="font-medium">{rejection.filename}</span> — {rejection.reason}
+                    <span className="font-medium">{rejection.filename}</span> - {rejection.reason}
                   </li>
                 ))}
               </ul>
@@ -307,7 +307,7 @@ export function DataDocumentsTab({
         </div>
         <p className="mt-1 text-sm text-slate-500">
           Attach whatever the taxpayer sent. Every sheet of every workbook is read and identified,
-          and sheets of the same kind are analysed as one population — so a year can arrive as
+          and sheets of the same kind are analysed as one population - so a year can arrive as
           twelve files, or a whole pack as three tabs of one.
         </p>
 
@@ -501,7 +501,7 @@ function DetectionReport({
         <div className="min-w-0 flex-1">
           <p className={`text-sm font-semibold ${allHeld ? 'text-amber-900' : 'text-slate-900'}`}>
             {allHeld
-              ? `${held} sheet${held === 1 ? '' : 's'} not filed — ${held === 1 ? 'it needs' : 'they need'} your decision`
+              ? `${held} sheet${held === 1 ? '' : 's'} not filed - ${held === 1 ? 'it needs' : 'they need'} your decision`
               : `${detections.length} sheet${detections.length === 1 ? '' : 's'} read`}
           </p>
           <ul className="mt-2 space-y-1.5">
@@ -515,7 +515,7 @@ function DetectionReport({
                 ) : (
                   <span className="font-medium text-amber-700">needs your decision</span>
                 )}
-                <span className="text-slate-500"> — {entry.reason}</span>
+                <span className="text-slate-500"> - {entry.reason}</span>
               </li>
             ))}
           </ul>

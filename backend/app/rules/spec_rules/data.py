@@ -136,7 +136,7 @@ def data_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
         Failure(
             description=(
                 f"The VAT return leaves the '{label}' box empty. A mandatory box left blank is "
-                "not the same as a nil return — nothing on the form says the figure is zero, so "
+                "not the same as a nil return - nothing on the form says the figure is zero, so "
                 "the return as filed does not state it at all."
             ),
             evidence_ref=label,
@@ -369,7 +369,7 @@ def data_010(ctx: RuleContext, rule: SpecRule) -> Outcome:
                     description=(
                         f"Line {row.reference} gives the {party}'s VAT number as "
                         f"'{row.counterparty_tax_id}'. A Saudi VAT registration number is 15 "
-                        "digits beginning and ending with 3, so this is not one — the number is "
+                        "digits beginning and ending with 3, so this is not one - the number is "
                         "either mistyped or belongs to something else, and as it stands the "
                         f"{party} on this line cannot be identified."
                     ),
@@ -411,7 +411,7 @@ def data_011(ctx: RuleContext, rule: SpecRule) -> Outcome:
                         f"{row.invoice_date.isoformat()}. Nothing in this audit should be dated "
                         f"outside {lower.isoformat()} to {upper.isoformat()}, so this date is "
                         "almost certainly a typing or format error rather than the real date of "
-                        "the supply — which matters, because the date decides which return the "
+                        "the supply - which matters, because the date decides which return the "
                         "line belongs in."
                     ),
                     evidence_ref=row.reference,
@@ -544,7 +544,7 @@ def data_014(ctx: RuleContext, rule: SpecRule) -> Outcome:
                         f"shows {sar(row.amount_excl_vat)} before VAT and "
                         f"{sar(row.vat_charged)} of VAT, which come to "
                         f"{sar(row.amount_excl_vat + row.vat_charged)}, but the total on the "
-                        f"line reads {sar(row.total_incl_vat)} — a difference of "
+                        f"line reads {sar(row.total_incl_vat)} - a difference of "
                         f"{sar(abs(difference))}. One of the three figures is wrong."
                     ),
                     evidence_ref=row.reference,
@@ -594,7 +594,7 @@ def data_020(ctx: RuleContext, rule: SpecRule) -> Outcome:
             Failure(
                 description=(
                     f"Invoice {row.reference} does not carry {', '.join(absent)}. A tax invoice "
-                    "has to show these, and one that does not is not a valid tax invoice — which "
+                    "has to show these, and one that does not is not a valid tax invoice - which "
                     "matters to the customer, who cannot deduct the VAT on it."
                 ),
                 evidence_ref=row.reference,

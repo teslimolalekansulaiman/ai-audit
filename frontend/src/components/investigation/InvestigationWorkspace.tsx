@@ -388,7 +388,7 @@ export function InvestigationWorkspace({
 
       {isPinned ? (
         <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900">
-          Viewing Round {pinnedRound} as it stood — a read-only snapshot of what was known then.
+          Viewing Round {pinnedRound} as it stood - a read-only snapshot of what was known then.
         </p>
       ) : null}
 

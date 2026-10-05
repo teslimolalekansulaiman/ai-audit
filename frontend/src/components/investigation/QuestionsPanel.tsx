@@ -76,8 +76,8 @@ const ORIGIN_LABEL: Record<string, string> = {
  *
  * Grey is arithmetic: it reproduces with no model configured at all, which is
  * the property the whole engine is built to preserve. Violet is a model's
- * reading — of the file, of the regulations, of a relationship nothing
- * predefined tests — and every figure on it is still Python's. Amber is the
+ * reading - of the file, of the regulations, of a relationship nothing
+ * predefined tests - and every figure on it is still Python's. Amber is the
  * auditor, which needs no other justification.
  *
  * That is the distinction an auditor defends a finding on, so it is the one
@@ -210,7 +210,7 @@ export function QuestionsPanel({
       subtitle={
         view.hypotheses.length === 0
           ? 'This list holds what no check looks for.'
-          : `Nothing checks for these — they come from reading the file, from the regulations, ` +
+          : `Nothing checks for these - they come from reading the file, from the regulations, ` +
             `or from you. An observation is a reason to look, not a finding. ` +
             `${open.length} open, ${settled.length} settled.` +
             (view.signalsOpen > 0
@@ -300,7 +300,7 @@ export function QuestionsPanel({
         )}
 
         <Notice>
-          An observation is a reason to look, not a finding. Most turn out to be nothing — that is
+          An observation is a reason to look, not a finding. Most turn out to be nothing - that is
           the normal result of asking. Only an auditor can confirm or dismiss one.
         </Notice>
       </div>
@@ -470,7 +470,7 @@ export function QuestionDetail({
       {detail(hypothesis, 'article') ? (
         <Field label="Provision">
           {detail(hypothesis, 'article')}
-          {detail(hypothesis, 'criteria') ? ` — ${detail(hypothesis, 'criteria')}` : ''}
+          {detail(hypothesis, 'criteria') ? ` - ${detail(hypothesis, 'criteria')}` : ''}
         </Field>
       ) : null}
 
@@ -532,7 +532,7 @@ export function QuestionDetail({
                 {/* The quotation and the row it was read in, so an auditor
                     can go and check rather than take the reading on trust. */}
                 <p className="mt-1 font-mono text-[11px] text-slate-500">
-                  “{observation.quote}” — {observation.locator}
+                  “{observation.quote}” - {observation.locator}
                 </p>
               </li>
             ))}
@@ -549,7 +549,7 @@ export function QuestionDetail({
                 <span className="font-medium text-slate-800">
                   {SPECIALIST_LABEL[assessment.specialist] ?? humanise(assessment.specialist)}
                 </span>
-                {assessment.disposition ? ` — ${assessment.disposition}` : ''}
+                {assessment.disposition ? ` - ${assessment.disposition}` : ''}
                 <span className="ml-1 text-slate-400">
                   ({assessment.model || assessment.modelRole})
                 </span>
@@ -565,7 +565,7 @@ export function QuestionDetail({
           <ul className="mt-1 space-y-1">
             {refused.map((move, index) => (
               <li key={`${move.at}-${index}`} className="text-xs text-slate-500">
-                <span className="font-medium">{humanise(move.toState)}</span> — {move.reason}
+                <span className="font-medium">{humanise(move.toState)}</span> - {move.reason}
               </li>
             ))}
           </ul>
@@ -597,7 +597,7 @@ export function QuestionDetail({
               came from says nothing about what can be done with it, and a
               panel that only offered "confirm" or "dismiss" sent an auditor
               who wanted to ask the taxpayer something to another screen to
-              do it — which is how the ask lost its link to the thing that
+              do it - which is how the ask lost its link to the thing that
               prompted it. */}
           <div className="mt-2 flex flex-wrap justify-end gap-2">
             <button
@@ -676,8 +676,8 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
  * What the badge colours mean, said once at the foot of the list.
  *
  * Three groups, not seven. What an auditor needs from a badge is how hard the
- * thing behind it is — arithmetic that reproduces with no model, a model's
- * reading, or their own judgement — and a legend naming all seven origins
+ * thing behind it is - arithmetic that reproduces with no model, a model's
+ * reading, or their own judgement - and a legend naming all seven origins
  * would be more precise and less useful.
  */
 function BadgeLegend() {

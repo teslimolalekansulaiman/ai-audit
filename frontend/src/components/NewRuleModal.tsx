@@ -254,7 +254,7 @@ export function NewRuleModal({ documents, officer, draft, onChange, onClose }: N
                 htmlFor="rule-logic"
                 hint={
                   'Optional. Where the check turns on a figure, a rate, a date or a threshold, say '
-                  + 'so here in ordinary words — the arithmetic is the platform’s to do.'
+                  + 'so here in ordinary words - the arithmetic is the platform’s to do.'
                 }
               >
                 <textarea

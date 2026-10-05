@@ -67,7 +67,7 @@ export function JourneyStrip({
       </ol>
       {cycles > 1 ? (
         <p className="mt-1 text-[11px] text-slate-500">
-          {cycles} investigation rounds so far — evidence and re-investigation repeat until the
+          {cycles} investigation rounds so far - evidence and re-investigation repeat until the
           auditor is satisfied.
         </p>
       ) : null}

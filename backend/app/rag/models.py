@@ -396,7 +396,7 @@ class RegulationChatMessage(Base):
     #: resolves back to the passage, and what the citation gate admitted.
     citations: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
     #: The same provisions as an auditor refers to them - "VAT Implementing
-    #: Regulations — Article 3(1)" - carried beside the identifiers rather than
+    #: Regulations - Article 3(1)" - carried beside the identifiers rather than
     #: derived from them when the thread is read. An instrument can be reloaded
     #: and an article renumbered by an amendment, and a reference resolved later
     #: would then describe a passage this answer never saw.

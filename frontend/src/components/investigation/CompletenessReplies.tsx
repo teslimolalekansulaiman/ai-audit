@@ -73,7 +73,7 @@ export function RecordTaxpayerReply({
   return (
     <Panel
       title="What the taxpayer sent back with them"
-      subtitle="Paste their reply exactly as it arrived, in whatever language it came in. It is read against what you asked for — you confirm that reading under Completeness."
+      subtitle="Paste their reply exactly as it arrived, in whatever language it came in. It is read against what you asked for - you confirm that reading under Completeness."
     >
       <div className="space-y-2.5 px-5 py-4">
         <input
@@ -86,7 +86,7 @@ export function RecordTaxpayerReply({
         <textarea
           value={body}
           onChange={(event) => { setBody(event.target.value); setDone(false) }}
-          placeholder="Paste the body of their reply here — an explanation, a refusal, a promise to send something later, or anything else they mention."
+          placeholder="Paste the body of their reply here - an explanation, a refusal, a promise to send something later, or anything else they mention."
           dir="auto"
           rows={7}
           className="field-input text-xs"
@@ -102,7 +102,7 @@ export function RecordTaxpayerReply({
           </button>
           <span className="text-[11px] text-slate-500">
             {done
-              ? 'Recorded — review the reading under Completeness.'
+              ? 'Recorded - review the reading under Completeness.'
               : 'Files that came with it go in above.'}
           </span>
         </div>
@@ -314,7 +314,7 @@ function PendingReply({
       {notes.length ? (
         <>
           <p className="mt-3 text-[11px] font-medium text-slate-600">
-            They also mentioned — this answers nothing you asked for
+            They also mentioned - this answers nothing you asked for
           </p>
           <ul className="mt-1.5 space-y-1.5">
             {notes.map((row, index) => (

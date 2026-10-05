@@ -191,7 +191,7 @@ function Unlocks({ unlocks }: { unlocks: Unlock[] }) {
               <span className="font-medium text-slate-800">{unlock.label}</span>
               <span className="text-slate-400">
                 {' '}
-                — opens {unlock.count} comparison{unlock.count === 1 ? '' : 's'}:{' '}
+                - opens {unlock.count} comparison{unlock.count === 1 ? '' : 's'}:{' '}
                 {unlock.titles.join(' · ')}
               </span>
             </p>
@@ -236,7 +236,7 @@ function HeldBack({ cause, onClear }: { cause: HeldCause; onClear?: () => void }
             </button>
           ) : null}
           <span className="text-[11px] text-violet-800">
-            The auditor settles this — nothing is asked of the taxpayer.
+            The auditor settles this - nothing is asked of the taxpayer.
           </span>
         </div>
       ) : (
@@ -381,7 +381,7 @@ export function Side({ caseId, round, side }: {
       {/* Forks, where one document divides into parts that each answer to a
           different part of another. Drawn apart from the loops above because
           the question is not "which of three sources is wrong" but "is this
-          value in the right box" — and the parts adding to a fixed whole is
+          value in the right box" - and the parts adding to a fixed whole is
           what makes that question askable at all. */}
       {side.splits.map((fork) => (
         <div key={fork.key} className="border-t border-slate-100 px-5 py-4">
@@ -470,7 +470,7 @@ const PAIRING_LABEL: Record<MatchState, string> = {
  * differently: two populations can agree to the riyal while describing
  * different documents, and only this says so.
  *
- * Only the pairings worth attention are listed — everything except the matched
+ * Only the pairings worth attention are listed - everything except the matched
  * lines that agreed. A screen listing two thousand agreements hides the six
  * that did not, and the six are the audit.
  */
@@ -547,7 +547,7 @@ function LineComparisonPanel({ comparison }: { comparison: LineComparison | null
                             ))}
                           </ul>
                         ) : (
-                          <span className="text-slate-400">—</span>
+                          <span className="text-slate-400">-</span>
                         )}
                       </td>
                     </tr>
@@ -576,7 +576,7 @@ const MEASURE_LABELS: Record<string, string> = {
 }
 
 /**
- * One level of a side — the amount, the VAT on it, or a movement.
+ * One level of a side - the amount, the VAT on it, or a movement.
  *
  * Four figures across, in the order the reconciliation is argued: what was
  * declared, what the documents reconstruct, how much of the gap has a known
@@ -620,7 +620,7 @@ function WouldBecome({ would }: { would: Provisional }) {
         You have agreed {agreed} since this round.{' '}
         {withheld ? (
           <>
-            Run a round and this <span className="font-semibold">no longer concludes</span> — the
+            Run a round and this <span className="font-semibold">no longer concludes</span> - the
             figures stand, and the answer turns on value nobody has placed, rather than on the{' '}
             <span className="tabular-nums">{sar(would.wasUnexplained)}</span> the round recorded.
           </>
@@ -634,7 +634,7 @@ function WouldBecome({ would }: { would: Provisional }) {
         )}
       </p>
       <p className="mt-0.5 text-[11px] leading-relaxed text-violet-700/80">
-        Nothing above has changed and nothing has been recorded — the figures on this page are
+        Nothing above has changed and nothing has been recorded - the figures on this page are
         still what the round found.
       </p>
     </div>
@@ -803,7 +803,7 @@ function Level({ caseId, round, entry }: {
           caseId={caseId}
           /* The label alone. It used to lead with `entry.kind`, which is this
              platform's own enum - so a request about revenue in the books went
-             out opening "BOOKS_REVENUE — ", a word that means nothing to the
+             out opening "BOOKS_REVENUE - ", a word that means nothing to the
              person being asked and tells them only that it was generated. */
           subject={entry.label}
           /* Which accounts the comparison was drawn from, so the request names
@@ -915,7 +915,7 @@ function Guidance({ entry }: { entry: Reconciliation }) {
               B", and an article pinned to a numerical difference would be a
               basis nobody wrote. */}
           <span className="text-[11px] text-slate-400">
-            — provisions this may engage, not a basis for a finding
+            - provisions this may engage, not a basis for a finding
           </span>
         </div>
       ) : null}
@@ -938,7 +938,7 @@ function Prose({ title, body }: { title: string; body: string }) {
  *
  * Deliberately three different shapes, because the three figures are behind in
  * three different ways and flattening that would be the lie worth avoiding. A
- * declared figure has no transactions behind it at all — the taxpayer asserted
+ * declared figure has no transactions behind it at all - the taxpayer asserted
  * a number, and the boxes are all there is to show. A reconstructed one is a
  * population, listed largest first because that is where a difference is
  * usually found. An unexplained one is a residual: nothing is behind it, and saying so
@@ -1030,12 +1030,12 @@ function BreakdownPanel({ caseId, round, kind, figure }: {
               {data.lines.map((line) => (
                 <tr key={line.rowId}>
                   <td className="py-1.5 pr-3 font-medium text-slate-700">{line.reference}</td>
-                  <td className="py-1.5 pr-3 text-slate-500">{line.invoiceDate || '—'}</td>
+                  <td className="py-1.5 pr-3 text-slate-500">{line.invoiceDate || '-'}</td>
                   <td className="max-w-[12rem] truncate py-1.5 pr-3 text-slate-600">
-                    {line.counterparty || '—'}
+                    {line.counterparty || '-'}
                   </td>
                   <td className="max-w-[18rem] truncate py-1.5 pr-3 text-slate-500">
-                    {line.description || '—'}
+                    {line.description || '-'}
                   </td>
                   <td className="py-1.5 pr-3 text-right text-slate-400">
                     <Figure value={sar(line.counterpart)} className="text-xs" />

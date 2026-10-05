@@ -28,7 +28,7 @@ export function CorpusPanel({
     return (
       <EmptyState
         title="No regulation is loaded"
-        message="Until an instrument is ingested, every finding is reported with no regulatory basis. That is the correct behaviour — the assistant will not cite regulation from memory."
+        message="Until an instrument is ingested, every finding is reported with no regulatory basis. That is the correct behaviour - the assistant will not cite regulation from memory."
       />
     )
   }

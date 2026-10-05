@@ -145,7 +145,7 @@ class TestTheOtherDirectionIsNotTheSameQuestion:
         """It used to say "outside it" for both, which is the word that made
         the two indistinguishable."""
         found = outcome([line("A", date(2025, 2, 10), "Retainer for December 2024")])
-        assert "the supply took place in 2024-12 — before the period began" in found.failures[0].description
+        assert "the supply took place in 2024-12 - before the period began" in found.failures[0].description
 
     def test_a_register_of_prepayments_alone_passes_rather_than_firing(self):
         found = outcome([line("A", date(2025, 2, 10), "Annual cover from August 2025")])

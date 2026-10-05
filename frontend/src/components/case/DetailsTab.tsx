@@ -66,11 +66,11 @@ export function DetailsTab({ auditCase }: { auditCase: AuditCase }) {
           {auditCase.auditedBefore ? 'Yes' : 'No'}
         </Row>
         {auditCase.auditedBefore ? (
-          <Row label="Previous findings">{auditCase.previousFindings || '—'}</Row>
+          <Row label="Previous findings">{auditCase.previousFindings || '-'}</Row>
         ) : null}
         <Row label="Case creation reason">{auditCase.creationReason}</Row>
         <Row label="Tax period">
-          {formatDate(auditCase.taxPeriodFrom)} — {formatDate(auditCase.taxPeriodTo)}
+          {formatDate(auditCase.taxPeriodFrom)} - {formatDate(auditCase.taxPeriodTo)}
         </Row>
         <Row label="Tax type">{auditCase.taxType}</Row>
         <Row label="Place of audit">Desk Audit</Row>

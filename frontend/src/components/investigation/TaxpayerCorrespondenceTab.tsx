@@ -142,7 +142,7 @@ export function TaxpayerCorrespondenceTab({
       <section>
         <h2 className="text-sm font-semibold text-slate-900">Sent to the taxpayer</h2>
         <p className="mt-0.5 text-xs text-slate-500">
-          What has actually gone out, newest first. Recorded by you — nothing here was sent by the
+          What has actually gone out, newest first. Recorded by you - nothing here was sent by the
           platform.
         </p>
         {items === null ? (
@@ -382,7 +382,7 @@ function Composer({
             type="text"
             value={subject}
             onChange={(event) => setSubject(event.target.value)}
-            placeholder="VAT audit — documents required"
+            placeholder="VAT audit - documents required"
             className="field-input mt-1 w-full text-sm"
           />
         </label>
@@ -411,7 +411,7 @@ function Composer({
             <ul className="mt-1.5 space-y-1">
               {rejected.map((entry) => (
                 <li key={entry.filename} className="text-sm text-amber-800">
-                  <span className="font-medium">{entry.filename}</span> — {entry.reason}
+                  <span className="font-medium">{entry.filename}</span> - {entry.reason}
                 </li>
               ))}
             </ul>
@@ -558,7 +558,7 @@ function AttachmentPicker({
           {dragging ? 'Drop them here' : 'Drop the workbooks you sent, or browse'}
         </p>
         <p className="max-w-md text-xs text-slate-500">
-          The blank schedule the taxpayer is to fill in. Stored as sent and never read as data — what
+          The blank schedule the taxpayer is to fill in. Stored as sent and never read as data - what
           comes back is analysed, what went out is not.
         </p>
         <button type="button" className="btn-secondary mt-1" disabled={disabled}
@@ -764,7 +764,7 @@ function RecordedLetter({
           {letter.attachments.length > 0 ? (
             <div className="mt-3">
               <Notice>
-                These went to the taxpayer. They are held as sent and are not analysed — what comes
+                These went to the taxpayer. They are held as sent and are not analysed - what comes
                 back is attached under Received documents.
               </Notice>
             </div>

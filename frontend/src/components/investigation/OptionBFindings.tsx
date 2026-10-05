@@ -484,7 +484,7 @@ function assemble(views: Views, lens: ValidationFilter): Section[] {
     sections.push({
       key: 'validation',
       label: 'Validation',
-      blurb: 'Every check this round ran. One verdict at a time — the counts below hold the rest.',
+      blurb: 'Every check this round ran. One verdict at a time - the counts below hold the rest.',
       rungs,
       lens: true,
     })
@@ -531,7 +531,7 @@ function assemble(views: Views, lens: ValidationFilter): Section[] {
     sections.push({
       key: 'investigation',
       label: 'Investigation',
-      blurb: 'One row per cause, however many checks fired on it — and what no check looks for.',
+      blurb: 'One row per cause, however many checks fired on it - and what no check looks for.',
       rungs: investigation,
     })
   }
@@ -570,7 +570,7 @@ function Header({ views, boxes }: { views: Views; boxes: number }) {
   )
 }
 
-/** One row. No icon, no colour block — the severity is a word at the end. */
+/** One row. No icon, no colour block - the severity is a word at the end. */
 function RailRow({ box, selected, onPick }: { box: Box; selected: boolean; onPick: () => void }) {
   const line = reads(box)
   return (
@@ -620,7 +620,7 @@ function reads(box: Box): Line {
       const awaiting = box.rule.questions.reduce((n, question) => n + question.awaiting, 0)
       const blocked = box.rule.questions.every((question) => !question.available)
       return {
-        title: `Rule ${box.rule.number} — ${box.rule.title}`,
+        title: `Rule ${box.rule.number} - ${box.rule.title}`,
         reference: box.rule.article || box.rule.instrument || 'no provision recorded',
         under: blocked
           ? 'waiting on a document'
@@ -765,7 +765,7 @@ function Panel({
             </p>
             <AskTaxpayer
               caseId={caseId}
-              subject={`Round ${views.validation.roundNumber} — checks that could not run for want of data`}
+              subject={`Round ${views.validation.roundNumber} - checks that could not run for want of data`}
               onAsked={onRecorded}
             />
           </div>

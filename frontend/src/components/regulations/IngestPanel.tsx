@@ -5,13 +5,13 @@ import type { IngestMetadata, IngestionReport } from '../../regulations/types'
 import { Notice, Panel } from '../investigation/primitives'
 
 const DOCUMENT_TYPES = [
-  { value: 'LAW', label: 'Law — primary legislation' },
-  { value: 'REGULATION', label: 'Regulation — made under a law' },
+  { value: 'LAW', label: 'Law - primary legislation' },
+  { value: 'REGULATION', label: 'Regulation - made under a law' },
   { value: 'AGREEMENT', label: 'Agreement / treaty' },
   { value: 'RULING', label: 'Ruling' },
   { value: 'CIRCULAR', label: 'Circular' },
-  { value: 'GUIDELINE', label: 'Guideline — explanatory, not binding' },
-  { value: 'GUIDANCE', label: 'Guidance — explanatory, not binding' },
+  { value: 'GUIDELINE', label: 'Guideline - explanatory, not binding' },
+  { value: 'GUIDANCE', label: 'Guidance - explanatory, not binding' },
   { value: 'OTHER', label: 'Other' },
 ]
 
@@ -38,10 +38,10 @@ const inputClass =
   'w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800 focus:border-brand-500 focus:ring-1 focus:ring-brand-500 focus:outline-none'
 
 const STATUSES = [
-  { value: 'ACTIVE', label: 'Active — in force' },
-  { value: 'DRAFT', label: 'Draft — not yet in force' },
-  { value: 'SUPERSEDED', label: 'Superseded — replaced by a later version' },
-  { value: 'REPEALED', label: 'Repealed — no longer law' },
+  { value: 'ACTIVE', label: 'Active - in force' },
+  { value: 'DRAFT', label: 'Draft - not yet in force' },
+  { value: 'SUPERSEDED', label: 'Superseded - replaced by a later version' },
+  { value: 'REPEALED', label: 'Repealed - no longer law' },
 ]
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
@@ -220,7 +220,7 @@ export function IngestPanel({ onIngested }: { onIngested: () => void }) {
                 onChange={(event) => set({ supersedesVersion: event.target.value })}
               />
             </Field>
-            <Field label="Effective from" hint="Leave blank if unknown — it is reported, never guessed.">
+            <Field label="Effective from" hint="Leave blank if unknown - it is reported, never guessed.">
               <input
                 type="date"
                 className={inputClass}
@@ -255,7 +255,7 @@ export function IngestPanel({ onIngested }: { onIngested: () => void }) {
             />
             <span>
               <span className="font-medium text-slate-800">This language governs.</span> Tick it for
-              the text that prevails where two languages of the same instrument disagree — in Saudi
+              the text that prevails where two languages of the same instrument disagree - in Saudi
               Arabia, the Arabic. Both are stored and both are citable; this says which one settles a
               reading, and nothing infers it, because which language governs is a property of the
               instrument rather than of the file.

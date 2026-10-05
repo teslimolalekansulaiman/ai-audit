@@ -226,7 +226,7 @@ class TestWhatWasStoredBeforeCausesExisted:
 
     def test_two_unsettled_questions_about_one_cause_become_one(self):
         """The same collapse collect() does, applied to what was stored before
-        it did — for a cause no flag covers, so nothing absorbs them."""
+        it did - for a cause no flag covers, so nothing absorbs them."""
         from app.investigation.hypothesis_service import _only_outside_the_checks
 
         first = self._stored("rule:ZZ-UNMAPPED")

@@ -143,7 +143,7 @@ export function RoundProgressModal({ caseId, trigger, error, onClose }: Props) {
                       operation would imply progress nobody measured. */}
                   {step.total > 0 ? (
                     <span className="ml-1 font-medium text-slate-500">
-                      — {step.done} of {step.total}
+                      - {step.done} of {step.total}
                     </span>
                   ) : null}
                   {/* What the phase cost. The round has measured this all
@@ -158,7 +158,7 @@ export function RoundProgressModal({ caseId, trigger, error, onClose }: Props) {
                       commit. Saying so is the difference between the list
                       being a record and being a guess. */}
                   {stopped ? (
-                    <span className="ml-1 font-medium text-rose-700">— stopped here</span>
+                    <span className="ml-1 font-medium text-rose-700">- stopped here</span>
                   ) : null}
                 </span>
               </li>

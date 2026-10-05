@@ -121,7 +121,7 @@ class TestWhatCountsAsSayingNothing:
         """Two of the three tests are structural, so a placeholder nobody has
         listed is still caught whenever it carries no letter. The list only has
         to reach the ones that do."""
-        assert descriptions.states_nothing("—") is True
+        assert descriptions.states_nothing("-") is True
         assert descriptions.states_nothing("~~") is True
 
 

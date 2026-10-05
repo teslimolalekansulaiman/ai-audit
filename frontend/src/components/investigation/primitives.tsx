@@ -61,7 +61,7 @@ export function Panel({
 /** A figure that reads as a figure: tabular, right-aligned, em dash when absent. */
 export function Figure({ value, className = '' }: { value: string; className?: string }) {
   return (
-    <span className={`font-mono text-sm tabular-nums ${value === '—' ? 'text-slate-400' : ''} ${className}`}>
+    <span className={`font-mono text-sm tabular-nums ${value === '-' ? 'text-slate-400' : ''} ${className}`}>
       {value}
     </span>
   )
@@ -151,7 +151,7 @@ export function SectionChips<K extends string>({
    * The whole reason this exists: the panels holding those decisions each drew
    * their own count and drew it nowhere else, so a queue of sixty-seven
    * descriptions was discoverable only by scrolling to the panel holding it.
-   * A number here is not decoration — it is the only thing that says a screen
+   * A number here is not decoration - it is the only thing that says a screen
    * is waiting on somebody.
    */
   waiting?: Partial<Record<K, number>>

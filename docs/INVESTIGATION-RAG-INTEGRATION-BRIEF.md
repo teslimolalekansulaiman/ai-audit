@@ -1,4 +1,4 @@
-# Brief — Integrating the Regulatory RAG into the AI Investigation workflow
+# Brief - Integrating the Regulatory RAG into the AI Investigation workflow
 
 > This document records the requirement as it was given, verbatim, so the
 > implementation can be read against it. It is the specification, not the
@@ -32,7 +32,7 @@ disconnected second investigation flow.
 
 The audit analysis must have three separate layers.
 
-### Layer 1 — Validation
+### Layer 1 - Validation
 
 Validation is deterministic and rule-based. It checks the individual documents/data for
 issues such as:
@@ -67,7 +67,7 @@ SAR 2,000.
 This is a deterministic finding. The LLM should NOT be doing this arithmetic if Python can
 determine it.
 
-## 2. Layer 2 — Reconciliation
+## 2. Layer 2 - Reconciliation
 
 Reconciliation is also primarily deterministic and rule-based. It compares data across
 sources.
@@ -125,7 +125,7 @@ Purchase Register contains an invoice number that cannot be matched to the suppl
 
 Again, these findings should come from deterministic logic wherever possible.
 
-## 3. Layer 3 — AI Investigation
+## 3. Layer 3 - AI Investigation
 
 This is the layer we are implementing now.
 
@@ -256,12 +256,12 @@ Hypothesis
 Input VAT related to this expense may be restricted or non-deductible.
 ```
 
-RAG query — the Investigation Agent searches the Regulatory RAG for provisions governing
+RAG query - the Investigation Agent searches the Regulatory RAG for provisions governing
 deductibility or restricted input VAT relating to this type of expense.
 
-Retrieved regulatory condition — the RAG returns relevant provisions.
+Retrieved regulatory condition - the RAG returns relevant provisions.
 
-Evidence testing — the agent then checks:
+Evidence testing - the agent then checks:
 
 - What exactly was purchased?
 - For what purpose?
@@ -274,7 +274,7 @@ Evidence testing — the agent then checks:
 Only after doing this should the system decide whether the hypothesis should become an
 investigation finding.
 
-## 6. Use the RAG to discover regulatory relevance — do not pre-map anomalies to Articles
+## 6. Use the RAG to discover regulatory relevance - do not pre-map anomalies to Articles
 
 Never create logic such as:
 
@@ -569,7 +569,7 @@ An investigation hypothesis should result in one of the following:
 
 ```text
 Confirmed / Supported finding
-Potential finding — additional evidence required
+Potential finding - additional evidence required
 Not confirmed / hypothesis rejected
 Insufficient evidence
 Insufficient regulatory support
@@ -769,16 +769,16 @@ sub-agents.
 
 The investigation process should conceptually work like this:
 
-**Step 1 — Load investigation context.** Load: case information, available documents,
+**Step 1 - Load investigation context.** Load: case information, available documents,
 validation findings, reconciliation findings, taxpayer context, existing
 hypotheses/findings.
 
-**Step 2 — Prioritize deterministic findings.** Assess validation/reconciliation findings
+**Step 2 - Prioritize deterministic findings.** Assess validation/reconciliation findings
 and determine which warrant investigation. Not every small discrepancy requires expensive
 AI reasoning. Create prioritization based on materiality, regulatory relevance, anomaly
 type and available evidence.
 
-**Step 3 — Generate investigation hypotheses.** Generate plausible, testable hypotheses. A
+**Step 3 - Generate investigation hypotheses.** Generate plausible, testable hypotheses. A
 hypothesis must be specific enough that evidence can support or reject it.
 
 Bad:
@@ -794,11 +794,11 @@ Input VAT claimed on certain employee-entertainment purchases may not satisfy th
 regulatory conditions for deduction.
 ```
 
-**Step 4 — Investigate source evidence.** Retrieve relevant transactions/documents.
+**Step 4 - Investigate source evidence.** Retrieve relevant transactions/documents.
 
-**Step 5 — Use Regulatory RAG.** Retrieve the applicable provisions.
+**Step 5 - Use Regulatory RAG.** Retrieve the applicable provisions.
 
-**Step 6 — Translate regulation into testable conditions.** Example concept:
+**Step 6 - Translate regulation into testable conditions.** Example concept:
 
 ```text
 Regulation requires A, B and C.
@@ -808,12 +808,12 @@ Evidence contradicts B.
 No evidence available for C.
 ```
 
-**Step 7 — Test the hypothesis.** Include supporting and contradictory evidence.
+**Step 7 - Test the hypothesis.** Include supporting and contradictory evidence.
 
-**Step 8 — Perform deterministic verification.** Where the hypothesis includes
+**Step 8 - Perform deterministic verification.** Where the hypothesis includes
 calculations, transaction grouping, percentages, thresholds or reconciliation, use Python.
 
-**Step 9 — Determine outcome:**
+**Step 9 - Determine outcome:**
 
 ```text
 supported
@@ -823,7 +823,7 @@ insufficient_evidence
 insufficient_regulatory_support
 ```
 
-**Step 10 — Produce structured investigation finding.** Only expose appropriate findings
+**Step 10 - Produce structured investigation finding.** Only expose appropriate findings
 to the auditor.
 
 ## 24. Investigation should use RAG as evidence, not authority to invent rules
@@ -1118,7 +1118,7 @@ selected approach.
 
 ## 36. Example end-to-end flow
 
-Example only — do not hardcode this scenario.
+Example only - do not hardcode this scenario.
 
 The Purchase Register contains:
 
@@ -1226,11 +1226,11 @@ Example:
 ```text
 Difference in input VAT may result from:
 
-H1 — Missing purchase invoices
-H2 — Timing difference
-H3 — Imported services / reverse charge
-H4 — Prior-period correction
-H5 — Incorrect VAT claim
+H1 - Missing purchase invoices
+H2 - Timing difference
+H3 - Imported services / reverse charge
+H4 - Prior-period correction
+H5 - Incorrect VAT claim
 ```
 
 Investigate evidence before choosing one. Do not anchor immediately on the first plausible
@@ -1382,7 +1382,7 @@ Before you consider the work complete, show me:
 **Most importantly:**
 
 Validation identifies deterministic issues. Reconciliation identifies cross-source
-discrepancies. Investigation explains, challenges, extends and tests those findings — and
+discrepancies. Investigation explains, challenges, extends and tests those findings - and
 can discover additional contextual/regulatory issues that rules alone cannot identify.
 Regulatory RAG provides the legal evidence used during that investigation.
 

@@ -196,7 +196,7 @@ class TestFindingTheHeaderRow:
     def test_a_title_and_a_period_line_above_the_header(self):
         rows = [
             ["Al Rajhi Trading Establishment"],
-            ["Sales Register — Q1 2025"],
+            ["Sales Register - Q1 2025"],
             [],
             ["Invoice No", "Invoice Date", "Customer Name", "Net Amount", "VAT Amount", "Total"],
             ["INV-0001", "2025-01-05", "Acme", 1000, 150, 1150],

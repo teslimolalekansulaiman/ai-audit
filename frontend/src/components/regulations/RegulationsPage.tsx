@@ -78,7 +78,7 @@ export function RegulationsPage() {
       <header className="mb-6">
         <h1 className="text-xl font-semibold text-slate-900">Regulatory corpus</h1>
         <p className="mt-1 text-sm text-slate-500">
-          The instruments findings are cited from. Nothing outside this corpus can be cited — a provision the
+          The instruments findings are cited from. Nothing outside this corpus can be cited - a provision the
           retrieval layer did not return cannot reach a finding.
         </p>
       </header>

@@ -14,7 +14,7 @@ import type { ReconciliationSide, Triangle } from '../../investigation/types'
  * Three edge states, and the third is the one the picture could not express
  * when the only loop it drew was the register against the return against the
  * cleared invoices. An edge is drawn; or it is waiting on a document the case
- * does not hold; or it is *held* — both documents are here and the comparison
+ * does not hold; or it is *held* - both documents are here and the comparison
  * still cannot be made, because an account has not been classified or the
  * analysis does not exist yet. A dashed edge is answered with an upload and a
  * held one never is, and a screen that drew them the same way would have the
@@ -50,7 +50,7 @@ export function ThreeWay({ triangle, side }: { triangle: Triangle; side: Reconci
   const sources = triangle.sources
   if (sources.length < 2) return null
 
-  // The apex is the source that arrived last — the e-invoice extract on the
+  // The apex is the source that arrived last - the e-invoice extract on the
   // return's own two sides, the customs register or the trial balance on the
   // loops the catalogue added. The base is the pair that can almost always be
   // drawn, which keeps the same shape recognisable across all of them.
@@ -160,14 +160,14 @@ export function ThreeWay({ triangle, side }: { triangle: Triangle; side: Reconci
               {leg.label}
             </span>
             {leg.blocked ? (
-              <span className="text-amber-700"> — not drawn: {leg.blocked}</span>
+              <span className="text-amber-700"> - not drawn: {leg.blocked}</span>
             ) : leg.held ? (
               // Said differently from a blocked edge on purpose. An auditor who
               // reads this as a missing document writes to the taxpayer for a
               // file they already sent.
-              <span className="text-violet-700"> — held: {leg.held}</span>
+              <span className="text-violet-700"> - held: {leg.held}</span>
             ) : (
-              <span> — {leg.meaning}</span>
+              <span> - {leg.meaning}</span>
             )}
           </p>
         ))}

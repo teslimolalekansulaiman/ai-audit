@@ -192,9 +192,9 @@ export function DocumentPreviewModal({ caseId, documentId, onClose }: Props) {
             <p className="text-xs font-medium text-slate-500">
               How this sheet was read
               {preview.documentKind === 'VAT_RETURN'
-                ? ` — ${preview.recognisedBoxes} of 16 boxes recognised`
+                ? ` - ${preview.recognisedBoxes} of 16 boxes recognised`
                 : preview.parsedRows > 0
-                  ? ` — ${preview.parsedRows.toLocaleString('en-GB')} line(s) read`
+                  ? ` - ${preview.parsedRows.toLocaleString('en-GB')} line(s) read`
                   : ''}
             </p>
             <div className="mt-1.5 flex flex-wrap gap-1.5">

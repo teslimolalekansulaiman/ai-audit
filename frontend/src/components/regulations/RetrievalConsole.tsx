@@ -243,13 +243,13 @@ function ResultPanels({ result }: { result: SearchResult }) {
           <Row label="Language detected">{result.understanding.language}</Row>
           <Row label="Normalised terms">
             <span className="font-mono text-xs" dir="auto">
-              {result.understanding.normalisedTerms || '—'}
+              {result.understanding.normalisedTerms || '-'}
             </span>
           </Row>
           <Row label="Articles named">
             {result.understanding.articleNumbers.length > 0
               ? result.understanding.articleNumbers.join(', ')
-              : 'none — this is a conceptual question'}
+              : 'none - this is a conceptual question'}
           </Row>
           <Row label="Retrieval confidence">
             <span className="font-medium">{result.retrievalConfidence}</span>
@@ -262,7 +262,7 @@ function ResultPanels({ result }: { result: SearchResult }) {
         title="Which text of the law was searched"
         subtitle={
           result.versionResolution.periodStart || result.versionResolution.periodEnd
-            ? `Audit period ${result.versionResolution.periodStart ?? '—'} to ${result.versionResolution.periodEnd ?? '—'}`
+            ? `Audit period ${result.versionResolution.periodStart ?? '-'} to ${result.versionResolution.periodEnd ?? '-'}`
             : 'No period was given, so the versions currently in force were used.'
         }
         action={
@@ -334,7 +334,7 @@ function ResultPanels({ result }: { result: SearchResult }) {
                     </span>
                   ))}
                   {item.inAnnex ? (
-                    <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-800">annex — not current text</span>
+                    <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-800">annex - not current text</span>
                   ) : null}
                 </p>
                 <p className="mt-2 text-xs leading-relaxed whitespace-pre-wrap text-slate-700" dir="auto">
@@ -365,7 +365,7 @@ function ResultPanels({ result }: { result: SearchResult }) {
                     <li key={candidate.citationId} className="flex items-baseline gap-2 text-xs">
                       <span className="w-5 shrink-0 text-right text-slate-400">{candidate.rank}</span>
                       <span className="min-w-0 flex-1 truncate text-slate-700" dir="auto">
-                        {candidate.article || '—'} {candidate.paragraph ? `(${candidate.paragraph})` : ''}
+                        {candidate.article || '-'} {candidate.paragraph ? `(${candidate.paragraph})` : ''}
                       </span>
                       <span className="shrink-0 font-mono text-slate-500">{candidate.score.toFixed(3)}</span>
                     </li>

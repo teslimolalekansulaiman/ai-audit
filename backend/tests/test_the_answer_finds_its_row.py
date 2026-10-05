@@ -67,7 +67,7 @@ def descriptions(block: str) -> list[str]:
 
 
 ARABIC = [f"شراء هدايا  للعملاء رقم {n}" for n in range(1, 66)]
-MIXED = ["Office Stationery — Q1", "حفل عشاء  للموظفين", "ENTERTAINING clients"]
+MIXED = ["Office Stationery - Q1", "حفل عشاء  للموظفين", "ENTERTAINING clients"]
 
 
 class TestTheReferenceIsATag:

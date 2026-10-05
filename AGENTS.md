@@ -17,7 +17,7 @@ ones we have seen. Concretely:
 - **Structure is deterministic; meaning is not.** A percentage, a duration, a
   date, a document reference are patterns and belong in Python
   (`app/rules/narrative.py`). Whether a purchase is hospitality, whether two
-  lines describe the same work, whether a narrative explains an anomaly away —
+  lines describe the same work, whether a narrative explains an anomaly away -
   those are the investigator's, and no keyword list settles them.
 - **A closed vocabulary must declare itself incomplete.** Where one is kept as
   a fast path, the rule using it reports how much of the population it could
@@ -36,12 +36,12 @@ This is the guarantee the whole engine rests on: a green screen because the
 data is clean and a green screen because the column was missing look identical,
 and only one of them means the taxpayer is compliant.
 
-Enforced in `app/rules/engine.py` — `passed()` and `failures()` return
-`NOT_RUN` on an empty population — and by `tests/test_spec_rules_phase1.py`.
+Enforced in `app/rules/engine.py` - `passed()` and `failures()` return
+`NOT_RUN` on an empty population - and by `tests/test_spec_rules_phase1.py`.
 
 **And the other half: declining is a last resort, not a safe default.** A rule
 that could have tested something and chose not to is as misleading as one that
-passed without looking — it just fails in the direction that looks careful. So a
+passed without looking - it just fails in the direction that looks careful. So a
 check degrades to the strongest test the available columns support, and says
 which basis it used. `_rate_check` used to skip every line on a register with no
 treatment column; a supply is standard rated, zero rated, exempt or out of
@@ -76,14 +76,14 @@ makes meaningless. Three rules govern how far that goes:
 
 - **Suppress rows, not rules.** The limitation names the rows the substitution
   actually reached. A file that scrubbed sixty of its seventy-eight identifiers
-  has sixty findings withheld and eighteen still tested — and those eighteen are
+  has sixty findings withheld and eighteen still tested - and those eighteen are
   the ones most worth looking at, because they are what was left real.
 - **A withheld check still reports.** It says how much of the population it
   could not assess and why, and where nothing was left it reports `NOT_RUN`
   carrying the limitation. Silence would be the false pass rule 2 exists to
   prevent.
 - **Only where the file cannot answer.** An observation that merely explains how
-  to read the figures — an all-negative register — withholds nothing. Deciding
+  to read the figures - an all-negative register - withholds nothing. Deciding
   that such a register means a sign convention rather than a period of reversals
   would be inventing an accounting convention, which rule 3 forbids. It is
   highlighted, the figures are carried through unchanged, and the auditor
@@ -101,7 +101,7 @@ Enforced by `tests/test_ambiguity_suppression.py`.
   duplicate scoring, dates and VAT computation are Python. The model chooses
   the question; the engine answers it.
 - **No confidence numbers from a model.** Evidence grade is derived in Python
-  from the tool-call record — which tests ran, and what came back. This holds
+  from the tool-call record - which tests ran, and what came back. This holds
   for evidence requests too: an AI-proposed request carries a **priority** and a
   stated **why required**, and no confidence rating. A model's "HIGH" is fake
   precision an auditor cannot act on; a priority and a reason are both things
@@ -117,13 +117,13 @@ Optimise for few defensible findings with a next action, never for count.
 
 `app/spec/audit_rules_spec.json` owns rule identity, phase, required documents,
 tolerance and severity. Python owns the check. `coverage()` compares both
-directions and the build fails if they disagree — a rule in the spec with no
+directions and the build fails if they disagree - a rule in the spec with no
 implementation would otherwise look like a rule that passes.
 
 **It is authoritative over the deterministic rules and nothing else.** Where a
-rule's declared severity or output would contradict the semantic model — an
+rule's declared severity or output would contradict the semantic model - an
 observation being raised as a Critical, a limitation of the file being reported
-as taxpayer non-compliance — the model wins and the rule is suppressed,
+as taxpayer non-compliance - the model wins and the rule is suppressed,
 downgraded or re-cast accordingly. The registry says what to check; it does not
 get to say what a finding is.
 
@@ -156,7 +156,7 @@ su postgres -c "/usr/lib/postgresql/16/bin/pg_ctl -D /home/postgres/pgdata \
   -o '-p 55432 -k /tmp' -l /home/postgres/pg.log start"
 ```
 
-Use `backend/.venv/bin/python`, never the system interpreter — the
+Use `backend/.venv/bin/python`, never the system interpreter - the
 dependencies are only in the venv.
 
 Frontend: `cd frontend && npm run build` (tsc + vite), `npx oxlint src/`.

@@ -373,8 +373,8 @@ export const investigationApi = {
   /**
    * Every account of the taxpayer's chart, with a role proposed for any with none.
    *
-   * Opening this is what triggers the reading. Accounts already settled — on
-   * this case or on an earlier one for the same taxpayer — cost nothing here,
+   * Opening this is what triggers the reading. Accounts already settled - on
+   * this case or on an earlier one for the same taxpayer - cost nothing here,
    * which is what makes remembering worth doing.
    */
   accountRoles(caseId: string): Promise<AccountRoleWorkView> {
@@ -426,7 +426,7 @@ export const investigationApi = {
    * The auditor disagreeing with a reading, which is why it is shown.
    *
    * `excludedUnder` is left out to keep whatever exclusion is already on the
-   * reading, and sent as '' to file it under none of them — which is a real
+   * reading, and sent as '' to file it under none of them - which is a real
    * answer, and the one that keeps the list from quietly absorbing whatever
    * it has no heading for.
    */
@@ -452,7 +452,7 @@ export const investigationApi = {
    *
    * The screen behind the check that looks for expenditure whose deductibility
    * has to be established. Until these are settled that check reports how much
-   * of the register nothing could classify — honest, and not useful.
+   * of the register nothing could classify - honest, and not useful.
    */
   /**
    * Every distinct wording one rule's rows carry, and what each was read as.
@@ -460,7 +460,7 @@ export const investigationApi = {
    * Keyed on the rule as well as the question, because the same question is
    * put to three different populations: rule 15 asks about restricted input
    * tax on the purchase register, and rules 24 and 26 ask it again of the two
-   * import regimes. The answers are shared — one reading per wording — while
+   * import regimes. The answers are shared - one reading per wording - while
    * the rows are not.
    */
   reading(caseId: string, number: string, key: string): Promise<ReadingWordingsView> {
@@ -514,7 +514,7 @@ export const investigationApi = {
    * Every check the platform runs, with the provision that founds it.
    *
    * Not under a case: which article founds a check is the same answer
-   * whichever taxpayer is being audited. Reads only — it establishes nothing,
+   * whichever taxpayer is being audited. Reads only - it establishes nothing,
    * so opening the screen costs no model call.
    */
   checks(surface?: string): Promise<ChecksView> {
@@ -530,7 +530,7 @@ export const investigationApi = {
    * Searches the regulations for whatever has no basis yet, and records it.
    *
    * A model call per check that has none, so it is something somebody presses
-   * rather than something a page load does. Expensive once, free afterwards —
+   * rather than something a page load does. Expensive once, free afterwards -
    * the answer is kept against the corpus version.
    */
   establishBases(surface?: string): Promise<ChecksView> {
@@ -671,7 +671,7 @@ export const investigationApi = {
   /**
    * Establishing an account as the taxpayer's on the auditor's own word.
    *
-   * Recorded as their judgement rather than as the file's, because it is — and
+   * Recorded as their judgement rather than as the file's, because it is - and
    * a transfer excluded on this basis reads differently from one excluded
    * because the case holds that account's statement.
    */
@@ -852,7 +852,7 @@ export const investigationApi = {
       documentKind?: string | null
       /**
        * True where the finding rested on a reading nobody has settled. It
-       * changes what the draft asks for — from explaining a position to saying
+       * changes what the draft asks for - from explaining a position to saying
        * what the transactions were for, which is the thing the file did not
        * establish.
        */

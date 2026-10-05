@@ -117,7 +117,7 @@ def _statement(candidate: RegulatoryCandidate) -> str:
 
     opening = f"Under {cite(candidate)}"
     if obligation:
-        opening += f" — {obligation}"
+        opening += f" - {obligation}"
     parts = [f"{opening}. {engaged} line(s) in the {where} appear to engage it"]
 
     if candidate.criteria:

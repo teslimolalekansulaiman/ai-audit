@@ -2,8 +2,8 @@
  * The populations a rule's readings make, and the decision taken over each.
  *
  * The screen under this one settles what a description means, one wording at a
- * time. That is the right unit for a reading — two identical descriptions must
- * not get two answers — and the wrong unit for everything that follows. An
+ * time. That is the right unit for a reading - two identical descriptions must
+ * not get two answers - and the wrong unit for everything that follows. An
  * auditor's question is not "what does line forty say" but "how much of this
  * register is hospitality, and what would take it back out", and a taxpayer is
  * written to about a population rather than about a wording.
@@ -20,12 +20,12 @@
  * catering lines sharing a description are one reading and eighteen
  * transactions, and the seventeenth is the one with a contract behind it. Every
  * row can be taken out with a reason, the figures follow the selection, and the
- * classification is untouched — excluding a row says this decision is not about
+ * classification is untouched - excluding a row says this decision is not about
  * it, never that the words mean something else.
  *
  * **What the rule permits comes from the rule.** The buttons are drawn from
  * what the API says this question offers. Article 49 raises an observation and
- * never disallows, so rule 16 has no "confirm finding" — and the route refuses
+ * never disallows, so rule 16 has no "confirm finding" - and the route refuses
  * one regardless of what a screen draws.
  *
  * **What was not read is a population too.** Rows nobody classified and rows
@@ -61,9 +61,9 @@ const KINDS: Record<string, { label: string; tone: string }> = {
  *
  * "Reached by the criteria" over a group of revenue accounts is wrong in a way
  * that matters: nothing reached them, they were read and placed, and there is no
- * allegation anywhere on the card. The kinds still rank the work — what a
+ * allegation anywhere on the card. The kinds still rank the work - what a
  * comparison is waiting on first, what nobody could place next, what nothing
- * reads last — and only the words change.
+ * reads last - and only the words change.
  *
  * Which question this is comes from the decisions it offers, not from any one
  * group: a classification alleges nothing, so it offers none, and it is the only
@@ -163,7 +163,7 @@ export function ReadingGroups({
    * Whether this question's reading is run by a service of its own.
    *
    * True for rule 22's deposits. The populations below are still this
-   * component's to draw — a group is a group whichever service produced it —
+   * component's to draw - a group is a group whichever service produced it -
    * but the reading is not this component's to start, and asking anyway is what
    * put "Rule 22 asks no question under 'RULE-22'" on the card directly under
    * the card that had just stated the question.
@@ -212,7 +212,7 @@ export function ReadingGroups({
   /* Ask for the reading from here, where its result is shown.
    *
    * It used to fire from the wordings panel, which sits collapsed underneath
-   * these groups — so the analysis was started by a component nobody had
+   * these groups - so the analysis was started by a component nobody had
    * opened, and when it failed the failure was caught and dropped. A register
    * of 78 transactions and 67 descriptions then drew exactly one group, "Not
    * yet read", with nothing on the screen to say whether a model had answered
@@ -321,7 +321,7 @@ export function ReadingGroups({
           above, which meant none of these groups drew until it finished. */}
       {kinds?.busy ? (
         <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
-          The groups below are ready. Sorting the private / non-business lines into kinds — that
+          The groups below are ready. Sorting the private / non-business lines into kinds - that
           one group will split when it lands, and nothing else changes.
         </p>
       ) : null}
@@ -504,8 +504,8 @@ function GroupCard({
 
       {/* One bar or the other, never both, and on most groups neither.
           Approval settles what a population is; a decision says what to do about
-          one. The classification offers only the first — it alleges nothing about
-          the taxpayer, so there is no finding to confirm — and the rules offer
+          one. The classification offers only the first - it alleges nothing about
+          the taxpayer, so there is no finding to confirm - and the rules offer
           only the second. A group nobody could place gets neither: there is
           nothing to confirm about rows the criteria never reached, and nothing to
           do about rows nobody has read except read them. */}
@@ -547,7 +547,7 @@ function Decided({ group }: { group: ReadingGroup }) {
       <span className="font-medium text-slate-800">{named}</span>
       {group.decidedBy ? ` by ${group.decidedBy}` : null}
       {group.decidedAt ? ` on ${formatDay(group.decidedAt)}` : null}
-      {group.decisionNote ? <span className="text-slate-500"> — {group.decisionNote}</span> : null}
+      {group.decisionNote ? <span className="text-slate-500"> - {group.decisionNote}</span> : null}
       {/* The request's own state, read from the evidence plan rather than kept
           here. Two copies would be two approval states, and they would
           disagree the first time either screen touched one. */}
@@ -640,18 +640,18 @@ function Row({
             className={`inline-block h-2 w-2 rounded-full ${out ? 'bg-slate-300' : 'bg-brand-500'}`}
           />
         </td>
-        <td className="px-2 py-1.5 align-top font-mono text-[11px]">{member.reference || '—'}</td>
+        <td className="px-2 py-1.5 align-top font-mono text-[11px]">{member.reference || '-'}</td>
         <td className="px-2 py-1.5 align-top whitespace-nowrap">
-          {member.occurredOn ? formatDay(member.occurredOn) : '—'}
+          {member.occurredOn ? formatDay(member.occurredOn) : '-'}
         </td>
         <td className="max-w-[12rem] truncate px-2 py-1.5 align-top" title={member.counterparty}>
-          {member.counterparty || '—'}
+          {member.counterparty || '-'}
         </td>
         <td
           className="max-w-[20rem] px-2 py-1.5 align-top"
           dir={RTL.test(member.description) ? 'rtl' : 'ltr'}
         >
-          <span className="line-clamp-2">{member.description || '—'}</span>
+          <span className="line-clamp-2">{member.description || '-'}</span>
           {/* Why the reading put it here, in the reader's words. The evidence
               behind the classification, beside the classification. */}
           {member.reason ? (
@@ -725,7 +725,7 @@ function Row({
               <input
                 value={reason}
                 onChange={(event) => setReason(event.target.value)}
-                placeholder="Or take it out of this decision entirely — why?"
+                placeholder="Or take it out of this decision entirely - why?"
                 className="min-w-0 flex-1 rounded-md border border-slate-300 px-2 py-1 text-xs"
               />
               <button
@@ -759,7 +759,7 @@ function Row({
  * Every account under one group confirmed at once, at the role its reading names.
  *
  * The classification's only action. It is not a decision in the sense the bar
- * below means — nothing is found and nothing is disallowed — so it asks a
+ * below means - nothing is found and nothing is disallowed - so it asks a
  * different question and reports a different thing: an auditor who approves
  * twenty accounts and is told fourteen has to be able to tell whether six
  * repeated a naming already settled or six could not be placed.
@@ -880,7 +880,7 @@ function ApproveBar({
  * The gap this closes: an auditor who confirmed twelve purchases as gifts had
  * nowhere on the screen to ask about them. The card carries an ask control at
  * its foot, but that is below every group and the whole wordings panel, and its
- * subject is the rule rather than the population — so asking from there asks
+ * subject is the rule rather than the population - so asking from there asks
  * about "Rule 15" and not about the twelve lines just settled.
  *
  * **Deliberately not the same thing as "Request information".** That decision
@@ -892,7 +892,7 @@ function ApproveBar({
  * other.
  *
  * What is asked follows what is settled. A group whose readings are all agreed
- * is asked about as a population — here are twelve transactions, account for
+ * is asked about as a population - here are twelve transactions, account for
  * them. A group whose readings are not is asked the question underneath it: the
  * records do not establish what these were for, so say what they were. That is
  * the same distinction the drafting already makes for a finding that rested on
@@ -934,7 +934,7 @@ function AskBar({
       </p>
       <AskTaxpayer
         caseId={caseId}
-        subject={ruleLabel ? `${ruleLabel} — ${group.label}` : group.label}
+        subject={ruleLabel ? `${ruleLabel} - ${group.label}` : group.label}
         count={group.selected}
         references={references}
         /* The readings under it are not all agreed, so what is unestablished is
@@ -971,7 +971,7 @@ function DecisionBar({
    *
    *  A group decision is the bulk one: it lands on every transaction still
    *  selected, which on a large population is a hundred rows settled by one
-   *  click. It asks first, and the question names the count — a confirmation
+   *  click. It asks first, and the question names the count - a confirmation
    *  that does not say how many it covers is a confirmation of nothing. */
   const [pending, setPending] = useState<string | null>(null)
 

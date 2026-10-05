@@ -17,12 +17,12 @@ GET /api/llm/readiness
 
 It reports each AI capability, whether it is available, what is missing if not,
 and what happens instead. On the shipped default every capability reports
-`available: false` with a reason — which is the point, because a platform whose
+`available: false` with a reason - which is the point, because a platform whose
 AI is switched off looks identical to one whose AI does nothing.
 
 ---
 
-## Option 1 — a hosted model (recommended for judging quality)
+## Option 1 - a hosted model (recommended for judging quality)
 
 Any host speaking the OpenAI protocol. Anthropic exposes one alongside its own
 API:
@@ -37,7 +37,7 @@ LLM_CAPABILITIES=json_output,tool_calling,temperature
 
 Put these in `.env`, which is gitignored. Never commit a key.
 
-## Option 2 — Ollama on your own machine (free, good for proving the plumbing)
+## Option 2 - Ollama on your own machine (free, good for proving the plumbing)
 
 Ollama speaks the same protocol, so the platform cannot tell the difference.
 
@@ -86,7 +86,7 @@ pytest tests/eval -m eval -s
 Reports what was found, what was missed, and what was raised that nothing
 planted. That last number matters most: an assistant raising plausible
 non-issues costs more attention than it saves. There is deliberately no pass
-threshold — any number picked before seeing a real run would be arbitrary, and
+threshold - any number picked before seeing a real run would be arbitrary, and
 the first response to a failing arbitrary threshold is to lower it.
 
 Skipped entirely when no model is configured, because a green tick on an
@@ -97,7 +97,7 @@ unmeasured run is worse than a skip.
 The AI layer is built to survive them, but they need help:
 
 - **Declare `json_output`** in `LLM_CAPABILITIES`. Without it the platform
-  refuses the call rather than hoping — a capability an agent needs and the
+  refuses the call rather than hoping - a capability an agent needs and the
   model does not declare fails loudly rather than degrading the audit silently.
 - **Fenced and prefaced answers are handled.** A model that returns
   ` ```json … ``` `, or opens with "Here is the JSON:", is read correctly.
@@ -108,5 +108,5 @@ The AI layer is built to survive them, but they need help:
   and CPU prompt processing is slow.
 - **Expect the investigator to be the hardest stage.** It has to author a probe
   spec against a fixed vocabulary. An invalid spec is refused by the engine and
-  the hypothesis is recorded as untested — correct behaviour, but a small model
+  the hypothesis is recorded as untested - correct behaviour, but a small model
   will hit it often.

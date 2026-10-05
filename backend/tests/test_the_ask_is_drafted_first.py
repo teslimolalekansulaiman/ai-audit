@@ -152,7 +152,7 @@ class TestASurfaceWithNoRuleTextStillFillsTheBox:
         agreement have no remediation written for them. Leaving those empty
         would mean the feature worked on the screen that prompted it and
         nowhere else."""
-        drafted = compose(Material(subject="Sales reconciliation — declared against reconstructed"))
+        drafted = compose(Material(subject="Sales reconciliation - declared against reconstructed"))
 
         assert drafted.basis == SUBJECT_ONLY
         assert drafted.opener_only
@@ -596,7 +596,7 @@ class TestTheComparisonHandsOverItsAccounts:
 
 class TestTheSubjectIsSomethingATaxpayerCanRead:
     def test_a_comparison_does_not_lead_with_this_platforms_own_enum(self):
-        """It sent `BOOKS_REVENUE — Revenue in the books`. The first half is an
+        """It sent `BOOKS_REVENUE - Revenue in the books`. The first half is an
         internal identifier, and a letter under a statutory process that opens
         with one tells the recipient nothing except that nobody read it."""
         import pathlib
@@ -605,7 +605,7 @@ class TestTheSubjectIsSomethingATaxpayerCanRead:
             encoding="utf-8"
         )
 
-        assert "subject={`${entry.kind} — ${entry.label}`}" not in source
+        assert "subject={`${entry.kind} - ${entry.label}`}" not in source
         assert "subject={entry.label}" in source
 
     def test_and_it_passes_the_accounts(self):
@@ -692,7 +692,7 @@ class TestAReadingGroupNamesItsRows:
         order to go and establish it."""
         drafted = compose(
             Material(
-                subject="Article 50 — gifts and hospitality",
+                subject="Article 50 - gifts and hospitality",
                 count=3,
                 unsettled=True,
                 references=("PI-2001", "PI-2002", "PI-2003"),

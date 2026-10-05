@@ -7,7 +7,7 @@
  * read them against the check.
  *
  * So this shows two things and never one. The article, and **where it came
- * from** — because where an answer came from is what a reader needs in order to
+ * from** - because where an answer came from is what a reader needs in order to
  * judge it, and the old screen showed a retrieved guess in exactly the same
  * type as a transcribed citation.
  *
@@ -18,7 +18,7 @@
  * `AUDITOR`    a person overruled what was retrieved, and signed it.
  * `RETRIEVED`  found in the corpus and read against the check by a model. Real,
  *              checkable, and weaker than the two above.
- * none         no basis established — which is a real answer and is shown as
+ * none         no basis established - which is a real answer and is shown as
  *              one, with the reason. A check may have no regulatory basis; it
  *              may not have one nobody chose.
  */
@@ -87,7 +87,7 @@ export function RegulatoryBasis({
           {basis.sentence}
         </span>
         <Chip label={source.label} tone={source.tone} title={source.title} />
-        {/* How well the corpus answered — never how sure anything is that the
+        {/* How well the corpus answered - never how sure anything is that the
             taxpayer broke the rule. Those are different questions and only the
             first is answered here. */}
         {basis.source === 'RETRIEVED' && basis.retrievalConfidence &&
@@ -102,7 +102,7 @@ export function RegulatoryBasis({
 
       {/* Why. On a check with no basis this is the whole content, and it is the
           part that distinguishes "the regulations do not found this" from
-          "nobody has looked" — different things to do next. */}
+          "nobody has looked" - different things to do next. */}
       {basis.reason ? (
         <p className="mt-1.5 text-[11px] leading-relaxed text-slate-600">{basis.reason}</p>
       ) : null}

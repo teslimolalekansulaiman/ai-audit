@@ -21,7 +21,7 @@ type Tab = 'open' | 'passed' | 'notRun'
 /**
  * Which verdicts a build of the rail admits.
  *
- * The three the tabs above separate, plus `all` — which no tab on this screen
+ * The three the tabs above separate, plus `all` - which no tab on this screen
  * selects, and which the one-page findings screen builds with. There a check's
  * verdict is a word on its row rather than the tab it is filed under, because
  * that page's separation is by engine, not by outcome.

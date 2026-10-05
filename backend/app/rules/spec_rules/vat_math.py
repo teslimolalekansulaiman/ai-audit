@@ -79,7 +79,7 @@ def vat_math_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
                     f"Invoice {row.reference} does not add up. The line shows "
                     f"{sar(row.amount_excl_vat)} before VAT and {sar(row.vat_charged)} of VAT, "
                     f"which come to {sar(row.amount_excl_vat + row.vat_charged)}, but the total "
-                    f"on the line reads {sar(row.total_incl_vat)} — "
+                    f"on the line reads {sar(row.total_incl_vat)} - "
                     f"{sar(abs(difference))} more than the parts. One of the three figures on "
                     "this line is wrong."
                 ),
@@ -384,7 +384,7 @@ def vat_math_013(ctx: RuleContext, rule: SpecRule) -> Outcome:
                 description=(
                     f"Purchase {row.reference} sets aside "
                     f"{sar(row.non_recoverable_amount)} as non-recoverable, but the line was only "
-                    f"charged {sar(row.vat_charged)} of VAT in the first place — "
+                    f"charged {sar(row.vat_charged)} of VAT in the first place - "
                     f"{sar(excess)} more is marked non-recoverable than exists. The two figures "
                     "cannot both be right."
                 ),
@@ -461,7 +461,7 @@ def _rate_check(view: RegisterView, rule: SpecRule, direction: str) -> Outcome:
                         f"produces. It charges {sar(row.vat_charged)} of {direction} VAT on "
                         f"{sar(row.amount_excl_vat)}, where the "
                         f"{expected * Decimal('100'):.0f}% rate the register states for this "
-                        f"line gives {sar(computed)} — a difference of {sar(abs(difference))}."
+                        f"line gives {sar(computed)} - a difference of {sar(abs(difference))}."
                     ),
                     evidence_ref=row.reference,
                     amount_sar=abs(difference),
@@ -491,7 +491,7 @@ def _rate_check(view: RegisterView, rule: SpecRule, direction: str) -> Outcome:
                     f"could. It charges {sar(row.vat_charged)} of {direction} VAT on "
                     f"{sar(row.amount_excl_vat)}. The register does not say how this supply was "
                     "treated, and a supply is standard rated, zero rated, exempt or outside the "
-                    f"scope — so the VAT is either {sar(at_standard)} at the standard rate, or "
+                    f"scope - so the VAT is either {sar(at_standard)} at the standard rate, or "
                     "nothing at all. It is neither, and nothing in the file says which it should "
                     "have been."
                 ),

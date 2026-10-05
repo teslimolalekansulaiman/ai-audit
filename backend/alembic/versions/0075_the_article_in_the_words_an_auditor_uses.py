@@ -3,7 +3,7 @@
 Every retrieved passage has carried two things since the corpus was built: the
 identifier that makes it checkable - ``VAT_IR_ART3_P1_AR_V2025``, which resolves
 to that exact text, in that language, in that version - and the reference a
-person reads, "VAT Implementing Regulations — Article 3(1)". The conversation
+person reads, "VAT Implementing Regulations - Article 3(1)". The conversation
 stored the first and dropped the second, so the answer named the article in its
 sentence and the line underneath it, the one that exists to let somebody go and
 check, showed a string to decode.

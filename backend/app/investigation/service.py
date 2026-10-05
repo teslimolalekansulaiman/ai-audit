@@ -3010,7 +3010,7 @@ async def create_request(
                 # reaches a request the other way, from a decision on an issue.
                 ask_kind=AskKind.DOCUMENT,
                 document_kind=record.document_kind,
-                description=f"{DOCUMENT_KIND_LABELS.get(record.document_kind, record.document_kind.value)} — "
+                description=f"{DOCUMENT_KIND_LABELS.get(record.document_kind, record.document_kind.value)} - "
                 f"{record.proves}",
                 transaction_refs=samples,
                 status=RequestItemStatus.OUTSTANDING,
@@ -3163,7 +3163,7 @@ async def record_decision(
             case_id=case_id,
             round_number=round_number,
             event_type=EventType.DECISION_RECORDED,
-            title=f"{flag.title} — {payload.decision.value.replace('_', ' ').title()}",
+            title=f"{flag.title} - {payload.decision.value.replace('_', ' ').title()}",
             detail={"flag_code": flag.flag_code, "decision": payload.decision.value},
             actor=payload.decided_by,
         )
@@ -3377,7 +3377,7 @@ async def complete_review(
             case_id=case_id,
             round_number=None,
             event_type=EventType.REQUEST_CREATED,
-            title=f"Issue review completed — {request.request_number} drafted",
+            title=f"Issue review completed - {request.request_number} drafted",
             detail={
                 "issues": str(status.total),
                 "documents": str(status.pending_documents),
@@ -3519,7 +3519,7 @@ async def ask_about_flag(
             round_number=round_number,
             event_type=EventType.DECISION_RECORDED,
             title=(
-                f"{flag.title} — asked the taxpayer"
+                f"{flag.title} - asked the taxpayer"
                 if flag is not None
                 else "The auditor asked the taxpayer something no check raised"
             ),

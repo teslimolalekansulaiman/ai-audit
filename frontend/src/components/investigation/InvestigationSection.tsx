@@ -89,7 +89,7 @@ export function InvestigationSection({
     return (
       <EmptyState
         title="Nothing was raised"
-        message="The checks that could run found nothing worth an auditor's attention. That is a result, not an error — the Validation section says how much of the rulebook the attached files supported."
+        message="The checks that could run found nothing worth an auditor's attention. That is a result, not an error - the Validation section says how much of the rulebook the attached files supported."
       />
     )
   }
@@ -216,7 +216,7 @@ export function InvestigationSection({
 
       <Notice>
         Every issue above consolidates the checks that share a cause. Open one to see the transactions,
-        the rules underneath it, where the figures came from — and to record whether it is a finding.
+        the rules underneath it, where the figures came from - and to record whether it is a finding.
       </Notice>
     </div>
   )
@@ -352,13 +352,13 @@ export function ReviewProgress({
           </span>
           {status.decided > 0 ? (
             <span className="text-slate-500">
-              {' — '}{count(status.confirmed)} confirmed, {count(status.notFindings)} not findings,
+              {' - '}{count(status.confirmed)} confirmed, {count(status.notFindings)} not findings,
               {' '}{count(status.awaitingTaxpayer)} waiting on the taxpayer
             </span>
           ) : null}
           {pending > 0 ? (
             <p className="mt-0.5 text-slate-500">
-              {count(pending)} ask(s) held — {count(status.pendingDocuments)} document(s) and
+              {count(pending)} ask(s) held - {count(status.pendingDocuments)} document(s) and
               {' '}{count(status.pendingQuestions)} question(s). Nothing is sent until you finish.
             </p>
           ) : null}
@@ -487,7 +487,7 @@ export function ReviewProgress({
  *
  * The same composer the issue panel uses, hung off the screen header instead.
  * What it produces joins the same pending request and leaves in the same
- * letter — an auditor who noticed something outside every check should not
+ * letter - an auditor who noticed something outside every check should not
  * have to write the taxpayer their own separate email.
  */
 function CaseAsk({

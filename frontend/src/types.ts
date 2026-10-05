@@ -60,9 +60,9 @@ export const RESPONSE_STATES = [
   'SENT_DATE_UNKNOWN',
   'AWAITING',
   'PARTIAL',
-  // Which rung is on the clock, not in the state. The ladder is configured —
+  // Which rung is on the clock, not in the state. The ladder is configured -
   // two gentle reminders, an escalation, then the finance officer and the chief
-  // executive — and a state per rung would need a new value every time the
+  // executive - and a state per rung would need a new value every time the
   // department changed its mind about how many there are.
   'RUNG_DUE',
   'RUNG_SENT',
@@ -262,7 +262,7 @@ export interface SizeOption {
 /**
  * One member of audit staff.
  *
- * `caseload` is the segment an officer works — small and medium taxpayers, or
+ * `caseload` is the segment an officer works - small and medium taxpayers, or
  * large ones. Managers and supervisors oversee both and carry neither, which is
  * why it is optional rather than a third value.
  */
@@ -482,7 +482,7 @@ export interface ValidationRule {
   requiresAll: boolean
   /** Documents whose arrival would settle an exception, where any would. */
   settledBy: string[]
-  /** Retrieval tags. Never citations — see the platform's third working rule. */
+  /** Retrieval tags. Never citations - see the platform's third working rule. */
   regulatoryTags: string[]
   /** Reconciliation only: whether the bridge runs today, in part, or waits. */
   availability: string

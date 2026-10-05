@@ -110,7 +110,7 @@ def vat_math_022(ctx: RuleContext, rule: SpecRule) -> Outcome:
                     "The return's own boxes do not add up to the net VAT it declares. It declares "
                     f"{sar(net)} due, while the boxes give {sar(output)} of output VAT less "
                     f"{sar(inputs)} of input VAT, adjusted by {sar(corrections)} of prior-period "
-                    f"corrections and {sar(carried)} of credit carried forward — {sar(expected)}, "
+                    f"corrections and {sar(carried)} of credit carried forward - {sar(expected)}, "
                     f"which is {sar(abs(difference))} away from the figure declared. Every one of "
                     "those figures is on the same form, so this is an addition error on the return "
                     "itself rather than a disagreement between two documents."
@@ -171,7 +171,7 @@ def vat_math_023(ctx: RuleContext, rule: SpecRule) -> Outcome:
                     "The two halves of the reverse charge do not cancel. The sales register "
                     f"accounts for {sar(accounted)} of reverse-charge output VAT across "
                     f"{len(output_lines)} line(s), and the purchase register deducts {sar(deducted)} "
-                    f"as input across {len(input_lines)} line(s) — {sar(abs(difference))} apart. On "
+                    f"as input across {len(input_lines)} line(s) - {sar(abs(difference))} apart. On "
                     "a fully recoverable import the buyer accounts for the VAT and deducts the same "
                     "amount, so both entries come from one transaction and should be identical; a "
                     "gap means one side was posted and the other was not."
@@ -383,8 +383,8 @@ def rec_inp_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
                         f"the line in the claim anyway. It marks {sar(amount)} as non-recoverable, "
                         "but the line itself is not marked non-recoverable, so "
                         f"{sar(claimed)} of VAT on it still counts towards the recoverable claim. "
-                        "Blocked VAT is not deductible at all — it becomes part of the cost of what "
-                        "was bought — so it belongs in an expense or asset account, and the "
+                        "Blocked VAT is not deductible at all - it becomes part of the cost of what "
+                        "was bought - so it belongs in an expense or asset account, and the "
                         "register has to say which of the two this line is."
                     ),
                     evidence_ref=row.reference,
@@ -507,7 +507,7 @@ def rec_inp_004(ctx: RuleContext, rule: SpecRule) -> Outcome:
                 description=(
                     "The reverse charge on the return does not cancel against the register. The "
                     f"return accounts for {sar(accounted)} of reverse-charge output VAT, while the "
-                    f"purchase register deducts {sar(deducted)} of input against it — "
+                    f"purchase register deducts {sar(deducted)} of input against it - "
                     f"{sar(abs(difference))} apart. Both entries are made from one import: the "
                     "buyer accounts for the VAT and deducts the same amount, so on a fully "
                     "recoverable import they cancel exactly, and a gap means one side was posted "

@@ -4,7 +4,7 @@ The analysis tab loads validation, reconciliation, flags, evidence, the
 exception log and the questions together, and reported all six through one
 `Promise.all`. That rejects with whichever error arrived first and carries
 nothing about where it came from, so every one of those failures reached the
-auditor as "Could not load — Request failed (500)."
+auditor as "Could not load - Request failed (500)."
 
 The same sentence covered a reconciliation that threw, an evidence plan that
 threw, and a case that does not exist. It told the auditor something was broken
@@ -188,7 +188,7 @@ class TestADefectNamesItselfOnTheScreen:
         whatever row the code was looking at when it gave up."""
 
         async def raiser():
-            raise ValueError("Supplier 13 — SAR 399.53")
+            raise ValueError("Supplier 13 - SAR 399.53")
 
         response = await self._boom(raiser, "/__boom_quiet")
 

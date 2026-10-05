@@ -310,7 +310,7 @@ export function IssueDetailPanel({
                 </Step>
               ) : null}
 
-              {/* 4. Held, missing, asked for, and not covered — one section,
+              {/* 4. Held, missing, asked for, and not covered - one section,
                   because they are four readings of one question and an auditor
                   deciding needs them side by side rather than pages apart. */}
               <Step number={4} title="Evidence">
@@ -338,7 +338,7 @@ export function IssueDetailPanel({
                     <p className="text-[11px] font-medium text-slate-600">Asked for to settle this</p>
                     <ul className="mt-1 space-y-1">
                       {requests.map((request) => (
-                        <li key={request.id}>· {request.kindLabel} — {request.proves}</li>
+                        <li key={request.id}>· {request.kindLabel} - {request.proves}</li>
                       ))}
                     </ul>
                   </div>
@@ -470,7 +470,7 @@ function Decision({
       {settled ? (
         <p className="mb-2 text-xs text-slate-600">
           Decided by {reassessment?.decidedBy || 'the auditor'}
-          {reassessment?.outcome ? ` — ${OUTCOME_LABELS[reassessment.outcome].toLowerCase()}` : ''}.
+          {reassessment?.outcome ? ` - ${OUTCOME_LABELS[reassessment.outcome].toLowerCase()}` : ''}.
           Deciding again replaces it.
         </p>
       ) : (
@@ -498,7 +498,7 @@ function Decision({
 
       {asked ? (
         <p className="mb-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
-          Added to {asked.requestNumber}. {count(asked.pendingItems)} item(s) waiting to go out —
+          Added to {asked.requestNumber}. {count(asked.pendingItems)} item(s) waiting to go out -
           nothing is sent until you finish the review.
         </p>
       ) : null}
@@ -670,8 +670,8 @@ function AskComposer({
  *
  * Numbered because the panel had eleven sections at one visual weight and no
  * reading order, so an auditor looking for the transactions scanned eleven
- * headings to find them. The numbers commit to an order — what was found, the
- * rows, the law, the evidence, and only then what the system makes of it — and
+ * headings to find them. The numbers commit to an order - what was found, the
+ * rows, the law, the evidence, and only then what the system makes of it - and
  * a section with nothing in it is absent rather than empty.
  */
 function Step({
@@ -709,7 +709,7 @@ function Notice({ children }: { children: React.ReactNode }) {
  *
  * Derived rather than stored: a supporting rule means a check fired, a
  * reconciliation on the detail means a bridge would not close. Three badges
- * against one issue is the visible form of the collapse — the same gap used to
+ * against one issue is the visible form of the collapse - the same gap used to
  * arrive as three separate questions beside it.
  */
 function foundBy(detail: FlagDetail | null): string[] {

@@ -3,7 +3,7 @@
  *
  * Rule 16's other half. The reading beside this says which individual lines an
  * auditor would have to ask about; this says what the register looks like,
- * which is what they want first — twelve lines flagged out of four hundred
+ * which is what they want first - twelve lines flagged out of four hundred
  * tells nobody whether the four hundred look like a retailer or a contractor.
  *
  * Three things it is careful about, each of them a way a screen like this turns

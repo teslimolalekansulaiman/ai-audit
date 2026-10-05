@@ -75,7 +75,7 @@ function Switcher({
         className="absolute right-0 z-40 mt-1.5 w-72 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl"
       >
         <p className="border-b border-slate-100 px-4 py-2.5 text-[11px] leading-relaxed text-slate-500">
-          Sign-in is not wired up yet. Choose who to view the workspace as — the case list shows
+          Sign-in is not wired up yet. Choose who to view the workspace as - the case list shows
           only that officer's assignments.
         </p>
 

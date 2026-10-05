@@ -62,8 +62,8 @@ export function EffectiveRate({ side }: { side: ReconciliationSide }) {
       <span className="font-mono tabular-nums text-slate-700">{reconstructedRate}%</span> as
       rebuilt
       {same
-        ? ' — the same, so the difference is whole transactions rather than the rate applied.'
-        : ' — they differ, which points at the rate rather than the population.'}
+        ? ' - the same, so the difference is whole transactions rather than the rate applied.'
+        : ' - they differ, which points at the rate rather than the population.'}
     </p>
   )
 }

@@ -9,7 +9,7 @@ account, and the service reads its database password from Secret Manager with
 the identity Cloud Run gives it. There is nothing to distribute.
 
 `deploy/inventory.sh` prints the live state of everything below. Prefer it to
-this file where the two disagree — a document goes stale and a query does not.
+this file where the two disagree - a document goes stale and a query does not.
 
 ---
 
@@ -19,7 +19,7 @@ this file where the two disagree — a document goes stale and a query does not.
 |---|---|
 | Project | `emea-gcp-ema-tt-605a5-sbx-1` (number `531453292736`) |
 | Region | `me-central2` (Dammam) |
-| Classification | **public** — synthetic data only; nothing real belongs here |
+| Classification | **public** - synthetic data only; nothing real belongs here |
 
 Everything is in one region. There is no multi-region, no failover and no
 high-availability configuration, and for a demonstration platform that is the
@@ -55,7 +55,7 @@ person --(Google sign-in via IAP)--> eaudit-app / eaudit-dev  [Cloud Run]
 | Regulatory corpus loaded | yes | yes |
 
 Both scale to zero when idle. One Cloud SQL **instance** serves both, with a
-separate database and credential per environment — so a dev migration or seed
+separate database and credential per environment - so a dev migration or seed
 cannot reach the data people are looking at, while the idle bill stays at one
 instance. Capacity is shared, and Cloud SQL grants its users
 `cloudsqlsuperuser`, so this separates data and is not a boundary between two
@@ -69,7 +69,7 @@ One service, two containers, sharing a network namespace.
 
 | Container | CPU | Memory | Port |
 |---|---|---|---|
-| `app` | 2 | 2 GiB | 8080 — the only exposed port |
+| `app` | 2 | 2 GiB | 8080 - the only exposed port |
 | `ollama` | 4 | 10 GiB | none; reached on `localhost:11434` |
 
 6 CPU and 12 GiB per instance while serving. The frontend is built into the
@@ -83,7 +83,7 @@ one origin and no service-to-service hop to authorise.
 | Request timeout | 600s |
 | Min / max instances | 0 / 3 (stable), 0 / 1 (dev) |
 | VPC | `eaudit-net` / `eaudit-subnet`, direct egress, `all-traffic` |
-| Runs as | `eaudit-run@…` — Cloud SQL client and secret accessor, nothing more |
+| Runs as | `eaudit-run@…` - Cloud SQL client and secret accessor, nothing more |
 
 Direct VPC egress rather than a Serverless VPC Access connector: a connector is
 two always-on e2-micro instances whether or not anything uses them.
@@ -99,11 +99,11 @@ two always-on e2-micro instances whether or not anything uses them.
 | Storage | 10 GB |
 | Address | private IP only, over VPC peering |
 | Backups | **none** (`--no-backup`) |
-| Extensions | `vector`, `pg_trgm` — created by migration `0026` |
+| Extensions | `vector`, `pg_trgm` - created by migration `0026` |
 | Peering range | `eaudit-psa-range` (`10.60.0.0/16`, global) |
 
 `--edition=ENTERPRISE` is load-bearing. The default is Enterprise Plus, which
-rejects shared-core tiers and directs you to `db-perf-optimized-N-*` — roughly
+rejects shared-core tiers and directs you to `db-perf-optimized-N-*` - roughly
 $290/month.
 
 Private IP because many organisations enforce
@@ -123,7 +123,7 @@ corpus is not, and re-ingesting it is a manual pass through the UI.
 |---|---|---|
 | `eaudit-run@…` | what the Cloud Run services run as | `cloudsql.client`, `secretmanager.secretAccessor` |
 | `eaudit-deployer@…` | what GitHub Actions deploys as | `cloudbuild.builds.editor`, `serviceusage.serviceUsageConsumer`, `iam.serviceAccountViewer`, `cloudsql.viewer`, `run.viewer`, `secretmanager.viewer`, `storage.admin`, and `actAs` on the build account |
-| `531453292736-compute@…` | what Cloud Build runs builds as | project Editor by default — the most privileged identity here |
+| `531453292736-compute@…` | what Cloud Build runs builds as | project Editor by default - the most privileged identity here |
 
 The build account is where the real authority lives: it deploys services, reads
 secrets and reaches the database. Anyone who can start a build in this project
@@ -137,7 +137,7 @@ can do what it can do.
 |---|---|
 | Image registry | Artifact Registry `eaudit` in `me-central2` |
 | Application image | `eaudit-app:<commit sha>` |
-| Model image | `eaudit-ollama:bge-m3-gemma3-4b` — tagged by its models, not the commit |
+| Model image | `eaudit-ollama:bge-m3-gemma3-4b` - tagged by its models, not the commit |
 | Build config | `deploy/cloudbuild.sidecar.yaml` |
 | Migration | a gated Cloud Run job; a failed migration fails the build, so no revision serves against a schema that did not apply |
 
@@ -169,13 +169,13 @@ run without a terminal, so no workflow can deploy it even by mistake.
 | Who the application thinks you are | the email IAP forwards; `app/identity.py` refuses to record an action without one |
 
 `allUsers` is refused by organisation policy, and that is a security control
-rather than an obstacle — nothing here was engineered around it. Without IAP a
+rather than an obstacle - nothing here was engineered around it. Without IAP a
 private Cloud Run service answers a browser with a bare `403` and the only way
 in is `gcloud run services proxy`, one viewer at a time.
 
 A deploy carries the IAP setting forward rather than re-deciding it
 (`_IAP=preserve`), because `gcloud run services replace` removes what a spec
-does not mention — and a deploy that silently switched off the team's sign-in
+does not mention - and a deploy that silently switched off the team's sign-in
 looked exactly like a healthy service.
 
 ---
@@ -189,11 +189,11 @@ Both environments run Ollama as a sidecar with two models baked into the image.
 | `bge-m3` | embeddings | the regulatory corpus is bound to it and cannot be re-pointed without re-ingesting |
 | `gemma3:4b` | generation | the case chat, the investigator's hypotheses, the drafting agents, the article sweep |
 
-Generation runs on CPU: it works, and it is slow — tens of seconds for a chat
+Generation runs on CPU: it works, and it is slow - tens of seconds for a chat
 answer, minutes for an article sweep that screens every article in the corpus.
 That is a deliberate trade against roughly $480 a month for an always-on GPU.
-Everything deterministic — validation, reconciliation, flags, duplicate
-detection, VAT arithmetic, the report — is Python and answers immediately.
+Everything deterministic - validation, reconciliation, flags, duplicate
+detection, VAT arithmetic, the report - is Python and answers immediately.
 
 Which model answers is configuration, not code: `LLM_TARGET` selects the
 platform and nothing above `app/llm/` knows what it is.
@@ -204,7 +204,7 @@ platform and nothing above `app/llm/` knows what it is.
 
 | | |
 |---|---|
-| Cloud SQL | **~$8–12/month, always on** — the only thing that cannot scale to zero |
+| Cloud SQL | **~$8–12/month, always on** - the only thing that cannot scale to zero |
 | Artifact Registry | under $1/month |
 | Both Cloud Run services | ~$0 idle; cents per active hour |
 | Cloud Build | within the free tier at this rate |

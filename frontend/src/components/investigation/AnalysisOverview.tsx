@@ -77,7 +77,7 @@ export function AnalysisOverview({
         <Tile label="Issues to work" value={count(issues.length)} />
         <Tile
           label="VAT under review"
-          value={exposure > 0 ? sar(String(exposure)) : '—'}
+          value={exposure > 0 ? sar(String(exposure)) : '-'}
           note={
             exposure > 0
               ? undefined
@@ -87,7 +87,7 @@ export function AnalysisOverview({
           }
           emphasis={exposure > 0}
         />
-        <Tile label="Checks that ran" value={total ? `${ran} of ${total}` : '—'} />
+        <Tile label="Checks that ran" value={total ? `${ran} of ${total}` : '-'} />
         <Tile
           label="Blocked for want of data"
           value={count(blocked)}

@@ -118,7 +118,7 @@ export function CorpusChat({ documentsLoaded }: { documentsLoaded: number }) {
       title="Ask the regulations"
       subtitle={
         'Answers come only from the instruments loaded here, and cite the passages they rest on. '
-        + 'This is what the law says — not whether any taxpayer complied with it.'
+        + 'This is what the law says - not whether any taxpayer complied with it.'
       }
       action={
         messages.length > 0 ? (
@@ -219,7 +219,7 @@ export function CorpusChat({ documentsLoaded }: { documentsLoaded: number }) {
 }
 
 /**
- * The question, as typed — and as searched for, where those differ.
+ * The question, as typed - and as searched for, where those differ.
  *
  * The rewrite is shown on the auditor's own turn rather than tucked under the
  * answer, because it is a statement about their question. "What about the
@@ -235,7 +235,7 @@ function Asked({ turn }: { turn: CorpusTurn }) {
         {turn.askedAs ? (
           <p className="mt-1.5 border-t border-white/25 pt-1.5 text-[11px] text-white/80">
             Searched for: {turn.askedAs}
-            {turn.carried ? ` — ${turn.carried}` : ''}
+            {turn.carried ? ` - ${turn.carried}` : ''}
           </p>
         ) : null}
       </div>
@@ -270,7 +270,7 @@ function Answered({ turn }: { turn: CorpusTurn }) {
 
       {/* The provision as an auditor refers to it, with the identifier under
           it. Both, because they do different jobs: "VAT Implementing
-          Regulations — Article 3(1)" is what somebody reads and repeats in a
+          Regulations - Article 3(1)" is what somebody reads and repeats in a
           letter, and VAT_IR_ART3_P1_AR_V2025 is what resolves to the exact
           passage in that language and that version. The identifier alone was
           what this line used to show, which asked an auditor to decode a string
@@ -318,7 +318,7 @@ function Answered({ turn }: { turn: CorpusTurn }) {
                 >
                   {item.basis === 'stated' ? 'Stated' : 'Inferred'}
                 </span>
-                {' — '}
+                {' - '}
                 {item.point}
               </li>
             ))}
@@ -334,7 +334,7 @@ function Answered({ turn }: { turn: CorpusTurn }) {
           <ul className="mt-0.5 space-y-0.5">
             {turn.versions.map((version, index) => (
               <li key={`${turn.id}-v-${index}`} className="text-[11px] text-slate-600">
-                {version.title || version.document} — version {version.version} ({version.language})
+                {version.title || version.document} - version {version.version} ({version.language})
                 {version.uncertain ? (
                   <span className="ml-1 text-amber-700">· {version.basis}</span>
                 ) : null}

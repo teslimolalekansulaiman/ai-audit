@@ -64,7 +64,7 @@ export function AskTaxpayer({
   /** Rows the finding reached, so the request states the size of what is asked. */
   count?: number
   /**
-   * The records this is about, as the file names them — invoice numbers from a
+   * The records this is about, as the file names them - invoice numbers from a
    * register, account codes and names from a chart.
    *
    * The part a taxpayer acts on first, and the part the draft used to leave
@@ -79,7 +79,7 @@ export function AskTaxpayer({
    * It changes what is being asked for, which is why the surface passes it
    * rather than leaving the auditor to notice: a finding on a settled basis
    * asks the taxpayer to explain a position, and this one asks them what the
-   * transactions were for — the thing nothing on the file established.
+   * transactions were for - the thing nothing on the file established.
    */
   unsettled?: boolean
   /** Supplied where the screen already has them; fetched once where it does not. */
@@ -205,14 +205,14 @@ export function AskTaxpayer({
           onClick={() => open('INFORMATION')}
           className={asking === 'INFORMATION' ? 'btn-primary py-1.5 text-xs' : 'btn-secondary py-1.5 text-xs'}
         >
-          Ask the taxpayer — information
+          Ask the taxpayer - information
         </button>
         <button
           type="button"
           onClick={() => open('DOCUMENT')}
           className={asking === 'DOCUMENT' ? 'btn-primary py-1.5 text-xs' : 'btn-secondary py-1.5 text-xs'}
         >
-          Ask the taxpayer — document
+          Ask the taxpayer - document
         </button>
       </div>
 
@@ -280,7 +280,7 @@ export function AskTaxpayer({
           {draft?.question ? (
             <p className="mt-1 text-[10px] text-slate-500">
               {draft.openerOnly
-                ? 'An opening line only — this check carries no wording of its own, so edit before sending.'
+                ? 'An opening line only - this check carries no wording of its own, so edit before sending.'
                 : 'Drafted from the check that raised this. Edit it as you like.'}
             </p>
           ) : null}

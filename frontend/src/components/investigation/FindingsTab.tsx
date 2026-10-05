@@ -148,7 +148,7 @@ export function FindingsTab({
       <>
         <EmptyState
           title="Nothing to conclude yet"
-          message="Run the investigation and work the issues in Analysis. What needs a decision will appear here — and anything the audit found that no check raised, you can add yourself."
+          message="Run the investigation and work the issues in Analysis. What needs a decision will appear here - and anything the audit found that no check raised, you can add yourself."
           action={addButton}
         />
         {composer}
@@ -181,7 +181,7 @@ export function FindingsTab({
               table beside them. Counting the confirmed flags read "0 findings,
               SAR 1,800 confirmed" the moment an auditor wrote one of their
               own, because the flag table has no row for a finding no check
-              raised — and the figure below already included it. */}
+              raised - and the figure below already included it. */}
           <p className="mt-1">
             <Figure value={count(view.counters.findings)} className="text-lg font-semibold" />
           </p>
@@ -191,7 +191,7 @@ export function FindingsTab({
           <p className="text-[11px] tracking-wide text-slate-500 uppercase">Confirmed VAT impact</p>
           <p className="mt-1">
             <Figure
-              value={view.counters.confirmedVatImpact ? sar(view.counters.confirmedVatImpact) : '—'}
+              value={view.counters.confirmedVatImpact ? sar(view.counters.confirmedVatImpact) : '-'}
               className="text-lg font-semibold text-rose-700"
             />
           </p>
@@ -262,7 +262,7 @@ export function FindingsTab({
           {softer.length > 0 ? (
             <details className="text-xs">
               <summary className="cursor-pointer text-slate-600">
-                {softer.length} warning(s) — these never block, but are recorded
+                {softer.length} warning(s) - these never block, but are recorded
               </summary>
               <ul className="mt-1.5 space-y-1 text-slate-500">
                 {softer.map((warning) => <li key={warning.code}>· {warning.message}</li>)}
@@ -317,7 +317,7 @@ export function FindingsTab({
                 {busy === 'finalize' ? 'Finalizing…' : 'Finalize the investigation'}
               </button>
               <p className="text-xs text-slate-500">
-                The Report tab fills in once this is done — a report drawn from live analysis would
+                The Report tab fills in once this is done - a report drawn from live analysis would
                 carry issues nobody has decided on.
               </p>
             </div>
@@ -476,7 +476,7 @@ function Bucket({
                 <button type="button" className="btn-secondary py-1 text-xs"
                         disabled={busy === row.flagId}
                         onClick={() => onDecide(row.flagId, 'ACCEPT_EXPLANATION')}>
-                  Reject — not a finding
+                  Reject - not a finding
                 </button>
               </div>
             ) : null}

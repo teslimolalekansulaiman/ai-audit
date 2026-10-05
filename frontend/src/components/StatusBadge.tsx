@@ -78,7 +78,7 @@ const RESPONSE_STYLES: Record<ResponseState, string> = {
  *
  * The ladder is configuration: two gentle reminders today, and whatever the
  * department works to tomorrow. A palette keyed on the rung number would go
- * wrong the moment they add one — the fourth rung would keep the third's
+ * wrong the moment they add one - the fourth rung would keep the third's
  * colour and an escalation to the chief executive would arrive in amber.
  * Keyed on the tone it stays right however long the ladder gets.
  */
@@ -135,7 +135,7 @@ export function ResponseBadge({ clock, withDays = true }: ResponseBadgeProps) {
         className="font-mono text-sm text-slate-400"
         title={clock?.reason || 'Nothing has been requested yet.'}
       >
-        —
+        -
       </span>
     )
   }

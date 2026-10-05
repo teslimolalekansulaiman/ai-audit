@@ -74,15 +74,15 @@ function draftFrom(finding: Finding): FindingDraft {
  * The auditor writing a finding the checks never raised.
  *
  * The engine looks for what it has rules for. An audit finds things it has no
- * rule for — a pattern in the correspondence, something a director said, a
- * document that should exist and does not — and before this the platform had
+ * rule for - a pattern in the correspondence, something a director said, a
+ * document that should exist and does not - and before this the platform had
  * nowhere to put those. They were either lost or forced onto whichever rule
  * half fitted, and the second is worse: it puts a measured population behind a
  * conclusion that was reached by judgement.
  *
  * So the form is deliberately shallow. A title and a description are the only
  * things required, because a figure the audit has not established must not be
- * demanded of it — an empty VAT impact says "not quantified" and a zero says
+ * demanded of it - an empty VAT impact says "not quantified" and a zero says
  * "quantified at nothing", and those are different statements to make about a
  * taxpayer. Status carries the same care: it opens on a potential issue rather
  * than a conclusion, so recording a lead never assesses one.
@@ -155,7 +155,7 @@ export function AddFindingModal({
           auditor_comment: draft.auditorComment,
           // Every optional field is sent, including the empty ones. The API
           // reads a field sent as null as "erase it" and an absent one as
-          // "leave it", and this form knows the whole state of the finding —
+          // "leave it", and this form knows the whole state of the finding -
           // so a box the auditor emptied is emptied on the record too.
         })
       } else {
@@ -190,7 +190,7 @@ export function AddFindingModal({
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
               Something the audit found that no check raised. It is recorded as yours and reads as
-              yours — never as a measured result.
+              yours - never as a measured result.
             </p>
           </div>
           <button type="button" aria-label="Close" onClick={onClose}
@@ -265,13 +265,13 @@ export function AddFindingModal({
             </p>
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="block">
-                <span className={LABEL}>Period affected — from</span>
+                <span className={LABEL}>Period affected - from</span>
                 <input type="date" value={draft.periodFrom ?? ''} disabled={busy}
                        onChange={(event) => set('periodFrom', event.target.value || null)}
                        className="field-input mt-1" />
               </label>
               <label className="block">
-                <span className={LABEL}>Period affected — to</span>
+                <span className={LABEL}>Period affected - to</span>
                 <input type="date" value={draft.periodTo ?? ''} disabled={busy}
                        onChange={(event) => set('periodTo', event.target.value || null)}
                        className="field-input mt-1" />
@@ -452,7 +452,7 @@ function RegulationPicker({
       (documents ?? []).flatMap((document) =>
         document.versions.map((version) => ({
           id: version.id,
-          label: `${document.code} — ${document.shortTitle || document.title} (v${version.version})`,
+          label: `${document.code} - ${document.shortTitle || document.title} (v${version.version})`,
         })),
       ),
     [documents],
@@ -493,7 +493,7 @@ function RegulationPicker({
         <div className="space-y-2">
           <p className="text-xs text-amber-800">
             No regulation has been ingested yet, so there is nothing to cite from. Type the reference
-            you are relying on — it is recorded as your wording rather than as a resolved citation.
+            you are relying on - it is recorded as your wording rather than as a resolved citation.
           </p>
           <input value={reference} disabled={disabled}
                  onChange={(event) => onChange({
@@ -529,7 +529,7 @@ function RegulationPicker({
                         const chosen = shown.find((item) => String(item.number) === event.target.value)
                         onChange({
                           regulatoryReference: chosen
-                            ? `${chosen.label}${chosen.title ? ` — ${chosen.title}` : ''}`
+                            ? `${chosen.label}${chosen.title ? ` - ${chosen.title}` : ''}`
                             : '',
                           regulationVersionId: versionId,
                           regulationArticle: event.target.value,
@@ -541,7 +541,7 @@ function RegulationPicker({
                 </option>
                 {shown.map((item) => (
                   <option key={item.number} value={String(item.number)}>
-                    {item.label}{item.title ? ` — ${item.title}` : ''}
+                    {item.label}{item.title ? ` - ${item.title}` : ''}
                   </option>
                 ))}
               </select>

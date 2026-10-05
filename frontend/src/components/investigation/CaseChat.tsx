@@ -290,7 +290,7 @@ function Lookups({ calls }: { calls: ChatLookup[] }) {
         {calls.map((call, index) => (
           <li key={`${call.tool}-${index}`} className="text-[10px] leading-snug">
             <span className="font-mono text-slate-600">{LOOKUP_NAMES[call.tool] ?? call.tool}</span>
-            {call.ok ? null : <span className="text-amber-700"> — {call.error}</span>}
+            {call.ok ? null : <span className="text-amber-700"> - {call.error}</span>}
           </li>
         ))}
       </ul>

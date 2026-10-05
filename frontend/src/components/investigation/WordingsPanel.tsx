@@ -4,7 +4,7 @@
  * This was the purchases panel. It existed because the check meant to put
  * restricted expenditure in front of an auditor held seven English words, and
  * over a school's Arabic register it matched none of them and reported a clean
- * pass over seventy-eight rows — thirty-nine of which carried a quarter of the
+ * pass over seventy-eight rows - thirty-nine of which carried a quarter of the
  * refund being claimed, on gifts, an ice-cream cart and kindergarten trips.
  *
  * Four more rules ask questions of the same shape: rule 16 asks whether a
@@ -16,7 +16,7 @@
  * **The answers come from the question.** The three buttons are not hardcoded
  * here: each rule states what its answers are called and what each one does,
  * and this renders whatever it is given. A panel with its own vocabulary would
- * be the word list again, one layer up — a fixed set of answers that the next
+ * be the word list again, one layer up - a fixed set of answers that the next
  * question does not fit.
  *
  * What it will not do is conclude. It says which lines are worth the
@@ -59,13 +59,13 @@ const SHOWN = 15
  * A flat list of sixty-seven rows sorted by tax is a list nobody can start: on
  * a register whose descriptions are all in one language and all about one
  * business, every row looks the same weight. What separates them is not the
- * wording, it is what has been said about it — and the work each state needs
+ * wording, it is what has been said about it - and the work each state needs
  * is different. The two at the top are read one at a time; the last is agreed
  * in one press, because a model calling a cleaning contract an ordinary input
  * is not something an auditor needs to consider sixty times.
  *
  * Titled from the question's own answers, so rule 16's pile reads "Ask the
- * taxpayer about it" and rule 15's reads "Worth looking at" — which is the
+ * taxpayer about it" and rule 15's reads "Worth looking at" - which is the
  * difference between an observation and a disallowance, and the one thing an
  * auditor must not have to infer.
  */
@@ -82,7 +82,7 @@ function groupsFor(question: ReadingQuestion) {
     {
       key: '',
       title: 'Not read',
-      note: 'Nothing has classified these, so there is no proposal to agree with — only your answer.',
+      note: 'Nothing has classified these, so there is no proposal to agree with - only your answer.',
       open: true,
     },
     {
@@ -112,7 +112,7 @@ export function WordingsPanel({
    * Bumped by the card whenever anything settles, so these wordings follow.
    *
    * This panel sits inside a collapsed `<details>`, whose children React mounts
-   * and fetches with the page — before the groups above have asked for the
+   * and fetches with the page - before the groups above have asked for the
    * reading. Without this it never fetched again, so an auditor who opened it
    * afterwards found twenty accounts listed as "Not read" while the groups
    * directly above showed those same accounts classified and ready to confirm.
@@ -143,7 +143,7 @@ export function WordingsPanel({
   // The reading is asked for by the groups above this panel, not here.
   //
   // It used to fire from this component's own mount, and this component lives
-  // inside a collapsed `<details>` underneath the populations it produces —
+  // inside a collapsed `<details>` underneath the populations it produces -
   // so the one thing that starts the analysis was hidden beneath the thing
   // that displays its results, and its failures were caught and discarded:
   // `.catch(() => {})` with a comment saying the view carried the reason. The
@@ -197,13 +197,13 @@ export function WordingsPanel({
         <span>{view.wordings.length} distinct description(s)</span>
       </div>
 
-      {/* The question being answered, and what answering it buys — said once,
+      {/* The question being answered, and what answering it buys - said once,
           at the top, rather than left for the auditor to infer from three
           buttons repeated sixty-seven times. */}
       {view.notClassified > 0 ? (
         <p className="text-[11px] leading-relaxed text-slate-500">
           For each description: {question.asking.charAt(0).toLowerCase()}
-          {question.asking.slice(1)}? Settle them, then run a round — until you do, the check
+          {question.asking.slice(1)}? Settle them, then run a round - until you do, the check
           reports them as unclassified rather than as clean.
         </p>
       ) : null}
@@ -285,7 +285,7 @@ export function WordingsPanel({
                       onClick={() => setExpanded((was) => ({ ...was, [group.key]: true }))}
                       className="w-full border-t border-slate-100 px-3 py-2 text-[11px] font-medium text-slate-500 hover:bg-slate-50"
                     >
-                      Show the remaining {rows.length - visible.length} — SAR{' '}
+                      Show the remaining {rows.length - visible.length} - SAR{' '}
                       {sar(total(rows.slice(visible.length)))} of tax
                     </button>
                   ) : null}
@@ -310,7 +310,7 @@ export function WordingsPanel({
  *
  * Signs included rather than taken off. This view reads the stored rows, and
  * the settlement that decides how a register writes its amounts happens where
- * the rules run — so a register kept all-negative shows negative here. A total
+ * the rules run - so a register kept all-negative shows negative here. A total
  * that quietly took magnitudes would disagree with every row above it, and
  * deciding the sign on this screen is deciding it in a second place.
  */

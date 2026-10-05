@@ -326,7 +326,7 @@ function UnsolicitedPanel({ documents }: { documents: UnsolicitedDocument[] }) {
   return (
     <Panel
       title="Arrived against nothing that was asked for"
-      subtitle="Kept rather than discarded. It may settle an issue, or answer a question nobody asked — that is the auditor's call, and it cannot be made about a file nobody sees."
+      subtitle="Kept rather than discarded. It may settle an issue, or answer a question nobody asked - that is the auditor's call, and it cannot be made about a file nobody sees."
     >
       <ul className="divide-y divide-slate-100">
         {documents.map((document) => (
@@ -404,7 +404,7 @@ function SubmissionRow({
       {judged ? (
         <p className="mt-0.5 text-[11px] text-slate-500">
           {submission.reviewedBy ? `Reviewed by ${submission.reviewedBy}` : 'Reviewed'}
-          {submission.reviewNote ? ` — ${submission.reviewNote}` : ''}
+          {submission.reviewNote ? ` - ${submission.reviewNote}` : ''}
         </p>
       ) : null}
 

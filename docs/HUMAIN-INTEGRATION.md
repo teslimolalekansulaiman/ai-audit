@@ -77,7 +77,7 @@ silently degrade.
 
 > Items 23 and 24 are the ones to resolve early. This platform processes
 > taxpayer data, so where prompts are processed and what is retained affects
-> whether audit evidence may be sent at all — not merely how the client is
+> whether audit evidence may be sent at all - not merely how the client is
 > configured.
 
 ---
