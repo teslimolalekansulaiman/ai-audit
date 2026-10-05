@@ -65,6 +65,9 @@ class ConsolidatedIssue:
     description: str
     remediation: str
     required_documents: tuple[str, ...]
+    #: Which document this issue is about, where it is about one. Empty on a
+    #: comparison, which is what files it under "Cross document signals".
+    document_kind: str = ""
     #: Every exception grouped under this cause, worst first.
     members: list[SpecException] = field(default_factory=list)
 
@@ -142,39 +145,45 @@ class ConsolidatedIssue:
         return self.members[0].description if self.members else ""
 
     def headline(self) -> str:
-        """The line to read first: what went wrong, then over how much of the file.
+        """What went wrong, named, and then over how much of the file.
 
-        What went wrong, in that order, because the alternative was tried and
-        does not work. The headline used to read "Input VAT: 3 transactions
-        carrying SAR 642,749.56" - the *domain* and the scale, and nothing at
-        all about the fault. An auditor scanning the rail saw a column of
-        category names and figures and had to open each one to learn what it
-        was about, which is the opposite of what a headline is for.
+        The rule's own title for its finding - "Duplicate invoice number",
+        "VAT number in the wrong format" - which is a thing an auditor
+        scanning the rail can read without opening anything.
 
-        The cause already has a sentence: the rule's own, with the row-specific
-        parts generalised away, which is precisely "what these rows have in
-        common". Its first sentence is the fault; the rest is the explanation,
-        and that belongs in the panel rather than on a rail row. So the
-        headline is that first sentence, and the scale follows it.
+        Twice before this it was something else. First the *domain* and the
+        scale, "Input VAT: 3 transactions carrying SAR 642,749.56", which named
+        the category and not the fault. Then one finding's own sentence with
+        the parts naming a row blanked out, which produced "Line … gives the
+        supplier's VAT number as '…'" - legible only to somebody who already
+        knew what the rule was. And because the blanking only happened when
+        there was more than one row to generalise across, a single-row issue
+        kept its full sentence: two findings of the same kind read nothing
+        alike depending on how many rows they happened to touch.
 
-        A single affected transaction still keeps its own sentence unaltered -
-        generalising "invoice SI-0042" into an ellipsis loses the only thing
-        that made it findable.
+        The row's own sentence is still carried - :attr:`example` is one
+        member's, unaltered, and the panel prints it. It is an example of the
+        fault rather than the name of it, and those are different jobs.
+
+        A rule naming no title falls back to what this did before, which is
+        thinner than a title and never blank.
         """
-        if self.count == 1:
-            return self.members[0].description
-
-        where = f"{self.count} transactions"
+        where = f"{self.count} transaction" + ("s" if self.count != 1 else "")
         if self.priced and self.exposure:
             where += f", SAR {self.exposure:,.2f}"
             if self.priced < self.count:
                 where += f" on the {self.priced} that state an amount"
 
+        from ..rules.rulebook import fault_of
+
+        named = fault_of(self.rule_id)
+        if named:
+            return f"{named} ({where})"
+
+        if self.count == 1:
+            return self.members[0].description
         fault = _first_sentence(self.description)
         if not fault:
-            # Nothing generalised down to a readable clause, so the old shape
-            # is still the honest answer: the domain and the scale, and no
-            # claim about a fault the sentence could not carry.
             return f"{self.domain}: {where}."
         return f"{fault} ({where})"
 
@@ -189,7 +198,14 @@ def consolidate(exceptions: list[SpecException]) -> list[ConsolidatedIssue]:
     grouped: dict[str, ConsolidatedIssue] = {}
     for found in exceptions:
         shape = generalise(found.description, found.evidence_ref)
-        key = f"{found.rule_id}|{shape}"
+        # The document is part of the cause. The same fault on the sales
+        # register and on the purchase register is two issues, not one: they
+        # are answered from different files, by different people often enough,
+        # and a single issue spanning both produces a request to the taxpayer
+        # naming rows from two documents at once. A comparison carries no
+        # document and all of its findings group together as they did.
+        document = found.document_kind or ""
+        key = f"{found.rule_id}|{document}|{shape}"
         issue = grouped.get(key)
         if issue is None:
             issue = ConsolidatedIssue(
@@ -201,6 +217,7 @@ def consolidate(exceptions: list[SpecException]) -> list[ConsolidatedIssue]:
                 description=shape,
                 remediation=found.remediation,
                 required_documents=tuple(found.required_documents or ()),
+                document_kind=document,
             )
             grouped[key] = issue
         issue.members.append(found)

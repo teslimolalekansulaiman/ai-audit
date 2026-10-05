@@ -165,7 +165,10 @@ export function ValidationFindings({
                     {group.label}
                   </span>
                   <span className="font-mono text-[11px] text-ink-muted">
-                    {group.key === 'decisions'
+                    {/* The comparisons are causes rather than checks, so the
+                        count beside them is how many there are and not how
+                        many of a population ran. */}
+                    {group.key === 'cross-document'
                       ? `${count(group.rows.length)} open`
                       : `${group.rows.length} of ${group.ran}`}
                   </span>
@@ -384,7 +387,10 @@ export function DecisionDetail({
         <div className="mt-3">
           <AskTaxpayer
             caseId={caseId}
-            subject={issue.headline}
+            /* The fault, not the headline: the headline ends in "(4
+               transactions, SAR 1,234.00)" and the draft states the count in
+               its own sentence a clause later. */
+            subject={issue.fault || issue.headline}
             remediation={issue.remediation}
             count={issue.count}
             /* The invoice numbers, account references and the rest, which the

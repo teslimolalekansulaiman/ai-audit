@@ -27,7 +27,7 @@ from .support import described, money_or_zero, sar
 ZERO = Decimal("0.00")
 
 
-@implements("CN-001")
+@implements("CN-001", fault="Credit note against an invoice that is not there")
 def cn_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """Every credit note points at an invoice that is actually there.
 
@@ -78,7 +78,7 @@ def cn_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
     return failures(found, len(notes))
 
 
-@implements("CN-002")
+@implements("CN-002", fault="Credit notes exceed the invoice they reduce")
 def cn_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """Credit notes against one invoice never exceed it in total.
 
@@ -144,7 +144,7 @@ def cn_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
     return failures(found, len(credited))
 
 
-@implements("CN-003")
+@implements("CN-003", fault="Credit note taken in the wrong period")
 def cn_003(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """A credit note is taken in the period its tax point falls in.
 
@@ -204,7 +204,7 @@ def cn_003(ctx: RuleContext, rule: SpecRule) -> Outcome:
     return failures(found, len(notes), period=f"{start.isoformat()} to {end.isoformat()}")
 
 
-@implements("CUT-001")
+@implements("CUT-001", fault="Invoice dated outside the return's period")
 def cut_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """Invoices in the return's register fall inside the return's period.
 
@@ -299,7 +299,7 @@ def cut_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
     )
 
 
-@implements("CUT-004")
+@implements("CUT-004", fault="Invoice from before the period with nothing to justify it")
 def cut_004(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """An invoice from before the period is justified by its tax point.
 
@@ -363,7 +363,7 @@ def cut_004(ctx: RuleContext, rule: SpecRule) -> Outcome:
     return failures(found, len(earlier), period_end=end.isoformat() if end else None)
 
 
-@implements("DUP-003")
+@implements("DUP-003", fault="Supplier invoice claimed in more than one period")
 def dup_003(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """No supplier invoice was claimed in more than one period.
 

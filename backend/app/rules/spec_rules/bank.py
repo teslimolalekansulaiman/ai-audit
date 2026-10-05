@@ -61,7 +61,7 @@ CARD_SETTLEMENT_DAYS = 3
 AGED_DAYS = 30
 
 
-@implements("BANK-REC-001")
+@implements("BANK-REC-001", fault="Deposits do not reconcile to recorded sales")
 def bank_rec_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """Deposits reconcile to expected receipts from the sales register.
 
@@ -133,7 +133,7 @@ def bank_rec_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
     )
 
 
-@implements("BANK-REC-002")
+@implements("BANK-REC-002", fault="Deposit with no invoice or takings report behind it")
 def bank_rec_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """Each deposit ties back to an invoice or a daily takings report.
 
@@ -177,7 +177,7 @@ def bank_rec_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
     )
 
 
-@implements("BANK-REC-003")
+@implements("BANK-REC-003", fault="Material deposit left unexplained")
 def bank_rec_003(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """No material deposit is left unexplained.
 
@@ -231,7 +231,7 @@ def bank_rec_003(ctx: RuleContext, rule: SpecRule) -> Outcome:
     return failures(found, len(material), materiality=str(threshold))
 
 
-@implements("BANK-REC-004")
+@implements("BANK-REC-004", fault="Card settlement outside the expected window")
 def bank_rec_004(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """Card settlements arrive within the same-day to T+3 window.
 
@@ -297,7 +297,7 @@ def bank_rec_004(ctx: RuleContext, rule: SpecRule) -> Outcome:
     return failures(found, len(settlements), window=f"T+{CARD_SETTLEMENT_DAYS}")
 
 
-@implements("BANK-REC-010")
+@implements("BANK-REC-010", fault="Invoice past its credit terms with no receipt or receivable")
 def bank_rec_010(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """An invoice past its credit terms has either been received or is a receivable.
 
@@ -365,7 +365,7 @@ def bank_rec_010(ctx: RuleContext, rule: SpecRule) -> Outcome:
     )
 
 
-@implements("BANK-REC-011")
+@implements("BANK-REC-011", fault="Deposit with no sale behind it")
 def bank_rec_011(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """A deposit with no sale behind it is explained by the narration.
 
@@ -407,7 +407,7 @@ def bank_rec_011(ctx: RuleContext, rule: SpecRule) -> Outcome:
     return failures(found, len(deposits))
 
 
-@implements("BANK-REC-012")
+@implements("BANK-REC-012", fault="Refunds do not match the credit notes issued")
 def bank_rec_012(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """Money refunded equals the credit notes issued.
 
@@ -468,7 +468,7 @@ def bank_rec_012(ctx: RuleContext, rule: SpecRule) -> Outcome:
 
 
 # ------------------------------------------------------------------ bank vs GL
-@implements("BANK-GL-001")
+@implements("BANK-GL-001", fault="Cash book does not agree with the bank")
 def bank_gl_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """The cash book agrees with the bank, once timing items are allowed for.
 
@@ -529,7 +529,7 @@ def bank_gl_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
     )
 
 
-@implements("BANK-GL-002")
+@implements("BANK-GL-002", fault="Reconciling item unresolved beyond thirty days")
 def bank_gl_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """No reconciling item has been sitting unresolved for more than thirty days.
 
@@ -555,7 +555,7 @@ def bank_gl_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
     )
 
 
-@implements("BANK-GL-003")
+@implements("BANK-GL-003", fault="Bank charges, interest or returned cheques not recorded")
 def bank_gl_003(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """Bank charges, interest and returned cheques have been recorded.
 
@@ -612,7 +612,7 @@ def bank_gl_003(ctx: RuleContext, rule: SpecRule) -> Outcome:
     )
 
 
-@implements("CUT-003")
+@implements("CUT-003", fault="Receipt after the period end treated as a sale")
 def cut_003(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """Receipts after the period end are timing, not current-period sales.
 

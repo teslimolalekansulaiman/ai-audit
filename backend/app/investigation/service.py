@@ -32,7 +32,7 @@ from ..rules.recon_catalogue import CATALOGUE, Blocker, spec_for
 from ..rules.recon_runner import missing_documents, unmet
 from ..rules.recon_runner import run as run_reconciliations
 from ..rules.registry import RuleContext, get_rule
-from ..rules.rulebook import Phase, Rulebook, rulebook
+from ..rules.rulebook import Phase, Rulebook, fault_of, rulebook
 from ..rules.transactions import Comparison
 from ..rules.triangle import Triangle, triangle
 from . import (
@@ -6016,9 +6016,11 @@ def _issue_out(
         phase=issue.phase,
         description=issue.description,
         headline=issue.headline(),
+        fault=fault_of(issue.rule_id),
         example=issue.example,
         remediation=issue.remediation,
         required_documents=list(issue.required_documents),
+        document_kind=issue.document_kind,
         count=issue.count,
         exposure=issue.exposure,
         priced=issue.priced,

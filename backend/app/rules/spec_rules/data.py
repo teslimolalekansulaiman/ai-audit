@@ -38,7 +38,7 @@ from .support import (
 PLAUSIBLE_YEARS = 2
 
 
-@implements("DATA-001")
+@implements("DATA-001", fault="Required field left empty")
 def data_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """Every required field populated, on both registers."""
     found: list[Failure] = []
@@ -73,12 +73,13 @@ def data_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
                     amount_sar=row.total_incl_vat,
                     detail=described([("missing", ", ".join(absent)), ("register", label)]),
                     row_id=row.row_id,
+                    document=document.value,
                 )
             )
     return failures(found, evaluated, registers_checked=str(len(registers(ctx, rule))))
 
 
-@implements("DATA-002")
+@implements("DATA-002", fault="Mandatory return box left blank")
 def data_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """Mandatory return boxes carry a value.
 
@@ -175,7 +176,7 @@ def _tier_totals(ledger, debit: str, credit: str) -> tuple[Decimal, Decimal] | N
     return debits, credits
 
 
-@implements("DATA-004")
+@implements("DATA-004", fault="Trial balance does not balance")
 def data_004(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """The trial balance balances, at every tier the file states.
 
@@ -260,7 +261,7 @@ _COLUMNS: tuple[tuple[str, str], ...] = (
 )
 
 
-@implements("DATA-024")
+@implements("DATA-024", fault="Column does not add up to the total the sheet states")
 def data_024(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """Each column adds up to the total the sheet itself states for it.
 
@@ -344,7 +345,7 @@ def data_024(ctx: RuleContext, rule: SpecRule) -> Outcome:
     return failures(found, checked, columns_stated=str(checked))
 
 
-@implements("DATA-010")
+@implements("DATA-010", fault="VAT number in the wrong format")
 def data_010(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """Every stated VATIN has the KSA structure.
 
@@ -376,12 +377,13 @@ def data_010(ctx: RuleContext, rule: SpecRule) -> Outcome:
                     amount_sar=row.vat_charged,
                     detail=described([("stated", row.counterparty_tax_id), ("party", party)]),
                     row_id=row.row_id,
+                    document=document.value,
                 )
             )
     return failures(found, evaluated)
 
 
-@implements("DATA-011")
+@implements("DATA-011", fault="Date outside a plausible range")
 def data_011(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """Dates fall inside a plausible range.
 
@@ -416,6 +418,7 @@ def data_011(ctx: RuleContext, rule: SpecRule) -> Outcome:
                     amount_sar=row.total_incl_vat,
                     detail=described([("date", row.invoice_date), ("register", label)]),
                     row_id=row.row_id,
+                    document=document.value,
                 )
             )
 
@@ -446,7 +449,7 @@ def data_011(ctx: RuleContext, rule: SpecRule) -> Outcome:
     return failures(found, evaluated, window=f"{lower.isoformat()} to {upper.isoformat()}")
 
 
-@implements("DATA-013")
+@implements("DATA-013", fault="VAT rate does not match the treatment")
 def data_013(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """A standard-rated line carries the standard rate; a zero-rated line carries nil.
 
@@ -519,7 +522,7 @@ def data_013(ctx: RuleContext, rule: SpecRule) -> Outcome:
     return failures(found, evaluated, expected_rate=str(expected))
 
 
-@implements("DATA-014")
+@implements("DATA-014", fault="Gross does not equal net plus VAT")
 def data_014(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """Gross equals net plus VAT, on every line."""
     found: list[Failure] = []
@@ -555,12 +558,13 @@ def data_014(ctx: RuleContext, rule: SpecRule) -> Outcome:
                         ]
                     ),
                     row_id=row.row_id,
+                    document=document.value,
                 )
             )
     return failures(found, evaluated, tolerance=rule.tolerance.describe())
 
 
-@implements("DATA-020")
+@implements("DATA-020", fault="Tax invoice missing a required field")
 def data_020(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """A tax invoice carries the fields a tax invoice must carry.
 
@@ -602,7 +606,7 @@ def data_020(ctx: RuleContext, rule: SpecRule) -> Outcome:
     return failures(found, len(view.rows))
 
 
-@implements("DATA-021")
+@implements("DATA-021", fault="Business customer's VAT number missing")
 def data_021(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """A business customer's VATIN is present.
 
@@ -640,7 +644,7 @@ def data_021(ctx: RuleContext, rule: SpecRule) -> Outcome:
     return failures(found, evaluated)
 
 
-@implements("DATA-022")
+@implements("DATA-022", fault="Simplified invoice with no QR code")
 def data_022(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """A simplified invoice carries a QR code.
 
@@ -655,7 +659,7 @@ def data_022(ctx: RuleContext, rule: SpecRule) -> Outcome:
     )
 
 
-@implements("DATA-023")
+@implements("DATA-023", fault="E-invoice stamp or previous-invoice hash missing")
 def data_023(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """Phase-2 cryptographic stamp and previous-invoice hash are present.
 

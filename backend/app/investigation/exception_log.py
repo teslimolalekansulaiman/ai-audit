@@ -30,7 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..domain.documents import DocumentKind
 from ..rules import spec_rules  # noqa: F401 - registers every implementation
 from ..rules.coverage import DocumentCoverage, coverage
-from ..rules.engine import Run, available_documents, run
+from ..rules.engine import Run, available_documents, document_of, run
 from ..rules.profile import DocumentObservation, profile
 from ..rules.registry import RuleContext
 from ..rules.rulebook import Phase, blocking_severities, rulebook
@@ -143,6 +143,7 @@ async def rebuild(
             found.amount_sar = failure.amount_sar
             found.severity = rule.severity
             found.required_documents = sorted(k.value for k in rule.required_documents)
+            found.document_kind = document_of(rule, failure)
             found.remediation = rule.remediation
             found.detail = dict(failure.detail)
             found.row_id = failure.row_id if isinstance(failure.row_id, uuid.UUID) else None

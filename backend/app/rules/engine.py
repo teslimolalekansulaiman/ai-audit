@@ -79,6 +79,19 @@ class Failure:
     detail: dict[str, str] = field(default_factory=dict)
     #: The database id of the row, when the failure came from a stored one.
     row_id: object = None
+    #: Which document this row came from, where the rule read more than one.
+    #:
+    #: A rule reading one document does not set it - the rule already names
+    #: that document and the engine fills it in. This is for the rules that
+    #: apply the same test to the sales register and the purchase register:
+    #: without it their findings consolidate into a single issue spanning two
+    #: files, which is one signal the auditor cannot act on in one place and a
+    #: request to the taxpayer that names rows from two documents at once.
+    #:
+    #: Empty on a comparison, and correctly so. A reconciliation between the
+    #: return and a register is not *about* either of them on its own, and
+    #: picking one would file it under a document it only half concerns.
+    document: str = ""
 
     def as_dict(self) -> dict:
         return {
@@ -87,6 +100,31 @@ class Failure:
             "amount_sar": str(self.amount_sar) if self.amount_sar is not None else None,
             "detail": dict(self.detail),
         }
+
+
+def document_of(rule: SpecRule, failure: Failure) -> str:
+    """Which document one finding is about, or nothing where it spans several.
+
+    Three answers and they are different facts, which is why this is not a
+    guess with a default.
+
+    The finding's own, where the rule set one: a rule applying the same test to
+    the sales register and the purchase register knows which it was reading,
+    and that is the only place the information exists.
+
+    Otherwise the rule's, where the rule reads exactly one document. Nothing to
+    carry there - the rule names it, so every finding it raises is about it.
+
+    And nothing at all for a comparison. A reconciliation between the return
+    and a register is not about either of them on its own, and choosing one
+    would file it under a document it half concerns. Empty is the honest answer
+    and the screen groups those together under their own heading.
+    """
+    if failure.document:
+        return failure.document
+    if len(rule.required_documents) == 1:
+        return next(iter(rule.required_documents)).value
+    return ""
 
 
 @dataclass(slots=True)
@@ -222,6 +260,9 @@ class ExceptionRow:
     #: Not in the spec's field list, and needed for every one of them: what the
     #: taxpayer is asked to do about it.
     remediation: str = ""
+    #: Which document the row is from, where that is known. See
+    #: :func:`document_of`.
+    document: str = ""
 
     def as_dict(self) -> dict:
         return {
@@ -296,6 +337,7 @@ class Run:
                         evidence_ref=failure.evidence_ref,
                         resolved_at=None,
                         remediation=rule.remediation,
+                        document=document_of(rule, failure),
                     )
                 )
         order = {

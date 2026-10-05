@@ -470,7 +470,7 @@ function assemble(views: Views, lens: ValidationFilter): Section[] {
       // numbers stopped being about the same population. Under a lens there
       // is one verdict to report and the count of it is the whole note; the
       // three totals live on the toggle above.
-      note: group.key === 'decisions'
+      note: group.key === 'cross-document'
         ? `${count(group.rows.length)} open`
         : `${count(group.rows.length)} ${LENS_VERB[lens]}`,
       boxes: group.rows.map((row) => ({ kind: 'validation', id: `v:${row.id}`, row })),

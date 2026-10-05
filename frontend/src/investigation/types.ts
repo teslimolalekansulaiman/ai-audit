@@ -504,6 +504,18 @@ export interface ConsolidatedIssue {
   description: string
   /** The cause plus how much of the file it touched. The line to read first. */
   headline: string
+  /**
+   * The fault alone, with nothing after it. What a request to the taxpayer is
+   * about — the draft states the count itself, so a subject carrying one too
+   * would say it twice.
+   */
+  fault: string
+  /**
+   * Which document this issue is about, so it files under that file's own
+   * section. Empty on a comparison between two documents, which belongs to
+   * neither of them and groups with the other cross-document signals.
+   */
+  documentKind: string
   /** One member's own unaltered sentence — something to go and look at. */
   example: string
   remediation: string

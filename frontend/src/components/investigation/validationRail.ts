@@ -65,15 +65,30 @@ export function validationGroups(
   tab: ValidationFilter,
 ): ValidationGroup[] {
   const built: ValidationGroup[] = []
-  // The causes first, and only where a decision is actually outstanding.
-  // They are the one thing on this screen that gates sign-off.
-  if ((tab === 'open' || tab === 'all') && issues.length > 0) {
-    built.push({
-      key: 'decisions',
-      label: 'Needs your decision',
-      ran: issues.length,
-      rows: issues.map((issue) => ({ kind: 'decision', id: `i:${issue.key}`, issue })),
-    })
+  /*
+   * The causes used to sit in one group at the top called "Needs your
+   * decision", and every rule that raised one also appeared under its own
+   * document further down - so a failing check was on the screen twice, once
+   * as a cause and once as a check, and an auditor met the same thing in two
+   * places before deciding it once.
+   *
+   * They file under their own document instead. Everything about the purchase
+   * register is under the purchase register, which is also the order somebody
+   * works in: one file at a time, with the file open.
+   *
+   * Nothing is lost by dropping the heading. Every cause on this screen needs
+   * a decision - that is what a cause is - so a group saying so separated
+   * them from nothing.
+   */
+  const showIssues = tab === 'open' || tab === 'all'
+  const under = new Map<string, ConsolidatedIssue[]>()
+  if (showIssues) {
+    for (const issue of issues) {
+      const key = issue.documentKind || ''
+      const held = under.get(key)
+      if (held) held.push(issue)
+      else under.set(key, [issue])
+    }
   }
   const placed = new Set<DocumentObservation>()
   for (const section of sections) {
@@ -97,6 +112,18 @@ export function validationGroups(
       })
     const rows: ValidationRow[] = [
       ...about,
+      // Above this section's checks: a cause is a decision waiting, and the
+      // checks under it are how it was found.
+      //
+      // Only a section that names a document takes any. Some sections test the
+      // file as a whole and carry no document kind, and matching on the empty
+      // string would pour every cross-document comparison into whichever of
+      // those came first.
+      ...(section.documentKind ? (under.get(section.documentKind) ?? []) : []).map((issue) => ({
+        kind: 'decision' as const,
+        id: `i:${issue.key}`,
+        issue,
+      })),
       ...section.results
         .filter((result) => belongs(result.status, tab))
         .map((result) => ({
@@ -116,6 +143,34 @@ export function validationGroups(
       rows,
     })
   }
+  /*
+   * The comparisons, which belong to no single file.
+   *
+   * A reconciliation between the return and a register is about neither of
+   * them on its own, so it gets a heading of its own rather than being filed
+   * under whichever document happened to be named first.
+   *
+   * Anything that named a document but found no section to sit under lands
+   * here too. That should not happen - a rule that raised a finding ran, and a
+   * rule that ran has a section - but an issue quietly dropped from this
+   * screen is a cause nobody decides, which is worse than one under a heading
+   * that is slightly too broad.
+   */
+  if (showIssues) {
+    const seated = new Set(
+      built.flatMap((group) => group.rows.filter((row) => row.kind === 'decision').map((row) => row.id)),
+    )
+    const loose = issues.filter((issue) => !seated.has(`i:${issue.key}`))
+    if (loose.length > 0) {
+      built.push({
+        key: 'cross-document',
+        label: 'Cross document signals',
+        ran: loose.length,
+        rows: loose.map((issue) => ({ kind: 'decision', id: `i:${issue.key}`, issue })),
+      })
+    }
+  }
+
   // Anything about a file with no section of its own - the VAT return carries
   // no rule category any more, so its observations would otherwise vanish.
   // Silence here is the false pass rule 2b exists to prevent, so they get a

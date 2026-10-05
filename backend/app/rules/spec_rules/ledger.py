@@ -52,7 +52,7 @@ REVENUE_WORDS = ("revenue", "sales", "turnover", "income", "إيرادات", "م
 EXPENSE_WORDS = ("expense", "purchase", "cost of", "cogs", "مصروف", "مشتريات")
 
 
-@implements("REC-GL-001")
+@implements("REC-GL-001", fault="Output VAT account does not match the sales register")
 def rec_gl_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """The output VAT account moved by what the sales register charged."""
     ledger, sales = _ledger_and_register(ctx, DatasetKind.SALES_REGISTER)
@@ -80,7 +80,7 @@ def rec_gl_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
     )
 
 
-@implements("REC-GL-002")
+@implements("REC-GL-002", fault="Input VAT account does not match the purchase register")
 def rec_gl_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """The input VAT account moved by what the purchase register recovered."""
     ledger, purchases = _ledger_and_register(ctx, DatasetKind.PURCHASE_REGISTER)
@@ -109,7 +109,7 @@ def rec_gl_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
     )
 
 
-@implements("REC-GL-003")
+@implements("REC-GL-003", fault="VAT payable balance does not reconcile")
 def rec_gl_003(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """The VAT payable balance is output less input, less what was paid.
 
@@ -183,7 +183,7 @@ def rec_gl_003(ctx: RuleContext, rule: SpecRule) -> Outcome:
     )
 
 
-@implements("REC-GL-004")
+@implements("REC-GL-004", fault="Manual entry posted to a VAT control account")
 def rec_gl_004(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """Nothing was posted to a VAT control account by hand.
 
@@ -211,7 +211,7 @@ def rec_gl_004(ctx: RuleContext, rule: SpecRule) -> Outcome:
     )
 
 
-@implements("REC-REV-001")
+@implements("REC-REV-001", fault="Revenue in the ledger does not match the sales register")
 def rec_rev_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """Revenue in the ledger is the sales register's consideration, all treatments.
 
@@ -244,7 +244,7 @@ def rec_rev_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
     )
 
 
-@implements("REC-EXP-001")
+@implements("REC-EXP-001", fault="Expenditure in the ledger does not match purchases")
 def rec_exp_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """Expenditure in the ledger is net purchases plus the VAT that could not be recovered.
 
@@ -278,7 +278,7 @@ def rec_exp_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
     )
 
 
-@implements("REC-EXP-002")
+@implements("REC-EXP-002", fault="Recoverable VAT sitting inside an expense account")
 def rec_exp_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """Recoverable VAT is not also sitting inside an expense account.
 

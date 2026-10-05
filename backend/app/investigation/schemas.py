@@ -957,10 +957,18 @@ class ConsolidatedIssueOut(Model):
     description: str
     #: That cause plus how much of the file it touched. The line to show first.
     headline: str
+    #: The fault alone, with no scale after it. What the request to the
+    #: taxpayer is about: the draft states the count itself, so a subject
+    #: carrying one too would say it twice.
+    fault: str = ""
     #: One member's own sentence, unaltered - something the auditor can open.
     example: str = ""
     remediation: str
     required_documents: list[str] = []
+    #: Which document this issue is about, so the screen files it under that
+    #: file's own section. Empty on a comparison, which belongs to neither of
+    #: the documents it reads and groups with the other cross-document ones.
+    document_kind: str = ""
 
     #: How many transactions this one cause affected.
     count: int

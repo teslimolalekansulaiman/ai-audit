@@ -75,11 +75,26 @@ class TestWhatGroupsTogether:
 
 
 class TestWhatTheIssueSays:
-    def test_a_single_transaction_keeps_its_own_sentence(self):
-        """Generalising the one thing that made it findable helps nobody."""
+    def test_a_single_transaction_is_named_the_same_way_as_a_hundred(self):
+        """It used to keep the rule's own sentence about that row, on the
+        reasoning that generalising the one thing that made it findable helps
+        nobody. The reasoning was right and the place was wrong: what made it
+        findable now travels as the example and the references, which an
+        auditor can open, while the title says what the fault is.
+
+        Keeping it in the title had a cost that was easy to miss. The same
+        fault read as a row's sentence when it touched one row and as a
+        blanked-out sentence when it touched two, so a screen showing both
+        looked like two unrelated kinds of problem.
+        """
         one = _ex("DUP-001", "Sales invoice SI-0042 appears 2 times (rows 7, 9).", "SI-0042")
+
         issue = consolidate([one])[0]
-        assert issue.headline() == "Sales invoice SI-0042 appears 2 times (rows 7, 9)."
+
+        assert issue.headline() == "Duplicate invoice number (1 transaction)"
+        # Still findable: the row's own sentence, unaltered, and its reference.
+        assert issue.example == "Sales invoice SI-0042 appears 2 times (rows 7, 9)."
+        assert list(issue.references) == ["SI-0042"]
 
     def test_a_group_leads_with_its_scale_and_carries_a_real_example(self):
         rows = [

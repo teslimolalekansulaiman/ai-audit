@@ -43,7 +43,7 @@ ZERO = Decimal("0.00")
 
 
 # ------------------------------------------------------------- return roll-up
-@implements("VAT-MATH-020")
+@implements("VAT-MATH-020", fault="Declared output VAT does not match the sales register")
 def vat_math_020(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """Declared output VAT is what the sales register adds up to."""
     declared, sales = _return_and(ctx, DatasetKind.SALES_REGISTER)
@@ -59,7 +59,7 @@ def vat_math_020(ctx: RuleContext, rule: SpecRule) -> Outcome:
     )
 
 
-@implements("VAT-MATH-021")
+@implements("VAT-MATH-021", fault="Declared input VAT does not match the purchase register")
 def vat_math_021(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """Declared input VAT is what the purchase register adds up to as recoverable."""
     declared, purchases = _return_and(ctx, DatasetKind.PURCHASE_REGISTER)
@@ -74,7 +74,7 @@ def vat_math_021(ctx: RuleContext, rule: SpecRule) -> Outcome:
     )
 
 
-@implements("VAT-MATH-022")
+@implements("VAT-MATH-022", fault="Net VAT due does not follow from output less input")
 def vat_math_022(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """Net VAT due is output less input, plus the corrections the return states.
 
@@ -133,7 +133,7 @@ def vat_math_022(ctx: RuleContext, rule: SpecRule) -> Outcome:
     )
 
 
-@implements("VAT-MATH-023")
+@implements("VAT-MATH-023", fault="Reverse-charge output does not match the input deducted")
 def vat_math_023(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """Reverse-charge output equals the reverse-charge input deducted.
 
@@ -192,7 +192,7 @@ def vat_math_023(ctx: RuleContext, rule: SpecRule) -> Outcome:
 
 
 # -------------------------------------------------------------- output recon
-@implements("REC-OUT-001")
+@implements("REC-OUT-001", fault="Standard-rated output VAT does not match the register")
 def rec_out_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """Standard-rated output VAT on the return equals the register's."""
     declared, sales = _return_and(ctx, DatasetKind.SALES_REGISTER)
@@ -214,7 +214,7 @@ def rec_out_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
     )
 
 
-@implements("REC-OUT-002")
+@implements("REC-OUT-002", fault="Zero-rated sales declared do not match the register")
 def rec_out_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """Zero-rated sales declared equal zero-rated sales recorded.
 
@@ -241,7 +241,7 @@ def rec_out_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
     )
 
 
-@implements("REC-OUT-003")
+@implements("REC-OUT-003", fault="Exempt sales declared do not match the register")
 def rec_out_003(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """Exempt sales declared equal exempt sales recorded."""
     declared, sales = _return_and(ctx, DatasetKind.SALES_REGISTER)
@@ -262,7 +262,7 @@ def rec_out_003(ctx: RuleContext, rule: SpecRule) -> Outcome:
     )
 
 
-@implements("REC-OUT-004")
+@implements("REC-OUT-004", fault="Credit notes have not reduced the output VAT declared")
 def rec_out_004(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """Credit notes have reduced the output VAT the return declares.
 
@@ -324,7 +324,7 @@ def rec_out_004(ctx: RuleContext, rule: SpecRule) -> Outcome:
 
 
 # --------------------------------------------------------------- input recon
-@implements("REC-INP-001")
+@implements("REC-INP-001", fault="Recoverable input VAT declared does not match the register")
 def rec_inp_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """Recoverable input VAT declared equals what the register makes recoverable."""
     declared, purchases = _return_and(ctx, DatasetKind.PURCHASE_REGISTER)
@@ -339,7 +339,7 @@ def rec_inp_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
     )
 
 
-@implements("REC-INP-002")
+@implements("REC-INP-002", fault="Blocked VAT not excluded from the claim")
 def rec_inp_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """Blocked VAT is out of the claim and sitting in an expense or asset account.
 
@@ -407,7 +407,7 @@ def rec_inp_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
     )
 
 
-@implements("REC-INP-003")
+@implements("REC-INP-003", fault="Recoverable and non-recoverable VAT do not account for the input tax")
 def rec_inp_003(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """Recoverable plus non-recoverable is the VAT actually incurred.
 
@@ -465,7 +465,7 @@ def rec_inp_003(ctx: RuleContext, rule: SpecRule) -> Outcome:
     )
 
 
-@implements("REC-INP-004")
+@implements("REC-INP-004", fault="Reverse-charge input does not match the output accounted")
 def rec_inp_004(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """Reverse-charge input deducted equals reverse-charge output accounted, on the return.
 

@@ -42,7 +42,7 @@ from .support import (
 )
 
 
-@implements("VAT-MATH-001")
+@implements("VAT-MATH-001", fault="Output VAT is not the standard rate on the consideration")
 def vat_math_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """Output VAT is the taxable consideration at the standard rate."""
     view = ctx.register(DatasetKind.SALES_REGISTER)
@@ -51,7 +51,7 @@ def vat_math_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
     return _rate_check(view, rule, "output")
 
 
-@implements("VAT-MATH-002")
+@implements("VAT-MATH-002", fault="Gross does not equal net plus VAT")
 def vat_math_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """Gross equals net plus VAT on the sales register.
 
@@ -99,7 +99,7 @@ def vat_math_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
     return failures(found, evaluated)
 
 
-@implements("VAT-MATH-003")
+@implements("VAT-MATH-003", fault="Zero-rated line carrying output VAT")
 def vat_math_003(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """A zero-rated line carries no output VAT and names a valid category."""
     view = ctx.register(DatasetKind.SALES_REGISTER)
@@ -132,7 +132,7 @@ def vat_math_003(ctx: RuleContext, rule: SpecRule) -> Outcome:
     return failures(found, evaluated)
 
 
-@implements("VAT-MATH-004")
+@implements("VAT-MATH-004", fault="Exempt supply carrying output VAT")
 def vat_math_004(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """An exempt supply carries nil output VAT."""
     view = ctx.register(DatasetKind.SALES_REGISTER)
@@ -165,7 +165,7 @@ def vat_math_004(ctx: RuleContext, rule: SpecRule) -> Outcome:
     return failures(found, evaluated)
 
 
-@implements("VAT-MATH-010")
+@implements("VAT-MATH-010", fault="Input VAT is not the standard rate on the consideration")
 def vat_math_010(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """Input VAT is the taxable consideration at the standard rate."""
     view = ctx.register(DatasetKind.PURCHASE_REGISTER)
@@ -174,7 +174,7 @@ def vat_math_010(ctx: RuleContext, rule: SpecRule) -> Outcome:
     return _rate_check(view, rule, "input")
 
 
-@implements("VAT-MATH-011")
+@implements("VAT-MATH-011", fault="Recoverable VAT on a blocked purchase")
 def vat_math_011(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """No recoverable VAT on a blocked or exempt-supply purchase.
 
@@ -287,7 +287,7 @@ def vat_math_011(ctx: RuleContext, rule: SpecRule) -> Outcome:
     return failures(found, evaluated, **metrics)
 
 
-@implements("VAT-MATH-012")
+@implements("VAT-MATH-012", fault="Input VAT claimed without a valid supplier VAT number")
 def vat_math_012(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """Input VAT is claimed only where the supplier's VATIN is present and valid.
 
@@ -352,7 +352,7 @@ def vat_math_012(ctx: RuleContext, rule: SpecRule) -> Outcome:
     return failures(found, evaluated)
 
 
-@implements("VAT-MATH-013")
+@implements("VAT-MATH-013", fault="Recoverable and non-recoverable portions do not account for the input tax")
 def vat_math_013(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """The recoverable and non-recoverable portions account for the input VAT.
 

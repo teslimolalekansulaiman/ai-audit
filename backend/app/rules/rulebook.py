@@ -243,13 +243,33 @@ def blocking_severities() -> frozenset[Severity]:
 #: as each rule module is imported.
 _IMPLEMENTATIONS: dict[str, Callable] = {}
 
+#: What each rule's finding is called, by rule id. See :func:`implements`.
+_FAULTS: dict[str, str] = {}
 
-def implements(rule_id: str) -> Callable:
-    """Binds a function to a rule id from the spec.
+
+def implements(rule_id: str, fault: str = "") -> Callable:
+    """Binds a function to a rule id from the spec, and names its finding.
 
     Refuses an id the spec does not declare, and refuses a second
     implementation of the same one. Both are programming errors that would
     otherwise surface as a rule quietly not running.
+
+    ``fault`` is what to call this rule's finding on a screen: a short noun
+    phrase naming what went wrong - "Duplicate invoice number", "VAT number in
+    the wrong format". It is not the rule's sentence about a row, and that is
+    the whole point of it existing.
+
+    The headline used to be built by taking one finding's own sentence and
+    blanking out the parts that named a row, which produced "Line … gives the
+    supplier's VAT number as '…'". Readable only to somebody who already knew
+    what the rule was, which is the opposite of what a headline is for - and
+    the single-row case kept its full sentence, so two findings of the same
+    kind read nothing alike depending on how many rows they touched.
+
+    Beside the check rather than in the spec, for the same reason the sentence
+    saying what a rule checks is: the spec owns identity, phase, documents,
+    tolerance and severity, and Python owns the check. What its failure is
+    called is a fact about the check.
     """
 
     def decorator(fn: Callable) -> Callable:
@@ -258,9 +278,20 @@ def implements(rule_id: str) -> Callable:
         if rule_id in _IMPLEMENTATIONS:
             raise ValueError(f"{rule_id} already has an implementation.")
         _IMPLEMENTATIONS[rule_id] = fn
+        if fault:
+            _FAULTS[rule_id] = fault
         return fn
 
     return decorator
+
+
+def fault_of(rule_id: str) -> str:
+    """What to call this rule's finding, or empty where it names none.
+
+    Empty is a real answer and the caller falls back to what it did before,
+    which is a generalised sentence. Thinner than a title and never blank.
+    """
+    return _FAULTS.get(rule_id, "")
 
 
 def implementation(rule_id: str) -> Callable | None:

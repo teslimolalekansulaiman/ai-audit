@@ -31,7 +31,7 @@ from .support import described, money_or_zero
 _SERIES = re.compile(r"^(?P<prefix>.*?)(?P<number>\d+)\s*$")
 
 
-@implements("SEQ-001")
+@implements("SEQ-001", fault="Gap in the invoice sequence")
 def seq_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """Within each invoice series, the numbers run unbroken."""
     view = ctx.register(DatasetKind.SALES_REGISTER)
@@ -84,7 +84,7 @@ def seq_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
     return failures(found, evaluated, **extra)
 
 
-@implements("SEQ-002")
+@implements("SEQ-002", fault="Invoice number reset or reused")
 def seq_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """No unexplained reset or reuse of a lower number later in the period.
 
@@ -119,7 +119,7 @@ def seq_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
     )
 
 
-@implements("SEQ-003")
+@implements("SEQ-003", fault="Invoice numbers out of step with their dates")
 def seq_003(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """Invoice numbers run broadly in step with their dates.
 
@@ -147,7 +147,7 @@ def seq_003(ctx: RuleContext, rule: SpecRule) -> Outcome:
     )
 
 
-@implements("DUP-001")
+@implements("DUP-001", fault="Duplicate invoice number")
 def dup_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """An invoice number appears once."""
     view = ctx.register(DatasetKind.SALES_REGISTER)
@@ -156,7 +156,7 @@ def dup_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
     return _duplicate_check(view, _sales_key, _SALES_SINGULAR, "sales invoice")
 
 
-@implements("DUP-002")
+@implements("DUP-002", fault="Duplicate supplier invoice")
 def dup_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """A supplier invoice appears once.
 
@@ -170,7 +170,7 @@ def dup_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
     return _duplicate_check(view, _purchase_key, _PURCHASE_SINGULAR, "supplier invoice")
 
 
-@implements("DUP-004")
+@implements("DUP-004", fault="Duplicate credit note")
 def dup_004(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """A credit note appears once.
 
@@ -210,7 +210,7 @@ def dup_004(ctx: RuleContext, rule: SpecRule) -> Outcome:
     return failures(found, len(notes))
 
 
-@implements("CUT-002")
+@implements("CUT-002", fault="Tax point is not the earliest trigger")
 def cut_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """The tax point is the earliest of the triggers, not the latest.
 
@@ -279,6 +279,7 @@ def cut_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
                         amount_sar=row.total_incl_vat,
                         detail=described([("date", row.invoice_date), ("period end", ctx.period_to)]),
                         row_id=row.row_id,
+                        document=document.value,
                     )
                 )
                 continue
@@ -331,6 +332,7 @@ def cut_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
                         ]
                     ),
                     row_id=row.row_id,
+                    document=document.value,
                 )
             )
 
@@ -397,7 +399,7 @@ def _named_elsewhere(signals, ctx) -> tuple[str, bool] | None:
     return None
 
 
-@implements("CUT-005")
+@implements("CUT-005", fault="Input VAT deducted with no valid tax invoice")
 def cut_005(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """Input VAT is deducted only on a valid tax invoice.
 

@@ -2552,6 +2552,18 @@ class SpecException(Base):
         SAEnum(Severity, name="severity", create_type=False), nullable=False
     )
     required_documents: Mapped[list] = mapped_column(ARRAY(Text), nullable=False, default=list)
+    #: Which document this finding is about, where it is about one.
+    #:
+    #: Distinct from ``required_documents``, which is the rule's list and the
+    #: same on every finding the rule raises. This is the file the *row* came
+    #: from, and without it the same fault found on the sales register and on
+    #: the purchase register consolidates into one issue spanning both - one
+    #: signal an auditor cannot act on in one place, and a request to the
+    #: taxpayer naming rows from two documents at once.
+    #:
+    #: Empty on a comparison, and correctly so: a reconciliation between the
+    #: return and a register is about neither on its own.
+    document_kind: Mapped[str] = mapped_column(String(40), nullable=False, server_default="")
     remediation: Mapped[str] = mapped_column(Text, nullable=False, default="")
     #: The figures behind the finding, so the working can be shown.
     detail: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
