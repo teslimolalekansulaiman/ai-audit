@@ -78,7 +78,7 @@ from .coverage import DECLARES as COVERAGE_DECLARES
 from .declared import DeclaredCheck
 from .recon_catalogue import CATALOGUE as RECONCILIATIONS
 from .registry import SwitchedOff, all_rules
-from .rulebook import Phase, rulebook
+from .rulebook import Phase, rulebook, what_it_checks
 
 #: Documents the platform parses into rows and can therefore run a rule over.
 #: Everything else an auditor attaches is held as evidence and read by a person,
@@ -339,7 +339,17 @@ def _rulebook_checks() -> list[tuple[set[str], CatalogueCheck]]:
                     # nobody wrote.
                     name="",
                     family=family,
-                    what_is_checked=rule.domain,
+                    # What the check says it checks, falling back to its
+                    # category where nothing implements it.
+                    #
+                    # The domain alone was the whole of this column, and a
+                    # domain is shared: every trial balance integrity rule read
+                    # "Trial balance integrity", every format rule "Format/
+                    # range". A reader scanning for the check that compares a
+                    # sheet's totals with its rows found two identical rows and
+                    # could not tell which was which - on the page whose entire
+                    # job is to say what this engine examines.
+                    what_is_checked=what_it_checks(rule.id) or rule.domain,
                     expected_condition=rule.formula,
                     tolerance="" if tolerance == "EXACT" else tolerance,
                     severity=_SEVERITY_LABELS.get(rule.severity.value, rule.severity.value),

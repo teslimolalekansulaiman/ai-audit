@@ -250,13 +250,42 @@ class TestNothingIsWrittenForTheCatalogue:
     """Every cell traces back to the thing that runs, or is empty."""
 
     def test_a_rulebook_row_quotes_the_rule(self, rows):
+        """Its condition from the spec, and what it checks from the check.
+
+        Both halves still trace to something that runs; what changed is that
+        the second half traces to the right one. It used to be the rule's
+        *domain*, which is a category several rules share - so both trial
+        balance rules read "Trial balance integrity" and every format rule read
+        "Format/range", and the page whose job is to say what this engine
+        examines could not tell two of its own rows apart. The implementation
+        carries a sentence for each, written where the check is, and quoting it
+        is the same discipline the platform and module rows already follow:
+        each quotes the thing that performs it.
+        """
+        from app.rules.rulebook import what_it_checks
+
         by_id = rulebook().by_id()
         for row in (rule for rule in rows if rule.source == "rulebook"):
             rule = by_id[row.code]
             assert row.expected_condition == rule.formula
-            assert row.what_is_checked == rule.domain
+            assert row.what_is_checked == (what_it_checks(row.code) or rule.domain)
             # The rulebook names rules by id and gives them no separate name.
             assert row.name == ""
+
+    def test_and_the_catalogue_writes_none_of_that_sentence_itself(self, rows):
+        """The property the assertion above turns on, stated on its own.
+
+        A cell composed here - a domain glued to a formula, a sentence tuned to
+        read well in a table - is a cell that drifts the moment the check
+        changes, and drifts silently, because nothing downstream reads it.
+        Every one of these comes back verbatim from the function that runs.
+        """
+        from app.rules.rulebook import what_it_checks
+
+        quoted = {what_it_checks(rule.id) for rule in rulebook().rules}
+        shown = {row.what_is_checked for row in rows if row.source == "rulebook"}
+
+        assert shown <= quoted
 
     def test_a_platform_row_quotes_the_check(self, rows):
         by_spec = {rule.spec.code: rule.spec for rule in all_rules()}

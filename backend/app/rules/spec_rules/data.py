@@ -262,7 +262,7 @@ _COLUMNS: tuple[tuple[str, str], ...] = (
 
 @implements("DATA-024")
 def data_024(ctx: RuleContext, rule: SpecRule) -> Outcome:
-    """What the sheet says its columns come to, against what they come to.
+    """Each column adds up to the total the sheet itself states for it.
 
     The totals line at the bottom of a trial balance is the one assertion the
     file makes about its own completeness, and it is the only thing in the file

@@ -323,3 +323,85 @@ class TestADocumentArrivingAsSeveralSheets:
         outcome = outcome_of(_ctx(view), "DATA-024")
 
         assert outcome.status is RuleStatus.NOT_RUN
+
+
+class TestTheRulesPageSaysWhichCheckIsWhich:
+    """What the reference page puts in its own "what is checked" column.
+
+    It put the rule's *domain* there, and a domain is shared. Both trial
+    balance rules read "Trial balance integrity"; every format rule read
+    "Format/range". So the page whose entire job is to say what this engine
+    examines had two identical rows and no way to tell which one compared a
+    sheet's totals with its rows - which is how somebody looking straight at
+    their own check concludes it was never added.
+
+    The sentence comes off the implementation, where it was already written for
+    an auditor and where it cannot drift from the check that runs. That is rule
+    5 rather than an exception to it: the spec owns identity, phase, documents,
+    tolerance and severity, Python owns the check, and what the check does is a
+    fact about the check.
+    """
+
+    def _checks(self) -> dict:
+        from app.rules.catalogue import catalogue
+
+        return {
+            check.code: check
+            for group in catalogue()
+            for check in group.rules
+            if group.document_kind == "TRIAL_BALANCE"
+        }
+
+    def test_the_two_trial_balance_rules_no_longer_read_the_same(self):
+        checks = self._checks()
+
+        assert checks["DATA-004"].what_is_checked != checks["DATA-024"].what_is_checked, (
+            "two rules a reader cannot tell apart is the defect this fixes"
+        )
+
+    def test_each_says_what_it_checks_rather_than_its_category(self):
+        checks = self._checks()
+
+        assert checks["DATA-004"].what_is_checked == (
+            "The trial balance balances, at every tier the file states."
+        )
+        assert checks["DATA-024"].what_is_checked == (
+            "Each column adds up to the total the sheet itself states for it."
+        )
+
+    def test_both_are_on_the_validation_tab(self):
+        from app.rules.catalogue import CheckFamily
+
+        checks = self._checks()
+
+        assert checks["DATA-004"].family is CheckFamily.VALIDATION
+        assert checks["DATA-024"].family is CheckFamily.VALIDATION
+
+    def test_every_rule_in_the_book_says_what_it_checks_in_words(self):
+        """Not only these two. A rule whose row still reads as a bare category
+        is a rule nobody can find on the page, and the sentence exists for all
+        of them already."""
+        from app.rules.rulebook import rulebook, what_it_checks
+
+        silent = [rule.id for rule in rulebook().rules if not what_it_checks(rule.id)]
+
+        assert silent == [], silent
+
+    def test_and_the_sentence_is_a_sentence_rather_than_a_label(self):
+        """A docstring opening with a heading or a code fragment would put that
+        on the screen. These read as English, and this is what keeps it so."""
+        from app.rules.rulebook import rulebook, what_it_checks
+
+        for rule in rulebook().rules:
+            said = what_it_checks(rule.id)
+            assert said.endswith("."), f"{rule.id}: {said!r}"
+            assert said[0].isupper(), f"{rule.id}: {said!r}"
+            assert len(said) > 20, f"{rule.id}: {said!r}"
+
+    def test_a_rule_with_no_implementation_falls_back_to_its_category(self):
+        """Rather than an empty cell. Nothing is unimplemented today - the
+        build fails if anything is - but the column must not go blank the
+        moment one is, because a blank cell says nothing about why."""
+        from app.rules.rulebook import what_it_checks
+
+        assert what_it_checks("NOT-A-RULE") == ""

@@ -271,6 +271,28 @@ def implemented() -> frozenset[str]:
     return frozenset(_IMPLEMENTATIONS)
 
 
+def what_it_checks(rule_id: str) -> str:
+    """What one rule checks, in the words written on the check itself.
+
+    The first line of the implementation's docstring, and nothing invented: it
+    is already a sentence for an auditor - "The trial balance balances, at every
+    tier the file states", "Every stated VATIN has the KSA structure" - written
+    where the check is, by whoever wrote the check.
+
+    It belongs here rather than in the spec, and that is rule 5 rather than an
+    exception to it. The spec owns identity, phase, documents, tolerance and
+    severity; Python owns the check. A sentence saying what the check does is a
+    fact about the check, so it lives with the code that runs - where it cannot
+    drift, because a second copy in the registry is a second copy to forget.
+
+    Empty where a rule has no implementation, which the caller reads as "no
+    better sentence than the category" rather than as a description.
+    """
+    found = _IMPLEMENTATIONS.get(rule_id)
+    summary = (getattr(found, "__doc__", None) or "").strip().split("\n", 1)[0].strip()
+    return summary
+
+
 @dataclass(frozen=True, slots=True)
 class Coverage:
     """How far the implementations and the spec agree."""
