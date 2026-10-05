@@ -638,3 +638,82 @@ class TestTheSubjectIsSomethingATaxpayerCanRead:
 
         assert "references = NONE," in source
         assert "const NONE: string[] = []" in source
+
+
+class TestAReadingGroupNamesItsRows:
+    """The sixth surface, and the one with a trap in it.
+
+    A reading group holds its members, so the rows were always there to name.
+    What makes it different from the other two is that an auditor can take a row
+    *out* of the group: excluded rows leave the decision and leave the figures,
+    and the count beside the request is already the selected count. Naming the
+    whole population would put a transaction the auditor deliberately removed in
+    front of the taxpayer, under a sentence saying how many there are that
+    contradicts the list beneath it.
+    """
+
+    def _source(self) -> str:
+        import pathlib
+
+        return pathlib.Path("../frontend/src/components/investigation/ReadingGroups.tsx").read_text(
+            encoding="utf-8"
+        )
+
+    def test_the_request_names_the_rows(self):
+        assert "references={references}" in self._source()
+
+    def test_it_names_the_selected_rows_and_not_the_population(self):
+        source = self._source()
+
+        assert "group.members.filter((row) => !row.excludedByAuditor)" in source
+
+    def test_the_rows_named_are_the_rows_counted(self):
+        """`count` is `group.selected`, which is the members an auditor has not
+        excluded. A request whose list and whose count disagree is one the
+        recipient cannot reconcile, and it is the auditor who looks wrong."""
+        source = self._source()
+        bar = source[source.index("function AskBar(") :]
+        bar = bar[: bar.index("\n/**", 1)]
+
+        assert "count={group.selected}" in bar
+        assert "excludedByAuditor" in bar
+
+    def test_the_derivation_is_memoised(self):
+        """The draft effect depends on this array. A fresh one per render is a
+        model call per keystroke, over whatever was being typed."""
+        source = self._source()
+
+        assert "const references = useMemo(" in source
+        assert "[group.members]," in source
+
+    def test_an_unsettled_group_names_them_and_still_asks_what_they_were_for(self):
+        """The two halves compose. What is unestablished is the nature of the
+        transactions, and which transactions is the part the recipient needs in
+        order to go and establish it."""
+        drafted = compose(
+            Material(
+                subject="Article 50 — gifts and hospitality",
+                count=3,
+                unsettled=True,
+                references=("PI-2001", "PI-2002", "PI-2003"),
+            )
+        )
+
+        assert "The records concerned are PI-2001, PI-2002 and PI-2003." in drafted.question
+        assert "do not establish what they were for" in drafted.question
+        assert drafted.question.index("PI-2001") < drafted.question.index("do not establish")
+
+    def test_a_row_the_file_gave_no_reference_is_not_named_as_a_blank(self):
+        """A bank line can arrive with nothing in its reference column.
+
+        The blank is dropped from the list and *not* from the population: three
+        rows were found, one can be named, and the sentence says so. Dropping it
+        from the count instead would understate what the auditor is asking
+        about; printing it as an empty entry would read as a record whose
+        identifier went missing rather than one the file never gave.
+        """
+        drafted = compose(Material(subject="Deposits", count=3, references=("BS-14", "", "  ")))
+
+        assert "The records concerned include BS-14, and 2 others." in drafted.question
+        assert ", ," not in drafted.question
+        assert "and  and" not in drafted.question

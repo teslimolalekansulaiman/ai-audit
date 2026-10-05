@@ -34,7 +34,7 @@
  * opened.
  */
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ApiError } from '../../lib/api'
 import { investigationApi } from '../../investigation/api'
 import { sar } from '../../investigation/display'
@@ -907,6 +907,25 @@ function AskBar({
   caseId: string
   onAsked: () => void
 }) {
+  /*
+   * The rows the request will name, which are the selected ones and not the
+   * population.
+   *
+   * A row the auditor took out of the group is out of the decision and out of
+   * the figures, and naming it in the letter would put a transaction they had
+   * deliberately removed in front of the taxpayer. `count` is already the
+   * selected count, so anything else here would also contradict the sentence
+   * standing beside it.
+   *
+   * Memoised on what it is derived from. The draft effect depends on this
+   * array, and a fresh one on every render would redraft - a model call per
+   * keystroke, overwriting whatever the auditor had started typing.
+   */
+  const references = useMemo(
+    () => group.members.filter((row) => !row.excludedByAuditor).map((row) => row.reference),
+    [group.members],
+  )
+
   return (
     <div className="border-t border-slate-100 bg-white px-4 py-3">
       <p className="mb-1.5 text-[11px] text-slate-500">
@@ -917,6 +936,7 @@ function AskBar({
         caseId={caseId}
         subject={ruleLabel ? `${ruleLabel} — ${group.label}` : group.label}
         count={group.selected}
+        references={references}
         /* The readings under it are not all agreed, so what is unestablished is
            what the lines were for - which is what the draft then asks. */
         unsettled={group.settled < group.total}
