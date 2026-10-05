@@ -123,7 +123,7 @@ def cn_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
                 description=(
                     f"Invoice {invoice.reference} has been credited for more than it was ever "
                     f"raised for. {len(against)} credit note(s) totalling {sar(total)} are set "
-                    f"against it, and the invoice itself came to {sar(gross)} - {sar(excess)} more "
+                    f"against it, and the invoice itself came to {sar(gross)}, which is {sar(excess)} more "
                     "credited than charged. A supply can be reversed at most once, so the excess "
                     "reduces output VAT on a sale that was never made: either a note is set against "
                     "the wrong invoice, or one of them is a duplicate."

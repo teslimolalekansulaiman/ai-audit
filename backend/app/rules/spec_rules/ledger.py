@@ -160,7 +160,7 @@ def rec_gl_003(ctx: RuleContext, rule: SpecRule) -> Outcome:
                     "The VAT payable account does not hold what the ledger's own VAT movements "
                     f"come to. It closes at {sar(balance)}, while {sar(output_total)} of output VAT "
                     f"less {sar(input_total)} of input VAT less {sar(settled)} paid over to ZATCA "
-                    f"gives {sar(expected)} - {sar(abs(difference))} apart. These are accounts "
+                    f"gives {sar(expected)}, which is {sar(abs(difference))} apart. These are accounts "
                     "closed off against each other inside one ledger, so the balance is the "
                     "arithmetic of the other three; a gap is an entry posted to the control "
                     "account that none of them explains."

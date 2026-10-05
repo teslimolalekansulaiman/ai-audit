@@ -109,7 +109,7 @@ def bank_rec_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
                 description=(
                     "The money banked does not agree with what the sales register says was "
                     f"collected. Deposits total {sar(deposits)}, while the register implies receipts "
-                    f"of {sar(expected)} - {sar(gross)} of gross sales, less {sar(outstanding)} still "
+                    f"of {sar(expected)}: {sar(gross)} of gross sales, less {sar(outstanding)} still "
                     f"outstanding on credit, less {sar(refunds)} refunded. That leaves "
                     f"{sar(abs(difference))} {direction}. Two ordinary receipts would land in this "
                     "account and are in none of the attached documents: advances, and collections of "

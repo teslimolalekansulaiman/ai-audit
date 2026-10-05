@@ -79,7 +79,7 @@ def vat_math_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
                     f"Invoice {row.reference} does not add up. The line shows "
                     f"{sar(row.amount_excl_vat)} before VAT and {sar(row.vat_charged)} of VAT, "
                     f"which come to {sar(row.amount_excl_vat + row.vat_charged)}, but the total "
-                    f"on the line reads {sar(row.total_incl_vat)} - "
+                    f"on the line reads {sar(row.total_incl_vat)}, which is "
                     f"{sar(abs(difference))} more than the parts. One of the three figures on "
                     "this line is wrong."
                 ),

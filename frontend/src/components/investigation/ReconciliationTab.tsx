@@ -915,7 +915,7 @@ function Guidance({ entry }: { entry: Reconciliation }) {
               B", and an article pinned to a numerical difference would be a
               basis nobody wrote. */}
           <span className="text-[11px] text-slate-400">
-            - provisions this may engage, not a basis for a finding
+            provisions this may engage, not a basis for a finding
           </span>
         </div>
       ) : null}
