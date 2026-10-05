@@ -102,27 +102,49 @@ export function AnalysisTab({
   // never looked.
   useEffect(() => {
     let cancelled = false
-    Promise.all([
-      investigationApi.validation(caseId, round),
-      investigationApi.reconciliation(caseId, round),
-      investigationApi.flags(caseId, round),
-      investigationApi.evidence(caseId, round),
-      investigationApi.exceptionLog(caseId, 1),
-      investigationApi.hypotheses(caseId, round),
-    ])
-      .then(([v, r, f, e, x, q]) => {
-        if (cancelled) return
-        setValidation(v)
-        setReconciliation(r)
-        setFlags(f)
-        setEvidence(e)
-        setExceptions(x)
-        setQuestions(q)
-        setError(null)
-      })
-      .catch((cause: unknown) => {
-        if (!cancelled) setError(cause instanceof Error ? cause.message : 'Could not load the analysis.')
-      })
+    /*
+     * Six calls, and the one that failed is named.
+     *
+     * `Promise.all` rejects with whichever error arrived first and says
+     * nothing about where it came from, so six endpoints collapsed into
+     * "Could not load the analysis — Request failed (500)". That is a screen
+     * telling an auditor something is broken and telling whoever has to fix it
+     * nothing at all: the same message covers a reconciliation that threw, an
+     * evidence plan that threw, and the case not existing.
+     *
+     * `allSettled` gets every answer, so the ones that worked still load and
+     * the ones that did not are named individually. A tab half-full of real
+     * figures beside "reconciliation: ..." is worth more than an empty panel,
+     * and it is the difference between a bug report and a guess.
+     */
+    void (async () => {
+      // Settled as a tuple, so each call keeps its own type on the way back.
+      const results = await Promise.allSettled([
+        investigationApi.validation(caseId, round),
+        investigationApi.reconciliation(caseId, round),
+        investigationApi.flags(caseId, round),
+        investigationApi.evidence(caseId, round),
+        investigationApi.exceptionLog(caseId, 1),
+        investigationApi.hypotheses(caseId, round),
+      ])
+      if (cancelled) return
+
+      const [v, r, f, e, x, q] = results
+      if (v.status === 'fulfilled') setValidation(v.value)
+      if (r.status === 'fulfilled') setReconciliation(r.value)
+      if (f.status === 'fulfilled') setFlags(f.value)
+      if (e.status === 'fulfilled') setEvidence(e.value)
+      if (x.status === 'fulfilled') setExceptions(x.value)
+      if (q.status === 'fulfilled') setQuestions(q.value)
+
+      const named = ['validation', 'reconciliation', 'flags', 'evidence', 'exception log', 'questions']
+      const broken = results.flatMap((result, index) =>
+        result.status === 'rejected'
+          ? [`${named[index]} — ${result.reason instanceof Error ? result.reason.message : 'failed'}`]
+          : [],
+      )
+      setError(broken.length ? broken.join('\n') : null)
+    })()
     return () => { cancelled = true }
   }, [caseId, round, decided])
 

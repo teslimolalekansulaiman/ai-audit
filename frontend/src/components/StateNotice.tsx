@@ -23,7 +23,7 @@ export function StateNotice({ tone, title, message, action }: StateNoticeProps) 
         />
       ) : null}
       <p className="text-sm font-semibold">{title}</p>
-      <p className="mt-1 text-sm opacity-80">{message}</p>
+      <p className="mt-1 text-sm whitespace-pre-line opacity-80">{message}</p>
       {action ? (
         <button type="button" onClick={action.onClick} className="btn-secondary mt-4">
           {action.label}
