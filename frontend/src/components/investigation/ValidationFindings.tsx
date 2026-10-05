@@ -387,6 +387,9 @@ export function DecisionDetail({
             subject={issue.headline}
             remediation={issue.remediation}
             count={issue.count}
+            /* The invoice numbers, account references and the rest, which the
+               panel has been holding and the request never said. */
+            references={issue.references}
             unsettled={issue.restedOn.length > 0}
             onAsked={onDecided}
           />

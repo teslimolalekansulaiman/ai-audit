@@ -49,6 +49,15 @@ class Bridge:
     reconstructed: Decimal | None
     declared_source: str
     reconstructed_source: str
+    #: The records this comparison was drawn from, as the file names them.
+    #:
+    #: The sources above say *how many* accounts and on what basis - "4 revenue
+    #: account(s), the period's movement" - which is what a reader of the bridge
+    #: needs. It is not what a taxpayer asked to explain the difference needs:
+    #: they have to know which four, and the engine knew all along and said only
+    #: the count. Named here so a request drafted from this comparison can name
+    #: them too.
+    references: tuple[str, ...] = ()
     items: list[BridgeItem] = field(default_factory=list)
     #: Value whose side of the comparison is not settled, where any is.
     #:

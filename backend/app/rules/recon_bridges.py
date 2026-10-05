@@ -134,6 +134,23 @@ def _declared_output_vat(vat_return: object) -> Decimal:
     return quantise(sum(((vat_return.vat(box) or ZERO) for box in OUTPUT_VAT_BOXES), ZERO))
 
 
+def _named(*groups: list[LedgerAccountView]) -> tuple[str, ...]:
+    """The accounts a comparison read, by the code and name the chart gives them.
+
+    The file's own identifiers and nothing composed here. A taxpayer asked
+    about "4 revenue accounts" has to guess which four; asked about "4100
+    Domestic sales" they open their chart and look. The platform knew this at
+    the point it drew the figure and reported only the count.
+    """
+    seen: dict[str, None] = {}
+    for group in groups:
+        for account in group:
+            reference = (account.reference or "").strip()
+            if reference:
+                seen.setdefault(reference, None)
+    return tuple(seen)
+
+
 def _basis(ledger: LedgerView, accounts: list[LedgerAccountView]) -> str:
     """Which columns the books figure came from, and how much of the chart it saw.
 
@@ -686,6 +703,7 @@ def books_revenue(ctx: RuleContext) -> Bridge | None:
         declared=booked,
         reconstructed=sales.total_amount,
         declared_source=f"Trial balance, {len(revenue)} revenue account(s), {_basis(ledger, revenue)}",
+        references=_named(revenue),
         reconstructed_source="Sales register, sum of amounts excluding VAT",
     )
     exports = ctx.exports()
@@ -797,6 +815,7 @@ def books_revenue_vs_return(ctx: RuleContext) -> Bridge | None:
         declared=booked,
         reconstructed=declared,
         declared_source=(f"Trial balance: {', '.join(parts)}, {_basis(ledger, revenue + advances)}"),
+        references=_named(revenue, advances),
         reconstructed_source="VAT return, every supply declared before tax",
     )
 
@@ -856,6 +875,7 @@ def _vat_books_bridge(
         reconstructed_source=(
             f"Trial balance, {len(accounts)} {noun} account(s), {_basis(ledger, accounts)}"
         ),
+        references=_named(accounts),
     )
 
 
@@ -938,6 +958,7 @@ def books_net_vat(ctx: RuleContext) -> Bridge | None:
     stated = ledger.by_role(AccountRole.VAT_PAYABLE, AccountRole.VAT_RECEIVABLE)
     booked = _movement(stated)
     if booked is not None:
+        named = _named(stated, corrected)
         source = (
             f"Trial balance, {len(stated)} VAT payable or receivable account(s), {_basis(ledger, stated)}"
         )
@@ -964,6 +985,7 @@ def books_net_vat(ctx: RuleContext) -> Bridge | None:
             if adjustments is not None
             else "no adjustment account confirmed"
         )
+        named = _named(charged, deducted, corrected)
         source = (
             f"Trial balance, no net VAT account: {len(charged)} output and {len(deducted)} input "
             f"control account(s) set against each other, less {third}, "
@@ -977,6 +999,7 @@ def books_net_vat(ctx: RuleContext) -> Bridge | None:
         reconstructed=booked,
         declared_source="VAT return, net VAT due or reclaimable",
         reconstructed_source=source,
+        references=named,
     )
 
 
@@ -1031,6 +1054,7 @@ def books_fixed_assets(ctx: RuleContext) -> Bridge | None:
             "value customs assessed"
         ),
         reconstructed_source=(f"Trial balance, {len(assets)} fixed asset account(s), debits for the period"),
+        references=_named(assets),
     )
     if unplaced:
         # Rule 2 of this codebase, on the face of the comparison. Value whose
@@ -1087,6 +1111,7 @@ def books_inventory(ctx: RuleContext) -> Bridge | None:
         declared=abs(charged),
         reconstructed=purchases.total_amount,
         declared_source=(f"Trial balance, {len(cost)} cost of sales account(s), {_basis(ledger, cost)}"),
+        references=_named(cost),
         reconstructed_source="Purchase register, sum of amounts excluding VAT",
     )
     if inventory and built:
@@ -1176,6 +1201,7 @@ def books_receivables(ctx: RuleContext) -> Bridge | None:
         reconstructed=quantise(net + _declared_output_vat(vat_return)),
         declared_source=(f"Trial balance, {len(receivables)} receivable account(s), debits for the period"),
         reconstructed_source="VAT return, total sales with the output tax on them",
+        references=_named(receivables),
     )
 
     exports = vat_return.amount("exports")
@@ -1245,6 +1271,7 @@ def books_inventory_vs_sales(ctx: RuleContext) -> Bridge | None:
             f"Trial balance, {len(inventory)} inventory account(s), credits for the period{aside}"
         ),
         reconstructed_source="VAT return, total sales",
+        references=_named(inventory),
     )
 
     contra = ledger.by_role(AccountRole.REVENUE_CONTRA)
@@ -1300,6 +1327,7 @@ def books_other_income(ctx: RuleContext) -> Bridge | None:
         declared=abs(booked),
         reconstructed=quantise(exempt + zero_rated),
         declared_source=(f"Trial balance, {len(other)} other income account(s), {_basis(ledger, other)}"),
+        references=_named(other),
         reconstructed_source="VAT return, zero-rated and exempt sales",
     )
 

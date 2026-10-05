@@ -1203,6 +1203,9 @@ class ReconciliationOut(Model):
     unexplained: Decimal | None
     declared_source: str
     reconstructed_source: str
+    #: The accounts this was drawn from, as the chart names them. What a request
+    #: about this comparison names, so the taxpayer knows which ones to open.
+    references: list[str] = []
     items: list[ReconciliationItemOut]
     #: Whether this is the consideration, the tax on it, or a movement in the
     #: books. The first pair read together says which of the two a difference
@@ -2189,6 +2192,13 @@ class AskDraftBody(BaseModel):
     #: Rows the finding reached, so the request says the size of what is being
     #: put to the taxpayer instead of leaving them to infer it.
     count: int = 0
+    #: The records concerned, as the file names them: invoice numbers from a
+    #: register, account codes and names from a chart. Sent from the screen for
+    #: the same reason the remediation is - it is already displayed there.
+    #:
+    #: A sample is expected rather than the whole population. The draft names a
+    #: few and says how many more there are, which is what `count` is for.
+    references: list[str] = []
     document_kind: DocumentKind | None = None
     #: True where the finding rested on a reading nobody has settled. Sent from
     #: the screen because the screen is where it is shown; it changes what the

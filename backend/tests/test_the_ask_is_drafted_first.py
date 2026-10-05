@@ -308,3 +308,333 @@ class TestTheEndpoint:
         )
 
         assert response.status_code == 404
+
+
+class TestTheRequestNamesTheRecords:
+    """Which invoices, which accounts. The part a taxpayer acts on first.
+
+    The draft said what was found, how much of the file it reached and what
+    would settle it, and never once said *which records*. A request reading
+    "Revenue in the books. Please explain the position and provide any
+    supporting documentation" is one the recipient cannot begin answering: they
+    have to come back and ask which revenue, and on a letter carrying eleven of
+    these that is eleven phone calls before any work starts.
+
+    The identifiers were in hand the whole time. A consolidated issue has
+    carried a sample of the affected records since it was written, and every
+    books comparison holds the accounts it drew its figure from - and reported
+    only how many there were.
+
+    Carried verbatim, because they are the file's own identifiers. An account
+    this platform renamed is an account the taxpayer cannot look up.
+    """
+
+    def test_the_accounts_a_comparison_was_drawn_from_are_named(self):
+        drafted = compose(
+            Material(
+                subject="Revenue in the books",
+                references=("4000 Domestic sales", "4100 Export sales", "4200 Other income"),
+            )
+        )
+
+        assert (
+            "The records concerned are 4000 Domestic sales, 4100 Export sales and 4200 Other income"
+            in drafted.question
+        )
+
+    def test_a_register_finding_names_its_invoices(self):
+        drafted = compose(
+            Material(
+                subject=HEADLINE,
+                remediation=REMEDIATION,
+                count=3,
+                references=("PI-1041", "PI-1042", "PI-1043"),
+            )
+        )
+
+        assert "The records concerned are PI-1041, PI-1042 and PI-1043" in drafted.question
+        # And still says what is wanted about them.
+        assert "tax invoice showing a valid VAT registration number" in drafted.question
+
+    def test_one_record_is_not_pluralised(self):
+        drafted = compose(Material(subject=HEADLINE, count=1, references=("PI-1041",)))
+
+        assert "The record concerned is PI-1041." in drafted.question
+
+    def test_a_long_population_names_a_few_and_says_how_many_more(self):
+        """A letter is prose. Twenty invoice numbers in one sentence is a
+        sentence nobody reads to the end, and the question is in the next one.
+
+        What makes the cut honest rather than a truncation is the total beside
+        it: the taxpayer is told exactly how much they have not been shown.
+        """
+        drafted = compose(
+            Material(subject=HEADLINE, count=78, references=tuple(f"PI-{n}" for n in range(1041, 1061)))
+        )
+
+        assert "include PI-1041, PI-1042, PI-1043, PI-1044, PI-1045 and PI-1046" in drafted.question
+        assert "and 72 others" in drafted.question
+        assert "This affects 78 transactions" in drafted.question
+
+    def test_the_count_wins_over_the_sample_when_it_is_larger(self):
+        """The references are a sample and the count is the population. Taking
+        the larger is what stops "and N others" understating what was found."""
+        drafted = compose(Material(subject=HEADLINE, count=500, references=("PI-1041", "PI-1042")))
+
+        assert "and 498 others" in drafted.question
+
+    def test_and_the_sample_wins_where_no_count_came(self):
+        """A reconciliation sends accounts and no row count. Reading the count
+        as the population there would say "and -4 others"."""
+        drafted = compose(
+            Material(
+                subject="The output VAT control account",
+                references=tuple(f"2{n}00 VAT" for n in range(1, 9)),
+            )
+        )
+
+        assert "and 2 others" in drafted.question
+
+    def test_a_duplicate_reference_is_named_once(self):
+        """Several findings on one account consolidate into one issue, and the
+        sample comes back carrying that account once per finding."""
+        drafted = compose(Material(subject=HEADLINE, references=("4000 Sales", "4000 Sales", "4100 Exports")))
+
+        assert drafted.question.count("4000 Sales") == 1
+
+    def test_naming_records_is_not_an_opener(self):
+        """`opener_only` warns that the platform had nothing but a title. A
+        request naming the records has said where to look, which is the half an
+        auditor would otherwise have typed."""
+        bare = compose(Material(subject="Revenue in the books"))
+        named = compose(Material(subject="Revenue in the books", references=("4000 Sales",)))
+
+        assert bare.opener_only is True
+        assert named.opener_only is False
+
+    def test_a_surface_with_no_records_still_drafts(self):
+        """Three of the six surfaces hold no identifier at all. They get the
+        sentence they got before rather than a hole where a clause would be."""
+        drafted = compose(Material(subject="Revenue in the books"))
+
+        assert "The records concerned" not in drafted.question
+        assert drafted.question.startswith("Revenue in the books.")
+
+    def test_a_document_request_names_them_too(self):
+        drafted = compose(
+            Material(
+                subject=HEADLINE,
+                ask_kind=AskKind.DOCUMENT,
+                document_kind=DocumentKind.PURCHASE_REGISTER,
+                count=2,
+                references=("PI-1041", "PI-1042"),
+            )
+        )
+
+        assert "The records concerned are PI-1041 and PI-1042" in drafted.question
+
+
+class TestTheModelMayNotTidyTheRecordsAway:
+    """The other direction of the guard that was already here.
+
+    It rejected a rewrite that *introduced* a figure, and allowed one that
+    removed anything. A polished request that drops the invoice numbers reads
+    better than the draft and asks for something nobody can act on, which is
+    exactly the request this feature exists to stop being sent.
+    """
+
+    def test_a_rewrite_that_drops_a_named_record_is_refused(self):
+        draft = "Input VAT with no valid supplier number. The records concerned are PI-1041 and PI-1042."
+        polished = "Please explain the input VAT position and provide the supporting invoices."
+
+        report = _keeps_the_facts(draft, polished, ("PI-1041", "PI-1042"))
+
+        assert not report.clean
+
+    def test_a_rewrite_that_keeps_them_is_allowed(self):
+        draft = "Input VAT with no valid supplier number. The records concerned are PI-1041 and PI-1042."
+        polished = "Please provide the tax invoices for PI-1041 and PI-1042, or explain the position."
+
+        assert _keeps_the_facts(draft, polished, ("PI-1041", "PI-1042")).clean
+
+    def test_a_reference_the_draft_never_named_is_not_demanded(self):
+        """The caller hands over a sample of twenty and the draft names six. A
+        guard wanting all twenty back would reject every rewrite of a request
+        that was never going to list them."""
+        draft = (
+            "Input VAT with no valid supplier number. The records concerned include PI-1041, and 19 others."
+        )
+        polished = "Please explain the input VAT on PI-1041 and the 19 others identified."
+
+        assert _keeps_the_facts(draft, polished, tuple(f"PI-{n}" for n in range(1041, 1061))).clean
+
+    async def test_the_draft_stands_where_the_rewrite_loses_them(self):
+        """End to end: a model that writes beautifully and drops the records
+        gets overruled, and what the auditor sees is the draft."""
+        adapter = Scripted("Please explain your revenue position and send anything that supports it.")
+        draft = compose(
+            Material(subject="Revenue in the books", references=("4000 Domestic sales", "4100 Export sales"))
+        )
+
+        written = await polish_ask(
+            _service(adapter),
+            case_number="VAT-2032-00001",
+            ask_kind="an explanation",
+            subject="Revenue in the books",
+            draft=draft.question,
+            names=("4000 Domestic sales", "4100 Export sales"),
+        )
+
+        assert adapter.calls == 1
+        assert written == draft.question
+        assert "4000 Domestic sales" in written
+
+
+class TestTheEndpointCarriesThem:
+    async def test_references_reach_the_drafted_question(self, client, case_id):
+        response = await client.post(
+            f"/api/cases/{case_id}/investigation/ask/draft",
+            json={
+                "ask_kind": "INFORMATION",
+                "subject": "Revenue in the books",
+                "references": ["4000 Domestic sales", "4100 Export sales"],
+            },
+        )
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert "4000 Domestic sales" in body["question"]
+        assert "4100 Export sales" in body["question"]
+        assert body["opener_only"] is False
+
+    async def test_a_request_with_none_is_unchanged(self, client, case_id):
+        response = await client.post(
+            f"/api/cases/{case_id}/investigation/ask/draft",
+            json={"ask_kind": "INFORMATION", "subject": "Sales reconciliation"},
+        )
+
+        assert "The records concerned" not in response.json()["question"]
+
+
+class TestTheComparisonHandsOverItsAccounts:
+    """Where the identifiers come from on the surface that had none.
+
+    A books comparison reports "Trial balance, 4 revenue account(s), the
+    period's movement" - how many, and on what basis. That is what a reader of
+    the bridge needs and not what the taxpayer needs, and the four accounts were
+    in hand at the moment the figure was drawn.
+    """
+
+    def _bridge(self, roles, **rest):
+        from decimal import Decimal
+
+        from app.domain.accounts import AccountRole
+        from app.rules.registry import LedgerAccountView, LedgerView
+
+        def account(code, name, role):
+            return LedgerAccountView(
+                row_id=None,
+                row_number=2,
+                gl_account_code=code,
+                account_name=name,
+                account_type=None,
+                opening_debit=None,
+                opening_credit=None,
+                period_debit=Decimal("0.00"),
+                period_credit=Decimal("250000.00"),
+                closing_debit=None,
+                closing_credit=None,
+                role=role,
+            )
+
+        return LedgerView(
+            dataset_id=None,
+            accounts=[account(code, name, role) for code, name, role in roles],
+        ), AccountRole
+
+    def test_a_books_bridge_names_the_accounts_it_drew_on(self):
+        from app.domain.accounts import AccountRole
+        from app.rules.recon_bridges import _named
+
+        ledger, _ = self._bridge(
+            [
+                ("4000", "Domestic sales", AccountRole.REVENUE_TRADING),
+                ("4100", "Other income", AccountRole.REVENUE_OTHER),
+            ]
+        )
+
+        named = _named(ledger.accounts)
+
+        assert named == ("4000 Domestic sales", "4100 Other income")
+
+    def test_an_account_is_named_once_however_many_groups_it_is_in(self):
+        """The net VAT bridge reads three groups and an account can sit in two
+        of them. Named twice, the request would read as though there were more
+        accounts than the chart holds."""
+        from app.domain.accounts import AccountRole
+        from app.rules.recon_bridges import _named
+
+        ledger, _ = self._bridge([("2100", "VAT payable", AccountRole.VAT_PAYABLE)])
+
+        assert _named(ledger.accounts, ledger.accounts) == ("2100 VAT payable",)
+
+    def test_every_books_comparison_hands_them_over(self):
+        """Not only the one that prompted this. A comparison drawn from named
+        accounts that reports only their count sends the same unanswerable
+        request as the one before it."""
+        import inspect
+
+        from app.rules import recon_bridges
+
+        source = inspect.getsource(recon_bridges)
+        drawn = source.count("_basis(ledger")
+        handed = source.count("references=_named") + source.count("references=named")
+
+        # _basis is defined once and called once per books comparison.
+        assert handed >= drawn - 1, f"{drawn - 1} comparisons draw on accounts, {handed} name them"
+
+
+class TestTheSubjectIsSomethingATaxpayerCanRead:
+    def test_a_comparison_does_not_lead_with_this_platforms_own_enum(self):
+        """It sent `BOOKS_REVENUE — Revenue in the books`. The first half is an
+        internal identifier, and a letter under a statutory process that opens
+        with one tells the recipient nothing except that nobody read it."""
+        import pathlib
+
+        source = pathlib.Path("../frontend/src/components/investigation/ReconciliationTab.tsx").read_text(
+            encoding="utf-8"
+        )
+
+        assert "subject={`${entry.kind} — ${entry.label}`}" not in source
+        assert "subject={entry.label}" in source
+
+    def test_and_it_passes_the_accounts(self):
+        import pathlib
+
+        source = pathlib.Path("../frontend/src/components/investigation/ReconciliationTab.tsx").read_text(
+            encoding="utf-8"
+        )
+
+        assert "references={entry.references}" in source
+
+    def test_a_finding_passes_the_records_it_already_held(self):
+        import pathlib
+
+        source = pathlib.Path("../frontend/src/components/investigation/ValidationFindings.tsx").read_text(
+            encoding="utf-8"
+        )
+
+        assert "references={issue.references}" in source
+
+    def test_the_control_does_not_redraft_on_every_render(self):
+        """`references = []` in the parameter list is a new array identity each
+        render, and the draft effect depends on it - so every keystroke on the
+        page would re-fire a model call and overwrite what was being typed."""
+        import pathlib
+
+        source = pathlib.Path("../frontend/src/components/investigation/AskTaxpayer.tsx").read_text(
+            encoding="utf-8"
+        )
+
+        assert "references = NONE," in source
+        assert "const NONE: string[] = []" in source

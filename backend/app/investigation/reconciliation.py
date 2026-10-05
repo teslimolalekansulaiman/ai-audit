@@ -52,6 +52,7 @@ async def persist_bridges(session: AsyncSession, round_: InvestigationRound, res
             unexplained=bridge.unexplained if bridge else None,
             declared_source=bridge.declared_source if bridge else "",
             reconstructed_source=bridge.reconstructed_source if bridge else "",
+            references=list(bridge.references) if bridge else [],
             rested_on=[took.to_json() for took in result.rested_on],
         )
         session.add(record)

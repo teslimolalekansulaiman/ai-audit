@@ -26,6 +26,7 @@ model is reachable the feature degrades to exactly what was there before.
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -322,6 +323,7 @@ async def polish_ask(
     ask_kind: str,
     subject: str,
     draft: str,
+    names: Sequence[str] = (),
 ) -> str:
     """The same request, in better English. Never a different request.
 
@@ -330,12 +332,14 @@ async def polish_ask(
     is well written, because it was assembled from a rule's remediation text and
     a headline by string surgery, and a taxpayer reads the result.
 
-    So the model rewrites it and may not add to it. Three things are checked
-    before the rewrite is preferred: it carries no figure the draft did not, it
-    leaks none of this platform's internal vocabulary, and it is not empty. Any
-    failure returns the draft, which was always going to be sent and still can
-    be. The model can improve a request and cannot corrupt one - and with no
-    model reachable the auditor gets exactly what they would have got anyway.
+    So the model rewrites it and may not add to it, and may not take the
+    substance out either. Four things are checked before the rewrite is
+    preferred: it carries no figure the draft did not, it still names every
+    record the draft named, it leaks none of this platform's internal
+    vocabulary, and it is not empty. Any failure returns the draft, which was
+    always going to be sent and still can be. The model can improve a request
+    and cannot corrupt one - and with no model reachable the auditor gets
+    exactly what they would have got anyway.
     """
     if not draft.strip():
         return draft
@@ -365,16 +369,22 @@ async def polish_ask(
     polished = str(payload.get("question", "")).strip()
     if not polished:
         return draft
-    return polished if _keeps_the_facts(draft, polished).clean else draft
+    return polished if _keeps_the_facts(draft, polished, names).clean else draft
 
 
-def _keeps_the_facts(draft: str, polished: str) -> GuardReport:
-    """Rejects a rewrite that introduced anything the draft did not carry.
+def _keeps_the_facts(draft: str, polished: str, names: Sequence[str] = ()) -> GuardReport:
+    """Rejects a rewrite that changed what the request is about.
 
-    The figures first, because they are what a taxpayer is asked to account for.
-    Then the taxpayer-facing check, which blocks here for the same reason it
-    blocks in the letter: internal vocabulary reaching a taxpayer is a live
-    failure rather than a note about our own wording.
+    Two directions, and they fail differently. Adding is the one this started
+    with: a figure in the polished version that the draft did not carry is
+    invented, and it is going to a taxpayer under a statutory process.
+
+    Dropping is the other, and it is why ``names`` is here. The draft names the
+    records the request is about - the invoices, the accounts - and those are
+    the part a taxpayer acts on first. A rewrite that tidies them away leaves a
+    fluent sentence asking somebody to explain something, somewhere, which is
+    exactly the request this feature exists to stop being sent. So a reference
+    the draft named and the rewrite lost is a breach, and the draft stands.
     """
     from .guards import Breach, GuardKind, _figures
 
@@ -387,5 +397,18 @@ def _keeps_the_facts(draft: str, polished: str) -> GuardReport:
         )
         for token in _figures(polished)
         if token.replace(",", "") not in held
+    ]
+    breaches += [
+        Breach(
+            GuardKind.UNSOURCED_NUMBER,
+            f"The rewrite dropped '{name}', which the drafted request names as a record concerned.",
+            subject=name,
+        )
+        for name in dict.fromkeys(str(n).strip() for n in names if str(n).strip())
+        # Only what the draft itself carried. A caller may hand over twenty
+        # references where the draft names six, and demanding the other
+        # fourteen would reject every rewrite of a request that was never
+        # going to list them.
+        if name in draft and name not in polished
     ]
     return GuardReport(tuple(breaches)).merge(check_taxpayer_facing(polished))

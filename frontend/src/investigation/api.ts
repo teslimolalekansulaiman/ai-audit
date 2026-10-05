@@ -847,6 +847,8 @@ export const investigationApi = {
       subject: string
       remediation?: string
       count?: number
+      /** The records concerned, as the file names them. A sample is enough. */
+      references?: string[]
       documentKind?: string | null
       /**
        * True where the finding rested on a reading nobody has settled. It
@@ -864,6 +866,7 @@ export const investigationApi = {
         subject: about.subject,
         remediation: about.remediation ?? '',
         count: about.count ?? 0,
+        references: about.references ?? [],
         document_kind: about.documentKind ?? null,
         unsettled: about.unsettled ?? false,
       }),

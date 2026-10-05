@@ -613,6 +613,14 @@ export interface Reconciliation {
   explained: string | null
   unexplained: string | null
   declaredSource: string; reconstructedSource: string; items: ReconciliationItem[]
+  /**
+   * The accounts this comparison was drawn from, as the chart names them.
+   *
+   * The two source sentences say how many and on what basis; these say which.
+   * A request about this comparison names them, so the taxpayer knows which
+   * accounts to open rather than which count to guess at.
+   */
+  references: string[]
   /** "base" for the consideration, "tax" for the VAT on it, "movement" for
    *  a stock or asset movement, which has no tax on it to pair with. */
   measures: string

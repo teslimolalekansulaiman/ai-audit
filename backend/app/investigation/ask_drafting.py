@@ -63,6 +63,20 @@ class Material:
     #: Rows the finding reached. Named in the request so the taxpayer knows the
     #: size of what is being asked about rather than inferring it from a tone.
     count: int = 0
+    #: The records this is about, as the file itself names them: an invoice
+    #: number from a register, an account code and name from a chart.
+    #:
+    #: The thing a taxpayer needs most and the thing the draft did not say. A
+    #: request reading "Revenue in the books. This affects 4 transactions.
+    #: Please explain the position" asks somebody to go and find out what it is
+    #: about before they can start, and on a letter carrying eleven of these
+    #: that is eleven searches through their own records to answer questions
+    #: they could have answered from the sentence.
+    #:
+    #: Carried verbatim and never composed here. These are the file's own
+    #: identifiers, which is what makes them worth sending: an account the
+    #: platform renamed is one the taxpayer cannot look up.
+    references: tuple[str, ...] = ()
     document_kind: DocumentKind | None = None
     #: True where what the finding rested on is a reading nobody has settled -
     #: what the file's own words were taken to mean, rather than a figure.
@@ -155,6 +169,55 @@ def _rows(count: int) -> str:
     return f"{count:,} transaction" + ("s" if count != 1 else "")
 
 
+#: How many records a request names before it stops listing and says how many
+#: more there are.
+#:
+#: Six, because this is a sentence in a letter rather than a schedule. Twenty
+#: invoice numbers in a line of prose is a line nobody reads to the end, and the
+#: one after it is the question. What stops the cut being a lie is that the
+#: total is stated beside the names: a taxpayer told "including six of these,
+#: and 72 others" knows exactly what they have not been shown, and the full set
+#: is on the screen the auditor is looking at.
+_NAMED = 6
+
+
+def _listed(names: list[str]) -> str:
+    """A, B and C. The last join is a word because a letter is read aloud."""
+    if len(names) == 1:
+        return names[0]
+    return ", ".join(names[:-1]) + f" and {names[-1]}"
+
+
+def _concerning(references: tuple[str, ...], count: int) -> str:
+    """Which records this is about, named from the file's own identifiers.
+
+    Deliberately says nothing about what kind of record they are. An invoice
+    number, a general ledger account, a customs declaration and a bank line all
+    arrive here as whatever the file called them, and a clause that announced
+    "the accounts" would be wrong on four surfaces out of five - or would need
+    this module to know which surface it was serving, which is the bias the
+    engine is not allowed to have. "The records concerned" is true of all of
+    them, and the identifiers themselves say what they are to the only reader
+    who matters: the person who has the file open.
+    """
+    named = list(dict.fromkeys(cleaned for name in references if (cleaned := _trim(name))))
+    if not named:
+        return ""
+
+    shown = named[:_NAMED]
+    # The population is whatever is larger: what the finding said it reached, or
+    # what it handed over. They disagree where the caller sent a sample without
+    # a count, and taking the larger keeps "and N others" from understating.
+    total = max(count, len(named))
+    rest = total - len(shown)
+    if rest > 0:
+        others = f"{rest:,} other" + ("s" if rest != 1 else "")
+        return f"The records concerned include {_listed(shown)}, and {others}"
+    if len(shown) == 1:
+        return f"The record concerned is {shown[0]}"
+    return f"The records concerned are {_listed(shown)}"
+
+
 def _trim(text: str) -> str:
     """One line, with no full stop left to double against the next clause."""
     cleaned = " ".join(str(text or "").split()).strip()
@@ -180,6 +243,11 @@ def compose(material: Material) -> Draft:
 
     rows = _rows(material.count)
     wanted = _asked_for(material.remediation)
+    # Which records, as a sentence of its own rather than folded into another.
+    # It is the part a taxpayer acts on first - they go and find these - and a
+    # clause buried mid-sentence behind a count is one they read past.
+    concerning = _concerning(material.references, material.count)
+    names = f" {concerning}." if concerning else ""
 
     if material.ask_kind is AskKind.DOCUMENT:
         # The letter prints the document's own name as the heading above this,
@@ -192,12 +260,18 @@ def compose(material: Material) -> Draft:
             # establish what it was for the first time.
             tail = f" Specifically, {wanted}." if wanted else ""
             return Draft(
-                question=f"{scope}{subject}.{tail} {_NATURE_NOT_ESTABLISHED}.",
+                question=f"{scope}{subject}.{names}{tail} {_NATURE_NOT_ESTABLISHED}.",
                 basis=RULE_TEXT if wanted else SUBJECT_ONLY,
             )
         if wanted:
-            return Draft(question=f"{scope}{subject}. Specifically, {wanted}.", basis=RULE_TEXT)
-        return Draft(question=f"{scope}{subject}.", basis=SUBJECT_ONLY, opener_only=not rows)
+            return Draft(question=f"{scope}{subject}.{names} Specifically, {wanted}.", basis=RULE_TEXT)
+        return Draft(
+            question=f"{scope}{subject}.{names}",
+            basis=SUBJECT_ONLY,
+            # Naming the records is the substance of a request, so one that
+            # does is not an opener however little else the surface knew.
+            opener_only=not rows and not concerning,
+        )
 
     # A question. The count is stated because it is the first thing a taxpayer
     # needs: a request about four rows and one about four thousand are answered
@@ -212,20 +286,24 @@ def compose(material: Material) -> Draft:
         # same request.
         return Draft(
             question=(
-                f"{subject}.{affected} {_NATURE_NOT_ESTABLISHED}, and provide any supporting "
+                f"{subject}.{affected}{names} {_NATURE_NOT_ESTABLISHED}, and provide any supporting "
                 "documentation."
             ),
             basis=RULE_TEXT if wanted else SUBJECT_ONLY,
         )
     if wanted:
         return Draft(
-            question=f"{subject}.{affected} Please provide {wanted}, or explain the position.",
+            question=f"{subject}.{affected}{names} Please provide {wanted}, or explain the position.",
             basis=RULE_TEXT,
         )
     return Draft(
         question=(
-            f"{subject}.{affected} Please explain the position and provide any supporting documentation."
+            f"{subject}.{affected}{names} Please explain the position and provide any supporting "
+            "documentation."
         ),
         basis=SUBJECT_ONLY,
-        opener_only=True,
+        # The thinness this flag warns about is having nothing but a title. A
+        # request naming the records has told the taxpayer where to look, which
+        # is the half of it an auditor would otherwise have typed themselves.
+        opener_only=not concerning,
     )

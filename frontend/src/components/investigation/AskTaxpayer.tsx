@@ -29,11 +29,22 @@ import { useEffect, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import type { AskDraft, AskKind, DocumentKindOption } from '../../investigation/types'
 
+/**
+ * The default for a surface that has no records to name.
+ *
+ * Module-level because the draft effect depends on it. A `= []` in the
+ * parameter list is a new array on every render, so every keystroke anywhere on
+ * the page would re-fire the effect and redraft the request - which is a model
+ * call per keystroke, and one that would overwrite what the auditor was typing.
+ */
+const NONE: string[] = []
+
 export function AskTaxpayer({
   caseId,
   subject,
   remediation = '',
   count = 0,
+  references = NONE,
   unsettled = false,
   kindOptions,
   onAsked,
@@ -52,6 +63,16 @@ export function AskTaxpayer({
   remediation?: string
   /** Rows the finding reached, so the request states the size of what is asked. */
   count?: number
+  /**
+   * The records this is about, as the file names them — invoice numbers from a
+   * register, account codes and names from a chart.
+   *
+   * The part a taxpayer acts on first, and the part the draft used to leave
+   * out: "Revenue in the books. Please explain the position" is a question
+   * somebody has to come back and ask about before they can begin answering.
+   * A sample is enough; the draft names a few and says how many more.
+   */
+  references?: string[]
   /**
    * True where the finding rested on a reading nobody has settled.
    *
@@ -112,6 +133,7 @@ export function AskTaxpayer({
         subject,
         remediation,
         count,
+        references,
         documentKind: asking === 'DOCUMENT' ? documentKind || null : null,
         unsettled,
       })
@@ -127,7 +149,7 @@ export function AskTaxpayer({
     // document would overwrite the sentence they are part-way through editing,
     // and the draft is about what was found rather than about which file holds it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [asking, caseId, count, remediation, subject, unsettled])
+  }, [asking, caseId, count, references, remediation, subject, unsettled])
 
   function open(kind: AskKind) {
     setAsked(null)

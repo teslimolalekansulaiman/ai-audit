@@ -801,7 +801,15 @@ function Level({ caseId, round, entry }: {
       <div className="mt-3 border-t border-slate-200 pt-3">
         <AskTaxpayer
           caseId={caseId}
-          subject={`${entry.kind} — ${entry.label}`}
+          /* The label alone. It used to lead with `entry.kind`, which is this
+             platform's own enum - so a request about revenue in the books went
+             out opening "BOOKS_REVENUE — ", a word that means nothing to the
+             person being asked and tells them only that it was generated. */
+          subject={entry.label}
+          /* Which accounts the comparison was drawn from, so the request names
+             them instead of leaving the taxpayer to work out which four of
+             their revenue accounts this is about. */
+          references={entry.references}
           unsettled={entry.restedOn.length > 0}
         />
       </div>

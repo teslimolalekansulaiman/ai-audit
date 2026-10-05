@@ -643,6 +643,13 @@ class Reconciliation(Base):
     unexplained: Mapped[Decimal | None] = _money(nullable=True)
     declared_source: Mapped[str] = mapped_column(String(160), nullable=False, default="")
     reconstructed_source: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    #: The accounts this comparison was drawn from, as the chart names them.
+    #:
+    #: The two sources above say how many and on what basis, which is what a
+    #: reader of the bridge needs. A taxpayer asked to explain the difference
+    #: needs to know which ones, and until this column the engine knew and
+    #: reported only the count.
+    references: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
     #: What this comparison read that nobody had settled. The chart, where it
     #: reads the books: a figure built from accounts a model proposed roles for
     #: is a real figure on a basis an auditor has not agreed, and a residual is

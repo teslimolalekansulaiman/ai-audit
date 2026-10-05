@@ -2795,6 +2795,7 @@ async def draft_the_ask(
             ask_kind=payload.ask_kind,
             remediation=payload.remediation,
             count=payload.count,
+            references=tuple(payload.references),
             document_kind=payload.document_kind,
             unsettled=payload.unsettled,
         )
@@ -2809,6 +2810,8 @@ async def draft_the_ask(
         ask_kind="a document" if payload.ask_kind is S.AskKind.DOCUMENT else "an explanation",
         subject=payload.subject,
         draft=drafted.question,
+        # So a rewrite cannot tidy away the records the request is about.
+        names=payload.references,
     )
     return S.AskDraftOut(
         question=polished,
