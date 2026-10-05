@@ -641,8 +641,17 @@ class Reconciliation(Base):
     reconstructed: Mapped[Decimal | None] = _money(nullable=True)
     explained: Mapped[Decimal] = _money(nullable=False, default=0)
     unexplained: Mapped[Decimal | None] = _money(nullable=True)
-    declared_source: Mapped[str] = mapped_column(String(160), nullable=False, default="")
-    reconstructed_source: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    #: Where each side of the comparison came from, in words.
+    #:
+    #: Text rather than a bounded string, because these are composed sentences
+    #: and the composition is open-ended: a books comparison names how many
+    #: accounts it read, on what basis, and how much of the chart is still
+    #: unclassified, and the net VAT one adds what the adjustment accounts moved
+    #: by and why it did not subtract them. At 160 characters that overflowed -
+    #: and overflowed as a failed round rather than a truncated sentence, so a
+    #: chart with enough unplaced accounts took the whole investigation down.
+    declared_source: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    reconstructed_source: Mapped[str] = mapped_column(Text, nullable=False, default="")
     #: The accounts this comparison was drawn from, as the chart names them.
     #:
     #: The two sources above say how many and on what basis, which is what a

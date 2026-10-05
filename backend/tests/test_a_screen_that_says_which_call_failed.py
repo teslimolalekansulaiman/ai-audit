@@ -132,3 +132,95 @@ class TestTheColumnSurvivesItsOwnName:
         assert response.status_code == 200, response.text
         for entry in response.json().get("reconciliations", []):
             assert isinstance(entry.get("references", []), list)
+
+
+class TestADefectNamesItselfOnTheScreen:
+    """The third answer, and the one that had no sentence of its own.
+
+    A pending migration says what to run. A query the database could not answer
+    says so. An unhandled exception said "Internal Server Error" in plain text,
+    which the client cannot read a detail out of - so it fell back to its own
+    wording and the auditor got "Request failed (500).", a sentence true of
+    every failure here and distinguishing none of them.
+
+    Now it carries the exception's type and a reference tying the screen to the
+    log line. The type and nothing else: a traceback on a screen is an
+    invitation, and an exception message can carry a row's own contents - a
+    supplier's name, a figure - which have no business on a page that may be
+    shared or screenshotted.
+    """
+
+    async def _boom(self, raiser, path: str):
+        """One throwaway route that raises, on a path of its own.
+
+        Unique per test and removed afterwards: two tests sharing a path left
+        the second one answering through the first one's route, which failed in
+        a way that had nothing to do with what either was testing.
+        """
+        from fastapi import APIRouter
+        from httpx import ASGITransport, AsyncClient
+
+        from app.main import app
+
+        router = APIRouter()
+        router.add_api_route(path, raiser, methods=["GET"])
+        app.include_router(router)
+        try:
+            transport = ASGITransport(app=app, raise_app_exceptions=False)
+            async with AsyncClient(transport=transport, base_url="http://test") as client:
+                return await client.get(path)
+        finally:
+            app.router.routes = [r for r in app.router.routes if getattr(r, "path", "") != path]
+
+    async def test_it_says_which_exception_and_that_it_is_a_defect(self):
+        async def raiser():
+            raise KeyError("an account the code expected")
+
+        response = await self._boom(raiser, "/__boom_named")
+
+        assert response.status_code == 500
+        detail = response.json()["detail"]
+        assert "KeyError" in detail
+        assert "defect" in detail
+
+    async def test_it_does_not_put_the_message_on_the_screen(self):
+        """The type is safe to show and the message is not: it routinely holds
+        whatever row the code was looking at when it gave up."""
+
+        async def raiser():
+            raise ValueError("Supplier 13 — SAR 399.53")
+
+        response = await self._boom(raiser, "/__boom_quiet")
+
+        detail = response.json()["detail"]
+        assert "ValueError" in detail
+        assert "Supplier 13" not in detail
+        assert "399.53" not in detail
+
+    async def test_it_carries_a_reference_into_the_log(self):
+        """So the person reading the screen and the person reading the log are
+        talking about the same request."""
+
+        async def raiser():
+            raise RuntimeError("x")
+
+        response = await self._boom(raiser, "/__boom_ref")
+
+        assert "ref " in response.json()["detail"]
+
+    async def test_a_case_that_is_not_there_is_still_a_404(self, client):
+        """Asserted against the real route rather than an injected one, which
+        is the thing that would actually break: a handler for `Exception` that
+        caught `HTTPException` too would turn every missing case into a defect
+        report and send an auditor hunting a bug that is not there."""
+        import uuid as _uuid
+
+        response = await client.get(f"/api/cases/{_uuid.uuid4()}/investigation/hypotheses")
+
+        assert response.status_code == 404
+        assert "not found" in response.json()["detail"].lower()
+
+    async def test_and_a_malformed_body_is_still_a_422(self, client, case_id):
+        response = await client.post(f"/api/cases/{case_id}/investigation/ask", json={})
+
+        assert response.status_code == 422

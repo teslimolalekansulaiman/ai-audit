@@ -1,6 +1,7 @@
 """FastAPI application entry point."""
 
 import logging
+import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -183,6 +184,43 @@ async def _database_error(_: Request, cause: DBAPIError) -> JSONResponse:
     return JSONResponse(
         status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
         content={"detail": "The database could not answer that request."},
+    )
+
+
+@app.exception_handler(Exception)
+async def _unhandled(_: Request, cause: Exception) -> JSONResponse:
+    """A defect, named on the screen rather than only in the log.
+
+    FastAPI answers an unhandled exception with the two words "Internal Server
+    Error", as plain text. The client cannot read a detail out of that, so it
+    falls back to its own wording, and what the auditor sees is "Request failed
+    (500)." - a sentence that is true of every failure this platform has and
+    distinguishes none of them.
+
+    It cost a day. A screen reporting that could have been a pending migration,
+    a case that does not exist, or a bug in one route out of six, and the only
+    way to tell was to go and read the server log - which the person looking at
+    the screen generally cannot do. The drift handler above already learned
+    this lesson for one kind of failure; this is the rest of them.
+
+    The exception's *type* and nothing else. A traceback on a screen is an
+    invitation, and the message can carry a row's contents - a supplier's name,
+    a figure - which has no business on a page that may be shared or
+    screenshotted. The class name leaks nothing and is most of what anybody
+    needs to know where to look; the log keeps the whole trace, and the ref ties
+    the two together.
+    """
+    ref = uuid.uuid4().hex[:8]
+    logger.exception("Unhandled %s [ref %s]", type(cause).__name__, ref)
+    return JSONResponse(
+        status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={
+            "detail": (
+                f"Something in this request failed: {type(cause).__name__} (ref {ref}). "
+                "This is a defect rather than anything about the case; the server log holds "
+                "the trace under that reference."
+            )
+        },
     )
 
 
