@@ -80,6 +80,19 @@ class ParsedTable:
     #: a transfer from "ABC" could not be put beside the fact, printed in the
     #: file's own header, that the account belongs to somebody else.
     preamble: Preamble = field(default_factory=Preamble)
+    #: What the file's own totals line said each money column came to, by
+    #: canonical column. Empty where the file stated no totals.
+    #:
+    #: Kept rather than discarded with the rest of the row, and that is the
+    #: whole point of it. The totals line is excluded from :attr:`rows` because
+    #: keeping it double-counts the population - but thrown away entirely, the
+    #: one thing the file asserts about itself can never be tested, and a file
+    #: whose totals line says 450,652 over rows summing to 400,000 reads as a
+    #: clean register of 400,000. Nothing here compares the two; it carries the
+    #: claim so a rule can.
+    stated_totals: dict[str, Decimal] = field(default_factory=dict)
+    #: Which line stated them, for a finding that has to point at it.
+    stated_totals_row: int | None = None
 
     @property
     def ok(self) -> bool:
@@ -157,6 +170,8 @@ def parse_rows(
 
     parsed: list[TableRow] = []
     skipped: list[SkippedRow] = []
+    stated_totals: dict[str, Decimal] = {}
+    stated_row: int | None = None
 
     for offset, row in enumerate(rows[header_index + 1 :], start=header_index + 2):
         if is_blank_row(row):
@@ -169,6 +184,17 @@ def parse_rows(
         reason = _not_a_record(row, cells, identity, has_money=has_money, has_identity=has_identity)
         if reason:
             skipped.append(SkippedRow(offset, reason))
+            # Still out of the population, and no longer silent about what it
+            # claimed. A line the file labelled as its total is the one
+            # assertion the file makes about its own completeness, and until
+            # now it was dropped with the rest of the row - so a totals line
+            # disagreeing with the rows above it could not be found by
+            # anything. Recorded for the rule that tests it; the last one wins,
+            # because a sheet with section subtotals ends with the grand total.
+            if has_money and _is_a_summary(reason):
+                claimed = _money_cells(cells, schema)
+                if claimed:
+                    stated_totals, stated_row = claimed, offset
             continue
 
         values: dict[str, Any] = {}
@@ -190,6 +216,17 @@ def parse_rows(
         skipped.append(
             SkippedRow(totals.row_number, "Every figure on this line is the sum of the lines above it.")
         )
+        # Found by arithmetic rather than by a word, so it agrees by
+        # construction and the rule testing it will say so. Carried anyway: a
+        # check that reports which basis it used is worth more than one that
+        # reports nothing on the files where the answer is good news.
+        if not stated_totals:
+            stated_totals = {
+                column: value
+                for column in {f.column for f in schema.values() if f.type is FieldType.MONEY}
+                if isinstance(value := totals.get(column), Decimal)
+            }
+            stated_row = totals.row_number
 
     return ParsedTable(
         kind=kind,
@@ -198,7 +235,38 @@ def parse_rows(
         rows=parsed,
         skipped=skipped,
         preamble=preamble,
+        stated_totals=stated_totals,
+        stated_totals_row=stated_row,
     )
+
+
+#: Reasons from :func:`_not_a_record` that mean "this line summarises the ones
+#: above it" rather than "this line is not a record at all".
+#:
+#: Matched on the reason the skip already produced rather than re-testing the
+#: row, so there is one place that decides what a summary line is and the two
+#: cannot drift apart into a line that is skipped as a subtotal here and read
+#: as something else there.
+_SUMMARY_REASONS = (
+    "Looks like a subtotal or summary line, not a record.",
+    "The reference reads as a summary rather than a record.",
+)
+
+
+def _is_a_summary(reason: str) -> bool:
+    return reason in _SUMMARY_REASONS
+
+
+def _money_cells(cells: dict[str, object], schema: dict[str, CanonicalField]) -> dict[str, Decimal]:
+    """The money this line states, by the column each figure belongs to."""
+    found: dict[str, Decimal] = {}
+    for name, canonical in schema.items():
+        if canonical.type is not FieldType.MONEY:
+            continue
+        value = money(cells.get(name))
+        if value is not None:
+            found[canonical.column] = value
+    return found
 
 
 #: A file needs more lines than this before a last line summing them is read as

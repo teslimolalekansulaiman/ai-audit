@@ -54,13 +54,13 @@ class TestAnEmptyCase:
         body = await _log(client, case_id)
         assert body["exceptions"] == []
         assert body["documents_held"] == []
-        assert len(body["pending"]) == 63, "every rule should be waiting on an empty case"
+        assert len(body["pending"]) == 64, "every rule should be waiting on an empty case"
         assert body["outcomes"] == []
 
     def test_the_rulebook_has_not_silently_shrunk(self):
         from app.rules.rulebook import rulebook
 
-        assert len(rulebook().rules) == 63
+        assert len(rulebook().rules) == 64
 
     async def test_a_pending_rule_names_what_would_unblock_it(self, client, case_id):
         body = await _log(client, case_id)

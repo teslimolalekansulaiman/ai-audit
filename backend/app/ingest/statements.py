@@ -172,6 +172,10 @@ class ParsedTrialBalance:
     #: As on the statement above: carried so a binding the mapper could not
     #: settle has a screen to be settled on.
     mapping: Mapping | None = None
+    #: What the sheet's own totals line said each column came to, by canonical
+    #: column, and which line said it. Empty where the sheet stated no totals.
+    stated_totals: dict[str, Decimal] = field(default_factory=dict)
+    stated_totals_row: int | None = None
     error: str | None = None
 
     @property
@@ -296,6 +300,8 @@ def parse_trial_balance(
         skipped=list(table.skipped),
         missing_fields=_unbound(table),
         unmapped_columns=table.unmapped_columns,
+        stated_totals=dict(table.stated_totals),
+        stated_totals_row=table.stated_totals_row,
     )
 
 

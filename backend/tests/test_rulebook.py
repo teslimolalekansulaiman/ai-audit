@@ -32,11 +32,11 @@ TRIAL_BALANCE = DocumentKind.TRIAL_BALANCE
 
 class TestTheSpecIsRead:
     def test_every_rule_is_loaded(self):
-        assert len(rulebook().rules) == 63
+        assert len(rulebook().rules) == 64
 
     def test_the_two_phases_are_as_declared(self):
         book = rulebook()
-        assert len(book.phase(Phase.STANDALONE)) == 27
+        assert len(book.phase(Phase.STANDALONE)) == 28
         assert len(book.phase(Phase.CROSS_DOCUMENT)) == 36
 
     def test_the_vat_rate_comes_from_the_spec_not_from_code(self):
@@ -149,7 +149,7 @@ class TestFiring:
             held.add(document)
             counts.append(len(book.eligible(held)))
         assert counts == sorted(counts), "adding a document must never disable a rule"
-        assert counts[-1] == 63
+        assert counts[-1] == 64
 
     def test_what_is_blocked_names_the_document_that_would_unblock_it(self):
         book = rulebook()
@@ -161,7 +161,7 @@ class TestFiring:
         """Useful to the auditor deciding what to ask for next."""
         book = rulebook()
         assert len(book.needs(SALES)) == 42
-        assert len(book.needs(TRIAL_BALANCE)) == 14
+        assert len(book.needs(TRIAL_BALANCE)) == 15
 
     def test_nothing_is_eligible_with_no_documents(self):
         assert rulebook().eligible(set()) == ()

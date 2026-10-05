@@ -146,46 +146,202 @@ def data_002(ctx: RuleContext, rule: SpecRule) -> Outcome:
     return failures(found, len(mandatory))
 
 
+#: The three tiers a trial balance states, each as (label, debit, credit).
+#:
+#: Named here rather than inside the check because the labels are what the
+#: finding says, and a finding that reads "the opening balances do not balance"
+#: sends an auditor to a different place from one that reads "the period's
+#: movements do not balance". The first is a brought-forward that was already
+#: wrong; the second is an entry made this period.
+_TIERS: tuple[tuple[str, str, str], ...] = (
+    ("opening balances", "opening_debit", "opening_credit"),
+    ("period movements", "period_debit", "period_credit"),
+    ("closing balances", "closing_debit", "closing_credit"),
+)
+
+
+def _tier_totals(ledger, debit: str, credit: str) -> tuple[Decimal, Decimal] | None:
+    """What one tier's two columns come to, or None where it states neither.
+
+    A tier no account carries is a tier the file does not state, and summing
+    its absent columns to zero and reporting that zero equals zero is the pass
+    that was never tested. None is how that is said.
+    """
+    stated = any(getattr(a, debit) is not None or getattr(a, credit) is not None for a in ledger.accounts)
+    if not stated:
+        return None
+    debits = sum((getattr(a, debit) or Decimal("0.00") for a in ledger.accounts), Decimal("0.00"))
+    credits = sum((getattr(a, credit) or Decimal("0.00") for a in ledger.accounts), Decimal("0.00"))
+    return debits, credits
+
+
 @implements("DATA-004")
 def data_004(ctx: RuleContext, rule: SpecRule) -> Outcome:
-    """The trial balance balances: total debits equal total credits."""
+    """The trial balance balances, at every tier the file states.
+
+    Double entry holds at each of the three: what was brought forward balances,
+    what moved in the period balances, and what is carried out balances. They
+    are one question asked three times, which is why they are one rule - but
+    testing one of them was never testing the other two.
+
+    It used to read ``LedgerView.total_debits``, documented as "closing where
+    stated, period otherwise". On the ordinary export carrying both, that tested
+    the closing pair and never looked at the movements - so a period whose
+    debits and credits differed by fifty thousand passed, as long as the
+    balances it carried forward happened to agree. The closing columns are
+    opening plus movement, so an error in the movements that is also in the
+    opening figures cancels exactly there: the one place it cannot be seen.
+    """
     ledger = ctx.ledger()
     if ledger is None:
         return not_run("No trial balance has been attached.")
     if not ledger.accounts:
         return not_run("The trial balance carries no accounts.")
 
-    difference = ledger.total_debits - ledger.total_credits
-    if rule.tolerance.allows(difference):
-        return passed(
-            len(ledger.accounts),
-            debits=str(ledger.total_debits),
-            credits=str(ledger.total_credits),
-        )
+    found: list[Failure] = []
+    tested: list[str] = []
+    metrics: dict[str, str] = {}
 
-    return failures(
-        [
+    for label, debit, credit in _TIERS:
+        totals = _tier_totals(ledger, debit, credit)
+        if totals is None:
+            continue
+        debits, credits = totals
+        tested.append(label)
+        metrics[f"{debit}s"] = str(debits)
+        metrics[f"{credit}s"] = str(credits)
+        difference = debits - credits
+        if rule.tolerance.allows(difference):
+            continue
+        found.append(
             Failure(
                 description=(
-                    "The trial balance does not balance. Debits come to "
-                    f"{sar(ledger.total_debits)} and credits to {sar(ledger.total_credits)}, "
-                    f"leaving {sar(abs(difference))} unaccounted for. A trial balance that does "
-                    "not balance means at least one journal entry is incomplete, and every "
-                    "figure drawn from these accounts is unreliable until it is found."
+                    f"The {label} do not balance. Debits come to {sar(debits)} and credits to "
+                    f"{sar(credits)}, leaving {sar(abs(difference))} unaccounted for. A trial "
+                    "balance that does not balance means at least one journal entry is "
+                    "incomplete, and every figure drawn from these accounts is unreliable "
+                    "until it is found."
                 ),
-                evidence_ref="trial balance",
+                evidence_ref=f"trial balance: {label}",
+                amount_sar=abs(difference),
+                detail=described(
+                    [("tier", label), ("debits", debits), ("credits", credits), ("difference", difference)]
+                ),
+            )
+        )
+
+    if not tested:
+        return not_run(
+            "The trial balance states neither debits nor credits for any of the opening, "
+            "movement or closing columns, so there is nothing to balance.",
+            "opening_debit",
+            "period_debit",
+            "closing_debit",
+        )
+
+    # The tiers tested, not the accounts. A pass here is a statement about the
+    # comparisons that were actually made, and a file stating one tier of three
+    # has had one question answered however many accounts it carries.
+    metrics["tiers"] = ", ".join(tested)
+    return failures(found, len(tested), **metrics)
+
+
+#: The money columns of a trial balance, and how a finding names each.
+#:
+#: Read in the order an auditor reads the sheet, so six findings arrive in the
+#: order the six columns appear rather than in whatever order a dict iterates.
+_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("opening_debit", "opening debit"),
+    ("opening_credit", "opening credit"),
+    ("period_debit", "movement debit"),
+    ("period_credit", "movement credit"),
+    ("closing_debit", "closing debit"),
+    ("closing_credit", "closing credit"),
+)
+
+
+@implements("DATA-024")
+def data_024(ctx: RuleContext, rule: SpecRule) -> Outcome:
+    """What the sheet says its columns come to, against what they come to.
+
+    The totals line at the bottom of a trial balance is the one assertion the
+    file makes about its own completeness, and it is the only thing in the file
+    that can catch a row the export left out. Every other check reads the rows,
+    so a filtered export is internally consistent with itself: the accounts
+    balance, the tiers agree, and the file is short by whatever was filtered
+    with nothing anywhere to say so.
+
+    Which is why this is a different finding from DATA-004 and not a second
+    opinion on it. That one asks whether the books balance - a journal entry to
+    go and find. This asks whether the file contains what it is summarising - a
+    re-export to go and ask for. A trial balance can fail either without the
+    other, and consolidating them would give an auditor one finding and the
+    wrong next action half the time.
+
+    Where the sheet states no totals the check says so rather than passing. A
+    file that asserts nothing about itself has not been shown to be complete,
+    and on the strength of that silence it is the file, not the taxpayer, that
+    the auditor has to go back to.
+    """
+    ledger = ctx.ledger()
+    if ledger is None:
+        return not_run("No trial balance has been attached.")
+    if not ledger.accounts:
+        return not_run("The trial balance carries no accounts.")
+    if not ledger.stated_totals:
+        return not_run(
+            "The trial balance states no totals of its own, so there is nothing to test the "
+            "rows against. The accounts were read and added up; what is missing is the file's "
+            "own claim about what they should come to, which is the only thing in a trial "
+            "balance that can show a row the export left out."
+        )
+
+    found: list[Failure] = []
+    checked = 0
+
+    for column, label in _COLUMNS:
+        claimed = ledger.stated_totals.get(column)
+        if claimed is None:
+            continue
+        checked += 1
+        actual = sum(
+            (getattr(account, column) or Decimal("0.00") for account in ledger.accounts),
+            Decimal("0.00"),
+        )
+        difference = claimed - actual
+        if rule.tolerance.allows(difference):
+            continue
+        found.append(
+            Failure(
+                description=(
+                    f"The {label} column does not add up to what the sheet says it does. The "
+                    f"totals line reads {sar(claimed)}; the {len(ledger.accounts)} accounts "
+                    f"above it come to {sar(actual)}, a difference of {sar(abs(difference))}. "
+                    + (
+                        "The totals line counts accounts this export does not contain - rows "
+                        "filtered, hidden or lost on the way - so every figure taken from this "
+                        "file is understated by that much."
+                        if difference > 0
+                        else "The accounts come to more than the sheet's own total claims, so "
+                        "either the totals line was not recalculated after the sheet was last "
+                        "changed or a row is counted here that the total leaves out."
+                    )
+                ),
+                evidence_ref=f"trial balance: {label} total",
                 amount_sar=abs(difference),
                 detail=described(
                     [
-                        ("debits", ledger.total_debits),
-                        ("credits", ledger.total_credits),
+                        ("column", label),
+                        ("stated", claimed),
+                        ("rows_come_to", actual),
                         ("difference", difference),
+                        ("accounts", len(ledger.accounts)),
                     ]
                 ),
             )
-        ],
-        len(ledger.accounts),
-    )
+        )
+
+    return failures(found, checked, columns_stated=str(checked))
 
 
 @implements("DATA-010")

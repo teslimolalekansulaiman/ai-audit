@@ -85,18 +85,95 @@ class TestDataCompleteness:
         _clean(ctx, "DATA-004")
 
     def test_data_004_reports_the_difference(self):
+        """Read off the accounts, not off the view's declared totals.
+
+        It used to read ``LedgerView.total_debits``, which a test could set to
+        anything - and did, to figures the accounts beneath it contradicted.
+        The sum of the rows is the only number that cannot disagree with the
+        rows, and it is the one an auditor would recompute by hand.
+        """
         ctx = _ctx(
             **{
                 DatasetKind.TRIAL_BALANCE: LedgerView(
                     None,
-                    [_account("1100", debit=Decimal("250000"))],
-                    total_debits=Decimal("250000"),
-                    total_credits=Decimal("249000"),
+                    [
+                        _account("1100", debit=Decimal("250000")),
+                        _account("4000", credit=Decimal("249000")),
+                    ],
                 )
             }
         )
+        outcome = _fires(ctx, "DATA-004", 2)
+        assert {f.amount_sar for f in outcome.failures} == {Decimal("1000")}
+
+    def test_data_004_names_the_tier_that_does_not_balance(self):
+        """Which tier it is decides where the auditor goes. An opening tier
+        that does not balance was already wrong when it was brought forward;
+        a movement tier that does not is an entry made this period."""
+        ctx = _ctx(
+            **{
+                DatasetKind.TRIAL_BALANCE: LedgerView(
+                    None,
+                    [
+                        _account("1100", debit=Decimal("250000")),
+                        _account("4000", credit=Decimal("250000"), closing_credit=Decimal("249000")),
+                    ],
+                )
+            }
+        )
+
         outcome = _fires(ctx, "DATA-004", 1)
-        assert outcome.failures[0].amount_sar == Decimal("1000")
+        assert "closing balances do not balance" in outcome.failures[0].description
+        assert outcome.failures[0].detail["tier"] == "closing balances"
+
+    def test_data_004_checks_the_tiers_the_closing_pair_cancels(self):
+        """The defect this rule had, and the arithmetic that hid it.
+
+        Closing is opening plus movement, so the closing pair balances exactly
+        when the other two are wrong by equal and opposite amounts - here an
+        opening brought forward 50,000 light against a period over-debited by
+        the same. Reading only the closing pair, which is what the rule did on
+        any export carrying one, reported a clean trial balance over two broken
+        tiers. Both are now found, and the closing pair still agrees.
+        """
+        ctx = _ctx(
+            **{
+                DatasetKind.TRIAL_BALANCE: LedgerView(
+                    None,
+                    [
+                        _account(
+                            "1100",
+                            debit=Decimal("250000"),
+                            opening_debit=Decimal("50000"),
+                            closing_debit=Decimal("300000"),
+                        ),
+                        _account(
+                            "4000",
+                            credit=Decimal("200000"),
+                            opening_credit=Decimal("100000"),
+                            closing_credit=Decimal("300000"),
+                        ),
+                    ],
+                )
+            }
+        )
+
+        outcome = _fires(ctx, "DATA-004", 2)
+
+        assert [f.detail["tier"] for f in outcome.failures] == ["opening balances", "period movements"]
+        assert {f.amount_sar for f in outcome.failures} == {Decimal("50000")}
+        # The pair that used to be the whole check, agreeing throughout.
+        assert "closing" not in " ".join(f.detail["tier"] for f in outcome.failures)
+
+    def test_data_004_does_not_run_where_the_file_states_no_figures_at_all(self):
+        """Summing columns no account carries gives zero on both sides, and
+        reporting that zero equals zero is the pass that never looked."""
+        ctx = _ctx(**{DatasetKind.TRIAL_BALANCE: LedgerView(None, [_account("1100")])})
+
+        outcome = _outcome(ctx, "DATA-004")
+
+        assert outcome.status is RuleStatus.NOT_RUN
+        assert "nothing to balance" in outcome.skipped_reason
 
 
 class TestFormatAndRange:

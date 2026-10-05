@@ -288,6 +288,10 @@ class LedgerView:
     unmapped_columns: list[str] = field(default_factory=list)
     total_debits: Decimal = Decimal("0.00")
     total_credits: Decimal = Decimal("0.00")
+    #: What the file's own totals line claimed each column came to, by canonical
+    #: column. Empty where the file stated none, which is a real answer and the
+    #: one a check comparing against it has to report rather than assume.
+    stated_totals: dict[str, Decimal] = field(default_factory=dict)
     #: Where to record an account handed out on a role nobody settled. Wired in
     #: by :meth:`RuleContext.__post_init__`, so a view built for a test and read
     #: directly simply records nothing rather than failing.

@@ -231,6 +231,20 @@ class Dataset(Base):
     total_amount: Mapped[Decimal | None] = _money(nullable=True)
     total_vat: Mapped[Decimal | None] = _money(nullable=True)
     total_gross: Mapped[Decimal | None] = _money(nullable=True)
+    #: What the file's own totals line claimed each column came to, by canonical
+    #: column, as decimal strings. Empty where the file stated none.
+    #:
+    #: The counterpart of the three above and not a duplicate of them: those are
+    #: what the rows add up to, this is what the file says they add up to. They
+    #: are the same number on a sound file and that is worth testing, because
+    #: where they differ the export is missing rows it is still summarising -
+    #: filtered, hidden, or lost in transit - and every figure drawn from it is
+    #: short by the difference while looking perfectly consistent.
+    #:
+    #: Held only where *every* sheet of the document stated its totals. A
+    #: partial claim compared against the whole population would manufacture a
+    #: shortfall out of a file that states nothing wrong.
+    stated_totals: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
     #: What the file states its balance was at each end of the period, where it
     #: states them. Bank statements only, and often absent - a great many
     #: exports carry the movements and neither end. Held separately from the

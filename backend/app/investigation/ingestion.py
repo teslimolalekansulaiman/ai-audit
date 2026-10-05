@@ -23,7 +23,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..domain.documents import DocumentKind, ValidationStatus
-from ..domain.money import money, total
+from ..domain.money import money, quantise, total
 from ..ingest import (
     VERIFIABLE,
     classify_workbook,
@@ -822,6 +822,16 @@ async def _ingest_trial_balance(
     debits: list[Decimal] = []
     credits: list[Decimal] = []
     missing: set[str] = set()
+    # What the sheets claimed their own columns came to, added up across them,
+    # and whether every sheet that contributed accounts made that claim.
+    #
+    # The second half is what keeps the first honest. A trial balance arriving
+    # as three sheets of which two carry a totals line has a partial claim, and
+    # comparing it against the whole population would manufacture a shortfall
+    # out of a file that states nothing wrong. Partial is therefore no claim at
+    # all, and the rule says the file stated none.
+    stated: dict[str, Decimal] = {}
+    every_sheet_stated = True
 
     for index, (sheet, document) in enumerate(sources):
         parsed = await _parse_with_profile(
@@ -874,6 +884,10 @@ async def _ingest_trial_balance(
         accounts += len(parsed.accounts)
         debits.append(parsed.total_debits)
         credits.append(parsed.total_credits)
+        if parsed.accounts and not parsed.stated_totals:
+            every_sheet_stated = False
+        for column, figure in parsed.stated_totals.items():
+            stated[column] = stated.get(column, Decimal("0.00")) + figure
 
     dataset.sheet_name = ", ".join(names)
     dataset.missing_fields = sorted(missing)
@@ -882,6 +896,11 @@ async def _ingest_trial_balance(
     dataset.row_count = accounts
     dataset.total_amount = total(debits)
     dataset.total_gross = total(credits)
+    dataset.stated_totals = (
+        {column: str(quantise(figure)) for column, figure in sorted(stated.items())}
+        if stated and every_sheet_stated
+        else {}
+    )
     _finish(dataset, errors, missing, parsed_any=bool(accounts))
 
 

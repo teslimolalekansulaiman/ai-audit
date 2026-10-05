@@ -275,6 +275,7 @@ async def _build_views(
                 unmapped_columns=list(dataset.unmapped_columns or []),
                 total_debits=dataset.total_amount or Decimal("0.00"),
                 total_credits=dataset.total_gross or Decimal("0.00"),
+                stated_totals=_stated(dataset.stated_totals),
             )
 
         elif dataset.kind in _CUSTOMS_KINDS:
@@ -506,6 +507,26 @@ async def build_rule_context(
         receipt_readings=await _receipt_readings(session, case_id, on_proposals=on_proposals),
         on_proposals=on_proposals,
     )
+
+
+def _stated(totals: dict | None) -> dict[str, Decimal]:
+    """What the file claimed its columns came to, read back as money.
+
+    Stored as strings because JSON has no decimal, and read back here rather
+    than wherever a rule happens to use them - a float would reach the
+    comparison with a rounding error of its own, and the whole point of this
+    figure is that it is tested for exact agreement.
+    """
+    found: dict[str, Decimal] = {}
+    for column, figure in (totals or {}).items():
+        try:
+            found[str(column)] = Decimal(str(figure))
+        except (ArithmeticError, ValueError):
+            # A figure that will not read back is not a claim this can test,
+            # and dropping it leaves the rule saying the file stated none -
+            # which is weaker than the truth and never stronger.
+            continue
+    return found
 
 
 def _role_of(taken: dict, code: str | None) -> object | None:
