@@ -167,11 +167,32 @@ BRIDGE_SOURCES: dict[ReconciliationKind, BridgeSource] = {
 
 
 def sales_bridge(ctx: RuleContext) -> Bridge | None:
-    """Total sales: what the return declares against what the register supports."""
+    """Total sales: what the return declares against what the register supports.
+
+    Against the total, and not against the standard-rated box. The register is
+    asked to account for every supply the return declares, because a register
+    that does not is the finding - and narrowing the question to the box the
+    register happens to match would answer a question nobody asked. On a real
+    case this read 1.53 million unexplained: the return declared 1,720,861.98,
+    the register carried 186,116.02 of standard-rated sales, and the exports
+    between them sat in a listing of their own.
+
+    So the exports are named as a reconciling item rather than removed from the
+    comparison. The difference is the same difference; what changes is that the
+    part of it a document accounts for is shown accounted for, and the residual
+    is what nothing explains.
+
+    The item rests on the taxpayer's own export listing and is drawn only where
+    one is attached. Taking it from the return's export box alone would explain
+    the return with the return: a case supplying nothing for 1.5 million of
+    declared exports would reconcile to zero, which is the false pass this
+    comparison exists to prevent. With no listing the difference stands whole,
+    and that is the honest answer.
+    """
     vat_return, register = ctx.vat_return(), ctx.register(DatasetKind.SALES_REGISTER)
     if vat_return is None or register is None:
         return None
-    return Bridge(
+    bridge = Bridge(
         kind=ReconciliationKind.SALES,
         label="Value of taxable supplies",
         declared=vat_return.amount("total_sales"),
@@ -179,6 +200,51 @@ def sales_bridge(ctx: RuleContext) -> Bridge | None:
         declared_source="VAT return, total sales",
         reconstructed_source="Sales register, sum of amounts excluding VAT",
     )
+    _exports_on_their_own_listing(ctx, vat_return, register, bridge)
+    return bridge
+
+
+def _exports_on_their_own_listing(
+    ctx: RuleContext, vat_return: object, register: object, bridge: Bridge
+) -> None:
+    """The declared exports a separate listing carries and the register does not.
+
+    Netted against the register's own untaxed lines before being named. A
+    register that already carries the exports needs no item - its total already
+    covers them, and an item on top would subtract them twice and report a
+    reconciled file as 1.5 million over. What is netted is every line charging
+    no tax, which is wider than exports and is the widest thing the register
+    states without a treatment column; the source line says so, because a
+    reader has to know which basis the figure was drawn on.
+    """
+    listing = ctx.register(DatasetKind.TAXPAYER_EXPORTS)
+    exports = vat_return.amount("exports")
+    if listing is None or not listing.rows or not exports:
+        return
+
+    no_tax = [row for row in register.rows if (row.vat_charged or ZERO) == ZERO]
+    untaxed = quantise(sum((row.contributes(row.amount_excl_vat) or ZERO for row in no_tax), ZERO))
+    carried = quantise(exports - untaxed)
+    if carried <= ZERO:
+        return
+
+    bridge.items.append(
+        BridgeItem(
+            ExplanationCategory.CLASSIFICATION,
+            "Exports the return declares and the sales register does not carry, which the "
+            "taxpayer lists separately",
+            carried,
+            f"VAT return, exports box, less {_untaxed_basis(untaxed)} - supported by the "
+            f"taxpayer's export listing of {len(listing.rows)} line(s) totalling {listing.total_amount}",
+        )
+    )
+
+
+def _untaxed_basis(untaxed: Decimal) -> str:
+    """What was netted off the export box, in the words of what was measured."""
+    if untaxed == ZERO:
+        return "the register's lines charging no tax, which come to nothing"
+    return f"the register's lines charging no tax, {untaxed}"
 
 
 def output_vat_bridge(ctx: RuleContext) -> Bridge | None:

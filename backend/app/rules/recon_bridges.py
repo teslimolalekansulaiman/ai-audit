@@ -886,6 +886,18 @@ def books_revenue_vs_return(ctx: RuleContext) -> Bridge | None:
     # The books carry revenue gross of what came back; the return's boxes are
     # net of it. Named rather than folded into the figure above, because a
     # sales return is a thing that happened and not an adjustment to arithmetic.
+    #
+    # Negated, because `_movement` answers in the convention of the accounts it
+    # was written for. It returns credits less debits, which is the direction
+    # revenue moves and the opposite of the direction returns move, so a contra
+    # group comes back negative - and an item carrying that sign is subtracted
+    # from a difference it was meant to close, doubling it. On a real case the
+    # books stood 292,759.46 above the return, sales returns of 290,686.49
+    # accounted for all but about two thousand of it, and the screen reported
+    # 583,445.95 unexplained: the two added rather than cancelling. The same
+    # figure is already added back the right way round in the inventory
+    # comparison below, which is how one reconciling item came to carry two
+    # signs in one pack.
     contra = ledger.by_role(AccountRole.REVENUE_CONTRA)
     returned = _movement(contra)
     if contra and returned:
@@ -894,7 +906,7 @@ def books_revenue_vs_return(ctx: RuleContext) -> Bridge | None:
                 ExplanationCategory.CREDIT_NOTE,
                 f"Sales returns and discounts across {len(contra)} account(s), which the return's "
                 "boxes are already net of",
-                returned,
+                -returned,
                 "Trial balance, accounts confirmed as sales returns and discounts",
             )
         )
@@ -910,19 +922,42 @@ def _vat_books_bridge(
     boxes: tuple[str, ...],
     declared_source: str,
     noun: str,
+    raised_by_debit: bool,
 ) -> Bridge | None:
     """One VAT control account group against the return boxes it should carry.
 
     Shared because the three of them differ in nothing but which accounts and
     which boxes - and writing them out three times would be three behaviours
     drifting apart.
+
+    Read on the side that raises the tax, not on the net movement. A control
+    account is routinely swept to the settlement account at period end, and one
+    that is leaves equal debits and credits behind: 29,162.25 raised and
+    29,162.25 cleared nets to nothing, so the comparison reported the books as
+    carrying no output tax at all and the whole declared figure as unexplained.
+    It did that on every case keeping its control accounts that way, and the
+    difference it was there to find - 1,244.85 between the books and the return
+    on the file this was written from - was inside the figure it discarded.
+
+    The raising side is the credit on an output account and the debit on an
+    input one, which is where the tax arrives before anything is done with it.
+    It is not a perfect measure: the opposite side may hold reversals as well as
+    sweeps, and no column on a trial balance says which. The net is no measure
+    at all once the account is swept, and between a figure that is right unless
+    the period carried reversals and a figure that is zero whenever the books
+    are tidy, this takes the first and says which side it read.
+
+    Where the file states no movement columns the sides cannot be separated -
+    a balance is the netting already done - and the net is what the file
+    supports. It is used there, and the basis says so.
     """
     ledger, vat_return = ctx.ledger(), ctx.vat_return()
     if ledger is None or vat_return is None:
         return None
 
     accounts = ledger.by_role(*roles)
-    booked = _movement(accounts)
+    raised = _one_side(accounts, debit=raised_by_debit)
+    booked = raised if raised is not None else _movement(accounts)
     if booked is None:
         return None
 
@@ -930,6 +965,11 @@ def _vat_books_bridge(
     if all(value is None for value in stated):
         return None
 
+    side = (
+        f"{'debits' if raised_by_debit else 'credits'} for the period, the side the tax is raised on"
+        if raised is not None
+        else "the movement net of what was cleared, the only basis the file states"
+    )
     return Bridge(
         kind=kind,
         label=label,
@@ -937,7 +977,7 @@ def _vat_books_bridge(
         reconstructed=abs(booked),
         declared_source=declared_source,
         reconstructed_source=(
-            f"Trial balance, {len(accounts)} {noun} account(s), {_basis(ledger, accounts)}"
+            f"Trial balance, {len(accounts)} {noun} account(s), {side}; {_basis(ledger, accounts)}"
         ),
         references=_named(accounts),
     )
@@ -953,6 +993,8 @@ def books_output_vat(ctx: RuleContext) -> Bridge | None:
         boxes=("standard_rated_sales", "citizen_healthcare_education"),
         declared_source="VAT return, output VAT boxes",
         noun="output VAT control",
+        # A liability: the tax arrives as a credit.
+        raised_by_debit=False,
     )
 
 
@@ -966,6 +1008,8 @@ def books_input_vat(ctx: RuleContext) -> Bridge | None:
         boxes=("standard_rated_purchases", "imports_vat_at_customs", "imports_reverse_charge"),
         declared_source="VAT return, input VAT boxes",
         noun="input VAT control",
+        # Recoverable from the authority: the tax arrives as a debit.
+        raised_by_debit=True,
     )
 
 
