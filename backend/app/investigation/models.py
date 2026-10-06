@@ -664,6 +664,17 @@ class Reconciliation(Base):
     #: is a real figure on a basis an auditor has not agreed, and a residual is
     #: only a difference anybody can put to a taxpayer once they have.
     rested_on: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
+    #: Where the difference sits, on the comparisons whose two sides are both
+    #: populations. Groups both files wrote under and disagreed on, groups only
+    #: one of them wrote under, and how much of each side carried no key at all.
+    #:
+    #: Not an explanation and never subtracted from anything - knowing which
+    #: rows carry a residual does not reduce it. What it changes is the sentence
+    #: an auditor can write: "exports differ by 9,375.05, reconcile this"
+    #: becomes "one shipment of 25.486 tonnes, cleared at 62,817.23 and invoiced
+    #: at 53,442.23". Empty where the comparison puts a population against a
+    #: box, because a box has no rows behind it to align.
+    located: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
 
     items: Mapped[list["ReconciliationItem"]] = relationship(cascade="all, delete-orphan", lazy="selectin")
 

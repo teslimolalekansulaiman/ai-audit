@@ -54,6 +54,7 @@ async def persist_bridges(session: AsyncSession, round_: InvestigationRound, res
             reconstructed_source=bridge.reconstructed_source if bridge else "",
             references=list(bridge.references) if bridge else [],
             rested_on=[took.to_json() for took in result.rested_on],
+            located=_located(bridge),
         )
         session.add(record)
         await session.flush()
@@ -72,3 +73,41 @@ async def persist_bridges(session: AsyncSession, round_: InvestigationRound, res
         if result.status is not ReconciliationStatus.NOT_RUN:
             stored += 1
     return stored
+
+
+def _located(bridge) -> dict:
+    """A partition in the shape the screen and the breakdown read it.
+
+    Written only where the alignment placed enough of the population to be read.
+    A partition that keyed a handful of rows and found a difference on one of
+    them has found something about those rows and nothing about the comparison,
+    and storing it beside a residual it cannot account for would read as an
+    answer to a question it never reached.
+    """
+    found = getattr(bridge, "partition", None) if bridge is not None else None
+    if found is None or not found.speaks:
+        return {}
+    return {
+        "key": found.key_label,
+        "located": str(found.located),
+        "unaligned": str(found.unaligned),
+        "placed": found.placed,
+        "unplaced": found.unplaced,
+        "groups": [
+            {
+                "key": group.key,
+                "declared": str(group.left),
+                "reconstructed": str(group.right),
+                "difference": str(group.difference),
+                "declared_rows": group.left_rows,
+                "reconstructed_rows": group.right_rows,
+            }
+            for group in found.disagreeing
+        ],
+        "only_declared": [
+            {"key": g.key, "amount": str(g.left), "rows": g.left_rows} for g in found.only_left
+        ],
+        "only_reconstructed": [
+            {"key": g.key, "amount": str(g.right), "rows": g.right_rows} for g in found.only_right
+        ],
+    }

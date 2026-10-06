@@ -20,6 +20,7 @@ from ..investigation.enums import (
     RuleStatus,
     Severity,
 )
+from .alignment import Partition
 from .registry import ExceptionRecord, RuleContext, RuleOutcome, RuleSpec, not_run, passed, rule
 
 SALES_PAIR = frozenset({DatasetKind.VAT_RETURN, DatasetKind.SALES_REGISTER})
@@ -75,6 +76,12 @@ class Bridge:
     #: yet - which sends the auditor to the unread lines rather than the
     #: taxpayer to a difference that may not exist.
     uncertain: Decimal | None = None
+    #: Where the difference sits, where both sides are populations and a key
+    #: aligns them. Never an explanation and never subtracted from anything:
+    #: the residual is unchanged by knowing which rows carry it. See
+    #: :mod:`app.rules.alignment` for why this is not the thing the breakdown
+    #: refuses to do.
+    partition: Partition | None = None
 
     @property
     def band(self) -> tuple[Decimal, Decimal] | None:

@@ -34,6 +34,7 @@ from ..investigation.questions import (
     STATED_EXCLUSIONS,
 )
 from ..investigation.questions import RECEIPT_QUESTION_KEY as RECEIPT_QUESTION
+from .alignment import Partition, partition, quantity_key
 from .recon_runner import builds
 from .reconciliation import (
     Bridge,
@@ -1518,6 +1519,27 @@ def credit_notes_vs_sales(ctx: RuleContext) -> Bridge | None:
 # filed by a different party.
 
 
+def _on_quantity(listing, cleared) -> Partition:
+    """A taxpayer's listing against the declarations customs cleared, aligned.
+
+    On the quantity, which is what both documents say about a shipment besides
+    its price. Aligning on the value would match every row that agrees and
+    strand every row that does not, which restates the difference rather than
+    locating it.
+
+    Grouped rather than paired, because the border and the invoice count the
+    same goods in different documents: ten declarations of 26.125 tonnes against
+    three invoices covering three, three and four of them. A matcher wanting
+    pairs reports ten rows it could not place; grouping reports one quantity
+    each side wrote under, and leaves the rest as an alignment nobody made.
+    """
+    return partition(
+        [(quantity_key(row.quantity), row.contributes(row.amount_excl_vat)) for row in listing.rows],
+        [(quantity_key(line.invoice_quantity), line.customs_value) for line in cleared.lines],
+        key_label="quantity",
+    )
+
+
 @builds(ReconciliationKind.TAXPAYER_EXPORTS_VS_CUSTOMS)
 def taxpayer_exports_vs_customs(ctx: RuleContext) -> Bridge | None:
     """What the taxpayer says they exported, against what the border cleared."""
@@ -1536,6 +1558,7 @@ def taxpayer_exports_vs_customs(ctx: RuleContext) -> Bridge | None:
         reconstructed_source=(
             f"Export declarations, {len(cleared.lines)} line(s), sum of the value customs assessed"
         ),
+        partition=_on_quantity(listing, cleared),
     )
 
 
@@ -1583,6 +1606,7 @@ def taxpayer_imports_vs_customs(ctx: RuleContext) -> Bridge | None:
         reconstructed_source=(
             f"Import declarations, {len(cleared.lines)} line(s), sum of the value customs assessed"
         ),
+        partition=_on_quantity(listing, cleared),
     )
     duty = cleared.total_duty
     if duty:

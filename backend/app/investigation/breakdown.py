@@ -195,12 +195,52 @@ def _unexplained(record: Reconciliation) -> Breakdown:
         label=record.label,
         amount=record.unexplained,
         source=BreakdownSource.RESIDUAL,
-        basis=(
-            f"{working} Nothing is behind this figure: it is what no document in the case "
-            "accounts for, which is why it is the part that needs evidence rather than "
-            "analysis. Naming transactions here would be inventing the cause the number "
-            "exists to say nobody has."
-        ),
+        basis=f"{working} {_residual_basis(record)}",
+    )
+
+
+#: What is said about a residual nothing located. Unchanged, and still the
+#: answer for every comparison putting a population against a box on a form.
+NOTHING_BEHIND_IT = (
+    "Nothing is behind this figure: it is what no document in the case accounts for, which is "
+    "why it is the part that needs evidence rather than analysis. Naming transactions here "
+    "would be inventing the cause the number exists to say nobody has."
+)
+
+
+def _residual_basis(record: Reconciliation) -> str:
+    """Whether this residual could be put on rows, and what that is not.
+
+    The refusal above is about a comparison with a declared box on one side.
+    A box has no transactions behind it, so no matching produces a counterpart
+    for it and anything named would be chosen for summing to the residual -
+    which is the invention.
+
+    A handful of comparisons put two populations against each other, and there
+    the question has an answer that is not a choice: every row on both sides
+    falls in exactly one group by a key its own file states, and the groups add
+    back to the difference. What is reported is where it sits, not what caused
+    it, and the distinction is kept in the words - a group only one side wrote
+    under is an alignment nobody made rather than a difference.
+    """
+    located = record.located or {}
+    groups = located.get("groups") or []
+    if not groups:
+        return NOTHING_BEHIND_IT
+
+    key = located.get("key", "a key")
+    worst = groups[0]
+    rest = f" The other {len(groups) - 1} are listed beside it." if len(groups) > 1 else ""
+    unaligned = located.get("unaligned", "0")
+    return (
+        f"Both sides of this comparison are populations, so it has been put on the {key} each "
+        f"file states. {located.get('located', '0')} of the difference sits on {len(groups)} "
+        f"{key} value(s) both files wrote under and disagreed about - the largest is {key} "
+        f"{worst.get('key')}, where one side has {worst.get('declared')} and the other "
+        f"{worst.get('reconstructed')}.{rest} The remaining {unaligned} is on {key} values only "
+        "one side wrote under, which is an alignment nobody has made rather than a difference. "
+        "Nothing here is a cause: these are the rows the figure sits on, and what they mean is "
+        "still what the evidence has to settle."
     )
 
 
