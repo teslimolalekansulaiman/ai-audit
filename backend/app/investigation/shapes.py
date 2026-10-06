@@ -75,7 +75,11 @@ class Shape:
     #: Each edge as (one source, the other, the reconciliation that joins them).
     #: Every edge names a kind in the catalogue - an edge with no comparison
     #: behind it would be a line drawn to make a picture look complete.
-    edges: tuple[tuple[SourceKey, SourceKey, ReconciliationKind], ...]
+    #: Each edge is two points and the comparison between them - or, where a
+    #: file may not support the strongest one, the comparisons in the order
+    #: they are preferred. The first that the round actually drew is the one
+    #: shown, so an edge degrades to a weaker basis rather than vanishing.
+    edges: tuple[tuple[SourceKey, SourceKey, ReconciliationKind | tuple[ReconciliationKind, ...]], ...]
 
 
 SHAPES: tuple[Shape, ...] = (
@@ -91,7 +95,19 @@ SHAPES: tuple[Shape, ...] = (
                 SourceKey.CUSTOMS_IMPORT,
                 ReconciliationKind.IMPORTS_VS_PURCHASES,
             ),
-            (SourceKey.RETURN, SourceKey.CUSTOMS_IMPORT, ReconciliationKind.IMPORT_VAT_VS_RETURN),
+            # Tax where the register states it; the value assessed where it does
+            # not. A customs extract carrying no tax column left this edge
+            # undrawn and reported "one side of this comparison is not stated" -
+            # over a return that stated both import boxes, as nil, while the
+            # customs system held the declarations that contradict them.
+            (
+                SourceKey.RETURN,
+                SourceKey.CUSTOMS_IMPORT,
+                (
+                    ReconciliationKind.IMPORT_VAT_VS_RETURN,
+                    ReconciliationKind.IMPORTS_VALUE_VS_RETURN,
+                ),
+            ),
         ),
     ),
     Shape(
@@ -301,8 +317,28 @@ def _fork(split: Split, held: set[DatasetKind], stored: dict[ReconciliationKind,
     )
 
 
+def _preferred(
+    kinds: ReconciliationKind | tuple[ReconciliationKind, ...],
+    stored: dict[ReconciliationKind, Stored],
+) -> ReconciliationKind:
+    """The first basis the round drew, or the strongest one if it drew none.
+
+    Falling back to the first keeps the edge's explanation the one an auditor
+    expects: where nothing was drawn, the reason reported is the preferred
+    comparison's, not whichever alternative happened to be listed last.
+    """
+    wanted = (kinds,) if isinstance(kinds, ReconciliationKind) else kinds
+    for kind in wanted:
+        found = stored.get(kind)
+        if found is not None and found.unexplained is not None:
+            return kind
+    return wanted[0]
+
+
 def _draw(shape: Shape, held: set[DatasetKind], stored: dict[ReconciliationKind, Stored]) -> Triangle:
-    legs = tuple(_edge(left, right, kind, held, stored) for left, right, kind in shape.edges)
+    legs = tuple(
+        _edge(left, right, _preferred(kinds, stored), held, stored) for left, right, kinds in shape.edges
+    )
     return Triangle(
         side=shape.side,
         key=shape.key,
@@ -421,4 +457,3 @@ _DATASET_LABELS: dict[SourceKey, str] = {
 
 def _dataset_label(key: SourceKey) -> str:
     return _DATASET_LABELS.get(key, key.value.lower())
-

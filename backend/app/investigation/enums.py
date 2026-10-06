@@ -807,6 +807,23 @@ class ReconciliationKind(StrEnum):
     #: judgement about it.
     IMPORTS_PAID_VS_RETURN = "IMPORTS_PAID_VS_RETURN"
     IMPORTS_DEFERRED_VS_RETURN = "IMPORTS_DEFERRED_VS_RETURN"
+    #: The whole import population against both import boxes together, for the
+    #: files where the two above cannot be drawn.
+    #:
+    #: Splitting by regime needs the VAT each declaration carried, and a customs
+    #: extract may state only the value assessed - the one in front of us names
+    #: the declaration, the goods, the weights and the value, and no tax at all.
+    #: The split then cannot be made, and both regime comparisons decline.
+    #:
+    #: What they decline to say is that goods crossed the border. A taxpayer
+    #: declaring nothing under either box while the customs system holds a
+    #: hundred declarations is the plainest finding on this side, and it needs
+    #: no split: whichever regime those goods were under, the return declares
+    #: nothing for either. So this is drawn only where the split is unavailable,
+    #: and it nets the two boxes deliberately - the objection to netting is that
+    #: one regime's shortfall hides the other's excess, and with no way to tell
+    #: the regimes apart there are no two figures to hide anything.
+    IMPORTS_VALUE_VS_RETURN = "IMPORTS_VALUE_VS_RETURN"
 
     # --- the taxpayer's own account of what crossed the border
     #
@@ -919,6 +936,7 @@ RECONCILIATION_SIDES: dict[ReconciliationKind, ReconciliationSide] = {
     ReconciliationKind.IMPORTS_VS_PURCHASES: ReconciliationSide.BORDER,
     ReconciliationKind.IMPORTS_PAID_VS_RETURN: ReconciliationSide.BORDER,
     ReconciliationKind.IMPORTS_DEFERRED_VS_RETURN: ReconciliationSide.BORDER,
+    ReconciliationKind.IMPORTS_VALUE_VS_RETURN: ReconciliationSide.BORDER,
     ReconciliationKind.BANK_RECEIPTS_VS_SALES: ReconciliationSide.CASH,
     ReconciliationKind.BANK_RECEIPTS_VS_RETURN: ReconciliationSide.CASH,
     ReconciliationKind.BANK_PAYMENTS_VS_PURCHASES: ReconciliationSide.CASH,

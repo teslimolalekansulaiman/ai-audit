@@ -506,6 +506,43 @@ _BORDER: tuple[ReconSpec, ...] = (
         legal=("Art. 49",),
     ),
     ReconSpec(
+        kind=ReconciliationKind.IMPORTS_VALUE_VS_RETURN,
+        title="Imports declared at customs, against both import boxes together",
+        availability=ReconciliationAvailability.READY,
+        requires=frozenset({DatasetKind.VAT_RETURN, DatasetKind.CUSTOMS_IMPORT}),
+        why=(
+            "Did the goods that crossed the border reach the return at all? The two comparisons "
+            "above answer it per regime and need the VAT each declaration carried to tell the "
+            "regimes apart. A customs extract that states only the value assessed cannot be "
+            "split, and without this the return is compared against nothing - a taxpayer "
+            "declaring no imports while the customs system holds declarations is reported as a "
+            "comparison that could not be made."
+        ),
+        means=(
+            "The two boxes are netted, which the regime comparisons deliberately refuse to do. "
+            "They refuse because a shortfall in one regime would hide an excess in the other; "
+            "here there is no column that tells the regimes apart, so there are no two figures "
+            "for one to hide behind the other. What this cannot say is which box a difference "
+            "belongs in, and it says so rather than choosing."
+        ),
+        explains=(
+            "Duty and other charges assessed at the border, which the invoice never carried",
+            "Goods cleared in one period and accounted for in another",
+            "Imports made by another party on declarations naming this taxpayer",
+        ),
+        next_step=(
+            "Where the declarations stand above the boxes, that is import value the return does "
+            "not account for under either regime. Ask for the customs extract with its tax "
+            "column so the two regimes can be told apart, and for the clearance documents."
+        ),
+        request_if_unresolved=(
+            "The customs clearance documents for the period, and a customs extract stating the "
+            "tax collected on each declaration."
+        ),
+        unlocked_by=(DocumentKind.CUSTOMS_IMPORT, DocumentKind.VAT_RETURN),
+        legal=("Art. 49",),
+    ),
+    ReconSpec(
         kind=ReconciliationKind.EXPORTS_VS_RETURN,
         title="Export declarations against the return's export sales",
         availability=ReconciliationAvailability.PARTIAL,

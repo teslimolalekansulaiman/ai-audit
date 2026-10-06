@@ -334,6 +334,70 @@ def imports_deferred_vs_return(ctx: RuleContext) -> Bridge | None:
     )
 
 
+@builds(ReconciliationKind.IMPORTS_VALUE_VS_RETURN)
+def imports_value_vs_return(ctx: RuleContext) -> Bridge | None:
+    """Everything that crossed the border, against both import boxes together.
+
+    Only where the regime split cannot be made. Splitting needs the VAT each
+    declaration carried, and a customs extract may state only the value
+    assessed - the declaration number, the goods, the weights, the value, and
+    no tax at all. Both regime comparisons then decline, correctly, because
+    neither can tell which of the two boxes a declaration belongs in.
+
+    What they decline to say is that goods crossed the border. A taxpayer
+    declaring nothing under either box while the customs system holds
+    declarations is the plainest finding on this side, and answering it needs
+    no split at all: whichever regime the goods were under, the return declares
+    nothing for either. Leaving it undrawn is the half of working rule 2 that
+    fails in the direction that looks careful - a check that could have tested
+    something and chose not to.
+
+    The two boxes are netted here, which the regime comparisons refuse to do.
+    Their objection is that a shortfall in one would hide an excess in the
+    other, and it is a good one wherever the two can be told apart. With no
+    column that tells them apart there are not two figures for one to hide
+    behind the other, and the choice is between this and nothing.
+    """
+    vat_return, imports = ctx.vat_return(), ctx.imports()
+    if vat_return is None or imports is None:
+        return None
+    if _regimes(imports) is not None:
+        # The split is available, so the two regime comparisons say this and
+        # more. Drawing both would report the same difference twice.
+        return None
+
+    paid = vat_return.amount("imports_vat_at_customs")
+    deferred = vat_return.amount("imports_reverse_charge")
+    if paid is None and deferred is None:
+        # Neither box is stated. A return that left both blank has not
+        # declared nothing, and the comparison says so by not being drawn.
+        return None
+
+    bridge = Bridge(
+        kind=ReconciliationKind.IMPORTS_VALUE_VS_RETURN,
+        label="Imports declared, against the value customs assessed",
+        declared=quantise(sum((box for box in (paid, deferred) if box is not None), ZERO)),
+        reconstructed=imports.total_value,
+        declared_source=(
+            "VAT return, imports subject to VAT paid at customs and imports under the reverse "
+            "charge, together - the register states no tax column, so the two cannot be told apart"
+        ),
+        reconstructed_source=(
+            f"Import register, {len(imports.lines)} declaration(s), sum of the value customs assessed"
+        ),
+    )
+    if imports.total_duty:
+        bridge.items.append(
+            BridgeItem(
+                ExplanationCategory.CLASSIFICATION,
+                "Duty assessed at the border, which the tax base includes and no invoice carries",
+                imports.total_duty,
+                "Import register, duty column",
+            )
+        )
+    return bridge
+
+
 @builds(ReconciliationKind.IMPORTS_VS_PURCHASES)
 def imports_vs_purchases(ctx: RuleContext) -> Bridge | None:
     """Goods that crossed the border against the purchases that recorded them."""

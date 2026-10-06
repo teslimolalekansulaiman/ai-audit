@@ -1353,6 +1353,9 @@ _MEASURES: dict[ReconciliationKind, str] = {
     # deduction shows up and where the VAT comparison cannot see it.
     ReconciliationKind.IMPORTS_PAID_VS_RETURN: "base",
     ReconciliationKind.IMPORTS_DEFERRED_VS_RETURN: "base",
+    # The same measure as those two, drawn in their place where the register
+    # states no tax column and the regimes cannot be told apart.
+    ReconciliationKind.IMPORTS_VALUE_VS_RETURN: "base",
     ReconciliationKind.EXPORTS_VS_RETURN: "base",
     ReconciliationKind.EXPORTS_VS_SALES: "base",
     ReconciliationKind.TAXPAYER_EXPORTS_VS_CUSTOMS: "base",
@@ -1426,6 +1429,7 @@ _BRIDGE_LABELS: dict[ReconciliationKind, str] = {
     ReconciliationKind.PURCHASE: "Total purchases, excluding VAT",
     ReconciliationKind.INPUT_VAT: "VAT paid on purchases",
     ReconciliationKind.IMPORT_VAT_VS_RETURN: "Import VAT at the border",
+    ReconciliationKind.IMPORTS_VALUE_VS_RETURN: "Imports declared at the border",
     ReconciliationKind.IMPORTS_PAID_VS_RETURN: "Imports with VAT paid at customs",
     ReconciliationKind.IMPORTS_DEFERRED_VS_RETURN: "Imports with VAT deferred to the return",
     ReconciliationKind.IMPORTS_VS_PURCHASES: "Imports against the purchase register",
