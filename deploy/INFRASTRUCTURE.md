@@ -80,7 +80,7 @@ one origin and no service-to-service hop to authorise.
 |---|---|
 | Ingress | `all` (IAP decides who gets through) |
 | Concurrency | 8 requests per instance |
-| Request timeout | 600s |
+| Request timeout | 3600s - an investigation round runs for minutes; at 600s one was cut off and answered 504 |
 | Min / max instances | 0 / 3 (stable), 0 / 1 (dev) |
 | VPC | `eaudit-net` / `eaudit-subnet`, direct egress, `all-traffic` |
 | Runs as | `eaudit-run@…` - Cloud SQL client and secret accessor, nothing more |

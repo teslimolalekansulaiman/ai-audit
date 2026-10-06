@@ -175,7 +175,32 @@ spec:
     spec:
       serviceAccountName: ${RUN_SA}
       containerConcurrency: ${CONCURRENCY}
-      timeoutSeconds: 600
+      # An hour, because an investigation round is a request that runs for
+      # minutes rather than milliseconds: it sweeps the registers, reads the
+      # bank narratives and the purchase descriptions, screens the regulatory
+      # corpus and then reasons about every signal it raised. Each of those is
+      # model calls, and on this deployment they are model calls on a CPU - the
+      # article sweep alone has taken eight minutes, which is why
+      # LLM_TIMEOUT_SECONDS below allows 480 for a single one.
+      #
+      # It was 600, and 600 is smaller than one round. A round that did all of
+      # its work was killed mid-flight and answered 504, with no exception type
+      # and no reference to look up, because nothing in the application had
+      # failed - the request was simply still running when the platform gave up
+      # on it.
+      #
+      # `cloudbuild.single.yaml` raised its own ceiling to 3600 for exactly this
+      # and said so in a comment. This is the deployment that actually serves
+      # the product, and it kept the number that had already been identified as
+      # the fault.
+      #
+      # The ceiling is not the fix and is not treated as one. What made a
+      # timeout expensive was losing everything the round had paid for; the
+      # round now commits the deterministic half before any model is called and
+      # each enrichment phase as it finishes, so being interrupted costs the
+      # unfinished phase rather than the whole run. This number only has to be
+      # larger than a round that is allowed to keep its work.
+      timeoutSeconds: 3600
       containers:
         # The only container with a port. Cloud Run routes ingress here.
         - name: app

@@ -398,7 +398,8 @@ Generation runs on the CPU. It works, and it is slow: seconds per chat answer,
 minutes for an article sweep that screens every article in the corpus. That is
 the trade - a few cents an active hour against roughly **$480 a month** for an
 always-on L4. `LLM_TIMEOUT_SECONDS` is set to 480 for that reason, under Cloud
-Run's own 600s request timeout. If the wait is unacceptable, the model belongs
+Run's own request timeout, which is 3600s here so that a round of minutes is
+not cut off part-way. If the wait is unacceptable, the model belongs
 on a GPU service (`deploy/cloudbuild.ollama.yaml`) and nothing else changes.
 
 **A deploy no longer turns IAP off.** `gcloud run services replace` is
