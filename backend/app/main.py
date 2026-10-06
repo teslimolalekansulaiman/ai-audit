@@ -1,6 +1,7 @@
 """FastAPI application entry point."""
 
 import logging
+import os
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -203,25 +204,59 @@ async def _unhandled(_: Request, cause: Exception) -> JSONResponse:
     the screen generally cannot do. The drift handler above already learned
     this lesson for one kind of failure; this is the rest of them.
 
-    The exception's *type* and nothing else. A traceback on a screen is an
-    invitation, and the message can carry a row's contents - a supplier's name,
-    a figure - which has no business on a page that may be shared or
-    screenshotted. The class name leaks nothing and is most of what anybody
-    needs to know where to look; the log keeps the whole trace, and the ref ties
-    the two together.
+    The type and the place, and nothing else. A traceback on a screen is an
+    invitation, and the exception *message* can carry a row's contents - a
+    supplier's name, a figure, a parsed cell quoted back - which has no business
+    on a page that may be shared or screenshotted. So the message is dropped and
+    the innermost frame is kept: a file and a line number are a property of this
+    repository, identical for every taxpayer, and they are what turns a
+    screenshot into a defect somebody can open.
+
+    "AttributeError" alone is most of a day. It says a defect exists and leaves
+    the search to whoever can read the log, which is not the person looking at
+    the screen - and on a path only a loaded corpus or a reachable model
+    exercises, it is not reproducible from the suite either.
     """
     ref = uuid.uuid4().hex[:8]
-    logger.exception("Unhandled %s [ref %s]", type(cause).__name__, ref)
+    logger.exception("Unhandled %s [ref %s] at %s", type(cause).__name__, ref, _where(cause))
     return JSONResponse(
         status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
         content={
             "detail": (
-                f"Something in this request failed: {type(cause).__name__} (ref {ref}). "
-                "This is a defect rather than anything about the case; the server log holds "
-                "the trace under that reference."
+                f"Something in this request failed: {type(cause).__name__} at {_where(cause)} "
+                f"(ref {ref}). This is a defect rather than anything about the case; the server "
+                "log holds the trace under that reference."
             )
         },
     )
+
+
+def _where(cause: BaseException) -> str:
+    """The innermost frame inside this application, as ``file:line``.
+
+    Innermost *ours*, not innermost: a failure raised two frames down in a
+    driver reports the driver, and the line worth opening is the last one in
+    this repository that led there. Falls back to the true innermost frame
+    where nothing in the chain is ours, which is itself worth seeing.
+
+    Carries no values. A frame is a path and a number - the same for every
+    taxpayer this platform will ever run against - which is what makes it safe
+    to print on a screen that may be shared.
+    """
+    import traceback
+
+    frames = traceback.extract_tb(cause.__traceback__)
+    if not frames:
+        return "an unknown line"
+    ours = [frame for frame in frames if f"{os.sep}app{os.sep}" in frame.filename]
+    frame = (ours or frames)[-1]
+    # Relative to the package, so the line reads as something to open rather
+    # than as a path on whichever machine happened to serve the request.
+    name = frame.filename
+    marker = f"{os.sep}app{os.sep}"
+    if marker in name:
+        name = "app" + os.sep + name.split(marker, 1)[1]
+    return f"{name}:{frame.lineno}"
 
 
 @app.get("/health", tags=["meta"])

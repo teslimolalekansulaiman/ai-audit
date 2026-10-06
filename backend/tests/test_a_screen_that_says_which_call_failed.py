@@ -224,3 +224,70 @@ class TestADefectNamesItselfOnTheScreen:
         response = await client.post(f"/api/cases/{case_id}/investigation/ask", json={})
 
         assert response.status_code == 422
+
+
+class TestADefectNamesWhereItHappened:
+    """A type is not a place, and a screenshot is all anybody sends.
+
+    "AttributeError (ref c8c8fc4a)" arrived over a round that had stopped
+    part-way through enriching two findings. It says a defect exists and leaves
+    the search to whoever can read the server log, which is not the person
+    looking at the screen - and on a path only a loaded corpus or a reachable
+    model exercises, it is not reproducible from the suite either. A day of
+    reading the code found nothing, because the code is not where the answer
+    was.
+
+    So the innermost frame inside this repository goes on the screen beside the
+    type. A file and a line number are a property of this build - identical for
+    every taxpayer it is ever run against - which is exactly what makes them
+    safe to print on a page that may be shared, and what the exception's
+    message is not.
+    """
+
+    def test_it_names_a_file_and_a_line_in_this_application(self):
+        from app.investigation import basis
+        from app.main import _where
+
+        try:
+            # A real one: `as_dict` reads `self.verdict.value`.
+            basis.unestablished("X", None).as_dict()
+        except AttributeError as cause:
+            where = _where(cause)
+
+        assert where.startswith("app/investigation/basis.py:")
+
+    def test_it_prefers_our_frame_to_the_innermost_one(self):
+        """A failure raised two frames down in a driver reports the driver. The
+        line worth opening is the last one here that led there."""
+        from app.main import _where
+
+        def ours():
+            return "".join(None)  # TypeError raised inside the interpreter
+
+        try:
+            ours()
+        except TypeError as cause:
+            where = _where(cause)
+
+        assert where.startswith("tests/") or "test_a_screen_that_says_which_call_failed" in where
+
+    def test_a_chain_with_nothing_of_ours_still_says_something(self):
+        from app.main import _where
+
+        try:
+            {}["missing"]
+        except KeyError as cause:
+            assert _where(cause) != ""
+
+    async def test_the_screen_carries_the_place_beside_the_type(self):
+        async def raiser():
+            value = None
+            return value.attribute
+
+        response = await TestADefectNamesItselfOnTheScreen()._boom(raiser, "/__boom_where")
+
+        detail = response.json()["detail"]
+        assert "AttributeError" in detail
+        assert ".py:" in detail
+        # Still not the message, which is where a row's contents would be.
+        assert "attribute" not in detail.replace("AttributeError", "")

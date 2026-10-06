@@ -172,3 +172,76 @@ def _trace() -> LLMTrace:
         omitted_parameters=(),
         error=None,
     )
+
+
+class TestTheRegulatoryLayerDoesNotTakeTheRoundDown:
+    """The same lesson, one layer up, and the promise was already written.
+
+    `basis_service`'s module docstring opens with it: "Nothing here raises. A
+    corpus that is not loaded, a model that cannot be reached, a retrieval that
+    fails: each produces a basis that says so. A round must not fail because the
+    regulations could not be searched."
+
+    It was kept inside `establish`, which guards the model call, and nowhere
+    else. Everything around it - resolving which corpus version applies, reading
+    what is already held, storing what came back - was unguarded, so a defect
+    there went up through `enrich_round`, through the round route, and onto the
+    auditor's screen as a crash over a round that had already done its
+    deterministic work and committed it. What they saw was "The investigation
+    stopped. Explaining each finding - 1 of 2 - stopped here."
+
+    A promise in a docstring that nothing enforces is a promise that breaks.
+    """
+
+    async def _ensure(self, monkeypatch, failure):
+        from app.investigation import basis_service
+
+        async def broken(*_args, **_kwargs):
+            raise failure
+
+        monkeypatch.setattr(basis_service, "_ensure", broken)
+        return await basis_service.ensure(None, None, ["PR-BLK-001", "BNK-BAL-001"])
+
+    async def test_a_defect_in_the_orchestration_does_not_raise(self, monkeypatch):
+        found = await self._ensure(monkeypatch, AttributeError("'NoneType' object has no attribute 'x'"))
+
+        assert set(found) == {"PR-BLK-001", "BNK-BAL-001"}
+
+    async def test_every_code_comes_back_saying_it_was_not_established(self, monkeypatch):
+        """Not silence. A round whose bases failed and reported nothing is
+        indistinguishable from one where the regulations founded nothing, which
+        is the false pass rule 2 exists to refuse."""
+        found = await self._ensure(monkeypatch, AttributeError("x"))
+
+        for answer in found.values():
+            assert answer["established"] is False
+            assert "AttributeError" in " ".join(answer["notes"])
+
+    async def test_the_note_carries_the_type_and_not_the_message(self, monkeypatch):
+        """An exception message can quote a row back, and this one is stored on
+        the case and rendered on a screen."""
+        found = await self._ensure(monkeypatch, ValueError("Supplier 13 claims SAR 399.53"))
+
+        written = " ".join(answer["notes"][0] for answer in found.values())
+        assert "ValueError" in written
+        assert "Supplier 13" not in written
+        assert "399.53" not in written
+
+    async def test_the_defect_is_in_the_log_with_its_trace(self, monkeypatch, caplog):
+        """Guarded is not swallowed. Anything reaching here is something to fix,
+        so the whole trace is logged even though nothing is raised."""
+        with caplog.at_level(logging.ERROR, logger="app.investigation.basis_service"):
+            await self._ensure(monkeypatch, AttributeError("x"))
+
+        assert any("basis_ensure_failed" in record.message for record in caplog.records)
+        assert any(record.exc_info for record in caplog.records)
+
+    def test_the_promise_is_the_modules_own_words(self):
+        """So the guard is read against what it was written for, and a future
+        edit that drops one has to drop the other."""
+        import inspect
+
+        from app.investigation import basis_service
+
+        assert "Nothing here raises" in (inspect.getdoc(basis_service) or "")
+        assert "does not raise" in (inspect.getdoc(basis_service.ensure) or "")

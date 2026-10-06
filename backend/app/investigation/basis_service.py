@@ -109,7 +109,57 @@ async def ensure(
     Returns one entry per code, always. A code this platform does not know gets
     an unestablished basis rather than being dropped, because a screen asking
     about it is a screen that will otherwise show nothing and say nothing.
+
+    **And it does not raise, which is this module's first promise.** The promise
+    was made in the docstring at the top and kept only inside `establish` - a
+    model that could not be reached produced a basis saying so, and anything
+    that went wrong in the orchestration around it went up through
+    `enrich_round`, through the round route, and onto the auditor's screen as a
+    defect dialog over a round that had already done its work. The regulatory
+    layer is strictly additive; a round must not die for it.
+
+    So the whole body is guarded, and a failure comes back as every code
+    unestablished with the reason. That is a state the screens already draw and
+    already distinguish from an answer - "nothing was established" is visible,
+    which is what separates it from the silent pass rule 2 exists to prevent.
     """
+    try:
+        return await _ensure(
+            session,
+            llm,
+            codes,
+            period_start=period_start,
+            period_end=period_end,
+            case_reference=case_reference,
+        )
+    except Exception as failure:  # noqa: BLE001 - see the docstring above
+        # The whole trace, because this is a defect rather than a state: the
+        # states below are returned, not raised, and anything reaching here is
+        # something to fix.
+        logger.exception("basis_ensure_failed failure=%s", type(failure).__name__)
+        return {
+            code: {
+                **basis.unestablished(
+                    code,
+                    basis.Verdict.NO_MODEL,
+                    note=f"Establishing the bases for this round failed with {type(failure).__name__}.",
+                ).as_dict(),
+                "source": "RETRIEVED",
+            }
+            for code in dict.fromkeys(codes)
+        }
+
+
+async def _ensure(
+    session: AsyncSession,
+    llm: LLMService,
+    codes: Sequence[str],
+    *,
+    period_start: date | None = None,
+    period_end: date | None = None,
+    case_reference: str | None = None,
+) -> dict[str, dict]:
+    """The work. See :func:`ensure`, which is this and a promise not to raise."""
     import asyncio
 
     from ..db import SessionLocal
