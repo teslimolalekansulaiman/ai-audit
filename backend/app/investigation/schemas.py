@@ -397,6 +397,13 @@ class ReadingQuestionOut(Model):
     awaiting: int = 0
     settled: int = 0
     answers: list[ReadingAnswer] = []
+    #: What the check says would answer this, where it says anything.
+    #:
+    #: The ask control beside the rows reads it, so an auditor asking the
+    #: taxpayer for a document is shown the one the question declares instead
+    #: of a list of every kind the platform knows. Empty where the question
+    #: declares none, and the picker is then what it always was.
+    settled_by: list[DocumentKindOption] = []
 
 
 class ReadingRuleOut(Model):
@@ -417,6 +424,10 @@ class ReadingRuleOut(Model):
     #: reading is the whole rule - said out loud rather than left for an
     #: auditor to discover that a green card covered one of three tests.
     caveat: str = ""
+    #: Every document its questions name, together. The ask at the foot of the
+    #: card is about the rule rather than about one of its populations, so what
+    #: would settle it is what would settle any of them.
+    settled_by: list[DocumentKindOption] = []
     questions: list[ReadingQuestionOut] = []
 
 
@@ -571,6 +582,14 @@ class RuleResultOut(Model):
     #: at, and "PR-IMP-001 passed" over a population of nought is a sentence
     #: that reads as a clean bill of health and is not one.
     what_is_checked: str = ""
+    #: The documents this rule declares would settle an exception from it.
+    #:
+    #: Its own `evidence_hints`, which 92 of the 109 rules carry and which the
+    #: Rules page has shown as "settled by" since it was written. The ask
+    #: control had no way to read it, so an auditor requesting evidence against
+    #: a rule that names the bank statement was given a list of twenty-two
+    #: kinds with nothing chosen.
+    settled_by: list[DocumentKindOption] = []
 
 
 class RuleExceptionOut(Model):
@@ -2208,6 +2227,10 @@ class AskDraftBody(BaseModel):
     #: few and says how many more there are, which is what `count` is for.
     references: list[str] = []
     document_kind: DocumentKind | None = None
+    #: What the check itself declares would answer this. Sent from the screen
+    #: for the same reason the remediation is - the surface is already holding
+    #: it, because it is what the picker beside this box was filled from.
+    settled_by: list[DocumentKind] = []
     #: True where the finding rested on a reading nobody has settled. Sent from
     #: the screen because the screen is where it is shown; it changes what the
     #: draft asks for, from explaining a position to saying what the

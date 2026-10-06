@@ -717,3 +717,315 @@ class TestAReadingGroupNamesItsRows:
         assert "The records concerned include BS-14, and 2 others." in drafted.question
         assert ", ," not in drafted.question
         assert "and  and" not in drafted.question
+
+
+class TestTheCheckNamesTheDocument:
+    """Which document to ask for was the auditor's to supply, and never was.
+
+    The picker opened on "Choose a document…" over a list of twenty-two kinds,
+    on a request where the check behind it had already written down which
+    document settles it. 92 of the 109 rules declare one; so does every reading
+    question; the Rules page has printed them as "settled by" since it was
+    written. Nothing read it on the way to a letter, so a request went out
+    saying "provide any supporting documentation" while the rule that raised it
+    said "the general ledger".
+
+    It was never a question for a model either, and must not become one. Which
+    document answers a question is a property of the question - the same for
+    every taxpayer it is ever put to - so it is declared beside the check and
+    carried, and a surface that declares nothing claims nothing.
+    """
+
+    def test_the_question_asks_for_the_document_the_check_named(self):
+        drafted = compose(
+            Material(
+                subject="Classified, and no comparison against the books reads it",
+                count=3,
+                references=("111001", "211101", "311101"),
+                settled_by=(DocumentKind.GENERAL_LEDGER,),
+            )
+        )
+
+        assert "General ledger" in drafted.question
+        assert "any supporting documentation" not in drafted.question
+
+    def test_a_check_naming_several_lists_them_all(self):
+        drafted = compose(
+            Material(
+                subject="Purchases against what the taxpayer actually sells",
+                count=12,
+                settled_by=(DocumentKind.PURCHASE_INVOICE, DocumentKind.CONTRACT),
+            )
+        )
+
+        assert "Purchase invoices and Contracts" in drafted.question
+
+    def test_a_check_naming_nothing_claims_nothing(self):
+        """The half that keeps this honest.
+
+        A document inferred here from the subject's words would be a fabricated
+        basis in a letter sent under a statutory process - and it would be
+        indistinguishable, on the screen, from one the rule actually declared.
+        """
+        drafted = compose(Material(subject="Sales reconciliation"))
+
+        assert "any supporting documentation" in drafted.question
+        assert "the following:" not in drafted.question
+
+    def test_the_rule_s_own_words_still_lead(self):
+        """Rule 5: the rulebook says what is wanted, the declaration says from what."""
+        drafted = compose(
+            Material(
+                subject=HEADLINE,
+                remediation=REMEDIATION,
+                settled_by=(DocumentKind.PURCHASE_INVOICE,),
+            )
+        )
+
+        assert "the supplier's tax invoice showing a valid VAT registration number" in drafted.question
+        assert "Purchase invoices" in drafted.question
+        assert drafted.basis == RULE_TEXT
+
+    def test_a_document_ask_leaves_one_named_to_the_heading(self):
+        """The letter prints the document as its own heading. Twice is noise."""
+        drafted = compose(
+            Material(
+                subject="Expenditure whose input tax may be restricted",
+                ask_kind=AskKind.DOCUMENT,
+                count=4,
+                settled_by=(DocumentKind.PURCHASE_INVOICE,),
+            )
+        )
+
+        assert "Purchase invoices" not in drafted.question
+
+    def test_a_document_ask_naming_several_states_them(self):
+        """No single heading covers two, and the dialog has no picker to show them."""
+        drafted = compose(
+            Material(
+                subject="Purchases against what the taxpayer actually sells",
+                ask_kind=AskKind.DOCUMENT,
+                count=12,
+                settled_by=(DocumentKind.PURCHASE_INVOICE, DocumentKind.CONTRACT),
+            )
+        )
+
+        assert "The documents needed are Purchase invoices and Contracts" in drafted.question
+
+    def test_naming_the_documents_is_not_an_opener(self):
+        """An opener warns that the platform had nothing but a title. This is not that."""
+        drafted = compose(
+            Material(
+                subject="Trial balance readings and classification",
+                settled_by=(DocumentKind.GENERAL_LEDGER,),
+            )
+        )
+
+        assert drafted.opener_only is False
+
+    async def test_the_endpoint_carries_the_declaration(self, client, case_id):
+        response = await client.post(
+            f"/api/cases/{case_id}/investigation/ask/draft",
+            json={
+                "ask_kind": "INFORMATION",
+                "subject": "Classified, and no comparison against the books reads it",
+                "references": ["111001", "211101", "311101"],
+                "settled_by": ["GENERAL_LEDGER"],
+            },
+        )
+
+        assert response.status_code == 200, response.text
+        assert "General ledger" in response.json()["question"]
+
+
+class TestEveryReadingQuestionSaysWhatWouldAnswerIt:
+    """The surface the complaint came from, and the one with no rule behind it.
+
+    A reading question has no `RuleSpec`, so it had nowhere to declare this and
+    the ask control it carries had nothing to offer. The declaration now sits on
+    the question, written by whoever wrote the question, which is the same hand
+    and the same register as `evidence_hints` on the rules.
+    """
+
+    def test_each_one_declares_something(self):
+        from app.investigation.readings import classification, rules
+
+        for card in (classification(), *rules()):
+            for question in card.questions:
+                assert question.settled_by, f"{card.number}/{question.key} names no document"
+
+    def test_none_of_them_asks_for_what_it_is_already_reading(self):
+        """A request for the trial balance in order to read the trial balance.
+
+        It is the failure mode a declaration invites: the document in front of
+        you is the obvious thing to name, and it is the one thing the taxpayer
+        has already sent.
+        """
+        from app.domain.documents import DocumentKind as Kind
+        from app.investigation.readings import classification, rules
+
+        reads = {
+            "LEDGER_ACCOUNTS": Kind.TRIAL_BALANCE,
+            "PURCHASES": Kind.PURCHASE_REGISTER,
+            "IMPORTS_VAT_PAID": Kind.CUSTOMS_IMPORT,
+            "IMPORTS_VAT_DEFERRED": Kind.CUSTOMS_IMPORT,
+        }
+        for card in (classification(), *rules()):
+            for question in card.questions:
+                if question.population is None:
+                    continue
+                already = reads.get(question.population.key)
+                assert already not in question.settled_by, (
+                    f"{card.number}/{question.key} asks for the document it is reading"
+                )
+
+    async def test_the_view_hands_them_to_the_screen(self, client, case_id):
+        response = await client.get(f"/api/cases/{case_id}/investigation/readings")
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        card = body["classification"]
+        assert [option["value"] for option in card["settled_by"]] == ["GENERAL_LEDGER"]
+        assert card["questions"][0]["settled_by"][0]["label"] == "General ledger"
+
+
+class TestARuleHandsOverItsEvidenceHints:
+    """92 of 109 rules already declared it, and only the Rules page ever read it."""
+
+    @staticmethod
+    def _row(code):
+        """A stored result for one rule, with that rule's own category.
+
+        Built from the registry rather than written out, so the fixture cannot
+        claim a category the rule does not have - which is the shape of mistake
+        that makes a test pass against a rule nobody runs.
+        """
+        from app.rules.registry import get_rule
+
+        spec = get_rule(code).spec
+
+        class Row:
+            rule_code = code
+            rule_name = spec.name
+            category = spec.category
+            status = "EXCEPTION"
+            severity = spec.severity
+            records_evaluated = 10
+            records_affected = 2
+            amount_affected = None
+            vat_impact = None
+            metrics: dict = {}
+            skipped_reason = None
+            summary = ""
+            qualified_by: list = []
+            rested_on: list = []
+
+        return Row()
+
+    def test_the_result_carries_what_the_rule_declared(self):
+        from app.investigation.service import _result_out
+        from app.rules.catalogue import catalogue  # noqa: F401  - loads every rule module
+
+        out = _result_out(self._row("BNK-BAL-001"))
+
+        assert [option.value for option in out.settled_by] == [DocumentKind.BANK_STATEMENT]
+        assert out.settled_by[0].label == "Bank statement"
+
+    def test_a_rule_that_declares_nothing_hands_over_nothing(self):
+        """`descriptions.py` says in as many words that no document would settle
+        its rules - a line describing nothing is not a thing a taxpayer can
+        send. An empty declaration has to stay empty rather than fall back to
+        something plausible."""
+        from app.investigation.service import _result_out
+        from app.rules.catalogue import catalogue  # noqa: F401
+        from app.rules.registry import all_rules
+
+        bare = next(rule.spec.code for rule in all_rules() if not rule.spec.evidence_hints)
+
+        assert _result_out(self._row(bare)).settled_by == []
+
+
+class TestThePickerStopsAskingForWhatTheCheckAlreadySaid:
+    """What the auditor saw: "Choose a document…" over twenty-two kinds.
+
+    Every one of them wrong except the one the rule had written down, and the
+    rule's answer nowhere on the screen. These read the source because there is
+    no frontend test runner here; a rendering test would be better and a rule
+    nothing enforces is one that comes back.
+    """
+
+    @staticmethod
+    def _read(name):
+        import pathlib
+
+        return pathlib.Path(f"../frontend/src/components/investigation/{name}").read_text(encoding="utf-8")
+
+    def test_one_named_document_opens_already_chosen(self):
+        source = self._read("AskTaxpayer.tsx")
+
+        assert "settledBy.length === 1 ? settledBy[0].value : ''" in source
+
+    def test_several_named_documents_replace_the_picker(self):
+        """An auditor cannot pick one when the answer is two, and a list that
+        makes them is a list that makes them pick the wrong one."""
+        source = self._read("AskTaxpayer.tsx")
+
+        assert "asking === 'DOCUMENT' && several ?" in source
+        assert "Named by the check that raised this." in source
+
+    def test_several_named_documents_are_requested_as_their_own_items(self):
+        """One kind per ask, because that is what an arriving file is matched
+        against. Both under one kind reads as answered when half turns up."""
+        source = self._read("AskTaxpayer.tsx")
+
+        assert "? settledBy.map((option) => option.value)" in source
+
+    def test_the_declaration_reaches_the_draft(self):
+        source = self._read("AskTaxpayer.tsx")
+
+        assert "settledBy: settledBy.map((option) => option.value)," in source
+
+    def test_the_default_is_a_stable_identity(self):
+        """Same reason as `NONE`: the draft effect depends on it, and a fresh
+        array per render is a model call per keystroke over what was typed."""
+        source = self._read("AskTaxpayer.tsx")
+
+        assert "const NOTHING_DECLARED: DocumentKindOption[] = []" in source
+        assert "settledBy = NOTHING_DECLARED," in source
+
+    def test_the_surfaces_hand_over_what_their_check_declared(self):
+        assert "settledBy={result.settledBy}" in self._read("ValidationFindings.tsx")
+        readings = self._read("ReadingsTab.tsx")
+        assert "settledBy={rule.settledBy}" in readings
+        assert "settledBy={question.settledBy}" in readings
+
+    def test_every_population_has_an_ask_of_its_own(self):
+        """The guard that caused the complaint.
+
+        `ORDINARY` groups were given no ask bar, on the reasoning that nothing
+        is in question about rows no provision reaches. On the classification
+        card every group is ORDINARY, so no group on it had an ask control that
+        knew which accounts it was about - and the one left, at the foot of the
+        card, knew the rule's name and nothing else. An auditor looking at
+        111001, 211101 and 311101 got "Trial balance readings and
+        classification. Please explain the position."
+        """
+        source = self._read("ReadingGroups.tsx")
+
+        assert "group.kind === 'ORDINARY' ? null : (" not in source
+        assert "settledBy={settledBy}" in source
+
+    def test_the_preselection_survives_a_card_that_loaded_late(self):
+        """`useState` reads its argument once. A card mounted before its view
+        resolved would keep the empty picker it was born with."""
+        source = self._read("AskTaxpayer.tsx")
+
+        assert "setDocumentKind((current) => current || settledBy[0].value)" in source
+
+    def test_a_half_landed_request_says_so(self):
+        """Two asks, one create each. "The ask was not recorded" over a case now
+        holding the first of them is the auditor pressing again, and the
+        taxpayer being asked for the ledger twice."""
+        source = self._read("AskTaxpayer.tsx")
+
+        assert "${landed} of ${wanted.length} were added" in source

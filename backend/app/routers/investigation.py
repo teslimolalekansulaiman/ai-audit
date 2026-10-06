@@ -696,9 +696,7 @@ async def run_investigation_round(
     try:
         progress.step(case_id, "rules", "Running the validation rules and reconciling the registers")
         try:
-            round_ = await run_round(
-                session, case_id, trigger=trigger, on_proposals=payload.on_proposals
-            )
+            round_ = await run_round(session, case_id, trigger=trigger, on_proposals=payload.on_proposals)
         except RoundLimitReached as limit:
             # Refused rather than silently created. "We still do not know" is a
             # real audit outcome, and a third round would let it be spent
@@ -1161,9 +1159,7 @@ async def confirm_account_roles(
     await _require_case(session, case_id)
     payload.confirmed_by = actor  # the caller's claim is not evidence
     try:
-        await classification_service.name_roles(
-            session, case_id, dict(payload.choices), by=actor
-        )
+        await classification_service.name_roles(session, case_id, dict(payload.choices), by=actor)
     except ValueError as error:
         raise HTTPException(
             status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(error)
@@ -2797,6 +2793,7 @@ async def draft_the_ask(
             count=payload.count,
             references=tuple(payload.references),
             document_kind=payload.document_kind,
+            settled_by=tuple(payload.settled_by),
             unsettled=payload.unsettled,
         )
     )
@@ -2810,8 +2807,11 @@ async def draft_the_ask(
         ask_kind="a document" if payload.ask_kind is S.AskKind.DOCUMENT else "an explanation",
         subject=payload.subject,
         draft=drafted.question,
-        # So a rewrite cannot tidy away the records the request is about.
-        names=payload.references,
+        # So a rewrite cannot tidy away the records the request is about, nor
+        # the documents it asks for. A polished sentence that lost "General
+        # ledger" would be the vague request this exists to replace, arriving
+        # back by a different door.
+        names=[*payload.references, *(DOCUMENT_KIND_LABELS[kind] for kind in payload.settled_by)],
     )
     return S.AskDraftOut(
         question=polished,

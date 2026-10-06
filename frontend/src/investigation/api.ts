@@ -851,6 +851,12 @@ export const investigationApi = {
       references?: string[]
       documentKind?: string | null
       /**
+       * The documents the check itself names as what would answer this, so the
+       * draft asks for them by name instead of for "any supporting
+       * documentation" while the rule behind it said "the general ledger".
+       */
+      settledBy?: string[]
+      /**
        * True where the finding rested on a reading nobody has settled. It
        * changes what the draft asks for - from explaining a position to saying
        * what the transactions were for, which is the thing the file did not

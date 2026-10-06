@@ -648,6 +648,14 @@ def _result_out(row) -> S.RuleResultOut:
     rule = get_rule(row.rule_code)
     if rule is not None:
         out.what_is_checked = rule.spec.what_is_checked
+        # What the rule says would answer an exception from it. Looked up for
+        # the same reason as the sentence above: it is the rule's, not the
+        # run's, and a rule the catalogue no longer holds declares nothing
+        # rather than something stale.
+        out.settled_by = [
+            S.DocumentKindOption(value=kind, label=DOCUMENT_KIND_LABELS[kind])
+            for kind in rule.spec.evidence_hints
+        ]
     return out
 
 

@@ -271,7 +271,17 @@ export function RuleCard({
           case and leaves in the one letter, so asking here costs the taxpayer
           no extra email. */}
       <div className="border-t border-slate-200 px-5 py-4">
-        <AskTaxpayer caseId={caseId} subject={label} onAsked={onSettled} />
+        <AskTaxpayer
+          caseId={caseId}
+          subject={label}
+          /* What the rule's own questions say would answer them, so a request
+             raised here names the document instead of opening a list of
+             twenty-two for the auditor to pick from. The rule's, not a
+             population's: this ask is about the rule, and the ones that know
+             which rows they concern sit on the groups above. */
+          settledBy={rule.settledBy}
+          onAsked={onSettled}
+        />
       </div>
     </section>
   )
@@ -341,6 +351,7 @@ function QuestionBlock({
               number={rule.number}
               question={question.key}
               ruleLabel={ruleLabel}
+              settledBy={question.settledBy}
               readElsewhere={question.readElsewhere}
               reload={reload}
               onSettled={onSettled}

@@ -39,6 +39,7 @@ import { ApiError } from '../../lib/api'
 import { investigationApi } from '../../investigation/api'
 import { sar } from '../../investigation/display'
 import type {
+  DocumentKindOption,
   GroupApproved,
   GroupMember,
   ReadingGroup,
@@ -148,13 +149,27 @@ const RTL = /[؀-ۿݐ-ݿࢠ-ࣿﭐ-﷿ﹰ-﻿֐-׿]/
 /** How many rows to draw before the rest go behind a count. */
 const SHOWN = 12
 
+/**
+ * The default for a question whose check declares no document.
+ *
+ * Module-level for the reason `NONE` is in `AskTaxpayer`: the draft effect
+ * depends on it, and a fresh array on every render would redraft the request
+ * on every keystroke anywhere on the page.
+ */
+const NOTHING_DECLARED: DocumentKindOption[] = []
+
 export function ReadingGroups({
-  caseId, number, question, ruleLabel = '', readElsewhere = false, reload = 0, onSettled,
+  caseId, number, question, ruleLabel = '', settledBy = NOTHING_DECLARED,
+  readElsewhere = false, reload = 0, onSettled,
 }: {
   caseId: string
   /** What the rule is called. Carried so an ask raised over one of these
    *  populations names the rule and the population rather than a group key. */
   ruleLabel?: string
+  /** What this question declares would answer it, carried to the ask control
+   *  so a request for evidence names the document the check named rather than
+   *  opening a list of every kind the platform knows. */
+  settledBy?: DocumentKindOption[]
   /** The rule asking. The same question is put to three populations, so the
    *  rows cannot be found from the question key alone. */
   number: string
@@ -342,6 +357,7 @@ export function ReadingGroups({
           number={number}
           question={question}
           ruleLabel={ruleLabel}
+          settledBy={settledBy}
           onChanged={changed}
         />
       ))}
@@ -350,7 +366,7 @@ export function ReadingGroups({
 }
 
 function GroupCard({
-  group, decisions, caseId, number, question, ruleLabel, onChanged,
+  group, decisions, caseId, number, question, ruleLabel, settledBy, onChanged,
   child = false, classifying = false,
 }: {
   group: ReadingGroup
@@ -358,6 +374,11 @@ function GroupCard({
   caseId: string
   number: string
   question: string
+  /** What this question declares would answer it, carried to the ask control
+   *  so a request for evidence names the document the check named rather than
+   *  opening a list of every kind the platform knows. */
+  settledBy: DocumentKindOption[]
+
   /** What the rule is called, for the subject of an ask raised over this group. */
   ruleLabel: string
   onChanged: () => void
@@ -528,12 +549,28 @@ function GroupCard({
         />
       ) : null}
 
-      {/* Everything but the rows the criteria never reached. Nothing is in
-          question on those, and an ask box under every ordinary population is
-          noise on a card that already carries twenty. */}
-      {group.kind === 'ORDINARY' ? null : (
-        <AskBar group={group} ruleLabel={ruleLabel} caseId={caseId} onAsked={onChanged} />
-      )}
+      {/* On every population, including the ordinary one.
+
+          It used to be withheld there, on the reasoning that nothing is in
+          question about rows a provision does not reach. What that missed is
+          that the ordinary group is still a population an auditor asks about -
+          and on the classification card it is the *only* kind there is, so
+          every group on it had no ask control of its own. The one left was the
+          rule's, at the foot of the card, which knows the rule's name and
+          nothing else: an auditor looking at three named accounts got a
+          request that said "trial balance readings and classification" and
+          named none of them.
+
+          The cost it was avoiding is small and already paid: ORDINARY is one
+          group per question, not one per row, and the bar is `compact` - two
+          buttons until one is pressed. */}
+      <AskBar
+        group={group}
+        ruleLabel={ruleLabel}
+        settledBy={settledBy}
+        caseId={caseId}
+        onAsked={onChanged}
+      />
     </section>
   )
 }
@@ -899,11 +936,13 @@ function ApproveBar({
  * an unsettled reading, reached from the other end.
  */
 function AskBar({
-  group, ruleLabel, caseId, onAsked,
+  group, ruleLabel, settledBy, caseId, onAsked,
 }: {
   group: ReadingGroup
   /** What the rule is called, so the request names it rather than a group key. */
   ruleLabel: string
+  /** What the question declares would answer it. */
+  settledBy: DocumentKindOption[]
   caseId: string
   onAsked: () => void
 }) {
@@ -937,6 +976,7 @@ function AskBar({
         subject={ruleLabel ? `${ruleLabel} - ${group.label}` : group.label}
         count={group.selected}
         references={references}
+        settledBy={settledBy}
         /* The readings under it are not all agreed, so what is unestablished is
            what the lines were for - which is what the draft then asks. */
         unsettled={group.settled < group.total}

@@ -32,7 +32,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from ..domain.documents import DocumentKind
+from ..domain.documents import DOCUMENT_KIND_LABELS, DocumentKind
 from .schemas import AskKind
 
 #: Where the words came from, carried back to the caller and onto the record.
@@ -78,6 +78,19 @@ class Material:
     #: platform renamed is one the taxpayer cannot look up.
     references: tuple[str, ...] = ()
     document_kind: DocumentKind | None = None
+    #: What the check itself says would answer this, where it says anything.
+    #:
+    #: Declared by whoever wrote the check - `RuleSpec.evidence_hints` on the
+    #: rules, `Question.settled_by` on the readings - and carried here rather
+    #: than worked out, because which document answers a question is a property
+    #: of the question. The auditor used to supply it from a list of every
+    #: document kind the platform knows, on a request the platform could
+    #: already name the document for.
+    #:
+    #: Empty means nothing was declared, and nothing is then claimed. A
+    #: document guessed here from the subject's words would be the invented
+    #: basis rule 3 forbids, in a letter sent under a statutory process.
+    settled_by: tuple[DocumentKind, ...] = ()
     #: True where what the finding rested on is a reading nobody has settled -
     #: what the file's own words were taken to mean, rather than a figure.
     #:
@@ -218,6 +231,23 @@ def _concerning(references: tuple[str, ...], count: int) -> str:
     return f"The records concerned are {_listed(shown)}"
 
 
+def _documents(settled_by: tuple[DocumentKind, ...]) -> str:
+    """The documents the check named, in the words the rest of the platform uses.
+
+    The platform's own labels rather than a phrasing invented here. A taxpayer
+    asked for the "General ledger" and an auditor reading "General ledger" on
+    the Documents tab are looking at the same thing, and a letter that renamed
+    it would be the one place on the platform where it is called something else.
+
+    Listed after a colon rather than behind an article. "Provide the Trial
+    Balance and the General ledger" needs this module to know which of the
+    twenty-two labels take one and which read as a plural, which is a closed
+    vocabulary about wording for no gain - the colon is correct for all of them.
+    """
+    named = list(dict.fromkeys(DOCUMENT_KIND_LABELS.get(kind, kind.value) for kind in settled_by))
+    return _listed(named) if named else ""
+
+
 def _trim(text: str) -> str:
     """One line, with no full stop left to double against the next clause."""
     cleaned = " ".join(str(text or "").split()).strip()
@@ -248,11 +278,21 @@ def compose(material: Material) -> Draft:
     # clause buried mid-sentence behind a count is one they read past.
     concerning = _concerning(material.references, material.count)
     names = f" {concerning}." if concerning else ""
+    # What the check says would answer it. The auditor used to supply this from
+    # a list of every document kind on a request the check had already named the
+    # document for - so a letter went out saying "provide any supporting
+    # documentation" while the rule behind it said "the general ledger".
+    documents = _documents(material.settled_by)
 
     if material.ask_kind is AskKind.DOCUMENT:
         # The letter prints the document's own name as the heading above this,
         # so the line says what is wanted about it rather than naming it twice.
         scope = f"For the {rows} identified. " if rows else ""
+        # Only where the check named more than one. With one, the letter's own
+        # heading is that document and the line would say it twice; with two
+        # there is no single heading that covers them, and the auditor reading
+        # this box has no picker to tell them what is about to be requested.
+        both = f" The documents needed are {documents}." if len(material.settled_by) > 1 else ""
         if material.unsettled:
             # The document and the account of it, because on this finding the
             # document alone does not settle the question: an invoice for the
@@ -260,17 +300,19 @@ def compose(material: Material) -> Draft:
             # establish what it was for the first time.
             tail = f" Specifically, {wanted}." if wanted else ""
             return Draft(
-                question=f"{scope}{subject}.{names}{tail} {_NATURE_NOT_ESTABLISHED}.",
+                question=f"{scope}{subject}.{names}{tail}{both} {_NATURE_NOT_ESTABLISHED}.",
                 basis=RULE_TEXT if wanted else SUBJECT_ONLY,
             )
         if wanted:
-            return Draft(question=f"{scope}{subject}.{names} Specifically, {wanted}.", basis=RULE_TEXT)
+            return Draft(question=f"{scope}{subject}.{names} Specifically, {wanted}.{both}", basis=RULE_TEXT)
         return Draft(
-            question=f"{scope}{subject}.{names}",
+            question=f"{scope}{subject}.{names}{both}",
             basis=SUBJECT_ONLY,
             # Naming the records is the substance of a request, so one that
-            # does is not an opener however little else the surface knew.
-            opener_only=not rows and not concerning,
+            # does is not an opener however little else the surface knew. So is
+            # naming the documents: an auditor told which files to ask for has
+            # been given the half of this they would otherwise have supplied.
+            opener_only=not rows and not concerning and not documents,
         )
 
     # A question. The count is stated because it is the first thing a taxpayer
@@ -278,6 +320,10 @@ def compose(material: Material) -> Draft:
     # differently, and a letter that hides the difference gets answered as
     # though it were the smaller.
     affected = f" This affects {rows}." if rows else ""
+    # Named where the check named them, and "any supporting documentation"
+    # only where it did not. The vague half of that pair is what an auditor
+    # was sending while the check behind it knew the answer.
+    provide = f"the following: {documents}" if documents else "any supporting documentation"
     if material.unsettled:
         # Never an opener, whatever else the surface knew. What is being asked
         # for is established - the nature of the transactions - so a draft
@@ -285,25 +331,25 @@ def compose(material: Material) -> Draft:
         # it is, and an auditor told to rewrite it would rewrite it into the
         # same request.
         return Draft(
-            question=(
-                f"{subject}.{affected}{names} {_NATURE_NOT_ESTABLISHED}, and provide any supporting "
-                "documentation."
-            ),
+            question=(f"{subject}.{affected}{names} {_NATURE_NOT_ESTABLISHED}, and provide {provide}."),
             basis=RULE_TEXT if wanted else SUBJECT_ONLY,
         )
     if wanted:
+        # The rule's own words say what is wanted; the documents say what it is
+        # wanted from. Kept as two clauses rather than folded together, because
+        # a remediation already naming a document would otherwise read as
+        # though the platform had asked for it twice in one breath.
+        also = f" The documents needed are {documents}." if documents else ""
         return Draft(
-            question=f"{subject}.{affected}{names} Please provide {wanted}, or explain the position.",
+            question=(f"{subject}.{affected}{names} Please provide {wanted}, or explain the position.{also}"),
             basis=RULE_TEXT,
         )
     return Draft(
-        question=(
-            f"{subject}.{affected}{names} Please explain the position and provide any supporting "
-            "documentation."
-        ),
+        question=f"{subject}.{affected}{names} Please explain the position and provide {provide}.",
         basis=SUBJECT_ONLY,
         # The thinness this flag warns about is having nothing but a title. A
-        # request naming the records has told the taxpayer where to look, which
-        # is the half of it an auditor would otherwise have typed themselves.
-        opener_only=not concerning,
+        # request naming the records has told the taxpayer where to look, and
+        # one naming the documents has told them what to send - either is the
+        # half of it an auditor would otherwise have typed themselves.
+        opener_only=not concerning and not documents,
     )

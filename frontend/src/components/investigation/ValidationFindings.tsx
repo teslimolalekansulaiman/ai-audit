@@ -590,6 +590,9 @@ function CheckDecision({
         caseId={caseId}
         subject={result.summary || `${result.ruleCode} - ${result.ruleName}`}
         count={result.recordsAffected}
+        /* What the rule itself says would settle it. The picker used to open
+           on "Choose a document…" over a rule that had already named one. */
+        settledBy={result.settledBy}
         unsettled={result.restedOn.length > 0}
         onAsked={onActed}
       />

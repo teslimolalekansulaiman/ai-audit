@@ -286,6 +286,16 @@ export interface RuleResult {
    * until the reader knows what it looked at.
    */
   whatIsChecked: string
+  /**
+   * The documents this rule declares would settle an exception from it.
+   *
+   * Its own, written beside the check: 92 of the 109 rules carry one, and the
+   * Rules page has shown them as "settled by" since it was written. The ask
+   * control could not read it, so an auditor requesting evidence against a
+   * rule that names the bank statement was handed a list of twenty-two kinds
+   * with nothing chosen.
+   */
+  settledBy: DocumentKindOption[]
 }
 
 export interface RuleExceptionRow {
@@ -1962,6 +1972,10 @@ export interface ReadingRule {
    *  reading is the whole rule - said out loud rather than left for an auditor
    *  to discover that a green card covered one of three tests. */
   caveat: string
+  /** Every document its questions name, together. The ask at the foot of the
+   *  card is about the rule rather than one of its populations, so what would
+   *  settle it is what would settle any of them. */
+  settledBy: DocumentKindOption[]
   questions: ReadingQuestion[]
 }
 
@@ -2002,6 +2016,21 @@ export interface ReadingQuestion {
   awaiting: number
   settled: number
   answers: ReadingAnswer[]
+  /**
+   * The documents this check itself says would answer it.
+   *
+   * Declared by whoever wrote the check, not worked out here and not guessed
+   * by a model: which document answers a question is a property of the
+   * question, and the same for every taxpayer it is ever put to. The ask
+   * control reads it so an auditor requesting evidence is shown the document
+   * the check named, rather than a list of every kind the platform knows with
+   * nothing chosen.
+   *
+   * Empty where the check declares none, and the picker is then what it
+   * always was. A suggestion invented from the subject's words would be a
+   * fabricated basis in a letter sent under a statutory process.
+   */
+  settledBy: DocumentKindOption[]
 }
 
 export interface ReadingAnswer {

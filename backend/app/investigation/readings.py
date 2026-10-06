@@ -27,8 +27,10 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from functools import cache
+from typing import TYPE_CHECKING
 
 from ..domain import rule_schedule
+from ..domain.documents import DOCUMENT_KIND_LABELS, DocumentKind
 from ..rules import unsettled
 from . import populations
 from .counterparty import COUNTERPARTY_QUESTION_KEY
@@ -41,6 +43,12 @@ from .questions import (
     GOODS_QUESTION_KEY,
     RECEIPT_QUESTION_KEY,
 )
+
+# Imported for annotations only. The schemas module imports this one, so a
+# runtime import here would close the circle; every function that builds one
+# takes it in locally, as the view below has always done.
+if TYPE_CHECKING:
+    from . import schemas as S
 
 #: What the classification card's readings, groups and decisions are filed under.
 #:
@@ -104,6 +112,27 @@ class Question:
         GroupDecision.REQUEST_INFORMATION,
         GroupDecision.DISREGARD,
     )
+    #: What the taxpayer would have to send for this question to be answerable
+    #: from a document rather than from a reading of a name.
+    #:
+    #: Declared here, by whoever wrote the question, for the same reason
+    #: :attr:`app.rules.registry.RuleSpec.evidence_hints` is declared on the
+    #: rules: it is a property of the question and not of any file. An auditor
+    #: who cannot tell what account 311101 is for needs the ledger behind it,
+    #: and that is true of every trial balance this platform will ever be
+    #: given - so the ask control states it instead of opening a list of every
+    #: document kind and leaving the auditor to work out which one.
+    #:
+    #: Never the document the question is already put to. Asking for the trial
+    #: balance in order to read the trial balance is a request a taxpayer
+    #: cannot act on, and this is what the auditor sends rather than what the
+    #: platform read.
+    #:
+    #: Empty is allowed and means nothing is claimed. The picker then behaves
+    #: as it always did, which is the correct answer for a question nobody has
+    #: said what would settle: a suggestion made up here would be the invented
+    #: basis rule 3 forbids, wearing a document's name.
+    settled_by: tuple[DocumentKind, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -433,6 +462,12 @@ def classification() -> ReadingCard:
                     "return, the VAT control accounts, what customers were billed, the stock "
                     "released, and the accounts the Article 50 question is put to"
                 ),
+                # The entries, not the trial balance. A trial balance states a
+                # name and two figures, and an account whose name does not say
+                # what it holds is answered by what was posted to it - which is
+                # the one document that settles it for any chart, in any
+                # language, rather than for the charts we happen to have seen.
+                settled_by=(DocumentKind.GENERAL_LEDGER,),
                 answers=_CLASSIFIED,
                 # Nothing to confirm as a finding and nothing to disregard. A
                 # classification is not an allegation about the taxpayer - it is
@@ -461,6 +496,9 @@ def rules() -> tuple[ReadingRule, ...]:
         population=populations.PURCHASES,
         feeds="PR-BLK-001, which raises the issue 'Purchases that may not be deductible'",
         answers=_SETTLE,
+        # The invoice says what was bought. A register line's description is
+        # what failed to settle it in the first place.
+        settled_by=(DocumentKind.PURCHASE_INVOICE,),
     )
     coherent = Question(
         key=COHERENCE_QUESTION_KEY,
@@ -468,6 +506,11 @@ def rules() -> tuple[ReadingRule, ...]:
         population=populations.PURCHASES,
         feeds="An observation against Article 49, with the lines to put to the taxpayer",
         answers=_COHERENT,
+        # Two, because the question is what the purchase was for and not only
+        # what it was: an invoice names the goods, and the engagement they were
+        # bought under is what connects them to a business that sells something
+        # else.
+        settled_by=(DocumentKind.PURCHASE_INVOICE, DocumentKind.CONTRACT),
         # No finding. The rule's own action is to raise an observation, and a
         # purchase that does not obviously relate to what a taxpayer sells has
         # an explanation more often than not - a new site, a line of business
@@ -483,6 +526,7 @@ def rules() -> tuple[ReadingRule, ...]:
         population=None,
         feeds="The fixed-asset comparison on the Reconciliation tab, and the stock ones beside it",
         answers=_GOODS,
+        settled_by=(DocumentKind.PURCHASE_INVOICE,),
         # No finding, because this answers nothing about tax. Machinery, raw
         # materials and goods for resale arrive through the same column and
         # belong against three different parts of the ledger; which one a line
@@ -543,6 +587,10 @@ def rules() -> tuple[ReadingRule, ...]:
             "balance names them and cannot say what is in them"
         ),
         decisions=(GroupDecision.REQUEST_INFORMATION, GroupDecision.DISREGARD),
+        # The ledger says what landed in the account and the invoices say what
+        # each of those was. The question is put to a name, so neither alone
+        # answers it.
+        settled_by=(DocumentKind.GENERAL_LEDGER, DocumentKind.PURCHASE_INVOICE),
     )
 
     return (
@@ -567,6 +615,9 @@ def rules() -> tuple[ReadingRule, ...]:
                     population=None,
                     feeds="The deposits-against-sales bridge on the Reconciliation tab",
                     answers=_DEPOSITS,
+                    # What the money was for. The statement is what is being
+                    # read and names only a payer and an amount.
+                    settled_by=(DocumentKind.SALES_INVOICE,),
                 ),
                 # The second question, and it is a question under rule 22 rather
                 # than a rule of its own because the schedule has twenty-seven
@@ -586,6 +637,7 @@ def rules() -> tuple[ReadingRule, ...]:
                         "the receipts from each under it"
                     ),
                     answers=_TRACED,
+                    settled_by=(DocumentKind.SALES_INVOICE, DocumentKind.CONTRACT),
                     # No finding. A receipt from a customer the register does not
                     # know needs an explanation, and the explanation is as often
                     # financing, a refund or a reimbursement as it is a sale
@@ -824,6 +876,7 @@ async def _cards(session, case_id, cards) -> list:
                         S.ReadingAnswer(value=a.value, label=a.label, effect=a.effect)
                         for a in question.answers
                     ],
+                    settled_by=_settles(question.settled_by),
                 )
             )
         found.append(
@@ -836,10 +889,27 @@ async def _cards(session, case_id, cards) -> list:
                 rule_text=rule.rule_text,
                 action=rule.action,
                 caveat=rule.caveat,
+                settled_by=_settles(
+                    tuple(kind for question in rule.questions for kind in question.settled_by)
+                ),
                 questions=asked,
             )
         )
     return found
+
+
+def _settles(kinds: Iterable[DocumentKind]) -> list[S.DocumentKindOption]:
+    """The declared documents, in the labels the rest of the platform uses.
+
+    Ordered as declared and de-duplicated, because a rule asking three
+    questions of one population names the same invoice three times and a
+    request listing it three times reads as though nobody checked.
+    """
+    from . import schemas as S  # noqa: PLC0415
+
+    return [
+        S.DocumentKindOption(value=kind, label=DOCUMENT_KIND_LABELS[kind]) for kind in dict.fromkeys(kinds)
+    ]
 
 
 def _bank_population(key: str) -> str:
