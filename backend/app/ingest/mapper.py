@@ -723,6 +723,55 @@ def header_at(rows: list[list[object]], index: int, kind: DocumentKind) -> list[
 _HEADERISH: frozenset[Resolution] = frozenset({Resolution.MATCHED, Resolution.PROFILE, Resolution.AMBIGUOUS})
 
 
+#: The score a row must reach before it is read as a header row at all.
+#:
+#: Two bound required fields. Named rather than written into the comparison
+#: because two callers now rest on it: the search for where a table starts, and
+#: the reading that has to notice where one ends.
+HEADER_FLOOR = 2.0
+
+
+def header_score(rows: list[list[object]], index: int, kind: DocumentKind) -> float:
+    """How well one row reads as this kind's header row. Zero where it does not.
+
+    Lifted out of the search below so that finding where a table begins and
+    noticing where the next one begins are the same judgement. They were not,
+    and a sheet carrying a second table under its own header row was read
+    straight through: the header row became a transaction, and the rows beneath
+    it were bound to the first table's columns, which they do not share.
+    """
+    required = set(required_fields(kind))
+    if not required or not 0 <= index < len(rows):
+        return 0.0
+
+    row = rows[index]
+    if not any(cell is not None and str(cell).strip() for cell in row):
+        return 0.0
+    # A row that is mostly numbers is data, however many headers it seems to
+    # match - which is how a first data row wins on a sheet with no header.
+    cells = [str(cell).strip() for cell in row if cell is not None and str(cell).strip()]
+    numeric = sum(1 for cell in cells if _looks_numeric(cell))
+    if cells and numeric / len(cells) > 0.5:
+        return 0.0
+
+    headers = header_at(rows, index, kind)
+    mapping = map_headers(headers, kind, header_row=index)
+    bound = mapping.by_field()
+    # Ambiguous counts. It cost whole documents: a statement carrying a
+    # transaction date beside a due date, or a description beside a memo
+    # field, scored zero on both of its required fields and was refused with
+    # "No header row could be identified" - when the header row was sitting
+    # there and the only open question was which of two columns to bind.
+    # The auditor has a screen for that question and never reached it.
+    hits = sum(1 for name in required if (b := bound.get(name)) and b.resolution in _HEADERISH)
+    others = sum(
+        1
+        for b in mapping.bindings
+        if b.field not in required and b.resolution in (Resolution.MATCHED, Resolution.PROFILE)
+    )
+    return hits + 0.01 * others
+
+
 def find_header_row(rows: list[list[object]], kind: DocumentKind, *, scan: int = HEADER_SCAN) -> int | None:
     """The row that binds the most of the schema, required fields first.
 
@@ -736,42 +785,13 @@ def find_header_row(rows: list[list[object]], kind: DocumentKind, *, scan: int =
     counting only the required fields would stop one row short and read every
     figure column as unbound.
     """
-    required = set(required_fields(kind))
-    if not required:
-        return None
-
     best_index, best_score = None, 0.0
-    for index, row in enumerate(rows[:scan]):
-        if not any(cell is not None and str(cell).strip() for cell in row):
-            continue
-        # A row that is mostly numbers is data, however many headers it seems to
-        # match - which is how a first data row wins on a sheet with no header.
-        cells = [str(cell).strip() for cell in row if cell is not None and str(cell).strip()]
-        numeric = sum(1 for cell in cells if _looks_numeric(cell))
-        if cells and numeric / len(cells) > 0.5:
-            continue
-
-        headers = header_at(rows, index, kind)
-        mapping = map_headers(headers, kind, header_row=index)
-        bound = mapping.by_field()
-        # Ambiguous counts. It cost whole documents: a statement carrying a
-        # transaction date beside a due date, or a description beside a memo
-        # field, scored zero on both of its required fields and was refused with
-        # "No header row could be identified" - when the header row was sitting
-        # there and the only open question was which of two columns to bind.
-        # The auditor has a screen for that question and never reached it.
-        hits = sum(1 for name in required if (b := bound.get(name)) and b.resolution in _HEADERISH)
-        others = sum(
-            1
-            for b in mapping.bindings
-            if b.field not in required and b.resolution in (Resolution.MATCHED, Resolution.PROFILE)
-        )
-
-        value = hits + 0.01 * others
+    for index in range(min(scan, len(rows))):
+        value = header_score(rows, index, kind)
         if value > best_score:
             best_index, best_score = index, value
 
-    return best_index if best_score >= 2 else None
+    return best_index if best_score >= HEADER_FLOOR else None
 
 
 def apply_confirmation(mapping: Mapping, choices: dict[str, int | None]) -> Mapping:

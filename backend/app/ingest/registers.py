@@ -102,6 +102,13 @@ class ParsedRegister:
     #: What the mapper bound, kept so the sheet can record it and an auditor can
     #: see - and change - which column became which field.
     mapping: object | None = None
+    #: The line where a second table begins, where the sheet carries one.
+    #:
+    #: Carried as a figure as well as in the skipped rows' reasons, because
+    #: "this sheet holds more than one table" is a fact about the file that
+    #: something has to be able to test, and reading it back out of prose is
+    #: not testing it.
+    second_table_row: int | None = None
 
     @property
     def invoice_count(self) -> int:
@@ -203,6 +210,7 @@ def from_table(table: ParsedTable) -> ParsedRegister:
         rows=rows,
         skipped=[SkippedRow(s.row_number, s.reason) for s in table.skipped],
         mapping=table.mapping,
+        second_table_row=table.second_table_row,
     )
 
 

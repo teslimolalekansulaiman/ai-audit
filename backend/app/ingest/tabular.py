@@ -27,7 +27,7 @@ from typing import Any
 from ..domain.documents import DocumentKind
 from ..domain.money import money, quantise
 from .canonical import CanonicalField, FieldType, mappable_fields
-from .mapper import Mapping, find_header_row, header_at, map_headers
+from .mapper import HEADER_FLOOR, Mapping, find_header_row, header_at, header_score, map_headers
 from .preamble import Preamble
 from .preamble import read as read_preamble
 from .workbook import is_blank_row, read_sheet, to_date, to_text
@@ -93,6 +93,14 @@ class ParsedTable:
     stated_totals: dict[str, Decimal] = field(default_factory=dict)
     #: Which line stated them, for a finding that has to point at it.
     stated_totals_row: int | None = None
+    #: The line where a second table begins, where the sheet carries one.
+    #:
+    #: Everything from there down is a different table under its own header and
+    #: is not this one's population. Recorded rather than only stopped at,
+    #: because rows this could not read are rows somebody has to be told about:
+    #: an absence that is visible is a limitation of the file, and a silent one
+    #: is a register reported as complete when part of the sheet was never read.
+    second_table_row: int | None = None
 
     @property
     def ok(self) -> bool:
@@ -118,6 +126,22 @@ def parse_table(
     """Reads one sheet of one document type. Never raises for bad content."""
     sheet, rows = read_sheet(data, sheet_name)
     return parse_rows(rows, kind, sheet_name=sheet, profile=profile)
+
+
+def _header_words(rows: list[list[object]], index: int) -> tuple[str, ...]:
+    """One row's cells as words, for telling one header row from another.
+
+    Compared rather than scored. Two rows may both read as headers and mean
+    different things: the same columns again is an export repeating its header
+    down the page, and different columns are a different table.
+    """
+    if not 0 <= index < len(rows):
+        return ()
+    return tuple(
+        " ".join(str(cell).split()).casefold()
+        for cell in rows[index]
+        if cell is not None and str(cell).strip()
+    )
 
 
 def parse_rows(
@@ -172,6 +196,8 @@ def parse_rows(
     skipped: list[SkippedRow] = []
     stated_totals: dict[str, Decimal] = {}
     stated_row: int | None = None
+    second_table: int | None = None
+    own_header = _header_words(rows, header_index)
 
     for offset, row in enumerate(rows[header_index + 1 :], start=header_index + 2):
         if is_blank_row(row):
@@ -180,6 +206,30 @@ def parse_rows(
         cells = {name: _cell(row, index) for name, index in columns.items()}
         has_money = any(money(cells.get(name)) is not None for name in money_fields)
         has_identity = any(to_text(cells.get(name)) for name in identity)
+
+        # A row carrying no figure in any money column, that reads as a header
+        # row, is where this table ends or where its own header repeats.
+        #
+        # The money is the guard and it is doing the heavy lifting. Scoring
+        # alone would put every register one unlucky row from being truncated:
+        # a line of mostly words can bind enough of a schema to read as a
+        # header, and a reading that stopped there would drop the rest of the
+        # population and report what was left as the whole of it. A transaction
+        # states an amount. Nothing that states one is tested here at all.
+        #
+        # And it is why `_not_a_record` below cannot do this job: the row that
+        # prompted all of this has an identifying reference - the words
+        # "invoice number", in Arabic - and no amounts, which is a record as
+        # far as that function is concerned.
+        if not has_money and header_score(rows, offset - 1, kind) >= HEADER_FLOOR:
+            # The same columns again is an export repeating its header down the
+            # page, and the rows after it are still this table. Different
+            # columns are a different table, and they are not.
+            if _header_words(rows, offset - 1) == own_header:
+                skipped.append(SkippedRow(offset, "The header row, repeated further down the sheet."))
+                continue
+            second_table = offset
+            break
 
         reason = _not_a_record(row, cells, identity, has_money=has_money, has_identity=has_identity)
         if reason:
@@ -210,6 +260,20 @@ def parse_rows(
 
         parsed.append(TableRow(row_number=offset, values=values, raw=raw))
 
+    if second_table is not None:
+        # Named one by one rather than counted, because the auditor's question
+        # is which rows were not read, and a count cannot answer it.
+        for index in range(second_table - 1, len(rows)):
+            if is_blank_row(rows[index]):
+                continue
+            skipped.append(
+                SkippedRow(
+                    index + 1,
+                    f"Below a second header row at line {second_table}. This sheet carries more "
+                    "than one table, and these rows belong to the one this reading did not take.",
+                )
+            )
+
     totals = _totals_row(parsed, schema)
     if totals is not None:
         parsed.pop()
@@ -237,6 +301,7 @@ def parse_rows(
         preamble=preamble,
         stated_totals=stated_totals,
         stated_totals_row=stated_row,
+        second_table_row=second_table,
     )
 
 
