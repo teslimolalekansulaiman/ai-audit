@@ -22,7 +22,7 @@ from ..engine import Failure, Outcome, failures, not_run, passed
 from ..narrative import extract
 from ..registry import RegisterView, RowView, RuleContext, repeated
 from ..rulebook import SpecRule, implements
-from ..series import spans_a_sequence
+from ..series import numeric_stem, spans_a_sequence
 from .support import described, money_or_zero
 
 #: An invoice number as a series prefix and a running number. A register mixes
@@ -38,10 +38,15 @@ def seq_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
     if view is None:
         return not_run("No sales register has been attached.")
 
+    # An invoice number belongs to a numbering, not to a file. Exports are
+    # issued from the same sequence as domestic sales and kept in a schedule of
+    # their own, so a gap in one is routinely an invoice sitting in the other.
+    listed = ctx.register(DatasetKind.TAXPAYER_EXPORTS)
+
     found = []
     evaluated = 0
     unreadable = 0
-    for prefix, numbers in _series(view).items():
+    for prefix, numbers in _series(view, listed).items():
         ordered = sorted(numbers)
         if len(ordered) < 2:
             continue
@@ -81,7 +86,30 @@ def seq_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
     # not read is a limit on what a clean answer covers, and one that is not
     # stated reads as a series with no gaps in it.
     extra = {"series_not_a_sequence": str(unreadable)} if unreadable else {}
+    extra["populations_read"] = "sales register" + (" and export listing" if listed else "")
+
+    # A gap is only absent if everywhere it could be has been looked at. A
+    # return declaring exports with no listing to go with them leaves one of
+    # the places these invoices live unopened, and a number missing from the
+    # sales register may be sitting in it. The gaps are still reported - they
+    # are real about the file read - and what they are not is established.
+    if found and _exports_unaccounted(ctx, listed):
+        return not_run(
+            f"{len(found)} gap(s) were found in the numbering, and the return declares exports "
+            "with no export schedule attached. Exports are issued from the same sequence and "
+            "kept apart, so a number absent here may be on a schedule nobody has sent: the gaps "
+            "cannot be called missing invoices until it arrives.",
+            "taxpayer_exports",
+        )
     return failures(found, evaluated, **extra)
+
+
+def _exports_unaccounted(ctx: RuleContext, listed: RegisterView | None) -> bool:
+    """Whether exports were declared and the schedule holding them is absent."""
+    if listed is not None:
+        return False
+    declared = ctx.vat_return()
+    return declared is not None and bool(declared.amount("exports"))
 
 
 @implements("SEQ-002", fault="Invoice number reset or reused")
@@ -468,14 +496,37 @@ def _parse_reference(reference: str | None) -> tuple[str, int] | None:
     return match.group("prefix"), int(match.group("number"))
 
 
-def _series(view: RegisterView) -> dict[str, set[int]]:
-    """The numbers present in each series."""
+def _series(*views: RegisterView) -> dict[str, set[int]]:
+    """The numbers present in each series, across every population given.
+
+    More than one view because an invoice number belongs to a numbering, not to
+    a file. A taxpayer issuing domestic sales and exports from one sequence
+    keeps them in two schedules, and reading either alone reports every invoice
+    in the other as absent. On the register this was written against the sales
+    file skips 250300030 and the export listing holds it: a High finding put to
+    a taxpayer who issued the invoice and filed it where it belonged.
+
+    A series whose numbers do not run as one sequence is split again on the
+    leading digits that name it, where they do. See :func:`numeric_stem`.
+    """
     found: dict[str, set[int]] = defaultdict(set)
-    for row in view.rows:
-        parsed = _parse_reference(row.invoice_number)
-        if parsed is not None:
-            found[parsed[0]].add(parsed[1])
-    return found
+    for view in views:
+        if view is None:
+            continue
+        for row in view.rows:
+            parsed = _parse_reference(row.invoice_number)
+            if parsed is not None:
+                found[parsed[0]].add(parsed[1])
+
+    split: dict[str, set[int]] = {}
+    for prefix, numbers in found.items():
+        stem = numeric_stem(numbers)
+        if stem is None:
+            split[prefix] = numbers
+            continue
+        for number in numbers:
+            split.setdefault(f"{prefix}{str(number)[:stem]}", set()).add(number)
+    return split
 
 
 def _gaps(ordered: list[int]) -> list[tuple[int, int]]:
