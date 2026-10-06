@@ -33,6 +33,7 @@ from decimal import Decimal
 from enum import StrEnum
 
 from ..domain.documents import DocumentKind
+from ..domain.ksa import VAT_LENGTH
 from ..domain.vat_return import BOXES_BY_KEY, VAT_BOXES
 from ..investigation.enums import DatasetKind
 from .registry import RegisterView, RuleContext
@@ -47,9 +48,22 @@ _REGISTERS: dict[DatasetKind, DocumentKind] = {
 #: about a handful of rows - and a handful of rows is what the rules are for.
 PREVALENT = 0.8
 
-#: A KSA VAT registration number is fifteen digits. Anything this short is not
-#: a truncation, it is a substitution.
-PLACEHOLDER_LENGTH = 5
+#: An identifier with at most this many digits was substituted, not damaged.
+#:
+#: Derived from the registration number rather than chosen, because the
+#: question is how far a value sits from the thing it claims to be. A KSA VAT
+#: number is fifteen digits and a TIN is ten; a mistyped or truncated one lands
+#: near that, and a value missing more than half its digits is not a damaged
+#: identifier but a different value standing in for one.
+#:
+#: It was five, tested strictly - which read as "1, 2, 3", the placeholders the
+#: observation was first written against. The commonest substitution in real
+#: exports is not that: it is a five-digit code that looks like an identifier,
+#: and the test missed it by one character. On the register that prompted this,
+#: every one of the sixty-four supplier identifiers was five digits long, the
+#: observation did not fire at all, and the input tax rule reported the whole
+#: of a 225,127.46 claim as unsupported because the file had been scrubbed.
+PLACEHOLDER_LENGTH = VAT_LENGTH // 2
 
 #: Enough rows for a proportion to mean something.
 ENOUGH = 5
@@ -380,11 +394,11 @@ def _anonymised(view: RegisterView, document: DocumentKind) -> DocumentObservati
     stated = [r for r in view.rows if r.counterparty_tax_id]
     named = [r for r in view.rows if r.counterparty_name]
 
-    scrubbed_ids = [r for r in stated if len(str(r.counterparty_tax_id).strip()) < PLACEHOLDER_LENGTH]
+    scrubbed_ids = [r for r in stated if len(str(r.counterparty_tax_id).strip()) <= PLACEHOLDER_LENGTH]
+    names = [str(r.counterparty_name).strip() for r in named]
     scrubbed_names = [r for r in named if _is_code(str(r.counterparty_name).strip())]
     ids = [str(r.counterparty_tax_id).strip() for r in stated]
     short_ids = [str(r.counterparty_tax_id).strip() for r in scrubbed_ids]
-    names = [str(r.counterparty_name).strip() for r in named]
     code_names = [str(r.counterparty_name).strip() for r in scrubbed_names]
 
     id_share = len(short_ids) / len(ids) if ids else 0.0
@@ -406,9 +420,9 @@ def _anonymised(view: RegisterView, document: DocumentKind) -> DocumentObservati
     signals = []
     if id_share >= PREVALENT:
         signals.append(
-            f"{len(short_ids)} of {len(ids)} counterparty tax identifiers are under "
-            f"{PLACEHOLDER_LENGTH} characters"
-            + (f", running {numeric[0]} to {numeric[-1]}" if sequential else "")
+            f"{len(short_ids)} of {len(ids)} counterparty tax identifiers carry "
+            f"{PLACEHOLDER_LENGTH} digits or fewer, against the {VAT_LENGTH} a registration "
+            "number has" + (f", running {numeric[0]} to {numeric[-1]}" if sequential else "")
         )
     if name_share >= PREVALENT:
         signals.append(f"{len(code_names)} of {len(names)} counterparty names are one- or two-letter codes")
