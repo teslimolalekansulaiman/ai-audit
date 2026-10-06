@@ -691,12 +691,27 @@ class ReconciliationItem(Base):
     category: Mapped[ExplanationCategory] = mapped_column(
         SAEnum(ExplanationCategory, name="explanation_category"), nullable=False
     )
-    label: Mapped[str] = mapped_column(String(255), nullable=False)
+    #: What this line of the bridge is, and where the figure behind it came
+    #: from. Both are composed sentences with the file's own values in them -
+    #: an account count, a quantity, a total carried through to two decimals -
+    #: so neither has a length anyone can bound in advance.
+    #:
+    #: Text for the reason the two source columns on the reconciliation itself
+    #: are: at 160 characters a sentence overflows as a failed round rather
+    #: than as a truncated sentence, and takes the whole investigation down
+    #: with it. That was fixed there and left here, and the next composed item
+    #: found the same edge - 168 characters of "exports the return declares and
+    #: the register does not carry, supported by the taxpayer's listing of 8
+    #: lines totalling ..." - and stopped a round part-way through.
+    #:
+    #: Truncating instead would cut mid-word and lose the figure at the end,
+    #: which is the half an auditor reads.
+    label: Mapped[str] = mapped_column(Text, nullable=False)
     amount: Mapped[Decimal] = _money(nullable=False)
     classified_by: Mapped[ClassifiedBy] = mapped_column(
         SAEnum(ClassifiedBy, name="classified_by"), nullable=False
     )
-    source: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    source: Mapped[str] = mapped_column(Text, nullable=False, default="")
     note: Mapped[str] = mapped_column(Text, nullable=False, default="")
 
 

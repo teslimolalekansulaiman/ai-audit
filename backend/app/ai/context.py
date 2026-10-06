@@ -1103,8 +1103,17 @@ async def _requests(
                 due_at=record.due_at,
                 items_total=len(record.items),
                 items_outstanding=len(outstanding),
+                # The document kinds still outstanding, and only those. An
+                # information ask names no document - a question about the Q3
+                # transfer is not a file - so it contributes nothing to this
+                # set rather than a None that has no `.value` to sort on. Read
+                # unconditionally, one question on a case took the whole panel
+                # down with an AttributeError.
                 outstanding_kinds=tuple(
-                    sorted({item.document_kind for item in outstanding}, key=lambda k: k.value)
+                    sorted(
+                        {item.document_kind for item in outstanding if item.document_kind is not None},
+                        key=lambda k: k.value,
+                    )
                 ),
             )
         )
