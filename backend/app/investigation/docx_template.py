@@ -35,8 +35,97 @@ def _paragraphs(cell: ET.Element) -> list[str]:
     return [line for line in out if line]
 
 
-def _is_bold(cell: ET.Element) -> bool:
-    return cell.find(".//w:b", NS) is not None
+#: Word's way of writing a toggle off. Anything else, including no value at
+#: all, is on - `<w:b/>` is the usual spelling of bold.
+_OFF = {"0", "false", "off"}
+
+
+def _on(element: ET.Element | None) -> bool | None:
+    """Whether a toggle is on, off, or unstated and left to be inherited."""
+    if element is None:
+        return None
+    return element.get(f"{{{W}}}val", "true").lower() not in _OFF
+
+
+def _declared_bold(properties: ET.Element | None) -> bool | None:
+    if properties is None:
+        return None
+    return _on(properties.find("w:b", NS))
+
+
+def bold_styles(styles_xml: bytes | None) -> frozenset[str]:
+    """The named styles whose text is bold, resolved through what they are based on.
+
+    A template may bold its section headings by selecting the words and
+    pressing B, or by applying a style that is bold - "Heading 1", or one the
+    department defined. Both are ordinary Word, the document looks identical,
+    and only the first used to be recognised. A template built the second way
+    produced no sections at all.
+
+    Inheritance is followed and a style may turn bold back off: one based on a
+    bold style and declaring `<w:b w:val="0"/>` is not bold, and reading it as
+    bold would make every field under it look like a heading.
+    """
+    if not styles_xml:
+        return frozenset()
+    try:
+        root = ET.fromstring(styles_xml)
+    except ET.ParseError:
+        # A styles part we cannot read is one we claim nothing about, rather
+        # than a reason to refuse the template: direct bold still works.
+        return frozenset()
+
+    declared: dict[str, bool | None] = {}
+    parents: dict[str, str] = {}
+    for style in root.findall("w:style", NS):
+        name = style.get(f"{{{W}}}styleId")
+        if not name:
+            continue
+        declared[name] = _declared_bold(style.find("w:rPr", NS))
+        based_on = style.find("w:basedOn", NS)
+        if based_on is not None and based_on.get(f"{{{W}}}val"):
+            parents[name] = based_on.get(f"{{{W}}}val")
+
+    def resolve(name: str, seen: frozenset[str]) -> bool:
+        # A basedOn cycle is malformed and must not hang the parse.
+        if name in seen:
+            return False
+        own = declared.get(name)
+        if own is not None:
+            return own
+        parent = parents.get(name)
+        return resolve(parent, seen | {name}) if parent else False
+
+    return frozenset(name for name in declared if resolve(name, frozenset()))
+
+
+def _is_bold(cell: ET.Element, styles: frozenset[str] = frozenset()) -> bool:
+    """Whether this cell's text is bold, however the template said so.
+
+    Only runs that carry text count. A bold paragraph mark in an empty cell
+    describes a mark, not a heading, and reading one as a heading turned a
+    field into a section that then swallowed the fields below it.
+    """
+    for paragraph in cell.findall("w:p", NS):
+        from_style = paragraph.find("w:pPr", NS)
+        from_style = from_style.find("w:pStyle", NS) if from_style is not None else None
+        paragraph_bold = (from_style.get(f"{{{W}}}val", "") in styles) if from_style is not None else False
+
+        for run in paragraph.findall("w:r", NS):
+            if not "".join(node.text or "" for node in run.iter(f"{{{W}}}t")).strip():
+                continue
+            properties = run.find("w:rPr", NS)
+            direct = _declared_bold(properties)
+            if direct is not None:
+                if direct:
+                    return True
+                continue  # bold explicitly off on this run
+            character_style = properties.find("w:rStyle", NS) if properties is not None else None
+            if character_style is not None and character_style.get(f"{{{W}}}val", "") in styles:
+                return True
+            if paragraph_bold:
+                return True
+    return False
 
 
 def slug(label: str) -> str:
@@ -52,7 +141,7 @@ def normalise(label: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9]+", " ", text.lower()).split())
 
 
-def walk(table: ET.Element):
+def walk(table: ET.Element, styles: frozenset[str] = frozenset()):
     """Yields (row, kind, label) for every row, so parsing and filling agree.
 
     ``kind`` is "title", "section", "field" or "spacer". Both reading a template
@@ -69,7 +158,7 @@ def walk(table: ET.Element):
             yield row, "spacer", ""
             continue
         label = left[0].rstrip(":").strip()
-        if _is_bold(cells[0]):
+        if _is_bold(cells[0], styles):
             if not seen_title:
                 seen_title = True
                 yield row, "title", label
@@ -112,14 +201,53 @@ def fill(template: bytes, values: dict[str, str]) -> bytes:
     filled, not a document of our own that happens to look similar. A field with
     no value keeps whatever the template had there - usually its list of options
     - so an unfilled row still reads as the template intended.
+
+    **A value that names no row is refused, never dropped.**
+    Values are matched to rows by label, so a draft built against one structure
+    and written into another loses every value the two do not share - and what
+    comes back is a complete-looking Word document with the answers missing.
+    It happened by the quietest route available: a template whose headings
+    this could not read parsed into no sections, the report was drafted
+    against the built-in fallback structure instead, and the download
+    succeeded. An auditor would have had to read the whole document against
+    the screen to notice, and the one thing a report is for is not having to.
+
+    The test is exact rather than a proportion, because a proportion is a
+    threshold somebody has to defend. A draft built against this template
+    places all of its values by construction; one value that cannot be placed
+    means the draft and the document disagree about what the fields are, and
+    the size of the disagreement is not the point. The fallback structure and
+    the supplied template share two labels out of thirty-four - enough that
+    "they have nothing in common" would have passed it through and written a
+    report carrying two answers.
+
+    Re-drafting is one press. A statutory document that quietly says less than
+    the screen it was approved on is not recoverable at all.
     """
     with zipfile.ZipFile(io.BytesIO(template)) as archive:
         names = archive.namelist()
         contents = {name: archive.read(name) for name in names}
 
     original = contents["word/document.xml"]
+    styles = bold_styles(contents.get("word/styles.xml"))
     root, table = _table_of(original)
-    for row, kind, label in walk(table):
+
+    offered = {slug(label) for _, kind, label in walk(table, styles) if kind == "field"}
+    # Only values with something in them. A blank one would be written nowhere
+    # either way, so an obsolete key carrying nothing costs the auditor nothing.
+    unplaceable = sorted(key for key, value in values.items() if value and key not in offered)
+    if unplaceable:
+        shown = ", ".join(unplaceable[:3])
+        rest = f", and {len(unplaceable) - 3} other(s)" if len(unplaceable) > 3 else ""
+        raise TemplateError(
+            f"{len(unplaceable)} value(s) in this draft name no field of the template on file "
+            f"({shown}{rest}), so the document would be handed over with those answers missing. "
+            "The draft was built against a different structure - either the template was replaced "
+            "after it was drafted, or it could not be read when the draft was made. Re-draft the "
+            "report to rebuild it against the template now on file."
+        )
+
+    for row, kind, label in walk(table, styles):
         if kind != "field":
             continue
         value = values.get(slug(label))
@@ -254,9 +382,14 @@ def parse(data: bytes, *, sources: dict[str, str] | None = None) -> tuple[str, l
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             xml = archive.read("word/document.xml")
+            # Optional: a template with no styles part still parses, on direct
+            # bold alone, which is how every template read before this.
+            held = set(archive.namelist())
+            styles_xml = archive.read("word/styles.xml") if "word/styles.xml" in held else None
     except (zipfile.BadZipFile, KeyError) as error:
         raise TemplateError("That file is not a readable Word document.") from error
 
+    styles = bold_styles(styles_xml)
     _, table = _table_of(xml)
     title = ""
     sections: list[dict] = []
@@ -275,7 +408,7 @@ def parse(data: bytes, *, sources: dict[str, str] | None = None) -> tuple[str, l
         label = left[0].rstrip(":").strip()
         guidance = " ".join(left[1:]).strip()
 
-        if _is_bold(cells[0]):
+        if _is_bold(cells[0], styles):
             if not title:
                 title = label
                 continue
