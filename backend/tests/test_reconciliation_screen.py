@@ -47,7 +47,7 @@ from app.investigation.service import (
     _unlocks,
     _verdict,
 )
-from app.investigation.shapes import SHAPES, Stored, shapes_for
+from app.investigation.shapes import SHAPES, Stored, edge_kinds, shapes_for
 from app.rules.recon_catalogue import Blocker, spec_for
 from app.rules.triangle import SourceKey
 
@@ -306,8 +306,12 @@ class TestTheShapesASideMakes:
         """An edge with no comparison behind it is a line drawn to make the
         picture look complete."""
         for shape in SHAPES:
-            for _, _, kind in shape.edges:
-                assert spec_for(kind) is not None, kind
+            for _, _, kinds in shape.edges:
+                # An edge may name one comparison or several, where a file may
+                # not support the strongest. Every one of them still has to be
+                # a comparison the catalogue describes.
+                for kind in edge_kinds(kinds):
+                    assert spec_for(kind) is not None, kind
 
     def test_every_edge_joins_two_of_the_shapes_own_points(self):
         for shape in SHAPES:

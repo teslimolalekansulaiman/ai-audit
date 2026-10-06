@@ -205,9 +205,10 @@ class TestTheMeasurementSet:
         # The figure moves whenever a check is added with a basis declared, and
         # it is pinned rather than derived so that a check losing its basis
         # silently - which would shrink the benchmark and raise the score -
-        # fails here instead. 53 since the books gained a comparison against
-        # the return itself rather than against the sales register.
-        assert len(cases) == len(checks.with_declared_basis()) == 53
+        # fails here instead. 54 since the border gained a comparison for the
+        # files whose customs extract states no tax, where the two regimes
+        # cannot be told apart and both regime comparisons decline.
+        assert len(cases) == len(checks.with_declared_basis()) == 54
         assert all(case.expected for case in cases), "a case with no expectation measures nothing"
 
     def test_a_rule_the_schedule_left_blank_is_excluded_not_scored_as_silence(self):

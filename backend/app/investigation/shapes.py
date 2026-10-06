@@ -317,6 +317,20 @@ def _fork(split: Split, held: set[DatasetKind], stored: dict[ReconciliationKind,
     )
 
 
+def edge_kinds(
+    kinds: ReconciliationKind | tuple[ReconciliationKind, ...],
+) -> tuple[ReconciliationKind, ...]:
+    """Every comparison an edge will accept, strongest first.
+
+    One definition, because an edge may name one basis or several and both the
+    drawing below and anything checking that each edge has a comparison behind
+    it have to read the same thing. Two readings of that is how an edge with no
+    catalogue entry gets drawn - a line that only makes the picture look
+    complete.
+    """
+    return (kinds,) if isinstance(kinds, ReconciliationKind) else tuple(kinds)
+
+
 def _preferred(
     kinds: ReconciliationKind | tuple[ReconciliationKind, ...],
     stored: dict[ReconciliationKind, Stored],
@@ -327,7 +341,7 @@ def _preferred(
     expects: where nothing was drawn, the reason reported is the preferred
     comparison's, not whichever alternative happened to be listed last.
     """
-    wanted = (kinds,) if isinstance(kinds, ReconciliationKind) else kinds
+    wanted = edge_kinds(kinds)
     for kind in wanted:
         found = stored.get(kind)
         if found is not None and found.unexplained is not None:
