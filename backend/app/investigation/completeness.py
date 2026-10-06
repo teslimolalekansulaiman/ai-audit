@@ -58,7 +58,7 @@ from __future__ import annotations
 import re
 import uuid
 from collections import Counter
-from collections.abc import Container, Sequence
+from collections.abc import Container, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
@@ -205,6 +205,12 @@ class GapCode(StrEnum):
     #: Measured against the schema rather than against a blank template, so it
     #: reaches the files nobody sent a template for - which is most of them.
     FIELDS_NOT_FOUND = "FIELDS_NOT_FOUND"
+    #: A worksheet came back on a schedule that no sheet we sent accounts for.
+    #:
+    #: The mirror of SHEET_NOT_RETURNED. Not a shortfall: the taxpayer filled in
+    #: the schedule and put something else beside it, which is ordinary, and the
+    #: auditor decides whether it bears on anything.
+    SHEET_ADDED = "SHEET_ADDED"
     #: The sheet carries more than one table, and only the first was read.
     #:
     #: The shape comparison beside this one reads a header band and cannot see
@@ -237,12 +243,13 @@ DECLARES: tuple[DeclaredCheck, ...] = (
         name="Returned in a different shape from the one sent",
         what_is_checked=(
             "Sheets and column headers of a returned workbook against the blank template that "
-            "went out with the request."
+            "went out with the request, in both directions - what we sent that did not come "
+            "back, and what came back that we did not send."
         ),
         means=(
             "Columns removed or a sheet missing mean the schedule came back narrower than it "
-            "was asked for. A renamed tab, a reordered column or an added column are reported "
-            "and are not shortfalls: the schedule came back whole."
+            "was asked for. A renamed tab, a reordered column, an added column or an added "
+            "worksheet are reported and are not shortfalls: the schedule came back whole."
         ),
         settled_by=("The schedule again, on the template that was sent",),
     ),
@@ -1023,9 +1030,11 @@ async def _dataset_gaps(
 ) -> tuple[list[Gap], set[str]]:
     """What the parse says about each attached file, as differences.
 
-    Two comparisons, both drawn off the parse because the parse is the only
-    thing that opens the whole sheet: the columns it could not bind, and the
-    point at which it stopped reading.
+    Three comparisons, all drawn off the parse because the parse is the only
+    thing that opens the whole sheet: the canonical columns it could not bind,
+    the file's own columns it does not read, and the point at which it stopped
+    reading. Between them they are the structural claim a document with no
+    blank schedule behind it can carry, which is most documents on most cases.
 
     Read off the dataset rather than recomputed. The mapper already records
     what it could not bind when it parses, and a second opinion here would
@@ -1090,6 +1099,39 @@ async def _dataset_gaps(
                         f"{name} · {sheet}, from line {line}" if name else f"{sheet}, from line {line}"
                         for name, sheet, line in cut
                     ),
+                    ask_key=item.key if item is not None else "",
+                )
+            )
+
+        # Columns the file carries that no canonical field was bound to. The
+        # template comparison already says this where a blank workbook went out,
+        # and says it better - against what the taxpayer was actually given - so
+        # this speaks only where that one could not. Saying it twice would put
+        # one fact on a screen as two differences.
+        #
+        # Reported and never a shortfall, on the same reasoning COLUMNS_ADDED
+        # carries there: a file with more in it than the analysis reads has not
+        # come back short, and an export that carries a cost centre and a
+        # running total is every export. What makes it worth a line is that
+        # "has the columns needed" is a statement about the columns needed, and
+        # an auditor reading it has no way to tell a file that matches the
+        # schema from a file that matches it and has four more columns of
+        # something nobody has looked at.
+        spare = [str(header) for header in (dataset.unmapped_columns or []) if str(header).strip()]
+        if spare and (item is None or item.shape_basis is not ShapeBasis.TEMPLATE):
+            gaps.append(
+                Gap(
+                    code=GapCode.COLUMNS_ADDED,
+                    headline=(
+                        f"{_label(kind)}: {len(spare)} column(s) in the file are not read by the analysis"
+                    ),
+                    detail=(
+                        "Measured against the columns the analysis reads, because no blank "
+                        "schedule went out for this one. Not a shortfall - the file carries more "
+                        "than the engine needs, and what is in them has not been assessed."
+                    ),
+                    document_kind=kind,
+                    evidence=tuple(spare),
                     ask_key=item.key if item is not None else "",
                 )
             )
@@ -1292,6 +1334,10 @@ def _template_gaps(
     # went out as "Sheet1" would otherwise both pair to the first arrival, and
     # the second arrival - compared against nothing - reads as not checked.
     claimed: set[tuple[str, str]] = set()
+    # {filename: the template ask it answered}. Kept because a sheet added to a
+    # returned schedule belongs to the ask that schedule answers, and without
+    # it the difference would be raised against nothing an auditor can act on.
+    answering: dict[str, str] = {}
     for document, subject in templates:
         try:
             shapes = _shapes(document)
@@ -1338,6 +1384,9 @@ def _template_gaps(
                 )
             )
 
+        for filename in answered:
+            answering.setdefault(filename, key)
+
         asked.append(
             Asked(
                 source=AskSource.TEMPLATE,
@@ -1351,7 +1400,62 @@ def _template_gaps(
             )
         )
         gaps.extend(mine)
+
+    gaps.extend(_sheets_added(returned, claimed, answering))
     return gaps, asked, read, unreadable
+
+
+def _sheets_added(
+    returned: Sequence[tuple[str, SheetShape]],
+    claimed: Container[tuple[str, str]],
+    answering: Mapping[str, str],
+) -> list[Gap]:
+    """Worksheets on a returned schedule that answer no sheet we sent.
+
+    The mirror of SHEET_NOT_RETURNED, and for a long time it did not exist.
+    ``claimed`` was a local variable of the pairing loop, thrown away at the
+    end of it, so a returned sheet that paired with no template was simply
+    never looked at again - and a taxpayer who filled in the schedule and added
+    a summary tab, a workings tab or a second quarter beside it changed the
+    structure of the file in a way the screen reported nowhere.
+
+    Narrowed to files that answered a schedule, which is what ``answering``
+    holds. Every other received sheet belongs to a document nobody sent a
+    template for, and calling it an addition would report a bank statement as
+    an unexpected worksheet on a sales register.
+
+    Run after the whole loop rather than inside it, because two schedules may
+    be answered by one workbook: a sheet claimed by the second template is
+    unclaimed from where the first one stands, and reporting from inside the
+    loop would call it added on the strength of not having got there yet.
+
+    Reported and never a shortfall. A taxpayer who sends more than was asked
+    for has not come back short, and the auditor decides whether it bears on
+    anything - which is the same judgement COLUMNS_ADDED leaves them.
+    """
+    extra: dict[str, list[str]] = {}
+    for filename, shape in returned:
+        if filename not in answering or (filename, shape.sheet_name) in claimed:
+            continue
+        extra.setdefault(filename, []).append(shape.sheet_name)
+
+    # One difference per schedule naming every sheet, not one per sheet: what
+    # happened is that this workbook came back with more in it, once.
+    return [
+        Gap(
+            code=GapCode.SHEET_ADDED,
+            headline=(
+                f"{filename} came back with {len(sheets)} worksheet(s) the schedule we sent did not have"
+            ),
+            detail=(
+                "Matched to the schedule by its other sheets. These carry no sheet we sent and "
+                "nothing has been read out of them against this ask."
+            ),
+            evidence=tuple(sheets),
+            ask_key=answering[filename],
+        )
+        for filename, sheets in extra.items()
+    ]
 
 
 def _unasked(asked: Sequence[Asked], arrivals: Sequence[Arrival]) -> list[Gap]:
@@ -1631,7 +1735,13 @@ async def assess(session: AsyncSession, case_id: uuid.UUID) -> Completeness:
         else item
         for item in asked
     ]
-    short_of_schema = {gap.ask_key for gap in schema_gaps if gap.ask_key}
+    # Only the differences that mean the file is not whole, which is the same
+    # test `_template_gaps` applies - not every difference this draws. A file
+    # carrying four columns the analysis does not read has come back with more
+    # in it than was needed, and marking that ask INCOMPLETE would put it in the
+    # chase letter as a shortfall and ask the taxpayer to resupply a file that
+    # was never short.
+    short_of_schema = {gap.ask_key for gap in schema_gaps if gap.ask_key and gap.code in _INCOMPLETE_CODES}
     if short_of_schema:
         # The word an auditor reads and the gap it came from must not drift,
         # which is why `incomplete` is carried on the ask rather than worked

@@ -353,6 +353,7 @@ function BasisLine({ view }: { view: CompletenessView }) {
 const SHAPE_CODES = new Set([
   'COLUMNS_REMOVED', 'COLUMNS_ADDED', 'COLUMNS_REORDERED', 'SHEET_RENAMED',
   'SHEET_NOT_RETURNED', 'TEMPLATE_NOT_RETURNED', 'FIELDS_NOT_FOUND', 'SECOND_TABLE',
+  'SHEET_ADDED',
 ])
 
 type ShapeTone = 'clean' | 'changed' | 'short' | 'gone' | 'unchecked' | 'none'
@@ -374,6 +375,7 @@ const GAP_LABELS: Record<string, string> = {
   WRONG_KIND: 'Not the document asked for',
   FIELDS_NOT_FOUND: 'Columns the analysis needs are missing',
   SECOND_TABLE: 'A second table below, not read',
+  SHEET_ADDED: 'Worksheets added',
 }
 
 const SHAPE_TONE: Record<ShapeTone, string> = {
@@ -441,6 +443,16 @@ function shapeOf(item: AskedItem, gaps: CompletenessGap[]): ShapeCell {
   }
   if (mine.some((gap) => gap.code === 'SHEET_NOT_RETURNED')) {
     return { tone: 'short', label: 'Sheet not returned' }
+  }
+  const spare = mine.find((gap) => gap.code === 'COLUMNS_ADDED')
+  if (spare && item.shapeBasis !== 'TEMPLATE') {
+    // Against the schema rather than a schedule, so "added" is the wrong word -
+    // nothing was sent for it to have been added to. What is true is that the
+    // file carries columns nobody has looked at.
+    return {
+      tone: 'changed',
+      label: `${spare.evidence.length} ${plural(spare.evidence.length, 'column')} not read`,
+    }
   }
   if (mine.length) {
     return { tone: 'changed', label: GAP_LABELS[mine[0].code] ?? 'Changed' }

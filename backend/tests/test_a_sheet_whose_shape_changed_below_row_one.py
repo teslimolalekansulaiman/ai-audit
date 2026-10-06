@@ -13,10 +13,23 @@ already knows where it stopped. So the second table is raised as a difference
 of its own, off the dataset, and the ask it belongs to goes incomplete - which
 is rule 2 of this codebase applied to the screen rather than to a rule: a check
 that looked at one row never reports that the sheet is unchanged.
+
+Looking for the class of it rather than the file turned up two more silences,
+and they are here too. A worksheet *added* to a schedule was reported nowhere:
+the set recording which returned sheets answered a template was a local
+variable of the pairing loop, discarded at the end of it, so SHEET_NOT_RETURNED
+had no mirror. And a document no blank schedule went out for - which is most
+documents on most cases - said nothing at all about the columns it carried that
+the analysis does not read, although the parse records them.
+
+The three together are what "the taxpayer changed the structure of this file"
+can mean, and each is reported as the claim it actually is: rows nothing read
+leave the ask incomplete, more in the file than was asked for does not.
 """
 
 import pathlib
 import uuid
+from dataclasses import replace
 from datetime import date
 
 import pytest
@@ -37,7 +50,13 @@ def _asked(kind: DocumentKind) -> completeness.Asked:
     )
 
 
-async def _case_with(session, *, sources: list[dict], missing: list[str] | None = None) -> uuid.UUID:
+async def _case_with(
+    session,
+    *,
+    sources: list[dict],
+    missing: list[str] | None = None,
+    spare: list[str] | None = None,
+) -> uuid.UUID:
     """A case carrying one current sales-register dataset built from ``sources``."""
     tin = f"30{uuid.uuid4().int % 10**8:08d}"
     taxpayer = Taxpayer(
@@ -83,6 +102,7 @@ async def _case_with(session, *, sources: list[dict], missing: list[str] | None 
             parse_status=ParseStatus.PARSED,
             is_current=True,
             missing_fields=missing or [],
+            unmapped_columns=spare or [],
             sources=sources,
         )
     )
@@ -316,3 +336,159 @@ class TestTheScreenReadsTheSameCode:
         at = text.index("gap.code === 'SECOND_TABLE'")
 
         assert "tone: 'short'" in text[at : at + 400]
+
+
+class TestAWorksheetNobodySent:
+    """The mirror of SHEET_NOT_RETURNED, which for a long time did not exist.
+
+    `claimed` was a local variable of the pairing loop and was thrown away at
+    the end of it, so a returned sheet that paired with no template was never
+    looked at again. A taxpayer who filled the schedule in and added a summary
+    tab beside it changed the structure of the file, and the screen said so
+    nowhere.
+    """
+
+    def _shape(self, sheet: str, *headers: str) -> completeness.SheetShape:
+        return completeness.SheetShape(sheet_name=sheet, headers=headers or ("a", "b"))
+
+    def test_a_sheet_that_answered_nothing_we_sent_is_reported(self):
+        gaps = completeness._sheets_added(
+            [("sales.xlsx", self._shape("Register")), ("sales.xlsx", self._shape("Workings"))],
+            {("sales.xlsx", "Register")},
+            {"sales.xlsx": "TEMPLATE:the schedule"},
+        )
+
+        assert [gap.code for gap in gaps] == [completeness.GapCode.SHEET_ADDED]
+        assert gaps[0].evidence == ("Workings",)
+
+    def test_the_sheet_that_did_answer_is_not_one(self):
+        gaps = completeness._sheets_added(
+            [("sales.xlsx", self._shape("Register"))],
+            {("sales.xlsx", "Register")},
+            {"sales.xlsx": "TEMPLATE:the schedule"},
+        )
+
+        assert gaps == []
+
+    def test_a_file_that_answered_no_schedule_is_left_alone(self):
+        """Every other received sheet belongs to a document nobody sent a
+        template for. Calling it an addition would report a bank statement as an
+        unexpected worksheet on a sales register."""
+        gaps = completeness._sheets_added(
+            [("bank.xlsx", self._shape("Statement"))],
+            set(),
+            {"sales.xlsx": "TEMPLATE:the schedule"},
+        )
+
+        assert gaps == []
+
+    def test_a_sheet_claimed_by_another_schedule_is_not_added(self):
+        """Two schedules answered by one workbook. From where the first one
+        stands the second's sheet is unclaimed, which is why this runs after the
+        whole loop rather than inside it."""
+        gaps = completeness._sheets_added(
+            [("both.xlsx", self._shape("Sales")), ("both.xlsx", self._shape("Purchases"))],
+            {("both.xlsx", "Sales"), ("both.xlsx", "Purchases")},
+            {"both.xlsx": "TEMPLATE:the schedule"},
+        )
+
+        assert gaps == []
+
+    def test_three_added_sheets_are_one_difference(self):
+        """Rule 4. What happened is that this workbook came back with more in
+        it, once."""
+        gaps = completeness._sheets_added(
+            [
+                ("sales.xlsx", self._shape("Register")),
+                ("sales.xlsx", self._shape("Workings")),
+                ("sales.xlsx", self._shape("Summary")),
+                ("sales.xlsx", self._shape("Notes")),
+            ],
+            {("sales.xlsx", "Register")},
+            {"sales.xlsx": "TEMPLATE:the schedule"},
+        )
+
+        assert len(gaps) == 1
+        assert gaps[0].evidence == ("Workings", "Summary", "Notes")
+
+    def test_it_carries_the_ask_the_schedule_answered(self):
+        gaps = completeness._sheets_added(
+            [("sales.xlsx", self._shape("Register")), ("sales.xlsx", self._shape("Workings"))],
+            {("sales.xlsx", "Register")},
+            {"sales.xlsx": "TEMPLATE:the schedule"},
+        )
+
+        assert gaps[0].ask_key == "TEMPLATE:the schedule"
+
+    def test_it_is_not_a_shortfall(self):
+        """A taxpayer who sends more than was asked for has not come back
+        short, and chasing them for it is how a screen stops being read."""
+        assert completeness.GapCode.SHEET_ADDED not in completeness._INCOMPLETE_CODES
+
+    def test_the_comparison_declares_that_it_looks_both_ways(self):
+        declared = next(c for c in completeness.DECLARES if c.code == "COMP-SHAPE-001")
+
+        assert "both directions" in declared.what_is_checked
+        assert "added worksheet" in declared.means
+
+
+class TestColumnsNothingReadsOnAFileWithNoSchedule:
+    """The other half of the same question. A register with four columns the
+    analysis does not read reported "has the columns needed" - true, and a
+    statement about the columns needed rather than about the file.
+    """
+
+    async def test_they_are_reported(self, session):
+        case_id = await _case_with(session, sources=[_source("Sheet1")], spare=["cost centre", "ref"])
+
+        gaps, _ = await completeness._dataset_gaps(session, case_id, [_asked(DocumentKind.SALES_REGISTER)])
+
+        assert [gap.code for gap in gaps] == [completeness.GapCode.COLUMNS_ADDED]
+        assert gaps[0].evidence == ("cost centre", "ref")
+
+    async def test_a_file_the_analysis_reads_whole_raises_nothing(self, session):
+        case_id = await _case_with(session, sources=[_source("Sheet1")])
+
+        gaps, _ = await completeness._dataset_gaps(session, case_id, [_asked(DocumentKind.SALES_REGISTER)])
+
+        assert gaps == []
+
+    async def test_it_says_the_columns_were_not_assessed(self, session):
+        case_id = await _case_with(session, sources=[_source("Sheet1")], spare=["cost centre"])
+
+        gaps, _ = await completeness._dataset_gaps(session, case_id, [_asked(DocumentKind.SALES_REGISTER)])
+
+        assert "not been assessed" in gaps[0].detail
+        assert "not a shortfall" in gaps[0].detail.lower()
+
+    async def test_it_stays_quiet_where_a_schedule_went_out(self, session):
+        """The template comparison already says this, and says it better -
+        against what the taxpayer was actually given. Saying it twice would put
+        one fact on the screen as two differences."""
+        asked = replace(_asked(DocumentKind.SALES_REGISTER), shape_basis=completeness.ShapeBasis.TEMPLATE)
+        case_id = await _case_with(session, sources=[_source("Sheet1")], spare=["cost centre"])
+
+        gaps, _ = await completeness._dataset_gaps(session, case_id, [asked])
+
+        assert gaps == []
+
+    async def test_a_file_with_more_in_it_is_not_chased_as_short(self, session):
+        """What the whole distinction is for. An ask marked incomplete goes into
+        the letter as a shortfall, and this file was never short."""
+        assert completeness.GapCode.COLUMNS_ADDED not in completeness._INCOMPLETE_CODES
+
+
+class TestTheScreenSaysWhichQuestionItAnswered:
+    SCREEN = pathlib.Path("../frontend/src/components/investigation/CompletenessTab.tsx")
+
+    def test_an_added_worksheet_reaches_the_shape_column(self):
+        assert "'SHEET_ADDED'" in self.SCREEN.read_text()
+
+    def test_columns_nothing_reads_are_not_called_added(self):
+        """Against the schema there is no schedule for anything to have been
+        added to, so the word would be wrong."""
+        text = self.SCREEN.read_text()
+        at = text.index("gap.code === 'COLUMNS_ADDED'")
+
+        assert "shapeBasis !== 'TEMPLATE'" in text[at : at + 200]
+        assert "not read" in text[at : at + 600]
