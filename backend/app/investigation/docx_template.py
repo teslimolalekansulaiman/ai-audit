@@ -12,6 +12,7 @@ holds whatever options or hint it offers.
 
 from __future__ import annotations
 
+import copy
 import io
 import re
 import unicodedata
@@ -159,14 +160,71 @@ def _serialise(root: ET.Element, original: bytes) -> bytes:
     return re.sub(rb"</(?:\w+:)?document>\s*$", b"</w:document>", replacement)
 
 
+def _replaced_colours(cell: ET.Element) -> set[str]:
+    """The colours of the text this fill is about to remove.
+
+    A template greys its own guidance, and the supplied one greys the option
+    lists it offers under "Case Creation Reason" and "Audit Case Type". That
+    grey is on the paragraph mark as well as on the runs, so carrying the mark
+    through verbatim would render a filled answer in exactly the colour the
+    template uses to mean "not filled in". A reader could not tell a field
+    somebody answered from one nobody did - which is the same failure as a
+    check reporting a pass it never made, in the document that leaves the
+    building.
+
+    Matched rather than assumed. A colour is dropped only where it is the
+    colour of the text being replaced; a template that sets a brand colour on
+    an empty value cell is stating how an answer should look, and that is kept.
+    """
+    found: set[str] = set()
+    for paragraph in cell.findall("w:p", NS):
+        for run in paragraph.findall("w:r", NS):
+            if not "".join(node.text or "" for node in run.iter(f"{{{W}}}t")).strip():
+                continue
+            properties = run.find("w:rPr", NS)
+            colour = properties.find("w:color", NS) if properties is not None else None
+            if colour is not None:
+                found.add(colour.get(f"{{{W}}}val", ""))
+    return found
+
+
+def _typed_as(cell: ET.Element, paragraph: ET.Element) -> bytes | None:
+    """How text typed into this cell should look, as the template records it.
+
+    Taken from the paragraph mark rather than from the runs already in the
+    cell. The mark is Word's own answer to this question - it is what you get
+    by clicking into the cell and typing - while the runs are whatever
+    placeholder the template happens to carry, and most value cells carry none
+    at all.
+
+    Without this the written runs had no properties of their own, so every
+    filled value fell back to the document default while the label beside it
+    kept the template's typeface. On a plain template nobody could see it. On
+    one with a typeface of its own, every answer in the report came out in a
+    different font from the form around it.
+    """
+    mark = paragraph.find("w:pPr", NS)
+    mark = mark.find("w:rPr", NS) if mark is not None else None
+    if mark is None:
+        return None
+    mark = copy.deepcopy(mark)
+    colour = mark.find("w:color", NS)
+    if colour is not None and colour.get(f"{{{W}}}val", "") in _replaced_colours(cell):
+        mark.remove(colour)
+    return ET.tostring(mark)
+
+
 def _write_cell(cell: ET.Element, value: str) -> None:
-    """Replaces a cell's paragraphs with the value, one paragraph per line."""
+    """Replaces a cell's paragraphs with the value, in the cell's own formatting."""
     template_paragraph = cell.find("w:p", NS)
     properties = None
+    run_properties = None
     if template_paragraph is not None:
         found = template_paragraph.find("w:pPr", NS)
         if found is not None:
             properties = ET.tostring(found)
+        # Read before the paragraphs go, because it is partly derived from them.
+        run_properties = _typed_as(cell, template_paragraph)
 
     for paragraph in cell.findall("w:p", NS):
         cell.remove(paragraph)
@@ -178,6 +236,9 @@ def _write_cell(cell: ET.Element, value: str) -> None:
         if properties is not None:
             paragraph.append(ET.fromstring(properties))
         run = ET.SubElement(paragraph, f"{{{W}}}r")
+        # Before the text, which is where the schema requires it.
+        if run_properties is not None:
+            run.append(ET.fromstring(run_properties))
         text = ET.SubElement(run, f"{{{W}}}t")
         text.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
         text.text = line
