@@ -170,6 +170,30 @@ class TestTheScreenStopsSayingUnchanged:
         assert "header row" in gaps[0].detail
 
 
+class TestASheduleWeSentIsNoExemption:
+    """The case on the screen that prompted this. The sales register was matched
+    against the blank schedule it went out on, so its shape was measured the
+    strong way - and the strong way reads a header band, which is exactly what
+    a second table sits below. An ask on the template basis must not read as
+    unchanged for having passed the comparison that cannot see this."""
+
+    async def test_the_difference_is_raised_against_a_template_ask_too(self, session):
+        asked = replace(_asked(DocumentKind.SALES_REGISTER), shape_basis=completeness.ShapeBasis.TEMPLATE)
+        case_id = await _case_with(session, sources=[_source("Sheet1", line=129)])
+
+        gaps, _ = await completeness._dataset_gaps(session, case_id, [asked])
+
+        assert [gap.code for gap in gaps] == [completeness.GapCode.SECOND_TABLE]
+        assert gaps[0].ask_key == asked.key
+
+    async def test_and_it_still_leaves_the_ask_incomplete(self, session):
+        """A column the file carries and the analysis does not read is withheld
+        on this basis, because the template comparison already says it better.
+        Rows nobody read are not that: no comparison says them at all."""
+        assert completeness.GapCode.SECOND_TABLE in completeness._INCOMPLETE_CODES
+        assert completeness.GapCode.COLUMNS_ADDED not in completeness._INCOMPLETE_CODES
+
+
 class TestOneIssuePerCause:
     """Rule 4. Three sheets assembled the same way are one thing that happened."""
 
