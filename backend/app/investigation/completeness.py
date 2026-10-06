@@ -205,6 +205,14 @@ class GapCode(StrEnum):
     #: Measured against the schema rather than against a blank template, so it
     #: reaches the files nobody sent a template for - which is most of them.
     FIELDS_NOT_FOUND = "FIELDS_NOT_FOUND"
+    #: The sheet carries more than one table, and only the first was read.
+    #:
+    #: The shape comparison beside this one reads a header band and cannot see
+    #: it: a schedule returned with its own columns intact and somebody's
+    #: working paper appended underneath is unchanged on row 1 and a different
+    #: file everywhere else. Raised off the parse, which is the only thing that
+    #: reads to the bottom of the sheet.
+    SECOND_TABLE = "SECOND_TABLE"
 
 
 #: The three comparisons this module draws, declared beside the code that draws
@@ -267,6 +275,19 @@ DECLARES: tuple[DeclaredCheck, ...] = (
         settled_by=("The same document carrying the missing column",),
     ),
     DeclaredCheck(
+        code="COMP-TABLES-001",
+        name="Returned with more than one table on a sheet",
+        what_is_checked=(
+            "Where the reading of each attached workbook stopped, against the rest of the sheet below it."
+        ),
+        means=(
+            "A sheet holding a second table under its own header was read down to that line and "
+            "no further. The rows below are in the file and in no figure drawn from it, so every "
+            "total for this document is a total of the first table only."
+        ),
+        settled_by=("The same document with one table to a sheet, or what the second block is",),
+    ),
+    DeclaredCheck(
         code="COMP-UNASKED-001",
         name="Arrived without being asked for",
         what_is_checked="Documents attached to the case that answer none of the open requests.",
@@ -285,8 +306,18 @@ DECLARES: tuple[DeclaredCheck, ...] = (
 #: the taxpayer supplied more than was asked for, which is not a shortfall.
 #: FIELDS_NOT_FOUND joins them: a register with no column anyone could read as
 #: the invoice date is a register the engine cannot test dates on, and that is
-#: the taxpayer's to fix rather than something to work around quietly.
-_INCOMPLETE_CODES = frozenset({GapCode.COLUMNS_REMOVED, GapCode.SHEET_NOT_RETURNED, GapCode.FIELDS_NOT_FOUND})
+#: the taxpayer's to fix rather than something to work around quietly. So does
+#: SECOND_TABLE, for the same reason read the other way round: the columns were
+#: all there and part of the sheet was never reached, and rows nothing read are
+#: rows nothing can test.
+_INCOMPLETE_CODES = frozenset(
+    {
+        GapCode.COLUMNS_REMOVED,
+        GapCode.SHEET_NOT_RETURNED,
+        GapCode.FIELDS_NOT_FOUND,
+        GapCode.SECOND_TABLE,
+    }
+)
 
 
 def ask_key(source: AskSource, what: str) -> str:
@@ -987,10 +1018,14 @@ def _read_as(arrival: Arrival) -> str:
     return ", ".join(sorted(_label(kind) for kind in arrival.read_kinds))
 
 
-async def _schema_gaps(
+async def _dataset_gaps(
     session: AsyncSession, case_id: uuid.UUID, asked: Sequence[Asked]
 ) -> tuple[list[Gap], set[str]]:
-    """Required canonical fields no column of the attached file could be bound to.
+    """What the parse says about each attached file, as differences.
+
+    Two comparisons, both drawn off the parse because the parse is the only
+    thing that opens the whole sheet: the columns it could not bind, and the
+    point at which it stopped reading.
 
     Read off the dataset rather than recomputed. The mapper already records
     what it could not bind when it parses, and a second opinion here would
@@ -1026,6 +1061,39 @@ async def _schema_gaps(
         item = by_kind.get(kind)
         if item is not None:
             checked.add(item.key)
+        # A sheet that holds a second table was read down to that line and no
+        # further, and the figures for this document are the first table's
+        # alone. One gap for the dataset rather than one per sheet: the cause
+        # is how the file was assembled, and a screen that says it three times
+        # is three rows an auditor has to read to find out they are one thing.
+        cut = [
+            (str(source.get("filename") or ""), str(source.get("sheet_name") or ""), line)
+            for source in (dataset.sources or [])
+            if isinstance(line := source.get("second_table_row"), int)
+        ]
+        if cut:
+            gaps.append(
+                Gap(
+                    code=GapCode.SECOND_TABLE,
+                    headline=(
+                        f"{_label(kind)}: {len(cut)} sheet(s) carry a second table, and the rows "
+                        "below it were not read"
+                    ),
+                    detail=(
+                        "The reading takes the table under the sheet's own header row and stops "
+                        "where another one starts. Every total on this document is a total of the "
+                        "first table, and the shape comparison reads a header row so it cannot "
+                        "see this."
+                    ),
+                    document_kind=kind,
+                    evidence=tuple(
+                        f"{name} · {sheet}, from line {line}" if name else f"{sheet}, from line {line}"
+                        for name, sheet, line in cut
+                    ),
+                    ask_key=item.key if item is not None else "",
+                )
+            )
+
         missing = [str(field) for field in (dataset.missing_fields or [])]
         if not missing:
             continue
@@ -1549,7 +1617,7 @@ async def assess(session: AsyncSession, case_id: uuid.UUID) -> Completeness:
     # return an auditor did explicitly request would hide a real gap to enforce
     # a rule about a request they did not make.
     # --- the columns the analysis needs, against every parsed file --------
-    schema_gaps, schema_checked = await _schema_gaps(session, case_id, asked)
+    schema_gaps, schema_checked = await _dataset_gaps(session, case_id, asked)
     gaps.extend(schema_gaps)
     # Every arrival the engine could parse has now had its columns read against
     # the fields the analysis needs. An ask a blank schedule went out for keeps

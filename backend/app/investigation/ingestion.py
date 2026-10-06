@@ -403,16 +403,23 @@ def _combined_checksum(sources: Sequence[tuple[PackSheet, CaseDocument]]) -> str
     return digest.hexdigest()
 
 
-def _note_rows(dataset: Dataset, index: int, rows: int) -> None:
-    """Records what one source contributed.
+def _note_rows(dataset: Dataset, index: int, rows: int, *, second_table: int | None = None) -> None:
+    """Records what one source contributed, and where its table stopped.
 
     Rebuilt and reassigned rather than mutated in place: SQLAlchemy does not
     see a change made inside a JSONB value, so an in-place write would be
     dropped at flush and every sheet would report nothing.
+
+    ``second_table`` is the line another table began on, where the sheet
+    carried one. It is written beside the row count rather than left in the
+    skipped rows' reasons because the completeness screen has to be able to
+    ask whether this happened, and a sentence is not something to ask.
     """
     sources = [dict(source) for source in dataset.sources or []]
     if index < len(sources):
         sources[index]["rows"] = rows
+        if second_table is not None:
+            sources[index]["second_table_row"] = second_table
     dataset.sources = sources
 
 
@@ -623,7 +630,7 @@ async def _ingest_registers(
                     raw=raw,
                 )
             )
-        _note_rows(dataset, index, parsed.invoice_count)
+        _note_rows(dataset, index, parsed.invoice_count, second_table=parsed.second_table_row)
         invoices += parsed.invoice_count
         amounts.append(parsed.total_amount)
         vats.append(parsed.total_vat)
@@ -728,7 +735,7 @@ async def _ingest_bank_statement(
                     raw=raw,
                 )
             )
-        _note_rows(dataset, index, len(parsed.lines))
+        _note_rows(dataset, index, len(parsed.lines), second_table=parsed.second_table_row)
         lines += len(parsed.lines)
         deposits.append(parsed.total_deposits)
         withdrawals.append(parsed.total_withdrawals)
@@ -880,7 +887,7 @@ async def _ingest_trial_balance(
                     raw=raw,
                 )
             )
-        _note_rows(dataset, index, len(parsed.accounts))
+        _note_rows(dataset, index, len(parsed.accounts), second_table=parsed.second_table_row)
         accounts += len(parsed.accounts)
         debits.append(parsed.total_debits)
         credits.append(parsed.total_credits)
@@ -987,7 +994,7 @@ async def _ingest_customs_register(
                     raw=raw,
                 )
             )
-        _note_rows(dataset, index, parsed.declaration_count)
+        _note_rows(dataset, index, parsed.declaration_count, second_table=parsed.second_table_row)
         declarations += parsed.declaration_count
         values.append(parsed.total_value)
         vats.append(parsed.total_vat)

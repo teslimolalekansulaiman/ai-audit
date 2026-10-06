@@ -93,6 +93,13 @@ class ParsedCustomsRegister:
     #: confirmation screen reads this, and without it the instruction named a
     #: remedy that did not exist.
     mapping: Mapping | None = None
+    #: The line where a second table begins, where the sheet carries one.
+    #:
+    #: Carried as a figure as well as in the skipped rows' reasons, because
+    #: "this sheet holds more than one table" is a fact about the file that
+    #: something has to be able to test, and reading it back out of prose is
+    #: not testing it.
+    second_table_row: int | None = None
     error: str | None = None
 
     @property
@@ -175,6 +182,7 @@ def from_table(table: ParsedTable, kind: DocumentKind) -> ParsedCustomsRegister:
             header_row=table.mapping.header_row if table.mapping else None,
             mapping=table.mapping,
             skipped=list(table.skipped),
+            second_table_row=table.second_table_row,
             unmapped_columns=table.unmapped_columns,
             error=table.error,
         )
@@ -211,6 +219,7 @@ def from_table(table: ParsedTable, kind: DocumentKind) -> ParsedCustomsRegister:
         mapping=table.mapping,
         declarations=declarations,
         skipped=list(table.skipped),
+        second_table_row=table.second_table_row,
         missing_fields=[b.field for b in table.mapping.bindings if b.column_index is None],
         unmapped_columns=table.unmapped_columns,
     )

@@ -81,6 +81,13 @@ class ParsedStatement:
     #: inter-account exclusion be checked at all: a deposit claiming a transfer
     #: from "ABC" means nothing until there is something to put ABC beside.
     preamble: Preamble = field(default_factory=Preamble)
+    #: The line where a second table begins, where the sheet carries one.
+    #:
+    #: Carried as a figure as well as in the skipped rows' reasons, because
+    #: "this sheet holds more than one table" is a fact about the file that
+    #: something has to be able to test, and reading it back out of prose is
+    #: not testing it.
+    second_table_row: int | None = None
     error: str | None = None
 
     @property
@@ -176,6 +183,13 @@ class ParsedTrialBalance:
     #: column, and which line said it. Empty where the sheet stated no totals.
     stated_totals: dict[str, Decimal] = field(default_factory=dict)
     stated_totals_row: int | None = None
+    #: The line where a second table begins, where the sheet carries one.
+    #:
+    #: Carried as a figure as well as in the skipped rows' reasons, because
+    #: "this sheet holds more than one table" is a fact about the file that
+    #: something has to be able to test, and reading it back out of prose is
+    #: not testing it.
+    second_table_row: int | None = None
     error: str | None = None
 
     @property
@@ -216,6 +230,7 @@ def parse_bank_statement(
             header_row=table.mapping.header_row if table.mapping else None,
             mapping=table.mapping,
             skipped=list(table.skipped),
+            second_table_row=table.second_table_row,
             unmapped_columns=table.unmapped_columns,
             error=table.error,
         )
@@ -246,6 +261,7 @@ def parse_bank_statement(
         mapping=table.mapping,
         lines=lines,
         skipped=list(table.skipped),
+        second_table_row=table.second_table_row,
         missing_fields=_unbound(table),
         unmapped_columns=table.unmapped_columns,
         opening_balance=opening,
@@ -265,6 +281,7 @@ def parse_trial_balance(
             header_row=table.mapping.header_row if table.mapping else None,
             mapping=table.mapping,
             skipped=list(table.skipped),
+            second_table_row=table.second_table_row,
             unmapped_columns=table.unmapped_columns,
             error=table.error,
         )
@@ -298,6 +315,7 @@ def parse_trial_balance(
         mapping=table.mapping,
         accounts=accounts,
         skipped=list(table.skipped),
+        second_table_row=table.second_table_row,
         missing_fields=_unbound(table),
         unmapped_columns=table.unmapped_columns,
         stated_totals=dict(table.stated_totals),

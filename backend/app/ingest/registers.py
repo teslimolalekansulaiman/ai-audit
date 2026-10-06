@@ -169,6 +169,7 @@ def from_table(table: ParsedTable) -> ParsedRegister:
             skipped=[SkippedRow(s.row_number, s.reason) for s in table.skipped],
             error=table.error,
             mapping=table.mapping,
+            second_table_row=table.second_table_row,
         )
 
     rows = []

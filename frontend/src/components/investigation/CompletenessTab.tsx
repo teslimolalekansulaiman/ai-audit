@@ -352,7 +352,7 @@ function BasisLine({ view }: { view: CompletenessView }) {
 /** Differences that describe the shape of a file rather than its absence. */
 const SHAPE_CODES = new Set([
   'COLUMNS_REMOVED', 'COLUMNS_ADDED', 'COLUMNS_REORDERED', 'SHEET_RENAMED',
-  'SHEET_NOT_RETURNED', 'TEMPLATE_NOT_RETURNED', 'FIELDS_NOT_FOUND',
+  'SHEET_NOT_RETURNED', 'TEMPLATE_NOT_RETURNED', 'FIELDS_NOT_FOUND', 'SECOND_TABLE',
 ])
 
 type ShapeTone = 'clean' | 'changed' | 'short' | 'gone' | 'unchecked' | 'none'
@@ -373,6 +373,7 @@ const GAP_LABELS: Record<string, string> = {
   ARRIVED_UNASKED: 'Arrived unasked',
   WRONG_KIND: 'Not the document asked for',
   FIELDS_NOT_FOUND: 'Columns the analysis needs are missing',
+  SECOND_TABLE: 'A second table below, not read',
 }
 
 const SHAPE_TONE: Record<ShapeTone, string> = {
@@ -412,6 +413,20 @@ function shapeOf(item: AskedItem, gaps: CompletenessGap[]): ShapeCell {
     return item.arrived
       ? { tone: 'unchecked', label: 'Not checked' }
       : { tone: 'none', label: '-' }
+  }
+  // Before the column differences, because it is the only one of them that
+  // changes every figure without changing anything an auditor can see. A
+  // removed column announces itself downstream - the checks that needed it
+  // decline and say so - and rows nobody read announce nothing at all.
+  const second = mine.find((gap) => gap.code === 'SECOND_TABLE')
+  if (second) {
+    return {
+      tone: 'short',
+      label:
+        second.evidence.length > 1
+          ? `${second.evidence.length} sheets hold a second table`
+          : 'A second table below, not read',
+    }
   }
   const removed = mine.find((gap) => gap.code === 'COLUMNS_REMOVED')
   if (removed) {
