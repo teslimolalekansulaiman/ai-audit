@@ -238,3 +238,90 @@ class TestItAlsoSaysItWhereTheQuestionWasAsked:
 
         source = inspect.getsource(_database_error)
         assert "await _schema_drift()" in source
+
+
+class TestADatabaseErrorIsAsOpenableAsAnyOther:
+    """What the screen gave an auditor who hit one mid-round.
+
+    "The database could not answer that request." - true of a constraint
+    violation, a deadlock, a bad cast and a serialisation failure alike, and
+    enough to tell them apart in none of them. They had a screenshot, no way to
+    turn it into a defect, and nothing to correlate with the log; whoever read
+    the log had no reference to find the trace by.
+
+    Which is the lesson the unhandled handler beside this one was written for,
+    applied to every failure except the ones the database raises. So a database
+    error now names the driver's fault, the innermost line in this repository
+    that led there, and a reference the log carries too.
+    """
+
+    async def _handled(self, cause):
+        from app.main import _database_error
+
+        return await _database_error(None, cause)
+
+    def _violation(self):
+        from psycopg.errors import UniqueViolation
+        from sqlalchemy.exc import IntegrityError
+
+        try:
+            raise IntegrityError("INSERT ...", {}, UniqueViolation("duplicate key"))
+        except Exception as raised:  # noqa: BLE001 - a traceback is the subject
+            return raised
+
+    async def test_it_names_the_fault_the_driver_reported(self):
+        import json
+
+        got = await self._handled(self._violation())
+
+        assert "UniqueViolation" in json.loads(got.body.decode())["detail"]
+
+    async def test_it_names_a_file_and_a_line(self):
+        """Raised from this test, so the frame reported is this one - `_where`
+        falls back to the true innermost frame where nothing in the chain is
+        ours, which is itself worth seeing. What is tested is that a place is
+        named at all, which is what the message used to lack entirely."""
+        import json
+        import re
+
+        got = await self._handled(self._violation())
+
+        assert re.search(r"\.py:\d+", json.loads(got.body.decode())["detail"])
+
+    async def test_it_carries_a_reference_the_log_can_be_searched_by(self):
+        import json
+        import re
+
+        got = await self._handled(self._violation())
+
+        assert re.search(r"\(ref [0-9a-f]{8}\)", json.loads(got.body.decode())["detail"])
+
+    async def test_it_does_not_print_what_the_row_said(self):
+        """A database error quotes the row it failed on, and a supplier's name
+        or a figure has no business on a page that may be screenshotted."""
+        import json
+
+        got = await self._handled(self._violation())
+
+        assert "duplicate key" not in json.loads(got.body.decode())["detail"]
+
+    async def test_a_database_behind_the_build_still_says_that_instead(self):
+        """The one case with a better answer than a line number keeps it."""
+        import json
+
+        before = await _stamp("0000deadbeef")
+        try:
+            got = await self._handled(self._undefined())
+        finally:
+            await _restore(before)
+
+        assert "behind this build" in json.loads(got.body.decode())["detail"]
+
+    def _undefined(self):
+        from psycopg.errors import UndefinedColumn
+        from sqlalchemy.exc import ProgrammingError
+
+        try:
+            raise ProgrammingError("SELECT ...", {}, UndefinedColumn("no such column"))
+        except Exception as raised:  # noqa: BLE001 - a traceback is the subject
+            return raised

@@ -181,10 +181,29 @@ async def _database_error(_: Request, cause: DBAPIError) -> JSONResponse:
                 status_code=http_status.HTTP_503_SERVICE_UNAVAILABLE,
                 content={"detail": f"The database is behind this build. {drift}"},
             )
-    logger.exception("Database error on %s", kind)
+    # Named and placed, the way an unhandled exception already is. This said
+    # "The database could not answer that request." and nothing else: true of a
+    # constraint violation, a deadlock, a bad cast and a serialisation failure
+    # alike, and enough to tell them apart in none of them. An auditor who hits
+    # one mid-round has a screenshot and no way to turn it into a defect, and
+    # whoever reads the log has no reference to find the trace by - which is
+    # exactly the lesson the handler below this one was written for, applied to
+    # every failure except the ones the database raises.
+    #
+    # The driver's name for the fault and the innermost line in this repository
+    # that led there. Never the exception's own message: a database error
+    # quotes the row it failed on, and a supplier's name or a figure has no
+    # business on a page that may be shared.
+    ref = uuid.uuid4().hex[:8]
+    logger.exception("Database error %s [ref %s] at %s", kind, ref, _where(cause))
     return JSONResponse(
         status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
-        content={"detail": "The database could not answer that request."},
+        content={
+            "detail": (
+                f"The database could not answer that request: {kind} at {_where(cause)} "
+                f"(ref {ref}). The server log holds the trace under that reference."
+            )
+        },
     )
 
 
