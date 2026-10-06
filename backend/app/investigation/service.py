@@ -5714,6 +5714,28 @@ async def outcome_version_for(session: AsyncSession, outcome_id: uuid.UUID) -> i
     return record.version if record else 0
 
 
+def _asked_for(item: RequestItem) -> str:
+    """What one item of a request asked for, named for the shape it is.
+
+    An information ask carries no document kind, on purpose: a question about
+    the Q3 transfer names no document, and inventing one so the column could
+    stay non-nullable would put a file into the matching pass nobody asked for.
+    This read the kind unconditionally and took `.value` off it to build the
+    fallback label - and Python evaluates that fallback before the lookup it is
+    a fallback for, so every case carrying a single information ask failed the
+    whole audit report with an AttributeError.
+
+    The question's own words are what such an item has, and they are what it
+    asked for. Trimmed, because a request line is a line.
+    """
+    if item.document_kind is not None:
+        return DOCUMENT_KIND_LABELS.get(item.document_kind, item.document_kind.value)
+    asked = " ".join((item.description or "").split())
+    if not asked:
+        return "An information request"
+    return asked if len(asked) <= 120 else f"{asked[:117]}..."
+
+
 async def report_extras(session: AsyncSession, case_id: uuid.UUID) -> dict:
     """Case facts the report template asks for that live outside the outcome."""
     letters = (
@@ -5769,8 +5791,9 @@ async def report_extras(session: AsyncSession, case_id: uuid.UUID) -> dict:
             .all()
         )
         for item in items:
-            label = DOCUMENT_KIND_LABELS.get(item.document_kind, item.document_kind.value)
-            documents.append(f"{label} - requested {request.request_number}, {item.status.value.lower()}")
+            documents.append(
+                f"{_asked_for(item)} - requested {request.request_number}, {item.status.value.lower()}"
+            )
 
     attached = (
         (

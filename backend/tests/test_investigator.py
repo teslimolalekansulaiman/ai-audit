@@ -114,13 +114,30 @@ class TestTheEvidenceGrade:
         assert "genuine exporter" in reason
 
     def test_an_excluded_alternative_leaves_the_test_standing(self):
+        """Excluded, and a measurement said so. That is what closes the contest."""
         hypothesis = _hypothesis(result=_tested())
         challenge = Challenge(
             alternative_explanation="The customer is a genuine exporter.",
             excluded_by_evidence=True,
+            tested=True,
         )
         level, _ = grade(hypothesis, challenge, _context())
         assert level is EvidenceGrade.SUPPORTED
+
+    def test_an_exclusion_nothing_measured_does_not_close_it(self):
+        """The same claim with no measurement behind it. An exclusion is the one
+        answer that takes the contest off the screen, and the side that raised
+        the alternative does not get to close it on its own word - so the
+        alternative stands and the finding stays contested."""
+        hypothesis = _hypothesis(result=_tested())
+        challenge = Challenge(
+            alternative_explanation="The customer is a genuine exporter.",
+            excluded_by_evidence=True,
+            tested=False,
+        )
+        level, reason = grade(hypothesis, challenge, _context())
+        assert level is EvidenceGrade.CONTESTED
+        assert "genuine exporter" in reason
 
     def test_the_registers_agreeing_with_themselves_is_not_corroboration(self):
         """Independence is the point of the word.

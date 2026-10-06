@@ -125,6 +125,11 @@ class ToolContext:
     regulation: RegulationSource = field(default_factory=null_source)
     #: Appended to as calls run. The investigator reads this back.
     calls: list[ToolCall] = field(default_factory=list)
+    #: Which specialist is asking. Recorded on a probe it proposes, because a
+    #: measurement run to break a hypothesis and one run to test it are the same
+    #: machinery answering opposite questions, and an audit file that cannot
+    #: tell them apart cannot show that the alternative was ever put to a test.
+    asking: str = "investigator"
 
     def record(self, call: ToolCall) -> None:
         self.calls.append(call)
@@ -220,7 +225,7 @@ async def _run_probe(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
                 spec=stored,
                 origin=ProbeOrigin.MODEL_PROPOSED,
                 status=ProbeState.PROPOSED,
-                proposed_by="investigator",
+                proposed_by=ctx.asking,
             )
         )
         await ctx.session.flush()
@@ -720,7 +725,10 @@ async def _outstanding_requests(ctx: ToolContext, args: dict[str, Any]) -> dict[
                 "items": len(items),
                 "outstanding": [
                     {
-                        "document_kind": item.document_kind.value,
+                        # Null on an information ask, which names no document.
+                        # Read unconditionally this raised on any case carrying
+                        # one, and took the tool down rather than the item.
+                        "document_kind": item.document_kind.value if item.document_kind else None,
                         "description": item.description,
                         "status": item.status.value,
                     }

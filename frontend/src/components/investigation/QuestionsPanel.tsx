@@ -160,6 +160,57 @@ const SPECIALIST_LABEL: Record<string, string> = {
   VAT_LAWYER: 'VAT lawyer',
 }
 
+/** What the challenger actually argued, from the answer it gave.
+ *
+ *  The content was fetched and never rendered: the panel showed which
+ *  specialists ran and what the coordinator did with each, so an auditor read
+ *  "Challenger" and a model name and never the objection. That is the concern
+ *  `AssessmentOut` states about merging the challenge into the claim, arriving
+ *  by the other road - a reader could not tell an alternative genuinely tested
+ *  from one written in order to be dismissed, because neither was on the page.
+ *
+ *  Three states, kept apart, because they are three different things to know:
+ *  nothing was raised; something was raised and a measurement ruled it out;
+ *  something was raised and nothing ruled it out. Only the last leaves the
+ *  finding contested, and the middle one is worth seeing precisely because it
+ *  is the work that was done rather than skipped.
+ */
+function Challenge({ content }: { content: Record<string, unknown> }) {
+  const alternative = String(content.alternative_explanation ?? '').trim()
+  const assumptions = Array.isArray(content.unstated_assumptions)
+    ? content.unstated_assumptions.map(String).filter(Boolean)
+    : []
+  const withheld = String(content.exclusion_withheld ?? '').trim()
+  const excluded = content.excluded_by_evidence === true
+  const test = content.test_to_exclude as Record<string, unknown> | null | undefined
+  const measured = test && test.ok === true
+
+  if (!alternative) {
+    return <p className="mt-0.5 text-xs text-slate-500">It raised no alternative explanation.</p>
+  }
+  return (
+    <div className="mt-1 space-y-1">
+      <p className="text-xs text-slate-600">
+        <span className="text-slate-400">Alternative put forward: </span>
+        {alternative}
+      </p>
+      {excluded && measured ? (
+        <p className="text-xs text-brand-700">Ruled out by a measurement it asked for.</p>
+      ) : (
+        <p className="text-xs text-amber-700">
+          {withheld || 'Nothing measured rules this out, so the finding is reported as contested.'}
+        </p>
+      )}
+      {assumptions.length > 0 ? (
+        <p className="text-xs text-slate-500">
+          <span className="text-slate-400">Assumes: </span>
+          {assumptions.join('; ')}
+        </p>
+      ) : null}
+    </div>
+  )
+}
+
 export function QuestionsPanel({
   caseId,
   round,
@@ -553,6 +604,9 @@ export function QuestionDetail({
                 <span className="ml-1 text-slate-400">
                   ({assessment.model || assessment.modelRole})
                 </span>
+                {assessment.specialist === 'CHALLENGER' ? (
+                  <Challenge content={assessment.content} />
+                ) : null}
               </li>
             ))}
           </ul>

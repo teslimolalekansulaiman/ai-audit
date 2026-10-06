@@ -124,9 +124,22 @@ class Hypothesis:
 class Challenge:
     alternative_explanation: str
     unstated_assumptions: tuple[str, ...] = ()
+    #: Whether a measurement excluded the alternative. Never the model's word
+    #: on its own - see :attr:`tested`, and the coordinator's
+    #: ``_put_the_alternative_to_a_test``, which withholds this where nothing
+    #: ran. An exclusion is the one answer that takes the contest off the
+    #: screen, and the side that raised the alternative is not the side that
+    #: gets to close it unevidenced.
     excluded_by_evidence: bool = False
     would_settle_it: tuple[str, ...] = ()
     contradicting: tuple[str, ...] = ()
+    #: Whether the measurement the challenge asked for actually ran.
+    tested: bool = False
+
+    @property
+    def excluded(self) -> bool:
+        """Excluded, and a test said so. What the grade and the screen read."""
+        return self.excluded_by_evidence and self.tested
 
 
 @dataclass(slots=True)
@@ -156,7 +169,7 @@ def grade(
         )
         return EvidenceGrade.UNTESTED, reason
 
-    if challenge is not None and not challenge.excluded_by_evidence and challenge.alternative_explanation:
+    if challenge is not None and not challenge.excluded and challenge.alternative_explanation:
         return (
             EvidenceGrade.CONTESTED,
             "A test ran, but it does not distinguish this from an ordinary explanation: "
@@ -373,6 +386,7 @@ async def _challenge(
         alternative_explanation=str(payload.get("alternative_explanation", "")),
         unstated_assumptions=_strings(payload.get("unstated_assumptions")),
         excluded_by_evidence=bool(payload.get("excluded_by_evidence")),
+        tested=bool(payload.get("tested")),
         would_settle_it=_strings(payload.get("would_settle_it")),
         contradicting=_strings(payload.get("contradicting")),
     )

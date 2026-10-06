@@ -44,7 +44,7 @@ import asyncio
 import json
 import uuid
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -485,6 +485,11 @@ async def _work_one(
         # 4 - the challenger, given only the claim and the evidence. Never the
         # reasoning that produced the claim, so it has nothing to agree with.
         challenge = await _challenge(llm, record, chosen, call, reading, context)
+        # 4b - and the measurement it asked for, which is what lets its claim to
+        # have excluded the alternative rest on something. Under the lock: this
+        # is a tool call and reaches the session.
+        async with db:
+            challenge = await _put_the_alternative_to_a_test(tools, challenge, chosen)
         _store(session, record, run, SpecialistRole.CHALLENGER, llm, prompts.CHALLENGER, challenge)
 
         # 5 - the decision. Arithmetic over two enum values, plus the gate.
@@ -611,7 +616,14 @@ def _decide(*, expect: str, call: ToolCall | None, alternative: str) -> tuple[Hy
 
 
 def _unexcluded(challenge: dict[str, Any]) -> str:
-    """The challenger's alternative, where the evidence does not rule it out."""
+    """The challenger's alternative, where a measurement does not rule it out.
+
+    Read off the settled challenge, where ``excluded_by_evidence`` survives only
+    if the measurement it asked for ran. Taken straight from the model this said
+    "an alternative was raised and I am satisfied it is wrong", on the word of
+    the side that raised it, and the auditor saw neither the alternative nor the
+    fact that one existed.
+    """
     if challenge.get("excluded_by_evidence"):
         return ""
     return str(challenge.get("alternative_explanation") or "").strip()
@@ -728,6 +740,59 @@ async def _challenge(
         },
     )
     return payload or {}
+
+
+async def _put_the_alternative_to_a_test(
+    tools: ToolContext, challenge: dict[str, Any], explanation: Explanation
+) -> dict[str, Any]:
+    """Runs the measurement the challenge asked for, and settles what it rests on.
+
+    The challenge could always say what would settle the question and never had
+    any way to settle it. So an alternative that a document already on the case
+    would have killed stood as an open contest, lowering the grade of a sound
+    finding; and one the same document would have confirmed was dismissed on
+    the model's word, taking the contest off the screen. Both directions were
+    decided by a sentence.
+
+    The exclusion is honoured only where a measurement ran. That is the guard
+    :mod:`app.ai.quoting` applies to a quotation, read across to a claim about
+    evidence, and it catches the same half: an exclusion with nothing behind it
+    is dropped, and one resting on a figure the model read the wrong way is
+    not. The second is a reading and stays the model's; the first was never an
+    argument at all.
+
+    Dropping it leaves the alternative standing, which is the conservative
+    direction - the finding stays contested and the auditor is shown what was
+    raised against it, rather than a contest being closed by the side that
+    raised it.
+    """
+    spec = challenge.get("test_to_exclude")
+    call = None
+    if isinstance(spec, dict) and spec:
+        spec = dict(spec)
+        key = str(spec.pop("key", "")).strip() or "challenge-test"
+        call = await invoke(
+            replace(tools, asking="challenger"),
+            ToolCapability.INVESTIGATOR,
+            "run_probe",
+            {
+                "key": key,
+                "spec": spec,
+                "question": str(challenge.get("alternative_explanation") or "")[:400],
+                "rationale": f"Put to the claim: {explanation.statement}"[:400],
+            },
+        )
+
+    tested = bool(call is not None and call.ok)
+    settled = dict(challenge)
+    settled["test_to_exclude"] = call.as_dict() if call is not None else None
+    settled["excluded_by_evidence"] = bool(challenge.get("excluded_by_evidence")) and tested
+    if challenge.get("excluded_by_evidence") and not tested:
+        settled["exclusion_withheld"] = (
+            "The challenge reported its alternative excluded and no measurement ran to exclude it, "
+            "so the alternative is reported as standing."
+        )
+    return settled
 
 
 async def _searched(tools: ToolContext, record: Hypothesis) -> list[dict] | None:

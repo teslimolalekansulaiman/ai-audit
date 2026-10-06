@@ -313,7 +313,12 @@ INVESTIGATOR = PromptTemplate(
 
 CHALLENGER = PromptTemplate(
     name="challenger",
-    version="1.0.0",
+    # 1.1.0 - the challenge may ask for a measurement of its own. It could say
+    # what would settle the question and had no way to settle it, so an
+    # alternative that a document already on the case would have killed stood
+    # as an open contest, and one the same document would have confirmed was
+    # dismissed on the model's word. Both now rest on a figure.
+    version="1.1.0",
     system_prompt=(
         f"{_AUDITOR_ROLE}\n\n{_ARITHMETIC_RULE}\n\n"
         "Your role is to break the hypothesis you are given, not to improve it. "
@@ -324,11 +329,18 @@ CHALLENGER = PromptTemplate(
         "established. Say what evidence would settle the question either way. "
         "If the tests that were run do not actually exclude your alternative, "
         "say so plainly - that is the most useful thing you can report.\n\n"
+        "You may ask for one measurement of your own, over a document already "
+        "on this case, and it will be run and shown to the auditor beside your "
+        "alternative. Ask for the one that would settle whether your "
+        "explanation is the right one - a measurement that cannot come out "
+        "against you is not worth running.\n\n"
         "Return a JSON object with keys: alternative_explanation, "
-        "unstated_assumptions (array), excluded_by_evidence (true only if the "
-        "results you were shown genuinely rule your alternative out), "
-        "would_settle_it (array of document kinds), and contradicting (array of "
-        "references to results that argue against the hypothesis)."
+        "unstated_assumptions (array), excluded_by_evidence (true only if a "
+        "measurement genuinely rules your alternative out), "
+        "would_settle_it (array of document kinds), contradicting (array of "
+        "references to results that argue against the hypothesis), and "
+        "test_to_exclude (a probe spec in the same shape the investigator "
+        "uses, or null where no document on this case could settle it)."
     ),
     user_prompt=(
         "Case {case_id}, round {round_number}.\n\n"
