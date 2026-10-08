@@ -155,7 +155,9 @@ async def signals_for(session: AsyncSession, case_id: uuid.UUID, round_number: i
     return found.excluding(await _already_an_issue(session, case_id))
 
 
-def _only_outside_the_checks(records: list[Hypothesis], issues: frozenset[str]) -> list[Hypothesis]:
+def _only_outside_the_checks(
+    records: list[Hypothesis], issues: frozenset[str], causes: dict[str, str] | None = None
+) -> list[Hypothesis]:
     """What belongs on this panel, read against the causes the case now carries.
 
     Applied here rather than only where questions are opened, because a case
@@ -177,7 +179,10 @@ def _only_outside_the_checks(records: list[Hypothesis], issues: frozenset[str]) 
         if record.state in (HypothesisState.CONFIRMED, HypothesisState.DISMISSED):
             kept.append(record)
             continue
-        cause = cause_for_key(record.signal_key or "")
+        # The cause the round counted it under where the round read it - which
+        # is the only place a figure shared with another signal is known - and
+        # the key reasoned about afresh where it did not.
+        cause = (causes or {}).get(record.signal_key or "") or cause_for_key(record.signal_key or "")
         if cause in issues:
             continue
         if cause in seen:
@@ -206,8 +211,9 @@ async def _already_an_issue(session: AsyncSession, case_id: uuid.UUID) -> frozen
 
 async def view(session: AsyncSession, case_id: uuid.UUID, round_number: int | None) -> S.InvestigationView:
     """The panel: everything no check covers, worst first."""
+    signals = await signals_for(session, case_id, round_number)
     records = _only_outside_the_checks(
-        await _hypotheses(session, case_id), await _already_an_issue(session, case_id)
+        await _hypotheses(session, case_id), await _already_an_issue(session, case_id), signals.causes
     )
     observations = await _observations(session, case_id)
 
@@ -215,7 +221,6 @@ async def view(session: AsyncSession, case_id: uuid.UUID, round_number: int | No
     for record in records:
         counts[record.state.value] = counts.get(record.state.value, 0) + 1
 
-    signals = await signals_for(session, case_id, round_number)
     known = {record.signal_key for record in records}
     open_signals = sum(1 for signal in signals if signal.key not in known)
     # Counted against the same list. A signal that is below materiality *and*

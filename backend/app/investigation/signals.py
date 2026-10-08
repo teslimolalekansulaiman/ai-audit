@@ -37,7 +37,7 @@ opened rather than raising a second one beside it.
 from __future__ import annotations
 
 from collections.abc import Container, Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 
 from ..ai.context import Observation, RefKind
@@ -419,7 +419,7 @@ class Signals(list):
     which layer happened to raise the signal.
     """
 
-    __slots__ = ("materiality", "turnover", "immaterial")
+    __slots__ = ("materiality", "turnover", "immaterial", "causes")
 
     def __init__(
         self,
@@ -435,6 +435,11 @@ class Signals(list):
         #: than counted so the number on the screen can be defended by naming
         #: what is behind it.
         self.immaterial: list[Signal] = []
+        #: Every key the collection read and the cause it was counted under,
+        #: including the keys a shared cause folded away. What a stored
+        #: question is about is read from here before its key is reasoned
+        #: about afresh, so one decided by its figure stays decided.
+        self.causes: dict[str, str] = {}
         self.extend(signals)
 
     @property
@@ -485,6 +490,7 @@ class Signals(list):
         would inflate the count with things the auditor is looking at anyway.
         """
         kept = Signals(materiality=self.materiality, turnover=self.turnover)
+        kept.causes = dict(self.causes)
         kept.extend(signal for signal in self if signal.cause not in causes)
         kept.immaterial.extend(signal for signal in self.immaterial if signal.cause not in causes)
         return kept
@@ -521,10 +527,83 @@ def collect(
     what was worth the auditor's time. What it holds back is counted rather
     than dropped: see :class:`Signals`.
     """
+    found = [*from_triangles(triangles), *from_observations(observations), *raised]
+    threshold = materiality.threshold(turnover) if materiality is not None else None
+    merged = _one_figure(found, floor=threshold if threshold is not None else WORTH_MATCHING)
     seen: dict[str, Signal] = {}
-    for signal in [*from_triangles(triangles), *from_observations(observations), *raised]:
+    for signal in merged:
         seen.setdefault(signal.grouping, signal)
-    return Signals(sorted(seen.values(), key=_worst_first), materiality=materiality, turnover=turnover)
+    collected = Signals(sorted(seen.values(), key=_worst_first), materiality=materiality, turnover=turnover)
+    collected.causes = {signal.key: signal.grouping for signal in merged}
+    return collected
+
+
+#: Two statements of one figure differ by no more than this. A difference
+#: carried from one comparison into another arrives with the same halalas, give
+#: or take the rounding of a box.
+SAME_FIGURE = Decimal("1.00")
+
+#: Below this, and where the case states no materiality, two figures agreeing
+#: could be two small differences that happen to match, so nothing is merged on
+#: them.
+WORTH_MATCHING = Decimal("100.00")
+
+#: Origins that put one document against another, and so can see a difference
+#: something else on the case has already measured, from a second angle.
+_COMPARISONS = frozenset({SignalOrigin.RECONCILIATION_DIFFERENCE, SignalOrigin.CROSS_DOCUMENT_OBSERVATION})
+
+
+def _one_figure(signals: list[Signal], *, floor: Decimal) -> list[Signal]:
+    """A comparison stating a figure the case already states, under that figure's cause.
+
+    One cause arrived as several questions because each layer that saw it named
+    it for itself. Purchases dated outside the period were a flag from the rule
+    that dated them, a residual on the comparison that measured them, and the
+    edge of the purchases triangle between the register and the return - three
+    keys and three causes for one figure, 153,913.04, give or take eleven
+    halalas of a box's rounding. A residual with no output tax under it is the
+    input tax residual again on the net comparison, to the riyal.
+
+    So a comparison whose figure another signal states, to the riyal and above
+    what is worth matching, takes that signal's cause. A rule's cause first,
+    because a rule measured the population and the comparison is that
+    population seen again; otherwise the earlier comparison's. Two rules are
+    never merged on a figure: each measured a population of its own, and two
+    populations of equal value are a coincidence a figure cannot rule out. What
+    is merged here is arithmetic - the same number - and nothing about what the
+    figures mean.
+    """
+
+    def worth(signal: Signal) -> bool:
+        return signal.amount is not None and abs(signal.amount) >= floor
+
+    def same(one: Signal, other: Signal) -> bool:
+        return abs(abs(one.amount) - abs(other.amount)) <= SAME_FIGURE
+
+    merged: list[Signal] = []
+    for index, signal in enumerate(signals):
+        if signal.origin in _COMPARISONS and worth(signal):
+            # Rules from anywhere in the list; comparisons only from before
+            # this one, and as already merged, so a chain of three comparisons
+            # stating one figure ends under one cause rather than two.
+            measured = [
+                other
+                for at, other in enumerate(signals)
+                if at != index
+                and other.origin is SignalOrigin.DETERMINISTIC_EXCEPTION
+                and worth(other)
+                and same(signal, other)
+            ]
+            earlier = [
+                other
+                for other in merged
+                if other.origin in _COMPARISONS and worth(other) and same(signal, other)
+            ]
+            owner = (measured or earlier or [None])[0]
+            if owner is not None and owner.grouping != signal.grouping:
+                signal = replace(signal, cause=owner.grouping)
+        merged.append(signal)
+    return merged
 
 
 #: Highest first. A signal with no severity sorts below every graded one rather
@@ -546,6 +625,8 @@ def _worst_first(signal: Signal) -> tuple[int, Decimal, str]:
 
 
 __all__ = [
+    "SAME_FIGURE",
+    "WORTH_MATCHING",
     "Signal",
     "Signals",
     "cause_for_key",

@@ -459,6 +459,10 @@ FLAG_DEFINITIONS: tuple[FlagDefinition, ...] = (
     ),
     FlagDefinition(
         code="PERIOD-ALLOCATION",
+        # The comparison that measures purchases dated outside the period is
+        # this flag's population seen from the reconciliation screen, so a
+        # question raised there is this issue again rather than one of its own.
+        covers_reconciliations=(ReconciliationKind.OUT_OF_PERIOD_PURCHASES,),
         title="Invoices dated outside the period appear in this period's register",
         base_severity=Severity.MEDIUM,
         contributing_rules=("SR-PER-001", "PR-PER-001"),
