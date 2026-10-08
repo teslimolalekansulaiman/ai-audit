@@ -40,7 +40,7 @@ from ..models import AuditCase
 from . import bank_accounts, group_store, ownership, reading_groups, receipts, taxpayer_names
 from .enums import DatasetKind, EventType, ReadingSource
 from .models import BankLine, Dataset
-from .questions import EXCLUSION_LABELS, INTERNAL_TRANSFER, STATED_EXCLUSIONS
+from .questions import EXCLUSION_LABELS, INTERNAL_TRANSFER, STATED_EXCLUSIONS, SUPPLY_LABELS
 
 #: Where a claimed inter-account transfer goes when nobody has established the
 #: account or the name on the other side of it.
@@ -56,6 +56,7 @@ UNSUPPORTED_TRANSFER = "TRANSFER_NOT_ESTABLISHED"
 
 _GROUP_LABELS: dict[str, str] = {
     **EXCLUSION_LABELS,
+    **SUPPLY_LABELS,
     UNSUPPORTED_TRANSFER: "Claimed as an inter-account transfer, with the other side not established",
 }
 
@@ -444,6 +445,11 @@ async def view(session: AsyncSession, case_id: uuid.UUID) -> dict:
                 # of the four it does; the fourth is a judgement the rule does
                 # not make, and an auditor should see which they are agreeing.
                 "exclusion_stated": bool(read and read.excluded_under in STATED_EXCLUSIONS),
+                # And on the other side of the answer, which business it was a
+                # supply of. Both stay in the comparison; the second is what a
+                # return declaring no exempt supply is asked about.
+                "engaged_under": read.engaged_limb if read else "",
+                "engaged_under_label": (SUPPLY_LABELS.get(read.engaged_limb, "") if read else ""),
                 # The distinction the accounts list exists to draw, carried to
                 # the screen: a claim of internal backed by an account the
                 # taxpayer holds, and one backed by nothing.
@@ -560,6 +566,13 @@ async def groups(session: AsyncSession, case_id: uuid.UUID) -> list[reading_grou
         members.append((member(line, reason="The line carries no narrative, so nothing can read it."), None))
 
     def regroup(key: str, reading: object | None) -> str:
+        # A supply placed in neither business is the population this heading
+        # held before the question asked which business: still paid for a
+        # supply and still compared. The taxonomy's own name for it is the
+        # unplaced Article 50 limb, which says something about a deposit that
+        # no deposit can be.
+        if key == reading_groups.ENGAGED_UNPLACED:
+            return reading_groups.ENGAGED
         if key != INTERNAL_TRANSFER or reading is None:
             return key
         return key if ownership.read(reading, accounts, trading).supports_exclusion else UNSUPPORTED_TRANSFER

@@ -72,6 +72,18 @@ const EXCLUSIONS: { value: string; label: string; stated: boolean }[] = [
   { value: 'OTHER_NON_SUPPLY', label: 'Something else, not a supply', stated: false },
 ]
 
+/**
+ * Which business a supply was made in, asked once the answer is that it was
+ * one. Both stay in the comparison. The second is what a return declaring no
+ * exempt supply is asked about: interest on a deposit, rent and the proceeds
+ * of an asset are supplies besides the trade, and whether any carries no tax
+ * decides whether the input tax can be deducted whole.
+ */
+const BUSINESSES: { value: string; label: string }[] = [
+  { value: 'IN_THE_TRADE', label: 'In its trade' },
+  { value: 'OUTSIDE_THE_TRADE', label: 'Outside its trade' },
+]
+
 export function ReceiptsReview({
   caseId,
   onSettled,
@@ -248,8 +260,8 @@ export function ReceiptsReview({
             key={row.key}
             row={row}
             busy={busy}
-            onLabel={(label, under) =>
-              run(() => investigationApi.labelReceipt(caseId, row.key, label, '', under))
+            onLabel={(label, under, business) =>
+              run(() => investigationApi.labelReceipt(caseId, row.key, label, '', under, business))
             }
             onAgree={() => run(() => investigationApi.confirmReceipts(caseId, [row.key]))}
           />
@@ -296,10 +308,11 @@ function Wording({
 }: {
   row: ReceiptWording
   busy: boolean
-  onLabel: (label: string, excludedUnder?: string) => void
+  onLabel: (label: string, excludedUnder?: string, engagedUnder?: string) => void
   onAgree: () => void
 }) {
   const isExcluded = row.label === 'NOT_ENGAGED' || row.label === 'EXCLUDED'
+  const isSupply = row.label === 'ENGAGES'
   return (
     <li className="py-3">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -437,6 +450,45 @@ function Wording({
               it apart from the three the rule states.
             </p>
           ) : null}
+        </div>
+      ) : null}
+
+      {/* The mirror of the exclusions: which business the supply was made in,
+          asked only once the answer is that it was one. */}
+      {isSupply ? (
+        <div className="mt-2 border-l-2 border-slate-200 pl-2.5">
+          <p className="text-[11px] text-slate-500">
+            A supply made -{' '}
+            <span className="text-slate-400">
+              both stay in the comparison; one outside the trade is asked about where the return
+              declares no exempt supply
+            </span>
+          </p>
+          <div className="mt-1 flex flex-wrap gap-1.5">
+            {BUSINESSES.map((choice) => (
+              <button
+                key={choice.value}
+                type="button"
+                disabled={busy || row.engagedUnder === choice.value}
+                onClick={() => onLabel(row.label, undefined, choice.value)}
+                className={`rounded-md border px-2 py-1 text-[11px] font-medium transition disabled:opacity-40 ${
+                  row.engagedUnder === choice.value
+                    ? 'border-slate-300 bg-slate-100 text-slate-500'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                {choice.label}
+              </button>
+            ))}
+            <button
+              type="button"
+              disabled={busy || !row.engagedUnder}
+              onClick={() => onLabel(row.label, undefined, '')}
+              className="rounded-md border border-dashed border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-500 transition hover:bg-slate-50 disabled:opacity-40"
+            >
+              Cannot tell
+            </button>
+          </div>
         </div>
       ) : null}
     </li>

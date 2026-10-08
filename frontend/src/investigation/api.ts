@@ -430,7 +430,8 @@ export const investigationApi = {
    * `excludedUnder` is left out to keep whatever exclusion is already on the
    * reading, and sent as '' to file it under none of them - which is a real
    * answer, and the one that keeps the list from quietly absorbing whatever
-   * it has no heading for.
+   * it has no heading for. `engagedUnder` is the same on the other side of the
+   * answer: which business a supply was made in, or '' for "cannot tell".
    */
   labelReceipt(
     caseId: string,
@@ -438,14 +439,22 @@ export const investigationApi = {
     label: string,
     reason = '',
     excludedUnder?: string,
-  ): Promise<{ key: string; label: string; excludedUnder: string; confirmed: boolean }> {
+    engagedUnder?: string,
+  ): Promise<{
+    key: string
+    label: string
+    excludedUnder: string
+    engagedUnder: string
+    confirmed: boolean
+  }> {
     return request(`/cases/${caseId}/investigation/receipts/${encodeURIComponent(key)}/label`, {
       method: 'POST',
-      body: JSON.stringify(
-        excludedUnder === undefined
-          ? { label, reason }
-          : { label, reason, excluded_under: excludedUnder },
-      ),
+      body: JSON.stringify({
+        label,
+        reason,
+        ...(excludedUnder === undefined ? {} : { excluded_under: excludedUnder }),
+        ...(engagedUnder === undefined ? {} : { engaged_under: engagedUnder }),
+      }),
     })
   },
 

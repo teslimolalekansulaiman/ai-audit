@@ -132,7 +132,7 @@ FINANCING = "FINANCING"
 #: Not one of the three, and that is the point of naming it.
 #:
 #: A deposit that is not payment for a supply and is none of the rule's three -
-#: a refund, insurance proceeds, an asset sale - still has to come out of a
+#: a refund, insurance proceeds, a grant - still has to come out of a
 #: comparison against declared sales, but rule 22 does not say so. Taking it
 #: out is a judgement, and it is shown as one rather than netted off beside the
 #: three the rule authorises.
@@ -155,6 +155,25 @@ EXCLUSION_LABELS: dict[str, str] = {
     OTHER_NON_SUPPLY: "Not payment for a supply, and not an exclusion rule 22 names",
 }
 
+# ---------------------------------- which business a deposit paid for a supply of
+#
+# Both stay in rule 22's comparison: declared sales are every supply the return
+# declares, and a supply outside the taxpayer's trade is declared on it like any
+# other. They are told apart for what follows from a return that declares no
+# exempt supply at all. Interest earned on a deposit, the proceeds of an asset
+# sold and rent are supplies a business makes besides the one it trades in, and
+# the question whether any of them carries no tax is the one that decides
+# whether its input tax can be deducted whole. Which of them does is not
+# decided here or by the reader - it is asked.
+IN_THE_TRADE = "IN_THE_TRADE"
+OUTSIDE_THE_TRADE = "OUTSIDE_THE_TRADE"
+
+#: What each reads as on a screen.
+SUPPLY_LABELS: dict[str, str] = {
+    IN_THE_TRADE: "A supply in the course of its trade",
+    OUTSIDE_THE_TRADE: "A supply outside its trade",
+}
+
 __all__ = [
     "ACCOUNT_ROLE_QUESTION_KEY",
     "COHERENCE_QUESTION_KEY",
@@ -165,9 +184,12 @@ __all__ = [
     "FINANCING",
     "GOODS_QUESTION_KEY",
     "INTERNAL_TRANSFER",
+    "IN_THE_TRADE",
     "NON_BUSINESS_QUESTION_KEY",
     "OTHER_NON_SUPPLY",
+    "OUTSIDE_THE_TRADE",
     "OWNER_FUNDING",
     "RECEIPT_QUESTION_KEY",
     "STATED_EXCLUSIONS",
+    "SUPPLY_LABELS",
 ]

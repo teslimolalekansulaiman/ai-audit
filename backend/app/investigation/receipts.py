@@ -47,13 +47,15 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..ai.criteria import Criteria, Disqualifier, Label, Line
+from ..ai.criteria import Criteria, Disqualifier, Engager, Label, Line
 from .enums import RoleSource
 from .models import ReceiptReading
 from .questions import (
     FINANCING,
+    IN_THE_TRADE,
     INTERNAL_TRANSFER,
     OTHER_NON_SUPPLY,
+    OUTSIDE_THE_TRADE,
     OWNER_FUNDING,
     RECEIPT_QUESTION_KEY,
 )
@@ -80,10 +82,39 @@ RECEIPT_QUESTION = Criteria(
         "is comparable with declared sales; everything else on the credit side has to come out "
         "of the comparison, whatever it turns out to be."
     ),
+    # The second sentence is the half the comparison stands on. Declared sales
+    # are every supply the return declares, exempt and zero rated included, so
+    # money received for a supply outside the trade belongs on this side of it.
+    # The question used to list interest and the sale of an asset among the
+    # things that are not payment for a supply, and so took out of the
+    # comparison exactly the receipts a return declaring no exempt supply and no
+    # disposal is silent about. Which treatment such a supply carries is not
+    # this question's: it is asked only whether something was supplied, and in
+    # which of the taxpayer's businesses.
     criteria=(
         "The line describes money received as consideration for a supply of goods or services "
         "the taxpayer made - a customer paying for what was sold to them, a collection against "
-        "a sales invoice, a settlement of a customer balance, an advance for a supply to come."
+        "a sales invoice, a settlement of a customer balance, an advance for a supply to come. "
+        "The supply need not be the taxpayer's trade, and need not carry tax: the proceeds of "
+        "an asset the business sold, rent, and interest or profit earned on money the taxpayer "
+        "deposited or lent are each received for something the taxpayer supplied."
+    ),
+    # Which business it was a supply of, read against what the taxpayer
+    # actually does: rent is the trade of a business that lets property, and
+    # interest the trade of one that lends. Both limbs stay in the comparison.
+    # The second is what a return declaring no exempt supply is asked about.
+    engaging=(
+        Engager(
+            "A supply in the course of the business the taxpayer is in - what it sells, paid "
+            "for by the customer it sold it to, in advance, on account or in settlement.",
+            IN_THE_TRADE,
+        ),
+        Engager(
+            "A supply outside that business - the proceeds of an asset it used and sold, rent "
+            "where letting is not what it does, interest or profit on money it deposited or "
+            "lent where lending is not what it does, or any other income besides its trade.",
+            OUTSIDE_THE_TRADE,
+        ),
     ),
     disqualifying=(
         # The first three are the rule's own exclusions, in its own order:
@@ -118,8 +149,8 @@ RECEIPT_QUESTION = Criteria(
         # the reason says what the line appears to be.
         Disqualifier(
             "The line describes money received for any other reason that is not payment for a "
-            "supply the taxpayer made - a refund, a rebate, insurance proceeds, a grant, interest, "
-            "the sale of an asset, or anything else. Say in the reason what it appears to be.",
+            "supply the taxpayer made - a refund, a rebate, insurance proceeds, a grant, or "
+            "anything else. Say in the reason what it appears to be.",
             OTHER_NON_SUPPLY,
             stated=False,
         ),

@@ -151,7 +151,7 @@ class TestTheExclusionsAreNamedAndCounted:
         found = results(
             lines=[
                 deposit("insurance settlement", "20000.00"),
-                deposit("interest credited", "5000.00"),
+                deposit("supplier refund", "5000.00"),
                 deposit("facility drawdown", "70000.00"),
             ],
             readings=[
@@ -162,9 +162,9 @@ class TestTheExclusionsAreNamedAndCounted:
                     under=OTHER_NON_SUPPLY,
                 ),
                 read_as(
-                    "interest credited",
+                    "supplier refund",
                     Label.NOT_ENGAGED,
-                    reason="bank interest",
+                    reason="a refund from a supplier",
                     under=OTHER_NON_SUPPLY,
                 ),
                 read_as("facility drawdown", Label.NOT_ENGAGED, under=FINANCING),

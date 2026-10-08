@@ -82,7 +82,7 @@ class Disqualifier:
     #: Whether the thing asking authorises this exclusion in its own text.
     #:
     #: Rule 22 names three. A deposit that is not payment for a supply and is
-    #: none of those three - a refund, insurance proceeds, an asset sale - is
+    #: none of those three - a refund, insurance proceeds, a grant - is
     #: still not comparable with declared sales, but taking it out is a
     #: judgement the rule does not make. Carried so the comparison can show it
     #: as one, rather than netting it off silently with the three it does.

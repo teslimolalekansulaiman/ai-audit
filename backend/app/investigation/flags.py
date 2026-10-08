@@ -694,6 +694,45 @@ FLAG_DEFINITIONS: tuple[FlagDefinition, ...] = (
         conditional_vat_condition="the lines describe one piece of work billed twice",
         regulatory_tags=("input tax", "duplicate claim"),
     ),
+    FlagDefinition(
+        code="EXEMPT-SUPPLIES",
+        title="Income outside the trade, on a return that declares no exempt supply",
+        base_severity=Severity.MEDIUM,
+        contributing_rules=("EV-EXM-001",),
+        observation="The return declares no exempt supply and deducts its input tax in full, while "
+        "the books or the bank show income from something other than the trade - interest, rent, "
+        "the proceeds of an asset, or anything else besides what the business sells.",
+        why_flagged="A supply carrying no tax is the one fact that stops input tax being deducted "
+        "whole. Whether any of this income is such a supply depends on what each part of it is, "
+        "which neither the books nor the bank say - so it is asked rather than decided, and no "
+        "figure of tax is put on it until the method of dividing the deduction is on the case.",
+        recommended_step="Ask the taxpayer what the income is and what each part of it was received "
+        "for, and whether any of it was treated as a supply carrying no tax. Where any was, obtain "
+        "how the input tax deducted was divided between the supplies.",
+        evidence_missing=(
+            "The entries behind the income, and what each was received for",
+            "How the input tax deducted was divided, where any supply carries no tax",
+        ),
+        strategies=(
+            EvidenceStrategy(
+                DocumentKind.GENERAL_LEDGER,
+                "what each part of the income was received for",
+                _MEDIUM,
+                SamplingPolicy("FULL_POPULATION", 12, ("VALUE",)),
+            ),
+            EvidenceStrategy(
+                DocumentKind.SUPPORTING_SCHEDULE,
+                "how the input tax deducted was divided between the supplies, where any carries no tax",
+                _MEDIUM,
+                SamplingPolicy("FULL_POPULATION", 1, ("VALUE",)),
+            ),
+        ),
+        # Detected, never priced. How a deduction is divided once a supply is
+        # exempt is a method the regulation states and the corpus does not yet
+        # hold, so the figure is the income and never an impact.
+        vat_impact_calculable=False,
+        regulatory_tags=("exempt supplies", "input tax"),
+    ),
 )
 
 # ------------------------------------------------- what only a comparison saw

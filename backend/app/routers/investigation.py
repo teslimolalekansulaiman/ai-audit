@@ -1373,6 +1373,10 @@ class ReceiptLabelBody(S.Model):
     #: string clears it, which is how an auditor says "out, but under none of
     #: these" - a real answer, and the one that keeps the list honest.
     excluded_under: str | None = None
+    #: Which business it was a supply of, where the label is a supply - in the
+    #: course of the taxpayer's trade or outside it. Omitted leaves whatever is
+    #: already there; an empty string says the auditor cannot tell.
+    engaged_under: str | None = None
 
 
 class ReceiptConfirmBody(S.Model):
@@ -1483,6 +1487,15 @@ async def relabel_receipt(
                 http_status.HTTP_422_UNPROCESSABLE_ENTITY,
                 f"{payload.excluded_under!r} is not one of {', '.join(receipts.RECEIPT_QUESTION.keys)}.",
             )
+    # The same refusal on the other side of the answer.
+    limb = payload.engaged_under
+    if limb is not None:
+        limb = limb.strip().upper()
+        if limb and limb not in receipts.RECEIPT_QUESTION.limb_keys:
+            raise HTTPException(
+                http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+                f"{payload.engaged_under!r} is not one of {', '.join(receipts.RECEIPT_QUESTION.limb_keys)}.",
+            )
     row = await receipts.relabel(
         session,
         case.taxpayer_id,
@@ -1492,6 +1505,7 @@ async def relabel_receipt(
         by=actor,
         reason=payload.reason.strip(),
         disqualifier=under,
+        engaged_under=limb,
     )
     if row is None:
         # No model read it. The auditor's answer is the reading, provided the
@@ -1508,12 +1522,14 @@ async def relabel_receipt(
             by=actor,
             reason=payload.reason.strip(),
             disqualifier=under,
+            engaged_under=limb,
         )
     await session.commit()
     return {
         "key": key,
         "label": row.label,
         "excluded_under": row.disqualifier,
+        "engaged_under": row.engaged_under,
         "confirmed": row.confirmed,
     }
 

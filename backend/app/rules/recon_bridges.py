@@ -30,7 +30,9 @@ from ..investigation.enums import DatasetKind, ExplanationCategory, Reconciliati
 from ..investigation.questions import (
     EXCLUSION_LABELS,
     GOODS_QUESTION_KEY,
+    IN_THE_TRADE,
     INTERNAL_TRANSFER,
+    OUTSIDE_THE_TRADE,
     STATED_EXCLUSIONS,
 )
 from ..investigation.questions import RECEIPT_QUESTION_KEY as RECEIPT_QUESTION
@@ -486,14 +488,25 @@ class Receipts:
     #: Read as money received for a supply the taxpayer made.
     comparable: Decimal = ZERO
     comparable_lines: int = 0
+    #: Of that, what the reading put outside the taxpayer's trade - an asset
+    #: sold, rent, interest earned. Still comparable, and still counted above;
+    #: carried apart for the one question it raises on its own, which is
+    #: whether any of it is a supply the return should declare as exempt.
+    outside_the_trade: Decimal = ZERO
+    outside_the_trade_lines: int = 0
+    #: And what it placed in neither business. Comparable all the same - it
+    #: was paid for a supply - but a figure for the supplies outside the trade
+    #: is not established while any of this is left.
+    unsorted: Decimal = ZERO
+    unsorted_lines: int = 0
     #: Taken out, by the exclusion it was taken out under, and whether the rule
     #: being applied states that exclusion in its own text.
     #:
     #: The second half is what the screen was missing. Rule 22 compares
     #: deposits with declared sales "excluding inter-account transfers, owners'
     #: deposits, and financing" - three exclusions, and a deposit that is
-    #: simply not payment for a supply (a refund, insurance proceeds, an asset
-    #: sale) is none of them. Taking it out is still right and it is still a
+    #: simply not payment for a supply (a refund, insurance proceeds, a grant)
+    #: is none of them. Taking it out is still right and it is still a
     #: judgement the rule does not make, so it is shown as one rather than
     #: netted off silently beside the three that are.
     excluded: dict[str, tuple[Decimal, int, bool]] = field(default_factory=dict)
@@ -592,6 +605,13 @@ def _receipts(ctx: RuleContext, statement: BankView, question: str) -> Receipts:
             else:
                 found.comparable = quantise(found.comparable + amount)
                 found.comparable_lines += 1
+                business = getattr(read, "engaged_limb", "") or ""
+                if business == OUTSIDE_THE_TRADE:
+                    found.outside_the_trade = quantise(found.outside_the_trade + amount)
+                    found.outside_the_trade_lines += 1
+                elif business != IN_THE_TRADE:
+                    found.unsorted = quantise(found.unsorted + amount)
+                    found.unsorted_lines += 1
         elif (getattr(read, "excluded_under", "") or "").strip() == INTERNAL_TRANSFER:
             # The one exclusion that is a claim about whose account the money
             # came from, so the one that has to be corroborated. Three states,
@@ -618,6 +638,19 @@ def _receipts(ctx: RuleContext, statement: BankView, question: str) -> Receipts:
                 stated=under in STATED_EXCLUSIONS,
             )
     return found
+
+
+def bank_receipts(ctx: RuleContext) -> Receipts | None:
+    """The statement's credit side, read the way rule 22 reads it.
+
+    For a check that needs the same sorting without drawing a comparison. None
+    where the case holds no statement, which is a different answer from a
+    statement with nothing on its credit side.
+    """
+    statement = ctx.bank()
+    if statement is None:
+        return None
+    return _receipts(ctx, statement, RECEIPT_QUESTION)
 
 
 def _receipts_bridge(

@@ -1951,6 +1951,13 @@ export interface ReceiptWording {
    *  taking money out under anything else is a judgement the rule does not
    *  make, and an auditor should see which of the two they are agreeing. */
   exclusionStated: boolean
+  /** Which business it was a supply of, where it is one: IN_THE_TRADE or
+   *  OUTSIDE_THE_TRADE, or empty where nobody has said. Both stay in the
+   *  comparison; the second is what a return declaring no exempt supply is
+   *  asked about. */
+  engagedUnder: string
+  /** What that reads as. Empty where nobody has said. */
+  engagedUnderLabel: string
   /**
    * The party the wording names, where it names one rather than an account.
    *

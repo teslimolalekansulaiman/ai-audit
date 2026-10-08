@@ -12,6 +12,7 @@ from ..domain.accounts import REVENUE_ROLES, AccountRole, label_for
 from ..domain.documents import DocumentKind
 from ..domain.money import ZERO, money, quantise
 from ..domain.money import total as sum_money
+from ..domain.vat_return import INPUT_VAT_BOXES
 from ..investigation.enums import DatasetKind, RuleCategory, RuleStatus, Severity
 from .registry import (
     ExceptionRecord,
@@ -393,5 +394,191 @@ def trial_balance_output_vat(ctx: RuleContext) -> RuleOutcome:
         ],
         amount_affected=difference,
         vat_impact=difference,
+        metrics=metrics,
+    )
+
+
+# ------------------------------------------------- supplies the return is silent on
+@dataclass(frozen=True, slots=True)
+class _Seen:
+    """What one source said about income outside the trade, and on what basis."""
+
+    #: Income found, where some was. Zero where the source was read and held none.
+    found: Decimal | None
+    said: str
+    #: False where the source could not be read far enough to say there is none.
+    looked: bool = True
+    #: Whether the case holds the document at all. One that is held and not yet
+    #: read is evidence on the case nobody has looked at, and a pass beside it
+    #: would be the green screen working rule 2 exists to prevent; one that is
+    #: not held leaves the other source as the strongest test there is.
+    held: bool = True
+
+
+def _deducted(vat_return) -> Decimal | None:
+    """The input tax the return deducts, across every box that carries any."""
+    stated = [vat_return.vat(box) for box in INPUT_VAT_BOXES]
+    if all(figure is None for figure in stated):
+        return None
+    return quantise(sum((figure for figure in stated if figure is not None), ZERO))
+
+
+def _in_the_books(ctx: RuleContext) -> _Seen:
+    """Income the trial balance carries on accounts confirmed as other income."""
+    ledger = ctx.ledger()
+    if ledger is None:
+        return _Seen(None, "no trial balance is on the case", looked=False, held=False)
+    accounts = _confirmed(ledger, AccountRole.REVENUE_OTHER)
+    if isinstance(accounts, RuleOutcome):
+        return _Seen(None, accounts.skipped_reason or "the account roles are not settled", looked=False)
+    if not accounts:
+        return _Seen(
+            ZERO, "no account on the trial balance is other income, and every account on it is confirmed"
+        )
+    movement = _movement(accounts)
+    if movement is None:
+        return _Seen(
+            None,
+            f"the {len(accounts)} other income account(s) state neither a period movement nor a "
+            "closing balance",
+            looked=False,
+        )
+    if movement.total > ZERO:
+        return _Seen(
+            movement.total,
+            f"the trial balance carries SAR {movement.total:,} on {len(accounts)} account(s) "
+            f"confirmed as other income ({movement.basis})",
+        )
+    unread = len(ledger.awaiting_a_role)
+    if unread:
+        return _Seen(
+            None,
+            f"the accounts confirmed as other income carry none, and {unread} account(s) on the "
+            "trial balance are not classified yet",
+            looked=False,
+        )
+    return _Seen(
+        ZERO, f"the {len(accounts)} account(s) confirmed as other income carry none ({movement.basis})"
+    )
+
+
+def _at_the_bank(ctx: RuleContext) -> _Seen:
+    """Money the statement received for supplies the reading put outside the trade."""
+    from .recon_bridges import bank_receipts
+
+    received = bank_receipts(ctx)
+    if received is None:
+        return _Seen(None, "no bank statement is on the case", looked=False, held=False)
+    if not received.lines:
+        return _Seen(ZERO, "the statement records no money in")
+    if received.outside_the_trade > ZERO:
+        return _Seen(
+            received.outside_the_trade,
+            f"the bank received SAR {received.outside_the_trade:,} on "
+            f"{received.outside_the_trade_lines} credit(s) read as payment for a supply outside "
+            "the trade",
+        )
+    open_lines = received.unplaced_lines + received.unsorted_lines
+    if open_lines:
+        return _Seen(
+            None,
+            f"{open_lines} credit(s), SAR {quantise(received.unplaced + received.unsorted):,}, are "
+            "not yet read as a supply in the trade or outside it",
+            looked=False,
+        )
+    return _Seen(
+        ZERO,
+        f"none of the {received.lines} credit(s) on the statement was read as a supply outside the trade",
+    )
+
+
+@rule(
+    RuleSpec(
+        "EV-EXM-001",
+        "Income outside the trade, against a return declaring no exempt supply",
+        RuleCategory.EVIDENCE,
+        frozenset({DatasetKind.VAT_RETURN}),
+        Severity.MEDIUM,
+        "Where the return declares no exempt supply and deducts input tax: the income the books "
+        "carry outside the trade, and the money the bank received for supplies outside it. Whether "
+        "any of it carries no tax decides whether the deduction can be whole, and it is asked "
+        "rather than decided here.",
+        evidence_hints=(DocumentKind.GENERAL_LEDGER, DocumentKind.TRIAL_BALANCE, DocumentKind.BANK_STATEMENT),
+        regulatory_tags=("exempt supplies", "input tax"),
+    )
+)
+def income_outside_the_trade(ctx: RuleContext) -> RuleOutcome:
+    """Supplies besides the trade, on a return that declares none of them exempt.
+
+    A business that earns interest on its deposits, lets a property or sells an
+    asset makes supplies besides the one it trades in, and a supply carrying no
+    tax is the one fact that stops input tax being deducted whole. A return that
+    declares no exempt supply and deducts every riyal of input tax is a return
+    filed on the footing that there is none - and the books and the bank can say
+    whether income outside the trade exists to put that footing to the test.
+
+    Detected, never decided. Which of these supplies is exempt is the law's
+    question about each of them, and how a deduction is divided once one is
+    exempt is a method the regulation states and the corpus does not yet hold -
+    so no figure of tax is computed, and the finding is the question. The
+    amount is the larger of the two sources rather than their sum, because the
+    interest the books carry and the interest the bank received are one income
+    seen twice.
+    """
+    vat_return = ctx.vat_return()
+    exempt = vat_return.amount("exempt_sales")
+    if exempt is None:
+        return not_run("The return does not state exempt sales, so whether it declares any cannot be read.")
+    deducted = _deducted(vat_return)
+    if deducted is None or deducted <= ZERO:
+        return not_run(
+            "The return deducts no input tax, so no deduction turns on whether any supply is exempt."
+        )
+    metrics = {"exempt_sales_declared": str(exempt), "input_tax_deducted": str(deducted)}
+    if exempt != ZERO:
+        return passed(
+            f"The return declares exempt supplies of SAR {exempt:,}, so its deduction is not claimed "
+            "as though every supply were taxed. How the input tax was divided between them is not "
+            "tested here.",
+            evaluated=1,
+            **metrics,
+        )
+
+    books, bank = _in_the_books(ctx), _at_the_bank(ctx)
+    sources = (books, bank)
+    metrics |= {"books": books.said, "bank": bank.said}
+    found = [(name, seen) for name, seen in (("Books", books), ("Bank", bank)) if seen.found]
+    looked = [seen for seen in sources if seen.looked]
+    if not found:
+        unread = [seen for seen in sources if seen.held and not seen.looked]
+        if unread or not looked:
+            return not_run(
+                "Whether there is income outside the trade cannot be said yet: "
+                + "; ".join(seen.said for seen in sources)
+                + "."
+            )
+        return passed(
+            "No income outside the trade was found: " + "; ".join(seen.said for seen in sources) + ".",
+            evaluated=len(looked),
+            **metrics,
+        )
+
+    largest = max(seen.found for _, seen in found)
+    said = " and ".join(seen.said for _, seen in found)
+    return RuleOutcome(
+        RuleStatus.WARNING,
+        f"The return declares no exempt supply and deducts SAR {deducted:,} of input tax in full, "
+        f"while {said}. Whether any of it is a supply carrying no tax is what decides whether the "
+        "deduction can be whole: ask what the income is.",
+        records_evaluated=len(looked),
+        exceptions=[
+            ExceptionRecord(
+                f"{name} - income outside the trade",
+                {"found": str(seen.found), "basis": seen.said, **metrics},
+                amount=seen.found,
+            )
+            for name, seen in found
+        ],
+        amount_affected=largest,
         metrics=metrics,
     )
