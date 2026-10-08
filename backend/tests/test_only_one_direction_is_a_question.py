@@ -199,14 +199,20 @@ class TestEveryOtherComparisonIsUnchanged:
         both regimes, which is why the refund cases are tested beside the
         payable ones.
 
+        The deferred import regime used to ask both ways, on the argument that
+        the box is where a deferred import is both declared and deducted, so
+        both directions cost the authority. The schedule's action for it is the
+        paid regime's word for word - ask only where the return is higher - and
+        the argument missed what else the box holds: services received from
+        non-residents are declared there under the reverse charge and never
+        reach a customs extract. Asked both ways, a return standing higher
+        because of services got the only next step the comparison had, which
+        was written for the other direction. It follows the schedule now, with
+        the services named among the explanations for the direction it asks.
+
         The rest ask both ways and should. The sales comparison asks whether the
         register supports the return, and both directions of that are worth an
-        auditor's time. The deferred import regime asks both ways for a reason
-        of its own: the border collected nothing, so the box is where the import
-        is declared *and* where it is deducted - the return above the
-        declarations is an over-deduction and the declarations above the return
-        is goods that cleared and were never accounted for, and both cost the
-        authority.
+        auditor's time.
         """
         from app.rules.recon_catalogue import CATALOGUE, Asks
 
@@ -216,6 +222,7 @@ class TestEveryOtherComparisonIsUnchanged:
             ReconciliationKind.BOOKS_INVENTORY_VS_SALES,
             ReconciliationKind.BANK_RECEIPTS_VS_RETURN,
             ReconciliationKind.IMPORTS_PAID_VS_RETURN,
+            ReconciliationKind.IMPORTS_DEFERRED_VS_RETURN,
             ReconciliationKind.EXPORTS_VS_RETURN,
             ReconciliationKind.BOOKS_NET_VAT,
         }

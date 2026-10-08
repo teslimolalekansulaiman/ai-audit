@@ -312,7 +312,10 @@ def grade(
 #: exempt purchases lifted a finding from SUPPORTED to CORROBORATED and said
 #: "the case holds evidence beyond the registers themselves", which was not
 #: true of any of them. Rule 3 puts grading in Python so a model cannot inflate
-#: it; a registry short an entry inflates it just as effectively.
+#: it; a registry short an entry inflates it just as effectively - and it was
+#: short again the day the reverse-charge listing arrived, which is why the
+#: test now derives this set from the register datasets rather than listing it
+#: a second time.
 _SELF_REPORTED: frozenset[DocumentKind] = frozenset(
     {
         DocumentKind.SALES_REGISTER,
@@ -321,6 +324,7 @@ _SELF_REPORTED: frozenset[DocumentKind] = frozenset(
         DocumentKind.TAXPAYER_IMPORTS,
         DocumentKind.TAXPAYER_EXPORTS,
         DocumentKind.EXEMPT_PURCHASES,
+        DocumentKind.REVERSE_CHARGE_PURCHASES,
     }
 )
 

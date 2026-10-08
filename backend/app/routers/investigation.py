@@ -4014,7 +4014,7 @@ async def draft_report(
     # withholds it and the field says which half does not hold. Refusing the
     # whole report over it confused two things, and only one of them was ever
     # about what a document says.
-    extras = await service.report_extras(session, case_id)
+    extras = await service.report_extras(session, case_id, finalized.round_number)
     record = await report_service.draft(
         session,
         case,

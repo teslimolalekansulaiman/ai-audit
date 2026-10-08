@@ -823,7 +823,14 @@ export const investigationApi = {
   askAboutFlag(
     caseId: string,
     flagId: string,
-    ask: { askKind: AskKind; question: string; documentKind?: string | null; rationale?: string },
+    ask: {
+      askKind: AskKind
+      question: string
+      documentKind?: string | null
+      rationale?: string
+      /** The records concerned, as the file names them, so the item carries them. */
+      references?: string[]
+    },
   ): Promise<IssueAsk> {
     return request(`/cases/${caseId}/investigation/flags/${flagId}/ask`, {
       method: 'POST',
@@ -832,6 +839,7 @@ export const investigationApi = {
         question: ask.question,
         document_kind: ask.documentKind ?? null,
         rationale: ask.rationale ?? '',
+        references: ask.references ?? [],
       }),
     })
   },
@@ -881,7 +889,13 @@ export const investigationApi = {
 
   askOnTheCase(
     caseId: string,
-    ask: { askKind: AskKind; question: string; documentKind?: string | null; rationale?: string },
+    ask: {
+      askKind: AskKind
+      question: string
+      documentKind?: string | null
+      rationale?: string
+      references?: string[]
+    },
   ): Promise<IssueAsk> {
     return request(`/cases/${caseId}/investigation/ask`, {
       method: 'POST',
@@ -890,6 +904,7 @@ export const investigationApi = {
         question: ask.question,
         document_kind: ask.documentKind ?? null,
         rationale: ask.rationale ?? '',
+        references: ask.references ?? [],
       }),
     })
   },

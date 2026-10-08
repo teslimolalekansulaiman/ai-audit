@@ -288,8 +288,10 @@ class TestNothingIsComputedFromAnUnconfirmedReading:
         import inspect
 
         from app.investigation import orchestrator
+        from app.investigation.questions import CONTEXT_QUESTION_KEYS, GOODS_QUESTION_KEY
 
-        assert "GOODS_QUESTION_KEY" in inspect.getsource(orchestrator._receipt_readings)
+        assert GOODS_QUESTION_KEY in CONTEXT_QUESTION_KEYS
+        assert "CONTEXT_QUESTION_KEYS" in inspect.getsource(orchestrator._receipt_readings)
 
     def test_a_proposal_never_reaches_the_comparison_by_default(self):
         from app.ai.criteria import Label

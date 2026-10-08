@@ -110,8 +110,11 @@ class TestTheRegimesAreSplitByWhatTheBorderCollected:
         """The reason these are two comparisons and not one.
 
         Ten thousand claimed on the paid box that nothing supports, and ten
-        thousand cleared under deferral that was never declared. Added
-        together the case ties exactly, and both halves are real.
+        thousand cleared under deferral that the return never declared. Added
+        together the case ties exactly. Kept apart, the paid excess stays a
+        question and the deferred shortfall keeps its own figure - which the
+        schedule does not ask about, since under deferral it asks only where
+        the return is higher.
         """
         found = results(
             box8="10000.00",
@@ -119,7 +122,7 @@ class TestTheRegimesAreSplitByWhatTheBorderCollected:
             register=import_register([cleared("IMP-1", "10000.00", vat="0.00")]),
         )
         assert found[PAID].status is ReconciliationStatus.UNEXPLAINED
-        assert found[DEFERRED].status is ReconciliationStatus.UNEXPLAINED
+        assert found[DEFERRED].status is ReconciliationStatus.EXPLAINED
         assert found[PAID].bridge.unexplained == Decimal("10000.00")
         assert found[DEFERRED].bridge.unexplained == Decimal("-10000.00")
 

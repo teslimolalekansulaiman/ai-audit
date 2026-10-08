@@ -233,6 +233,24 @@ def test_a_document_outside_the_registers_corroborates():
     assert "bank statement" in reason
 
 
+def test_every_register_the_taxpayer_files_is_their_own_account():
+    """A listing the taxpayer wrote cannot corroborate a register the taxpayer wrote.
+
+    Derived from the register datasets rather than restated: the set was short
+    an entry twice, each time a new listing box was added, and each time a
+    second spreadsheet from the same party graded a finding CORROBORATED.
+    """
+    from app.investigation.enums import REGISTER_DATASETS
+    from app.investigation.hypothesis import _SELF_REPORTED
+    from app.rules.recon_runner import _DOCUMENT_FOR
+
+    own_account = {_DOCUMENT_FOR[kind] for kind in REGISTER_DATASETS} | {DocumentKind.VAT_RETURN}
+    assert own_account <= _SELF_REPORTED
+    for kind in own_account:
+        level, _ = grade(tests=_ran(), corroborating_documents=(kind,))
+        assert level is EvidenceGrade.SUPPORTED, kind
+
+
 # -------------------------------------------------------------------- priority
 def test_an_unresolved_question_with_a_named_document_is_an_ask_waiting_to_be_sent():
     level, reason = prioritise(

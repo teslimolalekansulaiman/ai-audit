@@ -39,6 +39,7 @@ from .enums import (
     FlagStatus,
     IssueOutcome,
     OutcomeStatus,
+    ReconciliationStatus,
     RequestStatus,
     Severity,
 )
@@ -217,7 +218,6 @@ async def _reconciliation_summary(
     view = await service.reconciliation_view(session, case_id, round_number)
     rows: list[S.ReconciliationSummaryRow] = []
     for item in view.reconciliations:
-        unexplained = item.unexplained or Decimal("0")
         rows.append(
             S.ReconciliationSummaryRow(
                 kind=item.kind,
@@ -225,10 +225,19 @@ async def _reconciliation_summary(
                 declared=item.declared,
                 reconstructed=item.reconstructed,
                 unexplained=item.unexplained,
-                reconciles=abs(unexplained) <= Decimal("1.00"),
+                # The engine's own verdict, and only a verdict. The residual
+                # used to be read with None as nothing, which put a comparison
+                # nobody could draw inside the tolerance.
+                reconciles=item.status in _RECONCILED,
+                status=item.status,
+                blocked_by=item.blocked_by or "",
             )
         )
     return rows
+
+
+#: The conclusions under which nothing is left open on a comparison.
+_RECONCILED = frozenset({ReconciliationStatus.MATCHED, ReconciliationStatus.EXPLAINED})
 
 
 async def _settled_flag_ids(session: AsyncSession, case_id: uuid.UUID) -> set[uuid.UUID]:
@@ -636,7 +645,7 @@ async def build(session: AsyncSession, case_id: uuid.UUID) -> S.OutcomeView:
             assessment.issues,
             open_flags,
             outstanding,
-            sum(1 for r in reconciliations if not r.reconciles),
+            sum(1 for r in reconciliations if r.status is ReconciliationStatus.UNEXPLAINED),
             len(findings) - len(reportable),
         ),
     ]

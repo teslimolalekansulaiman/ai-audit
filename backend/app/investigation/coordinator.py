@@ -55,6 +55,8 @@ from ..ai import prompts
 from ..ai.agents import EvidenceReviewerAgent
 from ..ai.context import CaseContext
 from ..ai.evidence import Review, review
+from ..ai.investigator import VOCABULARY as _VOCABULARY
+from ..ai.investigator import vocabulary_prompt
 from ..ai.parsing import parse_object
 from ..ai.regulation import RegulationSource, is_configured, null_source
 from ..ai.tools import Capability as ToolCapability
@@ -62,12 +64,12 @@ from ..ai.tools import ToolCall, ToolContext, invoke
 from ..domain.documents import DocumentKind
 from ..llm import CallContext, Capability, LLMService, ModelRole, requires
 from ..llm.reading import why_not_an_object
-from ..probes.spec import ProbeField, ProbeShape
 from . import narrative
 from .enums import (
     TESTED_STATES,
     AgentRunStatus,
     HypothesisState,
+    Priority,
     SpecialistRole,
 )
 from .hypothesis import Measurement, Move, Verdict, advance, grade, prioritise
@@ -88,13 +90,10 @@ MAX_WORKED = 6
 #: a list rather than an argument, and every one costs a challenge call.
 MAX_EXPLANATIONS = 2
 
-#: What the model may express a probe in, rendered from the engine's own enums
-#: so the vocabulary offered can never drift from what will parse.
-VOCABULARY = {
-    "shapes": [shape.value for shape in ProbeShape],
-    "fields": [field_.value for field_ in ProbeField],
-    "operators": ["eq", "ne", "gt", "gte", "lt", "lte", "is_null", "not_null", "contains"],
-}
+#: What the model may express a probe in. The investigator's own definition,
+#: read rather than copied: a second rendering of the same enums drifted from
+#: the first the moment one of them gained the grammar.
+VOCABULARY = _VOCABULARY
 
 #: The two directions a probe can be committed to in advance.
 _DIRECTIONS = ("FLAGGED", "WITHIN")
@@ -344,7 +343,25 @@ async def _worth_working(session: AsyncSession, case_id: uuid.UUID, *, limit: in
         .scalars()
         .all()
     )
-    return list(rows)[:limit]
+    # Ordered before it is capped. "Worst first" was the docstring's claim and
+    # not the code's: the rows came back in whatever order the database chose,
+    # and on a case with more open questions than the cap, which ones got
+    # worked was that order.
+    return sorted(rows, key=_urgency)[:limit]
+
+
+#: Priorities in the order an auditor works them.
+_ORDER: dict[Priority, int] = {
+    Priority.CRITICAL: 0,
+    Priority.HIGH: 1,
+    Priority.MEDIUM: 2,
+    Priority.LOW: 3,
+}
+
+
+def _urgency(record: Hypothesis) -> tuple[int, datetime]:
+    """Worst first; among equals, the one that has waited longest."""
+    return (_ORDER.get(record.priority, len(_ORDER)), record.created_at)
 
 
 async def _work_one(
@@ -646,7 +663,7 @@ async def _explain(llm: LLMService, record: Hypothesis, context: CaseContext) ->
                 }
             ),
             "context": _json(context.as_prompt_dict()),
-            "vocabulary": _json(VOCABULARY),
+            "vocabulary": vocabulary_prompt(),
         },
     )
 

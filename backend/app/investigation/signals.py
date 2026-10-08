@@ -46,13 +46,12 @@ from ..domain.money import MaterialityPolicy
 from ..rules.triangle import Leg, Triangle
 from .enums import (
     MEASURED_ORIGINS,
-    RECONCILIATION_SIDES,
     ReconciliationKind,
     ReconciliationSide,
     Severity,
     SignalOrigin,
 )
-from .flags import FLAG_OF_RULE, FLAG_OF_SIDE
+from .flags import FLAG_OF_RECONCILIATION, FLAG_OF_RULE, FLAG_OF_SIDE
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,9 +158,10 @@ def _cause_of(observation: Observation) -> str:
 
     A rule resolves to the flag it raises, because the consolidation layer has
     already decided which rules are one issue and this must not disagree with
-    it. A reconciliation resolves to the flag that covers its side. Anything
-    that resolves to neither keeps its own reference, which leaves it standing
-    on its own rather than merged into something it was never shown to be.
+    it. A reconciliation resolves to the flag that is the issue for it, where
+    one is. Anything that resolves to neither keeps its own reference, which
+    leaves it standing on its own rather than merged into something it was
+    never shown to be.
     """
     if observation.ref.kind is RefKind.RULE:
         owner = FLAG_OF_RULE.get(observation.ref.key)
@@ -199,12 +199,19 @@ def cause_for_key(key: str) -> str:
 
 
 def _side_cause(kind: str) -> str:
-    """The flag covering the side one reconciliation belongs to, or nothing."""
+    """The flag that is the issue for one reconciliation, or nothing.
+
+    By the comparison and not by its side. The side is a tab, and every
+    comparison reading the purchase register sits on the purchases tab; the
+    flag is one disagreement between that register and the return, and only
+    the comparisons that measure it are that disagreement seen again. Resolved
+    by side, the exempt and reverse-charge listings arrived on the screen as
+    the register failing to add up.
+    """
     try:
-        side = RECONCILIATION_SIDES.get(ReconciliationKind(kind))
+        owner = FLAG_OF_RECONCILIATION.get(ReconciliationKind(kind))
     except ValueError:
         return ""
-    owner = FLAG_OF_SIDE.get(side) if side is not None else None
     return f"flag:{owner}" if owner else ""
 
 

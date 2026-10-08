@@ -44,7 +44,7 @@ from ..investigation.enums import (
     ReconciliationKind,
     ReconciliationStatus,
 )
-from ..investigation.questions import GOODS_QUESTION_KEY, RECEIPT_QUESTION_KEY
+from ..investigation.questions import DEDUCTIBILITY_QUESTION_KEY, GOODS_QUESTION_KEY, RECEIPT_QUESTION_KEY
 from .recon_catalogue import CATALOGUE, ROLES_CONFIRMED, Asks, Blocker, Precondition, ReconSpec
 from .reconciliation import Bridge
 from .registry import RuleContext
@@ -247,11 +247,15 @@ def _met(ctx: RuleContext, spec: ReconSpec, condition: Precondition) -> bool:
         # which is a more useful answer than silence and a more honest one than
         # a figure that quietly assumed what the unread lines were.
         return bool(ctx.receipt_readings.get(GOODS_QUESTION_KEY))
-    # TREATMENTS_CONFIRMED and RESTRICTED_IDENTIFIED. Both need a semantic
-    # classification this platform does not perform yet. They are
-    # declared rather than omitted so the screen can
-    # say which analysis is missing, and they must never become a document
-    # request.
+    if condition.key == "RESTRICTED_IDENTIFIED":
+        # Met on the same terms as the receipts and the goods: once an auditor
+        # has agreed at least one reading of the purchase descriptions. The
+        # population it identifies is whatever those readings put under
+        # Article 50, and a description nobody has read is not in it.
+        return bool(ctx.receipt_readings.get(DEDUCTIBILITY_QUESTION_KEY))
+    # TREATMENTS_CONFIRMED needs a semantic classification this platform does
+    # not perform yet. It is declared rather than omitted so the screen can say
+    # which analysis is missing, and it must never become a document request.
     #
     # The bar for one of these is that no useful test survives without it, not
     # that the comparison would be sharper with it. A fifth sat here holding

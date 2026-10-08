@@ -15,6 +15,7 @@ from decimal import Decimal
 from ...domain.documents import DocumentKind
 from ...domain.ksa import KSA_PREFIX, VAT_LENGTH, VAT_TAX_TYPE_SEGMENT, normalise_digits
 from ...domain.money import quantise
+from ...ingest.canonical import CanonicalField
 from ...investigation.enums import DatasetKind
 from ..registry import RegisterView, RuleContext
 from ..rulebook import SpecRule
@@ -73,6 +74,11 @@ def registers(ctx: RuleContext, rule: SpecRule) -> list[tuple[DocumentKind, Regi
 def side(document: DocumentKind) -> str:
     """How to name a counterparty on this register, in a sentence."""
     return "customer" if document is DocumentKind.SALES_REGISTER else "supplier"
+
+
+def field_name(field: CanonicalField) -> str:
+    """A canonical field in the words the mapping screen shows for it."""
+    return " ".join("VAT" if word == "vat" else word for word in field.name.split("_"))
 
 
 def vatin_valid(value: str | None) -> bool:

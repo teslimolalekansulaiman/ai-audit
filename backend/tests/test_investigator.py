@@ -179,6 +179,23 @@ class TestTheProbeVocabulary:
         for name in VOCABULARY["fields"]:
             assert ProbeField(name)
 
+    def test_the_grammar_travels_with_the_tokens(self):
+        """Three lists say what the words are; the parser's own description
+        says how they combine. The investigator had the lists and not the
+        sentence, while chat and the probe tool had the sentence and not the
+        lists."""
+        from app.ai.investigator import vocabulary_prompt
+        from app.investigation import coordinator
+        from app.probes.spec import spec_language
+
+        assert VOCABULARY["language"] == spec_language()
+        assert coordinator.VOCABULARY is VOCABULARY
+        rendered = vocabulary_prompt()
+        assert rendered.endswith(spec_language())
+        assert '"shapes"' in rendered
+        # Prose, not a JSON string full of escaped newlines.
+        assert "\\n" not in rendered
+
 
 class TestTheStandInIsRefused:
     """A placeholder must never flow through as though it were reasoning."""

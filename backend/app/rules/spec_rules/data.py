@@ -17,12 +17,14 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from ...domain.documents import DocumentKind
+from ...ingest.canonical import schema_for
 from ...investigation.enums import DatasetKind
 from ..engine import Failure, Outcome, failures, not_run, passed
 from ..registry import RuleContext
 from ..rulebook import SpecRule, implements, standard_rate
 from .support import (
     described,
+    field_name,
     is_exempt,
     is_standard_rated,
     is_zero_rated,
@@ -40,25 +42,25 @@ PLAUSIBLE_YEARS = 2
 
 @implements("DATA-001", fault="Required field left empty")
 def data_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
-    """Every required field populated, on both registers."""
+    """Every required field populated, on both registers.
+
+    Which fields are required is the canonical schema's statement and not this
+    rule's. The five the rule used to name were a copy of that schema, and a
+    copy drifts: read from the schema, the fields the mapping screen demands
+    and the fields this check tests are one list by construction, and a field
+    the schema adds is tested the day it is added.
+    """
     found: list[Failure] = []
     evaluated = 0
 
     for document, view in registers(ctx, rule):
         label = "sales" if document is DocumentKind.SALES_REGISTER else "purchase"
+        required = [f for f in schema_for(document) if f.required]
         for row in view.rows:
             evaluated += 1
-            absent = [
-                name
-                for name, value in (
-                    ("invoice number", row.invoice_number),
-                    ("invoice date", row.invoice_date),
-                    ("net amount", row.amount_excl_vat),
-                    ("VAT amount", row.vat_charged),
-                    ("gross amount", row.total_incl_vat),
-                )
-                if value is None or (isinstance(value, str) and not value.strip())
-            ]
+            # No default on the attribute: a required field the row view cannot
+            # carry is a defect of the build, not an empty cell on this line.
+            absent = [field_name(f) for f in required if _blank(getattr(row, f.column))]
             if not absent:
                 continue
             found.append(
@@ -77,6 +79,10 @@ def data_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
                 )
             )
     return failures(found, evaluated, registers_checked=str(len(registers(ctx, rule))))
+
+
+def _blank(value: object) -> bool:
+    return value is None or (isinstance(value, str) and not value.strip())
 
 
 @implements("DATA-002", fault="Mandatory return box left blank")

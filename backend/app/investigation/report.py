@@ -35,7 +35,14 @@ from ..domain.money import money
 from ..models import AuditCase
 from . import docx_template
 from . import schemas as S
-from .enums import PENALTY_POSITION_LABELS, FieldSource, FieldType, PenaltyPosition, ReportStatus
+from .enums import (
+    PENALTY_POSITION_LABELS,
+    FieldSource,
+    FieldType,
+    PenaltyPosition,
+    ReconciliationStatus,
+    ReportStatus,
+)
 from .models import AuditReport, InvestigationOutcome, ReportTemplate
 
 logger = logging.getLogger(__name__)
@@ -526,14 +533,31 @@ def _indicator_outcomes(snapshot: dict) -> list[str]:
 
 
 def _reconciliation_text(rows: list[dict]) -> str:
+    """One line per comparison: what it concluded, or why it could not.
+
+    A comparison never drawn used to print as "reconciles" - its residual was
+    None, None was read as nothing, and nothing was within tolerance - so a
+    report over a case holding no bank statement said the bank receipts
+    reconciled. Outcomes finalized before the status was stored carry none,
+    and for those the stored verdict is all there is to print.
+    """
     lines = []
     for row in rows:
+        name = row.get("label", row.get("kind", ""))
+        if row.get("status") in _NOT_DRAWN:
+            why = str(row.get("blocked_by") or "").strip()
+            lines.append(f"- {name}: not compared" + (f" - {why}" if why else ""))
+            continue
         state = "reconciles" if row.get("reconciles") else f"unexplained {_money(row.get('unexplained'))}"
         lines.append(
-            f"- {row.get('label', row.get('kind', ''))}: declared {_money(row.get('declared'))}, "
+            f"- {name}: declared {_money(row.get('declared'))}, "
             f"per records {_money(row.get('reconstructed'))} - {state}"
         )
     return "\n".join(lines)
+
+
+#: Stored as the enum's value, because the snapshot is JSON.
+_NOT_DRAWN = frozenset({ReconciliationStatus.NOT_RUN.value, ReconciliationStatus.NOT_COMPARABLE.value})
 
 
 def _requested_text(determinations: list[dict]) -> str:

@@ -1397,7 +1397,11 @@ export interface ReconciliationSummaryRow {
   reconstructed: string | null
   explained: string | null
   unexplained: string | null
+  /** True only where the comparison concluded with nothing open. */
   reconciles: boolean
+  status: string
+  /** Why it did not conclude, where it did not. */
+  blockedBy: string
 }
 
 export interface FinalizeWarning {

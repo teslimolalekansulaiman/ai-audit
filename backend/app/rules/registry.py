@@ -680,11 +680,49 @@ class RuleOutcome:
 
 
 def passed(summary: str, evaluated: int = 0, **metrics: str) -> RuleOutcome:
+    """Ran over a population and found nothing wrong in it.
+
+    A pass is a statement about rows that were examined. Where none were, this
+    returns NOT_RUN carrying the rule's own account of why - see
+    :func:`examined_nothing`. The spec engine has kept that promise since it
+    was written; this registry did not, and three of its rules returned a pass
+    over an empty population with "rows examined: 0" beside it. Working rule 2
+    is a property of the platform, not of whichever engine a rule happens to
+    live on.
+    """
+    if evaluated <= 0:
+        return not_run(examined_nothing(metrics, summary))
     return RuleOutcome(RuleStatus.PASSED, summary, records_evaluated=evaluated, metrics=metrics)
 
 
 def not_run(reason: str) -> RuleOutcome:
     return RuleOutcome(RuleStatus.NOT_RUN, summary=reason, skipped_reason=reason)
+
+
+def examined_nothing(metrics: Mapping[str, str], stated: str = "") -> str:
+    """Why a rule that examined no rows examined no rows.
+
+    The metrics a rule was already passing alongside its result usually say it
+    outright - ``credit_notes="none in the register"`` - so they are read as the
+    reason rather than discarded, and so is the sentence the rule wrote as its
+    summary where it wrote one. Where a rule offered neither, the honest
+    fallback still says what happened rather than implying a clean result.
+
+    Shared by both engines, and defined here because the spec engine imports
+    this module and not the other way round.
+    """
+    said = [stated.strip()] if stated and stated.strip() else []
+    said += [
+        f"{name.replace('_', ' ')}: {value}"
+        for name, value in metrics.items()
+        if value and not str(value).replace(".", "", 1).replace("-", "", 1).isdigit()
+    ]
+    tail = f" ({'; '.join(said)})" if said else ""
+    return (
+        "No row met this rule's preconditions, so nothing was tested. This is not a pass: "
+        "the register may not carry the column the rule reads, or no line in it is of the "
+        f"kind the rule applies to.{tail}"
+    )
 
 
 # ------------------------------------------------------------- concentration

@@ -42,6 +42,71 @@ async def _decide_all(client, case_id: str, *, skip: int = 0) -> list[dict]:
 
 
 class TestAskingAboutOneIssue:
+    async def test_the_records_the_screen_named_are_carried_on_the_item(self, client, investigated):
+        """The draft named the invoices in prose and the item it became carried
+        none, so the letter went out with "SI-0041, SI-0042 and 6 more" in a
+        sentence and no list for the reply to be matched against."""
+        from sqlalchemy import select
+
+        from app.db import SessionLocal
+        from app.investigation.models import RequestItem
+
+        flag = await _first_flag(client, investigated)
+        response = await client.post(
+            f"/api/cases/{investigated}/investigation/flags/{flag['flag_id']}/ask",
+            json={
+                "ask_kind": "DOCUMENT",
+                "document_kind": "SALES_INVOICE",
+                "question": "The sales invoices behind the zero-rated lines.",
+                "references": ["SI-0041", " SI-0042 ", "SI-0041", ""],
+                "period_from": "2025-10-01",
+                "period_to": "2025-12-31",
+            },
+        )
+        assert response.status_code == 201, response.text
+
+        async with SessionLocal() as session:
+            item = await session.scalar(
+                select(RequestItem).where(
+                    RequestItem.description == "The sales invoices behind the zero-rated lines."
+                )
+            )
+        assert item is not None
+        assert item.transaction_refs == ["SI-0041", "SI-0042"]
+        assert str(item.period_from) == "2025-10-01"
+        assert str(item.period_to) == "2025-12-31"
+
+    async def test_the_same_ask_pressed_again_adds_its_records_to_the_one_item(self, client, investigated):
+        from sqlalchemy import func, select
+
+        from app.db import SessionLocal
+        from app.investigation.models import RequestItem
+
+        flag = await _first_flag(client, investigated)
+        for references in (["SI-0041"], ["SI-0042"]):
+            response = await client.post(
+                f"/api/cases/{investigated}/investigation/flags/{flag['flag_id']}/ask",
+                json={
+                    "ask_kind": "DOCUMENT",
+                    "document_kind": "SALES_INVOICE",
+                    "question": "The invoices behind March.",
+                    "references": references,
+                },
+            )
+            assert response.status_code == 201, response.text
+
+        async with SessionLocal() as session:
+            count = await session.scalar(
+                select(func.count(RequestItem.id)).where(
+                    RequestItem.description == "The invoices behind March."
+                )
+            )
+            item = await session.scalar(
+                select(RequestItem).where(RequestItem.description == "The invoices behind March.")
+            )
+        assert count == 1
+        assert item.transaction_refs == ["SI-0041", "SI-0042"]
+
     async def test_a_question_is_recorded_without_naming_a_document(self, client, investigated):
         flag = await _first_flag(client, investigated)
         response = await client.post(

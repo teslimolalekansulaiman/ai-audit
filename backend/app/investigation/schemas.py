@@ -2099,6 +2099,13 @@ class IssueAskBody(BaseModel):
     #: Recorded with the decision. What the auditor thought, in their words.
     rationale: str = ""
     decided_by: str = "Auditor"
+    #: The records concerned, as the file names them, where the screen had
+    #: them. The draft named them in prose and the item it became carried none,
+    #: so a request drafted as "invoices SI-0041, SI-0042 and 6 more" went out
+    #: with no list behind it for the reply to be matched against.
+    references: list[str] = []
+    period_from: date | None = None
+    period_to: date | None = None
 
 
 class UndecidedIssueOut(Model):
@@ -2953,7 +2960,17 @@ class ReconciliationSummaryRow(Model):
     declared: Decimal | None
     reconstructed: Decimal | None
     unexplained: Decimal | None
+    #: True only where the comparison concluded and found nothing open. A
+    #: comparison that was never drawn is not one that reconciles, and the
+    #: report used to print "reconciles" over every one of those: its residual
+    #: was None, None read as nothing, and nothing was within tolerance.
     reconciles: bool
+    #: Defaulted, because outcomes finalized before these were stored carry
+    #: neither, and the snapshot is read back as it was written.
+    status: ReconciliationStatus = ReconciliationStatus.NOT_RUN
+    #: Why it did not conclude, where it did not. Printed on the report in
+    #: place of a verdict the comparison never reached.
+    blocked_by: str = ""
 
 
 class FinalizeWarning(Model):

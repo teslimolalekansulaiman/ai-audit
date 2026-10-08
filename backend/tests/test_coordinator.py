@@ -325,6 +325,46 @@ class TestWhatGetsWorked:
         )
         assert len(await coordinator._worth_working(session, case.id, limit=6)) == 6
 
+    async def test_the_cap_keeps_the_worst_and_not_the_first(self, session, case):
+        """ "Worst first" was the docstring's claim and not the code's: the rows
+        came back in whatever order the database chose, and on a case with
+        more open questions than the cap, which ones got worked was that
+        order."""
+        from app.investigation.enums import Priority
+
+        records = await coordinator.open_from_signals(
+            session,
+            case_id=case.id,
+            round_=None,
+            signals=[_signal(f"rule:R-{index:03d}") for index in range(20)],
+        )
+        for record in records:
+            record.priority = Priority.LOW
+        worst = records[-3:]
+        for record in worst:
+            record.priority = Priority.CRITICAL
+        await session.flush()
+
+        queue = await coordinator._worth_working(session, case.id, limit=3)
+        assert {row.id for row in queue} == {row.id for row in worst}
+
+
+def test_among_equals_the_longest_waiting_goes_first():
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+
+    from app.investigation.enums import Priority
+
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    rows = [
+        SimpleNamespace(id="low-old", priority=Priority.LOW, created_at=start),
+        SimpleNamespace(id="critical-new", priority=Priority.CRITICAL, created_at=start + timedelta(hours=2)),
+        SimpleNamespace(id="unranked", priority=None, created_at=start),
+        SimpleNamespace(id="critical-old", priority=Priority.CRITICAL, created_at=start + timedelta(hours=1)),
+    ]
+    ordered = [row.id for row in sorted(rows, key=coordinator._urgency)]
+    assert ordered == ["critical-old", "critical-new", "low-old", "unranked"]
+
 
 # ---------------------------------------------------------------- the parsing
 class TestReadingWhatCameBack:

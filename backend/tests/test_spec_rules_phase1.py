@@ -51,7 +51,7 @@ class TestDataCompleteness:
     def test_data_001_names_what_is_missing(self):
         outcome = _fires(_both([_row(invoice_date=None, vat_charged=None)], [_row("PI-1")]), "DATA-001", 1)
         assert "invoice date" in outcome.failures[0].description
-        assert "VAT amount" in outcome.failures[0].description
+        assert "output VAT" in outcome.failures[0].description
 
     def test_data_002_passes_when_the_boxes_are_populated(self):
         boxes = {

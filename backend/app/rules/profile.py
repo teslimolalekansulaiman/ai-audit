@@ -103,6 +103,11 @@ class ObservationKind(StrEnum):
     #: Boxes the return schema declares that the uploaded workbook did not
     #: carry. About the export, never about the filing.
     RETURN_BOXES_MISSING = "RETURN_BOXES_MISSING"
+    #: Boxes the workbook carried with no figure in them. Also about the file,
+    #: and kept apart from a box that is missing: the row was there and the
+    #: cell was empty, and whether that is a nil box or a figure the export
+    #: dropped is not something the upload can say.
+    RETURN_BOXES_BLANK = "RETURN_BOXES_BLANK"
     #: A sales or purchase box that came through negative. A filed return has
     #: no negative supply, so this is the spreadsheet, not the return.
     RETURN_BOX_NEGATIVE = "RETURN_BOX_NEGATIVE"
@@ -365,6 +370,42 @@ def vat_return_upload(ctx: RuleContext) -> list[DocumentObservation]:
                     "the registers."
                 ),
                 detail={"missing": str(len(missing)), "declared": str(len(VAT_BOXES))},
+                qualifies=RETURN_READING_RULES,
+            )
+        )
+
+    # A box the workbook carried and left empty is read as not stated, never
+    # as nil, and every comparison reading it declines for want of a declared
+    # side. That is the right reading and it was a silent one: the box was
+    # found, so nothing above said anything, and the comparisons it cost
+    # reported an absence with no account of where the absence came from.
+    blank = [
+        box
+        for box in VAT_BOXES
+        if box not in missing
+        and vat_return.amounts.get(box.key) is None
+        and vat_return.vats.get(box.key) is None
+    ]
+    if blank:
+        shown = ", ".join(f"box {box.code}" for box in blank[:6])
+        more = len(blank) - 6
+        found.append(
+            DocumentObservation(
+                kind=ObservationKind.RETURN_BOXES_BLANK,
+                document=DocumentKind.VAT_RETURN,
+                statement=(
+                    f"{len(blank)} of the {len(VAT_BOXES)} boxes were found in the uploaded workbook "
+                    f"with no figure against them: {shown}" + (f", and {more} more." if more > 0 else ".")
+                ),
+                consequence=(
+                    "A box with no figure is read as not stated rather than as nil, so a comparison "
+                    "reading one has no declared side to put against the registers and says so - "
+                    "unless it is a total and every box beneath it states a figure, when the total "
+                    "is summed from them and the comparison says that instead. Whether a mandatory "
+                    "box left blank is a nil declaration or a figure the export dropped is a "
+                    "question for the taxpayer, not a difference against their records."
+                ),
+                detail={"blank": str(len(blank)), "declared": str(len(VAT_BOXES))},
                 qualifies=RETURN_READING_RULES,
             )
         )

@@ -47,7 +47,7 @@ from ..investigation.hypothesis import _SELF_REPORTED
 from ..investigation.models import AgentFinding, AgentRun, InvestigationRound
 from ..llm import CallContext, Capability, LLMService, ModelRole, requires
 from ..llm.reading import why_not_an_object
-from ..probes.spec import ProbeField, ProbeShape
+from ..probes.spec import ProbeField, ProbeShape, spec_language
 from . import prompts
 from .context import CaseContext, Observation, RefKind, cluster
 from .guards import GuardReport, check_generated
@@ -66,11 +66,30 @@ MAX_CLUSTERS = 6
 
 #: What the model is told it may express a probe in. Rendered from the engine's
 #: own enums, so the vocabulary offered can never drift from what will parse.
+#:
+#: Defined once. The coordinator carried a copy, and a copy of a vocabulary is
+#: a second thing that can drift from the parser - the grammar below was added
+#: to one and not the other for exactly as long as there were two.
 VOCABULARY = {
     "shapes": [shape.value for shape in ProbeShape],
     "fields": [field_.value for field_ in ProbeField],
     "operators": ["eq", "ne", "gt", "gte", "lt", "lte", "is_null", "not_null", "contains"],
+    # What a probe may say, in the parser's own description of itself. The
+    # three lists above are the tokens; without the sentence saying how they
+    # combine the investigator was handed a vocabulary and no grammar, while
+    # chat and the probe tool each carried the grammar and not the tokens.
+    "language": spec_language(),
 }
+
+
+def vocabulary_prompt() -> str:
+    """The tokens as JSON and the grammar as prose, the way a reader uses them.
+
+    The grammar is a page of sentences, and a page of sentences inside a JSON
+    string is a page of escaped newlines.
+    """
+    tokens = {name: value for name, value in VOCABULARY.items() if name != "language"}
+    return f"{_json(tokens)}\n\nHow a probe is written:\n{VOCABULARY['language']}"
 
 
 class StandInError(RuntimeError):
@@ -313,7 +332,7 @@ async def _hypothesise(
             "cluster": key,
             "context": _json(context.as_prompt_dict(observations=observations)),
             "anomalies": _json([observation.as_dict() for observation in observations]),
-            "vocabulary": _json(VOCABULARY),
+            "vocabulary": vocabulary_prompt(),
         },
     )
 

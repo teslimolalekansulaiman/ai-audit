@@ -79,7 +79,7 @@ from .enums import (
     RuleCategory,
     RuleStatus,
 )
-from .flags import DEFINITIONS_BY_CODE
+from .flags import DEFINITIONS_BY_CODE, FLAG_DEFINITIONS
 from .ingestion import DOCUMENT_TO_DATASET
 from .models import (
     AuditFlag,
@@ -1582,9 +1582,16 @@ def _rate(tax: Decimal | None, base: Decimal | None) -> Decimal | None:
 #: selectors did not even agree which comparison that was - one skipped a
 #: comparison with nothing on one side and the other took it - so the verdict
 #: and the sentence printed under it could be drawn from different rows.
-_DIAGNOSED_FROM: dict[ReconciliationSide, tuple[ReconciliationKind, ReconciliationKind]] = {
-    ReconciliationSide.SALES: (ReconciliationKind.SALES, ReconciliationKind.OUTPUT_VAT),
-    ReconciliationSide.PURCHASES: (ReconciliationKind.PURCHASE, ReconciliationKind.INPUT_VAT),
+#:
+#: Read off the flag that is the issue for the side rather than listed here a
+#: second time: the pair a side is diagnosed from and the pair whose
+#: disagreement the flag collapses are one fact, and two tables stating it
+#: are two tables to keep in step.
+_DIAGNOSED_FROM: dict[ReconciliationSide, tuple[ReconciliationKind, ...]] = {
+    side: definition.covers_reconciliations
+    for definition in FLAG_DEFINITIONS
+    for side in definition.covers_sides
+    if definition.covers_reconciliations
 }
 
 #: The two sides where a consideration and the tax on it are two levels of one
@@ -3576,6 +3583,7 @@ async def ask_about_flag(
         )
     )
     item = already
+    references = list(dict.fromkeys(ref.strip() for ref in payload.references if ref and ref.strip()))
     if item is None:
         item = RequestItem(
             request_id=request.id,
@@ -3584,8 +3592,15 @@ async def ask_about_flag(
             document_kind=payload.document_kind,
             description=wanted,
             status=RequestItemStatus.OUTSTANDING,
+            transaction_refs=references,
+            period_from=payload.period_from,
+            period_to=payload.period_to,
         )
         session.add(item)
+    elif references:
+        # One ask, and every record either press named. The second press is
+        # usually from a finding that reached rows the first did not.
+        item.transaction_refs = list(dict.fromkeys([*(item.transaction_refs or []), *references]))
 
     if flag is not None:
         state = await session.scalar(
@@ -5808,8 +5823,14 @@ def _asked_for(item: RequestItem) -> str:
     return asked if len(asked) <= 120 else f"{asked[:117]}..."
 
 
-async def report_extras(session: AsyncSession, case_id: uuid.UUID) -> dict:
-    """Case facts the report template asks for that live outside the outcome."""
+async def report_extras(session: AsyncSession, case_id: uuid.UUID, round_number: int | None = None) -> dict:
+    """Case facts the report template asks for that live outside the outcome.
+
+    For the round the outcome was finalized on, where the caller names one.
+    The procedures line was drawn from the latest round whatever the outcome
+    was built from, so a report drafted after a further round had been run
+    counted checks the finalized outcome never saw.
+    """
     letters = (
         (
             await session.execute(
@@ -5830,7 +5851,7 @@ async def report_extras(session: AsyncSession, case_id: uuid.UUID) -> dict:
     ]
 
     # What the engine actually ran, named by rule category rather than by code.
-    round_ = await resolve_round(session, case_id, None)
+    round_ = await resolve_round(session, case_id, round_number)
     procedures: list[str] = []
     if round_ is not None:
         rows = (

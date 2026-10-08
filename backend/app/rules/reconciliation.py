@@ -12,6 +12,7 @@ from decimal import Decimal
 
 from ..domain.documents import DocumentKind
 from ..domain.money import ZERO, quantise
+from ..domain.vat_return import TOTAL_COMPONENTS
 from ..investigation.enums import (
     DatasetKind,
     ExplanationCategory,
@@ -210,12 +211,13 @@ def sales_bridge(ctx: RuleContext) -> Bridge | None:
     vat_return, register = ctx.vat_return(), ctx.register(DatasetKind.SALES_REGISTER)
     if vat_return is None or register is None:
         return None
+    declared, declared_source = _declared_total(vat_return, "total_sales", "total sales")
     bridge = Bridge(
         kind=ReconciliationKind.SALES,
         label="Value of taxable supplies",
-        declared=vat_return.amount("total_sales"),
+        declared=declared,
         reconstructed=register.total_amount,
-        declared_source="VAT return, total sales",
+        declared_source=declared_source,
         reconstructed_source="Sales register, sum of amounts excluding VAT",
     )
     _exports_on_their_own_listing(ctx, vat_return, register, bridge)
@@ -299,16 +301,52 @@ def purchase_bridge(ctx: RuleContext) -> Bridge | None:
     vat_return, register = ctx.vat_return(), ctx.register(DatasetKind.PURCHASE_REGISTER)
     if vat_return is None or register is None:
         return None
+    declared, declared_source = _declared_total(vat_return, "total_purchases", "total purchases")
     bridge = Bridge(
         kind=ReconciliationKind.PURCHASE,
         label="Value of taxable purchases",
-        declared=vat_return.amount("total_purchases"),
+        declared=declared,
         reconstructed=register.total_amount,
-        declared_source="VAT return, total purchases",
+        declared_source=declared_source,
         reconstructed_source="Purchase register, sum of amounts excluding VAT",
     )
     _purchases_on_their_own_listing(ctx, vat_return, register, bridge)
     return bridge
+
+
+def _declared_total(vat_return: object, key: str, label: str) -> tuple[Decimal | None, str]:
+    """A total the return declares, and where the figure came from.
+
+    From the total box where the form states one, and from the boxes that make
+    it up where it does not. A workbook that dropped the total row and carried
+    every box beneath it was compared against nothing: the comparison reported
+    a side the return never stated, on a return that had stated every part of
+    it. The total is the form's own arithmetic over those boxes, so summing
+    them invents nothing.
+
+    Only where every one of them states a figure. A sum over whichever boxes
+    the workbook happened to carry reads the rest as nil, and a box left blank
+    is not a box stating nil - a return showing standard-rated sales and
+    nothing else would be compared as though it had declared no exports. Where
+    any is missing the side stays unstated, and the source says which.
+    """
+    stated = vat_return.amount(key)
+    if stated is not None:
+        return stated, f"VAT return, {label}"
+    parts = [vat_return.amount(box) for box in TOTAL_COMPONENTS[key]]
+    unstated = sum(1 for part in parts if part is None)
+    if unstated == len(parts):
+        return None, f"VAT return, {label}"
+    if unstated:
+        return None, (
+            f"VAT return, {label}: no figure, and {unstated} of the {len(parts)} boxes that make it "
+            "up state none either, so it cannot be summed from them"
+        )
+    return (
+        quantise(sum(parts, ZERO)),
+        f"VAT return, {label}, summed from the {len(parts)} boxes that make it up - the workbook "
+        "states no figure for the total itself",
+    )
 
 
 #: The purchase boxes a taxpayer may file a listing of their own for, and the

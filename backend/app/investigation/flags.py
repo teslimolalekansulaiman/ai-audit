@@ -20,6 +20,7 @@ from .enums import (
     EvidenceStatus,
     FlagStatus,
     LifecycleTransition,
+    ReconciliationKind,
     ReconciliationSide,
     RuleCategory,
     RuleStatus,
@@ -88,6 +89,20 @@ class FlagDefinition:
     #: gap as three separate questions beside the issue that is also about it.
     #: Naming the side here is what lets all of them resolve to this flag.
     covers_sides: tuple[ReconciliationSide, ...] = ()
+    #: Which reconciliations this flag *is* the issue for, in the order the
+    #: side is diagnosed from them: the consideration first, the tax on it
+    #: second.
+    #:
+    #: Narrower than ``covers_sides``, and it has to be. A side is a tab on the
+    #: screen and holds every comparison that reads the same register; the flag
+    #: is one disagreement, between that register and the return, and only the
+    #: comparisons that measure it are that disagreement seen again. While the
+    #: two were the same thing, the listing comparisons that joined the
+    #: purchases tab - exempt purchases against their listing, reverse-charge
+    #: purchases against theirs - resolved to this flag's cause, and a question
+    #: about a listing the register never carried reached the auditor as "the
+    #: purchase register adds up to a different figure from the return".
+    covers_reconciliations: tuple[ReconciliationKind, ...] = ()
 
 
 _CRITICAL = "CRITICAL"
@@ -99,6 +114,7 @@ FLAG_DEFINITIONS: tuple[FlagDefinition, ...] = (
     FlagDefinition(
         code="SALES-RECON",
         covers_sides=(ReconciliationSide.SALES,),
+        covers_reconciliations=(ReconciliationKind.SALES, ReconciliationKind.OUTPUT_VAT),
         title="The sales register adds up to a different figure from the one declared on the return",
         base_severity=Severity.CRITICAL,
         contributing_rules=("RC-SAL-001", "RC-SAL-002", "EV-TB-001", "EV-TB-002"),
@@ -251,6 +267,7 @@ FLAG_DEFINITIONS: tuple[FlagDefinition, ...] = (
     FlagDefinition(
         code="PURCHASE-RECON",
         covers_sides=(ReconciliationSide.PURCHASES,),
+        covers_reconciliations=(ReconciliationKind.PURCHASE, ReconciliationKind.INPUT_VAT),
         title="The purchase register adds up to a different figure from the one on the return",
         base_severity=Severity.HIGH,
         contributing_rules=("RC-PUR-001", "RC-PUR-002"),
@@ -610,6 +627,13 @@ FLAG_OF_RULE: dict[str, str] = {
 #: angles.
 FLAG_OF_SIDE: dict[ReconciliationSide, str] = {
     side: definition.code for definition in FLAG_DEFINITIONS for side in definition.covers_sides
+}
+
+#: Which flag is the issue for one reconciliation. The same collapse at the
+#: grain it is true at: a comparison the flag names resolves to the flag, and a
+#: comparison on the same side the flag does not name keeps a cause of its own.
+FLAG_OF_RECONCILIATION: dict[ReconciliationKind, str] = {
+    kind: definition.code for definition in FLAG_DEFINITIONS for kind in definition.covers_reconciliations
 }
 
 

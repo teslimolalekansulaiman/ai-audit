@@ -810,6 +810,10 @@ function Level({ caseId, round, entry }: {
              them instead of leaving the taxpayer to work out which four of
              their revenue accounts this is about. */
           references={entry.references}
+          /* The catalogue's own words on what would settle it - the same text
+             the panel prints under "If it stays open, ask for". Without it the
+             draft had the comparison's name and nothing on what to ask. */
+          remediation={entry.guidance.requestIfUnresolved}
           unsettled={entry.restedOn.length > 0}
         />
       </div>

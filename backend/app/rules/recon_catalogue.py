@@ -144,13 +144,24 @@ TREATMENTS_CONFIRMED = Precondition(
 
 #: Whether a cost falls outside the business's economic activity is a judgement
 #: about what was bought, which is the investigator's and not a keyword list's.
+#: The reading exists: rule 15 asks it of every purchase description and an
+#: auditor agrees or corrects each answer. So what this waits on is a mapping
+#: on the case and not a capability the platform lacks - it was declared as
+#: the latter long after the reading was built, and a precondition nothing can
+#: satisfy holds the comparison on every case for ever.
+#:
+#: The comparison behind it has no builder yet, and once this is met it says
+#: so - the order the bank payments comparison already takes. Which is why the
+#: sentence below asks for the readings and promises nothing about what
+#: follows them.
 RESTRICTED_IDENTIFIED = Precondition(
     key="RESTRICTED_IDENTIFIED",
-    blocker=Blocker.CAPABILITY,
+    blocker=Blocker.MAPPING,
     says=(
-        "No population of purchases has been identified as possibly falling outside the "
-        "business's economic activity. That reading is the investigation's to make; this "
-        "quantifies it once it exists."
+        "The purchase descriptions have not been read for deductibility yet. Which purchases "
+        "may fall outside the business's economic activity is that reading's to establish, "
+        "line by line on the purchase register, and until an auditor has agreed some of it "
+        "there is no population here to measure."
     ),
 )
 
@@ -490,17 +501,30 @@ _BORDER: tuple[ReconSpec, ...] = (
             "one against an excess in the other and report a case that ties."
         ),
         explains=(
+            "Services received from non-residents, declared in the same box under the reverse "
+            "charge and never in a customs extract",
             "Duty and other charges assessed at the border, which the invoice never carried",
             "Goods cleared in one period and accounted for in another",
             "A declaration on which the border collected nothing for a reason other than "
             "deferral, such as an exemption or a suspended regime",
         ),
         next_step=(
-            "Where the declarations stand above the box, the excess is import value on which "
-            "nothing was collected at the border and nothing was accounted for on the return."
+            "Where the box stands above the declarations, work the excess. The same box declares "
+            "services received from non-residents, which no customs extract carries, so the "
+            "reverse-charge listing - where the taxpayer filed one - is what separates services "
+            "from goods with no deferred clearance behind them."
         ),
         request_if_unresolved=(
-            "The customs clearance documents for the period, and the deferral authorisation."
+            "The customs clearance documents for the period, the deferral authorisation, and the "
+            "listing of purchases accounted for under the reverse charge."
+        ),
+        asks=Asks.FIRST_ABOVE,
+        other_way=(
+            "Declarations above the box is not a question. The schedule asks about this "
+            "comparison only where the return is higher, as it does where the tax was paid at "
+            "the border. The ordinary reasons for the other direction are goods cleared in one "
+            "period and accounted for in another, and a declaration on which the border "
+            "collected nothing for a reason other than deferral."
         ),
         unlocked_by=(DocumentKind.CUSTOMS_IMPORT, DocumentKind.VAT_RETURN),
         legal=("Art. 49",),

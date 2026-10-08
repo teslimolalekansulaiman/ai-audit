@@ -543,7 +543,9 @@ def _pattern_rules(kind: DatasetKind, prefix: str, side: str, counterparty: str)
     def cutoff(ctx: RuleContext) -> RuleOutcome:
         register = ctx.register(kind)
         if ctx.period_to is None:
-            return not_run("The period under audit could not be determined from the VAT return.")
+            return not_run(
+                "This case states no audit period, so no invoice can be placed inside or outside one."
+            )
         dated = [row for row in register.rows if row.invoice_date and row.amount_excl_vat]
         if not dated:
             return not_run(f"The {side.lower()} register holds no dated invoices.")

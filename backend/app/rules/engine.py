@@ -30,7 +30,7 @@ from enum import StrEnum
 from ..domain.documents import DocumentKind
 from ..investigation.enums import DatasetKind, RuleStatus, Severity
 from .profile import DocumentObservation, profile, qualifying
-from .registry import RuleContext
+from .registry import RuleContext, examined_nothing
 from .rulebook import Phase, SpecRule, implementation, rulebook
 from .unsettled import Trusted
 
@@ -182,10 +182,10 @@ def passed(evaluated: int = 0, **metrics: str) -> Outcome:
     """Ran over a population and found nothing wrong in it.
 
     A pass is a statement about rows that were examined. Where none were, this
-    returns NOT_RUN instead - see :func:`_examined_nothing`.
+    returns NOT_RUN instead - see :func:`app.rules.registry.examined_nothing`.
     """
     if evaluated <= 0:
-        return not_run(_examined_nothing(metrics))
+        return not_run(examined_nothing(metrics))
     return Outcome(rule_id="", status=RuleStatus.PASSED, evaluated=evaluated, metrics=metrics)
 
 
@@ -210,29 +210,8 @@ def failures(items: Iterable[Failure], evaluated: int = 0, **metrics: str) -> Ou
             metrics=metrics,
         )
     if evaluated <= 0:
-        return not_run(_examined_nothing(metrics))
+        return not_run(examined_nothing(metrics))
     return Outcome(rule_id="", status=RuleStatus.PASSED, evaluated=evaluated, metrics=metrics)
-
-
-def _examined_nothing(metrics: dict[str, str]) -> str:
-    """Why a rule that examined no rows examined no rows.
-
-    The metrics a rule was already passing alongside its result usually say it
-    outright - ``credit_notes="none in the register"`` - so they are read as the
-    reason rather than discarded. Where a rule offered none, the honest
-    fallback still says what happened rather than implying a clean result.
-    """
-    stated = [
-        f"{name.replace('_', ' ')}: {value}"
-        for name, value in metrics.items()
-        if value and not str(value).replace(".", "", 1).replace("-", "", 1).isdigit()
-    ]
-    tail = f" ({'; '.join(stated)})" if stated else ""
-    return (
-        "No row met this rule's preconditions, so nothing was tested. This is not a pass: "
-        "the register may not carry the column the rule reads, or no line in it is of the "
-        f"kind the rule applies to.{tail}"
-    )
 
 
 def not_run(reason: str, *fields: str) -> Outcome:

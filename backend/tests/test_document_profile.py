@@ -270,6 +270,36 @@ class TestTheReturnUploadIsNotTheReturn:
         full = {box.key: Decimal("100.00") for box in VAT_BOXES}
         found = self._observe(amounts=full, vats=full)
         assert ObservationKind.RETURN_BOXES_MISSING not in found
+        assert ObservationKind.RETURN_BOXES_BLANK not in found
+
+    def test_a_box_the_workbook_carried_empty_is_reported_apart_from_one_it_did_not(self):
+        """Found and blank is not missing: the row was there and the cell was
+        not. It was the silent case - nothing above said anything because the
+        box had been found - and every comparison reading it declined with no
+        account of where the absence came from."""
+        from app.domain.vat_return import BOXES_BY_KEY, VAT_BOXES
+
+        amounts = {box.key: Decimal("100.00") for box in VAT_BOXES}
+        vats = {box.key: Decimal("15.00") for box in VAT_BOXES}
+        amounts["total_purchases"] = vats["total_purchases"] = None
+        found = self._observe(amounts=amounts, vats=vats)
+        assert ObservationKind.RETURN_BOXES_MISSING not in found
+        note = found[ObservationKind.RETURN_BOXES_BLANK]
+        assert note.document is DocumentKind.VAT_RETURN
+        assert f"box {BOXES_BY_KEY['total_purchases'].code}" in note.statement
+        assert "not stated rather than as nil" in note.consequence
+        assert "REC-INP-001" in note.qualifies
+        assert note.suppresses is False
+
+    def test_a_box_with_a_figure_on_either_line_is_not_blank(self):
+        """A box that states a VAT amount and no value has stated something."""
+        from app.domain.vat_return import VAT_BOXES
+
+        amounts = {box.key: Decimal("100.00") for box in VAT_BOXES}
+        vats = {box.key: Decimal("15.00") for box in VAT_BOXES}
+        amounts["standard_rated_sales"] = None
+        found = self._observe(amounts=amounts, vats=vats)
+        assert ObservationKind.RETURN_BOXES_BLANK not in found
 
     def test_boxes_the_workbook_did_not_carry_are_reported(self):
         found = self._observe()

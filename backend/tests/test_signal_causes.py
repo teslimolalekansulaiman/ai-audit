@@ -23,13 +23,14 @@ import pytest
 
 from app.ai.context import EvidenceRef, Observation, RefKind, Unit
 from app.investigation.enums import (
+    RECONCILIATION_SIDES,
     ReconciliationKind,
     ReconciliationSide,
     Severity,
     SignalOrigin,
 )
 from app.investigation.flags import FLAG_DEFINITIONS, FLAG_OF_RULE, FLAG_OF_SIDE
-from app.investigation.signals import Signal, collect, from_observations, raised_by_auditor
+from app.investigation.signals import Signal, cause_for_key, collect, from_observations, raised_by_auditor
 
 D = Decimal
 
@@ -89,6 +90,19 @@ class TestACauseIsResolvedTheSameWayEverywhere:
         signal = from_observations([_recon(ReconciliationKind.BOOKS_RECEIVABLES)])[0]
         assert signal.cause.startswith("recon:") or signal.cause.startswith("flag:")
         assert signal.cause != f"flag:{FLAG_OF_SIDE[ReconciliationSide.PURCHASES]}"
+
+    @pytest.mark.parametrize(
+        "kind",
+        [ReconciliationKind.EXEMPT_PURCHASES_VS_RETURN, ReconciliationKind.REVERSE_CHARGE_LISTING_VS_RETURN],
+    )
+    def test_a_listing_against_its_own_box_is_not_the_register_failing_to_add_up(self, kind):
+        """Both sit on the purchases side; only one of them is the disagreement
+        the flag is about. Resolved by side, a question about exempt purchases
+        the register never carried reached the auditor as the purchase register
+        failing to add up to the return."""
+        signal = from_observations([_recon(kind)])[0]
+        assert signal.cause == f"recon:{kind.value}"
+        assert cause_for_key(signal.key) == signal.cause
 
 
 class TestTheSameGapIsOneQuestion:
@@ -152,6 +166,19 @@ class TestTheDeclarationIsWhole:
         """These are the two the triangle is drawn for. A side the triangle
         reaches and no flag covers is a question that cannot collapse."""
         assert side in FLAG_OF_SIDE
+
+    def test_a_flag_covering_a_side_names_the_pair_the_side_is_diagnosed_from(self):
+        """One fact, declared once: the two comparisons whose disagreement the
+        flag collapses are the two the side's verdict is read from, and both
+        sit on the side the flag covers."""
+        from app.investigation.service import _DIAGNOSED_FROM
+
+        for definition in FLAG_DEFINITIONS:
+            for side in definition.covers_sides:
+                pair = definition.covers_reconciliations
+                assert len(pair) == 2, definition.code
+                assert _DIAGNOSED_FROM[side] == pair
+                assert all(RECONCILIATION_SIDES[kind] is side for kind in pair), definition.code
 
 
 class TestTheRowSaysWhatFoundIt:

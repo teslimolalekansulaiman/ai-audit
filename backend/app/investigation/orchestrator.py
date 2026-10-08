@@ -79,7 +79,7 @@ from .models import (
     RuleResult,
     VatReturnBox,
 )
-from .questions import DEDUCTIBILITY_QUESTION_KEY, GOODS_QUESTION_KEY, LIMB_QUESTION_KEY
+from .questions import CONTEXT_QUESTION_KEYS, DEDUCTIBILITY_QUESTION_KEY, LIMB_QUESTION_KEY
 from .reconciliation import build_bridges, persist_bridges
 from .sampling import select_sample
 
@@ -571,7 +571,7 @@ async def _receipt_readings(
     if case is None:
         return {}
     found: dict[str, dict] = {}
-    for question in (receipts.RECEIPT_QUESTION.label, DEDUCTIBILITY_QUESTION_KEY, GOODS_QUESTION_KEY):
+    for question in CONTEXT_QUESTION_KEYS:
         held = await receipts.held_for(session, case.taxpayer_id, question)
         if question == DEDUCTIBILITY_QUESTION_KEY:
             # The limb comes from its own reading now, and is read onto this one

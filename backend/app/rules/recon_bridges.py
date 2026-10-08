@@ -45,7 +45,8 @@ from .reconciliation import (
     purchase_bridge,
     sales_bridge,
 )
-from .registry import BankView, CustomsView, LedgerAccountView, LedgerView, RuleContext
+from .registry import BankView, CustomsView, LedgerAccountView, LedgerView, RegisterView, RuleContext
+from .transactions import normalise
 
 # The five that existed before the catalogue. Registered rather than rewritten.
 builds(ReconciliationKind.SALES)(sales_bridge)
@@ -1575,15 +1576,97 @@ def taxpayer_exports_vs_sales(ctx: RuleContext) -> Bridge | None:
     sales = ctx.register(DatasetKind.SALES_REGISTER)
     if listing is None or sales is None:
         return None
-    return Bridge(
-        kind=ReconciliationKind.TAXPAYER_EXPORTS_VS_SALES,
+    return _listing_within_register(
+        ReconciliationKind.TAXPAYER_EXPORTS_VS_SALES,
         label="Exports the taxpayer lists against their sales register",
-        declared=sales.total_amount,
-        reconstructed=listing.total_amount,
-        declared_source="Sales register, sum of amounts excluding VAT",
+        listing=listing,
+        listing_name="Taxpayer export listing",
+        register=sales,
+        register_name="Sales register",
+    )
+
+
+#: How many of a listing's invoices a request drafted from it names. A sample
+#: rather than the population: the draft names these and says how many more.
+NAMED_INVOICES = 12
+
+
+def _invoices_named(listing: RegisterView) -> tuple[str, ...]:
+    """The invoices a listing carries, largest first, as the file numbers them.
+
+    What a taxpayer asked about a listing acts on - the reason the books
+    comparisons name their accounts. Largest first because a request names a
+    few and says how many more, and the few should be the ones carrying the
+    value.
+    """
+    rows = sorted(
+        (row for row in listing.rows if (row.invoice_number or "").strip()),
+        key=lambda row: -abs(row.amount_excl_vat or ZERO),
+    )
+    seen: dict[str, None] = {}
+    for row in rows:
+        seen.setdefault(row.invoice_number.strip(), None)
+        if len(seen) >= NAMED_INVOICES:
+            break
+    return tuple(seen)
+
+
+def _invoice_key(row) -> str | None:
+    """The invoice number as it is compared. None where the row states none."""
+    return normalise(row.invoice_number) or None
+
+
+def _listing_within_register(
+    kind: ReconciliationKind,
+    *,
+    label: str,
+    listing: RegisterView,
+    listing_name: str,
+    register: RegisterView,
+    register_name: str,
+) -> Bridge:
+    """A listing the taxpayer filed, against the register that should already hold it.
+
+    Containment, not equality. The listing is a part of the register - the
+    exports among the sales, the imports among the purchases - and the two
+    totals were being subtracted from each other, which reported every
+    domestic sale the taxpayer made as a difference between two of their own
+    files: on the case that exposed it the whole sales register less the
+    exports arrived as unexplained.
+
+    So the comparison is drawn on the invoice number both files state. The
+    declared side is what the listing says those invoices come to; the
+    reconstructed side is what the register says under the same numbers, so a
+    residual is a listed invoice the register does not carry, or carries at a
+    different value, and nothing else. The partition names which. A listing
+    stating no invoice number on any line cannot be placed at all, and that is
+    reported as a side not stated rather than the totals standing in for it.
+    """
+    keyed = [(_invoice_key(row), row.contributes(row.amount_excl_vat)) for row in listing.rows]
+    listed = {key for key, _ in keyed if key is not None}
+    within = [
+        (_invoice_key(row), row.contributes(row.amount_excl_vat))
+        for row in register.rows
+        if _invoice_key(row) in listed
+    ]
+    # Summed from the same rows the partition is built from, so the two parts
+    # of the partition add back to the difference exactly.
+    declared = quantise(sum((value or ZERO for _, value in keyed), ZERO))
+    reconstructed = quantise(sum((value or ZERO for _, value in within), ZERO)) if listed else None
+    return Bridge(
+        kind=kind,
+        label=label,
+        declared=declared,
+        reconstructed=reconstructed,
+        declared_source=f"{listing_name}, {len(listing.rows)} line(s), sum of amounts excluding VAT",
         reconstructed_source=(
-            f"Taxpayer export listing, {len(listing.rows)} line(s), sum of amounts excluding VAT"
+            f"{register_name}, the {len(within)} line(s) carrying an invoice number the listing "
+            "states, sum of amounts excluding VAT"
+            if listed
+            else f"{register_name}: nothing could be looked up, the listing states no invoice numbers"
         ),
+        references=_invoices_named(listing),
+        partition=partition(keyed, within, key_label="invoice number") if listed else None,
     )
 
 
@@ -1648,6 +1731,7 @@ def exempt_purchases_vs_return(ctx: RuleContext) -> Bridge | None:
         reconstructed_source=(
             f"Exempt purchase listing, {len(listing.rows)} line(s), sum of amounts excluding VAT"
         ),
+        references=_invoices_named(listing),
     )
 
 
@@ -1681,6 +1765,7 @@ def reverse_charge_listing_vs_return(ctx: RuleContext) -> Bridge | None:
         reconstructed_source=(
             f"Reverse-charge purchase listing, {len(listing.rows)} line(s), sum of amounts excluding VAT"
         ),
+        references=_invoices_named(listing),
     )
 
 
@@ -1691,13 +1776,11 @@ def taxpayer_imports_vs_purchases(ctx: RuleContext) -> Bridge | None:
     purchases = ctx.register(DatasetKind.PURCHASE_REGISTER)
     if listing is None or purchases is None:
         return None
-    return Bridge(
-        kind=ReconciliationKind.TAXPAYER_IMPORTS_VS_PURCHASES,
+    return _listing_within_register(
+        ReconciliationKind.TAXPAYER_IMPORTS_VS_PURCHASES,
         label="Imports the taxpayer lists against their purchase register",
-        declared=purchases.total_amount,
-        reconstructed=listing.total_amount,
-        declared_source="Purchase register, sum of amounts excluding VAT",
-        reconstructed_source=(
-            f"Taxpayer import listing, {len(listing.rows)} line(s), sum of amounts excluding VAT"
-        ),
+        listing=listing,
+        listing_name="Taxpayer import listing",
+        register=purchases,
+        register_name="Purchase register",
     )

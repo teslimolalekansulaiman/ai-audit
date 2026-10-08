@@ -18,15 +18,18 @@ worth asking about" and asked both. So the direction is declared now, and these
 tests pin each one in both directions - because a comparison that asks the wrong
 way is not a wrong number, it is a letter to a taxpayer about nothing.
 
-One of the seven is deliberately left asking either way:
+Two needed a judgement before they could follow the schedule:
 
-**Rule 25** asks either way and that is correct, not an omission. Under deferral
-the border collected nothing, so the box does double duty - it is where the
-import is declared *and* where it is deducted. The return above the
-declarations is value deducted without a clearance behind it; the declarations
-above the return is goods that cleared and were never accounted for at all.
-Both cost the authority, which is the whole reason the two regimes are separate
-comparisons rather than one.
+**Rule 25** asked either way, deliberately, on the argument that under deferral
+the box does double duty - it is where the import is declared *and* where it is
+deducted - so both directions cost the authority. The schedule's action column
+says otherwise: it is rule 23's word for word, and asks only where the return is
+higher. The argument also missed what else the box holds. Services received
+from non-residents are declared in it under the reverse charge and never reach a
+customs extract, so a return standing above the declarations because of them
+was handed the only next step the comparison had, which was written for the
+other direction. It follows the schedule now, and the services are named among
+the explanations for the direction it asks.
 
 **Rule 27** was the open one and is now settled: it follows the schedule, and
 asks only where the return is higher. The catalogue had argued both directions
@@ -71,7 +74,7 @@ ANSWERS = {
     "21": (ReconciliationKind.BOOKS_INVENTORY_VS_SALES, Asks.FIRST_ABOVE),
     "22": (ReconciliationKind.BANK_RECEIPTS_VS_RETURN, Asks.SECOND_ABOVE),
     "23": (ReconciliationKind.IMPORTS_PAID_VS_RETURN, Asks.FIRST_ABOVE),
-    "25": (ReconciliationKind.IMPORTS_DEFERRED_VS_RETURN, Asks.EITHER_WAY),
+    "25": (ReconciliationKind.IMPORTS_DEFERRED_VS_RETURN, Asks.FIRST_ABOVE),
     "27": (ReconciliationKind.EXPORTS_VS_RETURN, Asks.FIRST_ABOVE),
 }
 
@@ -295,23 +298,32 @@ class TestRuleTwentyThree:
 
 
 class TestRuleTwentyFive:
-    """Either way, and deliberately.
+    """The direction the schedule states, which is rule 23's.
 
-    Under deferral the border collected nothing, so the box is both where the
-    import is declared and where it is deducted. Both directions cost the
-    authority, which is why the regimes are two comparisons and not one.
+    The schedule's action for deferred imports is the paid regime's word for
+    word: ask only where the return is higher.
     """
 
-    @pytest.mark.parametrize(
-        ("box", "value", "why"),
-        [
-            ("12000.00", "10000.00", "deducted without a clearance behind it"),
-            ("8000.00", "10000.00", "cleared and never accounted for at all"),
-        ],
-    )
-    def test_both_directions_ask(self, box, value, why):
-        found = _found(_imports_case(box, value, deferred=True), ANSWERS["25"][0])
-        assert found.status is ReconciliationStatus.UNEXPLAINED, why
+    def test_the_schedule_asks_where_the_return_is_higher(self):
+        assert schedule_row("25").action == schedule_row("23").action
+        assert "VAT return is higher" in schedule_row("25").action
+
+    def test_the_return_above_the_declarations_is_a_question(self):
+        found = _found(_imports_case("12000.00", "10000.00", deferred=True), ANSWERS["25"][0])
+        assert found.status is ReconciliationStatus.UNEXPLAINED
+
+    def test_and_services_under_the_reverse_charge_are_named_as_its_ordinary_explanation(self):
+        """The same box declares them and no customs extract carries one, so a
+        return standing higher because of them is asked about, as the schedule
+        says, with the reason it ordinarily is in front of the auditor."""
+        spec = spec_for(ANSWERS["25"][0])
+        assert any("non-residents" in reason for reason in spec.explains)
+        assert "reverse-charge listing" in spec.next_step
+
+    def test_the_declarations_above_the_return_is_not(self):
+        found = _found(_imports_case("8000.00", "10000.00", deferred=True), ANSWERS["25"][0])
+        assert found.status is ReconciliationStatus.EXPLAINED
+        assert "only where the return is higher" in found.notes[0]
 
     def test_the_regimes_are_never_netted_against_each_other(self):
         """One comparison over both boxes would net a shortfall in one against

@@ -100,6 +100,22 @@ ACCOUNT_ROLE_QUESTION_KEY = "TB-ROLE"
 #: other with the wrong verdict.
 GOODS_QUESTION_KEY = "IMP-GOODS"
 
+#: The questions whose agreed readings are loaded onto the rule context.
+#:
+#: One list, read by the orchestrator when it builds the context and by the
+#: test that checks every rule reading a question against it. It was a literal
+#: tuple inside the orchestrator, and a rule reading a question the tuple did
+#: not name read nothing - confirmed or not, with no report that it had. The
+#: goods question sat behind a gate for the whole of its existence that way.
+#:
+#: The limb reading is not here because it does not reach the context on its
+#: own: it is read onto the deductibility reading it qualifies.
+CONTEXT_QUESTION_KEYS: tuple[str, ...] = (
+    RECEIPT_QUESTION_KEY,
+    DEDUCTIBILITY_QUESTION_KEY,
+    GOODS_QUESTION_KEY,
+)
+
 
 # ------------------------------------------- what rule 22 takes out, and why
 #
@@ -142,6 +158,7 @@ EXCLUSION_LABELS: dict[str, str] = {
 __all__ = [
     "ACCOUNT_ROLE_QUESTION_KEY",
     "COHERENCE_QUESTION_KEY",
+    "CONTEXT_QUESTION_KEYS",
     "DEDUCTIBILITY_QUESTION_KEY",
     "LIMB_QUESTION_KEY",
     "EXCLUSION_LABELS",

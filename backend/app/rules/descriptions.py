@@ -152,7 +152,7 @@ def outcome(
 
     if not lines:
         # Rule 2: a filter that matched nothing has tested nothing. `passed`
-        # already turns an empty population into NOT_RUN with the reason.
+        # turns an empty population into NOT_RUN carrying this sentence.
         return passed(f"No line on this {noun} to read.", evaluated=0)
 
     silent = [line for line in lines if states_nothing(line.description)]

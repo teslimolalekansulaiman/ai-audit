@@ -251,6 +251,9 @@ export function AskTaxpayer({
             // carries a question and no account of what raised it, and the auditor
             // reading the letter a week later cannot tell.
             rationale: `Asked about: ${subject}`,
+            // The records the draft named in prose, carried on the item too,
+            // so the reply has a list to be matched against.
+            references,
           })
           landed += 1
         } catch (cause) {
