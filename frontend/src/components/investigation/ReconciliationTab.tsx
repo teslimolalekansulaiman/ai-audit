@@ -3,7 +3,7 @@ import { investigationApi } from '../../investigation/api'
 import { humanise, sar } from '../../investigation/display'
 import type {
   Breakdown, HeldCause, LineComparison, MatchState, Provisional,
-  Reconciliation, ReconciliationSide, ReconciliationView, Unlock,
+  ReconPosition, Reconciliation, ReconciliationSide, ReconciliationView, Unlock,
 } from '../../investigation/types'
 import { AskTaxpayer } from './AskTaxpayer'
 import { ChevronIcon } from '../Icons'
@@ -725,6 +725,8 @@ function Level({ caseId, round, entry }: {
         })}
       </div>
 
+      {hasPosition(entry.position) ? <Position position={entry.position} /> : null}
+
       {notAQuestion ? (
         <p className="border-t border-slate-100 bg-slate-50/60 px-5 py-2.5 text-xs leading-relaxed text-slate-600">
           <span className="font-medium text-slate-700">Not a question in this direction.</span>{' '}
@@ -842,6 +844,54 @@ function Level({ caseId, round, entry }: {
  * read as a check that passed, and a card carrying four silent comparisons is
  * exactly how that happens.
  */
+function hasPosition(position: Reconciliation['position']): position is ReconPosition {
+  const rows = (position as Partial<ReconPosition>).rows
+  return Array.isArray(rows) && rows.length > 0
+}
+
+/** What each source put into the reconstructed side, side by side. Never a
+ *  second comparison: the four figures above are the comparison, and these
+ *  only say how one of them was built. */
+function Position({ position }: { position: ReconPosition }) {
+  const shows = (key: 'lines' | 'base' | 'rate' | 'tax') =>
+    position.rows.some((row) => row[key] !== undefined && row[key] !== '')
+  const columns = (['lines', 'base', 'rate', 'tax'] as const).filter(shows)
+  const headings = { lines: 'Lines', base: 'Base', rate: 'Rate', tax: 'Tax' }
+  return (
+    <div className="border-t border-slate-100 px-5 py-3">
+      <p className="text-xs font-medium text-slate-700">{position.title}</p>
+      <div className="mt-2 overflow-x-auto">
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="text-left text-[11px] tracking-wide text-slate-500 uppercase">
+              <th className="py-1 pr-3 font-normal">Source</th>
+              {columns.map((column) => (
+                <th key={column} className="py-1 pr-3 text-right font-normal">
+                  {headings[column]}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {position.rows.map((row, index) => (
+              <tr key={index} className="border-t border-slate-100">
+                <td className="py-1.5 pr-3 text-slate-700">{row.label}</td>
+                {columns.map((column) => (
+                  <td key={column} className="py-1.5 pr-3 text-right tabular-nums text-slate-700">
+                    {column === 'base' || column === 'tax'
+                      ? row[column] ? <Figure value={sar(row[column] ?? null)} className="text-xs" /> : '-'
+                      : (row[column] ?? '-')}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
 function Undrawn({ entry }: { entry: Reconciliation }) {
   const held = entry.status === 'NOT_COMPARABLE'
   return (

@@ -1262,6 +1262,9 @@ class ReconciliationOut(Model):
     #: Why a residual left standing is not a question, where the comparison
     #: concludes in one direction only.
     note: Annotated[str, BeforeValidator(lambda v: v or "")] = ""
+    #: Figures shown beside the comparison that are not part of it: the tax
+    #: per rate, what each source contributed.
+    position: Annotated[dict, BeforeValidator(lambda v: v or {})] = {}
     #: The catalogue's fixed reading of this comparison.
     guidance: ReconGuidanceOut = ReconGuidanceOut()
     #: What this comparison read that nobody had settled. The chart, where it

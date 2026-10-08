@@ -635,6 +635,14 @@ export interface ReconGuidance {
   requestIfUnresolved: string
   legal: string[]
 }
+/** One line of a comparison's position: what one source contributed. */
+export interface ReconPositionRow {
+  label: string; lines?: number; base?: string; rate?: string; tax?: string
+}
+export interface ReconPosition {
+  title: string; measure: string; rows: ReconPositionRow[]
+  declared?: { base: string; tax: string }
+}
 export interface Reconciliation {
   kind: string; label: string; declared: string | null; reconstructed: string | null
   /** How much of the difference has a known cause - the third of the four. */
@@ -663,6 +671,9 @@ export interface Reconciliation {
   /** Why a residual left standing is not a question, where the comparison
    *  concludes in one direction only. */
   note: string
+  /** Figures shown beside the comparison that are not part of it - the tax per
+   *  rate, what each source contributed. Empty on most comparisons. */
+  position: ReconPosition | Record<string, never>
   /**
    * What this comparison read that nobody had settled - the chart, where it
    * reads the books. A residual built from accounts a model proposed roles for

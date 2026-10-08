@@ -1428,6 +1428,8 @@ _MEASURES: dict[ReconciliationKind, str] = {
     # evidence of the tax, because no document the taxpayer could send carries
     # it.
     ReconciliationKind.REVERSE_CHARGE_LISTING_VS_RETURN: "base",
+    ReconciliationKind.REVERSE_CHARGE_BOX_VS_SOURCES: "base",
+    ReconciliationKind.REVERSE_CHARGE_TAX_VS_RETURN: "tax",
 }
 
 #: The comparison whose residual is the side's headline figure. Named rather
@@ -1513,6 +1515,8 @@ _BRIDGE_LABELS: dict[ReconciliationKind, str] = {
     ReconciliationKind.CREDIT_NOTES_VS_SALES: "Credit notes against the sales they reduce",
     ReconciliationKind.EXEMPT_PURCHASES_VS_RETURN: "Exempt purchases against their listing",
     ReconciliationKind.REVERSE_CHARGE_LISTING_VS_RETURN: "Reverse-charge purchases against their listing",
+    ReconciliationKind.REVERSE_CHARGE_BOX_VS_SOURCES: "Reverse-charge box against all its sources",
+    ReconciliationKind.REVERSE_CHARGE_TAX_VS_RETURN: "Reverse-charge tax against the box",
 }
 
 #: An amount below which a difference is rounding rather than a discrepancy.

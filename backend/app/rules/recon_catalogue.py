@@ -1329,6 +1329,96 @@ _LISTINGS: tuple[ReconSpec, ...] = (
         request_if_unresolved="The listing supporting the reverse-charge box, and the invoices behind it.",
         unlocked_by=(DocumentKind.REVERSE_CHARGE_PURCHASES, DocumentKind.VAT_RETURN),
         legal=("Art. 49",),
+        # The box holds goods deferred at the border as well as services, and
+        # goods are on no listing of services - so a box above the listing is
+        # that content, not a fault, unless the declarations on the case show
+        # no deferred goods at all. The builder says which it found.
+        asks=Asks.SECOND_ABOVE,
+        other_way=(
+            "A box above the listing is not a question on its own. Goods imported with their tax "
+            "deferred to the return are declared in the same box and are on no listing of "
+            "services; where the import declarations are on the case, the comparison of the box "
+            "against everything that belongs in it says whether they account for the rest."
+        ),
+    ),
+    ReconSpec(
+        kind=ReconciliationKind.REVERSE_CHARGE_BOX_VS_SOURCES,
+        title="The reverse-charge box against everything that belongs in it",
+        availability=ReconciliationAvailability.READY,
+        requires=frozenset(
+            {DatasetKind.REVERSE_CHARGE_PURCHASES, DatasetKind.CUSTOMS_IMPORT, DatasetKind.VAT_RETURN}
+        ),
+        why=(
+            "Box 9 declares two things the taxpayer accounts for themselves: services bought from "
+            "abroad, which are on the reverse-charge listing, and goods imported with the tax "
+            "deferred to the return, which are on the import declarations. Compared with either "
+            "alone the box can never be short of the other."
+        ),
+        means=(
+            "The value, against both sources added together. Agreement says the box holds what "
+            "both documents put in it; it says nothing about the tax on it, which the comparison "
+            "of the box's tax measures."
+        ),
+        explains=(
+            "Goods deferred at the border in one period and declared in another",
+            "Duty and charges assessed at the border, which a declared value may or may not include",
+            "Services on the listing that are zero rated or out of scope",
+            "A declaration on which the border collected nothing for a reason other than deferral",
+        ),
+        next_step=(
+            "Find which source the difference sits in first: the listing and the deferred "
+            "declarations are each compared with the box beside this, and the one that disagrees "
+            "with it is where the difference is."
+        ),
+        request_if_unresolved=(
+            "The import declarations deferred to the return in the period, and the listing of "
+            "services accounted for under the reverse charge."
+        ),
+        unlocked_by=(
+            DocumentKind.REVERSE_CHARGE_PURCHASES,
+            DocumentKind.CUSTOMS_IMPORT,
+            DocumentKind.VAT_RETURN,
+        ),
+    ),
+    ReconSpec(
+        kind=ReconciliationKind.REVERSE_CHARGE_TAX_VS_RETURN,
+        title="The tax on reverse-charge purchases against the box that declares it",
+        availability=ReconciliationAvailability.READY,
+        requires=frozenset({DatasetKind.REVERSE_CHARGE_PURCHASES, DatasetKind.VAT_RETURN}),
+        why=(
+            "The supplier charges nothing on a reverse-charged supply, so the tax is on the return "
+            "and on no invoice. The listing says what the supplies were worth; at the rate in "
+            "force on each one's date that is the tax the buyer owes on them, with the tax due on "
+            "goods deferred at the border where the import declarations are on the case."
+        ),
+        means=(
+            "The tax the buyer accounts for, not what they may deduct: whether it is recoverable "
+            "in full is a separate question, and nothing here assumes it."
+        ),
+        explains=(
+            "Supplies on the listing that are zero rated or out of scope",
+            "Goods deferred at the border that no attached declaration carries",
+            "Timing across the period boundary",
+        ),
+        next_step=(
+            "Where the box states less tax than its sources owe, the shortfall is tax not "
+            "accounted for on the return; read it against what was deducted before concluding "
+            "anything about the net position."
+        ),
+        request_if_unresolved=(
+            "The reverse-charge listing with the tax accounted on each line, and the deferral "
+            "statements for the period."
+        ),
+        unlocked_by=(DocumentKind.REVERSE_CHARGE_PURCHASES, DocumentKind.VAT_RETURN),
+        # Only a box below what its sources owe is certain to be a shortfall
+        # unless the declarations are on the case too; the builder widens it to
+        # both directions when they are.
+        asks=Asks.SECOND_ABOVE,
+        other_way=(
+            "A box stating more tax than its sources owe is not a question on its own: goods "
+            "imported with their tax deferred to the return are declared in the same box, and "
+            "only the import declarations carry them."
+        ),
     ),
 )
 

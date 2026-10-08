@@ -316,8 +316,9 @@ def _status_of(ctx: RuleContext, spec: ReconSpec, bridge: Bridge) -> tuple[Recon
         # import VAT item to close is a different statement from one that
         # closed on its own, and an auditor reads them differently.
         return (ReconciliationStatus.EXPLAINED if bridge.items else ReconciliationStatus.MATCHED), ""
-    ordinary = (spec.asks is Asks.FIRST_ABOVE and unexplained < ZERO) or (
-        spec.asks is Asks.SECOND_ABOVE and unexplained > ZERO
+    asks = bridge.asks or spec.asks
+    ordinary = (asks is Asks.FIRST_ABOVE and unexplained < ZERO) or (
+        asks is Asks.SECOND_ABOVE and unexplained > ZERO
     )
     if ordinary:
         return ReconciliationStatus.EXPLAINED, spec.other_way

@@ -703,6 +703,11 @@ class Reconciliation(Base):
     #: at 53,442.23". Empty where the comparison puts a population against a
     #: box, because a box has no rows behind it to align.
     located: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+    #: Figures a reader of this comparison needs side by side that are not
+    #: themselves compared: the tax per rate on the reverse-charge listing, and
+    #: what each source of box 9 contributed. Kept apart from the items because
+    #: an item is subtracted from the residual, and none of these explains it.
+    position: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
 
     items: Mapped[list["ReconciliationItem"]] = relationship(cascade="all, delete-orphan", lazy="selectin")
 

@@ -210,6 +210,15 @@ class TestEveryOtherComparisonIsUnchanged:
         was written for the other direction. It follows the schedule now, with
         the services named among the explanations for the direction it asks.
 
+        The reverse-charge listing and the tax on the reverse-charge box are the
+        same argument from the other side. The box holds goods deferred at the
+        border as well as services, and goods are on no listing of services, so
+        a box above the listing, or stating more tax than the services owe, is
+        ordinarily the goods. Each widens to both directions on a case whose
+        declarations settle it - the listing where they defer nothing, the tax
+        where the deferred goods' tax is counted in - and the comparison of the
+        box against both sources together asks both ways from the start.
+
         The rest ask both ways and should. The sales comparison asks whether the
         register supports the return, and both directions of that are worth an
         auditor's time.
@@ -225,6 +234,8 @@ class TestEveryOtherComparisonIsUnchanged:
             ReconciliationKind.IMPORTS_DEFERRED_VS_RETURN,
             ReconciliationKind.EXPORTS_VS_RETURN,
             ReconciliationKind.BOOKS_NET_VAT,
+            ReconciliationKind.REVERSE_CHARGE_LISTING_VS_RETURN,
+            ReconciliationKind.REVERSE_CHARGE_TAX_VS_RETURN,
         }
 
     def test_a_one_way_comparison_says_what_the_other_way_means(self):

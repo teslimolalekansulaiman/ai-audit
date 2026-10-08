@@ -22,6 +22,7 @@ from ..investigation.enums import (
     Severity,
 )
 from .alignment import Partition
+from .recon_catalogue import Asks
 from .registry import ExceptionRecord, RuleContext, RuleOutcome, RuleSpec, not_run, passed, rule
 
 SALES_PAIR = frozenset({DatasetKind.VAT_RETURN, DatasetKind.SALES_REGISTER})
@@ -83,6 +84,17 @@ class Bridge:
     #: :mod:`app.rules.alignment` for why this is not the thing the breakdown
     #: refuses to do.
     partition: Partition | None = None
+    #: Figures a reader needs beside the comparison that are not part of it -
+    #: the tax per rate, what each source contributed. Never subtracted from
+    #: anything, which is why they are not items: an item explains the
+    #: residual, and these explain only how the reconstructed side was built.
+    position: dict = field(default_factory=dict)
+    #: Which way a difference has to fall before it is worth a question, where
+    #: that depends on what the case holds rather than on the comparison alone.
+    #: None takes the catalogue's. A box that declares two kinds of supply can
+    #: be tested both ways only when both sources are on the case; with one of
+    #: them missing, a box above the other is that one's content, not a fault.
+    asks: Asks | None = None
 
     @property
     def band(self) -> tuple[Decimal, Decimal] | None:

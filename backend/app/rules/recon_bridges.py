@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 
 from ..domain.accounts import AccountRole
-from ..domain.money import ZERO, quantise
+from ..domain.money import ZERO, expected_vat, quantise, standard_rate_on
 from ..domain.vat_return import OUTPUT_VAT_BOXES, TOTAL_COMPONENTS
 from ..investigation import goods, ownership
 from ..investigation.bank_accounts import normalise as normalise_account
@@ -36,6 +36,7 @@ from ..investigation.questions import (
 from ..investigation.questions import RECEIPT_QUESTION_KEY as RECEIPT_QUESTION
 from .alignment import Partition, partition, quantity_key
 from .import_regime import ImportRegime, import_regime
+from .recon_catalogue import Asks
 from .recon_runner import builds
 from .reconciliation import (
     Bridge,
@@ -1808,7 +1809,7 @@ def reverse_charge_listing_vs_return(ctx: RuleContext) -> Bridge | None:
     listing = ctx.register(DatasetKind.REVERSE_CHARGE_PURCHASES)
     if vat_return is None or listing is None:
         return None
-    return Bridge(
+    bridge = Bridge(
         kind=ReconciliationKind.REVERSE_CHARGE_LISTING_VS_RETURN,
         label="Reverse-charge purchases declared against the listing behind them",
         declared=vat_return.amount("imports_reverse_charge"),
@@ -1819,6 +1820,266 @@ def reverse_charge_listing_vs_return(ctx: RuleContext) -> Bridge | None:
         ),
         references=_invoices_named(listing),
     )
+    # The box can hold goods deferred at the border, which no listing of
+    # services carries, so a box above the listing is ordinarily that. Not
+    # where the declarations are on the case and defer nothing: then nothing
+    # could account for an excess, and it is a question again.
+    regimes = _regimes(ctx.imports()) if ctx.imports() is not None else None
+    if regimes is not None and regimes[1].lines == 0:
+        bridge.asks = Asks.EITHER_WAY
+    return bridge
+
+
+@dataclass(frozen=True, slots=True)
+class _RateBand:
+    rate: Decimal
+    lines: int
+    base: Decimal
+    tax: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class _ReverseChargeTax:
+    """The tax the buyer owes on a reverse-charge listing, by the rate in force."""
+
+    bands: tuple[_RateBand, ...]
+    #: Lines dated nowhere, taxed at the rate in force for the period and counted.
+    undated: int
+    #: Lines stating no amount, which nothing can tax.
+    unusable: int
+
+    @property
+    def base(self) -> Decimal:
+        return quantise(sum((band.base for band in self.bands), ZERO))
+
+    @property
+    def tax(self) -> Decimal:
+        return quantise(sum((band.tax for band in self.bands), ZERO))
+
+
+def _reverse_charge_tax(ctx: RuleContext, listing: RegisterView) -> _ReverseChargeTax:
+    """Each line's base at the standard rate in force on its own date.
+
+    Per line and by date, because the rate moved: a listing spanning the change
+    carries two rates, and the period's rate applied to all of it would tax the
+    earlier supplies at a rate that did not yet exist. The tax is quantised per
+    line, as an invoice would state it, and the rate is carried with every band.
+    """
+    grouped: dict[Decimal, list[tuple[Decimal, Decimal]]] = {}
+    undated = unusable = 0
+    for row in listing.rows:
+        base = row.amount_excl_vat
+        if base is None:
+            unusable += 1
+            continue
+        if row.invoice_date is None:
+            undated += 1
+            rate = ctx.standard_rate
+        else:
+            rate = standard_rate_on(row.invoice_date)
+        grouped.setdefault(rate, []).append((base, expected_vat(base, rate)))
+    bands = tuple(
+        _RateBand(
+            rate=rate,
+            lines=len(entries),
+            base=quantise(sum((base for base, _ in entries), ZERO)),
+            tax=quantise(sum((tax for _, tax in entries), ZERO)),
+        )
+        for rate, entries in sorted(grouped.items())
+    )
+    return _ReverseChargeTax(bands=bands, undated=undated, unusable=unusable)
+
+
+@dataclass(frozen=True, slots=True)
+class _DeferredTax:
+    """The tax due on goods the border deferred to the return."""
+
+    lines: int
+    tax: Decimal
+    #: Of those lines, how many state the tax due; the rest are taxed on their
+    #: value and duty at the rate in force on the declaration's date.
+    stated: int
+    #: Lines stating neither the tax due nor a value.
+    unusable: int
+
+
+def _deferred_tax(ctx: RuleContext) -> _DeferredTax | None:
+    """The tax due on the deferred declarations, where they are on the case.
+
+    None where they are not, or where the register cannot say which regime a
+    declaration is under: nothing can be put in the deferred regime then
+    without guessing which declarations belong there.
+    """
+    imports = ctx.imports()
+    if imports is None or _regimes(imports) is None:
+        return None
+    deferred = [line for line in imports.lines if import_regime(line) is ImportRegime.DEFERRED]
+    tax = ZERO
+    stated = unusable = 0
+    for line in deferred:
+        if line.expected_vat is not None:
+            tax += line.expected_vat
+            stated += 1
+        elif line.customs_value is not None:
+            rate = standard_rate_on(line.declaration_date) if line.declaration_date else ctx.standard_rate
+            tax += expected_vat(line.customs_value + (line.customs_duty or ZERO), rate)
+        else:
+            unusable += 1
+    return _DeferredTax(lines=len(deferred), tax=quantise(tax), stated=stated, unusable=unusable)
+
+
+def _percent(rate: Decimal) -> str:
+    return f"{rate:.2%}"
+
+
+def _stated(figure: Decimal | None) -> str:
+    return "" if figure is None else str(figure)
+
+
+@builds(ReconciliationKind.REVERSE_CHARGE_BOX_VS_SOURCES)
+def reverse_charge_box_vs_sources(ctx: RuleContext) -> Bridge | None:
+    """Box 9 against the services listing and the deferred declarations together.
+
+    Each source is compared with the box on its own beside this, and each of
+    those comparisons is one-directional because the box holds the other's
+    content too. Only the two together can say the box is short.
+    """
+    vat_return = ctx.vat_return()
+    listing = ctx.register(DatasetKind.REVERSE_CHARGE_PURCHASES)
+    imports = ctx.imports()
+    if vat_return is None or listing is None or imports is None:
+        return None
+    regimes = _regimes(imports)
+    if regimes is None:
+        return None
+    deferred = regimes[1]
+    bridge = Bridge(
+        kind=ReconciliationKind.REVERSE_CHARGE_BOX_VS_SOURCES,
+        label="The reverse-charge box against everything that belongs in it",
+        declared=vat_return.amount("imports_reverse_charge"),
+        reconstructed=quantise(listing.total_amount + deferred.value),
+        declared_source="VAT return, reverse-charge imports box",
+        reconstructed_source=(
+            f"Reverse-charge purchase listing, {len(listing.rows)} line(s), "
+            f"{listing.total_amount:,}; and import register, {deferred.lines} declaration(s) on which "
+            f"the border collected nothing on tax that was due, {deferred.value:,}"
+            + (
+                f" - {deferred.derived} of them stating no value, theirs derived from the VAT due at "
+                "the standard rate"
+                if deferred.derived
+                else ""
+            )
+        ),
+        references=_invoices_named(listing),
+        position={
+            "title": "What belongs in the reverse-charge box",
+            "measure": "base",
+            "rows": [
+                {
+                    "label": "Services on the reverse-charge listing",
+                    "lines": len(listing.rows),
+                    "base": str(listing.total_amount),
+                },
+                {
+                    "label": "Goods deferred to the return at the border",
+                    "lines": deferred.lines,
+                    "base": str(deferred.value),
+                },
+            ],
+        },
+    )
+    if deferred.duty:
+        bridge.items.append(
+            BridgeItem(
+                ExplanationCategory.CLASSIFICATION,
+                "Duty assessed at the border on the deferred goods, which the tax base includes and "
+                "no invoice carries",
+                deferred.duty,
+                "Import register, duty column",
+            )
+        )
+    return bridge
+
+
+@builds(ReconciliationKind.REVERSE_CHARGE_TAX_VS_RETURN)
+def reverse_charge_tax_vs_return(ctx: RuleContext) -> Bridge | None:
+    """The tax box 9 declares against the tax its sources owe.
+
+    The listing's base at the rate in force on each line's date, and the tax due
+    on the goods deferred at the border where the declarations are on the case.
+    The rate is the engine's, never the line's: the line states the supplier's
+    rate, which on a reverse-charged supply is nil by definition.
+    """
+    vat_return = ctx.vat_return()
+    listing = ctx.register(DatasetKind.REVERSE_CHARGE_PURCHASES)
+    if vat_return is None or listing is None:
+        return None
+    services = _reverse_charge_tax(ctx, listing)
+    goods = _deferred_tax(ctx)
+    reconstructed = quantise(services.tax + (goods.tax if goods is not None else ZERO))
+
+    said = [
+        f"{band.lines} line(s) at {_percent(band.rate)} on {band.base:,}, {band.tax:,}"
+        for band in services.bands
+    ]
+    source = "Reverse-charge purchase listing at the standard rate in force on each line's date: " + (
+        "; ".join(said) if said else "no line states an amount"
+    )
+    if services.undated:
+        source += f" ({services.undated} undated, taxed at the period's rate)"
+    if services.unusable:
+        source += f"; {services.unusable} line(s) stating no amount, not taxed"
+    if goods is not None:
+        source += (
+            f". Import register, {goods.lines} declaration(s) deferred to the return, tax due {goods.tax:,}"
+            + (f" ({goods.stated} as stated on the declaration)" if goods.stated else "")
+        )
+    else:
+        source += ". No import declarations that say which were deferred are on the case"
+
+    rows = [
+        {
+            "label": f"Services at {_percent(band.rate)}",
+            "lines": band.lines,
+            "base": str(band.base),
+            "rate": _percent(band.rate),
+            "tax": str(band.tax),
+        }
+        for band in services.bands
+    ]
+    if goods is not None:
+        rows.append(
+            {
+                "label": "Goods deferred to the return at the border",
+                "lines": goods.lines,
+                "tax": str(goods.tax),
+            }
+        )
+    bridge = Bridge(
+        kind=ReconciliationKind.REVERSE_CHARGE_TAX_VS_RETURN,
+        label="The tax on reverse-charge purchases against the box that declares it",
+        declared=vat_return.vat("imports_reverse_charge"),
+        reconstructed=reconstructed,
+        declared_source="VAT return, tax on the reverse-charge imports box",
+        reconstructed_source=source,
+        references=_invoices_named(listing),
+        position={
+            "title": "The tax the reverse charge puts on the return",
+            "measure": "tax",
+            "rows": rows,
+            # A nil the return states is a figure; only a box it left empty
+            # is absent, and the two must not print alike.
+            "declared": {
+                "base": _stated(vat_return.amount("imports_reverse_charge")),
+                "tax": _stated(vat_return.vat("imports_reverse_charge")),
+            },
+        },
+    )
+    # Both of the box's contents are on the case, so a box above them is a
+    # question too: nothing else belongs in it.
+    if goods is not None:
+        bridge.asks = Asks.EITHER_WAY
+    return bridge
 
 
 @builds(ReconciliationKind.TAXPAYER_IMPORTS_VS_PURCHASES)

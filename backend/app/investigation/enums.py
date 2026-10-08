@@ -894,6 +894,16 @@ class ReconciliationKind(StrEnum):
     #: box while the register's marked lines do not is a bookkeeping gap rather
     #: than a declaration gap - which is the distinction the pair exists for.
     REVERSE_CHARGE_LISTING_VS_RETURN = "REVERSE_CHARGE_LISTING_VS_RETURN"
+    #: Box 9 against everything that belongs in it: the services on the
+    #: reverse-charge listing and the goods the import declarations deferred to
+    #: the return. Each was compared with the box alone, and a box short of the
+    #: goods matched the services exactly.
+    REVERSE_CHARGE_BOX_VS_SOURCES = "REVERSE_CHARGE_BOX_VS_SOURCES"
+    #: The tax box 9 declares against the tax its sources owe - the listing's
+    #: base at the rate in force on each line's date, and the tax due on the
+    #: deferred declarations. Nothing put a tax against the box before, because
+    #: the listing states none: the supplier charges nothing.
+    REVERSE_CHARGE_TAX_VS_RETURN = "REVERSE_CHARGE_TAX_VS_RETURN"
 
 
 class ReconciliationStatus(StrEnum):
@@ -981,6 +991,8 @@ RECONCILIATION_SIDES: dict[ReconciliationKind, ReconciliationSide] = {
     ReconciliationKind.TAXPAYER_IMPORTS_VS_PURCHASES: ReconciliationSide.BORDER,
     ReconciliationKind.EXEMPT_PURCHASES_VS_RETURN: ReconciliationSide.PURCHASES,
     ReconciliationKind.REVERSE_CHARGE_LISTING_VS_RETURN: ReconciliationSide.PURCHASES,
+    ReconciliationKind.REVERSE_CHARGE_BOX_VS_SOURCES: ReconciliationSide.PURCHASES,
+    ReconciliationKind.REVERSE_CHARGE_TAX_VS_RETURN: ReconciliationSide.PURCHASES,
 }
 
 
