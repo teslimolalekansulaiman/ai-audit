@@ -67,6 +67,12 @@ class AccountRole(StrEnum):
     # --- revenue
     REVENUE_TRADING = "REVENUE_TRADING"
     REVENUE_OTHER = "REVENUE_OTHER"
+    #: Interest, profit or another return earned on money - a kind of other
+    #: income, and a role of its own because it is the other income whose
+    #: treatment most often decides whether input tax can be deducted whole.
+    #: Kept as a kind rather than beside it, so a rule reading other income
+    #: reads it too.
+    FINANCE_INCOME = "FINANCE_INCOME"
     REVENUE_CONTRA = "REVENUE_CONTRA"
     #: Goods that came back, as the books carry them on the stock side. A
     #: child of the contra above because it is one, and separate because the
@@ -98,6 +104,10 @@ class AccountRole(StrEnum):
     #: only place a trial balance ever answers that.
     GIFTS_AND_SAMPLES = "GIFTS_AND_SAMPLES"
     DEPRECIATION = "DEPRECIATION"
+    #: What borrowing costs - interest, profit and the charges on financing.
+    #: Not an operating expense: a comparison of the financing taken against
+    #: what it cost reads these, and nothing reading operating costs should.
+    FINANCE_COSTS = "FINANCE_COSTS"
 
     # --- working capital
     RECEIVABLES = "RECEIVABLES"
@@ -130,6 +140,9 @@ class AccountRole(StrEnum):
     ADVANCES_RECEIVED = "ADVANCES_RECEIVED"
     ADVANCES_PAID = "ADVANCES_PAID"
     ACCRUALS = "ACCRUALS"
+    #: Interest or profit owed on borrowing and not yet paid. A kind of accrual,
+    #: kept apart so the cost of financing can be read beside the financing.
+    INTEREST_PAYABLE = "INTEREST_PAYABLE"
     #: An estimate of an obligation whose amount or timing is not settled -
     #: end of service, leave, zakat. Separate from an accrual, which is a known
     #: amount for something already received, because the two answer different
@@ -212,6 +225,14 @@ ROLES: tuple[RoleSpec, ...] = (
         "Other income",
         "Income outside the main trade - rent, interest, disposals, recharges. "
         "May or may not be a taxable supply, which is why it is kept apart.",
+    ),
+    _spec(
+        AccountRole.FINANCE_INCOME,
+        AccountClass.REVENUE,
+        Side.CREDIT,
+        "Finance income",
+        "Interest, profit or another return earned on money deposited, lent or invested.",
+        AccountRole.REVENUE_OTHER,
     ),
     _spec(
         AccountRole.REVENUE_CONTRA,
@@ -331,6 +352,13 @@ ROLES: tuple[RoleSpec, ...] = (
         "A charge against assets held, carrying no VAT of its own.",
     ),
     _spec(
+        AccountRole.FINANCE_COSTS,
+        AccountClass.EXPENSE,
+        Side.DEBIT,
+        "Finance costs",
+        "Interest, profit and charges paid for money borrowed or financed.",
+    ),
+    _spec(
         AccountRole.RECEIVABLES,
         AccountClass.ASSET,
         Side.DEBIT,
@@ -435,6 +463,14 @@ ROLES: tuple[RoleSpec, ...] = (
         Side.CREDIT,
         "Accruals and provisions",
         "Amounts recognised before an invoice exists. Rarely carries VAT.",
+    ),
+    _spec(
+        AccountRole.INTEREST_PAYABLE,
+        AccountClass.LIABILITY,
+        Side.CREDIT,
+        "Interest payable",
+        "Interest or profit owed on borrowing and not yet paid.",
+        AccountRole.ACCRUALS,
     ),
     _spec(
         AccountRole.PROVISIONS,

@@ -229,6 +229,7 @@ GROUPINGS: tuple[Grouping, ...] = (
             {
                 AccountRole.REVENUE_TRADING,
                 AccountRole.REVENUE_OTHER,
+                AccountRole.FINANCE_INCOME,
                 AccountRole.REVENUE_CONTRA,
                 AccountRole.SALES_RETURNS_INVENTORY,
                 AccountRole.ADVANCES_RECEIVED,

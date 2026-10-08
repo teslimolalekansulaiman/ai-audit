@@ -2841,3 +2841,52 @@ export interface PendingBeforeRunning {
   mayRun: boolean
   settled: boolean
 }
+
+/**
+ * A relationship between two of the case's documents: a comparison, proposed
+ * by the investigation or written by the auditor, measured in Python.
+ *
+ * It counts once it is confirmed. Its figures are the probe engine's; the
+ * model that proposed one wrote the question and never the answer.
+ */
+export interface Relationship {
+  id: string
+  key: string
+  title: string
+  question: string
+  rationale: string
+  /** MODEL_PROPOSED / AUDITOR / CATALOGUE. */
+  origin: string
+  /** PROPOSED (waiting for the auditor) or ACCEPTED (confirmed). */
+  status: string
+  specification: string
+  thisSide: string
+  against: string
+  /** MEASURED / WITHIN / FLAGGED / NOT_RUN. */
+  outcome: string
+  summary: string
+  left: string
+  right: string
+  difference: string
+  /** Each population's own figure, where a side is more than one document. */
+  leftParts: string
+  rightParts: string
+  covers: string
+  againstCovers: string
+  periodWarning: string
+  skippedReason: string
+  /** "round N" where the round recorded it, "now" where it was measured for this view. */
+  measuredIn: string
+}
+
+export interface RelationshipVocabulary {
+  documents: { dataset: string; label: string; fields: string[]; measures: string[] }[]
+  operators: string[]
+  readAs: string[]
+  roles: { value: string; label: string }[]
+}
+
+export interface RelationshipsView {
+  relationships: Relationship[]
+  vocabulary: RelationshipVocabulary
+}

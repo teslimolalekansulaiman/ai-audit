@@ -193,6 +193,27 @@ async def _run_probe(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     rule_ctx = await build_rule_context(ctx.session, ctx.case_id, round_number=ctx.round_number or 0)
     result = engine.execute(probe, rule_ctx)
 
+    # The same populations asked about again are the same question, whatever
+    # this proposal calls it. A relationship proposed in one round and found
+    # again in the next was a second probe beside the first - an auditor
+    # confirming one and seeing the other still waiting - so a proposal is
+    # matched on what it measures before it is matched on its name. A question
+    # the auditor set aside stays set aside: asking it again does not revive it.
+    same = await _measuring_the_same(ctx.session, ctx.case_id, probe)
+    if same is not None:
+        return {
+            "key": same.key,
+            "question": probe.describe(),
+            "status": result.status.value,
+            "measured": _plain(result.measured),
+            "rows_matched": result.rows_matched,
+            "rows_evaluated": result.rows_evaluated,
+            "amount_matched": _plain(result.amount_matched),
+            "summary": result.summary,
+            "skipped_reason": result.skipped_reason,
+            "already": same.status.value,
+        }
+
     # A stored probe is the record of what produced a number, so a key that
     # already exists against a *different* spec cannot quietly be reused: the
     # result recorded here would then be attributed to a question nobody asked.
@@ -241,6 +262,18 @@ async def _run_probe(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
         "summary": result.summary,
         "skipped_reason": result.skipped_reason,
     }
+
+
+async def _measuring_the_same(session, case_id, probe: Probe) -> CaseProbe | None:
+    """A probe already on the case that measures what this one measures."""
+    identity = probe.identity()
+    for held in (await session.execute(select(CaseProbe).where(CaseProbe.case_id == case_id))).scalars():
+        try:
+            if Probe.from_json(held.spec).identity() == identity:
+                return held
+        except SpecError:
+            continue
+    return None
 
 
 #: The key a measured question is filed under. It is never filed: the spec

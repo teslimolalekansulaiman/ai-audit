@@ -13,6 +13,7 @@ import { Chip, Figure, Notice } from './primitives'
 import { EffectiveRate, QuestionChip } from './ReconciliationFigures'
 import { SplitShape } from './SplitShape'
 import { Attribution, QuestionGrid, ThreeWay } from './ThreeWay'
+import { Relationships } from './Relationships'
 
 type FigureName = 'declared' | 'reconstructed' | 'explained' | 'unexplained'
 
@@ -106,6 +107,11 @@ export function ReconciliationTab({ caseId, round, view, onClassifyAccounts }: {
           {halves.map((side) => (
             <Side key={side.side} caseId={caseId} round={round} side={side} />
           ))}
+
+          {/* What this case's documents should agree with that the catalogue
+              could not have written in advance - proposed, and counted once
+              the auditor confirms it. */}
+          <Relationships caseId={caseId} />
 
           {/* 4 - What one more document would open, withdrawn.
 

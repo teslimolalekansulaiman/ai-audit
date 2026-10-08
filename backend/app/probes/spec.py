@@ -81,6 +81,15 @@ class ProbeField(StrEnum):
     DEPOSIT_AMOUNT = "deposit_amount"
     WITHDRAWAL_AMOUNT = "withdrawal_amount"
     RUNNING_BALANCE = "running_balance"
+    #: What rule 22's reading of the line made of it, by name: a supply in the
+    #: trade or outside it, one of the exclusions, unclear or unread - see
+    #: :data:`READ_AS_VALUES`. A divided credit answers part by part.
+    #:
+    #: The only way a question about what the money was can be put to a
+    #: statement. A filter on the narrative would be a keyword list, which is
+    #: the thing working rule 1 forbids; this reads the answer an auditor
+    #: agreed, and a credit nobody has read answers as unread.
+    READ_AS = "read_as"
 
     # --- a trial balance account
     GL_ACCOUNT_CODE = "gl_account_code"
@@ -185,7 +194,27 @@ _BANK_FIELDS: frozenset[ProbeField] = frozenset(
         ProbeField.DEPOSIT_AMOUNT,
         ProbeField.WITHDRAWAL_AMOUNT,
         ProbeField.RUNNING_BALANCE,
+        ProbeField.READ_AS,
     }
+)
+
+#: What ``read_as`` answers with. The rule's own vocabulary: its three
+#: exclusions and the fourth heading, the two businesses a supply is made in,
+#: and the states that are neither - so a condition is written in words an
+#: auditor agreed rather than in words a narrative happened to use.
+READ_AS_VALUES: tuple[str, ...] = (
+    "IN_THE_TRADE",
+    "OUTSIDE_THE_TRADE",
+    #: A supply, in a business nobody has said.
+    "SUPPLY",
+    "INTERNAL_TRANSFER",
+    "OWNER_FUNDING",
+    "FINANCING",
+    "OTHER_NON_SUPPLY",
+    #: Not a supply, under no exclusion the rule names.
+    "NOT_A_SUPPLY",
+    "UNCLEAR",
+    "UNREAD",
 )
 
 _LEDGER_FIELDS: frozenset[ProbeField] = frozenset(
@@ -403,23 +432,41 @@ class Side:
     dataset: DatasetKind
     measure: ProbeField
     where: tuple[Condition, ...] = ()
+    #: Further populations added to this side, each from its own document.
+    #:
+    #: A side of a relationship is often more than one file: what a project
+    #: capitalised is put against the purchases on the register, the purchases
+    #: the taxpayer accounted for under the reverse charge and the goods it
+    #: imported, together. One level only - a population added here adds none
+    #: of its own.
+    plus: tuple[Side, ...] = ()
 
     def __post_init__(self) -> None:
         if self.measure not in NUMERIC_FIELDS:
             raise SpecError(f"{self.measure.value} cannot be summed")
         _check_fields(self.dataset, (self.measure, *(c.field for c in self.where)))
+        if any(other.plus for other in self.plus):
+            raise SpecError("A population added to a side adds none of its own")
+
+    @property
+    def populations(self) -> tuple[Side, ...]:
+        """Every population this side sums, itself first."""
+        return (self, *self.plus)
 
     def describe(self) -> str:
-        subject = self.dataset.value.replace("_", " ").lower()
-        where = " where " + ", and ".join(c.describe() for c in self.where) if self.where else ""
-        return f"{self.measure.value.replace('_', ' ')} of {subject}{where}"
+        return ", plus ".join(_population(side) for side in self.populations)
 
     def to_json(self) -> dict:
-        return {
+        found = {
             "dataset": self.dataset.value,
             "measure": self.measure.value,
             "where": [c.to_json() for c in self.where],
         }
+        # Only where there is any, so a stored side written before this existed
+        # reads back as the same spec rather than as a different question.
+        if self.plus:
+            found["plus"] = [side.to_json() for side in self.plus]
+        return found
 
     @classmethod
     def from_json(cls, data: dict) -> Side:
@@ -432,7 +479,14 @@ class Side:
             dataset=dataset,
             measure=measure,
             where=tuple(Condition.from_json(entry) for entry in data.get("where", ())),
+            plus=tuple(cls.from_json(entry) for entry in data.get("plus", ())),
         )
+
+
+def _population(side: Side) -> str:
+    subject = side.dataset.value.replace("_", " ").lower()
+    where = " where " + ", and ".join(c.describe() for c in side.where) if side.where else ""
+    return f"{side.measure.value.replace('_', ' ')} of {subject}{where}"
 
 
 def _check_fields(dataset: DatasetKind, wanted: Iterable[ProbeField]) -> None:
@@ -513,6 +567,9 @@ class Probe:
     #: The population this one is put against, for a comparison. None for every
     #: other shape, because they ask about one population.
     against: Side | None = None
+    #: Further populations added to this side of a comparison - see
+    #: :attr:`Side.plus`. Empty for every other shape.
+    plus: tuple[Side, ...] = ()
     #: Documents that would settle the question, if the answer needs settling.
     needs: tuple[DocumentKind, ...] = ()
     #: Why the question is worth asking. A model's rationale lives here.
@@ -539,6 +596,10 @@ class Probe:
                 raise SpecError(f"{self.measure.value} cannot be summed")
         elif self.against is not None:
             raise SpecError(f"{self.shape.value} compares nothing, so it takes no second side")
+        if self.plus and self.shape is not ProbeShape.COMPARE:
+            raise SpecError(f"{self.shape.value} measures one population, so it adds none")
+        if any(side.plus for side in self.plus):
+            raise SpecError("A population added to a side adds none of its own")
         _check_fields(
             self.dataset,
             [f for f in (self.measure, self.group_by) if f is not None] + [c.field for c in self.where],
@@ -556,6 +617,54 @@ class Probe:
     @property
     def compares(self) -> bool:
         return self.shape is ProbeShape.COMPARE
+
+    @property
+    def own_side(self) -> Side | None:
+        """This side of a comparison as a side, with whatever was added to it."""
+        if not self.compares:
+            return None
+        return Side(dataset=self.dataset, measure=self.measure, where=self.where, plus=self.plus)
+
+    def identity(self) -> str:
+        """What the probe measures, and nothing about who asked or why.
+
+        Two proposals of one relationship are one relationship. A model asked
+        again next round names it again, in other words and under another key,
+        and keyed on those it was a second question about the same two
+        populations - so it is identified by what it measures: the shape, the
+        populations and their filters, in an order that does not depend on the
+        order they were written in. The threshold is not part of it: the same
+        two populations judged against a different line are still the same
+        relationship.
+        """
+        import json
+
+        def side(found: Side) -> list:
+            return sorted(
+                json.dumps(
+                    {
+                        "dataset": population.dataset.value,
+                        "measure": population.measure.value,
+                        "where": sorted(json.dumps(c.to_json(), sort_keys=True) for c in population.where),
+                    },
+                    sort_keys=True,
+                )
+                for population in found.populations
+            )
+
+        own = self.own_side
+        return json.dumps(
+            {
+                "shape": self.shape.value,
+                "dataset": self.dataset.value,
+                "where": sorted(json.dumps(c.to_json(), sort_keys=True) for c in self.where),
+                "measure": self.measure.value if self.measure else None,
+                "group_by": self.group_by.value if self.group_by else None,
+                "own": side(own) if own is not None else None,
+                "against": side(self.against) if self.against is not None else None,
+            },
+            sort_keys=True,
+        )
 
     def describe(self) -> str:
         """The spec read back as a sentence, so it can be checked by eye."""
@@ -576,10 +685,7 @@ class Probe:
                 f"{self.measure.value.replace('_', ' ')} across {subject} rows{where}"
             )
         elif self.shape is ProbeShape.COMPARE:
-            body = (
-                f"{self.measure.value.replace('_', ' ')} of {subject}{where}, "
-                f"against {self.against.describe()}"
-            )
+            body = f"{self.own_side.describe()}, against {self.against.describe()}"
         else:
             body = f"How many distinct {self.group_by.value.replace('_', ' ')} values{where}"
         if self.threshold is None:
@@ -602,7 +708,7 @@ class Probe:
             "rationale": self.rationale,
             "origin": self.origin.value,
             "metadata": dict(self.metadata),
-        }
+        } | ({"plus": [side.to_json() for side in self.plus]} if self.plus else {})
 
     @classmethod
     def from_json(cls, data: dict) -> Probe:
@@ -632,6 +738,7 @@ class Probe:
             group_by=group_by,
             threshold=Threshold.from_json(data["threshold"]) if data.get("threshold") else None,
             against=Side.from_json(data["against"]) if data.get("against") else None,
+            plus=tuple(Side.from_json(entry) for entry in data.get("plus", ())),
             needs=needs,
             rationale=str(data.get("rationale", "")),
             origin=origin,
@@ -659,6 +766,15 @@ def spec_language() -> str:
         "",
         "COMPARE takes 'against': {dataset, measure, where}. It sums this side, sums "
         "that side, and returns what is left between them.",
+        "",
+        "Either side of a COMPARE may be more than one document: 'plus' on the probe adds "
+        "populations to this side, and 'plus' inside 'against' adds them to that one - each "
+        "a {dataset, measure, where} of its own, summed with the rest.",
+        "",
+        "A bank statement's read_as is what rule 22's reading made of a line, one of: "
+        + ", ".join(READ_AS_VALUES)
+        + ". Filter on it to ask about financing, transfers or supplies outside the trade; "
+        "never filter on the narrative's words.",
         "",
         "Each document carries only its own columns, and a column it does not carry "
         "is refused rather than answered:",

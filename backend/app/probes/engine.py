@@ -26,6 +26,7 @@ from .spec import (
     ProbeField,
     ProbeShape,
     ProbeStatus,
+    Side,
     attribute_for,
 )
 
@@ -73,7 +74,7 @@ def population(ctx: RuleContext, dataset: DatasetKind) -> list[object] | None:
         return None if register is None else list(register.rows)
     if dataset is DatasetKind.BANK_STATEMENT:
         bank = ctx.bank()
-        return None if bank is None else list(bank.lines)
+        return None if bank is None else _read(ctx, bank.lines)
     if dataset is DatasetKind.TRIAL_BALANCE:
         ledger = ctx.ledger()
         return None if ledger is None else list(ledger.accounts)
@@ -81,6 +82,60 @@ def population(ctx: RuleContext, dataset: DatasetKind) -> list[object] | None:
         customs = ctx.customs(dataset)
         return None if customs is None else list(customs.lines)
     return None
+
+
+class _ReadLine:
+    """A bank line with what rule 22's reading made of it.
+
+    Everything else is the line's own, read through to it, so a probe asking
+    for a date or a narrative gets the line's. A credit the auditor divided is
+    one of these per part, each carrying its part's amount and answer: summed,
+    the parts are the line, and filtered, each is what the auditor said it is.
+    """
+
+    __slots__ = ("_line", "read_as", "deposit_amount")
+
+    def __init__(self, line: object, read_as: str, deposit_amount: Decimal | None) -> None:
+        self._line = line
+        self.read_as = read_as
+        self.deposit_amount = deposit_amount
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._line, name)
+
+
+def _answer(read: object | None) -> str:
+    """One reading as the word ``read_as`` answers with."""
+    if read is None:
+        return "UNREAD"
+    label = getattr(getattr(read, "label", None), "value", getattr(read, "label", ""))
+    if label == "UNCLEAR":
+        return "UNCLEAR"
+    if label == "ENGAGES":
+        return getattr(read, "engaged_limb", "") or "SUPPLY"
+    return getattr(read, "excluded_under", "") or "NOT_A_SUPPLY"
+
+
+def _read(ctx: RuleContext, lines: list[object]) -> list[object]:
+    """Every line of a statement, each carrying what its reading made of it."""
+    from ..investigation.questions import RECEIPT_QUESTION_KEY
+
+    found: list[object] = []
+    for line in lines:
+        if not getattr(line, "is_deposit", False):
+            found.append(_ReadLine(line, "", getattr(line, "deposit_amount", None)))
+            continue
+        row_id = getattr(line, "row_id", None)
+        parts = ctx.line_parts.get(row_id) if row_id is not None else None
+        if parts and quantise(sum((part.amount for part in parts), ZERO)) == quantise(
+            line.deposit_amount or ZERO
+        ):
+            found.extend(_ReadLine(line, _answer(part.reading), part.amount) for part in parts)
+            continue
+        found.append(
+            _ReadLine(line, _answer(ctx.reading(RECEIPT_QUESTION_KEY, line.description)), line.deposit_amount)
+        )
+    return found
 
 
 #: The column each document dates its rows by.
@@ -269,22 +324,26 @@ def execute(probe: Probe, ctx: RuleContext) -> ProbeResult:
         )
 
     if probe.compares:
-        other = population(ctx, probe.against.dataset)
-        if other is None:
-            wanted = _name(probe.against.dataset)
-            return ProbeResult(
-                probe=probe,
-                status=ProbeStatus.NOT_RUN,
-                summary=f"Needs the {wanted} to compare against, which {_where(ctx, probe.against.dataset)}.",
-                skipped_reason=not_held(ctx, (probe.against.dataset,), name=_name),
-            )
-        return _compare(
-            probe,
-            rows,
-            other,
-            coverage(ctx, probe.dataset, rows),
-            coverage(ctx, probe.against.dataset, other),
-        )
+        own = probe.own_side
+        sides: list[list[tuple[Side, list[object]]]] = []
+        for side in (own, probe.against):
+            held: list[tuple[Side, list[object]]] = []
+            for population_ in side.populations:
+                # The probe's own document is already in hand; every other
+                # population is fetched, and one the case does not hold stops
+                # the comparison rather than counting as nil.
+                found = rows if population_ is own else population(ctx, population_.dataset)
+                if found is None:
+                    wanted = _name(population_.dataset)
+                    return ProbeResult(
+                        probe=probe,
+                        status=ProbeStatus.NOT_RUN,
+                        summary=f"Needs the {wanted} to compare, which {_where(ctx, population_.dataset)}.",
+                        skipped_reason=not_held(ctx, (population_.dataset,), name=_name),
+                    )
+                held.append((population_, found))
+            sides.append(held)
+        return _compare(probe, sides[0], sides[1], ctx)
 
     return _measure(probe, rows, coverage(ctx, probe.dataset, rows))
 
@@ -300,43 +359,65 @@ def _where(ctx: RuleContext, dataset: DatasetKind) -> str:
 
 def _compare(
     probe: Probe,
-    rows: list[object],
-    other: list[object],
-    covers: Coverage,
-    covers_against: Coverage,
+    mine: list[tuple[Side, list[object]]],
+    theirs: list[tuple[Side, list[object]]],
+    ctx: RuleContext,
 ) -> ProbeResult:
-    """Two populations, and what is left between them.
+    """Two sides, each one population or several, and what is left between them.
 
     Both sides are summed here. The investigator may have reasoned its way to
     this comparison, and it still never states either figure or the difference -
     which is the same split every other probe keeps, held at the one shape where
     a model is most likely to want to do the arithmetic itself.
     """
-    side = probe.against
-    mine = [row for row in rows if all(_matches(row, c) for c in probe.where)]
-    theirs = [row for row in other if all(_matches(row, c) for c in side.where)]
 
-    left = total(_value(row, probe.measure) for row in mine)
-    right = total(_value(row, side.measure) for row in theirs)
+    def summed(
+        side: list[tuple[Side, list[object]]],
+    ) -> tuple[Decimal, list[object], list[str], list[Coverage]]:
+        amount, matched, parts, covers = ZERO, [], [], []
+        for population_, rows in side:
+            kept = [row for row in rows if all(_matches(row, c) for c in population_.where)]
+            figure = total(_value(row, population_.measure) for row in kept)
+            amount = quantise(amount + figure)
+            matched.extend(kept)
+            parts.append(
+                f"{population_.dataset.value.replace('_', ' ').lower()}: {figure:,.2f} ({len(kept)} row(s))"
+            )
+            covers.append(coverage(ctx, population_.dataset, kept or rows))
+        return amount, matched, parts, covers
+
+    left, kept, left_parts, left_covers = summed(mine)
+    right, kept_against, right_parts, right_covers = summed(theirs)
     difference = quantise(left - right)
+    own, side = probe.own_side, probe.against
 
     metrics = {
-        "population": str(len(rows)),
-        "matched": str(len(mine)),
+        "population": str(len(mine[0][1])),
+        "matched": str(len(kept)),
         "filter": ", and ".join(c.describe() for c in probe.where) or "(the whole document)",
         "left": str(left),
-        "left_rows": str(len(mine)),
+        "left_rows": str(len(kept)),
         "right": str(right),
-        "right_rows": str(len(theirs)),
+        "right_rows": str(len(kept_against)),
         "against": side.describe(),
-        "against_population": str(len(other)),
+        "against_population": str(sum(len(rows) for _, rows in theirs)),
         # Which period each side's rows belong to. A difference between two
         # documents about different periods is exact and meaningless, and the
         # two are indistinguishable from the figure alone.
-        "covers": covers.describe(),
-        "against_covers": covers_against.describe(),
+        "covers": " ".join(dict.fromkeys(cover.describe() for cover in left_covers)),
+        "against_covers": " ".join(dict.fromkeys(cover.describe() for cover in right_covers)),
     }
-    if covers.outside or covers_against.outside:
+    # Each population's own figure, where a side is more than one: a total
+    # made of three files is checked against the three, not taken on trust.
+    if own.plus:
+        metrics["left_parts"] = "; ".join(left_parts)
+    if side.plus:
+        metrics["right_parts"] = "; ".join(right_parts)
+    # A side is about another period only where every population on it is: a
+    # side of three files, one of which carries a single line dated the month
+    # before, is this period's side with a line at its edge - and each
+    # population's own span is in the cover above, line by line.
+    if any(all(cover.outside for cover in covers) for covers in (left_covers, right_covers)):
         metrics["period_warning"] = (
             "At least one side is entirely outside the audit period, so this difference "
             "does not measure a shortfall in the period under audit."
@@ -355,10 +436,10 @@ def _compare(
             + ("." if status is ProbeStatus.MEASURED else f" - {status.value.lower()}.")
         ),
         measured=difference,
-        rows_matched=len(mine),
-        rows_evaluated=len(rows),
+        rows_matched=len(kept),
+        rows_evaluated=len(mine[0][1]),
         amount_matched=left,
-        detail=_rows(mine, probe),
+        detail=_rows(kept, probe),
         metrics=metrics,
     )
 

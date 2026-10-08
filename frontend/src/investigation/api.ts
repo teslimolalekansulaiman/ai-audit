@@ -22,6 +22,7 @@ import type {
   ReceiptLine,
   ReceiptLinesView,
   ReceiptsView,
+  RelationshipsView,
   AgentFinding, AgentRun, AskDraft, AskKind, AssessmentView, AuditReport, AuditorDecisionKind,
   ConfirmationResult, Determination, IssueAsk, ReviewCompleted, ReviewStatus,
   AskReading, ChatView, CompletenessView, Correspondence, ReplyReading,
@@ -279,6 +280,22 @@ export const investigationApi = {
     return request(`/cases/${caseId}/investigation/requests/items/${itemId}`, {
       method: 'PATCH',
       body: JSON.stringify({ status: payload.status, note: payload.note ?? '' }),
+    })
+  },
+
+  /** The relationships between this case's documents, proposed or confirmed, measured. */
+  relationships(caseId: string): Promise<RelationshipsView> {
+    return request(`/cases/${caseId}/investigation/relationships`)
+  },
+
+  /** The auditor's own relationship, confirmed as it is written. */
+  writeRelationship(
+    caseId: string,
+    body: { title: string; question?: string; spec: Record<string, unknown> },
+  ): Promise<{ id: string; key: string; status: string }> {
+    return request(`/cases/${caseId}/investigation/relationships`, {
+      method: 'POST',
+      body: JSON.stringify(body),
     })
   },
 

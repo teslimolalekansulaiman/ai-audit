@@ -54,6 +54,7 @@ from ..investigation import (
     reading_service,
     receipts,
     receipts_service,
+    relationships,
     reply_review,
     reset,
     service,
@@ -2800,6 +2801,46 @@ async def review_submission(
         await services.advance_status(session, case, "EVIDENCE_RECEIVED")
     await session.commit()
     return result
+
+
+class RelationshipBody(S.Model):
+    """A relationship the auditor writes: two populations, put against each other."""
+
+    title: str
+    question: str = ""
+    #: A comparison probe: this side's document, measure and filter, and
+    #: 'against' with the other's. Either side may add populations ('plus').
+    spec: dict
+
+
+@router.get("/relationships")
+async def read_relationships(case_id: uuid.UUID, session: AsyncSession = Depends(get_session)):
+    """The relationships between this case's documents, proposed or confirmed, measured."""
+    await _require_case(session, case_id)
+    return await relationships.listed(session, case_id)
+
+
+@router.post("/relationships", status_code=http_status.HTTP_201_CREATED)
+async def write_relationship(
+    case_id: uuid.UUID,
+    payload: RelationshipBody,
+    actor: Actor,
+    session: AsyncSession = Depends(get_session),
+):
+    """The auditor's own relationship, confirmed as it is written.
+
+    Refused, in words, where it is not a comparison, where the probe parser
+    will not read it, and where the case already measures the same two sides.
+    """
+    await _require_case(session, case_id)
+    try:
+        record = await relationships.write(
+            session, case_id, title=payload.title, question=payload.question, spec=payload.spec, actor=actor
+        )
+    except relationships.Refused as error:
+        raise HTTPException(http_status.HTTP_422_UNPROCESSABLE_ENTITY, str(error)) from error
+    await session.commit()
+    return {"id": str(record.id), "key": record.key, "status": record.status.value}
 
 
 @router.patch("/probes/{probe_id}", status_code=http_status.HTTP_200_OK)
