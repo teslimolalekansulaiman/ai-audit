@@ -57,6 +57,13 @@ class RegisterRow:
     #: every rate check, so nothing reads it until somebody says what it is.
     line_type: str | None = None
 
+    #: The currency the line was invoiced in, the rate it was converted at,
+    #: and its figures before conversion, where the file carries them.
+    invoice_currency: str | None = None
+    exchange_rate: Decimal | None = None
+    foreign_net_amount: Decimal | None = None
+    foreign_vat: Decimal | None = None
+
     raw: dict[str, str] = field(default_factory=dict)
 
     @property
@@ -198,6 +205,10 @@ def from_table(table: ParsedTable) -> ParsedRegister:
                 quantity=record.get("quantity"),
                 unit_of_measure=record.get("unit_of_measure"),
                 line_type=record.get("line_type"),
+                invoice_currency=record.get("invoice_currency"),
+                exchange_rate=record.get("exchange_rate"),
+                foreign_net_amount=record.get("foreign_net_amount"),
+                foreign_vat=record.get("foreign_vat"),
                 raw=dict(record.raw),
             )
         )

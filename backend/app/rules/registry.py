@@ -71,6 +71,13 @@ class RowView:
     unit_of_measure: str | None = None
     line_type: str | None = None
 
+    #: The currency the line was invoiced in, the rate it was converted to
+    #: riyals at, and its figures before conversion - where the file says.
+    invoice_currency: str | None = None
+    exchange_rate: Decimal | None = None
+    foreign_net_amount: Decimal | None = None
+    foreign_vat: Decimal | None = None
+
     @property
     def reference(self) -> str:
         return self.invoice_number or f"row {self.row_number}"

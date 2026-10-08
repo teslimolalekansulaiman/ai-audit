@@ -8,6 +8,7 @@ tested or cited in an audit file.
 from . import (  # noqa: F401
     analytical,
     bank,
+    currency,
     customs,
     descriptions,
     evidence,
@@ -15,6 +16,7 @@ from . import (  # noqa: F401
     reconciliation,
     registers,
     trial_balance,
+    two_suppliers,
     vat_return,
 )
 from .registry import (

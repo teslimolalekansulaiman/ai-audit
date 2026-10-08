@@ -602,6 +602,90 @@ FLAG_DEFINITIONS: tuple[FlagDefinition, ...] = (
         ),
         regulatory_tags=("refund", "input tax"),
     ),
+    FlagDefinition(
+        code="FX-CONVERSION",
+        title="Foreign-currency lines state riyal figures their own amounts and rates do not give",
+        base_severity=Severity.MEDIUM,
+        contributing_rules=("PR-FX-001", "SR-FX-001"),
+        observation="Each line invoiced in another currency was converted at the rate it states, and "
+        "the result was compared with the riyal figure the register carries for it.",
+        why_flagged="Every other check reads the riyal figure. Where it is not the invoice's amount at "
+        "the rate the register states, either the rate or one of the two amounts is not the one the "
+        "invoice supports - and the arithmetic cannot say which, so no tax is computed here.",
+        recommended_step="Obtain the invoices for the lines named and the basis of each conversion, and "
+        "establish which of the three figures the register carries in error.",
+        evidence_missing=("The invoices in their own currency", "The basis of each conversion"),
+        strategies=(
+            EvidenceStrategy(
+                DocumentKind.PURCHASE_INVOICE,
+                "the amount and currency each invoice states, against the register's conversion",
+                _MEDIUM,
+                SamplingPolicy("RISK_RANKED", 12, ("VALUE",)),
+            ),
+        ),
+        vat_impact_calculable=False,
+        regulatory_tags=("foreign currency", "record keeping"),
+    ),
+    FlagDefinition(
+        code="FX-RATE",
+        title="Foreign-currency lines converted at a rate other than the official one",
+        base_severity=Severity.MEDIUM,
+        contributing_rules=("PR-FX-002", "SR-FX-002"),
+        observation="Lines invoiced in a currency the riyal is fixed to state a rate other than the "
+        "fixed one, and the tax in riyals was recomputed at it.",
+        why_flagged="The riyal figure on the return is the foreign figure at the rate used. A rate of "
+        "the day rather than the fixed one moves the tax in riyals by the difference, on a figure "
+        "the invoice states in another currency - and on purchases, more input tax is claimed than "
+        "the fixed rate gives.",
+        recommended_step="Ask which rate each line was converted at and why, and recompute the tax at "
+        "the official rate for the lines named.",
+        evidence_missing=("The basis of the rate used on each line",),
+        strategies=(
+            EvidenceStrategy(
+                DocumentKind.PURCHASE_INVOICE,
+                "the currency, amount and tax each invoice states, and the rate applied to it",
+                _MEDIUM,
+                SamplingPolicy("RISK_RANKED", 12, ("VAT_IMPACT", "VALUE")),
+            ),
+        ),
+        regulatory_tags=("foreign currency", "input tax", "output tax"),
+    ),
+    FlagDefinition(
+        code="SAME-AMOUNT-TWO-SUPPLIERS",
+        title="The same amount billed by more than one supplier",
+        base_severity=Severity.HIGH,
+        contributing_rules=("PR-XSP-001",),
+        observation="Purchase lines of identical amount and tax were billed by different suppliers "
+        "within a month of each other, above materiality.",
+        why_flagged="If two suppliers' lines describe one piece of work, the input tax on one of them "
+        "is claimed twice. Whether they do is a question about the work, not the figures - two jobs "
+        "can be priced alike and share a stage name - so nothing here decides it.",
+        recommended_step="Obtain the contract behind each supplier's line and the payment trail, and "
+        "record whether the lines describe one piece of work or two.",
+        evidence_missing=(
+            "The contracts and what each supplier was engaged to do",
+            "Evidence of payment to each supplier",
+        ),
+        strategies=(
+            EvidenceStrategy(
+                DocumentKind.CONTRACT,
+                "what each supplier was engaged to do, and whether the work billed is one job or two",
+                _HIGH,
+                SamplingPolicy("FULL_POPULATION", 12, ("VALUE",)),
+            ),
+            EvidenceStrategy(
+                DocumentKind.PAYMENT_EVIDENCE,
+                "that each supplier was paid for its own line, and by whom",
+                _HIGH,
+                SamplingPolicy("FULL_POPULATION", 12, ("VALUE",)),
+            ),
+        ),
+        # The figure is tax only if the lines are one piece of work, which
+        # nothing here establishes - so it is conditional and never an impact.
+        vat_impact_calculable=False,
+        conditional_vat_condition="the lines describe one piece of work billed twice",
+        regulatory_tags=("input tax", "duplicate claim"),
+    ),
 )
 
 DEFINITIONS_BY_CODE: dict[str, FlagDefinition] = {d.code: d for d in FLAG_DEFINITIONS}

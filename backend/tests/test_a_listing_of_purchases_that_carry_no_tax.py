@@ -364,11 +364,17 @@ class TestTheFileIsRead:
         assert "input_vat" not in parsed.missing_fields
         assert parsed.total_vat == D("0.00")
 
-    def test_the_second_currency_is_reported_rather_than_silently_dropped(self):
-        """The record has to show the file carried two and which was read."""
+    def test_the_second_currency_is_kept_beside_the_riyals_and_never_read_as_them(self):
+        """The record has to show the file carried two and which was read. The
+        riyal columns are the figures every check reads; the foreign ones are
+        kept as the foreign figures beside them, which is what lets a
+        conversion be checked; and a foreign column with no field of its own
+        is still reported rather than silently dropped."""
         parsed = parse_register(listing_book(("SAR", "CCY"), LINES), LISTING, "Sheet1")
+        bound = {binding.field: binding.header for binding in parsed.mapping.bindings if binding.bound}
 
-        assert "Line Amount (CCY)" in parsed.unmapped_columns
+        assert bound["net_consideration"] == "Line Amount (SAR)"
+        assert bound["foreign_net_amount"] == "Line Amount (CCY)"
         assert "Invoice Amount (CCY)" in parsed.unmapped_columns
 
 

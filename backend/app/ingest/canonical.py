@@ -411,6 +411,76 @@ _SHARED_LINE_TYPE = (
 )
 
 
+#: The currency a line was invoiced in, the rate it was converted at, and its
+#: figures before conversion. Matched only by headings that say they are the
+#: foreign side - "CCY", "foreign", "in currency" - never by the bare figure
+#: names: a register carrying "Line Amount (USD)" beside "Line Amount (SAR)"
+#: has its riyal column bound by the vocabulary already, and nothing here may
+#: compete for it.
+_CURRENCY = ("invoice currency", "invoice ccy", "currency code", "currency", "عملة الفاتورة", "العملة")
+_EXCHANGE_RATE = (
+    "exchange rate",
+    "fx rate",
+    "conversion rate",
+    "rate of exchange",
+    "سعر الصرف",
+    "سعر التحويل",
+)
+_FOREIGN_NET = (
+    "line amount ccy",
+    "net amount ccy",
+    "amount ccy",
+    "amount in currency",
+    "foreign amount",
+    "foreign currency amount",
+    "المبلغ بالعملة الأجنبية",
+)
+_FOREIGN_VAT = ("vat ccy", "tax ccy", "vat in currency", "foreign vat", "الضريبة بالعملة الأجنبية")
+
+
+def _currency_fields() -> tuple[CanonicalField, ...]:
+    """The four above, as fields. One definition, both registers."""
+    return (
+        _f(
+            "invoice_currency",
+            FieldType.TEXT,
+            *_CURRENCY,
+            expected=False,
+            purpose=(
+                "The currency the line was invoiced in. Without it a figure cannot be told from "
+                "the same figure in another currency."
+            ),
+        ),
+        # A quantity, not a rate: a rate column above one is read as a
+        # percentage and divided by a hundred, and 3.75 riyals to the dollar
+        # is not 3.75 per cent.
+        _f(
+            "exchange_rate",
+            FieldType.QUANTITY,
+            *_EXCHANGE_RATE,
+            expected=False,
+            purpose=(
+                "The rate the line was converted to riyals at. With the amounts before "
+                "conversion it is what lets the conversion itself be checked."
+            ),
+        ),
+        _f(
+            "foreign_net_amount",
+            FieldType.MONEY,
+            *_FOREIGN_NET,
+            expected=False,
+            purpose="The line's amount excluding VAT in the currency it was invoiced in.",
+        ),
+        _f(
+            "foreign_vat",
+            FieldType.MONEY,
+            *_FOREIGN_VAT,
+            expected=False,
+            purpose="The line's VAT in the currency it was invoiced in.",
+        ),
+    )
+
+
 def _trade_fields() -> tuple[CanonicalField, ...]:
     """The three above, as fields. One definition, both registers."""
     return (
@@ -641,6 +711,7 @@ SALES_FIELDS: tuple[CanonicalField, ...] = (
         availability=Availability.NOT_IN_REGISTER,
     ),
     *_trade_fields(),
+    *_currency_fields(),
 )
 
 # ------------------------------------------------------------ purchase register
@@ -851,6 +922,7 @@ PURCHASE_FIELDS: tuple[CanonicalField, ...] = (
         ),
     ),
     *_trade_fields(),
+    *_currency_fields(),
 )
 
 # --------------------------------------------------------------- bank statement

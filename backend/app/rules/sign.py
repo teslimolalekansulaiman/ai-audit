@@ -180,6 +180,8 @@ def apply(register: RegisterView, settlement: Settlement) -> None:
         row.vat_charged = _magnitude(row.vat_charged)
         row.total_incl_vat = _magnitude(row.total_incl_vat)
         row.non_recoverable_amount = _magnitude(row.non_recoverable_amount)
+        row.foreign_net_amount = _magnitude(row.foreign_net_amount)
+        row.foreign_vat = _magnitude(row.foreign_vat)
 
     register.total_amount = _total(register.rows, lambda r: r.amount_excl_vat, magnitude=False)
     register.total_vat = _total(register.rows, lambda r: r.vat_charged, magnitude=False)

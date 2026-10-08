@@ -211,6 +211,10 @@ async def _build_views(
                         r.quantity,
                         r.unit_of_measure,
                         r.line_type,
+                        invoice_currency=r.invoice_currency,
+                        exchange_rate=r.exchange_rate,
+                        foreign_net_amount=r.foreign_net_amount,
+                        foreign_vat=r.foreign_vat,
                     )
                     for r in rows
                 ],

@@ -508,6 +508,14 @@ class RegisterRow(Base):
     #: does not say whether it means the VAT treatment or what was supplied.
     line_type: Mapped[str | None] = mapped_column(Text, nullable=True)
 
+    #: The currency the line was invoiced in, the rate it was converted to
+    #: riyals at, and its figures before conversion. The rate is not money and
+    #: is not quantised: 3.7514 is a rate the file stated, and 3.75 is not.
+    invoice_currency: Mapped[str | None] = mapped_column(Text, nullable=True)
+    exchange_rate: Mapped[Decimal | None] = mapped_column(Numeric(20, 6), nullable=True)
+    foreign_net_amount: Mapped[Decimal | None] = _money(nullable=True)
+    foreign_vat: Mapped[Decimal | None] = _money(nullable=True)
+
     raw: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
 
 

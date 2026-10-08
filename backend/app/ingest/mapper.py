@@ -427,6 +427,48 @@ def negates(text: str) -> bool:
     return any(token in _NEGATORS for token in text.split())
 
 
+#: Words that say a figure is not the riyal one: the amount before conversion,
+#: the rate it was converted at, the currency it was invoiced in. The same trap
+#: as the negators from the other side. "Amount Due" is two letters short of
+#: "amount ccy" by similarity and "Tax Rate" one short of "fx rate", and in both
+#: the heading without the word names a different figure - a riyal amount, a
+#: tax rate. So an alias carrying one of these reads only a heading that does.
+#:
+#: One direction only. A heading that says it is foreign may still be the only
+#: column holding a figure, and which field takes it is the tie-breaking's
+#: business (see :func:`_prefer_the_riyal`); this keeps the fields that exist
+#: for the foreign side from being offered every riyal column on the sheet.
+#:
+#: Not a list of currencies. A code in brackets is dropped before matching, and
+#: which currency a column is in says nothing about whether it was converted;
+#: these are the words a heading uses to say that it was.
+_FOREIGN_WORDS: frozenset[str] = frozenset(
+    fold(word)
+    for word in (
+        "ccy",
+        "fcy",
+        "fx",
+        "foreign",
+        "currency",
+        "exchange",
+        "conversion",
+        "عملة",
+        "العملة",
+        "بالعملة",
+        "أجنبية",
+        "الأجنبية",
+        "صرف",
+        "الصرف",
+        "التحويل",
+    )
+)
+
+
+def says_foreign(text: str) -> bool:
+    """Whether a normalised header or alias names the foreign side of a line."""
+    return any(token in _FOREIGN_WORDS for token in text.split())
+
+
 #: How short the shorter of two strings may be before one containing the other
 #: stops being evidence. A serial column headed "م" is inside "مدين", inside
 #: "العملية", and inside most of the Arabic vocabulary - it scored 0.88 for the
@@ -458,6 +500,12 @@ def score(header: str, alias: str) -> float:
         # inside it; the real gross column was then left unmapped and the net
         # column reported missing. The two name opposite figures, so whatever
         # text they share is not evidence.
+        return 0.0
+    if says_foreign(alias) and not says_foreign(header):
+        # An alias for the foreign side reading a heading that does not say it
+        # is foreign. "Amount Due" was offered as the amount before conversion
+        # on every register carrying one, which put a question to the auditor
+        # about a column the file never had.
         return 0.0
 
     header_tokens, alias_tokens = header.split(), alias.split()

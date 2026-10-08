@@ -684,6 +684,10 @@ async def _ingest_registers(
                     quantity=row.quantity,
                     unit_of_measure=row.unit_of_measure,
                     line_type=row.line_type,
+                    invoice_currency=row.invoice_currency,
+                    exchange_rate=row.exchange_rate,
+                    foreign_net_amount=row.foreign_net_amount,
+                    foreign_vat=row.foreign_vat,
                     raw=raw,
                 )
             )

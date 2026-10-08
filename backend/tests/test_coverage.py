@@ -99,9 +99,18 @@ class TestWhatTheFileSupplied:
         assert states["description"] is FieldState.EMPTY
 
     def test_gaps_are_listed_before_the_fields_that_were_fine(self):
-        """The part an auditor can act on does not go under nine that were fine."""
+        """The part an auditor can act on does not go under nine that were fine.
+
+        Read off the ordering the list promises - required before optional, then
+        by name - rather than off which gap happens to sort first: the schema
+        grows optional fields, and a fixture leaving them blank is not a file
+        whose one gap moved down the list."""
         document = covered(purchase_view([row()], missing=["gl_account"]))
-        assert document.missing[0].name == "gl_account"
+        gaps = document.missing
+
+        assert "gl_account" in [gap.name for gap in gaps]
+        assert not {gap.name for gap in gaps} & {field.name for field in document.carried}
+        assert list(gaps) == sorted(gaps, key=lambda gap: (not gap.required, gap.name))
 
     def test_an_absence_carries_the_checks_it_cost(self):
         outcomes = {"VAT-MATH-013": not_run("no split stated", "non_recoverable_amount")}

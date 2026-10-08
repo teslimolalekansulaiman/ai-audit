@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from difflib import SequenceMatcher
 
 from ..domain.documents import DocumentKind
-from .mapper import SHORTEST_CONTAINMENT, fold, negates
+from .mapper import SHORTEST_CONTAINMENT, fold, negates, says_foreign
 
 #: Canonical register fields. Sales and purchase registers share a shape; the
 #: counterparty is a customer in one and a supplier in the other.
@@ -165,6 +165,10 @@ def _score(header: str, alias: str) -> float:
     # Classification reads the same headers the mapper does, and inherits the
     # same trap: a header that negates its alias overlaps it almost entirely.
     if negates(header) != negates(alias):
+        return 0.0
+    # And the same one from the other side: an alias for the foreign side of a
+    # line reads only a header that says it is foreign.
+    if says_foreign(alias) and not says_foreign(header):
         return 0.0
     # A header containing the alias as a whole phrase is a strong signal - as
     # long as there is enough of it for the overlap to mean anything.
