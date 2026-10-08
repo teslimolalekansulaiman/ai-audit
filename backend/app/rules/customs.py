@@ -61,6 +61,7 @@ from ..domain.money import ZERO, quantise
 from ..ingest.canonical import spec_document
 from ..investigation.enums import DatasetKind, RuleCategory, RuleStatus, Severity
 from ..investigation.questions import DEDUCTIBILITY_QUESTION_KEY
+from .import_regime import ImportRegime, import_regime, known_deferral
 from .registry import (
     CustomsLineView,
     CustomsView,
@@ -368,17 +369,27 @@ def _against_the_return(direction: Direction) -> Callable[[RuleContext], RuleOut
 
         exceptions: list[ExceptionRecord] = []
         metrics = {"declarations": str(len(view.lines))}
-        # The box is the tax paid at customs. A declaration whose register says
-        # tax was due and none was collected was deferred to the return, and is
-        # set against the reverse-charge box by the comparison of regimes - here
-        # it would read as value the customs box failed to declare.
-        deferred = [line for line in view.lines if _deferred(line)]
+        # The box is the tax paid at customs, so it is set against the
+        # declarations on which tax was paid - the regime the comparison of
+        # regimes calls paid, by the same test. Summed whole, a declaration
+        # deferred to the return read as value the customs box failed to
+        # declare. Where the register carries no VAT column there is no regime
+        # to read and the whole register is compared, as it always was.
+        set_apart: dict[ImportRegime, int] = {}
         total_value, total_vat = view.total_value, view.total_vat
-        if deferred:
-            paid = [line for line in view.lines if line not in deferred]
-            total_value = quantise(sum((line.customs_value or ZERO for line in paid), ZERO))
-            total_vat = quantise(sum((line.import_vat or ZERO for line in paid), ZERO))
-            metrics["deferred_to_the_return"] = str(len(deferred))
+        if direction.box_has_vat and "import_vat" not in (view.missing_fields or ()):
+            paid = []
+            for line in view.lines:
+                regime = import_regime(line)
+                if regime is ImportRegime.PAID:
+                    paid.append(line)
+                else:
+                    set_apart[regime] = set_apart.get(regime, 0) + 1
+            if set_apart:
+                total_value = quantise(sum((line.customs_value or ZERO for line in paid), ZERO))
+                total_vat = quantise(sum((line.import_vat or ZERO for line in paid), ZERO))
+                for regime, count in set_apart.items():
+                    metrics[f"set_apart_{regime.value.lower()}"] = str(count)
 
         def compare(label: str, box: Decimal | None, register: Decimal, absent: str | None) -> None:
             if box is None:
@@ -419,13 +430,12 @@ def _against_the_return(direction: Direction) -> Callable[[RuleContext], RuleOut
 
         if not exceptions:
             said = f"What the return declares as {direction.box_label} agrees with the register"
-            if deferred:
+            if set_apart:
                 # Said, because the agreement is with fewer declarations than the
                 # register holds - possibly none of them.
                 said += (
-                    f"'s {len(view.lines) - len(deferred)} declaration(s) on which tax was paid at the "
-                    f"border; {len(deferred)} deferred to the return are compared with the "
-                    "reverse-charge box instead"
+                    f"'s {len(view.lines) - sum(set_apart.values())} declaration(s) on which tax was "
+                    f"paid at the border; {_set_apart_said(set_apart)}"
                 )
             return passed(f"{said}.", evaluated=len(view.lines), **metrics)
         return RuleOutcome(
@@ -1160,10 +1170,16 @@ def _vat_due(line: CustomsLineView) -> Decimal | None:
     return line.expected_vat if line.expected_vat is not None else line.import_vat
 
 
-def _deferred(line: CustomsLineView) -> bool:
-    """Nothing collected at the border on a declaration that had tax due."""
-    due = line.expected_vat
-    return line.import_vat is not None and line.import_vat == ZERO and due is not None and due > ZERO
+_SET_APART_SAID: dict[ImportRegime, str] = {
+    ImportRegime.DEFERRED: "deferred to the return, compared with the reverse-charge box instead",
+    ImportRegime.NOTHING_DUE: "with nothing due",
+    ImportRegime.UNSTATED: "stating no VAT, so in neither regime",
+    ImportRegime.OTHER: "stating a negative figure",
+}
+
+
+def _set_apart_said(set_apart: dict[ImportRegime, int]) -> str:
+    return "; ".join(f"{count} {_SET_APART_SAID[regime]}" for regime, count in set_apart.items())
 
 
 # --------------------------------------------- imports only: what states no tax
@@ -1193,7 +1209,7 @@ def _no_vat_stated(ctx: RuleContext) -> RuleOutcome:
     # A declaration that collected nothing on tax that was due is not a
     # declaration that carried none: the tax went to the return, and the
     # comparison of deferred imports with box 9 is where it is tested.
-    deferred = [line for line in view.lines if _deferred(line)]
+    deferred = [line for line in view.lines if known_deferral(line)]
     zero_rated = [
         line
         for line in view.lines

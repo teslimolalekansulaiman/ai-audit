@@ -657,6 +657,12 @@ export interface Reconciliation {
    *  showing only numbers. */
   status: string
   blockedBy: string
+  /** Which obstacle held it back, as the round found it: EVIDENCE, MAPPING or
+   *  CAPABILITY. Empty on rounds stored before it was kept. */
+  blocker: string
+  /** Why a residual left standing is not a question, where the comparison
+   *  concludes in one direction only. */
+  note: string
   /**
    * What this comparison read that nobody had settled - the chart, where it
    * reads the books. A residual built from accounts a model proposed roles for

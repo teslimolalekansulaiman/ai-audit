@@ -508,7 +508,7 @@ async def _reading_answers(ctx: ToolContext, args: dict[str, Any]) -> dict[str, 
     answer that reported a proposal as the reason a line was excluded would be
     the confirm gate not existing.
     """
-    from ..investigation import coherence, deductibility, reading_service, receipts_service
+    from ..investigation import reading_service, receipts_service
     from ..investigation import readings as readings_module
 
     number = str(args.get("rule_number") or "").strip()
@@ -525,11 +525,7 @@ async def _reading_answers(ctx: ToolContext, args: dict[str, Any]) -> dict[str, 
         if question.population is None:
             view = await receipts_service.view(ctx.session, ctx.case_id)
         else:
-            criteria = (
-                await coherence.asked_of(ctx.session, ctx.case_id)
-                if key == coherence.COHERENCE_QUESTION_KEY
-                else deductibility.DEDUCTIBILITY_QUESTION
-            )
+            criteria = await readings_module.criteria_for(ctx.session, ctx.case_id, key)
             view = await reading_service.view(ctx.session, ctx.case_id, criteria, question.population)
     except LookupError as error:
         raise ToolError(str(error)) from error

@@ -286,6 +286,8 @@ def case(
     books=None,
     declarations=None,
     exports=None,
+    exempt=None,
+    reverse_charge=None,
     period=PERIOD,
     materiality=None,
     tin=TIN,
@@ -294,13 +296,20 @@ def case(
     """A case holding whichever documents the test names, and no others.
 
     Passing nothing for a document means it was never uploaded, which is what
-    makes "this rule reports NOT_RUN" testable.
+    makes "this rule reports NOT_RUN" testable. ``exempt`` and
+    ``reverse_charge`` are the two purchase listings, as rows.
     """
     datasets = {}
     if sales is not None:
         datasets[DatasetKind.SALES_REGISTER] = register(sales)
     if purchases is not None:
         datasets[DatasetKind.PURCHASE_REGISTER] = register(purchases, DatasetKind.PURCHASE_REGISTER)
+    if exempt is not None:
+        datasets[DatasetKind.EXEMPT_PURCHASES] = register(exempt, DatasetKind.EXEMPT_PURCHASES)
+    if reverse_charge is not None:
+        datasets[DatasetKind.REVERSE_CHARGE_PURCHASES] = register(
+            reverse_charge, DatasetKind.REVERSE_CHARGE_PURCHASES
+        )
     if returned is not None:
         datasets[DatasetKind.VAT_RETURN] = returned
     if statement is not None:

@@ -35,6 +35,7 @@ from ..investigation.questions import (
 )
 from ..investigation.questions import RECEIPT_QUESTION_KEY as RECEIPT_QUESTION
 from .alignment import Partition, partition, quantity_key
+from .import_regime import ImportRegime, import_regime
 from .recon_runner import builds
 from .reconciliation import (
     Bridge,
@@ -244,16 +245,13 @@ def _regimes(imports: CustomsView) -> tuple[_Regime, _Regime] | None:
     if "import_vat" in (imports.missing_fields or ()):
         return None
 
-    paid = [line for line in imports.lines if (line.import_vat or ZERO) > ZERO]
     # Nothing collected is a deferral only where something was due. A file
     # stating the tax due as nil is saying the goods bore none, and reading
-    # that as deferred would put them against the reverse-charge box.
-    deferred = [
-        line
-        for line in imports.lines
-        if line.import_vat == ZERO and (line.expected_vat is None or line.expected_vat > ZERO)
-    ]
-    unstated = [line for line in imports.lines if line.import_vat is None]
+    # that as deferred would put them against the reverse-charge box. The test
+    # is the one every reader of the regimes uses; see import_regime.
+    paid = [line for line in imports.lines if import_regime(line) is ImportRegime.PAID]
+    deferred = [line for line in imports.lines if import_regime(line) is ImportRegime.DEFERRED]
+    unstated = [line for line in imports.lines if import_regime(line) is ImportRegime.UNSTATED]
     unstated_value = _sum(line.customs_value for line in unstated)
 
     def regime(lines: list) -> _Regime:

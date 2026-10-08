@@ -240,16 +240,42 @@ class TestWhichRuleCoversWhichDeclaration:
 
     def test_the_split_is_the_one_the_bridge_already_uses(self):
         """Two rules for which declarations are under which regime would be two
-        answers an auditor cannot reconcile."""
-        from app.rules import recon_bridges
+        answers an auditor cannot reconcile.
 
-        for vat in (Decimal("15.00"), Decimal("0.00"), None):
-            line = _line(vat)
-            assert populations.IMPORTS_VAT_PAID.belongs(line) == (
-                (line.import_vat or Decimal("0.00")) > Decimal("0.00")
+        Asked of the bridge itself rather than of a restatement of it. The old
+        version of this test checked only that the bridge's function existed,
+        and the two drifted apart the day the bridge learned that nothing
+        collected is a deferral only where something was due: a declaration
+        due nothing was rule 26's to the readings and nobody's to box 9."""
+        from app.rules.recon_bridges import _regimes
+        from tests.spec_fixtures import declaration, import_register
+
+        cases = (
+            (Decimal("15.00"), None),
+            (Decimal("0.00"), None),
+            (Decimal("0.00"), Decimal("81127.13")),
+            (Decimal("0.00"), Decimal("0.00")),
+            (None, None),
+        )
+        for vat, due in cases:
+            row = CustomsDeclarationLine(
+                row_number=1,
+                description="steel coil",
+                import_vat=vat,
+                expected_vat=due,
+                customs_value=Decimal("100.00"),
             )
-            assert populations.IMPORTS_VAT_DEFERRED.belongs(line) == (line.import_vat == Decimal("0.00"))
-        assert hasattr(recon_bridges, "_regimes")
+            view = declaration("D-1", import_vat=vat, expected_vat=due, customs_value=Decimal("100.00"))
+            paid, deferred = _regimes(import_register([view]))
+            assert populations.IMPORTS_VAT_PAID.belongs(row) == (paid.lines == 1), (vat, due)
+            assert populations.IMPORTS_VAT_DEFERRED.belongs(row) == (deferred.lines == 1), (vat, due)
+
+    def test_a_declaration_due_nothing_is_under_neither(self):
+        row = CustomsDeclarationLine(
+            row_number=1, description="steel coil", import_vat=Decimal("0.00"), expected_vat=Decimal("0.00")
+        )
+        assert not populations.IMPORTS_VAT_PAID.belongs(row)
+        assert not populations.IMPORTS_VAT_DEFERRED.belongs(row)
 
     def test_a_customs_line_states_its_value_and_the_tax_collected(self):
         money = populations.IMPORTS_VAT_PAID.money([_line(Decimal("15.00"))])

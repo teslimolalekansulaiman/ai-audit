@@ -648,7 +648,11 @@ function Level({ caseId, round, entry }: {
 }) {
   const [open, setOpen] = useState<FigureName | null>(null)
   const unexplained = Number(entry.unexplained ?? 0)
-  const reconciled = Math.abs(unexplained) < 1
+  // A residual the comparison does not ask about - it fell the way ordinary
+  // trading makes it fall - is shown as a figure, not as a question. The note
+  // under the grid says which way it fell and why that is not one.
+  const notAQuestion = entry.status === 'EXPLAINED' && entry.note !== ''
+  const reconciled = Math.abs(unexplained) < 1 || notAQuestion
 
   // A comparison with no figures is not a level. It is a statement about why
   // there are no figures, and four columns of dashes would dress an absence up
@@ -720,6 +724,13 @@ function Level({ caseId, round, entry }: {
           )
         })}
       </div>
+
+      {notAQuestion ? (
+        <p className="border-t border-slate-100 bg-slate-50/60 px-5 py-2.5 text-xs leading-relaxed text-slate-600">
+          <span className="font-medium text-slate-700">Not a question in this direction.</span>{' '}
+          {entry.note}
+        </p>
+      ) : null}
 
       {/* What the next round would make of it, where that differs. Above the
           guidance, because an auditor who has just agreed a pile of readings

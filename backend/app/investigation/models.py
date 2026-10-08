@@ -653,6 +653,17 @@ class Reconciliation(Base):
     #: has not settled, or an analysis this platform cannot perform - and the
     #: last must never turn into a letter to the taxpayer.
     blocked_by: Mapped[str | None] = mapped_column(Text, nullable=True)
+    #: Which of the three obstacles that was - evidence, a mapping, or a
+    #: capability - as the round found it. Stored because the screen used to
+    #: work it out again from the case as it stands, and a comparison held
+    #: because its answer turned on value nobody had placed has no unmet
+    #: precondition to find: it was shown as a capability the platform lacks,
+    #: never as the auditor's to settle, which is what it is.
+    blocker: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    #: Why a residual left standing is not a question, where the comparison
+    #: concludes in one direction only. Without it a difference arrives on the
+    #: screen as "explained" with nothing to say what explained it.
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
     label: Mapped[str] = mapped_column(String(160), nullable=False)
     declared: Mapped[Decimal | None] = _money(nullable=True)
     reconstructed: Mapped[Decimal | None] = _money(nullable=True)

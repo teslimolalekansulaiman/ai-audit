@@ -236,3 +236,84 @@ class TestEveryOtherComparisonIsUnchanged:
         for spec in CATALOGUE:
             if spec.asks is not Asks.EITHER_WAY:
                 assert spec.other_way, spec.kind
+
+
+class _Session:
+    """Just enough of a session to watch what a round stores."""
+
+    def __init__(self):
+        self.added = []
+
+    def add(self, record):
+        self.added.append(record)
+
+    async def flush(self):
+        import uuid
+
+        for record in self.added:
+            if getattr(record, "id", None) is None:
+                record.id = uuid.uuid4()
+
+
+class TestTheReasonIsKeptWithTheRound:
+    """The note was computed and thrown away. Stored, a difference falling the
+    ordinary way reached the screen as "explained" with a residual beside it and
+    nothing to say what had explained it - which is a comparison nobody looked
+    at, the very thing the note exists to stop it reading as."""
+
+    async def _stored(self, results):
+        import uuid
+
+        from app.investigation.models import InvestigationRound, Reconciliation
+        from app.investigation.reconciliation import persist_bridges
+
+        session = _Session()
+        await persist_bridges(session, InvestigationRound(id=uuid.uuid4()), results)
+        return {record.kind: record for record in session.added if isinstance(record, Reconciliation)}
+
+    async def test_the_note_is_stored(self):
+        stored = await self._stored(_books(_receivables("400.00")))
+        note = stored[ReconciliationKind.BOOKS_RECEIVABLES].note
+        assert note and "raises no receivable" in note
+
+    async def test_a_question_carries_none(self):
+        stored = await self._stored(_books(_receivables("2000.00")))
+        assert stored[ReconciliationKind.BOOKS_RECEIVABLES].note is None
+
+    async def test_the_obstacle_is_stored_beside_what_it_said(self):
+        stored = await self._stored(run(case(returned=vat_return())))
+        held = [record for record in stored.values() if record.blocked_by]
+        assert held, "the premise: an empty case holds comparisons back"
+        assert all(record.blocker in {"EVIDENCE", "MAPPING", "CAPABILITY"} for record in held)
+
+
+class TestAHeldComparisonIsTheAuditorsWhereTheRoundSaidSo:
+    def test_a_stored_mapping_obstacle_is_clearable_with_no_unmet_condition(self):
+        """Held because its answer turned on value nobody had placed: every
+        precondition is met, so working the obstacle out again found nothing
+        and called it a capability the platform lacks."""
+        from app.investigation import schemas as S
+        from app.investigation.questions import RECEIPT_QUESTION_KEY
+        from app.investigation.service import _causes
+        from app.rules.recon_catalogue import spec_for
+        from app.rules.recon_runner import unmet
+
+        ctx = case(returned=vat_return(), readings={RECEIPT_QUESTION_KEY: {"customer transfer": object()}})
+        spec = spec_for(ReconciliationKind.BANK_RECEIPTS_VS_RETURN)
+        assert unmet(ctx, spec) is None, "the premise: nothing is left unmet to recompute from"
+        entry = S.ReconciliationOut(
+            kind=ReconciliationKind.BANK_RECEIPTS_VS_RETURN,
+            label="Customer receipts against declared sales",
+            declared=None,
+            reconstructed=None,
+            unexplained=None,
+            declared_source="",
+            reconstructed_source="",
+            items=[],
+            status=ReconciliationStatus.NOT_COMPARABLE,
+            blocked_by="The answer turns on value nobody has placed on either side of this comparison.",
+            blocker="MAPPING",
+        )
+        [cause] = _causes(ctx, [entry])
+        assert cause.clearable
+        assert cause.blocker == "MAPPING"

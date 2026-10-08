@@ -811,19 +811,19 @@ async def outstanding_for(session, case_id, question) -> int:
     and everything else goes through the reading service. A second copy of this
     branch is how two screens come to report different numbers for one queue.
     """
-    from . import coherence, counterparty, deductibility, reading_service, receipts_service
+    from . import counterparty, reading_service, receipts_service
 
     if question.key == COUNTERPARTY_QUESTION_KEY:
         return await counterparty.pending(session, case_id)
     if question.population is None:
         return await receipts_service.pending(session, case_id)
-    criteria = await _criteria(session, case_id, question.key, coherence, deductibility)
+    criteria = await criteria_for(session, case_id, question.key)
     return await reading_service.pending(session, case_id, criteria, question.population)
 
 
 async def _cards(session, case_id, cards) -> list:
     """Whatever was asked for, with the counts each of its questions carries."""
-    from . import coherence, counterparty, deductibility, reading_service, receipts_service
+    from . import counterparty, reading_service, receipts_service
     from . import schemas as S
 
     found = []
@@ -847,7 +847,7 @@ async def _cards(session, case_id, cards) -> list:
                 waiting = await outstanding_for(session, case_id, question)
                 absent = "No bank statement is attached to this case."
             else:
-                criteria = await _criteria(session, case_id, question.key, coherence, deductibility)
+                criteria = await criteria_for(session, case_id, question.key)
                 held = await reading_service.view(session, case_id, criteria, question.population)
                 waiting = await outstanding_for(session, case_id, question)
                 absent = question.population.absent
@@ -924,17 +924,36 @@ def _bank_population(key: str) -> str:
     return "Bank statement credit descriptions"
 
 
-async def _criteria(session, case_id, key: str, coherence, deductibility):
-    """The question as this case asks it.
+async def criteria_for(session, case_id, key: str):
+    """The criteria a question key stands for, as this case asks it.
 
     Rule 16's needs the case's own sales to compare purchases against, so it is
-    built per case rather than held as a constant. The rest are constants and
-    say so by being returned unchanged.
+    built per case rather than held as a constant. The rest are constants.
+
+    One lookup for every surface that reads a question: the tabs' counts, the
+    question and group routes, and the assistant's tool. There were four, each
+    a chain of conditions ending in rule 15's criteria for any key it did not
+    name - and the imported-goods question was named in one of them, so its
+    card counted, grouped and answered rule 15's readings everywhere else. A
+    key nothing declares is now an error rather than somebody else's question.
     """
     if key == COHERENCE_QUESTION_KEY:
-        return await coherence.asked_of(session, case_id)
-    if key == ACCOUNT_ROLE_QUESTION_KEY:
-        from .classification import ACCOUNT_ROLE_QUESTION
+        from . import coherence
 
-        return ACCOUNT_ROLE_QUESTION
-    return deductibility.DEDUCTIBILITY_QUESTION
+        return await coherence.asked_of(session, case_id)
+    return fixed_criteria(key)
+
+
+def fixed_criteria(key: str):
+    """The criteria for a question that is the same on every case."""
+    from . import classification, deductibility, goods
+
+    fixed = {
+        DEDUCTIBILITY_QUESTION_KEY: deductibility.DEDUCTIBILITY_QUESTION,
+        GOODS_QUESTION_KEY: goods.GOODS_QUESTION,
+        ACCOUNT_ROLE_QUESTION_KEY: classification.ACCOUNT_ROLE_QUESTION,
+    }
+    found = fixed.get(key)
+    if found is None:
+        raise LookupError(f"No reading question is declared under {key!r}.")
+    return found

@@ -1256,6 +1256,12 @@ class ReconciliationOut(Model):
     #: the screen renders it as one. Coerced here rather than left as `str |
     #: None` so no caller has to decide what null means.
     blocked_by: Annotated[str, BeforeValidator(lambda v: v or "")] = ""
+    #: Which obstacle that was, as the round found it: EVIDENCE, MAPPING or
+    #: CAPABILITY. Empty on rounds stored before it was kept.
+    blocker: Annotated[str, BeforeValidator(lambda v: v or "")] = ""
+    #: Why a residual left standing is not a question, where the comparison
+    #: concludes in one direction only.
+    note: Annotated[str, BeforeValidator(lambda v: v or "")] = ""
     #: The catalogue's fixed reading of this comparison.
     guidance: ReconGuidanceOut = ReconGuidanceOut()
     #: What this comparison read that nobody had settled. The chart, where it

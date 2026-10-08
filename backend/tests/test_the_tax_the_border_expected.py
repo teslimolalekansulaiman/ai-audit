@@ -227,5 +227,5 @@ class TestTheBorderChecksReadTheExtractToo:
         )
         outcome = _outcome(case(declarations=import_register(lines), returned=returned), "IMP-REC-001")
         assert outcome.status is RuleStatus.PASSED, outcome.summary
-        assert outcome.metrics["deferred_to_the_return"] == "1"
-        assert "1 deferred to the return are compared with the reverse-charge box" in outcome.summary
+        assert outcome.metrics["set_apart_deferred"] == "1"
+        assert "1 deferred to the return, compared with the reverse-charge box instead" in outcome.summary

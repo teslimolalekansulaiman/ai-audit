@@ -1185,7 +1185,15 @@ def _causes(ctx: RuleContext, entries: list[S.ReconciliationOut]) -> list[S.Held
             continue
         spec = spec_for(entry.kind)
         condition = unmet(ctx, spec) if spec is not None else None
-        blocker = condition.blocker if condition is not None else Blocker.CAPABILITY
+        # The obstacle the round itself found, where it was kept. Worked out
+        # again from the case as it stands, a comparison held because its
+        # answer turned on value nobody had placed has no unmet precondition
+        # and read as a capability the platform lacks - never the auditor's to
+        # settle, which is exactly what it is.
+        if entry.blocker and condition is None:
+            blocker = Blocker(entry.blocker)
+        else:
+            blocker = condition.blocker if condition is not None else Blocker.CAPABILITY
         says = (condition.says if condition is not None else entry.blocked_by) or ""
         if not says:
             continue

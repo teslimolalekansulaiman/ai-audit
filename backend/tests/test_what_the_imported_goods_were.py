@@ -153,12 +153,15 @@ class TestTheQuestionIsAskedOfTheImports:
 
     def test_the_screen_can_resolve_it_to_its_criteria(self):
         """The route maps a key to what it asks. A key with no criteria behind
-        it is a question on the screen that cannot be put."""
+        it is a question on the screen that cannot be put - and one resolved
+        to another question's criteria is worse, because it can be put."""
         import inspect
 
+        from app.investigation import goods, readings
         from app.routers import investigation
 
-        assert "goods.GOODS_QUESTION" in inspect.getsource(investigation._asking)
+        assert "criteria_for(" in inspect.getsource(investigation._asking)
+        assert readings.fixed_criteria(GOODS_QUESTION_KEY) is goods.GOODS_QUESTION
 
 
 class TestThePreconditionCanNowBeMet:

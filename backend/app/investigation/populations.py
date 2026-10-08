@@ -31,6 +31,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..domain.money import ZERO, quantise
+from ..rules.import_regime import ImportRegime, import_regime
 from .enums import DatasetKind, ReadingSource
 from .models import CustomsDeclarationLine, Dataset, LedgerAccount, RegisterRow
 
@@ -126,14 +127,16 @@ def _account_money(rows: Sequence[object]) -> Money:
 # because a blank silently read as a nil would move value into the deferred
 # regime and put it under a rule the taxpayer never engaged.
 #
-# The same test the reconciliation bridge already applies, so the two cannot
-# disagree about which declarations rule 24 covers and which rule 26 does.
+# The same test the reconciliation bridge applies, imported rather than
+# restated: restated, the two disagreed the moment one of them learned that
+# nothing collected is a deferral only where something was due, and rule 26
+# was asked about goods the box-9 comparison never counted.
 def _vat_was_collected(line: object) -> bool:
-    return (getattr(line, "import_vat", None) or ZERO) > ZERO
+    return import_regime(line) is ImportRegime.PAID
 
 
 def _vat_was_deferred(line: object) -> bool:
-    return getattr(line, "import_vat", None) == ZERO
+    return import_regime(line) is ImportRegime.DEFERRED
 
 
 PURCHASES = Population(

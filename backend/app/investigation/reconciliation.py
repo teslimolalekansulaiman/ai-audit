@@ -45,6 +45,8 @@ async def persist_bridges(session: AsyncSession, round_: InvestigationRound, res
             kind=result.kind,
             status=result.status,
             blocked_by=result.blocked.says if result.blocked else None,
+            blocker=result.blocked.blocker.value if result.blocked else None,
+            note=" ".join(note for note in result.notes if note) or None,
             label=result.spec.title[:160],
             declared=bridge.declared if bridge else None,
             reconstructed=bridge.reconstructed if bridge else None,
