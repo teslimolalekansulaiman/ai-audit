@@ -62,6 +62,10 @@ class RoleSource(StrEnum):
     earlier case is an auditor's own past decision; one a model proposed is a
     reading. None of them is relied on until it is confirmed, and after that the
     source says what was confirmed rather than guessed at.
+
+    The readings of a file's wordings say the same thing with it, and so far
+    only two of its values: a model read the wording first, or the auditor did
+    because no model reading existed.
     """
 
     #: The trial balance carried an account type column and this is what it said.
@@ -1161,6 +1165,10 @@ class EventType(StrEnum):
     #: The analysis was thrown away and the documents kept. The rounds restart
     #: from one, and without this line the numbering restarts unexplained.
     ANALYSIS_CLEARED = "ANALYSIS_CLEARED"
+    #: The taxpayer's registered activities were recorded or changed. Every
+    #: reading is asked against them, so one confirmed before this line was
+    #: asked of a different trade from one confirmed after it.
+    ACTIVITY_RECORDED = "ACTIVITY_RECORDED"
 
 
 class EvidenceGrade(StrEnum):

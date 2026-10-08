@@ -272,6 +272,10 @@ class Pending:
     #: would start the rule. Telling an auditor to produce four documents when
     #: one would do is the difference between a useful prompt and a wall.
     needs_all: bool = True
+    #: Those of ``waiting_for`` that are attached and could not be read, with
+    #: what the reading said. Waiting on a document the auditor already gave is
+    #: waiting on a reason, not an upload, and the screen said "upload it".
+    unreadable: tuple[tuple[DocumentKind, str], ...] = ()
 
     def as_dict(self) -> dict:
         return {
@@ -280,6 +284,7 @@ class Pending:
             "severity": self.severity.value,
             "waiting_for": [kind.value for kind in self.waiting_for],
             "needs_all": self.needs_all,
+            "unreadable": {kind.value: reason for kind, reason in self.unreadable},
         }
 
 
@@ -382,13 +387,19 @@ def run(ctx: RuleContext, *, phase: Phase | None = None, only: Iterable[str] | N
             continue
 
         if not rule.eligible(held):
+            waiting_for = rule.blocked_by(held)
             pending.append(
                 Pending(
                     rule_id=rule.id,
                     domain=rule.domain,
                     severity=rule.severity,
-                    waiting_for=rule.blocked_by(held),
+                    waiting_for=waiting_for,
                     needs_all=rule.needs_all,
+                    unreadable=tuple(
+                        (kind, ctx.unreadable[_DATASET_FOR[kind]])
+                        for kind in waiting_for
+                        if _DATASET_FOR.get(kind) in ctx.unreadable
+                    ),
                 )
             )
             continue

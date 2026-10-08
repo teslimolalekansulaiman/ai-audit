@@ -57,6 +57,7 @@ from .registry import (
     RuleContext,
     RuleOutcome,
     RuleSpec,
+    Subject,
     concentrated,
     not_run,
     passed,
@@ -979,6 +980,7 @@ rule(
         "bound, in both directions: fields the schema expected and no column supplied, and columns "
         "the file supplied that no field reads. Reported before any verdict, because a check can "
         "only speak for the columns it had.",
+        about=Subject.FILE,
     )
 )(_structure)
 

@@ -339,6 +339,18 @@ export const api = {
     return request<void>(`/cases/${caseId}`, { method: 'DELETE' })
   },
 
+  /**
+   * Records what the taxpayer is registered to do, on a case opened without it.
+   * The taxpayer's record, so every case on the same taxpayer reads the change.
+   */
+  async setActivities(caseId: string, activityCodes: string[]): Promise<AuditCase> {
+    const wire = await request<WireCase>(`/cases/${caseId}/taxpayer/activities`, {
+      method: 'PUT',
+      body: JSON.stringify({ activity_codes: activityCodes }),
+    })
+    return toCase(wire)
+  },
+
   async updateStatus(caseId: string, status: CaseStatus, note = ''): Promise<AuditCase> {
     const wire = await request<WireCase>(`/cases/${caseId}/status`, {
       method: 'PATCH',

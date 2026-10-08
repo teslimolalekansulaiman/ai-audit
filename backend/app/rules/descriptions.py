@@ -46,7 +46,7 @@ from decimal import Decimal
 from ..domain.documents import DocumentKind
 from ..domain.money import quantise
 from ..investigation.enums import DatasetKind, RuleCategory, RuleStatus, Severity
-from .registry import ExceptionRecord, RuleContext, RuleOutcome, RuleSpec, not_run, passed, rule
+from .registry import ExceptionRecord, RuleContext, RuleOutcome, RuleSpec, not_held, not_run, passed, rule
 
 ZERO = Decimal("0.00")
 
@@ -233,7 +233,7 @@ def register_check(kind: DatasetKind) -> Callable[[RuleContext], RuleOutcome]:
     def check(ctx: RuleContext) -> RuleOutcome:
         view = ctx.register(kind)
         if view is None:
-            return not_run("The register has not been provided.")
+            return not_run(not_held(ctx, (kind,)))
         return outcome(
             lines=[
                 Line(
@@ -266,7 +266,7 @@ def bank_check(ctx: RuleContext) -> RuleOutcome:
     """
     view = ctx.bank()
     if view is None:
-        return not_run("The bank statement has not been provided.")
+        return not_run(not_held(ctx, (DatasetKind.BANK_STATEMENT,)))
     return outcome(
         lines=[
             Line(

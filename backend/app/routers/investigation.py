@@ -1448,6 +1448,12 @@ async def confirm_receipts(
     return {"confirmed": changed}
 
 
+#: Why an answer about a wording is refused. Only ever this now: a wording no
+#: model read is answered by the auditor, so the one thing left to refuse is a
+#: wording nothing on this case carries.
+_NOT_ON_THIS_CASE = "That wording is not on any document of this case."
+
+
 @router.post("/receipts/{key}/label")
 async def relabel_receipt(
     case_id: uuid.UUID,
@@ -1488,7 +1494,21 @@ async def relabel_receipt(
         disqualifier=under,
     )
     if row is None:
-        raise HTTPException(http_status.HTTP_404_NOT_FOUND, "no reading for that wording")
+        # No model read it. The auditor's answer is the reading, provided the
+        # wording is one this case's statements actually carry.
+        wording = receipts.find(await receipts_service.wordings(session, case_id), key)
+        if wording is None:
+            raise HTTPException(http_status.HTTP_404_NOT_FOUND, _NOT_ON_THIS_CASE)
+        row = await receipts.answer(
+            session,
+            case.taxpayer_id,
+            receipts.RECEIPT_QUESTION_KEY,
+            wording,
+            label,
+            by=actor,
+            reason=payload.reason.strip(),
+            disqualifier=under,
+        )
     await session.commit()
     return {
         "key": key,
@@ -1726,7 +1746,7 @@ async def relabel_one_reading(
     carries spaces, slashes and whatever else the file wrote.
     """
     case = await _require_case(session, case_id)
-    await _asking(session, case_id, number, key)
+    question, _ = await _asking(session, case_id, number, key)
     try:
         label = Label(payload.label.strip().upper())
     except ValueError as error:
@@ -1738,7 +1758,14 @@ async def relabel_one_reading(
         session, case.taxpayer_id, key, payload.key, label, by=actor, reason=payload.reason.strip()
     )
     if row is None:
-        raise HTTPException(http_status.HTTP_404_NOT_FOUND, "no reading for that wording")
+        wording = receipts.find(
+            await reading_service.wordings(session, case_id, question.population), payload.key
+        )
+        if wording is None:
+            raise HTTPException(http_status.HTTP_404_NOT_FOUND, _NOT_ON_THIS_CASE)
+        row = await receipts.answer(
+            session, case.taxpayer_id, key, wording, label, by=actor, reason=payload.reason.strip()
+        )
     await session.commit()
     return {"key": payload.key, "label": row.label, "confirmed": row.confirmed}
 
@@ -2483,7 +2510,18 @@ async def relabel_purchase(
         reason=payload.reason.strip(),
     )
     if row is None:
-        raise HTTPException(http_status.HTTP_404_NOT_FOUND, "no reading for that description")
+        wording = receipts.find(await deductibility_service.wordings(session, case_id), key)
+        if wording is None:
+            raise HTTPException(http_status.HTTP_404_NOT_FOUND, _NOT_ON_THIS_CASE)
+        row = await receipts.answer(
+            session,
+            case.taxpayer_id,
+            DEDUCTIBILITY_QUESTION_KEY,
+            wording,
+            label,
+            by=actor,
+            reason=payload.reason.strip(),
+        )
     await session.commit()
     return {"key": key, "label": row.label, "confirmed": row.confirmed}
 

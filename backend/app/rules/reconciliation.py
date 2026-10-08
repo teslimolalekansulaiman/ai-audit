@@ -221,6 +221,7 @@ def sales_bridge(ctx: RuleContext) -> Bridge | None:
         reconstructed_source="Sales register, sum of amounts excluding VAT",
     )
     _exports_on_their_own_listing(ctx, vat_return, register, bridge)
+    dated_outside_the_period(ctx, register, bridge, field="amount_excl_vat", against="the return")
     return bridge
 
 
@@ -273,7 +274,7 @@ def output_vat_bridge(ctx: RuleContext) -> Bridge | None:
         return None
     declared = vat_return.vat("standard_rated_sales")
     citizens = vat_return.vat("citizen_healthcare_education") or ZERO
-    return Bridge(
+    bridge = Bridge(
         kind=ReconciliationKind.OUTPUT_VAT,
         label="Output tax",
         declared=None if declared is None else quantise(declared + citizens),
@@ -281,6 +282,8 @@ def output_vat_bridge(ctx: RuleContext) -> Bridge | None:
         declared_source="VAT return, output VAT boxes",
         reconstructed_source="Sales register, sum of VAT charged",
     )
+    dated_outside_the_period(ctx, register, bridge, field="vat_charged", against="the return")
+    return bridge
 
 
 def purchase_bridge(ctx: RuleContext) -> Bridge | None:
@@ -311,6 +314,7 @@ def purchase_bridge(ctx: RuleContext) -> Bridge | None:
         reconstructed_source="Purchase register, sum of amounts excluding VAT",
     )
     _purchases_on_their_own_listing(ctx, vat_return, register, bridge)
+    dated_outside_the_period(ctx, register, bridge, field="amount_excl_vat", against="the return")
     return bridge
 
 
@@ -485,7 +489,80 @@ def input_vat_bridge(ctx: RuleContext) -> Bridge | None:
                 "VAT return box 9",
             )
         )
+    dated_outside_the_period(ctx, register, bridge, field="vat_charged", against="the return")
     return bridge
+
+
+def dated_outside_the_period(
+    ctx: RuleContext, register: object, bridge: Bridge, *, field: str, against: str
+) -> None:
+    """Lines dated outside the period, named where the other side leaves them out.
+
+    A register exported for more than the period - the two months before it as
+    well, say - carries lines the return for the period never included. The
+    comparison then reported their whole value as unexplained, the period check
+    reported the same lines as dated outside, and a books comparison reported
+    them a third time: one cause, three issues, and the first of them wrong
+    about what it had found.
+
+    So they are named as a reconciling item, and only where the figures say the
+    other side leaves them out: the item must narrow the difference, and must
+    not carry it past zero by more than the tolerance. A return that did
+    include them reconciles without the item, and adding it there would
+    manufacture a difference of exactly their value - which is the test. Never
+    more than that: whether those lines belong on an earlier or a later return,
+    or on none, is the period check's question, and it stays the one issue.
+
+    Signed as the lines contribute, so a credit note dated outside the period
+    reduces the item rather than adding to it.
+    """
+    if ctx.period_from is None or ctx.period_to is None:
+        return
+    before = bridge.unexplained
+    if before is None or ctx.tolerance.within_aggregate(before):
+        return
+    outside = [
+        row
+        for row in register.rows
+        if row.invoice_date is not None and not (ctx.period_from <= row.invoice_date <= ctx.period_to)
+    ]
+    value = quantise(sum((row.contributes(getattr(row, field)) or ZERO for row in outside), ZERO))
+    if not value:
+        return
+    after = quantise(before + value)
+    if abs(after) >= abs(before):
+        return
+    if (after < ZERO) != (before < ZERO) and not ctx.tolerance.within_aggregate(after):
+        return
+
+    earlier = sum(1 for row in outside if row.invoice_date < ctx.period_from)
+    later = len(outside) - earlier
+    sides = " and ".join(
+        part
+        for part in (
+            f"{earlier} dated before {ctx.period_from.isoformat()}" if earlier else "",
+            f"{later} dated after {ctx.period_to.isoformat()}" if later else "",
+        )
+        if part
+    )
+    bridge.items.append(
+        BridgeItem(
+            ExplanationCategory.TIMING,
+            f"{len(outside)} line(s) dated outside the period under audit ({sides}), which "
+            f"{against} appears not to include",
+            -value,
+            f"{_REGISTER_NAMES.get(register.kind, 'Register')}, invoice dates against the audit period "
+            f"{ctx.period_from.isoformat()} to {ctx.period_to.isoformat()}. Drawn only because it "
+            "narrows the difference; which period should carry these lines is the period check's "
+            "question",
+        )
+    )
+
+
+_REGISTER_NAMES = {
+    DatasetKind.SALES_REGISTER: "Sales register",
+    DatasetKind.PURCHASE_REGISTER: "Purchase register",
+}
 
 
 def net_vat_bridge(ctx: RuleContext) -> Bridge | None:
@@ -565,6 +642,18 @@ def _outcome_for(ctx: RuleContext, bridge: Bridge | None, evidence: tuple[Docume
         },
     }
     if ctx.tolerance.within_aggregate(unexplained):
+        # Said differently when something had to be explained to get there. A
+        # comparison that closed only once a million of lines dated outside
+        # the period were named has not reconciled in the way one that agreed
+        # outright has, and the sentence was the same for both.
+        if bridge.items and not ctx.tolerance.within_aggregate(bridge.raw_difference):
+            named = "; ".join(f"{item.label}: {item.amount}" for item in bridge.items)
+            return passed(
+                f"{bridge.label} reconciles within tolerance once the reconciling items are taken "
+                f"out ({named}).",
+                evaluated=1,
+                **metrics,
+            )
         return passed(f"{bridge.label} reconciles within tolerance.", evaluated=1, **metrics)
 
     tax = bridge.kind in (ReconciliationKind.OUTPUT_VAT, ReconciliationKind.INPUT_VAT)

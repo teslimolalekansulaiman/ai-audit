@@ -329,6 +329,12 @@ export function ReadingGroups({
         >
           {run.outcome === 'ANSWERED_NOTHING' ? <strong>This check has not run. </strong> : null}
           {run.reason}
+          {/* Not a dead end. Every wording can be answered by hand in the
+              descriptions below, and the answer is recorded as the auditor's
+              own reading - so a check is never held on the model alone. */}
+          {run.outcome === 'ANSWERED_NOTHING' || run.outcome === 'NO_MODEL'
+            ? ' You can answer each description yourself in the list below; your answer is recorded as yours.'
+            : null}
         </p>
       ) : null}
       {/* The second pass, reported as what it is: a refinement of one group

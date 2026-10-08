@@ -206,6 +206,11 @@ def _prompt_version() -> str:
     return prompts.LINE_CLASSIFICATION.version
 
 
+async def wordings(session: AsyncSession, case_id: uuid.UUID) -> list[receipts.Wording]:
+    """Every distinct description this case's purchase registers carry."""
+    return receipts.distinct(await _purchase_rows(session, case_id))
+
+
 async def _purchase_rows(session: AsyncSession, case_id: uuid.UUID) -> list[RegisterRow]:
     """Every line of every current purchase register the case holds."""
     datasets = (

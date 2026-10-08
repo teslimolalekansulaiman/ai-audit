@@ -280,8 +280,12 @@ function WhyUnread({ last }: { last: ReceiptsLastRead | null }) {
   // ordinary course or a thing the auditor has already been told about.
   const wrong = last.outcome === 'NO_MODEL' || last.outcome === 'FAILED'
   if (!last.reason) return null
+  // Nothing read them, and nothing has to: an answer chosen below is recorded
+  // as the auditor's own reading, so the comparison is not held on the model.
   return wrong ? (
-    <Notice tone="warn">{last.reason}</Notice>
+    <Notice tone="warn">
+      {last.reason} You can answer any wording yourself below - your answer is recorded as yours.
+    </Notice>
   ) : (
     <p className="text-[11px] leading-relaxed text-slate-500">{last.reason}</p>
   )
@@ -347,13 +351,16 @@ function Wording({
 
         <div className="flex shrink-0 flex-col items-end gap-1.5">
           <Chip label={LABELS[row.label] ?? row.label} tone={TONES[row.label] ?? TONES['']} />
+          {/* Only where there is a reading to agree with. On a wording nobody
+              has read, "Agree" agreed with nothing - the answer is one of the
+              choices below, and it is recorded as the auditor's own. */}
           {row.confirmed ? (
             <span className="text-[11px] text-slate-400">Agreed</span>
-          ) : (
+          ) : row.label ? (
             <button type="button" disabled={busy} onClick={onAgree} className="btn-ghost">
               Agree
             </button>
-          )}
+          ) : null}
         </div>
       </div>
 

@@ -14,6 +14,7 @@ new one inserted, a reordering - misses, and the auditor sees it.
 
 from __future__ import annotations
 
+from collections import Counter
 from datetime import UTC, datetime
 
 from sqlalchemy import select
@@ -99,12 +100,21 @@ def _valid_bindings(profile: MappingProfile, width: int) -> dict[str, int]:
     the sheet means the row was truncated on the way in. Dropping the binding
     sends that field back for confirmation rather than reading whatever now sits
     at that position.
+
+    So does a column the profile gives to more than one field. A confirmation
+    used to accept that - one figure read as an opening and a closing balance -
+    and a profile stored from it is a contradiction, not a layout: applied, it
+    would read the figure twice on every later file with the same headings.
+    Those fields go back to the mapper, and to the auditor if it cannot settle
+    them; the rest of the profile still applies.
     """
-    return {
+    fitting = {
         name: index
         for name, index in (profile.bindings or {}).items()
         if isinstance(index, int) and 0 <= index < width
     }
+    uses = Counter(fitting.values())
+    return {name: index for name, index in fitting.items() if uses[index] == 1}
 
 
 def _describe(mapping: Mapping) -> str:

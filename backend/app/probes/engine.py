@@ -17,7 +17,7 @@ from enum import StrEnum
 
 from ..domain.money import ZERO, quantise, total
 from ..investigation.enums import REGISTER_DATASETS, DatasetKind
-from ..rules.registry import RuleContext, concentrated
+from ..rules.registry import RuleContext, concentrated, not_held
 from .spec import (
     NUMERIC_FIELDS,
     CompareOp,
@@ -264,8 +264,8 @@ def execute(probe: Probe, ctx: RuleContext) -> ProbeResult:
         return ProbeResult(
             probe=probe,
             status=ProbeStatus.NOT_RUN,
-            summary=f"Needs the {wanted}, which is not on the case.",
-            skipped_reason=f"Requires {wanted}, which has not been provided.",
+            summary=f"Needs the {wanted}, which {_where(ctx, probe.dataset)}.",
+            skipped_reason=not_held(ctx, (probe.dataset,), name=_name),
         )
 
     if probe.compares:
@@ -275,8 +275,8 @@ def execute(probe: Probe, ctx: RuleContext) -> ProbeResult:
             return ProbeResult(
                 probe=probe,
                 status=ProbeStatus.NOT_RUN,
-                summary=f"Needs the {wanted} to compare against, which is not on the case.",
-                skipped_reason=f"Requires {wanted}, which has not been provided.",
+                summary=f"Needs the {wanted} to compare against, which {_where(ctx, probe.against.dataset)}.",
+                skipped_reason=not_held(ctx, (probe.against.dataset,), name=_name),
             )
         return _compare(
             probe,
@@ -291,6 +291,11 @@ def execute(probe: Probe, ctx: RuleContext) -> ProbeResult:
 
 def _name(dataset: DatasetKind) -> str:
     return dataset.value.replace("_", " ").title()
+
+
+def _where(ctx: RuleContext, dataset: DatasetKind) -> str:
+    """Where a document the probe needs is, when it is not in front of it."""
+    return "is attached but could not be read" if dataset in ctx.unreadable else "is not on the case"
 
 
 def _compare(

@@ -1049,6 +1049,9 @@ class PendingRuleOut(Model):
     formula: str = ""
     waiting_for: list[DocumentKind]
     needs_all: bool = True
+    #: Those of ``waiting_for`` already attached that could not be read, with
+    #: what the reading said - a reason to look at, not an upload to make.
+    unreadable: dict[DocumentKind, str] = {}
 
 
 class RuleOutcomeOut(Model):
@@ -1976,7 +1979,7 @@ class TimelineView(Model):
 class OutstandingOut(BaseModel):
     """One queue of confirmations, and what it is holding up."""
 
-    #: DOCUMENT_KIND or READING.
+    #: DOCUMENT_KIND, CASE_FACT or READING.
     kind: str
     label: str
     waiting: int
@@ -1984,7 +1987,7 @@ class OutstandingOut(BaseModel):
     #: Where it is settled, in the words the tab bar uses.
     settled_on: str = ""
     #: And the same place as a value, so the screen can offer a way there
-    #: rather than directions to it. RECEIVED_DOCUMENTS or READINGS.
+    #: rather than directions to it. RECEIVED_DOCUMENTS, READINGS or CASE_DETAILS.
     settle_at: str = ""
     #: True only for a worksheet nobody has named. Everything else is a warning.
     blocks_the_round: bool = False

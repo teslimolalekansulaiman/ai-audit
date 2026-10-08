@@ -439,11 +439,16 @@ function PendingPanel({ pending }: { pending: PendingRule[] }) {
   // Grouped by the document that would unblock them, because "upload the bank
   // statement to start 8 more checks" is actionable and a list of rule ids is not.
   const byDocument = new Map<string, PendingRule[]>()
+  // A document already attached that did not read is a different prompt: the
+  // auditor gave it, and "upload it" would send them after a file they have.
+  const unread = new Map<string, string>()
   for (const rule of pending) {
     for (const kind of rule.waitingFor) {
       const existing = byDocument.get(kind) ?? []
       existing.push(rule)
       byDocument.set(kind, existing)
+      const reason = rule.unreadable?.[kind]
+      if (reason) unread.set(kind, reason)
     }
   }
   const ordered = [...byDocument.entries()].sort((a, b) => b[1].length - a[1].length)
@@ -468,9 +473,14 @@ function PendingPanel({ pending }: { pending: PendingRule[] }) {
             <div className="flex items-center justify-between gap-3">
               <span className="text-sm font-medium text-slate-800">{documentLabel(kind)}</span>
               <span className="text-xs text-slate-500">
-                would start {count(rules.length)} check(s)
+                {unread.has(kind) ? 'reading it would start' : 'would start'} {count(rules.length)} check(s)
               </span>
             </div>
+            {unread.has(kind) ? (
+              <p className="mt-1 text-xs leading-relaxed text-amber-800">
+                Attached, but could not be read: {unread.get(kind)}
+              </p>
+            ) : null}
             {open ? (
               <ul className="mt-2 space-y-1">
                 {rules.map((rule) => (

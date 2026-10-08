@@ -45,6 +45,7 @@ from .registry import (
     RuleContext,
     RuleOutcome,
     RuleSpec,
+    Subject,
     not_run,
     passed,
     rule,
@@ -911,6 +912,7 @@ rule(
         "bound, in both directions. Which columns arrived decides what everything below can say: "
         "a file of closing balances supports a much smaller set of questions than one carrying the "
         "period's movements too.",
+        about=Subject.FILE,
     )
 )(_structure)
 
@@ -990,6 +992,7 @@ rule(
         "name. Both block mapping rather than breaking arithmetic: a row nothing can point at "
         "cannot be given a role, and a code with two names cannot be given one without choosing "
         "which the auditor meant.",
+        about=Subject.FILE,
     )
 )(_identity)
 

@@ -420,6 +420,13 @@ async def _place_limbs(session, llm, case, rows, first) -> int:
     return written
 
 
+async def wordings(
+    session: AsyncSession, case_id: uuid.UUID, population: Population
+) -> list[receipts.Wording]:
+    """Every distinct wording one population of this case carries."""
+    return receipts.distinct(await rows_of(session, case_id, population))
+
+
 async def view(session: AsyncSession, case_id: uuid.UUID, question: Criteria, population: Population) -> dict:
     """The readings for this case, for the screen that settles them.
 

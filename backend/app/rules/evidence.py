@@ -56,6 +56,11 @@ def _confirmed(ledger: LedgerView, *roles: AccountRole) -> list[LedgerAccountVie
     found = ledger.by_role(*roles)
     if found:
         return found
+    if ledger.none_of(*roles):
+        # Every account settled and none of them this: the books record none,
+        # and that is a figure to compare rather than a reason to decline. An
+        # empty list says so to the caller, which reads it as nil.
+        return []
 
     outstanding = len(ledger.awaiting_a_role)
     named = ", ".join(label_for(role).lower() for role in roles)
@@ -105,6 +110,15 @@ def _movement(accounts: list[LedgerAccountView]) -> _Movement | None:
         total = sum((-a.period_movement for a in netted), start=Decimal(0))
         return _Movement(quantise(total), "period movement, stated net", len(netted))
     return None
+
+
+def _none_of(what: str) -> _Movement:
+    """Nil, on a chart whose every account is confirmed and none of them is this."""
+    return _Movement(
+        ZERO,
+        f"no account on the trial balance is {what}, and every account on it has been confirmed",
+        0,
+    )
 
 
 class UnreadableFigure(ValueError):
@@ -289,7 +303,7 @@ def trial_balance_revenue(ctx: RuleContext) -> RuleOutcome:
     accounts = _confirmed(ledger, *REVENUE_ROLES)
     if isinstance(accounts, RuleOutcome):
         return accounts
-    movement = _movement(accounts)
+    movement = _movement(accounts) if accounts else _none_of("revenue")
     if movement is None:
         return not_run(
             f"The {len(accounts)} revenue account(s) in the trial balance state neither a "
@@ -347,7 +361,7 @@ def trial_balance_output_vat(ctx: RuleContext) -> RuleOutcome:
     accounts = _confirmed(ledger, AccountRole.VAT_OUTPUT)
     if isinstance(accounts, RuleOutcome):
         return accounts
-    movement = _movement(accounts)
+    movement = _movement(accounts) if accounts else _none_of("an output VAT control account")
     if movement is None:
         return not_run(
             f"The {len(accounts)} output VAT control account(s) in the trial balance state "

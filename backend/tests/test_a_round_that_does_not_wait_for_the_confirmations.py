@@ -51,7 +51,7 @@ from app.investigation.models import (
 from app.investigation.orchestrator import build_rule_context
 from app.investigation.pending import _WHERE_IS, Kind, Where, what_is_pending
 from app.investigation.questions import DEDUCTIBILITY_QUESTION_KEY
-from app.models import AuditCase, CaseDocument, Taxpayer
+from app.models import AuditCase, CaseDocument, Taxpayer, TaxpayerActivity
 
 pytestmark = pytest.mark.anyio
 
@@ -70,6 +70,10 @@ async def _case(session, *, officer: str = "A. Officer") -> AuditCase:
         contact_address="Riyadh",
         email=f"f{serial}@example.test",
     )
+    # Registered to do something. A taxpayer with no activity is itself
+    # outstanding - every reading is asked against the trade - and these tests
+    # are about the queues, not about that.
+    taxpayer.activities = [TaxpayerActivity(activity_code="46", position=0)]
     session.add(taxpayer)
     await session.flush()
     case = AuditCase(

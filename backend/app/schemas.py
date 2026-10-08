@@ -71,6 +71,15 @@ class AuditTeam(BaseModel):
 
 
 # -------------------------------------------------------------------- taxpayer
+def _known_activities(value: list[str]) -> list[str]:
+    """Activity codes in the order given, once each, every one in the catalogue."""
+    deduped = list(dict.fromkeys(code.strip() for code in value))
+    missing = unknown_codes(deduped)
+    if missing:
+        raise ValueError(f"Unknown GASTAT activity code(s): {', '.join(missing)}.")
+    return deduped
+
+
 class TaxpayerIn(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     contact_phone: str
@@ -97,12 +106,7 @@ class TaxpayerIn(BaseModel):
     @field_validator("activity_codes")
     @classmethod
     def _check_activities(cls, value: list[str]) -> list[str]:
-        # Preserve entry order while dropping duplicates.
-        deduped = list(dict.fromkeys(code.strip() for code in value))
-        missing = unknown_codes(deduped)
-        if missing:
-            raise ValueError(f"Unknown GASTAT activity code(s): {', '.join(missing)}.")
-        return deduped
+        return _known_activities(value)
 
     @model_validator(mode="after")
     def _check_vat_matches_tin(self) -> "TaxpayerIn":
@@ -180,6 +184,24 @@ class AuditCaseCreate(BaseModel):
 class CaseStatusUpdate(BaseModel):
     status: CaseStatus
     note: str = ""
+
+
+class TaxpayerActivitiesUpdate(BaseModel):
+    """What the taxpayer is registered to do, recorded after the case opened.
+
+    A case may open before the sector is known - the registration form allows
+    it - and every reading is then asked of a business with no trade: whether a
+    purchase was for the taxable activity, whether a receipt was for a supply it
+    makes, whether what it buys fits what it sells. Without a way to record it
+    afterwards, the only remedy was to open the case again.
+    """
+
+    activity_codes: list[str] = Field(default_factory=list)
+
+    @field_validator("activity_codes")
+    @classmethod
+    def _check_activities(cls, value: list[str]) -> list[str]:
+        return _known_activities(value)
 
 
 class StatusEventOut(BaseModel):

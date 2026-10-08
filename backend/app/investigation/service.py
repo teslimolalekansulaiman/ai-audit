@@ -5971,6 +5971,7 @@ async def exception_log(
             formula=getattr(book.get(waiting.rule_id), "formula", ""),
             waiting_for=list(waiting.waiting_for),
             needs_all=waiting.needs_all,
+            unreadable=dict(waiting.unreadable),
         )
         for waiting in result.pending
     ]

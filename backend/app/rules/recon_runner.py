@@ -149,6 +149,31 @@ def missing_documents(ctx: RuleContext, spec: ReconSpec) -> tuple[DocumentKind, 
     return tuple(kind for kind in spec.unlocked_by if kind in wanted)
 
 
+def _not_on_case(ctx: RuleContext, absent: tuple[DocumentKind, ...]) -> str:
+    """What is missing, with an attached file that did not read said as that.
+
+    "Not on this case" about a document the auditor uploaded sends them looking
+    for a file they already gave. What stops the comparison there is the reason
+    the file did not read, and that is what they are told.
+    """
+    unread = {
+        document: reason
+        for dataset, reason in ctx.unreadable.items()
+        if (document := _DOCUMENT_FOR.get(dataset)) is not None
+    }
+    never = [kind for kind in absent if kind not in unread]
+    said = []
+    if never:
+        said.append(f"Not on this case: {', '.join(DOCUMENT_KIND_LABELS.get(k, k.value) for k in never)}.")
+    for kind in absent:
+        if kind in unread:
+            reason = " ".join(unread[kind].split()).rstrip(".")
+            said.append(
+                f"{DOCUMENT_KIND_LABELS.get(kind, kind.value)} is attached but could not be read: {reason}."
+            )
+    return " ".join(said)
+
+
 #: Which document produces which dataset. The inverse of the ingestion map, and
 #: only for the kinds a reconciliation can name.
 _DOCUMENT_FOR: dict[DatasetKind, DocumentKind] = {
@@ -346,13 +371,12 @@ def _attempt(ctx: RuleContext, spec: ReconSpec) -> Result:
 
     absent = missing_documents(ctx, spec)
     if absent:
-        names = ", ".join(DOCUMENT_KIND_LABELS.get(kind, kind.value) for kind in absent)
         return Result(
             spec=spec,
             status=ReconciliationStatus.NOT_RUN,
             blocked=Blocked(
                 blocker=Blocker.EVIDENCE,
-                says=f"Not on this case: {names}.",
+                says=_not_on_case(ctx, absent),
                 documents=absent,
             ),
         )

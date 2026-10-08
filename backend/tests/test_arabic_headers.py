@@ -192,6 +192,38 @@ class TestTheWordsForADateAndADescription:
         assert bound.get("invoice_date") == heading
 
 
+class TestTheWordForNet:
+    """The English half of the vocabulary had "net" from the start; Arabic did not.
+
+    A purchase register headed its net column الصافى and the column went
+    unmapped. The spelling was never the gap - ى already folds to ي - the word
+    itself was missing, so every register writing "net" in Arabic was asked
+    about a column it had named plainly.
+    """
+
+    @pytest.mark.parametrize(
+        "heading", ("الصافى", "الصافي", "صافي", "صافي المبلغ", "المبلغ الصافي", "القيمة الصافية")
+    )
+    @pytest.mark.parametrize("kind", (DocumentKind.PURCHASE_REGISTER, DocumentKind.SALES_REGISTER))
+    def test_a_net_column_named_in_arabic_is_the_net(self, heading, kind):
+        headers = ["رقم الفاتورة", "التاريخ", "الاسم", heading, "الضريبة", "الإجمالي"]
+        bound = {b.field: b.header for b in map_headers(headers, kind).bindings if b.bound}
+        assert bound.get("net_consideration") == heading
+
+    def test_net_of_the_tax_is_still_the_tax_when_the_net_has_its_own_column(self):
+        """Adding the word does not let it take a column that names the VAT.
+
+        "صافي الضريبة" carries both words. Beside a column that is the net
+        exactly, the net is placed first and the tax keeps its own column - the
+        same order English has always had for "Net" beside "Net VAT".
+        """
+        headers = ["رقم الفاتورة", "التاريخ", "المورد", "صافي المبلغ", "صافي الضريبة", "الإجمالي"]
+        mapping = map_headers(headers, DocumentKind.PURCHASE_REGISTER)
+        bound = {b.field: b.header for b in mapping.bindings if b.bound}
+        assert bound["net_consideration"] == "صافي المبلغ"
+        assert bound["input_vat"] == "صافي الضريبة"
+
+
 class TestTheFileBreaksTheTie:
     """The mapper sees headings and never values, which is usually right."""
 

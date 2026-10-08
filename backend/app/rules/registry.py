@@ -15,6 +15,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
+from enum import StrEnum
 from typing import TYPE_CHECKING, Protocol
 
 from ..domain.accounts import AccountRole, family
@@ -357,6 +358,28 @@ class LedgerView:
         """
         return bool(self.accounts) and not self.awaiting_a_role
 
+    @property
+    def chart_settled(self) -> bool:
+        """Whether every account on the chart carries a role an auditor agreed.
+
+        The one state in which a role nobody holds is a statement about the
+        books rather than a gap in the reading. With every account settled and
+        none of them revenue, the books record no revenue - and a return
+        declaring sales against that is a comparison with an answer, not one to
+        decline. Short of it - an account still unread, or one read only on a
+        model's proposal - the absence may be the account nobody has placed, and
+        the comparisons decline as before.
+        """
+        return self.roles_confirmed and not self.taken_on_a_proposal
+
+    def none_of(self, *roles: AccountRole) -> bool:
+        """Whether the books state that they hold none of these roles.
+
+        True only on a settled chart with no account of any of them. A chart
+        still being read says nothing about an absence; see :attr:`chart_settled`.
+        """
+        return self.chart_settled and not self.by_role(*roles)
+
     def reads_anything(self, *roles: AccountRole) -> bool:
         """Whether this chart has a confirmed account any of these roles covers.
 
@@ -522,6 +545,14 @@ class RuleContext:
     #: confirmed, no role is written, and every account and wording taken this
     #: way still says that nobody settled it.
     on_proposals: bool = False
+    #: Documents attached to the case that could not be read, by the dataset
+    #: each would have become, with what the reading said.
+    #:
+    #: Both an unattached document and an unreadable one reach a check as an
+    #: absent dataset, and both used to be reported as "has not been provided" -
+    #: which, about a file the auditor uploaded, is false, and sends them after a
+    #: document they already gave instead of to the reason it was not read.
+    unreadable: dict[DatasetKind, str] = field(default_factory=dict)
     #: What the checks read that nobody had settled, recorded as they read it.
     #:
     #: Written by :meth:`reading` and by :meth:`LedgerView.by_role`, cleared
@@ -697,6 +728,44 @@ def passed(summary: str, evaluated: int = 0, **metrics: str) -> RuleOutcome:
 
 def not_run(reason: str) -> RuleOutcome:
     return RuleOutcome(RuleStatus.NOT_RUN, summary=reason, skipped_reason=reason)
+
+
+def dataset_name(kind: DatasetKind) -> str:
+    """A dataset as a sentence names it: ``BANK_STATEMENT`` as "Bank Statement"."""
+    return kind.value.replace("_", " ").title()
+
+
+def not_held(
+    ctx: RuleContext,
+    kinds: Iterable[DatasetKind],
+    *,
+    name: Callable[[DatasetKind], str] = dataset_name,
+) -> str:
+    """Why a check could not read what it needs, document by document.
+
+    A document nobody attached and one attached that could not be read are
+    different facts, with different remedies - an upload, or a look at why the
+    file did not read - and they used to share one sentence: "has not been
+    provided", which about the second is simply untrue. Each is now said as
+    what it is, the unreadable one with the reason the reading gave.
+    """
+    wanted = list(dict.fromkeys(kinds))
+    absent = [kind for kind in wanted if kind not in ctx.unreadable]
+    said: list[str] = []
+    if absent:
+        names = ", ".join(sorted(name(kind) for kind in absent))
+        said.append(f"Requires {names}, which has not been provided.")
+    for kind in wanted:
+        if kind in ctx.unreadable:
+            reason = _sentence(ctx.unreadable[kind])
+            said.append(f"Requires {name(kind)}, which is attached but could not be read: {reason}")
+    return " ".join(said)
+
+
+def _sentence(text: str) -> str:
+    """A reason as the end of a sentence: stripped, and closed."""
+    text = " ".join(str(text or "").split()) or "the file did not parse"
+    return text if text[-1] in ".!?" else f"{text}."
 
 
 def examined_nothing(metrics: Mapping[str, str], stated: str = "") -> str:
@@ -881,6 +950,22 @@ class SwitchedOff:
 
 
 # -------------------------------------------------------------------- specs
+class Subject(StrEnum):
+    """What a rule's finding is a statement about.
+
+    Most rules judge what the taxpayer did, and their findings are questions
+    worth investigating. A few judge the document instead - whether the export
+    carries the columns the checks read, whether every row names an account -
+    and what they find is a property of the file, true whatever the taxpayer
+    did. Rule 2b: a limitation of the file is not a finding about the taxpayer,
+    and it is not a question for the investigator either, because nothing the
+    taxpayer could say explains a column the export did not carry.
+    """
+
+    TAXPAYER = "TAXPAYER"
+    FILE = "FILE"
+
+
 @dataclass(frozen=True, slots=True)
 class RuleSpec:
     code: str
@@ -894,6 +979,11 @@ class RuleSpec:
     evidence_hints: tuple[DocumentKind, ...] = ()
     #: Tags used to retrieve regulation for flags built from this rule.
     regulatory_tags: tuple[str, ...] = ()
+    #: What a finding of this rule is about. See :class:`Subject`. Declared on
+    #: the rule rather than kept as a list of codes somewhere downstream,
+    #: because a list of codes is exactly the thing a new structure check is
+    #: written without being added to.
+    about: Subject = Subject.TAXPAYER
 
 
 class RuleFn(Protocol):
@@ -982,10 +1072,7 @@ def execute(
             continue
         missing = [kind for kind in candidate.spec.requires if kind not in ctx.datasets]
         if missing:
-            names = ", ".join(sorted(kind.value.replace("_", " ").title() for kind in missing))
-            results.append(
-                ExecutedRule(candidate, not_run(f"Requires {names}, which has not been provided."))
-            )
+            results.append(ExecutedRule(candidate, not_run(not_held(ctx, missing))))
             continue
         try:
             # Cleared immediately before the rule and read immediately after,

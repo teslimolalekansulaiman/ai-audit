@@ -291,6 +291,16 @@ _SHARED_NET = (
     "subtotal",
     "المبلغ قبل الضريبة",
     "الوعاء الضريبي",
+    # The Arabic for "net", "net amount" and "net value", which the English
+    # half of this list has had from the start. A purchase register headed its
+    # net column الصافى and the column went unmapped: the fold already reads ى
+    # as ي, so the spelling was never the gap - the word was not on the list.
+    "الصافي",
+    "صافي",
+    "صافي المبلغ",
+    "المبلغ الصافي",
+    "صافي القيمة",
+    "القيمة الصافية",
     *_ar_amounts("غير شامل", "بدون", "قبل"),
 )
 _SHARED_GROSS = (

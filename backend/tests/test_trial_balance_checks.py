@@ -166,12 +166,26 @@ class TestWhatItSaysWhenItCannot:
         ctx.datasets.pop(DatasetKind.TRIAL_BALANCE)
         assert outcome("EV-TB-001", ctx).status is RuleStatus.NOT_RUN
 
-    def test_a_trial_balance_with_no_revenue_account_says_so(self):
-        """And says it about the confirmed roles, not about the file being absent."""
+    def test_a_trial_balance_still_being_read_with_no_revenue_account_says_so(self):
+        """And says it about the confirmed roles, not about the file being absent.
+
+        An account nobody has placed may be the revenue, so the absence is not
+        yet a statement about the books.
+        """
         without = [a for a in CASE_SIX if a.account_type != "REVENUE"]
-        result = outcome("EV-TB-001", context(without))
+        unread = [*without, account(8, "9000", "Sundry", None, period=("0.00", "1.00"), role=None)]
+        result = outcome("EV-TB-001", context(unread))
         assert result.status is RuleStatus.NOT_RUN
         assert "confirmed as" in result.summary
+
+    def test_a_settled_trial_balance_with_no_revenue_account_records_none(self):
+        """Every account confirmed and none of them revenue: the books state that
+        they record none, and declared sales are compared against nil (D17)."""
+        without = [a for a in CASE_SIX if a.account_type != "REVENUE"]
+        result = outcome("EV-TB-001", context(without))
+        assert result.status is RuleStatus.EXCEPTION
+        assert result.metrics["trial_balance_revenue"] == "0.00"
+        assert "every account on it has been confirmed" in result.metrics["basis"]
 
     def test_accounts_that_state_no_figures_are_not_read_as_zero(self):
         """A column the file never carried is absent, not nil.

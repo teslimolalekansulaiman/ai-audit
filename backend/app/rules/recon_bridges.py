@@ -39,6 +39,7 @@ from .recon_runner import builds
 from .reconciliation import (
     Bridge,
     BridgeItem,
+    dated_outside_the_period,
     input_vat_bridge,
     net_vat_bridge,
     output_vat_bridge,
@@ -760,6 +761,8 @@ def books_revenue(ctx: RuleContext) -> Bridge | None:
 
     revenue = ledger.by_role(AccountRole.REVENUE_TRADING, AccountRole.REVENUE_OTHER)
     booked = _movement(revenue)
+    if booked is None and ledger.none_of(AccountRole.REVENUE_TRADING, AccountRole.REVENUE_OTHER):
+        booked = ZERO
     if booked is None:
         return None
 
@@ -768,7 +771,11 @@ def books_revenue(ctx: RuleContext) -> Bridge | None:
         label="Revenue recorded against revenue declared",
         declared=booked,
         reconstructed=sales.total_amount,
-        declared_source=f"Trial balance, {len(revenue)} revenue account(s), {_basis(ledger, revenue)}",
+        declared_source=(
+            f"Trial balance, {len(revenue)} revenue account(s), {_basis(ledger, revenue)}"
+            if revenue
+            else _NONE_OF.format(what="revenue")
+        ),
         references=_named(revenue),
         reconstructed_source="Sales register, sum of amounts excluding VAT",
     )
@@ -861,7 +868,13 @@ def books_revenue_vs_return(ctx: RuleContext) -> Bridge | None:
     earned = _movement(revenue)
     taken = _movement(advances)
     if earned is None and taken is None:
-        return None
+        # A settled chart holding neither records neither, and a return
+        # declaring sales against books that record none of them is the
+        # comparison's whole point rather than a reason to skip it.
+        if not ledger.none_of(
+            AccountRole.REVENUE_TRADING, AccountRole.REVENUE_OTHER, AccountRole.ADVANCES_RECEIVED
+        ):
+            return None
 
     booked = quantise((earned or ZERO) + (taken or ZERO))
     other = ledger.by_role(AccountRole.REVENUE_OTHER)
@@ -880,7 +893,11 @@ def books_revenue_vs_return(ctx: RuleContext) -> Bridge | None:
         label="Revenue, advances and other income against supplies declared",
         declared=booked,
         reconstructed=declared,
-        declared_source=(f"Trial balance: {', '.join(parts)}, {_basis(ledger, revenue + advances)}"),
+        declared_source=(
+            f"Trial balance: {', '.join(parts)}, {_basis(ledger, revenue + advances)}"
+            if revenue or advances
+            else _NONE_OF.format(what="revenue or money taken in advance")
+        ),
         references=_named(revenue, advances),
         reconstructed_source="VAT return, every supply declared before tax",
     )
@@ -960,6 +977,9 @@ def _vat_books_bridge(
     accounts = ledger.by_role(*roles)
     raised = _one_side(accounts, debit=raised_by_debit)
     booked = raised if raised is not None else _movement(accounts)
+    absent = booked is None and ledger.none_of(*roles)
+    if absent:
+        booked = ZERO
     if booked is None:
         return None
 
@@ -979,10 +999,21 @@ def _vat_books_bridge(
         reconstructed=abs(booked),
         declared_source=declared_source,
         reconstructed_source=(
-            f"Trial balance, {len(accounts)} {noun} account(s), {side}; {_basis(ledger, accounts)}"
+            _NONE_OF.format(what=f"an {noun} account" if noun[0] in "aeiou" else f"a {noun} account")
+            if absent
+            else f"Trial balance, {len(accounts)} {noun} account(s), {side}; {_basis(ledger, accounts)}"
         ),
         references=_named(accounts),
     )
+
+
+#: Where a books figure is nil because the chart holds no such account. Said in
+#: full, because "Trial balance, 0 revenue account(s)" reads as a figure the
+#: engine failed to find rather than one the books state.
+_NONE_OF = (
+    "Trial balance: no account on it is {what}, and every account on it has been confirmed - "
+    "so the books record none"
+)
 
 
 @builds(ReconciliationKind.BOOKS_OUTPUT_VAT)
@@ -1255,6 +1286,13 @@ def books_inventory(ctx: RuleContext) -> Bridge | None:
                 "Trial balance, accounts confirmed as work in progress",
             )
         )
+    # Last, so it is tested against what the stock and production leave open.
+    # A register exported with the months before the period carries purchases
+    # the books charged to cost in those months, and without this they read as
+    # stock the period never bought.
+    dated_outside_the_period(
+        ctx, purchases, bridge, field="amount_excl_vat", against="the books' movement for the period"
+    )
     return bridge
 
 

@@ -22,6 +22,7 @@ from .registry import (
     RuleContext,
     RuleOutcome,
     RuleSpec,
+    Subject,
     concentrated,
     not_run,
     passed,
@@ -282,6 +283,7 @@ def _register_rules(kind: DatasetKind, prefix: str, side: str, tax_id_severity: 
             f"{side.title()} register has the required columns",
             Severity.CRITICAL,
             "Every required field was mapped to a column in the uploaded workbook.",
+            about=Subject.FILE,
         )
     )
     def structure(ctx: RuleContext) -> RuleOutcome:

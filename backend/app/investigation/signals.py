@@ -121,6 +121,12 @@ def from_observations(observations: Iterable[Observation]) -> list[Signal]:
     measurement that answered its question, and opening an investigation into
     it would be manufacturing work rather than finding it.
 
+    Nor a rule whose finding is about the document rather than the taxpayer -
+    whether the export carries the columns the checks read, whether every row
+    names an account. Those are true whatever the taxpayer did, so there is
+    nothing to investigate: the file is asked for again, and the investigator
+    still reads them as context about what the checks could see.
+
     What is *not* re-derived here: whether the observation should have been
     suppressed because the file cannot answer it. Rule 2b puts that in
     :mod:`app.rules.engine`, which withholds those before they ever become a
@@ -130,6 +136,8 @@ def from_observations(observations: Iterable[Observation]) -> list[Signal]:
     signals: list[Signal] = []
     for observation in observations:
         if not observation.anomalous:
+            continue
+        if _about_the_file(observation):
             continue
 
         origin = _origin_of(observation)
@@ -151,6 +159,17 @@ def from_observations(observations: Iterable[Observation]) -> list[Signal]:
             )
         )
     return signals
+
+
+def _about_the_file(observation: Observation) -> bool:
+    """Whether this is a rule declared to judge the document, not the taxpayer."""
+    if observation.ref.kind is not RefKind.RULE:
+        return False
+    from ..rules import get_rule
+    from ..rules.registry import Subject
+
+    found = get_rule(observation.ref.key)
+    return found is not None and found.spec.about is Subject.FILE
 
 
 def _cause_of(observation: Observation) -> str:

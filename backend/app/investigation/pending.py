@@ -62,6 +62,9 @@ class Kind(StrEnum):
 
     #: A worksheet nobody has said what it is. The one that still refuses.
     DOCUMENT_KIND = "DOCUMENT_KIND"
+    #: A fact about the taxpayer the case does not record, and every reading
+    #: is asked against. Today, one: what the business is registered to do.
+    CASE_FACT = "CASE_FACT"
     #: A reading question's rows, unread or read and not agreed.
     READING = "READING"
 
@@ -81,6 +84,8 @@ class Where(StrEnum):
     RECEIVED_DOCUMENTS = "RECEIVED_DOCUMENTS"
     #: What the file's own words mean, settled before anything is concluded.
     READINGS = "READINGS"
+    #: Who the taxpayer is, on the case's own details.
+    CASE_DETAILS = "CASE_DETAILS"
 
 
 #: What each place is called on screen.
@@ -91,7 +96,14 @@ class Where(StrEnum):
 _WHERE_IS: dict[Where, str] = {
     Where.RECEIVED_DOCUMENTS: "Documents, under Received documents",
     Where.READINGS: "Documents, under Readings",
+    Where.CASE_DETAILS: "Case details, under Taxpayer information",
 }
+
+#: Worst first: the queue that refuses the round, then the fact every reading
+#: is asked against, then the readings themselves. A reading settled before the
+#: activity was recorded was settled for a business with no trade, so the
+#: activity leads them whatever the counts say.
+_RANK: dict[Kind, int] = {Kind.DOCUMENT_KIND: 0, Kind.CASE_FACT: 1, Kind.READING: 2}
 
 
 @dataclass(frozen=True, slots=True)
@@ -182,6 +194,39 @@ async def _document_kinds(session: AsyncSession, case_id: uuid.UUID) -> Outstand
     )
 
 
+async def _activity(session: AsyncSession, case_id: uuid.UUID) -> Outstanding | None:
+    """A taxpayer with no registered activity.
+
+    The registration form lets a case open without one, because a case is
+    sometimes raised before the sector is known. Every reading is then asked of
+    a business with no trade: "expenditure for the taxable activity" has no
+    activity, "money received for a supply the business made" has no business,
+    and rule 16's question - whether what it buys fits what it sells - has
+    nothing to fit against. The readings still run, and say what they could not
+    establish; this is where the auditor is told before they do.
+
+    A worksheet in the pack describing the business is not read into this. What
+    the sheet says is the taxpayer's own words for their trade, and which
+    registered division those words are is a judgement, not a lookup.
+    """
+    from ..models import AuditCase
+    from . import receipts
+
+    case = await session.get(AuditCase, case_id)
+    if case is None or await receipts.activities(session, case.taxpayer_id):
+        return None
+    return Outstanding(
+        kind=Kind.CASE_FACT,
+        label="The taxpayer's business activity is not recorded",
+        waiting=1,
+        unlocks=(
+            "Every reading is asked against it: whether a purchase was for the business, whether a "
+            "receipt was for a supply it makes, and whether what it buys fits what it sells (rule 16)."
+        ),
+        settle_at=Where.CASE_DETAILS,
+    )
+
+
 async def _readings(session: AsyncSession, case_id: uuid.UUID) -> list[Outstanding]:
     """Each reading queue, counted and named the way its own card names it."""
     from . import readings
@@ -212,16 +257,20 @@ async def _readings(session: AsyncSession, case_id: uuid.UUID) -> list[Outstandi
 async def what_is_pending(session: AsyncSession, case_id: uuid.UUID) -> Pending:
     """Every confirmation this case is waiting on, worst first.
 
-    Worst first means the one that refuses the round leads, then the queues by
-    how much is in them. An auditor reading this is deciding whether to spend
-    the time settling or to run now and settle from the findings, and the one
-    that takes the decision away from them belongs at the top of the list.
+    Worst first means the one that refuses the round leads, then a missing fact
+    every reading is asked against, then the queues by how much is in them. An
+    auditor reading this is deciding whether to spend the time settling or to
+    run now and settle from the findings, and the one that takes the decision
+    away from them belongs at the top of the list.
     """
     items: list[Outstanding] = []
     blocking = await _document_kinds(session, case_id)
     if blocking is not None:
         items.append(blocking)
+    activity = await _activity(session, case_id)
+    if activity is not None:
+        items.append(activity)
     items.extend(await _readings(session, case_id))
 
-    items.sort(key=lambda item: (0 if item.blocks_the_round else 1, -item.waiting, item.label))
+    items.sort(key=lambda item: (_RANK[item.kind], -item.waiting, item.label))
     return Pending(items=tuple(items))

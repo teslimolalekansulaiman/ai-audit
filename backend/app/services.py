@@ -237,6 +237,43 @@ async def create_case(session: AsyncSession, payload: AuditCaseCreate) -> AuditC
     return case
 
 
+async def set_activities(
+    session: AsyncSession, case: AuditCase, codes: list[str], *, actor: str
+) -> AuditCase:
+    """Records what the taxpayer is registered to do, after the case was opened.
+
+    The taxpayer's record, not the case's: a registration is one fact about one
+    business, and every case on it reads the same activities. It is written on
+    this case's history because this case is where it changed, and a reading
+    confirmed before the change was asked of a different trade - which is
+    something a reviewer of the readings needs to be able to see.
+    """
+    taxpayer = case.taxpayer
+    before = list(taxpayer.activity_codes)
+    if before == codes:
+        return case
+
+    # Removals flushed before the inserts, for the reason _upsert_taxpayer gives.
+    taxpayer.activities.clear()
+    await session.flush()
+    for position, code in enumerate(codes):
+        taxpayer.activities.append(TaxpayerActivity(activity_code=code, position=position))
+    await session.flush()
+
+    from .investigation.enums import EventType
+    from .investigation.service import record_event
+
+    await record_event(
+        session,
+        case_id=case.id,
+        event_type=EventType.ACTIVITY_RECORDED,
+        title="Business activity recorded" if codes else "Business activity cleared",
+        detail={"activities": ", ".join(codes) or "none", "before": ", ".join(before) or "none"},
+        actor=actor,
+    )
+    return case
+
+
 async def update_status(
     session: AsyncSession, case: AuditCase, new_status: CaseStatus, note: str = ""
 ) -> AuditCase:

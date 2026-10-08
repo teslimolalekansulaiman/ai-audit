@@ -140,9 +140,7 @@ async def approve(session: AsyncSession, case_id: uuid.UUID, group_key: str, *, 
     )
 
 
-async def name_roles(
-    session: AsyncSession, case_id: uuid.UUID, choices: dict[str, str], *, by: str
-) -> int:
+async def name_roles(session: AsyncSession, case_id: uuid.UUID, choices: dict[str, str], *, by: str) -> int:
     """The auditor naming a role themselves, rather than answering a proposal.
 
     The third thing an auditor can do about an account, and the one the card's
@@ -200,12 +198,11 @@ async def name_roles(
         # before any model saw it would otherwise have the roles and none of
         # the readings, and the queue would stay full of accounts that are
         # settled.
-        await receipts.record(session, case.taxpayer_id, ACCOUNT_ROLE_QUESTION.label, wording, None)
-        await receipts.relabel(
+        await receipts.answer(
             session,
             case.taxpayer_id,
             ACCOUNT_ROLE_QUESTION.label,
-            wording.key,
+            wording,
             Label.ENGAGES if named else Label.UNCLEAR,
             by=by,
             engaged_under=role.value if named else "",

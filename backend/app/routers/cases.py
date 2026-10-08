@@ -11,6 +11,7 @@ from ..ai.agents import CaseDraftAgent
 from ..ai.case_draft import draft_case
 from ..db import get_session
 from ..domain.status import CaseStatus
+from ..identity import Actor
 from ..investigation import clocks
 from ..investigation.schemas import ResponseClockOut
 from ..investigation.sla import ACTIONABLE, Ladder, ResponseState
@@ -22,6 +23,7 @@ from ..schemas import (
     CaseNumberOut,
     CaseRemovalOut,
     CaseStatusUpdate,
+    TaxpayerActivitiesUpdate,
 )
 
 router = APIRouter(prefix="/cases", tags=["cases"])
@@ -138,6 +140,29 @@ async def update_case_status(
         case = await services.update_status(session, case, payload.status, payload.note)
     except services.ConflictError as error:
         raise HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail=str(error)) from error
+    return (await _with_response(session, [case]))[0]
+
+
+@router.put("/{case_id}/taxpayer/activities", response_model=AuditCaseOut)
+async def set_taxpayer_activities(
+    case_id: uuid.UUID,
+    payload: TaxpayerActivitiesUpdate,
+    actor: Actor,
+    session: AsyncSession = Depends(get_session),
+) -> AuditCaseOut:
+    """Records the taxpayer's registered activities on a case opened without them.
+
+    Every reading is asked against the trade, so a case opened before the
+    sector was known reads every purchase and receipt as belonging to no
+    business at all. This is where that is put right, from the case it was
+    noticed on.
+    """
+    case = await services.get_case(session, case_id)
+    if case is None:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Audit case not found.")
+    case = await services.set_activities(session, case, payload.activity_codes, actor=actor)
+    await session.commit()
+    await session.refresh(case.taxpayer, ["activities"])
     return (await _with_response(session, [case]))[0]
 
 

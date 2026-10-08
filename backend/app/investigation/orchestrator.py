@@ -134,6 +134,21 @@ async def _current_datasets(session: AsyncSession, case_id: uuid.UUID) -> list[D
     return list(result.scalars())
 
 
+def _unreadable(datasets: list[Dataset]) -> dict[DatasetKind, str]:
+    """The documents attached that could not be read, with what the reading said.
+
+    A kind read from any of its files is not unreadable: the checks have it.
+    Only a kind every current file of which failed reaches a check as absent,
+    and that check has to be able to say it was attached.
+    """
+    read = {dataset.kind for dataset in datasets if dataset.parse_status.value != "FAILED"}
+    return {
+        dataset.kind: dataset.parse_error or "The file did not parse."
+        for dataset in datasets
+        if dataset.parse_status.value == "FAILED" and dataset.kind not in read
+    }
+
+
 async def _build_views(
     session: AsyncSession, datasets: list[Dataset], *, on_proposals: bool = False
 ) -> dict[DatasetKind, object]:
@@ -506,6 +521,7 @@ async def build_rule_context(
         taxpayer_names=await _taxpayer_names(session, case_id),
         receipt_readings=await _receipt_readings(session, case_id, on_proposals=on_proposals),
         on_proposals=on_proposals,
+        unreadable=_unreadable(datasets),
     )
 
 
@@ -715,6 +731,7 @@ async def run_round(
         taxpayer_names=await _taxpayer_names(session, case_id),
         receipt_readings=await _receipt_readings(session, case_id, on_proposals=on_proposals),
         on_proposals=on_proposals,
+        unreadable=_unreadable(datasets),
     )
 
     # 2 - execute, with what the files themselves are already known to be.

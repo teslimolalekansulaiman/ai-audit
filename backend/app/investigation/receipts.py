@@ -48,6 +48,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..ai.criteria import Criteria, Disqualifier, Label, Line
+from .enums import RoleSource
 from .models import ReceiptReading
 from .questions import (
     FINANCING,
@@ -449,6 +450,7 @@ async def record(
     model: str = "",
     prompt_version: str = "",
     trace_id: uuid.UUID | None = None,
+    proposed_from: RoleSource = RoleSource.MODEL,
 ) -> ReceiptReading | None:
     """Stores one reading, unconfirmed. Returns nothing if one is already held.
 
@@ -479,10 +481,65 @@ async def record(
         model=model,
         prompt_version=prompt_version,
         trace_id=trace_id,
+        proposed_from=proposed_from,
     )
     session.add(row)
     await session.flush()
     return row
+
+
+async def answer(
+    session: AsyncSession,
+    taxpayer_id: uuid.UUID,
+    question: str,
+    wording: Wording,
+    label: Label,
+    *,
+    by: str,
+    reason: str = "",
+    disqualifier: str | None = None,
+    engaged_under: str | None = None,
+) -> ReceiptReading:
+    """The auditor's reading of one wording, whether or not a model read it first.
+
+    Where a model's reading is held this is :func:`relabel`. Where none is -
+    no model configured, a call that failed, a wording that arrived after the
+    reading ran - it used to be nothing at all: the screen offered the wording,
+    the route answered "no reading for that wording", and the question the
+    wording fed could not be settled on this platform by anybody. A car on a
+    construction company's purchase register stayed unanswerable for as long
+    as the model did.
+
+    So the auditor's answer is recorded as a reading of its own, marked as
+    theirs from the start, and confirmed - it is their decision, and nobody
+    else's proposal stands behind it.
+    """
+    await record(session, taxpayer_id, question, wording, None, proposed_from=RoleSource.AUDITOR)
+    row = await relabel(
+        session,
+        taxpayer_id,
+        question,
+        wording.key,
+        label,
+        by=by,
+        reason=reason,
+        disqualifier=disqualifier,
+        engaged_under=engaged_under,
+    )
+    if row is None:  # recorded a line above, so only a concurrent delete reaches here
+        raise LookupError(f"the reading of {wording.key!r} vanished as it was written")
+    return row
+
+
+def find(wordings: Sequence[Wording], key: str) -> Wording | None:
+    """One wording by its key, among those a case's population actually carries.
+
+    What stops an answer being recorded against a wording the case does not
+    hold: a reading is stored for the taxpayer and read on every later case,
+    so one written against a key nothing on this file carries would be an
+    answer to a question nobody was asked.
+    """
+    return next((wording for wording in wordings if wording.key == key), None)
 
 
 async def confirm(

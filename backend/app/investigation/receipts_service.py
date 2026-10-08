@@ -339,6 +339,11 @@ async def _deposit_lines(session: AsyncSession, case_id: uuid.UUID) -> list[Bank
     return [row for row in rows if (row.deposit_amount or 0) > 0]
 
 
+async def wordings(session: AsyncSession, case_id: uuid.UUID) -> list[receipts.Wording]:
+    """Every distinct deposit wording this case's statements carry."""
+    return receipts.distinct(await _deposit_lines(session, case_id))
+
+
 async def pending(session: AsyncSession, case_id: uuid.UUID) -> int:
     """How many distinct deposit wordings are waiting on the auditor.
 

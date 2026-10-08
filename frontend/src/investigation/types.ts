@@ -473,6 +473,9 @@ export interface PendingRule {
   waitingFor: string[]
   /** False means any one of `waitingFor` would start it, not all of them. */
   needsAll: boolean
+  /** Those of `waitingFor` already attached that could not be read, keyed by
+   *  document kind, with what the reading said. A reason, not an upload. */
+  unreadable: Record<string, string>
 }
 
 /** What one rule did, including deciding it could not look. */
@@ -2735,7 +2738,7 @@ export interface ChecksView {
  * go never rendered at all.
  */
 export interface Outstanding {
-  /** DOCUMENT_KIND or READING. */
+  /** DOCUMENT_KIND, CASE_FACT or READING. */
   kind: string
   label: string
   waiting: number
@@ -2743,7 +2746,7 @@ export interface Outstanding {
   /** Where it is settled, in the words the tab bar uses for that screen. */
   settledOn: string
   /** The same place as a value, so a button can go there rather than the
-   *  sentence giving directions. RECEIVED_DOCUMENTS or READINGS. */
+   *  sentence giving directions. RECEIVED_DOCUMENTS, READINGS or CASE_DETAILS. */
   settleAt: string
   /** True only for a worksheet nobody has named. Everything else is a warning. */
   blocksTheRound: boolean

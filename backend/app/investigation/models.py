@@ -2381,6 +2381,17 @@ class ReceiptReading(Base):
     model: Mapped[str] = mapped_column(String(120), nullable=False, default="")
     prompt_version: Mapped[str] = mapped_column(String(32), nullable=False, default="")
     trace_id: Mapped[uuid.UUID | None] = mapped_column(PgUUID(as_uuid=True), nullable=True)
+    #: Who gave the first reading of this wording: a model, or the auditor where
+    #: no model reading existed - none was configured, or the call failed, or
+    #: the wording arrived after the reading ran. The account roles have carried
+    #: this since they were written; the wordings had no way to say it, so a
+    #: reading only an auditor could give was a reading nobody could give.
+    proposed_from: Mapped[RoleSource] = mapped_column(
+        SAEnum(RoleSource, name="role_source"),
+        nullable=False,
+        default=RoleSource.MODEL,
+        server_default="MODEL",
+    )
     #: Nothing counts until an auditor has said the reading is right. The
     #: comparison this feeds is a Critical-level one, and a model's reading of
     #: four thousand narratives driving it unreviewed is the thing every other

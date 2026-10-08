@@ -873,20 +873,80 @@ def apply_confirmation(mapping: Mapping, choices: dict[str, int | None]) -> Mapp
 
     A choice of ``None`` means "this file does not have that column", which is a
     legitimate answer and is recorded as such rather than left open.
+
+    A column holds one figure, and two cases used to leave it holding two. The
+    set of columns already spoken for was built here and never consulted, so:
+
+    - A column the auditor took from a field the mapper had bound was bound to
+      both. The screen says choosing it takes the column away - that is how an
+      auditor overrules the mapper - and the column was not taken away from
+      anything. The auditor's answer stands, and the field that lost its column
+      is put back as a question, because whether the file carries it somewhere
+      else is something only they can say.
+    - One column given to two fields in the same answer was bound to both. That
+      is not an answer to either, so neither is settled and both are asked
+      again, with the clash named.
+
+    Either way the mapping is left open, and an open mapping is never
+    remembered: a layout that reads one figure as an opening and a closing
+    balance would otherwise be applied, silently and at full confidence, to
+    every later file with the same headings - every client on that system.
     """
+    width = len(mapping.headers)
+    held = {b.column_index: b.field for b in mapping.bindings if b.bound and b.field not in choices}
+    # Only answers about fields this sheet has. A choice naming anything else
+    # binds nothing, so it must not take a column from a field that does.
+    known = {b.field for b in mapping.bindings}
+    givers: dict[int, list[str]] = {}
+    for name, column in choices.items():
+        if name in known and column is not None and 0 <= column < width:
+            givers.setdefault(column, []).append(name)
+    # A column changes hands only on an answer that settles it. Two fields
+    # given the same column settle neither, so the field holding it keeps it.
+    taken = {column: names[0] for column, names in givers.items() if len(names) == 1}
+
     bindings = []
-    claimed = {b.column_index for b in mapping.bindings if b.bound and b.field not in choices}
     for binding in mapping.bindings:
         if binding.field not in choices:
+            if binding.column_index in taken:
+                bindings.append(
+                    FieldBinding(
+                        field=binding.field,
+                        resolution=Resolution.AMBIGUOUS,
+                        candidates=binding.candidates,
+                        note=(
+                            f"'{mapping.headers[binding.column_index]}' was read as "
+                            f"{_readable(binding.field)} until it was given to "
+                            f"{_readable(taken[binding.column_index])}. Say which column is "
+                            f"{_readable(binding.field)}, or that this file does not carry it."
+                        ),
+                    )
+                )
+                continue
             bindings.append(binding)
             continue
         column = choices[binding.field]
-        if column is None or not 0 <= column < len(mapping.headers):
+        if column is None or not 0 <= column < width:
             bindings.append(
                 FieldBinding(
                     field=binding.field,
                     resolution=Resolution.UNRESOLVED,
                     note="The auditor confirmed this file does not carry that column.",
+                )
+            )
+            continue
+        rivals = [name for name in givers[column] if name != binding.field]
+        if rivals:
+            bindings.append(
+                FieldBinding(
+                    field=binding.field,
+                    resolution=Resolution.AMBIGUOUS,
+                    candidates=binding.candidates,
+                    note=(
+                        f"'{mapping.headers[column]}' was chosen for {_readable(binding.field)} and "
+                        f"for {_listed(rivals)}. A column holds one figure: say which it is, and "
+                        "choose another column, or none, for the rest."
+                    ),
                 )
             )
             continue
@@ -897,10 +957,13 @@ def apply_confirmation(mapping: Mapping, choices: dict[str, int | None]) -> Mapp
                 column_index=column,
                 header=mapping.headers[column],
                 confidence=1.0,
-                note="Set by the auditor.",
+                note=(
+                    f"Set by the auditor, who took it from {_readable(held[column])}."
+                    if column in held
+                    else "Set by the auditor."
+                ),
             )
         )
-        claimed.add(column)
 
     return Mapping(
         document_kind=mapping.document_kind,
@@ -919,6 +982,11 @@ def as_profile(mapping: Mapping) -> dict[str, int]:
 # --------------------------------------------------------------------- helpers
 def _readable(field_name: str) -> str:
     return field_name.replace("_", " ")
+
+
+def _listed(field_names: list[str]) -> str:
+    readable = [_readable(name) for name in field_names]
+    return readable[0] if len(readable) == 1 else f"{', '.join(readable[:-1])} and {readable[-1]}"
 
 
 def _looks_numeric(text: str) -> bool:

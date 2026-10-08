@@ -276,10 +276,17 @@ def _withdraw(
     for waiting in result.pending:
         wanted = ", ".join(kind.value.replace("_", " ").lower() for kind in waiting.waiting_for)
         joined = "all of" if waiting.needs_all else "any of"
+        # Attached and unreadable is not "no longer holds": the file is there,
+        # and what stopped the rule is that it did not read.
+        held = (
+            "which is attached but could not be read"
+            if waiting.unreadable and len(waiting.unreadable) == len(waiting.waiting_for)
+            else "which this case no longer holds"
+        )
         declined.setdefault(
             waiting.rule_id,
-            f"{waiting.rule_id} could not run: it needs {joined} {wanted}, which this case no "
-            "longer holds. The finding below stands from when it could.",
+            f"{waiting.rule_id} could not run: it needs {joined} {wanted}, {held}. "
+            "The finding below stands from when it could.",
         )
 
     for key, found in stored.items():

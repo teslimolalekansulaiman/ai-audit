@@ -129,9 +129,10 @@ export function CaseWorkspace({ auditCase, tab, onSelectTab, onCaseChanged }: Ca
             onSelectTab={onSelectTab}
             pinnedRound={pinnedRound}
             onPinRound={setPinnedRound}
+            onOpenCaseDetails={() => onSelectTab('details')}
           />
         ) : tab === 'details' ? (
-          <DetailsTab auditCase={auditCase} />
+          <DetailsTab auditCase={auditCase} onCaseChanged={onCaseChanged} />
         ) : (
           <StatusTab
             auditCase={auditCase}

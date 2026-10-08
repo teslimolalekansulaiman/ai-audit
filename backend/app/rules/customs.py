@@ -68,6 +68,7 @@ from .registry import (
     RuleContext,
     RuleOutcome,
     RuleSpec,
+    Subject,
     concentrated,
     not_run,
     passed,
@@ -1200,6 +1201,7 @@ def _register(direction: Direction) -> None:
             "columns the file supplied that no field reads. Reported before any verdict about the "
             "taxpayer, because a check can only speak for the columns it had.",
             evidence_hints=(direction.document,),
+            about=Subject.FILE,
         )
     )(_structure(direction))
 

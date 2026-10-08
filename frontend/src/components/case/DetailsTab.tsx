@@ -1,8 +1,11 @@
+import { useState } from 'react'
 import { useReference } from '../../context/reference'
+import { api } from '../../lib/api'
 import { formatDate } from '../../lib/dates'
 import { formatKsaPhone, formatTin, formatVatNumber } from '../../lib/ksa'
 import type { AuditCase } from '../../types'
 import { SizeBadge, StatusBadge } from '../StatusBadge'
+import { ActivityMultiSelect } from '../form/ActivityMultiSelect'
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -24,8 +27,108 @@ function Panel({ title, children }: { title: string; children: React.ReactNode }
   )
 }
 
-export function DetailsTab({ auditCase }: { auditCase: AuditCase }) {
+/**
+ * The taxpayer's registered activities, and the one place they can be set
+ * after the case was opened.
+ *
+ * A case may open before the sector is known, and every reading is asked
+ * against it - whether a purchase was for the business, whether a receipt was
+ * for a supply it makes. Shown as plain text until the auditor chooses to
+ * change it, because it is the taxpayer's registration rather than something
+ * this case owns, and a change here reaches every case on the same taxpayer.
+ */
+function Activities({
+  auditCase,
+  onCaseChanged,
+}: {
+  auditCase: AuditCase
+  onCaseChanged: (updated: AuditCase) => void
+}) {
   const { activityLabel } = useReference()
+  const codes = auditCase.taxpayer.activityCodes
+  const [editing, setEditing] = useState(false)
+  const [chosen, setChosen] = useState<string[]>(codes)
+  const [saving, setSaving] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+
+  async function save() {
+    setSaving(true)
+    setProblem(null)
+    try {
+      onCaseChanged(await api.setActivities(auditCase.id, chosen))
+      setEditing(false)
+    } catch (cause) {
+      setProblem(cause instanceof Error ? cause.message : 'Could not record the activities.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (!editing) {
+    return (
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        {codes.length ? (
+          <ul className="space-y-1">
+            {codes.map((code) => (
+              <li key={code}>{activityLabel(code)}</li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-amber-800">
+            Not recorded. Every reading of a purchase or a receipt is asked against the business
+            activity, so they are being asked of a business with no trade.
+          </p>
+        )}
+        <button
+          type="button"
+          onClick={() => {
+            setChosen(codes)
+            setEditing(true)
+          }}
+          className="shrink-0 rounded-lg px-2.5 py-1 text-xs font-medium text-brand-700 ring-1 ring-inset ring-slate-200 transition hover:bg-slate-50"
+        >
+          {codes.length ? 'Change' : 'Record activity'}
+        </button>
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-2">
+      <ActivityMultiSelect id="case-details-activities" selected={chosen} onChange={setChosen} />
+      <p className="text-xs text-slate-500">
+        This is the taxpayer&apos;s registration, so the change applies to every case on this taxpayer.
+      </p>
+      {problem ? <p className="text-xs text-rose-700">{problem}</p> : null}
+      <div className="flex gap-2">
+        <button
+          type="button"
+          onClick={() => void save()}
+          disabled={saving}
+          className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-slate-700 disabled:opacity-40"
+        >
+          {saving ? 'Saving…' : 'Save'}
+        </button>
+        <button
+          type="button"
+          onClick={() => setEditing(false)}
+          disabled={saving}
+          className="rounded-lg px-3 py-1.5 text-xs font-medium text-slate-600 ring-1 ring-inset ring-slate-200 transition hover:bg-slate-50"
+        >
+          Cancel
+        </button>
+      </div>
+    </div>
+  )
+}
+
+export function DetailsTab({
+  auditCase,
+  onCaseChanged,
+}: {
+  auditCase: AuditCase
+  onCaseChanged: (updated: AuditCase) => void
+}) {
   const { taxpayer, team } = auditCase
 
   return (
@@ -47,11 +150,7 @@ export function DetailsTab({ auditCase }: { auditCase: AuditCase }) {
         <Row label="Email">{taxpayer.email}</Row>
         <Row label="Contact address">{taxpayer.contactAddress}</Row>
         <Row label="Economic activities">
-          <ul className="space-y-1">
-            {taxpayer.activityCodes.map((code) => (
-              <li key={code}>{activityLabel(code)}</li>
-            ))}
-          </ul>
+          <Activities auditCase={auditCase} onCaseChanged={onCaseChanged} />
         </Row>
       </Panel>
 

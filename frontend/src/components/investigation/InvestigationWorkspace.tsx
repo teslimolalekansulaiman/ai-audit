@@ -51,6 +51,12 @@ interface Props {
    */
   pinnedRound: number | null
   onPinRound: (round: number | null) => void
+  /**
+   * The way to the case's own details, which sit outside the investigation.
+   * A queue settled there - the taxpayer's business activity - is otherwise a
+   * direction the dialog could only give in words.
+   */
+  onOpenCaseDetails?: () => void
 }
 
 /**
@@ -72,7 +78,7 @@ interface Props {
  * its own selector made that a thing to remember.
  */
 export function InvestigationWorkspace({
-  caseId, auditPeriod, tab, onSelectTab, pinnedRound, onPinRound,
+  caseId, auditPeriod, tab, onSelectTab, pinnedRound, onPinRound, onOpenCaseDetails,
 }: Props) {
   const [summary, setSummary] = useState<InvestigationSummary | null>(null)
   const [outcome, setOutcome] = useState<OutcomeView | null>(null)
@@ -134,11 +140,13 @@ export function InvestigationWorkspace({
     } else if (where === 'READINGS') {
       onSelectTab('documents')
       setDocumentSection('readings')
+    } else if (where === 'CASE_DETAILS' && onOpenCaseDetails) {
+      onOpenCaseDetails()
     } else {
       return
     }
     setPending(null)
-  }, [onSelectTab])
+  }, [onSelectTab, onOpenCaseDetails])
 
   /**
    * Where a finished review goes when it has nothing to ask the taxpayer.
