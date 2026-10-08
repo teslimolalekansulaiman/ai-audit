@@ -17,8 +17,9 @@ from datetime import date
 from decimal import Decimal
 
 from ..domain.documents import DocumentKind
-from ..domain.money import quantise, total
+from ..domain.money import money, quantise, total
 from .canonical import schema_for
+from .hierarchy import totals
 from .mapper import Mapping, Resolution
 from .preamble import Preamble
 from .tabular import ParsedTable, SkippedRow, parse_table
@@ -220,7 +221,7 @@ class ParsedTrialBalance:
 
 # ---------------------------------------------------------------------- parsing
 def parse_bank_statement(
-    data: bytes, sheet_name: str | None = None, *, profile: dict[str, int] | None = None
+    data: bytes, sheet_name: str | None = None, *, profile: dict[str, int | None] | None = None
 ) -> ParsedStatement:
     table = parse_table(data, DocumentKind.BANK_STATEMENT, sheet_name, profile=profile)
     if not table.ok:
@@ -271,7 +272,7 @@ def parse_bank_statement(
 
 
 def parse_trial_balance(
-    data: bytes, sheet_name: str | None = None, *, profile: dict[str, int] | None = None
+    data: bytes, sheet_name: str | None = None, *, profile: dict[str, int | None] | None = None
 ) -> ParsedTrialBalance:
     table = parse_table(data, DocumentKind.TRIAL_BALANCE, sheet_name, profile=profile)
     if not table.ok:
@@ -287,6 +288,7 @@ def parse_trial_balance(
         )
 
     bound = frozenset(binding.field for binding in table.mapping.bindings if binding.bound)
+    named = {} if "gl_account_code" in bound else _identities(table)
     accounts = []
     for record in table.rows:
         opening_debit, opening_credit = _split_balance(record, "opening")
@@ -295,7 +297,7 @@ def parse_trial_balance(
         accounts.append(
             LedgerAccount(
                 row_number=record.row_number,
-                gl_account_code=record.get("gl_account_code"),
+                gl_account_code=record.get("gl_account_code") or named.get(record.row_number),
                 account_name=record.get("account_name"),
                 account_type=record.get("account_type"),
                 opening_debit=opening_debit,
@@ -308,19 +310,73 @@ def parse_trial_balance(
                 raw=dict(record.raw),
             )
         )
+    # An all-levels export carries each heading account as the sum of the
+    # accounts beneath it, and those accounts too. Read through the leaves, so
+    # nothing is counted once per level it sits under. See hierarchy.
+    summed = totals(accounts)
+    accounts = [account for account in accounts if account.row_number not in summed]
+    set_aside = [
+        SkippedRow(
+            row,
+            f"The total of account(s) {', '.join(codes)} beneath it on this sheet - an export "
+            "listing every level of the chart. Read through those accounts rather than counted "
+            "a second time.",
+        )
+        for row, codes in sorted(summed.items())
+    ]
     return ParsedTrialBalance(
         kind=DocumentKind.TRIAL_BALANCE,
         sheet_name=table.sheet_name,
         header_row=table.mapping.header_row,
         mapping=table.mapping,
         accounts=accounts,
-        skipped=list(table.skipped),
+        skipped=list(table.skipped) + set_aside,
         second_table_row=table.second_table_row,
         missing_fields=_unbound(table),
         unmapped_columns=table.unmapped_columns,
         stated_totals=dict(table.stated_totals),
         stated_totals_row=table.stated_totals_row,
     )
+
+
+def _identities(table: ParsedTable) -> dict[int, str]:
+    """Each account's identity from the file's own words, where it carries no codes.
+
+    The name, where every name on the sheet is different. Where names repeat -
+    eight lines called "CWIP", one per kind of project cost - the name alone
+    would make eight accounts one, and the classification remembered against
+    it would land on all of them. Then the name is qualified by another column
+    the file wrote on the row: the leftmost one no field reads that tells every
+    row apart, "Interest expense / CWIP" beside "Bank Charges / CWIP". Nothing
+    is composed beyond the file's own text, and where no column tells the rows
+    apart the qualifier that tells most of them apart is used and the repeats
+    are left for the identity check to report.
+    """
+    names = {record.row_number: str(record.get("account_name") or "").strip() for record in table.rows}
+    if len(set(names.values())) == len(names):
+        return {row: name for row, name in names.items() if name}
+
+    columns = sorted({index for record in table.rows for index in record.unread})
+    best: tuple[int, dict[int, str]] | None = None
+    for index in columns:
+        cells = {record.row_number: record.unread.get(index, "") for record in table.rows}
+        if all(_looks_like_figure(cell) for cell in cells.values() if cell):
+            continue
+        composed = {
+            row: f"{cells[row]} / {name}" if cells[row] and cells[row] != name else name
+            for row, name in names.items()
+        }
+        repeats = len(composed) - len(set(composed.values()))
+        if best is None or repeats < best[0]:
+            best = (repeats, composed)
+        if repeats == 0:
+            break
+    chosen = best[1] if best is not None else names
+    return {row: identity for row, identity in chosen.items() if identity}
+
+
+def _looks_like_figure(cell: str) -> bool:
+    return money(cell) is not None
 
 
 # --------------------------------------------------------------------- helpers

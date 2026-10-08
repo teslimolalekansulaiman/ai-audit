@@ -234,8 +234,12 @@ class LedgerAccountView:
 
     @property
     def reference(self) -> str:
-        parts = [self.gl_account_code or "", self.account_name or ""]
-        return " ".join(p for p in parts if p).strip() or f"row {self.row_number}"
+        code, name = (self.gl_account_code or "").strip(), (self.account_name or "").strip()
+        # A chart with no codes identifies an account by its own words, name
+        # last - and the name is not worth saying twice.
+        if name and (code == name or code.endswith(f" / {name}")):
+            return code
+        return " ".join(p for p in (code, name) if p) or f"row {self.row_number}"
 
     @property
     def period_movement(self) -> Decimal:
@@ -471,6 +475,11 @@ class CustomsLineView:
     #: same as nothing having been paid.
     customs_duty: Decimal | None
     import_vat: Decimal | None
+    #: Imports only: the VAT due on the declaration, where the file states it.
+    expected_vat: Decimal | None = None
+    #: Whether ``customs_value`` was derived from the expected VAT at the
+    #: standard rate, the file stating no value.
+    value_derived: bool = False
 
     @property
     def reference(self) -> str:

@@ -984,6 +984,23 @@ function PackCard({
                     <TrashIcon className="h-3.5 w-3.5" />
                   </button>
                 </div>
+                {/* Two sheets under one kind are one population, and nothing in
+                    the columns says whether that is a quarter sent a month to a
+                    tab or a register with a listing beside it. Sharing no
+                    treatment is what the second looks like, so it is said here,
+                    on the sheet, before a round reads it as one. */}
+                {sheet.treatmentsApart.length > 0 ? (
+                  <p className="mt-1 text-[11px] text-amber-700">
+                    Shares no treatment with the other sheets here: it carries{' '}
+                    {sheet.treatmentsApart.map((treatment, index) => (
+                      <span key={treatment}>
+                        {index > 0 ? ', ' : ''}"<bdi>{treatment}</bdi>"
+                      </span>
+                    ))}
+                    {sheet.treatmentsApartMore > 0 ? ` and ${sheet.treatmentsApartMore} more` : ''}. It
+                    is read into one population with them; if it is a listing of its own, choose that type.
+                  </p>
+                ) : null}
               </li>
             ))}
           </ul>

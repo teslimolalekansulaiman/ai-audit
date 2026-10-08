@@ -368,6 +368,17 @@ def _against_the_return(direction: Direction) -> Callable[[RuleContext], RuleOut
 
         exceptions: list[ExceptionRecord] = []
         metrics = {"declarations": str(len(view.lines))}
+        # The box is the tax paid at customs. A declaration whose register says
+        # tax was due and none was collected was deferred to the return, and is
+        # set against the reverse-charge box by the comparison of regimes - here
+        # it would read as value the customs box failed to declare.
+        deferred = [line for line in view.lines if _deferred(line)]
+        total_value, total_vat = view.total_value, view.total_vat
+        if deferred:
+            paid = [line for line in view.lines if line not in deferred]
+            total_value = quantise(sum((line.customs_value or ZERO for line in paid), ZERO))
+            total_vat = quantise(sum((line.import_vat or ZERO for line in paid), ZERO))
+            metrics["deferred_to_the_return"] = str(len(deferred))
 
         def compare(label: str, box: Decimal | None, register: Decimal, absent: str | None) -> None:
             if box is None:
@@ -395,23 +406,28 @@ def _against_the_return(direction: Direction) -> Callable[[RuleContext], RuleOut
                 )
             )
 
-        compare("value", stated_value, view.total_value, None)
+        compare("value", stated_value, total_value, None)
         if direction.box_has_vat:
             compare(
                 "vat",
                 stated_vat,
-                view.total_vat,
+                total_vat,
                 "The register carries no VAT column, so its total is not evidence of nothing paid."
                 if "import_vat" in (view.missing_fields or ())
                 else None,
             )
 
         if not exceptions:
-            return passed(
-                f"What the return declares as {direction.box_label} agrees with the register.",
-                evaluated=len(view.lines),
-                **metrics,
-            )
+            said = f"What the return declares as {direction.box_label} agrees with the register"
+            if deferred:
+                # Said, because the agreement is with fewer declarations than the
+                # register holds - possibly none of them.
+                said += (
+                    f"'s {len(view.lines) - len(deferred)} declaration(s) on which tax was paid at the "
+                    f"border; {len(deferred)} deferred to the return are compared with the "
+                    "reverse-charge box instead"
+                )
+            return passed(f"{said}.", evaluated=len(view.lines), **metrics)
         return RuleOutcome(
             RuleStatus.EXCEPTION,
             f"{len(exceptions)} of the {direction.noun} figures on the return are not supported by "
@@ -1057,8 +1073,23 @@ def _import_vat_floor(ctx: RuleContext) -> RuleOutcome:
     view, declined = _view(ctx, IMPORTS)
     if declined is not None:
         return declined
-    testable = [line for line in view.lines if line.import_vat is not None and line.customs_value is not None]
+    # A value the file did not state was worked out from the VAT due, at the
+    # standard rate. Testing that VAT against it is the same division run
+    # backwards: it can only ever agree, or - set against the VAT collected on a
+    # deferred import - report the whole deferral as a shortfall. Neither is a
+    # test, so those declarations are left out and counted.
+    derived = [line for line in view.lines if line.value_derived]
+    testable = [
+        line
+        for line in view.lines
+        if _vat_due(line) is not None and line.customs_value is not None and line not in derived
+    ]
     if not testable:
+        if derived:
+            return not_run(
+                f"{len(derived)} declaration(s) state no customs value; the value used for them was "
+                "derived from the VAT due, so that VAT cannot be tested against it."
+            )
         return not_run(
             "This register states no VAT against a customs value, so what was paid at the "
             "border cannot be tested from it."
@@ -1069,20 +1100,24 @@ def _import_vat_floor(ctx: RuleContext) -> RuleOutcome:
     shortfall = ZERO
     for line in testable:
         floor = quantise((line.customs_value or ZERO) * rate)
-        difference = quantise(floor - (line.import_vat or ZERO))
+        stated = _vat_due(line) or ZERO
+        difference = quantise(floor - stated)
         if difference <= ZERO or ctx.tolerance.within_line(difference):
             continue
         shortfall += difference
+        computed = {
+            "customs_value": str(line.customs_value),
+            "import_vat_stated": str(line.import_vat),
+            "standard_rate": f"{rate:.2%}",
+            "vat_on_value_alone": str(floor),
+            "shortfall": str(difference),
+        }
+        if line.expected_vat is not None:
+            computed["vat_due_stated"] = str(line.expected_vat)
         exceptions.append(
             ExceptionRecord(
                 reference=line.reference,
-                computed={
-                    "customs_value": str(line.customs_value),
-                    "import_vat_stated": str(line.import_vat),
-                    "standard_rate": f"{rate:.2%}",
-                    "vat_on_value_alone": str(floor),
-                    "shortfall": str(difference),
-                },
+                computed=computed,
                 amount=line.customs_value,
                 vat_impact=difference,
                 row_id=line.row_id,
@@ -1093,6 +1128,7 @@ def _import_vat_floor(ctx: RuleContext) -> RuleOutcome:
     scope = {
         "declarations_tested": str(len(testable)),
         "declarations_held": str(len(view.lines)),
+        "declarations_with_a_derived_value": str(len(derived)),
         "standard_rate": f"{rate:.2%}",
     }
     if not exceptions:
@@ -1111,6 +1147,23 @@ def _import_vat_floor(ctx: RuleContext) -> RuleOutcome:
         vat_impact=shortfall,
         metrics={**scope, "shortfall": str(shortfall)},
     )
+
+
+def _vat_due(line: CustomsLineView) -> Decimal | None:
+    """The VAT a declaration was liable to: what was due where the file says,
+    else what was collected.
+
+    Deferral moves when the tax is paid, not how much of it there is. Set
+    against the VAT collected, a deferred import reads as short by every riyal
+    of it; the figure that can be wrong at the border is the one that was due.
+    """
+    return line.expected_vat if line.expected_vat is not None else line.import_vat
+
+
+def _deferred(line: CustomsLineView) -> bool:
+    """Nothing collected at the border on a declaration that had tax due."""
+    due = line.expected_vat
+    return line.import_vat is not None and line.import_vat == ZERO and due is not None and due > ZERO
 
 
 # --------------------------------------------- imports only: what states no tax
@@ -1137,7 +1190,15 @@ def _no_vat_stated(ctx: RuleContext) -> RuleOutcome:
             "tax was charged at the border."
         )
 
-    zero_rated = [line for line in view.lines if line.import_vat is not None and line.import_vat == ZERO]
+    # A declaration that collected nothing on tax that was due is not a
+    # declaration that carried none: the tax went to the return, and the
+    # comparison of deferred imports with box 9 is where it is tested.
+    deferred = [line for line in view.lines if _deferred(line)]
+    zero_rated = [
+        line
+        for line in view.lines
+        if line.import_vat is not None and line.import_vat == ZERO and line not in deferred
+    ]
     silent = [line for line in view.lines if line.import_vat is None]
     value = quantise(sum((line.customs_value or ZERO for line in (*zero_rated, *silent)), ZERO))
     total = quantise(sum((line.customs_value or ZERO for line in view.lines), ZERO))
@@ -1145,15 +1206,18 @@ def _no_vat_stated(ctx: RuleContext) -> RuleOutcome:
         "declarations": str(len(view.lines)),
         "stating_zero_vat": str(len(zero_rated)),
         "stating_no_vat_figure": str(len(silent)),
+        "deferred_to_the_return": str(len(deferred)),
         "value_carrying_no_tax": str(value),
         "value_declared": str(total),
     }
     if not zero_rated and not silent:
-        return passed(
-            f"Every one of {len(view.lines)} declaration(s) states VAT charged at the border.",
-            evaluated=len(view.lines),
-            **metrics,
-        )
+        said = f"Every one of {len(view.lines)} declaration(s) states VAT charged at the border"
+        if deferred:
+            said += (
+                f", or VAT due and deferred to the return - {len(deferred)} of them, whose tax the "
+                "return has to carry"
+            )
+        return passed(f"{said}.", evaluated=len(view.lines), **metrics)
     share = quantise(value / total * 100) if total else ZERO
     return RuleOutcome(
         RuleStatus.WARNING,

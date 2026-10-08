@@ -229,6 +229,8 @@ class _Regime:
     #: Declarations that state no VAT figure, so neither regime can claim them.
     unstated: int
     unstated_value: Decimal
+    #: Of this regime's lines, those whose value was derived rather than stated.
+    derived: int = 0
 
 
 def _regimes(imports: CustomsView) -> tuple[_Regime, _Regime] | None:
@@ -243,7 +245,14 @@ def _regimes(imports: CustomsView) -> tuple[_Regime, _Regime] | None:
         return None
 
     paid = [line for line in imports.lines if (line.import_vat or ZERO) > ZERO]
-    deferred = [line for line in imports.lines if line.import_vat == ZERO]
+    # Nothing collected is a deferral only where something was due. A file
+    # stating the tax due as nil is saying the goods bore none, and reading
+    # that as deferred would put them against the reverse-charge box.
+    deferred = [
+        line
+        for line in imports.lines
+        if line.import_vat == ZERO and (line.expected_vat is None or line.expected_vat > ZERO)
+    ]
     unstated = [line for line in imports.lines if line.import_vat is None]
     unstated_value = _sum(line.customs_value for line in unstated)
 
@@ -254,6 +263,7 @@ def _regimes(imports: CustomsView) -> tuple[_Regime, _Regime] | None:
             lines=len(lines),
             unstated=len(unstated),
             unstated_value=unstated_value,
+            derived=sum(1 for line in lines if getattr(line, "value_derived", False)),
         )
 
     return regime(paid), regime(deferred)
@@ -285,6 +295,12 @@ def _regime_bridge(
             f"Import register, {regime.lines} declaration line(s) on which the border "
             f"{'collected' if kind is ReconciliationKind.IMPORTS_PAID_VS_RETURN else 'collected no'} "
             f"tax, sum of the value customs assessed"
+            + (
+                f" - {regime.derived} of them stating no value, theirs derived from the VAT due "
+                "at the standard rate"
+                if regime.derived
+                else ""
+            )
         ),
     )
     if regime.duty:

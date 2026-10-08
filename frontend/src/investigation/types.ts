@@ -45,6 +45,9 @@ export interface PackSheet {
   confirmed: boolean; confirmedBy: string
   consistency: SheetConsistency | Record<string, never>
   overrideReason: string
+  /** Treatments only this sheet carries, where it shares none with the other
+   *  sheets read into the same population. Says so; says nothing of what it is. */
+  treatmentsApart: string[]; treatmentsApartMore: number
 }
 
 /** What the sheet's own columns say about the kind chosen for it. */
@@ -359,7 +362,7 @@ export interface MappingCandidate {
 /** What became of one canonical field on one sheet. */
 export interface FieldBinding {
   field: string
-  resolution: 'MATCHED' | 'PROFILE' | 'CONFIRMED' | 'AMBIGUOUS' | 'UNRESOLVED' | 'NOT_NEEDED'
+  resolution: 'MATCHED' | 'PROFILE' | 'CONFIRMED' | 'PROVED' | 'AMBIGUOUS' | 'UNRESOLVED' | 'NOT_NEEDED'
   columnIndex: number | null
   header: string
   confidence: number

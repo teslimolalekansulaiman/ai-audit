@@ -26,6 +26,14 @@ contain the right words. A title is written once and a column repeats; a box is
 a label with a figure or two beside it and an invoice line is seventeen
 columns. Both tests are shape, and shape is what a taxpayer cannot word their
 way around.
+
+What a column says on every line is a different matter, and is now read as
+what it is - content, not a title. A sheet whose every line is reverse-charged
+is a population of reverse charges; it may be the listing, or a purchase
+register for a period in which every purchase came from abroad, and the sheet
+cannot say which. So it is no longer read confidently as the register: both
+readings are put to the auditor. A few marked lines among standard ones still
+move nothing.
 """
 
 from __future__ import annotations
@@ -108,15 +116,27 @@ RETURN = [
 
 
 class TestATreatmentColumnIsNotATitle:
-    @pytest.mark.parametrize(
-        "code", [REVERSE_CHARGE, EXEMPT, STANDARD], ids=["reverse", "exempt", "standard"]
-    )
     @pytest.mark.parametrize("lines", [1, 20], ids=["one line", "twenty lines"])
-    def test_a_listing_reads_as_the_register_it_is_shaped_like(self, code, lines):
-        """Whatever its tax-rate code quotes, and however few lines it has."""
-        found = classify_sheet("Sheet1", sheet(code, lines))
+    def test_a_listing_reads_as_the_register_it_is_shaped_like(self, lines):
+        """Whatever box its tax-rate code quotes, and however few lines it has."""
+        found = classify_sheet("Sheet1", sheet(STANDARD, lines))
 
         assert found.kind is DocumentKind.PURCHASE_REGISTER, found.reason
+
+    @pytest.mark.parametrize(
+        ("code", "listing"),
+        [(REVERSE_CHARGE, DocumentKind.REVERSE_CHARGE_PURCHASES), (EXEMPT, DocumentKind.EXEMPT_PURCHASES)],
+        ids=["reverse", "exempt"],
+    )
+    @pytest.mark.parametrize("lines", [1, 20], ids=["one line", "twenty lines"])
+    def test_one_listing_s_treatment_on_every_line_is_put_to_the_auditor(self, code, listing, lines):
+        """Not the register on its own any more, and not the listing either: the
+        sheet cannot say which, so the auditor is asked, and told why."""
+        found = classify_sheet("Sheet1", sheet(code, lines))
+
+        assert found.kind is None, found.reason
+        assert listing in {kind for kind, _ in found.alternatives}
+        assert f'every line\'s treatment reads "{code}"' in found.reason
 
     def test_the_word_in_a_data_cell_no_longer_names_the_direction(self):
         """ "Imports subject to VAT..." is a treatment, not a sheet called
@@ -124,7 +144,8 @@ class TestATreatmentColumnIsNotATitle:
         found = classify_sheet("Sheet1", sheet(REVERSE_CHARGE, 20))
 
         assert found.kind is not DocumentKind.TAXPAYER_IMPORTS
-        assert "imports" not in (found.reason or "")
+        assert DocumentKind.TAXPAYER_IMPORTS not in {kind for kind, _ in found.alternatives}
+        assert 'titled "imports"' not in (found.reason or "")
 
     @pytest.mark.parametrize("code", [REVERSE_CHARGE, EXEMPT], ids=["reverse", "exempt"])
     def test_a_few_marked_lines_do_not_reclassify_the_register_they_sit_in(self, code):
@@ -137,11 +158,11 @@ class TestATreatmentColumnIsNotATitle:
 
     def test_a_tab_somebody_named_is_still_read(self):
         """What a title always was. Removing the data rows from it does not
-        remove the sheet name, and a sheet called by its population still
-        offers that population."""
+        remove the sheet name, and a sheet called by its population is read as
+        that population - its name and every line of it say the same thing."""
         found = classify_sheet("Exempt Purchases", sheet(EXEMPT, 20))
 
-        assert found.kind is None, found.reason
+        assert found.kind is DocumentKind.EXEMPT_PURCHASES, found.reason
         assert "exempt purchases" in (found.reason or "")
 
     def test_a_block_above_the_table_is_still_a_title(self):

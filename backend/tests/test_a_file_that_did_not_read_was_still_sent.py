@@ -136,17 +136,18 @@ XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
 def _deposits_listing() -> bytes:
-    """A list of deposits with an amount and a description and no date.
+    """A list of what the deposits were, with no amounts at all.
 
-    Not a bank statement the engine can read today - a statement is a dated
-    record - and that is the point: it is attached, and it did not read.
+    Not a bank statement the engine can read - it can read one with no dates
+    now, but not one with no money in it - and that is the point: it is
+    attached, and it did not read.
     """
     book = Workbook()
     book.remove(book.active)
     sheet = book.create_sheet("Bank Deposits")
-    sheet.append(["Amount", "Description"])
-    sheet.append([88695.65, "Tax refund"])
-    sheet.append([1550000, "Owner transfer"])
+    sheet.append(["Description", "Notes"])
+    sheet.append(["Tax refund", "April"])
+    sheet.append(["Owner transfer", "June"])
     buffer = BytesIO()
     book.save(buffer)
     return buffer.getvalue()

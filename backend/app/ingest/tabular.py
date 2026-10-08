@@ -27,7 +27,15 @@ from typing import Any
 from ..domain.documents import DocumentKind
 from ..domain.money import money, quantise
 from .canonical import CanonicalField, FieldType, mappable_fields
-from .mapper import HEADER_FLOOR, Mapping, find_header_row, header_at, header_score, map_headers
+from .mapper import (
+    HEADER_FLOOR,
+    ColumnShape,
+    Mapping,
+    find_header_row,
+    header_at,
+    header_score,
+    map_headers,
+)
 from .preamble import Preamble
 from .preamble import read as read_preamble
 from .workbook import is_blank_row, read_sheet, to_date, to_text
@@ -59,6 +67,10 @@ class TableRow:
     row_number: int
     values: dict[str, Any] = field(default_factory=dict)
     raw: dict[str, str] = field(default_factory=dict)
+    #: What the row carried in columns no field reads, by column index. Kept
+    #: for the reader that has to build something from the file's own words -
+    #: a trial balance with no codes identifies its accounts from them.
+    unread: dict[int, str] = field(default_factory=dict)
 
     def get(self, column: str) -> Any:
         return self.values.get(column)
@@ -121,7 +133,7 @@ def parse_table(
     kind: DocumentKind,
     sheet_name: str | None = None,
     *,
-    profile: dict[str, int] | None = None,
+    profile: dict[str, int | None] | None = None,
 ) -> ParsedTable:
     """Reads one sheet of one document type. Never raises for bad content."""
     sheet, rows = read_sheet(data, sheet_name)
@@ -149,7 +161,7 @@ def parse_rows(
     kind: DocumentKind,
     *,
     sheet_name: str = "",
-    profile: dict[str, int] | None = None,
+    profile: dict[str, int | None] | None = None,
 ) -> ParsedTable:
     """The parse, from rows already read. Split out so a caller that has the
     sheet in hand - the confirmation flow, a re-parse after a mapping changed -
@@ -170,13 +182,24 @@ def parse_rows(
     # groups its columns. Read a row at a time, six figure columns headed
     # "debit / credit / debit / credit / debit / credit" say nothing about which
     # is the opening balance and which the movement.
+    body = rows[header_index + 1 :]
+    own_header = _header_words(rows, header_index)
+    contents = _table_body(rows, header_index, kind, own_header)
+    filled, shapes = _filled_columns(body), column_shapes(contents)
     mapping = map_headers(
         header_at(rows, header_index, kind),
         kind,
         header_row=header_index,
         profile=profile,
-        filled=_filled_columns(rows[header_index + 1 :]),
+        filled=filled,
+        shapes=shapes,
     )
+    if kind is DocumentKind.TRIAL_BALANCE:
+        # Three bare debit/credit pairs say nothing in their headings about
+        # which tier is which, and the file's arithmetic does. See tiers.
+        from .tiers import bind as bind_tiers
+
+        mapping = bind_tiers(mapping, contents, filled=filled, shapes=shapes)
     failure = mapping.failure()
     if failure is not None:
         return ParsedTable(kind=kind, sheet_name=sheet_name, mapping=mapping, error=failure)
@@ -191,13 +214,13 @@ def parse_rows(
 
     identity = _identity_fields(kind)
     money_fields = [f.name for f in schema.values() if f.type is FieldType.MONEY]
+    bound_columns = set(columns.values())
 
     parsed: list[TableRow] = []
     skipped: list[SkippedRow] = []
     stated_totals: dict[str, Decimal] = {}
     stated_row: int | None = None
     second_table: int | None = None
-    own_header = _header_words(rows, header_index)
 
     for offset, row in enumerate(rows[header_index + 1 :], start=header_index + 2):
         if is_blank_row(row):
@@ -257,8 +280,13 @@ def parse_rows(
                 continue
             values[canonical.column] = _coerce(cell, canonical)
             raw[name] = str(cell).strip()
+        unread = {
+            index: str(cell).strip()
+            for index, cell in enumerate(row)
+            if index not in bound_columns and cell is not None and str(cell).strip()
+        }
 
-        parsed.append(TableRow(row_number=offset, values=values, raw=raw))
+        parsed.append(TableRow(row_number=offset, values=values, raw=raw, unread=unread))
 
     if second_table is not None:
         # Named one by one rather than counted, because the auditor's question
@@ -479,6 +507,86 @@ def _filled_columns(body: list[list[object]]) -> frozenset[int]:
             if index not in found and cell is not None and str(cell).strip():
                 found.add(index)
     return frozenset(found)
+
+
+def _table_body(
+    rows: list[list[object]], header_index: int, kind: DocumentKind, own_header: tuple[str, ...]
+) -> list[list[object]]:
+    """The rows of this table and no other, for reading what its columns hold.
+
+    Stops where a second table begins - a row of words that reads as a header
+    of its own - and leaves out the header repeated down the page. Either kept
+    in would have a column read as holding words that sit in it only because
+    another table's rows run on beneath. Only a row with no figure in it is
+    tested, which is the same guard the reading below uses and what keeps
+    this to a handful of rows on any real sheet.
+    """
+    found: list[list[object]] = []
+    for index in range(header_index + 1, len(rows)):
+        row = rows[index]
+        if is_blank_row(row):
+            continue
+        words = _header_words(rows, index)
+        if own_header and words == own_header:
+            continue
+        figures = any(money(cell) is not None for cell in row if cell is not None and str(cell).strip())
+        if not figures and header_score(rows, index, kind) >= HEADER_FLOOR:
+            break
+        found.append(row)
+        if len(found) >= _SHAPE_ROWS:
+            break
+    return found
+
+
+#: Rows read to see what a column holds. Enough to see its shape; a column is
+#: not re-read to the end of a forty-thousand-line register to learn it holds
+#: amounts.
+_SHAPE_ROWS = 500
+
+
+#: A dash where a figure would be: the zero of an accounting export.
+_DASH = re.compile(r"^[-\u2012\u2013\u2014\u2212]+$")
+#: Below this a whole number reads as a code rather than an amount.
+_SMALL = Decimal("1000")
+
+
+def column_shapes(body: list[list[object]]) -> dict[int, ColumnShape]:
+    """What each column's cells look like, by counting them.
+
+    Counted with the parsers the rows will be read with, so a column the mapper
+    is told holds numbers is one the parse would read numbers out of. A dash
+    counts as a number: it is how an accounting export writes nil, and a debit
+    column that is mostly dashes is still a debit column.
+    """
+    counts: dict[int, list[int]] = {}
+    seen: dict[int, set[str]] = {}
+    for row in body[:_SHAPE_ROWS]:
+        for index, cell in enumerate(row):
+            if cell is None or (isinstance(cell, str) and not cell.strip()):
+                continue
+            tally = counts.setdefault(index, [0, 0, 0, 0, 0])
+            tally[0] += 1
+            figure = Decimal(0) if _DASH.match(str(cell).strip()) else money(cell)
+            if figure is not None or to_rate(cell) is not None:
+                tally[1] += 1
+                if figure is not None and figure == figure.to_integral_value() and abs(figure) < _SMALL:
+                    tally[2] += 1
+            if to_flag(cell) is not None:
+                tally[3] += 1
+            if figure is None and to_date(cell) is not None:
+                tally[4] += 1
+            seen.setdefault(index, set()).add(" ".join(str(cell).split()).casefold())
+    return {
+        index: ColumnShape(
+            filled=filled,
+            numbers=numbers,
+            small_whole=small_whole,
+            flags=flags,
+            dates=dates,
+            distinct=len(seen.get(index, ())),
+        )
+        for index, (filled, numbers, small_whole, flags, dates) in counts.items()
+    }
 
 
 def _identity_fields(kind: DocumentKind) -> tuple[str, ...]:

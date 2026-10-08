@@ -327,6 +327,8 @@ async def _build_views(
                         line.customs_value,
                         line.customs_duty,
                         line.import_vat,
+                        expected_vat=line.expected_vat,
+                        value_derived=line.value_derived,
                     )
                     for line in declarations
                 ],

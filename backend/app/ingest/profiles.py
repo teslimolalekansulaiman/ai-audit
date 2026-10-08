@@ -93,7 +93,7 @@ async def remember(
     return profile
 
 
-def _valid_bindings(profile: MappingProfile, width: int) -> dict[str, int]:
+def _valid_bindings(profile: MappingProfile, width: int) -> dict[str, int | None]:
     """The profile's bindings, dropping any that no longer fit the sheet.
 
     A stored profile matched this exact header row, so a column index outside
@@ -107,14 +107,16 @@ def _valid_bindings(profile: MappingProfile, width: int) -> dict[str, int]:
     would read the figure twice on every later file with the same headings.
     Those fields go back to the mapper, and to the auditor if it cannot settle
     them; the rest of the profile still applies.
+
+    A field stored against no column is the auditor's "not in this file", and
+    is kept: it is an answer about these headings like any other.
     """
-    fitting = {
-        name: index
-        for name, index in (profile.bindings or {}).items()
-        if isinstance(index, int) and 0 <= index < width
-    }
+    stored = profile.bindings or {}
+    fitting = {name: index for name, index in stored.items() if isinstance(index, int) and 0 <= index < width}
     uses = Counter(fitting.values())
-    return {name: index for name, index in fitting.items() if uses[index] == 1}
+    kept: dict[str, int | None] = {name: None for name, index in stored.items() if index is None}
+    kept.update({name: index for name, index in fitting.items() if uses[index] == 1})
+    return kept
 
 
 def _describe(mapping: Mapping) -> str:

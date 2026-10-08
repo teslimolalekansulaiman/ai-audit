@@ -213,6 +213,12 @@ class PackSheetOut(Model):
     #: with the reason and, where it contradicts, what it reads as instead.
     consistency: dict = {}
     override_reason: str = ""
+    #: Treatments this sheet carries that no other sheet under the same kind
+    #: does, where it shares none of theirs. Read into one population all the
+    #: same - this says so, and says nothing about what the sheet is.
+    treatments_apart: list[str] = []
+    #: How many more there were than are named.
+    treatments_apart_more: int = 0
 
 
 class ReturnBoxOut(Model):

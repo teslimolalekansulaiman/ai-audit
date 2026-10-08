@@ -214,6 +214,14 @@ async def summary(session: AsyncSession, case_id: uuid.UUID) -> S.InvestigationS
             (source.get("document_id"), source.get("sheet_name")): source.get("rows")
             for source in (dataset.sources or [] if dataset else [])
         }
+        apart = {
+            (source.get("document_id"), source.get("sheet_name")): (
+                list(source.get("treatments_apart") or []),
+                int(source.get("treatments_apart_more") or 0),
+            )
+            for source in (dataset.sources or [] if dataset else [])
+            if source.get("treatments_apart")
+        }
         mappings = [
             {"field": m.field, "source_header": m.source_header, "confidence": float(m.confidence)}
             for m in (dataset.mappings if dataset else [])
@@ -264,7 +272,12 @@ async def summary(session: AsyncSession, case_id: uuid.UUID) -> S.InvestigationS
                 pinned=kind in PINNED_SLOTS,
                 analysed=analysed,
                 sheets=[
-                    _sheet_out(sheet, document, parsed_rows.get((str(document.id), sheet.sheet_name)))
+                    _sheet_out(
+                        sheet,
+                        document,
+                        parsed_rows.get((str(document.id), sheet.sheet_name)),
+                        apart.get((str(document.id), sheet.sheet_name)),
+                    )
                     for sheet, document in held
                 ],
                 document_id=first_document.id,
@@ -366,7 +379,13 @@ def _pending_round_out(found: pending_round.Pending) -> S.PendingRound:
     )
 
 
-def _sheet_out(sheet: PackSheet, document: CaseDocument, parsed_rows: int | None = None) -> S.PackSheetOut:
+def _sheet_out(
+    sheet: PackSheet,
+    document: CaseDocument,
+    parsed_rows: int | None = None,
+    apart: tuple[list[str], int] | None = None,
+) -> S.PackSheetOut:
+    shown, more = apart or ([], 0)
     return S.PackSheetOut(
         id=sheet.id,
         document_id=document.id,
@@ -391,6 +410,8 @@ def _sheet_out(sheet: PackSheet, document: CaseDocument, parsed_rows: int | None
         confirmed_by=sheet.confirmed_by,
         consistency=dict(sheet.consistency or {}),
         override_reason=sheet.override_reason,
+        treatments_apart=shown,
+        treatments_apart_more=more,
     )
 
 

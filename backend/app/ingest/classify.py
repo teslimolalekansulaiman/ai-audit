@@ -12,6 +12,7 @@ that names neither customer nor supplier - nothing is guessed: the sheet comes
 back unassigned, with both candidates, for the auditor to settle.
 """
 
+import re
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
@@ -95,10 +96,16 @@ _TITLE_WORDS: dict[DocumentKind, tuple[str, ...]] = {
     # and the import listing claims that word - but a treatment column is no
     # longer read as a title at all, so what fires here is a tab somebody
     # named, which is the only thing a title ever was.
+    #
+    # The one exception is the abbreviation, which is what a tab is called
+    # when somebody names it for the mechanism. It is three letters, so it is
+    # matched as a word of its own (see :func:`_titled`) and weighs what any
+    # short title weighs.
     DocumentKind.REVERSE_CHARGE_PURCHASES: (
         "reverse charge",
         "reverse-charge",
         "الاحتساب العكسي",
+        "rcm",
     ),
     DocumentKind.SALES_INVOICE: ("sales invoice", "invoice sample", "invoice listing"),
     DocumentKind.PURCHASE_INVOICE: ("purchase invoice", "supplier invoice"),
@@ -135,6 +142,12 @@ _CUSTOMS_CONCEPTS: tuple[tuple[str, ...], ...] = (
         "sad number",
         "bill of entry",
         "رقم البيان",
+        # The authority's own customs VAT extract, which heads its declaration
+        # column "DEC TN Number". A format of the KSA authority's rather than of
+        # any taxpayer's system, and the one an auditor is handed most often.
+        "dec tn",
+        "dec number",
+        "dec no",
     ),
     ("importer", "consignee", "exporter", "اسم المستورد", "المستورد", "المصدر"),
     (
@@ -210,7 +223,9 @@ _HEADER_CONCEPTS: dict[DocumentKind, tuple[tuple[str, ...], ...]] = {
         # The one concept only an import carries. Nothing is charged on the way
         # out, so a sheet with a duty or VAT column is an import register and
         # this is what breaks the tie when the title says nothing.
-        ("vat paid", "import vat", "customs duty", "الرسوم الجمركية"),
+        # The VAT the authority expected on the declaration is a border figure
+        # too: nothing is due on the way out.
+        ("vat paid", "import vat", "customs duty", "الرسوم الجمركية", "expected vat"),
     ),
     DocumentKind.CUSTOMS_EXPORT: _CUSTOMS_CONCEPTS,
     DocumentKind.SALES_INVOICE: (
@@ -265,6 +280,39 @@ _TRADE_LISTINGS: dict[DocumentKind, DocumentKind] = {
 _SAME_SHAPE: frozenset[frozenset[DocumentKind]] = frozenset(
     frozenset({listing, base}) for listing, base in _TRADE_LISTINGS.items()
 )
+
+#: What a treatment column says on a listing of one treatment, where it says it
+#: on every line.
+#:
+#: Content rather than a title, and only ever the whole column. A register that
+#: carries a few exempt lines among its standard ones is the input-tax
+#: population those lines also belong to, and one marked line never moves it;
+#: a sheet whose every line is reverse-charged is a population of reverse
+#: charges, whatever its tab was called. It is still not proof of a listing - a
+#: purchase register for a quarter in which every purchase came from abroad
+#: looks exactly like this - so the column puts the listing beside the register
+#: rather than above it, and the auditor is asked which it is.
+#:
+#: A fast path, and incomplete like any list of words. A treatment it does not
+#: know leaves the sheet read as the register it is shaped like, which is what
+#: happened before it existed; and where such a sheet is then read into one
+#: population with another, the treatments the two do not share are reported
+#: on the sheet (see :func:`app.investigation.ingestion.treatments_apart`),
+#: which needs no vocabulary at all.
+_TREATMENT_WORDS: dict[DocumentKind, tuple[str, ...]] = {
+    DocumentKind.EXEMPT_PURCHASES: ("exempt", "معفى", "معفاة"),
+    DocumentKind.REVERSE_CHARGE_PURCHASES: (
+        "reverse charge",
+        "rcm",
+        "الاحتساب العكسي",
+        "التكليف العكسي",
+    ),
+}
+
+#: How much of a sheet's lines must state a treatment for the column to speak
+#: for the sheet. A column filled on two lines of fifty is a note somebody
+#: made, not a statement about the population.
+_STATED = 0.5
 
 
 def compatible(stated: DocumentKind, detected: DocumentKind | None) -> bool:
@@ -370,7 +418,12 @@ def classify_sheet(name: str, rows: list[list[object]], *, position: int = 0) ->
             data_rows=max(len(populated) - 1, 0),
         )
 
-    ranked = sorted(scores.items(), key=lambda entry: entry[1][0], reverse=True)
+    # A listing ahead of the register it filters where the two score the same,
+    # so the reason a tie is put to the auditor with is the one that says why
+    # the narrower reading is on the table at all.
+    ranked = sorted(
+        scores.items(), key=lambda entry: (entry[1][0], entry[0] in _TRADE_LISTINGS), reverse=True
+    )
     best, (confidence, reason) = ranked[0]
     supports = frozenset(kind for kind, (score, _) in scores.items() if score >= SUPPORTED)
     # A listing is a register with a filter applied, so its header row is found
@@ -399,7 +452,10 @@ def classify_sheet(name: str, rows: list[list[object]], *, position: int = 0) ->
             ),
             header_row=header_row,
             data_rows=data_rows,
-            alternatives=alternatives,
+            # Both sides of the question, the leader included. Nothing is
+            # assigned, so the runners-up alone offered the auditor half of
+            # what the reason asked them to choose between.
+            alternatives=((best, round(confidence, 2)), *alternatives),
             supports=supports,
         )
 
@@ -439,16 +495,30 @@ def _score_sheet(name: str, rows: list[list[object]]) -> dict[DocumentKind, tupl
         if score:
             scores[kind] = (score, reason)
 
+    treated: dict[DocumentKind, str | None] = {}
     for kind, base in _TRADE_LISTINGS.items():
         # ``.get``, because a listing is allowed to have no title words at all.
         # Subscripting raised on every sheet of every upload the moment one did.
-        if not any(word in title for word in _TITLE_WORDS.get(kind, ())):
+        named = any(_titled(title, word) for word in _TITLE_WORDS.get(kind, ()))
+        stated = None
+        if kind in _TREATMENT_WORDS:
+            if base not in treated:
+                treated[base] = _one_treatment(rows, base)
+            stated = treated[base]
+            if stated is not None and not _names_treatment(stated, kind):
+                stated = None
+        if not named and stated is None:
             continue
         # Scored against the register it copies: the schema is that register's,
         # and reading it under its own kind would only lose the aliases.
         score, reason, _ = _register_score(rows, base, title)
-        if score:
-            scores[kind] = (score, f"{reason}, on a sheet the taxpayer named by direction")
+        if not score:
+            continue
+        if named:
+            reason += ", on a sheet the taxpayer named for it"
+        if stated is not None:
+            reason += f', and every line\'s treatment reads "{stated}"'
+        scores[kind] = (score, reason)
 
     for kind, concepts in _HEADER_CONCEPTS.items():
         score, reason = _concept_score(rows, concepts)
@@ -456,7 +526,7 @@ def _score_sheet(name: str, rows: list[list[object]]) -> dict[DocumentKind, tupl
             scores[kind] = (score, reason)
 
     for kind, words in _TITLE_WORDS.items():
-        hit = next((w for w in words if w in title), None)
+        hit = next((w for w in words if _own_title(title, w, kind)), None)
         if hit is None:
             continue
         bonus = 0.25 if len(hit) > 3 else 0.1
@@ -465,6 +535,124 @@ def _score_sheet(name: str, rows: list[list[object]]) -> dict[DocumentKind, tupl
         scores[kind] = (min(current + bonus, 1.0), merged)
 
     return scores
+
+
+#: How long a title word may be and still need a word to itself. Three letters
+#: inside a longer word are a coincidence: "pos" is in "deposits" and "purpose",
+#: and every bank deposits tab was reading a little as a point-of-sale report.
+_SHORT = 3
+
+
+def _said(word: str) -> str:
+    """A vocabulary word as the text it is compared with has been normalised.
+
+    Both sides through the same function, or the two spellings of one word
+    miss each other. The sheet's text is folded - ة read as ه, the hamza
+    carriers as their bare letter - and the vocabulary was written in ordinary
+    orthography, so every Arabic word carrying one of those letters never
+    matched anything: a sheet called ميزان المراجعة was not titled a trial
+    balance, and a credit column headed دائن was not a credit column.
+    """
+    return normalise_header(word)
+
+
+def _spans(text: str, word: str) -> list[tuple[int, int]]:
+    """Where a vocabulary word occurs in normalised text."""
+    said = _said(word)
+    if not said:
+        return []
+    if len(said) > _SHORT:
+        pattern = re.escape(said)
+    else:
+        # Not inside another word: no letter on either side. A digit may sit
+        # against it, because "TB2025" is a sheet name and a trial balance.
+        pattern = rf"(?<![^\W\d_]){re.escape(said)}(?![^\W\d_])"
+    return [(match.start(), match.end()) for match in re.finditer(pattern, text)]
+
+
+def _titled(title: str, word: str) -> bool:
+    return bool(_spans(title, word))
+
+
+def _own_title(title: str, word: str, kind: DocumentKind) -> bool:
+    """Whether a title word is evidence for this kind, or only part of a narrower name.
+
+    "Exempt purchase" contains "purchase", and read word by word it argued as
+    hard for the purchase register as for the exempt listing - both reached the
+    ceiling, and a tab the taxpayer had named for exactly what it holds came
+    back as a tie. A register's word that only ever appears qualified by one of
+    its own listings' words - inside it, or written against it - is the
+    listing's name, not a second one. Where the register's word also stands on
+    its own somewhere in the title, the sheet named both and both are read.
+    """
+    spans = _spans(title, word)
+    if not spans:
+        return False
+    narrower = [
+        span
+        for listing, base in _TRADE_LISTINGS.items()
+        if base is kind
+        for other in _TITLE_WORDS.get(listing, ())
+        if _said(other) != _said(word)
+        for span in _spans(title, other)
+    ]
+    return any(not any(_qualifies(span, own, title) for span in narrower) for own in spans)
+
+
+def _qualifies(narrower: tuple[int, int], own: tuple[int, int], title: str) -> bool:
+    """Whether a listing's word sits on or against a register's word."""
+    start, end = narrower
+    own_start, own_end = own
+    if start <= own_start and own_end <= end:
+        return True
+    if end <= own_start:
+        return not title[end:own_start].strip()
+    if own_end <= start:
+        return not title[own_end:start].strip()
+    return False
+
+
+def _one_treatment(rows: list[list[object]], kind: DocumentKind) -> str | None:
+    """The one treatment every line of the sheet states, as written, if it states one.
+
+    Read through the canonical mapper rather than a word list of headings, so the
+    column found is the column the parse will bind. ``None`` wherever the sheet
+    does not speak with one voice: no treatment column, a column most lines
+    leave empty, or two treatments anywhere in it.
+    """
+    from .mapper import map_headers
+
+    header_row = find_header_row(rows, kind)
+    if header_row is None:
+        return None
+    binding = map_headers(rows[header_row], kind, header_row=header_row).by_field().get("supply_category")
+    if binding is None or not binding.bound:
+        return None
+    column = binding.column_index
+    lines = [row for row in rows[header_row + 1 :] if any(_filled(cell) for cell in row)]
+    stated = [str(row[column]).strip() for row in lines if column < len(row) and _filled(row[column])]
+    if not stated or len(stated) < len(lines) * _STATED:
+        return None
+    if len({normalise_header(value) for value in stated}) != 1:
+        return None
+    return stated[0]
+
+
+def _filled(cell: object) -> bool:
+    return cell is not None and bool(str(cell).strip())
+
+
+def _names_treatment(value: str, kind: DocumentKind) -> bool:
+    """Whether a treatment, as written, is the one this listing is a listing of.
+
+    A reversing word anywhere - "non-exempt", "غير معفى" - and it is not.
+    """
+    from .mapper import negates
+
+    said = normalise_header(value)
+    if negates(said):
+        return False
+    return any(_spans(said, word) for word in _TREATMENT_WORDS.get(kind, ()))
 
 
 def _name(kind: DocumentKind) -> str:
@@ -488,13 +676,39 @@ FORM_WIDTH = 4
 def _table_starts(rows: list[list[object]]) -> int | None:
     """Where this sheet's table begins, if it has one.
 
-    Asked of the two base registers only. They are the shapes whose header row
-    this has to find, and asking the listings would make the answer circular:
-    a listing is scored from the title, so a title drawn from the listing's own
+    Asked of the two base registers and of the shapes read by their headings,
+    never of the listings. Asking a listing would make the answer circular: a
+    listing is scored from the title, so a title drawn from the listing's own
     header row would depend on itself.
     """
     found = [row for row in (find_header_row(rows, kind) for kind in _REGISTERS) if row is not None]
+    found += [
+        row
+        for row in (_concept_table(rows, concepts) for concepts in _HEADER_CONCEPTS.values())
+        if row is not None
+    ]
     return min(found) if found else None
+
+
+def _concept_table(rows: list[list[object]], concepts: tuple[tuple[str, ...], ...]) -> int | None:
+    """The header row of a table read by its headings, where one is unmistakable.
+
+    A trial balance or a statement has no invoice columns, so the register
+    search above never finds where it starts, and every row in the first six
+    was read as its title - account names included. A trial balance whose first
+    account was "Bank Balances" was titled "bank" by its own data, and tied as
+    a bank statement with the trial balance its heading named it.
+
+    Two concepts, each in a cell of its own: that is a row of column headings.
+    A title written in one cell can mention two of them and is still a title.
+    """
+    index = _best_concept_row(rows, concepts)
+    if index is None:
+        return None
+    named = _concept_cells(rows[index], concepts)
+    concepts_named = {concept for concept, _ in named}
+    cells_named = {cell for _, cell in named}
+    return index if len(concepts_named) >= 2 and len(cells_named) >= 2 else None
 
 
 def _title_text(name: str, rows: list[list[object]]) -> str:
@@ -630,13 +844,21 @@ def _best_concept_row(rows: list[list[object]], concepts: tuple[tuple[str, ...],
 
 
 def _concepts_in(row: list[object], concepts: tuple[tuple[str, ...], ...]) -> int:
+    return len({index for index, _ in _concept_cells(row, concepts)})
+
+
+def _concept_cells(row: list[object], concepts: tuple[tuple[str, ...], ...]) -> list[tuple[int, int]]:
+    """Which concepts this row names, and in which of its cells: (concept, cell)."""
     cells = [normalise_header(cell) for cell in row]
-    cells = [cell for cell in cells if cell and not _is_number(cell)]
-    hit = 0
-    for options in concepts:
-        if any(cell == option or option in cell for cell in cells for option in options):
-            hit += 1
-    return hit
+    found = []
+    for index, options in enumerate(concepts):
+        said = [_said(option) for option in options]
+        for position, cell in enumerate(cells):
+            if not cell or _is_number(cell):
+                continue
+            if any(option and (cell == option or option in cell) for option in said):
+                found.append((index, position))
+    return found
 
 
 def _is_number(text: str) -> bool:

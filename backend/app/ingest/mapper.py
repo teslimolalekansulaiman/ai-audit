@@ -56,6 +56,10 @@ INDISTINGUISHABLE = 0.08
 #: line, a blank row and sometimes a logo before the real one.
 HEADER_SCAN = 15
 
+#: A heading that is only part of one word of a longer alias, and leaves another
+#: of the alias's words unsaid. Offered, and never bound without asking.
+PARTIAL = 0.80
+
 
 class Resolution(StrEnum):
     """How a canonical field was bound, if it was."""
@@ -66,6 +70,10 @@ class Resolution(StrEnum):
     PROFILE = "PROFILE"
     #: The auditor said which column it is.
     CONFIRMED = "CONFIRMED"
+    #: The headings could not say, and the file's own arithmetic did: a trial
+    #: balance's unlabelled debit/credit pairs, placed by opening plus movement
+    #: equalling closing on every account. See :mod:`app.ingest.tiers`.
+    PROVED = "PROVED"
     #: Candidates exist but cannot be separated. Needs a person.
     AMBIGUOUS = "AMBIGUOUS"
     #: Nothing plausible in this file.
@@ -98,6 +106,11 @@ class FieldBinding:
     candidates: tuple[Candidate, ...] = ()
     #: Why it could not be settled, in words an auditor can act on.
     note: str = ""
+    #: The auditor said this layout does not carry the field. An answer, kept
+    #: with the layout like a column is, so the same headings are not asked
+    #: about again - and apart from a field nothing was ever offered for, which
+    #: nobody answered and a better vocabulary may yet find.
+    absent: bool = False
 
     @property
     def bound(self) -> bool:
@@ -115,6 +128,7 @@ class FieldBinding:
                 for c in self.candidates
             ],
             "note": self.note,
+            "absent": self.absent,
         }
 
 
@@ -141,8 +155,28 @@ class Mapping:
 
     @property
     def unresolved_required(self) -> tuple[FieldBinding, ...]:
+        """Required fields with no column, less those the parser derives.
+
+        A field derived from others that are bound is not missing in the sense
+        that stops a file: the reading has something to build it from. Still
+        absent, and reported so; just not a reason to read nothing. Only where
+        nothing was offered for it: a column that might be the field is still a
+        question, and "not in this file" is the answer that lets it be derived.
+        """
         required = set(required_fields(self.document_kind))
-        return tuple(b for b in self.bindings if b.field in required and not b.bound)
+        bound = {b.field for b in self.bindings if b.bound}
+        derivable = {
+            f.name
+            for f in mappable_fields(self.document_kind)
+            if f.excused_by and all(name in bound for name in f.excused_by)
+        }
+        return tuple(
+            b
+            for b in self.bindings
+            if b.field in required
+            and not b.bound
+            and not (b.field in derivable and b.resolution is Resolution.UNRESOLVED)
+        )
 
     @property
     def figures_unbound(self) -> bool:
@@ -262,6 +296,7 @@ class Mapping:
                         for c in item.get("candidates") or ()
                     ),
                     note=item.get("note", ""),
+                    absent=bool(item.get("absent")),
                 )
                 for item in stored.get("bindings") or ()
             ),
@@ -432,8 +467,95 @@ def score(header: str, alias: str) -> float:
         # "customer vat number (trn)" says more than "vat" inside anything.
         return min(0.98, 0.86 + 0.04 * len(alias_tokens))
     if (alias in header or header in alias) and min(len(alias), len(header)) >= SHORTEST_CONTAINMENT:
+        if header in alias and _says_less(header_tokens, alias_tokens):
+            return PARTIAL
         return 0.88
     return SequenceMatcher(None, header, alias).ratio()
+
+
+def _says_less(header_tokens: list[str], alias_tokens: list[str]) -> bool:
+    """Whether a heading found inside an alias leaves one of its words unsaid.
+
+    Containment exists for a heading that is the alias with something around
+    it - "المدين" for "مدين", "account" for "account type". It also matched a
+    heading that is only a piece of one word of the alias while the alias goes
+    on to say something the heading does not: "خصم", discount, sits inside
+    "للخصم" in "قابل للخصم", deductible, and the discount column of a purchase
+    register was bound as the recoverable flag at full confidence. A heading
+    whose words are all words of the alias still counts; one that matched
+    inside a word, beside an alias word it never touched, is offered and asked
+    about rather than bound.
+    """
+    if set(header_tokens) <= set(alias_tokens):
+        return False
+    joined = " ".join(header_tokens)
+    return any(joined not in token and token not in joined for token in alias_tokens)
+
+
+@dataclass(frozen=True, slots=True)
+class ColumnShape:
+    """What a column's own cells look like, counted - never what they mean.
+
+    Read from the sheet's body by the caller that has it. The headings are
+    usually the stronger evidence and decide the binding; what a heading cannot
+    rule out is a column whose cells could never be the field. A column of
+    amounts headed "Transaction Value" was offered as the debit/credit marker,
+    and a column of words can be headed like an amount - so a candidate the
+    cells contradict is not offered at all. Shape only: which cells read as
+    numbers, as yes/no, and how many different values there are.
+    """
+
+    filled: int = 0
+    numbers: int = 0
+    #: Of the numbers, those that are small whole numbers - the shape a code
+    #: written as a number takes (1 for debit, 2 for credit), and the shape an
+    #: amount almost never does.
+    small_whole: int = 0
+    flags: int = 0
+    #: Cells that read as a date.
+    dates: int = 0
+    distinct: int = 0
+
+
+#: How much of a column has to read as the field's type for the cells to say
+#: nothing against it. Half: only a column that is mostly something else
+#: contradicts a field. An amount column carries the odd note, a short sheet
+#: gives one stray word a large share, and a candidate refused on a near thing
+#: is a required column reported missing.
+_HALF = 0.5
+#: How much of a column has to be numbers before it is read as numbers at all,
+#: for the one test that turns on it - a category written as figures.
+_MOSTLY = 0.8
+#: Different values above which a numeric column is figures rather than codes.
+#: A category may be written as a number, but not as a dozen different ones.
+_CODES = 10
+#: Rows from which a column carrying one value throughout is a fact about the
+#: sheet rather than about each line.
+_ONE_VALUE_FROM = 5
+
+
+def fits(canonical: CanonicalField, shape: ColumnShape | None) -> bool:
+    """Whether a column's cells could be this field, on their shape alone.
+
+    An empty column contradicts nothing. Only contradictions count: a column
+    that could be the field is left to the headings to decide.
+    """
+    if shape is None or shape.filled == 0:
+        return True
+    if canonical.type in (FieldType.MONEY, FieldType.QUANTITY, FieldType.RATE):
+        return shape.numbers >= shape.filled * _HALF
+    if canonical.type is FieldType.FLAG:
+        return shape.flags >= shape.filled * _HALF
+    if canonical.type is FieldType.DATE:
+        # A date field reads dates. A column of Hijri dates written as text is
+        # the declaration's own calendar and is read into a field of its own;
+        # offered for the Gregorian date it tied with the column that is one.
+        return shape.dates >= shape.filled * _HALF
+    if canonical.type is FieldType.CATEGORY and shape.numbers >= shape.filled * _MOSTLY:
+        return shape.distinct <= _CODES and shape.small_whole >= shape.numbers * _MOSTLY
+    if canonical.varies and shape.filled >= _ONE_VALUE_FROM:
+        return shape.distinct > 1
+    return True
 
 
 def _prefer_filled(found: list[Candidate], filled: frozenset[int]) -> list[Candidate]:
@@ -504,13 +626,14 @@ def _candidates(
     raw: list[str],
     canonical: CanonicalField,
     filled: frozenset[int] | None = None,
+    shapes: dict[int, ColumnShape] | None = None,
 ) -> list[Candidate]:
     found = []
     for index, header in enumerate(headers):
         if not header:
             continue
         best = max(score(header, alias) for alias in canonical.aliases) if canonical.aliases else 0.0
-        if best >= PLAUSIBLE:
+        if best >= PLAUSIBLE and fits(canonical, (shapes or {}).get(index)):
             found.append(Candidate(index, header, best))
     if filled is not None:
         found = _prefer_filled(found, filled)
@@ -528,20 +651,25 @@ def map_headers(
     kind: DocumentKind,
     *,
     header_row: int | None = 0,
-    profile: dict[str, int] | None = None,
+    profile: dict[str, int | None] | None = None,
     filled: frozenset[int] | None = None,
+    shapes: dict[int, ColumnShape] | None = None,
 ) -> Mapping:
     """Binds one header row to the canonical schema for a document type.
 
     ``profile`` is a previously confirmed field-to-column mapping for this exact
     header row. It is applied first and taken at its word: a person already
     settled it, and re-deriving it would mean a scoring change could silently
-    move a column they had pinned down.
+    move a column they had pinned down. A field mapped to ``None`` is one they
+    said the layout does not carry.
 
     ``filled`` is which column indices the body of the sheet actually puts
     anything in, where the caller has the body to hand. It only ever breaks a
     tie between candidates that read equally well - see :func:`_prefer_filled`.
     Left out, the mapping is decided on the headings alone, as it always was.
+
+    ``shapes`` is what each column's cells look like, where the caller has the
+    body: a candidate its cells contradict is not offered - see :func:`fits`.
     """
     normalised = [normalise_header(header) for header in headers]
     raw = [str(header).strip() if header is not None else "" for header in headers]
@@ -552,7 +680,20 @@ def map_headers(
 
     for name, column in (profile or {}).items():
         canonical = next((f for f in schema if f.name == name), None)
-        if canonical is None or not 0 <= column < len(raw):
+        if canonical is None:
+            continue
+        # "Not in this file", answered for these headings. Taken at its word for
+        # the reason a column is: re-deriving it put the same question back on
+        # the screen every time the file was read, the answer already given.
+        if column is None:
+            bindings[name] = FieldBinding(
+                field=name,
+                resolution=Resolution.UNRESOLVED,
+                note="Confirmed previously as not carried by this layout.",
+                absent=True,
+            )
+            continue
+        if not 0 <= column < len(raw):
             continue
         bindings[name] = FieldBinding(
             field=name,
@@ -567,7 +708,7 @@ def map_headers(
     # Everything the profile did not settle, scored and allocated best-first so
     # a strong match takes its column before a weaker claim on the same one.
     pending = [f for f in schema if f.name not in bindings]
-    scored = {f.name: _candidates(normalised, raw, f, filled) for f in pending}
+    scored = {f.name: _candidates(normalised, raw, f, filled, shapes) for f in pending}
     ranked = sorted(
         ((c.confidence, f.name, c) for f in pending for c in scored[f.name]),
         key=lambda item: -item[0],
@@ -678,6 +819,30 @@ def map_headers(
             confidence=confidence,
         )
         claimed.add(candidate.column_index)
+
+    # A required date no heading named, beside a column whose cells are dates.
+    # Offered rather than left unresolved: a field a sheet may be read without
+    # is otherwise read without, and a date column under a heading the
+    # vocabulary does not know would be dropped with nobody asked.
+    for canonical in schema:
+        if canonical.name in bindings or canonical.type is not FieldType.DATE or not canonical.required:
+            continue
+        dated = [
+            Candidate(index, raw[index], 0.0)
+            for index, shape in sorted((shapes or {}).items())
+            if index not in claimed and shape.filled and shape.dates >= shape.filled * _HALF
+        ]
+        if dated:
+            bindings[canonical.name] = FieldBinding(
+                field=canonical.name,
+                resolution=Resolution.AMBIGUOUS,
+                candidates=tuple(dated[:4]),
+                note=(
+                    f"No heading reads as {_readable(canonical.name)}, and "
+                    f"'{dated[0].header}' holds dates. Say whether it is {_readable(canonical.name)}, "
+                    "or that this file does not carry one."
+                ),
+            )
 
     for canonical in schema:
         bindings.setdefault(
@@ -837,7 +1002,18 @@ def header_score(rows: list[list[object]], index: int, kind: DocumentKind) -> fl
     # "No header row could be identified" - when the header row was sitting
     # there and the only open question was which of two columns to bind.
     # The auditor has a screen for that question and never reached it.
-    hits = sum(1 for name in required if (b := bound.get(name)) and b.resolution in _HEADERISH)
+    # And a required field the sheet may lack counts where what excuses it is
+    # there: a deposits listing has no date and is still a header row.
+    excused = {
+        f.name
+        for f in mappable_fields(kind)
+        if f.excused_by and all((b := bound.get(name)) and b.bound for name in f.excused_by)
+    }
+    hits = sum(
+        1
+        for name in required
+        if ((b := bound.get(name)) and b.resolution in _HEADERISH) or (name in excused and b and not b.bound)
+    )
     others = sum(
         1
         for b in mapping.bindings
@@ -932,6 +1108,7 @@ def apply_confirmation(mapping: Mapping, choices: dict[str, int | None]) -> Mapp
                     field=binding.field,
                     resolution=Resolution.UNRESOLVED,
                     note="The auditor confirmed this file does not carry that column.",
+                    absent=True,
                 )
             )
             continue
@@ -974,9 +1151,14 @@ def apply_confirmation(mapping: Mapping, choices: dict[str, int | None]) -> Mapp
     )
 
 
-def as_profile(mapping: Mapping) -> dict[str, int]:
-    """The field-to-column bindings worth remembering for this layout."""
-    return {b.field: b.column_index for b in mapping.bindings if b.bound and b.column_index is not None}
+def as_profile(mapping: Mapping) -> dict[str, int | None]:
+    """The answers worth remembering for this layout: each field's column, or
+    ``None`` where the auditor said the layout does not carry it."""
+    remembered: dict[str, int | None] = {b.field: None for b in mapping.bindings if b.absent}
+    remembered.update(
+        {b.field: b.column_index for b in mapping.bindings if b.bound and b.column_index is not None}
+    )
+    return remembered
 
 
 # --------------------------------------------------------------------- helpers

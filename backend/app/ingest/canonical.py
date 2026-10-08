@@ -130,6 +130,24 @@ class CanonicalField:
     #: than a question. Empty where the name says it - nobody needs "invoice
     #: date" explained - and written where it does not.
     purpose: str = ""
+    #: Whether the field says something about each line on its own - a
+    #: counterparty, which differs from one movement to the next. A column
+    #: carrying one value on every row of a long sheet is a fact about the
+    #: sheet (the account it is for, its currency), so it is not offered for a
+    #: field like this however well its heading reads. Asked about, never
+    #: excluded: the auditor can still choose it.
+    varies: bool = False
+    #: Fields from which the parser builds this one where the file has no
+    #: column for it. A required field with these bound does not fail the
+    #: mapping when it is absent - the parser derives it - and unlike
+    #: :attr:`substitutes` the absence is still reported, because what is
+    #: derived is weaker than what the file would have stated.
+    derived_from: tuple[str, ...] = ()
+    #: Fields with which a sheet may be read without this required one. Not
+    #: derived - nothing stands in for it - so every check that needs it
+    #: declines and says why; but the rest of the sheet is read rather than
+    #: refused, which is the strongest test the columns support.
+    optional_when: tuple[str, ...] = ()
     #: Header text a real file might use. Matched case- and punctuation-blind.
     aliases: tuple[str, ...] = ()
 
@@ -140,6 +158,11 @@ class CanonicalField:
     @property
     def required(self) -> bool:
         return self.need is Need.REQUIRED
+
+    @property
+    def excused_by(self) -> tuple[str, ...]:
+        """The fields whose binding lets the file be read without this one."""
+        return self.derived_from or self.optional_when
 
     @property
     def mappable(self) -> bool:
@@ -157,6 +180,9 @@ def _f(
     moot_when: tuple[str, ...] = (),
     substitutes: tuple[str, ...] = (),
     purpose: str = "",
+    varies: bool = False,
+    derived_from: tuple[str, ...] = (),
+    optional_when: tuple[str, ...] = (),
 ) -> CanonicalField:
     # By keyword: the dataclass has grown a field between two others before,
     # and a positional call silently put the alias tuple in the wrong slot.
@@ -170,6 +196,9 @@ def _f(
         moot_when=moot_when,
         substitutes=substitutes,
         purpose=purpose,
+        varies=varies,
+        derived_from=derived_from,
+        optional_when=optional_when,
         aliases=aliases,
     )
 
@@ -836,6 +865,11 @@ BANK_FIELDS: tuple[CanonicalField, ...] = (
         "booking date",
         *_ar_of("تاريخ"),
         need=Need.REQUIRED,
+        # A list of deposits with an amount and a description and no dates is
+        # still the credit side of the account, and rule 22 is asked of exactly
+        # that. Read without the date; every check that needs one declines and
+        # names it.
+        optional_when=("deposit_amount",),
         purpose=(
             "When the money moved. What places a deposit inside or outside the period under "
             "audit, and what lets a receipt be lined up against the invoice it might be "
@@ -869,6 +903,7 @@ BANK_FIELDS: tuple[CanonicalField, ...] = (
         "remitter",
         "originator",
         "against account",
+        varies=True,
         purpose=(
             "Who the money came from or went to, where the statement gives it a column "
             "of its own. Without it a receipt cannot be traced to the payment that "
@@ -891,6 +926,13 @@ BANK_FIELDS: tuple[CanonicalField, ...] = (
         "amount",
         "transaction amount",
         "value",
+        # The same three words in Arabic. A deposits sheet headed المبلغ - the
+        # amount - had its only figure column left unmapped while the English
+        # word was on the list.
+        "المبلغ",
+        "مبلغ",
+        "مبلغ العملية",
+        "القيمة",
         "دائن",
         "الدائن",
         "مبلغ الإيداع",
@@ -1017,9 +1059,19 @@ TRIAL_BALANCE_FIELDS: tuple[CanonicalField, ...] = (
         "رقم الحساب",
         "الرقم",
         need=Need.REQUIRED,
+        # Required, and not a reason to refuse a file that has none. A trial
+        # balance exported without codes is still a trial balance, and refusing
+        # it stopped a case at the mapping screen with no answer an auditor
+        # could give: "not in this file" was true and was not accepted. Where
+        # there are no codes the account's own words are its identity - see
+        # statements.parse_trial_balance - and the absence is still reported,
+        # because an identity built from names is weaker.
+        derived_from=("account_name",),
         purpose=(
             "The account's code. It is the identity a classification is remembered against, "
-            "so a chart settled on one case does not have to be settled again on the next."
+            "so a chart settled on one case does not have to be settled again on the next. "
+            "Where the file carries none, the account's own name - with whatever else on "
+            "the row tells two accounts of one name apart - stands in, and is weaker."
         ),
     ),
     _f(
@@ -1292,6 +1344,10 @@ _CUSTOMS_FIELDS: tuple[CanonicalField, ...] = (
         "bill of entry",
         "sad number",
         "entry number",
+        # "DEC", the abbreviation an extract writes when the column is narrow,
+        # in the way "acc no" stands for an account number.
+        "dec number",
+        "dec no",
         "رقم البيان",
         "رقم البيان الجمركي",
         need=Need.REQUIRED,
@@ -1534,6 +1590,11 @@ _CUSTOMS_FIELDS: tuple[CanonicalField, ...] = (
         "القيمة بالريال",
         "القيمة الجمركية",
         need=Need.REQUIRED,
+        # An extract of the tax side of a declaration states what VAT was due
+        # and what was paid, and no value. The base is then the expected VAT at
+        # the standard rate - arithmetic, done here and marked as derived - and
+        # its absence is still reported.
+        derived_from=("expected_vat",),
         purpose=(
             "The value customs assessed the goods at. The base the duty and the import VAT "
             "on the declaration are worked out from."
@@ -1580,6 +1641,28 @@ IMPORT_FIELDS: tuple[CanonicalField, ...] = (
         purpose=(
             "The VAT charged at import. The figure a deduction claimed on the purchase "
             "register is compared against, and the whole point of reading the declaration."
+        ),
+    ),
+    # What the authority expected the declaration to bear, beside what the
+    # border collected. The two together say which regime an import is under:
+    # due and collected is paid at the border, due and not collected is
+    # deferred to the return, and nothing due is neither.
+    #
+    # Only the words that say "expected". A bare "vat due" read a column headed
+    # "Value" at 0.67 and "expected vat amount" read the collected VAT column,
+    # "VAT Amount", at 0.88 - and a candidate the auditor then gives to another
+    # field is a question left open on a layout they had settled.
+    _f(
+        "expected_vat",
+        FieldType.MONEY,
+        "expected vat",
+        "vat expected",
+        "الضريبة المتوقعة",
+        expected=False,
+        purpose=(
+            "The VAT due on the declaration, whether or not it was collected at the border. "
+            "Set beside the VAT paid it separates a deferred import from one that bore no tax, "
+            "and where the extract states no value it is what the value is derived from."
         ),
     ),
 )

@@ -34,7 +34,8 @@ from datetime import date
 from decimal import Decimal
 
 from ..domain.documents import DocumentKind
-from ..domain.money import total
+from ..domain.money import quantise, standard_rate_on, total
+from .canonical import schema_for
 from .mapper import Mapping
 from .tabular import ParsedTable, SkippedRow, parse_table
 
@@ -67,6 +68,11 @@ class CustomsDeclaration:
     #: Imports only. An export is charged neither, and its schema declares neither.
     customs_duty: Decimal | None = None
     import_vat: Decimal | None = None
+    #: The VAT due on the declaration, where the extract states it.
+    expected_vat: Decimal | None = None
+    #: Whether :attr:`customs_value` was derived rather than read: the extract
+    #: stated no value, and this is the expected VAT at the standard rate.
+    value_derived: bool = False
     raw: dict[str, str] = field(default_factory=dict)
 
     @property
@@ -145,12 +151,30 @@ class ParsedCustomsRegister:
         return (dates[0], dates[-1]) if dates else (None, None)
 
 
+def _derive_value(line: CustomsDeclaration) -> None:
+    """The base the expected VAT was charged on, where the extract states no value.
+
+    The expected VAT at the standard rate in force on the declaration's date:
+    arithmetic, and marked as derived wherever it is shown. What it gives is the
+    VAT base - the value with duty on it - which is what a return's import boxes
+    declare. Left unknown where nothing was due, because a nil tax says nothing
+    about a value, and where the declaration states no date to take a rate from.
+    """
+    if line.customs_value is not None or not line.expected_vat or line.declaration_date is None:
+        return
+    rate = standard_rate_on(line.declaration_date)
+    if not rate:
+        return
+    line.customs_value = quantise(line.expected_vat / rate)
+    line.value_derived = True
+
+
 def parse_customs_register(
     data: bytes,
     kind: DocumentKind,
     sheet_name: str | None = None,
     *,
-    profile: dict[str, int] | None = None,
+    profile: dict[str, int | None] | None = None,
 ) -> ParsedCustomsRegister:
     """Parses one sheet of customs declarations. Never raises for bad content."""
     if kind not in CUSTOMS_KINDS:
@@ -160,14 +184,14 @@ def parse_customs_register(
 
 
 def parse_import_register(
-    data: bytes, sheet_name: str | None = None, *, profile: dict[str, int] | None = None
+    data: bytes, sheet_name: str | None = None, *, profile: dict[str, int | None] | None = None
 ) -> ParsedCustomsRegister:
     """Goods brought in."""
     return parse_customs_register(data, DocumentKind.CUSTOMS_IMPORT, sheet_name, profile=profile)
 
 
 def parse_export_register(
-    data: bytes, sheet_name: str | None = None, *, profile: dict[str, int] | None = None
+    data: bytes, sheet_name: str | None = None, *, profile: dict[str, int | None] | None = None
 ) -> ParsedCustomsRegister:
     """Goods that left."""
     return parse_customs_register(data, DocumentKind.CUSTOMS_EXPORT, sheet_name, profile=profile)
@@ -207,10 +231,15 @@ def from_table(table: ParsedTable, kind: DocumentKind) -> ParsedCustomsRegister:
             customs_value=record.get("customs_value"),
             customs_duty=record.get("customs_duty"),
             import_vat=record.get("import_vat"),
+            expected_vat=record.get("expected_vat"),
             raw=dict(record.raw),
         )
         for record in table.rows
     ]
+    bound = {b.field for b in table.mapping.bindings if b.bound}
+    if "customs_value" not in bound and "expected_vat" in bound:
+        for line in declarations:
+            _derive_value(line)
 
     return ParsedCustomsRegister(
         kind=kind,
@@ -220,6 +249,13 @@ def from_table(table: ParsedTable, kind: DocumentKind) -> ParsedCustomsRegister:
         declarations=declarations,
         skipped=list(table.skipped),
         second_table_row=table.second_table_row,
-        missing_fields=[b.field for b in table.mapping.bindings if b.column_index is None],
+        # A field a customs export does not ordinarily carry is not a gap, the
+        # way the registers treat theirs: the VAT due is on the authority's
+        # extract and on nothing else.
+        missing_fields=[
+            b.field
+            for b in table.mapping.bindings
+            if b.column_index is None and b.field not in {f.name for f in schema_for(kind) if not f.expected}
+        ],
         unmapped_columns=table.unmapped_columns,
     )

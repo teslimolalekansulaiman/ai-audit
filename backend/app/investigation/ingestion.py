@@ -425,6 +425,55 @@ def _note_rows(dataset: Dataset, index: int, rows: int, *, second_table: int | N
     dataset.sources = sources
 
 
+def treatments_apart(per_source: Sequence[dict[str, str]]) -> dict[int, tuple[str, ...]]:
+    """The sheets of one population whose treatments no other sheet of it carries.
+
+    Every sheet put under one register is read into one population, which is
+    right for a quarter sent a month to a tab and wrong for a register sent with
+    its reverse-charge listing beside it - and nothing in the parse can tell the
+    two apart, because both are the same columns. What can be told is whether
+    the sheets have a treatment in common. Months of one register share their
+    standard rate; a listing of one treatment shares nothing with the register
+    it was filtered from. So this says which sheets stand apart, and says
+    nothing about what they are: that is for the auditor, who may know the
+    quarter's purchases really were all from abroad.
+
+    ``per_source`` holds each source's treatments in order, the normalised form
+    against the first spelling met. A source with none - no treatment column,
+    or one left empty - says nothing either way and is left out on both sides.
+    """
+    stated = [(index, own) for index, own in enumerate(per_source) if own]
+    apart: dict[int, tuple[str, ...]] = {}
+    for index, own in stated:
+        others = {treatment for other, theirs in stated if other != index for treatment in theirs}
+        if others and others.isdisjoint(own):
+            apart[index] = tuple(own.values())
+    return apart
+
+
+#: How many of a sheet's own treatments its card names. The rest are counted:
+#: the point is that the sheets share none, and three examples make it.
+_TREATMENTS_SHOWN = 3
+
+
+def _note_treatments_apart(dataset: Dataset, apart: dict[int, tuple[str, ...]]) -> None:
+    """Records, beside each sheet's row count, the treatments only it carries.
+
+    On the source rather than as a parse error: nothing failed, and the
+    population is exactly what was put under this kind. What the auditor needs
+    is to see it on the sheet, before a round reads the lines of one listing
+    as part of another population.
+    """
+    if not apart:
+        return
+    sources = [dict(source) for source in dataset.sources or []]
+    for index, own in apart.items():
+        if index < len(sources):
+            sources[index]["treatments_apart"] = list(own[:_TREATMENTS_SHOWN])
+            sources[index]["treatments_apart_more"] = max(len(own) - _TREATMENTS_SHOWN, 0)
+    dataset.sources = sources
+
+
 def _ingest_vat_return(
     session: AsyncSession, dataset: Dataset, sources: Sequence[tuple[PackSheet, CaseDocument]]
 ) -> None:
@@ -512,7 +561,7 @@ async def _parse_with_profile(session: AsyncSession, data: bytes, kind: Document
     the auditor and stored the same answer; the answer just went nowhere,
     because nothing on the way back in ever looked it up.
     """
-    from ..ingest.profiles import lookup
+    from ..ingest.profiles import _valid_bindings, lookup
 
     parsed = _parse_sheet(data, kind, sheet_name)
     mapping = parsed.mapping
@@ -523,11 +572,10 @@ async def _parse_with_profile(session: AsyncSession, data: bytes, kind: Document
     if stored is None:
         return parsed
 
-    bindings = {
-        name: position
-        for name, position in (stored.bindings or {}).items()
-        if isinstance(position, int) and 0 <= position < len(mapping.headers)
-    }
+    # The same reading of a stored layout the mapping screen uses, so a column
+    # out of range or given to two fields is dropped here too, and an auditor's
+    # "not in this file" is kept rather than asked again on every read.
+    bindings = _valid_bindings(stored, len(mapping.headers))
     if not bindings:
         return parsed
 
@@ -560,6 +608,8 @@ async def _ingest_registers(
     gross: list[Decimal] = []
     periods: list[tuple] = []
 
+    treatments: list[dict[str, str]] = []
+
     for index, (sheet, document) in enumerate(sources):
         parsed = await _parse_with_profile(session, document.data, kind, sheet.sheet_name)
         label = f"{document.filename} / {sheet.sheet_name}"
@@ -567,6 +617,7 @@ async def _ingest_registers(
         # exception still points at a line the auditor can find.
         offset = index * _ROW_BLOCK
         names.append(sheet.sheet_name)
+        treatments.append({})
 
         # Recorded before the parse is judged. A file that failed for want of a
         # required column is precisely the file the confirmation screen exists
@@ -605,6 +656,8 @@ async def _ingest_registers(
             mapped = True
 
         for row in parsed.rows:
+            if stated := " ".join((row.supply_category or "").split()):
+                treatments[index].setdefault(stated.casefold(), stated)
             raw = dict(row.raw)
             raw["_source_file"] = document.filename
             raw["_source_sheet"] = sheet.sheet_name
@@ -648,6 +701,7 @@ async def _ingest_registers(
     dataset.unmapped_columns = unmapped
     dataset.skipped_rows = skipped
     dataset.row_count = invoices
+    _note_treatments_apart(dataset, treatments_apart(treatments))
     dataset.total_amount = total(amounts)
     dataset.total_vat = total(vats)
     dataset.total_gross = total(gross)
@@ -995,6 +1049,8 @@ async def _ingest_customs_register(
                     customs_value=line.customs_value,
                     customs_duty=line.customs_duty,
                     import_vat=line.import_vat,
+                    expected_vat=line.expected_vat,
+                    value_derived=line.value_derived,
                     raw=raw,
                 )
             )

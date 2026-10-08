@@ -143,7 +143,7 @@ def parse_register(
     kind: DocumentKind,
     sheet_name: str | None = None,
     *,
-    profile: dict[str, int] | None = None,
+    profile: dict[str, int | None] | None = None,
 ) -> ParsedRegister:
     """Parses a register workbook. Never raises for bad content - reports it.
 

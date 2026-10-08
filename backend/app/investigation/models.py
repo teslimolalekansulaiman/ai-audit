@@ -2564,6 +2564,15 @@ class CustomsDeclarationLine(Base):
     #: having been paid. Nothing is charged on an export, so an export register
     #: leaves both empty and no check reads them.
     import_vat: Mapped[Decimal | None] = _money(nullable=True)
+    #: Imports only: the VAT due on the declaration, where the file states it -
+    #: what separates a deferred import from one that bore no tax.
+    expected_vat: Mapped[Decimal | None] = _money(nullable=True)
+    #: Whether the value was derived from the expected VAT at the standard rate
+    #: because the file stated none. Carried so every figure built on it can say
+    #: it rests on arithmetic rather than on a stated value.
+    value_derived: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
     raw: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
 
 

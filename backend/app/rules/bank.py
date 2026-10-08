@@ -430,10 +430,15 @@ def _complete(ctx: RuleContext) -> RuleOutcome:
     if declined is not None:
         return declined
 
+    # A file with no date column is a listing, not a statement with its dates
+    # left out line by line. That is one fact about the file, which the
+    # structure check states once; counting it again against every line made
+    # an undated list of deposits a warning about every deposit on it.
+    dated = "transaction_date" not in (view.missing_fields or ())
     incomplete = []
     for line in view.lines:
         absent = []
-        if line.transaction_date is None:
+        if dated and line.transaction_date is None:
             absent.append("date")
         if _movement(line) is None:
             absent.append("amount")
@@ -449,6 +454,13 @@ def _complete(ctx: RuleContext) -> RuleOutcome:
         "value_moved": str(known),
     }
     if not incomplete:
+        if not dated:
+            return passed(
+                f"Each of {len(view.lines)} transaction(s) states an amount. The file carries no "
+                "date column, so no line was tested for one - the structure check reports it.",
+                evaluated=len(view.lines),
+                **metrics,
+            )
         return passed(
             f"Each of {len(view.lines)} transaction(s) states a date and an amount.",
             evaluated=len(view.lines),
