@@ -52,6 +52,13 @@ class DocumentKind(StrEnum):
     #: against - folded into the register they would be a share of a total
     #: nobody can single out again.
     EXEMPT_PURCHASES = "EXEMPT_PURCHASES"
+    #: The taxpayer's listing of the purchases they accounted for themselves.
+    #: The sibling of the one above and separate from it for the same reason,
+    #: with one difference that decides every comparison drawn from it: the
+    #: exempt box states no tax and this one states a great deal. The supplier
+    #: charges none - that is what the reverse charge means - so the tax is on
+    #: the return and on no line of any document the taxpayer could send.
+    REVERSE_CHARGE_PURCHASES = "REVERSE_CHARGE_PURCHASES"
     EXPORT_DOCUMENTATION = "EXPORT_DOCUMENTATION"
     CONTRACT = "CONTRACT"
     PAYMENT_EVIDENCE = "PAYMENT_EVIDENCE"
@@ -78,6 +85,7 @@ DOCUMENT_KIND_LABELS: dict[DocumentKind, str] = {
     DocumentKind.TAXPAYER_IMPORTS: "Imports (from taxpayer)",
     DocumentKind.TAXPAYER_EXPORTS: "Exports (from taxpayer)",
     DocumentKind.EXEMPT_PURCHASES: "Exempt Purchases",
+    DocumentKind.REVERSE_CHARGE_PURCHASES: "Reverse-Charge Purchases",
     DocumentKind.EXPORT_DOCUMENTATION: "Export documentation",
     DocumentKind.CONTRACT: "Contracts",
     DocumentKind.PAYMENT_EVIDENCE: "Payment evidence",
@@ -118,6 +126,7 @@ PINNED_SLOTS: tuple[DocumentKind, ...] = (
     DocumentKind.TAXPAYER_IMPORTS,
     DocumentKind.TAXPAYER_EXPORTS,
     DocumentKind.EXEMPT_PURCHASES,
+    DocumentKind.REVERSE_CHARGE_PURCHASES,
     DocumentKind.TRIAL_BALANCE,
     DocumentKind.BANK_STATEMENT,
 )
@@ -131,6 +140,7 @@ ATTACHABLE_KINDS: tuple[DocumentKind, ...] = (
     DocumentKind.TAXPAYER_IMPORTS,
     DocumentKind.TAXPAYER_EXPORTS,
     DocumentKind.EXEMPT_PURCHASES,
+    DocumentKind.REVERSE_CHARGE_PURCHASES,
     DocumentKind.TRIAL_BALANCE,
     DocumentKind.GENERAL_LEDGER,
     DocumentKind.BANK_STATEMENT,

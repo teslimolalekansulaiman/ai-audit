@@ -415,6 +415,7 @@ class TestAFieldTheRowsDoNotCarry:
             DocumentKind.TAXPAYER_IMPORTS: RowView,
             DocumentKind.TAXPAYER_EXPORTS: RowView,
             DocumentKind.EXEMPT_PURCHASES: RowView,
+            DocumentKind.REVERSE_CHARGE_PURCHASES: RowView,
         }
         assert set(views) == set(_SOURCES), "a document type gained a source without a view here"
         unreadable = {
@@ -448,4 +449,5 @@ class TestAFieldTheRowsDoNotCarry:
             DocumentKind.TAXPAYER_IMPORTS: [],
             DocumentKind.TAXPAYER_EXPORTS: [],
             DocumentKind.EXEMPT_PURCHASES: [],
+            DocumentKind.REVERSE_CHARGE_PURCHASES: [],
         }, unreadable

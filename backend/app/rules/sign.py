@@ -61,6 +61,13 @@ _AGAINST: dict[DatasetKind, tuple[str, tuple[str, ...]]] = {
     DatasetKind.PURCHASE_REGISTER: ("total_purchases", INPUT_VAT_BOXES),
     DatasetKind.SALES_REGISTER: ("total_sales", OUTPUT_VAT_BOXES),
 }
+#: The listings a taxpayer files apart are deliberately absent, and the reason
+#: is not that they could not be settled - a listing against its own box is a
+#: cleaner anchor than either of the two above. It is that a settlement is
+#: reported through :mod:`app.rules.profile`, which speaks only for the
+#: registers the checks read, so settling a listing would negate a file and say
+#: nothing about having done it. The figure would move and the screen would not
+#: explain it, which is the trade this refuses.
 
 
 @dataclass(frozen=True, slots=True)

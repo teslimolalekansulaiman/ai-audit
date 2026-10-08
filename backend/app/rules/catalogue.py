@@ -95,6 +95,17 @@ READ_AS_DATA: tuple[DatasetKind, ...] = (
     DatasetKind.POS_REPORT,
     DatasetKind.CUSTOMS_IMPORT,
     DatasetKind.CUSTOMS_EXPORT,
+    # The taxpayer's own listings, which this page said nothing about for as
+    # long as they have existed. Parsed into rows, bound to the register
+    # schema, reachable by a probe - and absent here, so the one screen built
+    # to say "this document is read and nothing in this family checks it"
+    # omitted the group entirely, which reads as a document the platform does
+    # not handle. The rule form refused them for the same reason, telling an
+    # auditor the platform does not parse a file it had just parsed.
+    DatasetKind.TAXPAYER_IMPORTS,
+    DatasetKind.TAXPAYER_EXPORTS,
+    DatasetKind.EXEMPT_PURCHASES,
+    DatasetKind.REVERSE_CHARGE_PURCHASES,
 )
 
 #: The group a check belongs to when it reads no single document. A flag groups

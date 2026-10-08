@@ -414,6 +414,44 @@ class TestInputReconciliation:
             "cannot be traced",
         )
 
+    def test_a_marked_line_with_an_empty_tax_column_states_no_deduction(self):
+        """And was read as a deduction of nothing, which made the whole of the
+        declared tax look never claimed.
+
+        The register that reads this way is the ordinary one: no supplier
+        charges tax on a reverse-charge supply, so a faithful export leaves the
+        column blank. A taxpayer who filed their reverse-charge listing as the
+        purchase register, or who sent one register carrying both, drew a
+        Critical for the entire declared figure having done nothing wrong.
+        """
+        not_run_for(
+            case(
+                sales=SALES,
+                purchases=[
+                    row("PI-1", supply_category="Reverse charge import", vat_charged=None),
+                    row("PI-2", supply_category="Reverse charge import", vat_charged=None),
+                ],
+                returned=vat_return(vats={"imports_reverse_charge": Decimal("900.00")}),
+            ),
+            "REC-INP-004",
+            "states no deduction",
+        )
+
+    def test_a_marked_line_that_does_state_tax_is_still_read(self):
+        """The guard is about an empty column, not about a population."""
+        fires(
+            case(
+                sales=SALES,
+                purchases=[
+                    row("PI-1", supply_category="Reverse charge import"),
+                    row("PI-2", supply_category="Reverse charge import", vat_charged=None),
+                ],
+                returned=vat_return(vats={"imports_reverse_charge": Decimal("900.00")}),
+            ),
+            "REC-INP-004",
+            1,
+        )
+
 
 class TestLedgerReconciliation:
     """REC-GL-*, REC-REV-001, REC-EXP-*."""

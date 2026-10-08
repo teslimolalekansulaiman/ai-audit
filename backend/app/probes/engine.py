@@ -96,6 +96,7 @@ DATE_COLUMN: dict[DatasetKind, ProbeField] = {
     DatasetKind.TAXPAYER_IMPORTS: ProbeField.INVOICE_DATE,
     DatasetKind.TAXPAYER_EXPORTS: ProbeField.INVOICE_DATE,
     DatasetKind.EXEMPT_PURCHASES: ProbeField.INVOICE_DATE,
+    DatasetKind.REVERSE_CHARGE_PURCHASES: ProbeField.INVOICE_DATE,
     DatasetKind.CUSTOMS_IMPORT: ProbeField.DECLARATION_DATE,
     DatasetKind.CUSTOMS_EXPORT: ProbeField.DECLARATION_DATE,
     DatasetKind.BANK_STATEMENT: ProbeField.TRANSACTION_DATE,

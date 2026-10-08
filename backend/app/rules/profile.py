@@ -39,6 +39,20 @@ from ..investigation.enums import DatasetKind
 from .registry import RegisterView, RuleContext
 
 #: Registers, and the document each one is.
+#:
+#: The two the checks are written against, and deliberately not the listings a
+#: taxpayer files beside them. An observation here is pinned to the top of its
+#: own document's validation section, and a listing no check reads has no
+#: section to pin it to - a section with no results is not drawn at all - so
+#: widening this would file facts about a named file under "About the files",
+#: which is the exact move this module's screen work undid.
+#:
+#: What that costs is stated rather than hidden: an all-negative listing is not
+#: reported on the validation screen, and nor is a listing whose identifiers
+#: were substituted. Closing it means the listings being read by checks of
+#: their own, which is a larger decision than a slot - and until then the sign
+#: settlement is deliberately left alone too, because negating a file without
+#: saying so is worse than not negating it.
 _REGISTERS: dict[DatasetKind, DocumentKind] = {
     DatasetKind.SALES_REGISTER: DocumentKind.SALES_REGISTER,
     DatasetKind.PURCHASE_REGISTER: DocumentKind.PURCHASE_REGISTER,

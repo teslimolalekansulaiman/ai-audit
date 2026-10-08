@@ -90,6 +90,16 @@ _TITLE_WORDS: dict[DocumentKind, tuple[str, ...]] = {
         "المشتريات المعفاة",
         "مشتريات معفاة",
     ),
+    # Two words each, for the reason the block above gives. The box-9 wording
+    # an accounting system writes into a tax-rate code opens with "Imports",
+    # and the import listing claims that word - but a treatment column is no
+    # longer read as a title at all, so what fires here is a tab somebody
+    # named, which is the only thing a title ever was.
+    DocumentKind.REVERSE_CHARGE_PURCHASES: (
+        "reverse charge",
+        "reverse-charge",
+        "الاحتساب العكسي",
+    ),
     DocumentKind.SALES_INVOICE: ("sales invoice", "invoice sample", "invoice listing"),
     DocumentKind.PURCHASE_INVOICE: ("purchase invoice", "supplier invoice"),
     # The same direction words as the customs registers above, because they are
@@ -247,6 +257,7 @@ _TRADE_LISTINGS: dict[DocumentKind, DocumentKind] = {
     # register is held as a contradiction, and a file an auditor placed
     # correctly never reaches a dataset.
     DocumentKind.EXEMPT_PURCHASES: DocumentKind.PURCHASE_REGISTER,
+    DocumentKind.REVERSE_CHARGE_PURCHASES: DocumentKind.PURCHASE_REGISTER,
 }
 
 #: Pairs where one kind is the other filtered to one direction, so a reading of
@@ -362,7 +373,15 @@ def classify_sheet(name: str, rows: list[list[object]], *, position: int = 0) ->
     ranked = sorted(scores.items(), key=lambda entry: entry[1][0], reverse=True)
     best, (confidence, reason) = ranked[0]
     supports = frozenset(kind for kind, (score, _) in scores.items() if score >= SUPPORTED)
-    header_row = find_header_row(rows, best) if best in _REGISTERS else _concept_header_row(rows, best)
+    # A listing is a register with a filter applied, so its header row is found
+    # the way a register's is. Falling to the concept search instead returned
+    # nothing - there are no header concepts for a listing - and a sheet with
+    # no header row has every row counted as data, so an export listing of
+    # eight invoices reported nine lines on the card, the header among them.
+    if best in _REGISTERS or best in _TRADE_LISTINGS:
+        header_row = find_header_row(rows, _TRADE_LISTINGS.get(best, best))
+    else:
+        header_row = _concept_header_row(rows, best)
     data_rows = max(len(populated) - (0 if header_row is None else header_row + 1), 0)
     alternatives = tuple((kind, round(score, 2)) for kind, (score, _) in ranked[1:4] if score > 0.2)
 
@@ -421,7 +440,9 @@ def _score_sheet(name: str, rows: list[list[object]]) -> dict[DocumentKind, tupl
             scores[kind] = (score, reason)
 
     for kind, base in _TRADE_LISTINGS.items():
-        if not any(word in title for word in _TITLE_WORDS[kind]):
+        # ``.get``, because a listing is allowed to have no title words at all.
+        # Subscripting raised on every sheet of every upload the moment one did.
+        if not any(word in title for word in _TITLE_WORDS.get(kind, ())):
             continue
         # Scored against the register it copies: the schema is that register's,
         # and reading it under its own kind would only lose the aliases.
@@ -458,11 +479,51 @@ def _name(kind: DocumentKind) -> str:
 #: columns instead - which is the stronger evidence anyway.
 TITLE_SCAN = 6
 
+#: The widest a row can be and still read as a line of a form rather than a
+#: line of a table. A box is a label and the one or two figures stated against
+#: it; a register line is every column the invoice had.
+FORM_WIDTH = 4
+
+
+def _table_starts(rows: list[list[object]]) -> int | None:
+    """Where this sheet's table begins, if it has one.
+
+    Asked of the two base registers only. They are the shapes whose header row
+    this has to find, and asking the listings would make the answer circular:
+    a listing is scored from the title, so a title drawn from the listing's own
+    header row would depend on itself.
+    """
+    found = [row for row in (find_header_row(rows, kind) for kind in _REGISTERS) if row is not None]
+    return min(found) if found else None
+
 
 def _title_text(name: str, rows: list[list[object]]) -> str:
-    """The sheet name plus its opening rows, where titles and periods live."""
+    """The sheet name plus whatever sits above its table, where titles live.
+
+    Above its table, not in its first few rows, and that is the whole of this
+    function. A title is written once, in a cell of its own; what sits under a
+    header row is a column, and a column says the same thing on every line.
+
+    Capping the scan at six rows was the earlier answer to this and cannot
+    work, because the second row of a table is inside the cap. An accounting
+    system that writes the return's own wording into its tax-rate code - a
+    purchase listing whose every line reads "Imports subject to VAT accounted
+    for through reverse charge mechanism (15%)" - put the word "imports" in row
+    2, and one word in one data cell is worth a quarter of the score, which is
+    exactly the margin that declares two readings to be in conflict. The file
+    read as the taxpayer's import listing at 0.97 and was held as disagreeing
+    with the slot an auditor had filed it on. The same cell cost an ordinary
+    purchase register its classification wherever its codes quoted the exempt
+    box, and no vocabulary fixes either: the words in the cell are the right
+    words, they are simply not a title.
+
+    Where no table can be found there is nothing to sit above, and the six rows
+    are what there is to read - a form has no header row, and its title is in
+    the block at the top like anything else.
+    """
+    table = _table_starts(rows)
     parts = [normalise_header(name)]
-    for row in rows[:TITLE_SCAN]:
+    for row in rows[: TITLE_SCAN if table is None else min(table, TITLE_SCAN)]:
         for cell in row:
             if isinstance(cell, str) and cell.strip():
                 parts.append(normalise_header(cell))
@@ -487,6 +548,16 @@ def _vat_return_score(rows: list[list[object]]) -> tuple[float, int]:
     populated = [row for row in rows if any(cell is not None and str(cell).strip() for cell in row)]
     matched = 0
     for row in populated[:80]:
+        # The shape, before the words. A box on a form is a label and a figure
+        # or two beside it; an invoice line is seventeen columns, and counting
+        # it because one of its cells quotes a box label is what let a purchase
+        # register read as a return at 0.95 - every row of it, on any file
+        # whose tax-rate code is written in the return's own wording. The
+        # density test below cannot separate them once every row counts,
+        # because the share it measures is then one. Vocabulary cannot fix it
+        # either: the cell really does contain the box's name.
+        if sum(1 for cell in row if cell is not None and str(cell).strip()) > FORM_WIDTH:
+            continue
         cells = [normalise_header(cell) for cell in row[:2]]
         if any(cell and any(cell == label or label in cell for label in labels) for cell in cells):
             matched += 1

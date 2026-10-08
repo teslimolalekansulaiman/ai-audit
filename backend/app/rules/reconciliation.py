@@ -173,6 +173,14 @@ BRIDGE_SOURCES: dict[ReconciliationKind, BridgeSource] = {
     ReconciliationKind.EXEMPT_PURCHASES_VS_RETURN: BridgeSource(
         DatasetKind.EXEMPT_PURCHASES, "amount_excl_vat", ("exempt_purchases",)
     ),
+    # The box carries a tax figure as well as a value, and naming it here is
+    # how that tax reaches the screen: the drill-down shows a box's amount and
+    # its VAT together. Shown beside the value is where the self-accounted tax
+    # belongs - visible to a reader, and not subtracted in a comparison against
+    # a listing that cannot carry it.
+    ReconciliationKind.REVERSE_CHARGE_LISTING_VS_RETURN: BridgeSource(
+        DatasetKind.REVERSE_CHARGE_PURCHASES, "amount_excl_vat", ("imports_reverse_charge",)
+    ),
 }
 
 
@@ -299,46 +307,99 @@ def purchase_bridge(ctx: RuleContext) -> Bridge | None:
         declared_source="VAT return, total purchases",
         reconstructed_source="Purchase register, sum of amounts excluding VAT",
     )
-    _exempt_on_their_own_listing(ctx, vat_return, register, bridge)
+    _purchases_on_their_own_listing(ctx, vat_return, register, bridge)
     return bridge
 
 
-def _exempt_on_their_own_listing(
+#: The purchase boxes a taxpayer may file a listing of their own for, and the
+#: dataset each listing arrives as. A table rather than a function per box,
+#: because the netting term below belongs to the register and can be subtracted
+#: exactly once however many listings are attached.
+_FILED_APART: tuple[tuple[str, DatasetKind, str, str, str], ...] = (
+    (
+        "exempt_purchases",
+        DatasetKind.EXEMPT_PURCHASES,
+        "Exempt purchases",
+        "exempt purchases box",
+        "exempt purchase listing",
+    ),
+    (
+        "imports_reverse_charge",
+        DatasetKind.REVERSE_CHARGE_PURCHASES,
+        "Reverse-charge purchases",
+        "reverse-charge imports box",
+        "reverse-charge purchase listing",
+    ),
+)
+
+
+def _purchases_on_their_own_listing(
     ctx: RuleContext, vat_return: object, register: object, bridge: Bridge
 ) -> None:
-    """The declared exempt purchases a separate listing carries and the register does not.
+    """The declared purchases a separate listing carries and the register does not.
 
     The mirror of :func:`_exports_on_their_own_listing`, and netted the same
-    way and for the same reason: a purchase register that already carries the
-    exempt lines needs no item, and one on top would subtract them twice.
+    way and for the same reason: a purchase register that already carries those
+    lines needs no item, and one on top would subtract them twice.
 
-    What is netted is every line of the register charging no tax, which on this
-    side is wider than exempt purchases - imports carry no tax on the supplier's
+    One item however many listings are attached, and that is the whole design
+    rather than a tidiness choice. Each box is a component of the declared
+    total the register does not carry, so each adds to what the listings
+    account for - but the netting term is the register's own lines charging no
+    tax, and it belongs to the register rather than to any one box. Netted once
+    per box it comes off twice: a register of 100,000 taxed and 50,000 untaxed
+    against boxes of 200,000 and 300,000 with both listings attached reports
+    100,000 unexplained, which is the untaxed 50,000 subtracted a second time,
+    on a file that reconciles exactly. Splitting the term between the boxes
+    instead would mean inventing an allocation neither document states.
+
+    What is netted is every line of the register charging no tax, which is
+    wider than either population - imports carry no tax on the supplier's
     invoice, and zero-rated and out-of-scope purchases carry none either. Wider
     is the safe direction: it leaves part of the difference unexplained rather
     than explaining a part of it twice, and the source line states the basis so
     a reader knows which it was.
+
+    The amount is the boxes', and only the item's existence turns on a listing
+    being attached. A taxpayer declaring far more than they can produce still
+    closes this comparison, and the shortfall surfaces once - on the listing's
+    own, which is the comparison about exactly that.
     """
-    listing = ctx.register(DatasetKind.EXEMPT_PURCHASES)
-    exempt = vat_return.amount("exempt_purchases")
-    if listing is None or not listing.rows or not exempt:
+    filed: list[tuple[Decimal, str, str]] = []
+    for key, dataset, noun, box, named in _FILED_APART:
+        listing = ctx.register(dataset)
+        declared = vat_return.amount(key)
+        if listing is None or not listing.rows or not declared:
+            continue
+        filed.append(
+            (
+                declared,
+                noun,
+                f"the {box}, supported by the taxpayer's {named} of "
+                f"{len(listing.rows)} line(s) totalling {listing.total_amount}",
+            )
+        )
+    if not filed:
         return
 
     no_tax = [row for row in register.rows if (row.vat_charged or ZERO) == ZERO]
     untaxed = quantise(sum((row.contributes(row.amount_excl_vat) or ZERO for row in no_tax), ZERO))
-    carried = quantise(exempt - untaxed)
+    carried = quantise(sum((declared for declared, _, _ in filed), ZERO) - untaxed)
     if carried <= ZERO:
         return
 
+    nouns = filed[0][1]
+    if len(filed) > 1:
+        nouns = f"{nouns} and {' and '.join(noun.lower() for _, noun, _ in filed[1:])}"
     bridge.items.append(
         BridgeItem(
             ExplanationCategory.CLASSIFICATION,
-            "Exempt purchases the return declares and the purchase register does not carry, "
+            f"{nouns} the return declares and the purchase register does not carry, "
             "which the taxpayer lists separately",
             carried,
-            f"VAT return, exempt purchases box, less {_untaxed_basis(untaxed)} - supported by the "
-            f"taxpayer's exempt purchase listing of {len(listing.rows)} line(s) totalling "
-            f"{listing.total_amount}",
+            "VAT return, "
+            + " and ".join(source for _, _, source in filed)
+            + f", less {_untaxed_basis(untaxed)}",
         )
     )
 

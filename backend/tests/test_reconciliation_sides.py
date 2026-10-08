@@ -170,3 +170,75 @@ class TestTheNetBridge:
         bridge = net_vat_bridge(ctx)
         assert bridge is not None
         assert bridge.declared == Decimal("120.00")
+
+
+class TestThePairIsNamedRatherThanGuessed:
+    """Which two comparisons a side is diagnosed from, when it carries more.
+
+    The purchases side held exactly one base-measure comparison for as long as
+    there was one register behind box 12. A population the taxpayer can file as
+    a document of its own makes two, and the diagnosis stopped being about the
+    register: on a return leaving box 12 blank, the first base comparison
+    carrying a figure was the exempt listing, and the panel offered a declared
+    rate for a population the return says bears no tax - under a sentence
+    saying no diagnosis was possible, because the two selectors were not even
+    reading the same row.
+    """
+
+    @staticmethod
+    def _purchases(register: str | None, listing: str | None, tax: str | None):
+        """The purchases side with a second base-measure comparison on it."""
+        return [
+            entry(ReconciliationKind.PURCHASE, "base", register),
+            entry(ReconciliationKind.INPUT_VAT, "tax", tax),
+            entry(ReconciliationKind.EXEMPT_PURCHASES_VS_RETURN, "base", listing),
+        ]
+
+    def test_the_register_is_the_base_even_when_it_is_the_one_without_a_figure(self):
+        """The defect, stated as the rule that prevents it. The listing is a
+        comparison on this side and it is not the consideration the input tax
+        was charged on, so no rate is read against it."""
+        from app.investigation.service import _verdict
+
+        verdict = _verdict(
+            ReconciliationSide.PURCHASES, self._purchases(register=None, listing="0.00", tax="15000.00")
+        )
+
+        assert verdict.question == ""
+        assert verdict.declared_rate is None
+        assert verdict.reconstructed_rate is None
+
+    def test_the_verdict_and_the_sentence_read_the_same_two_rows(self):
+        """Two selectors are two chances to pick different ones, and they did:
+        one skipped a comparison with nothing on one side and the other took
+        it, so the verdict diagnosed a side the sentence said it could not."""
+        from app.investigation.service import _verdict
+
+        entries = self._purchases(register=None, listing="0.00", tax="15000.00")
+        reading = _reading(ReconciliationSide.PURCHASES, entries)
+        verdict = _verdict(ReconciliationSide.PURCHASES, entries)
+
+        assert "neither explains the other" in reading
+        assert verdict.question == ""
+
+    def test_a_second_base_comparison_does_not_move_the_diagnosis(self):
+        """The register and the input tax still answer the four questions
+        between them, whatever else the side carries."""
+        from app.investigation.service import _verdict
+
+        verdict = _verdict(
+            ReconciliationSide.PURCHASES,
+            self._purchases(register="50000.00", listing="900000.00", tax="0.00"),
+        )
+
+        assert verdict.question == "CLASSIFICATION"
+
+    def test_every_paired_side_names_its_two_levels(self):
+        """A side read as a pair without naming which two comparisons the pair
+        is would be back to taking whichever the catalogue declared first."""
+        from app.investigation.service import _DIAGNOSED_FROM, _MEASURES, _PAIRED_SIDES
+
+        assert set(_PAIRED_SIDES) == set(_DIAGNOSED_FROM)
+        for side, (base, tax) in _DIAGNOSED_FROM.items():
+            assert _MEASURES[base] == "base", side
+            assert _MEASURES[tax] == "tax", side

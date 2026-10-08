@@ -1136,7 +1136,8 @@ _CASH: tuple[ReconSpec, ...] = (
 
 #: Populations the registers single out themselves. No second document needed -
 #: what makes these reconciliations rather than rules is that each one puts a
-#: subset of a register beside what the return says about that subset.
+#: subset of a register beside what the return says about that subset. The
+#: listings a taxpayer files as documents of their own are the block below.
 _POPULATIONS: tuple[ReconSpec, ...] = (
     ReconSpec(
         kind=ReconciliationKind.REVERSE_CHARGE_VS_RETURN,
@@ -1235,6 +1236,16 @@ _POPULATIONS: tuple[ReconSpec, ...] = (
         unlocked_by=(DocumentKind.SALES_REGISTER,),
         legal=("Art. 40",),
     ),
+)
+
+
+#: Populations the taxpayer singles out themselves, by filing them as a
+#: document. The block above is a subset of a register that something here had
+#: to identify; these are listings somebody sent, so what is in them is settled
+#: before any comparison is drawn and each needs a second document rather than
+#: none. That is also why neither carries a precondition: there is no treatment
+#: left to confirm.
+_LISTINGS: tuple[ReconSpec, ...] = (
     ReconSpec(
         kind=ReconciliationKind.EXEMPT_PURCHASES_VS_RETURN,
         title="Exempt purchases against the listing behind them",
@@ -1268,10 +1279,37 @@ _POPULATIONS: tuple[ReconSpec, ...] = (
         # same reason.
         legal=(),
     ),
+    ReconSpec(
+        kind=ReconciliationKind.REVERSE_CHARGE_LISTING_VS_RETURN,
+        title="Reverse-charge purchases against the listing behind them",
+        availability=ReconciliationAvailability.READY,
+        requires=frozenset({DatasetKind.REVERSE_CHARGE_PURCHASES, DatasetKind.VAT_RETURN}),
+        why="Whether the reverse-charge purchases declared are the ones the taxpayer can produce.",
+        means=(
+            "The value only. The tax on these supplies is the taxpayer's to account for and the "
+            "supplier charges none, so it is on the return and on no line of the listing - an "
+            "agreement here says the box is supported by a listing and says nothing about whether "
+            "the tax accounted on it is right."
+        ),
+        explains=(
+            "Purchases left on the main register rather than this listing",
+            "Timing across the period boundary",
+            "Supplies treated as reverse charge that are zero rated or out of scope, or the reverse",
+            "A supplier registered in the Kingdom, whose tax is charged rather than self-accounted",
+        ),
+        next_step=(
+            "Read the declared tax against this value before the difference: the two are a rate "
+            "apart on a fully taxable import, and a box stating one without the other is the "
+            "likelier error."
+        ),
+        request_if_unresolved="The listing supporting the reverse-charge box, and the invoices behind it.",
+        unlocked_by=(DocumentKind.REVERSE_CHARGE_PURCHASES, DocumentKind.VAT_RETURN),
+        legal=("Art. 49",),
+    ),
 )
 
 
-CATALOGUE: tuple[ReconSpec, ...] = (*_CORE, *_BORDER, *_BOOKS, *_CASH, *_POPULATIONS)
+CATALOGUE: tuple[ReconSpec, ...] = (*_CORE, *_BORDER, *_BOOKS, *_CASH, *_POPULATIONS, *_LISTINGS)
 
 _BY_KIND: dict[ReconciliationKind, ReconSpec] = {spec.kind: spec for spec in CATALOGUE}
 

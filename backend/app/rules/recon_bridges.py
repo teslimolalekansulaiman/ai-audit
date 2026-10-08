@@ -1651,6 +1651,39 @@ def exempt_purchases_vs_return(ctx: RuleContext) -> Bridge | None:
     )
 
 
+@builds(ReconciliationKind.REVERSE_CHARGE_LISTING_VS_RETURN)
+def reverse_charge_listing_vs_return(ctx: RuleContext) -> Bridge | None:
+    """The reverse-charge box against the listing the taxpayer filed behind it.
+
+    The value, and only the value. Box 9 states a tax as well, and putting that
+    tax against this listing would report the whole of it as unaccounted for on
+    every correctly prepared file there is: the supplier charges nothing on a
+    reverse-charge supply, so the listing's tax column is empty by definition
+    and the residual would be the entire declared figure. That is a worse
+    failure than the one its exempt sibling avoids - there the box states no
+    tax either, so the comparison would put nothing against nothing and report
+    a match; here it would put something against nothing and report a finding.
+
+    The box is passed through unguarded for the same reason as everywhere else:
+    a return leaving box 9 empty has not stated a side, and a zero would make a
+    difference the size of the listing out of a box nobody filled in.
+    """
+    vat_return = ctx.vat_return()
+    listing = ctx.register(DatasetKind.REVERSE_CHARGE_PURCHASES)
+    if vat_return is None or listing is None:
+        return None
+    return Bridge(
+        kind=ReconciliationKind.REVERSE_CHARGE_LISTING_VS_RETURN,
+        label="Reverse-charge purchases declared against the listing behind them",
+        declared=vat_return.amount("imports_reverse_charge"),
+        reconstructed=listing.total_amount,
+        declared_source="VAT return, reverse-charge imports box",
+        reconstructed_source=(
+            f"Reverse-charge purchase listing, {len(listing.rows)} line(s), sum of amounts excluding VAT"
+        ),
+    )
+
+
 @builds(ReconciliationKind.TAXPAYER_IMPORTS_VS_PURCHASES)
 def taxpayer_imports_vs_purchases(ctx: RuleContext) -> Bridge | None:
     """The import listing against the purchases that should already contain it."""

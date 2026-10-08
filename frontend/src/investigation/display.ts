@@ -42,6 +42,7 @@ export const DOCUMENT_LABELS: Record<string, string> = {
   TAXPAYER_IMPORTS: 'Imports (from taxpayer)',
   TAXPAYER_EXPORTS: 'Exports (from taxpayer)',
   EXEMPT_PURCHASES: 'Exempt purchases',
+  REVERSE_CHARGE_PURCHASES: 'Reverse-charge purchases',
 }
 
 export function documentLabel(kind: string): string {

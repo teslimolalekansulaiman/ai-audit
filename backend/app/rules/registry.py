@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Protocol
 from ..domain.accounts import AccountRole, family
 from ..domain.documents import DocumentKind
 from ..domain.money import ZERO, MaterialityPolicy, TolerancePolicy, quantise, standard_rate_on
-from ..investigation.enums import DatasetKind, RuleCategory, RuleStatus, Severity
+from ..investigation.enums import REGISTER_DATASETS, DatasetKind, RuleCategory, RuleStatus, Severity
 from .unsettled import Trusted, Unsettled
 
 if TYPE_CHECKING:  # pragma: no cover - sign.py reads this module, so the cycle is real
@@ -567,7 +567,11 @@ class RuleContext:
             ledger.unsettled = self.unsettled
 
         declared = self.vat_return()
-        for kind in (DatasetKind.SALES_REGISTER, DatasetKind.PURCHASE_REGISTER):
+        # Every register the case can hold. Named as two for as long as there
+        # were two, which quietly meant a listing filed apart was never settled
+        # even once the settlement knew how to - the list REGISTER_DATASETS
+        # exists to stop being restated is restated here.
+        for kind in REGISTER_DATASETS:
             view = self.register(kind)
             if view is None or view.sign_settled is not None:
                 continue

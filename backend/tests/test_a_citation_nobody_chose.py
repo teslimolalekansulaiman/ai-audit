@@ -205,10 +205,13 @@ class TestTheMeasurementSet:
         # The figure moves whenever a check is added with a basis declared, and
         # it is pinned rather than derived so that a check losing its basis
         # silently - which would shrink the benchmark and raise the score -
-        # fails here instead. 54 since the border gained a comparison for the
-        # files whose customs extract states no tax, where the two regimes
-        # cannot be told apart and both regime comparisons decline.
-        assert len(cases) == len(checks.with_declared_basis()) == 54
+        # fails here instead. 55 since the reverse-charge listing gained a
+        # comparison of its own: it engages the deduction article its sibling
+        # against the register already cites, which is the same subject read
+        # off a different document. Its exempt neighbour added none and could
+        # not - the corpus this platform reads covers no exempt supply, and an
+        # article invented to fill the field would be scored as a right answer.
+        assert len(cases) == len(checks.with_declared_basis()) == 55
         assert all(case.expected for case in cases), "a case with no expectation measures nothing"
 
     def test_a_rule_the_schedule_left_blank_is_excluded_not_scored_as_silence(self):

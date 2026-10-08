@@ -398,6 +398,7 @@ function figuresFor(slot: PackSlot): { label: string; value: string }[] {
     // a column nobody supplied reads as a listing confirmed to carry no tax.
     // Shown where the column was read, because a figure in it is the finding.
     case 'EXEMPT_PURCHASES':
+    case 'REVERSE_CHARGE_PURCHASES':
       return [
         ...(slot.totalAmount ? [{ label: 'Value', value: slot.totalAmount }] : []),
         ...(slot.missingFields.includes('input_vat')
@@ -420,7 +421,9 @@ function rowNoun(documentKind: string): string {
   if (documentKind === 'TAXPAYER_IMPORTS' || documentKind === 'TAXPAYER_EXPORTS') return 'invoices'
   // And so is a line of the exempt listing: a purchase register with one
   // treatment kept, not a different kind of record.
-  if (documentKind === 'EXEMPT_PURCHASES') return 'invoices'
+  if (documentKind === 'EXEMPT_PURCHASES' || documentKind === 'REVERSE_CHARGE_PURCHASES') {
+    return 'invoices'
+  }
   if (documentKind === 'CUSTOMS_IMPORT' || documentKind === 'CUSTOMS_EXPORT') return 'declarations'
   if (documentKind === 'TRIAL_BALANCE') return 'accounts'
   return 'rows'

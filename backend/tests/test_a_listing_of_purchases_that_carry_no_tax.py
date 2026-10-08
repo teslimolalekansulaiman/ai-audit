@@ -68,7 +68,7 @@ from app.probes.engine import DATE_COLUMN
 from app.probes.spec import fields_for
 from app.rules.coverage import _SOURCES
 from app.rules.engine import _DATASET_FOR
-from app.rules.recon_bridges import exempt_purchases_vs_return
+from app.rules.recon_bridges import exempt_purchases_vs_return, reverse_charge_listing_vs_return
 from app.rules.recon_catalogue import spec_for
 from app.rules.recon_runner import _BUILDERS, _DOCUMENT_FOR
 from app.rules.reconciliation import BRIDGE_SOURCES, purchase_bridge
@@ -81,39 +81,65 @@ PERIOD = (date(2025, 4, 1), date(2025, 6, 30))
 LISTING = DocumentKind.EXEMPT_PURCHASES
 POPULATION = DatasetKind.EXEMPT_PURCHASES
 
+REVERSE_CHARGE = DocumentKind.REVERSE_CHARGE_PURCHASES
+REVERSE_CHARGE_POPULATION = DatasetKind.REVERSE_CHARGE_PURCHASES
+
+#: Both listings of purchases the supplier charged no tax on. One is exempt and
+#: the other is reverse charged, and everything about how they are read is the
+#: same: the purchase register's vocabulary, its identity field, a pinned slot,
+#: a comparison against the one box that states that population. What differs
+#: is the box - box 11 states no tax and box 9 states a great deal of it - and
+#: that difference is tested where it lives, on the comparisons.
+UNTAXED_LISTINGS = (DocumentKind.EXEMPT_PURCHASES, DocumentKind.REVERSE_CHARGE_PURCHASES)
+
 
 # --------------------------------------------------------------- the slot
 class TestTheSlotExists:
-    def test_it_is_shown_before_anything_is_dropped_on_it(self):
+    @pytest.mark.parametrize("kind", UNTAXED_LISTINGS, ids=lambda k: k.value)
+    def test_it_is_shown_before_anything_is_dropped_on_it(self, kind):
         """A slot only reachable by already knowing it exists is not a slot."""
-        assert LISTING in PINNED_SLOTS
-        assert LISTING in ATTACHABLE_KINDS
+        assert kind in PINNED_SLOTS
+        assert kind in ATTACHABLE_KINDS
 
-    def test_the_label_does_not_read_as_the_purchase_register(self):
-        """The distinction an auditor has to make is which population it is."""
-        label = DOCUMENT_KIND_LABELS[LISTING]
-        assert label
-        assert label != DOCUMENT_KIND_LABELS[DocumentKind.PURCHASE_REGISTER]
+    def test_each_label_says_which_population_it_is(self):
+        """The distinction an auditor has to make is which of the three a file
+        belongs to, and three purchase-shaped slots make that harder, not
+        easier."""
+        labels = [DOCUMENT_KIND_LABELS[kind] for kind in UNTAXED_LISTINGS]
 
-    def test_a_case_without_one_is_still_ready_to_begin(self):
+        assert all(labels)
+        assert DOCUMENT_KIND_LABELS[DocumentKind.PURCHASE_REGISTER] not in labels
+        assert len(set(labels)) == len(labels)
+
+    @pytest.mark.parametrize("kind", UNTAXED_LISTINGS, ids=lambda k: k.value)
+    def test_a_case_without_one_is_still_ready_to_begin(self, kind):
         """Pinned is not core. The readiness message counts the absences of the
         three documents the VAT arithmetic is built on and explains them, and a
         fourth would manufacture a readiness failure out of a document most
         files will not have."""
-        assert LISTING not in CORE_PACK
+        assert kind not in CORE_PACK
 
-    def test_it_is_its_own_population(self):
+    @pytest.mark.parametrize("population", [POPULATION, REVERSE_CHARGE_POPULATION], ids=lambda k: k.value)
+    def test_it_is_its_own_population(self, population):
         """Merged into the purchase register it is a share of an input-tax
         total nobody can single out again."""
-        assert POPULATION is not DatasetKind.PURCHASE_REGISTER
-        assert POPULATION in REGISTER_DATASETS
+        assert population is not DatasetKind.PURCHASE_REGISTER
+        assert population in REGISTER_DATASETS
 
-    def test_a_sheet_filed_here_that_reads_as_a_purchase_register_is_not_a_contradiction(self):
+    @pytest.mark.parametrize("kind", UNTAXED_LISTINGS, ids=lambda k: k.value)
+    def test_a_sheet_filed_here_that_reads_as_a_purchase_register_is_not_a_contradiction(self, kind):
         """It carries the register's columns and nothing that distinguishes it,
         so a confident reading of one is a reading of both. Without the pair, a
         file an auditor placed correctly is held as a disagreement and never
         reaches a dataset."""
-        assert compatible(LISTING, DocumentKind.PURCHASE_REGISTER)
+        assert compatible(kind, DocumentKind.PURCHASE_REGISTER)
+
+    def test_but_the_two_listings_are_not_each_other(self):
+        """They are the same shape and not the same population: one box states
+        no tax and the other states the tax the taxpayer owes on it. A
+        detection of one satisfying a slot for the other would move a
+        self-accounted population onto the exempt box and lose the tax."""
+        assert not compatible(LISTING, REVERSE_CHARGE)
 
 
 class TestEveryRegisterIsWiredTheSameWay:
@@ -163,37 +189,48 @@ class TestEveryRegisterIsWiredTheSameWay:
 
 # ------------------------------------------------------------- the schema
 class TestTheSchemaAsksOnlyForWhatTheListingHas:
-    def test_it_speaks_the_purchase_register_s_vocabulary(self):
+    @pytest.mark.parametrize("kind", UNTAXED_LISTINGS, ids=lambda k: k.value)
+    def test_it_speaks_the_purchase_register_s_vocabulary(self, kind):
         """Not a copy of it. Whatever header a purchase register learns, this
         learns, because it is the same document with one treatment kept."""
-        declared = {field.name: field.aliases for field in schema_for(LISTING)}
+        declared = {field.name: field.aliases for field in schema_for(kind)}
         base = {field.name: field.aliases for field in PURCHASE_FIELDS}
         assert declared == base
 
-    def test_a_listing_is_not_refused_for_carrying_no_tax_column(self):
+    @pytest.mark.parametrize("kind", UNTAXED_LISTINGS, ids=lambda k: k.value)
+    def test_a_listing_is_not_refused_for_carrying_no_tax_column(self, kind):
         """The population is defined by carrying no recoverable tax. Demanding
         the column would refuse the document for being what it says it is."""
-        assert "input_vat" not in required_fields(LISTING)
+        assert "input_vat" not in required_fields(kind)
         assert field_for(DocumentKind.PURCHASE_REGISTER, "input_vat").need is Need.REQUIRED
 
-    def test_the_amount_stated_once_is_both_figures(self):
+    @pytest.mark.parametrize("kind", UNTAXED_LISTINGS, ids=lambda k: k.value)
+    def test_the_amount_stated_once_is_both_figures(self, kind):
         """With no tax on the line the net and the gross are one number, so a
         listing stating it once has stated both."""
-        assert "gross_amount" not in required_fields(LISTING)
+        assert "gross_amount" not in required_fields(kind)
         assert field_for(DocumentKind.PURCHASE_REGISTER, "gross_amount").need is Need.REQUIRED
 
+    @pytest.mark.parametrize("kind", UNTAXED_LISTINGS, ids=lambda k: k.value)
     @pytest.mark.parametrize("name", ["input_vat", "gross_amount"])
-    def test_relaxed_is_not_dropped(self, name):
+    def test_relaxed_is_not_dropped(self, name, kind):
         """Both stay expected columns, so an absent one is reported as the gap
         it is and the checks it cost are named. A listing with no tax column is
         how an auditor would see that input tax was claimed on an exempt
         purchase, and saying nothing about the column would leave that check
         declining with nothing on the screen to explain why."""
-        assert field_for(LISTING, name).expected is True
+        assert field_for(kind, name).expected is True
 
-    def test_it_names_a_supplier(self):
-        names = {field.name for field in schema_for(LISTING)}
+    @pytest.mark.parametrize("kind", UNTAXED_LISTINGS, ids=lambda k: k.value)
+    def test_it_names_a_supplier(self, kind):
+        names = {field.name for field in schema_for(kind)}
         assert "vendor_name" in names and "customer_name" not in names
+
+    def test_the_two_share_one_schema_rather_than_a_copy_of_it(self):
+        """The property is one fact about both - the supplier charged nothing -
+        so it is stated once. What the tax column *means* differs sharply and
+        that belongs to the rules and the screen, not to the schema."""
+        assert schema_for(LISTING) is schema_for(REVERSE_CHARGE)
 
 
 # --------------------------------------------------------------- the file
@@ -643,26 +680,188 @@ class TestThePurchaseTotalAccountsForTheListing:
         assert bridge.items == []
 
 
+# ----------------------------------------------- the box that states a tax
+RC_BOX = D("286875.00")
+RC_TAX = D("43031.25")
+
+
+def reverse_charge_listing(total: str = str(RC_BOX), lines: int = 4):
+    each = (D(total) / lines).quantize(D("0.01"))
+    rows = [exempt_row(f"RC-{index:04d}", str(each)) for index in range(lines - 1)]
+    rows.append(exempt_row(f"RC-{lines:04d}", str(D(total) - each * (lines - 1))))
+    return register(rows, kind=REVERSE_CHARGE_POPULATION)
+
+
+class TestTheBoxThatStatesATaxOfItsOwn:
+    """The reverse-charge listing, and the one way it is not its sibling.
+
+    Box 11 states a value and no tax. Box 9 states a value and the tax the
+    taxpayer owes on it, which no supplier charged and no document they could
+    send carries - the listing's tax column is empty by definition. So the
+    comparison is drawn on the value, and the tax is shown rather than
+    compared.
+    """
+
+    @staticmethod
+    def _bridge(*, listed: str | None = str(RC_BOX), declared=RC_BOX, tax=RC_TAX):
+        datasets = {
+            DatasetKind.VAT_RETURN: vat_return(
+                amounts={} if declared is None else {"imports_reverse_charge": declared},
+                vats={} if tax is None else {"imports_reverse_charge": tax},
+                period=PERIOD,
+            )
+        }
+        if listed is not None:
+            datasets[REVERSE_CHARGE_POPULATION] = reverse_charge_listing(listed)
+        return reverse_charge_listing_vs_return(context(period=PERIOD, **datasets))
+
+    def test_the_catalogue_declares_it_and_names_both_sides(self):
+        spec = spec_for(ReconciliationKind.REVERSE_CHARGE_LISTING_VS_RETURN)
+
+        assert spec is not None
+        assert spec.requires == frozenset({REVERSE_CHARGE_POPULATION, DatasetKind.VAT_RETURN})
+        assert spec.availability is ReconciliationAvailability.READY
+        assert spec.needs == ()
+
+    def test_it_is_not_the_comparison_that_reads_the_register_s_marked_lines(self):
+        """Two questions about one subject, and the older one is still held for
+        want of anything able to read a register's treatment words. Its label
+        was a bare prefix of this one's, two rows apart on the same side."""
+        older = ReconciliationKind.REVERSE_CHARGE_VS_RETURN
+        mine = ReconciliationKind.REVERSE_CHARGE_LISTING_VS_RETURN
+
+        assert spec_for(older).requires != spec_for(mine).requires
+        assert spec_for(older).needs and not spec_for(mine).needs
+        assert not _BRIDGE_LABELS[mine].startswith(_BRIDGE_LABELS[older])
+
+    def test_the_comparison_is_drawn_on_the_value(self):
+        bridge = self._bridge()
+
+        assert bridge.declared == RC_BOX
+        assert bridge.reconstructed == RC_BOX
+        assert "4 line(s)" in bridge.reconstructed_source
+
+    def test_the_declared_tax_is_not_put_against_a_listing_that_cannot_carry_it(self):
+        """The whole of it would read as unaccounted for, on every file that
+        was prepared correctly. Unlike its sibling, where the box states no tax
+        either and the comparison would merely report a match."""
+        assert _MEASURES[ReconciliationKind.REVERSE_CHARGE_LISTING_VS_RETURN] == "base"
+        assert self._bridge().unexplained == D("0.00")
+
+    def test_the_tax_is_shown_beside_the_value_rather_than_hidden(self):
+        """Naming the box on the source table is what puts it on the screen:
+        the drill-down opens a box's amount and its VAT together."""
+        source = BRIDGE_SOURCES[ReconciliationKind.REVERSE_CHARGE_LISTING_VS_RETURN]
+
+        assert source.dataset is REVERSE_CHARGE_POPULATION
+        assert source.boxes == ("imports_reverse_charge",)
+
+    def test_an_empty_box_is_a_side_not_stated_rather_than_a_zero(self):
+        assert self._bridge(declared=None).declared is None
+
+    def test_with_no_listing_there_is_nothing_to_compare(self):
+        assert self._bridge(listed=None) is None
+
+
+class TestTheRegisterIsNettedOnceHoweverManyListingsArrive:
+    """The arithmetic that breaks the moment the second listing exists.
+
+    Each box is a component of the declared total the purchase register does
+    not carry, so each adds to what the listings account for. The term netted
+    off is the register's own lines charging no tax, and it belongs to the
+    register: netted once per box it comes off twice, and the bridge reports a
+    difference the size of it on a file that reconciles exactly.
+    """
+
+    #: A register of 100,000 taxed and 50,000 untaxed, against boxes of 200,000
+    #: exempt and 300,000 reverse charge with both listings attached. Box 12 is
+    #: the sum of the components, so the whole 500,000 is accounted for bar the
+    #: register's own zero-rated lines.
+    BOXES = {
+        "total_purchases": D("650000.00"),
+        "exempt_purchases": D("200000.00"),
+        "imports_reverse_charge": D("300000.00"),
+    }
+
+    @staticmethod
+    def _bridge(*, exempt: bool, reverse: bool):
+        datasets = {
+            DatasetKind.VAT_RETURN: vat_return(
+                amounts=TestTheRegisterIsNettedOnceHoweverManyListingsArrive.BOXES, period=PERIOD
+            ),
+            DatasetKind.PURCHASE_REGISTER: register(
+                [taxed("P-1", "100000.00", "15000.00"), exempt_row("P-2", "50000.00")],
+                kind=DatasetKind.PURCHASE_REGISTER,
+            ),
+        }
+        if exempt:
+            datasets[POPULATION] = exempt_listing("200000.00")
+        if reverse:
+            datasets[REVERSE_CHARGE_POPULATION] = reverse_charge_listing("300000.00")
+        return purchase_bridge(context(period=PERIOD, **datasets))
+
+    def test_two_listings_do_not_subtract_the_register_twice(self):
+        """An item per listing, each netting the same 50,000, leaves 100,000
+        unexplained - the untaxed lines counted a second time - on a file where
+        every figure ties."""
+        bridge = self._bridge(exempt=True, reverse=True)
+
+        assert bridge.explained == D("450000.00")
+        assert bridge.unexplained == D("50000.00")
+
+    def test_one_item_for_one_cause(self):
+        """The cause is that the taxpayer files these populations apart, which
+        is one cause however many of them there are."""
+        bridge = self._bridge(exempt=True, reverse=True)
+
+        assert len(bridge.items) == 1
+
+    def test_the_item_names_every_listing_behind_it(self):
+        item = self._bridge(exempt=True, reverse=True).items[0]
+
+        assert "exempt purchase listing" in item.source
+        assert "reverse-charge purchase listing" in item.source
+        assert "lines charging no tax" in item.source
+
+    @pytest.mark.parametrize(
+        ("exempt", "reverse", "explained"),
+        [(True, False, "150000.00"), (False, True, "250000.00")],
+        ids=["exempt only", "reverse charge only"],
+    )
+    def test_one_listing_accounts_for_its_own_box_and_no_more(self, exempt, reverse, explained):
+        """The register is netted once either way, so a case holding one
+        listing is unchanged by the other existing."""
+        assert self._bridge(exempt=exempt, reverse=reverse).explained == D(explained)
+
+    def test_with_neither_the_whole_difference_stands(self):
+        bridge = self._bridge(exempt=False, reverse=False)
+
+        assert bridge.items == []
+        assert bridge.unexplained == D("500000.00")
+
+
 # ---------------------------------------------------------------- the screen
 class TestTheBoxIsOnTheScreen:
     """The whole of the request, end to end: a box an auditor can see before
     they have anything to put in it, and a file they can put in it."""
 
-    async def test_the_slot_is_shown_before_anything_is_uploaded(self, client, case_id):
+    @pytest.mark.parametrize("kind", UNTAXED_LISTINGS, ids=lambda k: k.value)
+    async def test_the_slot_is_shown_before_anything_is_uploaded(self, client, case_id, kind):
         response = await client.get(f"/api/cases/{case_id}/investigation/summary")
 
         assert response.status_code == 200, response.text
         shown = {slot["document_kind"] for slot in response.json()["pack"] if slot["pinned"]}
-        assert LISTING.value in shown
+        assert kind.value in shown
 
-    async def test_the_slot_reports_the_riyal_total_of_what_was_read(self, client, case_id):
+    @pytest.mark.parametrize("kind", UNTAXED_LISTINGS, ids=lambda k: k.value)
+    async def test_the_slot_reports_the_riyal_total_of_what_was_read(self, client, case_id, kind):
         from .conftest import attach
 
-        await attach(client, case_id, LISTING.value, "exempt.xlsx", listing_book(("SAR", "USD"), LINES))
+        await attach(client, case_id, kind.value, "listing.xlsx", listing_book(("SAR", "USD"), LINES))
 
         response = await client.get(f"/api/cases/{case_id}/investigation/summary")
         assert response.status_code == 200, response.text
-        slot = next(s for s in response.json()["pack"] if s["document_kind"] == LISTING.value)
+        slot = next(s for s in response.json()["pack"] if s["document_kind"] == kind.value)
 
         assert slot["sheets"], "the file was attached to the slot it was uploaded against"
         assert slot["invoice_count"] == len(LINES)

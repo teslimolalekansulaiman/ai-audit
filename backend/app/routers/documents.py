@@ -12,6 +12,7 @@ from ..db import get_session
 from ..domain.documents import DocumentKind
 from ..domain.money import money
 from ..domain.spreadsheet import SpreadsheetError
+from ..ingest.canonical import TABULAR_KINDS
 from ..ingest.registers import parse_register
 from ..ingest.returns import parse_vat_return
 from ..ingest.workbook import read_sheet, sheet_names
@@ -54,7 +55,20 @@ _PREVIEW_ROWS = 400
 
 #: Kinds read as an invoice table, whose columns are mapped rather than named
 #: by a form.
-_REGISTER_KINDS = (DocumentKind.SALES_REGISTER, DocumentKind.PURCHASE_REGISTER)
+#:
+#: Taken from the mapper's own list rather than named again. A third copy of it
+#: here is what left the taxpayer's listings without a "how this sheet was
+#: read" panel at all: no column roles, so the block is hidden, and the warning
+#: about columns nothing was read from never renders. On a file carrying every
+#: money column twice - once in the invoice currency and once in riyals - that
+#: panel is the only place a person can see which of the two was taken, and the
+#: difference between them is the exchange rate.
+_REGISTER_KINDS = tuple(
+    kind
+    for kind in TABULAR_KINDS
+    if kind not in (DocumentKind.BANK_STATEMENT, DocumentKind.TRIAL_BALANCE)
+    and kind not in (DocumentKind.CUSTOMS_IMPORT, DocumentKind.CUSTOMS_EXPORT)
+)
 
 
 def _cell_text(value: object) -> str:

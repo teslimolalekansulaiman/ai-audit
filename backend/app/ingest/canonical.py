@@ -1626,16 +1626,16 @@ TAXPAYER_EXPORT_FIELDS: tuple[CanonicalField, ...] = SALES_FIELDS
 TAXPAYER_IMPORT_FIELDS: tuple[CanonicalField, ...] = PURCHASE_FIELDS
 
 
-#: Which of the purchase register's required columns an exempt listing is not
-#: refused for omitting, and why each one.
+#: Which of the purchase register's required columns a listing of purchases
+#: carrying no tax on the invoice is not refused for omitting, and why each one.
 #:
 #: ``input_vat`` is required of a purchase register because it is the figure
-#: every deduction test is about. A listing of purchases carrying no deductible
-#: tax need not state one, so demanding the column would refuse the document
-#: for being what it says it is. ``gross_amount`` is required there because it
-#: closes the line's arithmetic - net plus tax against what was paid - and with
-#: no tax on the line the net and the gross are one figure, so a listing
-#: stating the amount once has stated both.
+#: every deduction test is about. These listings need not state one, so
+#: demanding the column would refuse the document for being what it says it is.
+#: ``gross_amount`` is required there because it closes the line's arithmetic -
+#: net plus tax against what was paid - and with no tax on the line the net and
+#: the gross are one figure, so a listing stating the amount once has stated
+#: both.
 #:
 #: Relaxed and not dropped. Both stay expected columns, so an absent one is
 #: reported as the gap it is and the checks it cost are named: a listing with no
@@ -1643,16 +1643,28 @@ TAXPAYER_IMPORT_FIELDS: tuple[CanonicalField, ...] = PURCHASE_FIELDS
 #: exempt purchase, and saying nothing about the column would leave that check
 #: declining with nothing on the screen to explain why. Where the column is
 #: there it is bound and read, and a figure in it is the whole reason to look.
-_EXEMPT_RELAXED: frozenset[str] = frozenset({"input_vat", "gross_amount"})
+_UNTAXED_RELAXED: frozenset[str] = frozenset({"input_vat", "gross_amount"})
 
-#: The taxpayer's listing of purchases they treated as exempt. The purchase
+#: A listing of purchases the supplier charged no tax on. The purchase
 #: register's vocabulary, for the reason the trade listings share theirs:
 #: whatever header a purchase register learns, this learns, because it is the
 #: same document restricted to one treatment.
-EXEMPT_PURCHASE_FIELDS: tuple[CanonicalField, ...] = tuple(
-    replace(field, need=Need.OPTIONAL) if field.name in _EXEMPT_RELAXED else field
+#:
+#: Two kinds share the tuple itself, because the property is one fact about
+#: both. An exempt purchase has no tax to charge; a reverse-charged one has tax
+#: the recipient accounts for, which never reaches the supplier's invoice line.
+#: What the tax column *means* differs sharply - a figure in it is the finding
+#: on one and the expected entry on the other - and that difference belongs to
+#: the rules and the screen rather than to the schema. Should either kind ever
+#: need a column the other does not, the tuple is split at that moment rather
+#: than edited in place, or one kind changes silently with the other.
+UNTAXED_PURCHASE_FIELDS: tuple[CanonicalField, ...] = tuple(
+    replace(field, need=Need.OPTIONAL) if field.name in _UNTAXED_RELAXED else field
     for field in PURCHASE_FIELDS
 )
+
+EXEMPT_PURCHASE_FIELDS: tuple[CanonicalField, ...] = UNTAXED_PURCHASE_FIELDS
+REVERSE_CHARGE_PURCHASE_FIELDS: tuple[CanonicalField, ...] = UNTAXED_PURCHASE_FIELDS
 
 
 SCHEMAS: dict[DocumentKind, tuple[CanonicalField, ...]] = {
@@ -1665,6 +1677,7 @@ SCHEMAS: dict[DocumentKind, tuple[CanonicalField, ...]] = {
     DocumentKind.TAXPAYER_IMPORTS: TAXPAYER_IMPORT_FIELDS,
     DocumentKind.TAXPAYER_EXPORTS: TAXPAYER_EXPORT_FIELDS,
     DocumentKind.EXEMPT_PURCHASES: EXEMPT_PURCHASE_FIELDS,
+    DocumentKind.REVERSE_CHARGE_PURCHASES: REVERSE_CHARGE_PURCHASE_FIELDS,
     DocumentKind.VAT_RETURN: VAT_RETURN_FIELDS,
 }
 
@@ -1680,6 +1693,7 @@ TABULAR_KINDS: tuple[DocumentKind, ...] = (
     DocumentKind.TAXPAYER_IMPORTS,
     DocumentKind.TAXPAYER_EXPORTS,
     DocumentKind.EXEMPT_PURCHASES,
+    DocumentKind.REVERSE_CHARGE_PURCHASES,
 )
 
 

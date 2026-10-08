@@ -43,6 +43,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..domain.documents import DocumentKind
 from ..investigation.enums import AgentRunStatus, EvidenceGrade
+from ..investigation.hypothesis import _SELF_REPORTED
 from ..investigation.models import AgentFinding, AgentRun, InvestigationRound
 from ..llm import CallContext, Capability, LLMService, ModelRole, requires
 from ..llm.reading import why_not_an_object
@@ -179,11 +180,11 @@ def grade(
     # Corroboration means evidence from outside the platform's own parse of the
     # taxpayer's books - the registers agreeing with themselves is not
     # independent of the possibility that the registers are what is wrong.
-    supporting_documents = {
-        kind
-        for kind in context.documents.held
-        if kind not in (DocumentKind.SALES_REGISTER, DocumentKind.PURCHASE_REGISTER, DocumentKind.VAT_RETURN)
-    }
+    # Read from the one set that names them rather than restated here. Two
+    # copies of a judgement is how this drifted: the other copy learned the
+    # taxpayer's own listings and this one did not, so the same case graded one
+    # way through the engine and another way through the model.
+    supporting_documents = {kind for kind in context.documents.held if kind not in _SELF_REPORTED}
     if supporting_documents:
         held = ", ".join(sorted(kind.value.replace("_", " ").lower() for kind in supporting_documents))
         return (

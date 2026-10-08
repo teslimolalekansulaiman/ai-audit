@@ -66,6 +66,7 @@ DOCUMENT_TO_DATASET: dict[DocumentKind, DatasetKind] = {
     DocumentKind.TAXPAYER_IMPORTS: DatasetKind.TAXPAYER_IMPORTS,
     DocumentKind.TAXPAYER_EXPORTS: DatasetKind.TAXPAYER_EXPORTS,
     DocumentKind.EXEMPT_PURCHASES: DatasetKind.EXEMPT_PURCHASES,
+    DocumentKind.REVERSE_CHARGE_PURCHASES: DatasetKind.REVERSE_CHARGE_PURCHASES,
 }
 
 
@@ -483,6 +484,7 @@ _TABULAR: dict[DocumentKind, object] = {
     DocumentKind.TAXPAYER_IMPORTS: parse_register,
     DocumentKind.TAXPAYER_EXPORTS: parse_register,
     DocumentKind.EXEMPT_PURCHASES: parse_register,
+    DocumentKind.REVERSE_CHARGE_PURCHASES: parse_register,
 }
 
 

@@ -305,8 +305,23 @@ def grade(
 
 #: The taxpayer's own account of itself. Agreement among these is consistency,
 #: not corroboration.
+#:
+#: Every listing the taxpayer can file beside the two registers belongs here,
+#: and the set was short of them. A second spreadsheet from the same party is
+#: the same party: holding an export listing, an import listing or a listing of
+#: exempt purchases lifted a finding from SUPPORTED to CORROBORATED and said
+#: "the case holds evidence beyond the registers themselves", which was not
+#: true of any of them. Rule 3 puts grading in Python so a model cannot inflate
+#: it; a registry short an entry inflates it just as effectively.
 _SELF_REPORTED: frozenset[DocumentKind] = frozenset(
-    {DocumentKind.SALES_REGISTER, DocumentKind.PURCHASE_REGISTER, DocumentKind.VAT_RETURN}
+    {
+        DocumentKind.SALES_REGISTER,
+        DocumentKind.PURCHASE_REGISTER,
+        DocumentKind.VAT_RETURN,
+        DocumentKind.TAXPAYER_IMPORTS,
+        DocumentKind.TAXPAYER_EXPORTS,
+        DocumentKind.EXEMPT_PURCHASES,
+    }
 )
 
 

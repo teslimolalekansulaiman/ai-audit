@@ -488,9 +488,24 @@ def rec_inp_004(ctx: RuleContext, rule: SpecRule) -> Outcome:
     purchases = ctx.register(DatasetKind.PURCHASE_REGISTER)
     deducted = None
     if purchases is not None:
-        lines = [row for row in purchases.rows if _is_reverse_charge(row)]
+        marked = [row for row in purchases.rows if _is_reverse_charge(row)]
+        # A line whose tax column is empty states no deduction. Read as a
+        # deduction of nothing it made the whole of the declared tax look never
+        # claimed, and the register that reads that way is the ordinary one: a
+        # reverse-charge line carries no tax on the supplier's invoice, so a
+        # faithful export writes the column blank. A listing filed as the
+        # purchase register, or one register carrying both, raised a Critical
+        # for the full declared figure on a taxpayer who had done nothing wrong.
+        lines = [row for row in marked if row.vat_charged is not None]
         if lines:
             deducted = sum((money_or_zero(row.vat_charged) for row in lines), ZERO)
+        elif marked:
+            return not_run(
+                f"The return accounts for {accounted} of reverse-charge VAT, and the purchase "
+                f"register marks {len(marked)} line(s) as reverse charge, none of which states a "
+                "VAT figure. A line with an empty tax column states no deduction, so there is "
+                "nothing here to put against what was accounted."
+            )
     if deducted is None:
         return not_run(
             f"The return accounts for {accounted} of reverse-charge VAT, but the purchase register "

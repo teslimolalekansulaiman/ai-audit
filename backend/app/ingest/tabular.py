@@ -491,7 +491,12 @@ def _identity_fields(kind: DocumentKind) -> tuple[str, ...]:
         # parsed to nothing.
         case DocumentKind.SALES_REGISTER | DocumentKind.TAXPAYER_EXPORTS:
             return ("invoice_number",)
-        case DocumentKind.PURCHASE_REGISTER | DocumentKind.TAXPAYER_IMPORTS | DocumentKind.EXEMPT_PURCHASES:
+        case (
+            DocumentKind.PURCHASE_REGISTER
+            | DocumentKind.TAXPAYER_IMPORTS
+            | DocumentKind.EXEMPT_PURCHASES
+            | DocumentKind.REVERSE_CHARGE_PURCHASES
+        ):
             return ("vendor_invoice_number",)
         case DocumentKind.BANK_STATEMENT:
             return ("transaction_date", "description")

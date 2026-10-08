@@ -205,6 +205,7 @@ def picture(ctx: RuleContext, *, already_asked: tuple[str, ...] = ()) -> Picture
         (DatasetKind.TAXPAYER_IMPORTS, "imports, taxpayer's own listing"),
         (DatasetKind.TAXPAYER_EXPORTS, "exports, taxpayer's own listing"),
         (DatasetKind.EXEMPT_PURCHASES, "exempt purchases, taxpayer's own listing"),
+        (DatasetKind.REVERSE_CHARGE_PURCHASES, "reverse-charge purchases, taxpayer's own listing"),
     ):
         register = ctx.register(kind)
         if register is None:

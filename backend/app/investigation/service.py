@@ -1390,6 +1390,15 @@ _MEASURES: dict[ReconciliationKind, str] = {
     # defined by carrying none, so a tax comparison here would put nothing
     # against nothing and report a match.
     ReconciliationKind.EXEMPT_PURCHASES_VS_RETURN: "base",
+    # The value again, and for a sharper reason than its neighbour's. Box 9
+    # states a tax where box 11 states none, so a tax edge here would not put
+    # nothing against nothing - it would put the whole of the declared
+    # reverse-charge VAT against a column of dashes and report it unaccounted
+    # for, on every correctly prepared file. The supplier charges no tax on a
+    # reverse-charge supply: the listing is evidence of the base and cannot be
+    # evidence of the tax, because no document the taxpayer could send carries
+    # it.
+    ReconciliationKind.REVERSE_CHARGE_LISTING_VS_RETURN: "base",
 }
 
 #: The comparison whose residual is the side's headline figure. Named rather
@@ -1464,11 +1473,17 @@ _BRIDGE_LABELS: dict[ReconciliationKind, str] = {
     ReconciliationKind.BANK_RECEIPTS_VS_SALES: "Customer receipts against revenue",
     ReconciliationKind.BANK_RECEIPTS_VS_RETURN: "Customer receipts against declared sales",
     ReconciliationKind.BANK_PAYMENTS_VS_PURCHASES: "Supplier payments against purchases",
-    ReconciliationKind.REVERSE_CHARGE_VS_RETURN: "Reverse-charge purchases",
+    # Named for what each one reads, not for the subject they share. Left as
+    # "Reverse-charge purchases", this one was a bare prefix of the listing
+    # comparison below it, two rows apart on the same side - and the one that
+    # is permanently held for want of a treatment classifier would have read as
+    # the other one broken.
+    ReconciliationKind.REVERSE_CHARGE_VS_RETURN: "Reverse-charge tax in the register",
     ReconciliationKind.RESTRICTED_INPUT_VS_RETURN: "Purchases with restricted input tax",
     ReconciliationKind.OUT_OF_PERIOD_PURCHASES: "Purchases dated outside the period",
     ReconciliationKind.CREDIT_NOTES_VS_SALES: "Credit notes against the sales they reduce",
     ReconciliationKind.EXEMPT_PURCHASES_VS_RETURN: "Exempt purchases against their listing",
+    ReconciliationKind.REVERSE_CHARGE_LISTING_VS_RETURN: "Reverse-charge purchases against their listing",
 }
 
 #: An amount below which a difference is rounding rather than a discrepancy.
@@ -1551,13 +1566,62 @@ def _rate(tax: Decimal | None, base: Decimal | None) -> Decimal | None:
     return (tax / base * 100).quantize(Decimal("0.01"))
 
 
+#: The two comparisons a paired side's diagnosis is drawn from.
+#:
+#: Named for the reason :data:`_HEADLINE` is named, and that comment is this
+#: one's other half: a side carrying more than one comparison at a level has no
+#: obvious "the base one", and taking the first makes the diagnosis depend on
+#: where the catalogue happens to declare things.
+#:
+#: It stopped being hypothetical the moment a register population could be
+#: filed as a document of its own. The purchases side carried exactly one
+#: base-measure comparison for as long as there was one register behind box 12;
+#: an exempt listing makes two. On a return leaving box 12 blank the first one
+#: carrying a figure is then the listing, and the panel offered a declared rate
+#: of 26% for a population the return itself says bears no tax. The two
+#: selectors did not even agree which comparison that was - one skipped a
+#: comparison with nothing on one side and the other took it - so the verdict
+#: and the sentence printed under it could be drawn from different rows.
+_DIAGNOSED_FROM: dict[ReconciliationSide, tuple[ReconciliationKind, ReconciliationKind]] = {
+    ReconciliationSide.SALES: (ReconciliationKind.SALES, ReconciliationKind.OUTPUT_VAT),
+    ReconciliationSide.PURCHASES: (ReconciliationKind.PURCHASE, ReconciliationKind.INPUT_VAT),
+}
+
 #: The two sides where a consideration and the tax on it are two levels of one
 #: supply, and the 2x2 means something. Everywhere else a base-measure and a
 #: tax-measure comparison are simply two comparisons: import VAT against the
 #: return and the declarations against the purchase register both sit on the
 #: border, and neither is the tax on the other. Reading them as a pair would
 #: answer "classification question" for a case where nothing was classified.
-_PAIRED_SIDES = frozenset({ReconciliationSide.SALES, ReconciliationSide.PURCHASES})
+#:
+#: Derived from the pairs above rather than listed again, so a side cannot be
+#: read as a pair without naming which two comparisons the pair is.
+_PAIRED_SIDES = frozenset(_DIAGNOSED_FROM)
+
+
+def _levels(
+    side: ReconciliationSide, entries: list[S.ReconciliationOut]
+) -> tuple[S.ReconciliationOut | None, S.ReconciliationOut | None]:
+    """The base and the tax a paired side is diagnosed from, both or neither.
+
+    One lookup, because the verdict and the sentence under it are two readings
+    of the same two rows and two selectors are two chances to pick different
+    ones.
+
+    A level carrying no figure comes back absent rather than agreeing. A base
+    whose declared side the return never stated has not agreed with anything,
+    and letting it through would answer "the VAT differs while the total
+    agrees" about a total nobody declared.
+    """
+    pair = _DIAGNOSED_FROM.get(side)
+    if pair is None:
+        return None, None
+    found = {entry.kind: entry for entry in entries}
+    drawn = tuple(
+        entry if entry is not None and entry.unexplained is not None else None
+        for entry in (found.get(pair[0]), found.get(pair[1]))
+    )
+    return drawn[0], drawn[1]
 
 
 def _verdict(side: ReconciliationSide, entries: list[S.ReconciliationOut]) -> S.SideVerdict:
@@ -1568,12 +1632,15 @@ def _verdict(side: ReconciliationSide, entries: list[S.ReconciliationOut]) -> S.
     and the screen needs to do all three.
     """
     paired = side in _PAIRED_SIDES
-    base = (
-        next((e for e in entries if e.measures == "base" and e.unexplained is not None), None)
+    base, named = _levels(side, entries)
+    # A side that is not a pair has no base to read a tax against, and reports
+    # the difference from whichever of its comparisons states one. Unchanged:
+    # what the naming above settles is which two rows a *pair* is read from.
+    tax = (
+        named
         if paired
-        else None
+        else next((e for e in entries if e.measures == "tax" and e.unexplained is not None), None)
     )
-    tax = next((e for e in entries if e.measures == "tax" and e.unexplained is not None), None)
     if tax is None or tax.unexplained is None:
         # No tax level with a figure. The four questions are about how a base
         # and the tax on it relate, and answering one from a single level would
@@ -1694,8 +1761,8 @@ def _reading(side: ReconciliationSide, entries: list[S.ReconciliationOut]) -> st
     Silent where the evidence is one-sided. A reading drawn from one figure
     would be a guess dressed as a diagnosis.
     """
-    base = next((e for e in entries if e.measures == "base"), None)
-    tax = next((e for e in entries if e.measures == "tax"), None)
+    base, named = _levels(side, entries)
+    tax = named if side in _PAIRED_SIDES else next((e for e in entries if e.measures == "tax"), None)
 
     if side is ReconciliationSide.OVERVIEW:
         if tax is None or tax.unexplained is None:

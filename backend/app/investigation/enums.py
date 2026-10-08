@@ -143,12 +143,16 @@ class DatasetKind(StrEnum):
     #: is a share of an input-tax total nobody can single out again, and the
     #: exempt box on the return would have nothing to be put against.
     EXEMPT_PURCHASES = "EXEMPT_PURCHASES"
+    #: And the purchases whose tax the taxpayer accounted for themselves, which
+    #: is the same shape again and a different box: this one states tax, and
+    #: the tax is on no line of the listing because no supplier charged it.
+    REVERSE_CHARGE_PURCHASES = "REVERSE_CHARGE_PURCHASES"
     SALES_INVOICE = "SALES_INVOICE"
     PURCHASE_INVOICE = "PURCHASE_INVOICE"
 
 
 #: Datasets read as a register: a row per invoice line, bound to the register
-#: schema, presented as a RegisterView. Five rather than two, and named once so
+#: schema, presented as a RegisterView. Six rather than two, and named once so
 #: the parser, the views and the probe engine cannot disagree about it - a list
 #: restated in three places is a file parsed into rows no view ever presents.
 REGISTER_DATASETS: tuple[DatasetKind, ...] = (
@@ -157,6 +161,7 @@ REGISTER_DATASETS: tuple[DatasetKind, ...] = (
     DatasetKind.TAXPAYER_IMPORTS,
     DatasetKind.TAXPAYER_EXPORTS,
     DatasetKind.EXEMPT_PURCHASES,
+    DatasetKind.REVERSE_CHARGE_PURCHASES,
 )
 
 
@@ -875,6 +880,16 @@ class ReconciliationKind(StrEnum):
     #: sent, not a subset something here had to identify - so unlike its
     #: neighbours it needs no confirmed treatment before it can run.
     EXEMPT_PURCHASES_VS_RETURN = "EXEMPT_PURCHASES_VS_RETURN"
+    #: The reverse-charge box against the listing filed behind it, which is not
+    #: the comparison two above.
+    #:
+    #: That one reads the lines a purchase register marks as reverse charge and
+    #: waits on something able to read a register's treatment words; this one
+    #: reads a document whose whole content is that population, because the
+    #: taxpayer filed it as one. Two questions, and a listing agreeing with the
+    #: box while the register's marked lines do not is a bookkeeping gap rather
+    #: than a declaration gap - which is the distinction the pair exists for.
+    REVERSE_CHARGE_LISTING_VS_RETURN = "REVERSE_CHARGE_LISTING_VS_RETURN"
 
 
 class ReconciliationStatus(StrEnum):
@@ -961,6 +976,7 @@ RECONCILIATION_SIDES: dict[ReconciliationKind, ReconciliationSide] = {
     ReconciliationKind.TAXPAYER_IMPORTS_VS_CUSTOMS: ReconciliationSide.BORDER,
     ReconciliationKind.TAXPAYER_IMPORTS_VS_PURCHASES: ReconciliationSide.BORDER,
     ReconciliationKind.EXEMPT_PURCHASES_VS_RETURN: ReconciliationSide.PURCHASES,
+    ReconciliationKind.REVERSE_CHARGE_LISTING_VS_RETURN: ReconciliationSide.PURCHASES,
 }
 
 
