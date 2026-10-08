@@ -176,7 +176,7 @@ async def propose(
             session.add(row)
             stored[code] = row
         row.dataset_id = dataset.id if dataset else None
-        row.account_name = name[:255]
+        row.account_name = name
         row.name_fingerprint = fingerprint
         row.updated_at = now
 

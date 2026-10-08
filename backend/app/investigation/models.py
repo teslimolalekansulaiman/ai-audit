@@ -194,7 +194,11 @@ class Dataset(Base):
     parse_status: Mapped[ParseStatus] = mapped_column(
         SAEnum(ParseStatus, name="parse_status"), nullable=False
     )
-    sheet_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    #: Every sheet the population was read from, joined. Unbounded because a
+    #: kind may span any number of sheets - a year of monthly registers is an
+    #: ordinary upload, and twelve tab names ran past the 255 characters this
+    #: used to allow.
+    sheet_name: Mapped[str] = mapped_column(Text, nullable=False, default="")
     header_row: Mapped[int | None] = mapped_column(Integer, nullable=True)
     row_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     skipped_rows: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
@@ -287,7 +291,9 @@ class ColumnMapping(Base):
     id: Mapped[uuid.UUID] = _pk()
     dataset_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("datasets.id", ondelete="CASCADE"), index=True)
     field: Mapped[str] = mapped_column(String(64), nullable=False)
-    source_header: Mapped[str] = mapped_column(String(255), nullable=False)
+    #: The header as the file wrote it; see :class:`RegisterRow` on why
+    #: nothing read from a file has a length.
+    source_header: Mapped[str] = mapped_column(Text, nullable=False)
     column_index: Mapped[int] = mapped_column(Integer, nullable=False)
     confidence: Mapped[Decimal] = mapped_column(Numeric(4, 3), nullable=False)
     confirmed_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
@@ -438,7 +444,7 @@ class VatReturnBox(Base):
     section: Mapped[str] = mapped_column(String(32), nullable=False)
     amount: Mapped[Decimal | None] = _money(nullable=True)
     vat: Mapped[Decimal | None] = _money(nullable=True)
-    raw_label: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    raw_label: Mapped[str] = mapped_column(Text, nullable=False, default="")
 
 
 class RegisterRow(Base):
@@ -447,6 +453,17 @@ class RegisterRow(Base):
     Sales and purchase registers share a shape, so they share a table; the
     dataset's kind says which side it is. ``raw`` keeps the original cell values
     beside the normalised ones so a parse can be audited.
+
+    Every text column here holds a cell as the taxpayer's file wrote it, so none
+    of them has a length. They had lengths, chosen for the values imagined at
+    the time, and the first treatment label longer than the imagined one -
+    "Imports subject to VAT accounted for through reverse charge mechanism
+    (15%)", seventy-seven characters on a real reverse-charge listing - failed
+    the insert and took the whole upload down with it. A file is what it is;
+    a limit on how much of a cell may be stored is a crash waiting for the file
+    that exceeds it, and a cut cell is a different value from the one the
+    taxpayer wrote. The two invoice-number columns carried indexes nothing
+    queried, which would have refused a long value on their own account.
     """
 
     __tablename__ = "register_rows"
@@ -454,13 +471,13 @@ class RegisterRow(Base):
     id: Mapped[uuid.UUID] = _pk()
     dataset_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("datasets.id", ondelete="CASCADE"), index=True)
     row_number: Mapped[int] = mapped_column(Integer, nullable=False)
-    invoice_number: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
+    invoice_number: Mapped[str | None] = mapped_column(Text, nullable=True)
     #: The invoice this line adjusts. Present only on a credit note, and the
     #: only thing on a register that identifies one.
-    original_invoice_number: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
+    original_invoice_number: Mapped[str | None] = mapped_column(Text, nullable=True)
     invoice_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
-    counterparty_tax_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
-    counterparty_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    counterparty_tax_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    counterparty_name: Mapped[str | None] = mapped_column(Text, nullable=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     amount_excl_vat: Mapped[Decimal | None] = _money(nullable=True)
     vat_charged: Mapped[Decimal | None] = _money(nullable=True)
@@ -469,27 +486,27 @@ class RegisterRow(Base):
 
     #: How the supply was treated. Without it a zero-rated line and an exempt
     #: line are indistinguishable, and they attract different rules.
-    supply_category: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    supply_category: Mapped[str | None] = mapped_column(Text, nullable=True)
     #: The rate as the file states it, distinct from the rate the arithmetic
     #: implies - the difference between the two is what tells a wrong rate from
     #: a wrong base.
     vat_rate: Mapped[Decimal | None] = mapped_column(Numeric(10, 6), nullable=True)
-    payment_status: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    payment_status: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     #: Purchases only: whether the input VAT was claimed, how much was not, and
     #: where it was posted.
     recoverable_flag: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     non_recoverable_amount: Mapped[Decimal | None] = _money(nullable=True)
-    gl_account: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    gl_account: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     #: How much was supplied and in what unit. Not money, so not quantised to
     #: the halala: a weight rounded to two places is a weight the file did not
     #: state.
     quantity: Mapped[Decimal | None] = mapped_column(Numeric(20, 6), nullable=True)
-    unit_of_measure: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    unit_of_measure: Mapped[str | None] = mapped_column(Text, nullable=True)
     #: A column headed "type", stored under its own name because the header
     #: does not say whether it means the VAT treatment or what was supplied.
-    line_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    line_type: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     raw: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
 
@@ -2143,7 +2160,8 @@ class MappingProfile(Base):
     bindings: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     #: The header row itself, so the profile list reads as layouts not hashes.
     headers: Mapped[list] = mapped_column(ARRAY(Text), nullable=False, default=list)
-    label: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    #: Composed from the layout's own first headers, so as long as they are.
+    label: Mapped[str] = mapped_column(Text, nullable=False, default="")
     confirmed_by: Mapped[str] = mapped_column(String(120), nullable=False, default="")
     times_used: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -2175,8 +2193,8 @@ class CaseAccountRole(Base):
     dataset_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("datasets.id", ondelete="SET NULL"), nullable=True
     )
-    account_code: Mapped[str] = mapped_column(String(64), nullable=False)
-    account_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    account_code: Mapped[str] = mapped_column(Text, nullable=False)
+    account_name: Mapped[str] = mapped_column(Text, nullable=False, default="")
     #: A hash of the name as it was when this row was written. What makes a
     #: renamed account come back for review rather than inherit a decision made
     #: about something that was called something else.
@@ -2223,8 +2241,8 @@ class TaxpayerAccountRole(Base):
 
     id: Mapped[uuid.UUID] = _pk()
     taxpayer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("taxpayers.id", ondelete="CASCADE"), index=True)
-    account_code: Mapped[str] = mapped_column(String(64), nullable=False)
-    account_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    account_code: Mapped[str] = mapped_column(Text, nullable=False)
+    account_name: Mapped[str] = mapped_column(Text, nullable=False, default="")
     name_fingerprint: Mapped[str] = mapped_column(String(32), nullable=False, default="")
     role: Mapped[AccountRole] = mapped_column(SAEnum(AccountRole, name="account_role"), nullable=False)
     confirmed_by: Mapped[str] = mapped_column(String(120), nullable=False, default="")
@@ -2316,7 +2334,7 @@ class ReceiptReading(Base):
     question: Mapped[str] = mapped_column(String(64), nullable=False)
     #: The wording in its comparable form: whitespace collapsed, case folded,
     #: and nothing else removed.
-    fingerprint: Mapped[str] = mapped_column(String(512), nullable=False)
+    fingerprint: Mapped[str] = mapped_column(Text, nullable=False)
     #: The wording as the file writes it, in whatever language it writes it.
     wording: Mapped[str] = mapped_column(Text, nullable=False, default="")
     #: What the classification said. Not a category - the answer to the question.
@@ -2324,7 +2342,7 @@ class ReceiptReading(Base):
     reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
     #: The account the wording names, copied from it. Checked against the
     #: taxpayer's accounts; never parsed out by Python.
-    account_reference: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    account_reference: Mapped[str] = mapped_column(Text, nullable=False, default="")
     #: Which of the question's declared exclusions took this wording out, where
     #: one did. Empty for a wording that engages, one nobody could decide, and
     #: one no declared exclusion fits.
@@ -2359,7 +2377,7 @@ class ReceiptReading(Base):
     #: the strength of the word "transfer", which is the taxpayer's own word
     #: about the taxpayer's own money. Copied by the reader, compared by Python
     #: against the names the taxpayer is established to trade under.
-    counterparty_name: Mapped[str] = mapped_column(String(255), nullable=False, server_default="")
+    counterparty_name: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
     model: Mapped[str] = mapped_column(String(120), nullable=False, default="")
     prompt_version: Mapped[str] = mapped_column(String(32), nullable=False, default="")
     trace_id: Mapped[uuid.UUID | None] = mapped_column(PgUUID(as_uuid=True), nullable=True)
@@ -2377,7 +2395,8 @@ class BankLine(Base):
     """One line of a bank statement.
 
     Parsed rather than held as an untyped row because twelve of the spec's rules
-    reconcile deposits against sales, and none of them can run on text.
+    reconcile deposits against sales, and none of them can run on text. Its text
+    columns have no length, for the reason :class:`RegisterRow` gives.
     """
 
     __tablename__ = "bank_lines"
@@ -2387,7 +2406,7 @@ class BankLine(Base):
     row_number: Mapped[int] = mapped_column(Integer, nullable=False)
     transaction_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
-    counterparty_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    counterparty_ref: Mapped[str | None] = mapped_column(Text, nullable=True)
     #: Kept as two columns rather than one signed amount. A statement that
     #: writes both in one column with a Dr/Cr marker is normalised into these;
     #: collapsing them would lose which convention the file used.
@@ -2407,6 +2426,7 @@ class LedgerAccount(Base):
 
     Fourteen spec rules reconcile the VAT control accounts, revenue and expense
     against the registers and the return, so the trial balance has to be data.
+    Its text columns have no length, for the reason :class:`RegisterRow` gives.
     """
 
     __tablename__ = "ledger_accounts"
@@ -2414,9 +2434,9 @@ class LedgerAccount(Base):
     id: Mapped[uuid.UUID] = _pk()
     dataset_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("datasets.id", ondelete="CASCADE"), index=True)
     row_number: Mapped[int] = mapped_column(Integer, nullable=False)
-    gl_account_code: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
-    account_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    account_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    gl_account_code: Mapped[str | None] = mapped_column(Text, nullable=True)
+    account_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    account_type: Mapped[str | None] = mapped_column(Text, nullable=True)
     opening_debit: Mapped[Decimal | None] = _money(nullable=True)
     opening_credit: Mapped[Decimal | None] = _money(nullable=True)
     period_debit: Mapped[Decimal | None] = _money(nullable=True)
@@ -2491,7 +2511,8 @@ class CustomsDeclarationLine(Base):
     theirs: a declaration has the same shape whichever way the goods went, and
     the dataset's kind says which way it was. Held as data rather than as an
     untyped row for the same reason a bank statement is - the questions asked of
-    it are arithmetic, and none of them can be asked of text.
+    it are arithmetic, and none of them can be asked of text. Its text columns
+    have no length, for the reason :class:`RegisterRow` gives.
     """
 
     __tablename__ = "customs_declarations"
@@ -2502,25 +2523,25 @@ class CustomsDeclarationLine(Base):
     #: The declaration's number, and the provisional one some systems issue
     #: when it is lodged. Either identifies the movement; both are kept because
     #: a register carrying only one of them is still a register.
-    declaration_number: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
-    provisional_number: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
+    declaration_number: Mapped[str | None] = mapped_column(Text, nullable=True)
+    provisional_number: Mapped[str | None] = mapped_column(Text, nullable=True)
     declaration_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
     #: The same date in the calendar it was filed under, as written. Text, and
     #: never converted: 1447/07/07 read as a Gregorian year is six centuries out.
-    hijri_date: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    hijri_date: Mapped[str | None] = mapped_column(Text, nullable=True)
     #: "Importer/exporter" is one column on a real declaration. Stored under a
     #: name that does not pick a side.
-    trader_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    trader_vatin: Mapped[str | None] = mapped_column(String(32), nullable=True)
-    origin_country: Mapped[str | None] = mapped_column(String(120), nullable=True)
-    destination_country: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    trader_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    trader_vatin: Mapped[str | None] = mapped_column(Text, nullable=True)
+    origin_country: Mapped[str | None] = mapped_column(Text, nullable=True)
+    destination_country: Mapped[str | None] = mapped_column(Text, nullable=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
-    hs_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    hs_code: Mapped[str | None] = mapped_column(Text, nullable=True)
     #: What the invoice behind the declaration was written in, and how much of
     #: the goods it covered. Recorded as stated: the value below is already in
     #: riyals, so nothing here converts anything.
     invoice_quantity: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)
-    invoice_currency: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    invoice_currency: Mapped[str | None] = mapped_column(Text, nullable=True)
     #: Weights, held at the precision the file stated them. Not money: rounding
     #: a weight to the minor unit of a currency states something the file did not.
     gross_weight: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)
@@ -3000,7 +3021,7 @@ class ActivityProfileEntry(Base):
     #: sufficiency columns it sits beside: the two registers are a property of
     #: this module and a third would not need a migration to try out.
     side: Mapped[str] = mapped_column(String(16), nullable=False)
-    fingerprint: Mapped[str] = mapped_column(String(512), nullable=False)
+    fingerprint: Mapped[str] = mapped_column(Text, nullable=False)
     wording: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
     #: What the reading called this group, in its own words. Empty where nothing
     #: could place the description, which is a slice on the screen rather than a
