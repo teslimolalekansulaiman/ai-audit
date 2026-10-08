@@ -227,8 +227,8 @@ def outcome(
     )
 
 
-def register_check(kind: DatasetKind) -> Callable[[RuleContext], RuleOutcome]:
-    """The check as a sales or purchase register answers it."""
+def register_check(kind: DatasetKind, noun: str = "register") -> Callable[[RuleContext], RuleOutcome]:
+    """The check as a register, or a listing filed beside one, answers it."""
 
     def check(ctx: RuleContext) -> RuleOutcome:
         view = ctx.register(kind)
@@ -246,7 +246,7 @@ def register_check(kind: DatasetKind) -> Callable[[RuleContext], RuleOutcome]:
                 for row in view.rows
             ],
             column_absent=FIELD in (view.missing_fields or ()),
-            noun="register",
+            noun=noun,
             column=FIELD,
             dataset_id=view.dataset_id,
         )
@@ -307,9 +307,19 @@ _NO_DOCUMENT_WOULD_SETTLE_IT: tuple[DocumentKind, ...] = ()
 
 def install() -> None:
     """Registers the check against every document that expects a narrative."""
-    for kind, prefix, category, noun in (
-        (DatasetKind.SALES_REGISTER, "SR", RuleCategory.SALES, "Sales"),
-        (DatasetKind.PURCHASE_REGISTER, "PR", RuleCategory.PURCHASE, "Purchase"),
+    from .registers import LISTING_CHECKS
+
+    # The listings too, under their own prefixes. Whether a purchase on the
+    # exempt listing is exempt is a question about what was bought, and a line
+    # that describes nothing leaves that question with nothing to read.
+    listings = tuple(
+        (kind, prefix, category, side.capitalize(), "listing")
+        for kind, (prefix, side, category) in LISTING_CHECKS.items()
+    )
+    for kind, prefix, category, noun, document in (
+        (DatasetKind.SALES_REGISTER, "SR", RuleCategory.SALES, "Sales", "register"),
+        (DatasetKind.PURCHASE_REGISTER, "PR", RuleCategory.PURCHASE, "Purchase", "register"),
+        *listings,
     ):
         rule(
             RuleSpec(
@@ -322,7 +332,7 @@ def install() -> None:
                 evidence_hints=_NO_DOCUMENT_WOULD_SETTLE_IT,
                 regulatory_tags=("records", "description"),
             )
-        )(register_check(kind))
+        )(register_check(kind, document))
 
     rule(
         RuleSpec(

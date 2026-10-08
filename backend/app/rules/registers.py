@@ -16,6 +16,7 @@ from ..domain.money import quantise
 from ..domain.money import total as sum_money
 from ..investigation.enums import DatasetKind, RuleCategory, RuleStatus, Severity
 from ..investigation.questions import DEDUCTIBILITY_QUESTION_KEY
+from .populations import PURCHASE_POPULATIONS, PurchasePopulation, Treatment
 from .registry import (
     ExceptionRecord,
     RegisterView,
@@ -75,7 +76,9 @@ def sits_against(first, last, start, end) -> str:
     return "and spans the period without placing a single line inside it"
 
 
-def _a_different_quarter(view: RegisterView, dated: list, ctx: RuleContext, side: str) -> RuleOutcome:
+def _a_different_quarter(
+    view: RegisterView, dated: list, ctx: RuleContext, side: str, document: str = "register"
+) -> RuleOutcome:
     """Every dated line outside the period is one fact, not one finding per row.
 
     A register 133 of whose 133 lines fall outside is not a taxpayer who
@@ -95,11 +98,11 @@ def _a_different_quarter(view: RegisterView, dated: list, ctx: RuleContext, side
     last = max(r.invoice_date for r in dated)
     return RuleOutcome(
         RuleStatus.WARNING,
-        f"Every one of the {len(dated)} dated line(s) on this {side} register falls outside "
-        f"{ctx.period_from} to {ctx.period_to}. The register runs {first} to {last} "
+        f"Every one of the {len(dated)} dated line(s) on this {side} {document} falls outside "
+        f"{ctx.period_from} to {ctx.period_to}. The {document} runs {first} to {last} "
         f"{sits_against(first, last, ctx.period_from, ctx.period_to)}, so what this says is which "
         "quarter the file covers rather than anything about a line in it: either this is not the "
-        "register for the period under audit, or the case states the wrong period.",
+        f"{document} for the period under audit, or the case states the wrong period.",
         records_evaluated=len(dated),
         exceptions=[
             ExceptionRecord(
@@ -206,6 +209,17 @@ _WHY_IT_MATTERS: dict[tuple[str, str], str] = {
     ),
     ("sales", _AFTER): "a supply the next period may be the one to declare",
     ("sales", _BEFORE): "a supply an earlier period may already have declared",
+    # A listing carries no tax a supplier charged, so a date outside the period
+    # is about which return reports the purchase rather than about a deduction.
+    ("listing", _AFTER): "a purchase a later period's return may be the one to report",
+    ("listing", _BEFORE): "a purchase an earlier period's return may already have reported",
+}
+
+#: What a listing is, by the treatment it asserts, for a sentence saying why a
+#: check about tax a supplier charged has nothing to read on it.
+_NONE_CHARGED: dict[Treatment, str] = {
+    Treatment.EXEMPT: "the supplies on it are exempt",
+    Treatment.REVERSE_CHARGE: "the buyer accounts for the tax on them",
 }
 
 
@@ -267,10 +281,98 @@ def _treatment(row, ctx: RuleContext) -> tuple[str, str] | None:
     return f"{implied:.2%}", "the VAT each line carries"
 
 
-def _register_rules(kind: DatasetKind, prefix: str, side: str, tax_id_severity: Severity) -> None:
-    """Registers the shared catalogue for one register."""
+def _nothing_charged(kind: DatasetKind, population: PurchasePopulation, spec, invoice_evidence) -> None:
+    """The one thing a listing of purchases nobody charged tax on asserts about every line.
+
+    Not a check the registers have: on a register a line carrying tax is the
+    ordinary case. On a listing of exempt purchases, or of purchases whose tax
+    the buyer accounts for, a line stating tax a supplier charged is a purchase
+    the listing cannot hold as it stands - the supplier charged tax and the
+    purchase belongs with the ones whose tax is deducted, or the figure is
+    wrong - and which of the two the arithmetic cannot say, so no tax is
+    claimed for it.
+    """
+
+    @rule(
+        spec(
+            "NIL-001",
+            f"No supplier charged tax on a line of {population.label}",
+            Severity.HIGH,
+            "Every line states no tax charged by the supplier, which is what the listing asserts "
+            "about every purchase on it. A line stating some is reported with the tax it states.",
+            evidence_hints=(invoice_evidence,),
+        )
+    )
+    def nothing_charged(ctx: RuleContext) -> RuleOutcome:
+        view = _view(ctx, kind)
+        stated = [row for row in view.rows if row.vat_charged is not None]
+        if not stated:
+            return not_run(
+                f"No line of {population.label} states a tax figure, so whether a supplier charged "
+                "any cannot be read from it."
+            )
+        charged = [row for row in stated if not ctx.tolerance.within_line(row.vat_charged)]
+        if not charged:
+            return passed(
+                f"None of {len(stated)} line(s) stating a tax figure states tax a supplier charged.",
+                evaluated=len(stated),
+            )
+        tax = sum_money(row.vat_charged for row in charged)
+        return RuleOutcome(
+            RuleStatus.EXCEPTION,
+            f"{len(charged)} of {len(stated)} line(s) state tax a supplier charged, SAR {tax:,} in "
+            f"all, on {population.label}. Whether the supplier charged it and the purchase belongs "
+            "elsewhere, or the figure is wrong, the line cannot say.",
+            records_evaluated=len(stated),
+            exceptions=[
+                _exception(
+                    row,
+                    {
+                        "amount_excl_vat": str(row.amount_excl_vat),
+                        "tax_stated": str(row.vat_charged),
+                        "supplier": row.counterparty_name or row.counterparty_tax_id or "",
+                    },
+                    view,
+                    amount=row.amount_excl_vat,
+                )
+                for row in charged
+            ],
+            amount_affected=sum_money(row.amount_excl_vat for row in charged),
+            metrics={"tax_stated": str(tax)},
+        )
+
+
+def _register_rules(
+    kind: DatasetKind,
+    prefix: str,
+    side: str,
+    tax_id_severity: Severity,
+    *,
+    category: RuleCategory | None = None,
+    population: PurchasePopulation | None = None,
+) -> None:
+    """Registers the shared catalogue for one register, or for one listing.
+
+    A listing the taxpayer files apart is a population of its own (see
+    :mod:`app.rules.populations`), read by the same checks under its own prefix
+    and category. What differs is asked of the population rather than of the
+    file's name: a check about tax a supplier charged asks whether a supplier
+    charged any, and on a listing where none did it declines and says so -
+    reporting every line of an exempt listing as a zero-VAT purchase would be
+    reporting the listing's definition as a finding about it.
+    """
     requires = frozenset({kind})
-    category = RuleCategory.SALES if side == "sales" else RuleCategory.PURCHASE
+    category = category or (RuleCategory.SALES if side == "sales" else RuleCategory.PURCHASE)
+    document = "register" if population is None or population.asserted_treatment is None else "listing"
+    timing = "listing" if document == "listing" else side
+
+    def none_charged(so: str) -> str:
+        """Why a check about tax a supplier charged has nothing to read here, or nothing."""
+        if population is None or population.supplier_charges_tax:
+            return ""
+        what = _NONE_CHARGED.get(population.asserted_treatment, "no supplier charges tax on them")
+        return f"No supplier charged tax on a line of {population.label} - {what}. {so}"
+
     counterparty = "customer" if side == "sales" else "supplier"
     invoice_evidence = DocumentKind.SALES_INVOICE if side == "sales" else DocumentKind.PURCHASE_INVOICE
 
@@ -280,7 +382,7 @@ def _register_rules(kind: DatasetKind, prefix: str, side: str, tax_id_severity: 
     @rule(
         spec(
             "STR-001",
-            f"{side.title()} register has the required columns",
+            f"{side.title()} {document} has the required columns",
             Severity.CRITICAL,
             "Every required field was mapped to a column in the uploaded workbook.",
             about=Subject.FILE,
@@ -359,6 +461,11 @@ def _register_rules(kind: DatasetKind, prefix: str, side: str, tax_id_severity: 
         )
     )
     def tax_ids(ctx: RuleContext) -> RuleOutcome:
+        if why := none_charged(
+            "A supplier's tax number is what supports deducting the tax it charged, and none is "
+            "deducted on this one."
+        ):
+            return not_run(why)
         view = _view(ctx, kind)
         bad = [r for r in view.rows if not r.counterparty_tax_id]
         if not bad:
@@ -447,12 +554,14 @@ def _register_rules(kind: DatasetKind, prefix: str, side: str, tax_id_severity: 
             f"{side.title()} implied VAT rate is within an expected band",
             Severity.HIGH,
             "VAT divided by the base falls within the standard rate band. Zero-VAT lines are "
-            "assessed separately because the register carries no tax-treatment field.",
+            f"assessed separately because the {document} carries no tax-treatment field.",
             evidence_hints=(invoice_evidence,),
             regulatory_tags=("tax rate", "standard rate"),
         )
     )
     def rate_band(ctx: RuleContext) -> RuleOutcome:
+        if why := none_charged("There is no rate to read off a line."):
+            return not_run(why)
         view = _view(ctx, kind)
         standard = ctx.standard_rate
         exceptions, evaluated = [], 0
@@ -502,12 +611,16 @@ def _register_rules(kind: DatasetKind, prefix: str, side: str, tax_id_severity: 
             f"Zero-VAT {side} lines require tax-treatment validation",
             Severity.HIGH,
             "Lines carrying no VAT are counted and valued. They cannot be classified as zero-rated, "
-            "exempt, export or out of scope because the register has no tax-treatment field.",
+            f"exempt, export or out of scope because the {document} has no tax-treatment field.",
             evidence_hints=(invoice_evidence, DocumentKind.EXPORT_DOCUMENTATION, DocumentKind.CONTRACT),
             regulatory_tags=("zero rated", "exempt", "export"),
         )
     )
     def zero_vat(ctx: RuleContext) -> RuleOutcome:
+        if why := none_charged(
+            "A line carrying no tax is what the listing is, not a treatment waiting to be validated."
+        ):
+            return not_run(why)
         view = _view(ctx, kind)
         zero = [
             r
@@ -556,7 +669,7 @@ def _register_rules(kind: DatasetKind, prefix: str, side: str, tax_id_severity: 
             f"Identical {side} descriptions carry one treatment",
             Severity.HIGH,
             "Lines describing the same thing are grouped by their description, and the VAT "
-            "treatment carried across each group is compared. Where the register states a "
+            f"treatment carried across each group is compared. Where the {document} states a "
             "treatment that is what is compared; where it does not, what each line's own VAT "
             "shows is.",
             evidence_hints=(invoice_evidence, DocumentKind.CONTRACT),
@@ -584,6 +697,8 @@ def _register_rules(kind: DatasetKind, prefix: str, side: str, tax_id_severity: 
         """
         from ..investigation.receipts import fingerprint
 
+        if why := none_charged("Every line on it carries the one treatment the listing asserts."):
+            return not_run(why)
         view = _view(ctx, kind)
         groups: dict[str, list] = defaultdict(list)
         for row in view.rows:
@@ -618,7 +733,7 @@ def _register_rules(kind: DatasetKind, prefix: str, side: str, tax_id_severity: 
 
         if not compared:
             return not_run(
-                f"No description on this {side} register appears on more than one line that "
+                f"No description on this {side} {document} appears on more than one line that "
                 "this check could read a treatment for, so no two lines could be compared. "
                 f"{len(groups)} distinct description(s), {uncomparable} line(s) in groups "
                 "whose treatment could not be read on one footing."
@@ -674,7 +789,7 @@ def _register_rules(kind: DatasetKind, prefix: str, side: str, tax_id_severity: 
         return RuleOutcome(
             RuleStatus.WARNING,
             f"{len(split)} description(s) appear on lines taxed more than one way, and the "
-            f"register does not say why - {counted}.",
+            f"{document} does not say why - {counted}.",
             records_evaluated=compared,
             exceptions=exceptions,
             amount_affected=sum_money(e.amount for e in exceptions),
@@ -690,9 +805,9 @@ def _register_rules(kind: DatasetKind, prefix: str, side: str, tax_id_severity: 
     @rule(
         spec(
             "DUP-001",
-            f"An invoice on this {side} register appears once",
+            f"An invoice on this {side} {document} appears once",
             Severity.HIGH,
-            "References appearing on more than one line are read against the grain the register "
+            f"References appearing on more than one line are read against the grain the {document} "
             "turns out to have: rows disagreeing about something an invoice has one of are two "
             "invoices under one number, and rows agreeing about all of it are lines of one.",
             evidence_hints=(invoice_evidence,),
@@ -717,7 +832,7 @@ def _register_rules(kind: DatasetKind, prefix: str, side: str, tax_id_severity: 
         found = repeated(view.rows, key=_identity(side), singular=_SINGULAR, content=_line_content)
         if not found.on_several_rows:
             return passed(
-                f"No reference on this {side} register appears on more than one line.",
+                f"No reference on this {side} {document} appears on more than one line.",
                 evaluated=len(view.rows),
                 references=str(found.references),
             )
@@ -787,7 +902,7 @@ def _register_rules(kind: DatasetKind, prefix: str, side: str, tax_id_severity: 
             f"Negative {side} lines",
             Severity.MEDIUM,
             "Negative lines are identified. They are most likely credit notes, not errors - "
-            "the register has no document-type field to confirm it.",
+            f"the {document} has no document-type field to confirm it.",
             evidence_hints=(DocumentKind.CREDIT_NOTE,),
             regulatory_tags=("credit note", "adjustment"),
         )
@@ -837,7 +952,7 @@ def _register_rules(kind: DatasetKind, prefix: str, side: str, tax_id_severity: 
             f"Negative value on each {counterparty}, against the positive value billed to that "
             f"same {counterparty}. A credit note reduces a supply that was made, so the "
             f"{counterparty} it reduces should have been supplied more than it was credited. "
-            "Where they have not, the reduction points at a supply this register cannot show.",
+            f"Where they have not, the reduction points at a supply this {document} cannot show.",
             evidence_hints=(DocumentKind.CREDIT_NOTE, invoice_evidence),
             regulatory_tags=("credit note", "adjustment"),
         )
@@ -940,7 +1055,7 @@ def _register_rules(kind: DatasetKind, prefix: str, side: str, tax_id_severity: 
             )
         summary = (
             f"{len(short)} {counterparty}(s) were credited more than they were billed. "
-            "The uncovered part reduces a supply this register does not contain."
+            f"The uncovered part reduces a supply this {document} does not contain."
         )
         if anonymous:
             summary += f" A further {len(anonymous)} negative line(s) name no {counterparty}."
@@ -960,7 +1075,7 @@ def _register_rules(kind: DatasetKind, prefix: str, side: str, tax_id_severity: 
             f"{side.title()} credit notes adjust an invoice in the population",
             Severity.MEDIUM,
             "Each credit note names the invoice it adjusts, and that invoice is present in the "
-            "register. A note against a supply that is not here reduces something this period "
+            f"{document}. A note against a supply that is not here reduces something this period "
             "cannot show.",
             evidence_hints=(DocumentKind.CREDIT_NOTE,),
             regulatory_tags=("credit note", "adjustment"),
@@ -977,18 +1092,18 @@ def _register_rules(kind: DatasetKind, prefix: str, side: str, tax_id_severity: 
         view = _view(ctx, kind)
         notes = [r for r in view.rows if r.is_credit_note]
         if not notes:
-            return passed("No credit notes are identified in this register.", evaluated=len(view.rows))
+            return passed(f"No credit notes are identified in this {document}.", evaluated=len(view.rows))
 
         present = {(r.invoice_number or "").strip().upper() for r in view.rows if r.invoice_number}
         orphans = [r for r in notes if (r.original_invoice_number or "").strip().upper() not in present]
         if not orphans:
             return passed(
-                f"All {len(notes)} credit note(s) adjust an invoice in the register.",
+                f"All {len(notes)} credit note(s) adjust an invoice in the {document}.",
                 evaluated=len(notes),
             )
         return RuleOutcome(
             RuleStatus.WARNING,
-            f"{len(orphans)} of {len(notes)} credit note(s) adjust an invoice that is not in the register.",
+            f"{len(orphans)} of {len(notes)} credit note(s) adjust an invoice that is not in the {document}.",
             records_evaluated=len(notes),
             exceptions=[
                 _exception(
@@ -1017,7 +1132,7 @@ def _register_rules(kind: DatasetKind, prefix: str, side: str, tax_id_severity: 
             "with the side it fell on: a later date and an earlier one are different questions "
             "with different answers, and the schedule asks them separately. Either may be a "
             "timing difference rather than an error - the tax point cannot be determined from "
-            "the register.",
+            f"the {document}.",
             evidence_hints=(invoice_evidence, DocumentKind.CONTRACT),
             regulatory_tags=("tax point", "time of supply"),
         )
@@ -1034,7 +1149,7 @@ def _register_rules(kind: DatasetKind, prefix: str, side: str, tax_id_severity: 
         dated = [r for r in view.rows if r.invoice_date]
         if not dated:
             return not_run(
-                f"No line on this {side} register of {len(view.rows)} carries an invoice date, so "
+                f"No line on this {side} {document} of {len(view.rows)} carries an invoice date, so "
                 "none of them can be placed against the period."
             )
         outside = [r for r in dated if not (ctx.period_from <= r.invoice_date <= ctx.period_to)]
@@ -1044,8 +1159,13 @@ def _register_rules(kind: DatasetKind, prefix: str, side: str, tax_id_severity: 
                 evaluated=len(dated),
                 period=f"{ctx.period_from} to {ctx.period_to}",
             )
-        if len(outside) == len(dated):
-            return _a_different_quarter(view, dated, ctx, side)
+        if len(outside) == len(dated) > 1:
+            # One line outside the period is a line outside the period. It
+            # cannot say which quarter a file covers: a listing of a single
+            # reverse-charged service dated the month before, declared in this
+            # period's box, is this period's listing with a timing question on
+            # its one line.
+            return _a_different_quarter(view, dated, ctx, side, document)
         # Two populations, not one. The consolidation layer groups by the shape
         # of a finding's own sentence, so wording the two sides differently is
         # what makes them arrive as the two causes the schedule asks about -
@@ -1064,7 +1184,7 @@ def _register_rules(kind: DatasetKind, prefix: str, side: str, tax_id_severity: 
                         "period_from": str(ctx.period_from),
                         "period_to": str(ctx.period_to),
                         "amount_excl_vat": str(r.amount_excl_vat),
-                        "note": _WHY_IT_MATTERS[(side, _which_side(r.invoice_date, ctx))],
+                        "note": _WHY_IT_MATTERS[(timing, _which_side(r.invoice_date, ctx))],
                     },
                     view,
                     amount=r.amount_excl_vat,
@@ -1073,8 +1193,20 @@ def _register_rules(kind: DatasetKind, prefix: str, side: str, tax_id_severity: 
                 for r in outside
             ],
             amount_affected=sum_money(r.amount_excl_vat for r in outside),
-            vat_impact=sum_money(r.vat_charged for r in outside),
+            # On a listing no line states the tax that moves with its date - none
+            # is charged, or the buyer accounts for it off the line - so a nil
+            # here would be a figure read from an empty pocket.
+            vat_impact=sum_money(r.vat_charged for r in outside) if document == "register" else None,
         )
+
+    if population is not None and not population.supplier_charges_tax:
+        _nothing_charged(kind, population, spec, invoice_evidence)
+
+    if document == "listing":
+        # Concentration says something about where a register's trade goes. A
+        # listing is a part of the trade filtered by treatment, and on a dozen
+        # lines every supplier is a large share of it.
+        return
 
     @rule(
         spec(
@@ -1123,6 +1255,33 @@ def _register_rules(kind: DatasetKind, prefix: str, side: str, tax_id_severity: 
 
 _register_rules(DatasetKind.SALES_REGISTER, "SR", "sales", Severity.INFO)
 _register_rules(DatasetKind.PURCHASE_REGISTER, "PR", "purchase", Severity.MEDIUM)
+
+#: The listings a taxpayer files apart, and the identity their checks carry.
+#: Not EX- and RC-: those letters already open codes that mean exports and the
+#: reverse-charge comparisons, and a code is read before its name is.
+LISTING_CHECKS: dict[DatasetKind, tuple[str, str, RuleCategory]] = {
+    DatasetKind.EXEMPT_PURCHASES: ("EPL", "exempt purchase", RuleCategory.EXEMPT_PURCHASES),
+    DatasetKind.REVERSE_CHARGE_PURCHASES: (
+        "RCL",
+        "reverse-charge purchase",
+        RuleCategory.REVERSE_CHARGE_PURCHASES,
+    ),
+}
+
+# Iterated off the populations rather than named twice more, so what each check
+# asks of a listing is what the population declares about it. A filtered copy of
+# a register is checked as that register, and has no entry.
+for _population in PURCHASE_POPULATIONS:
+    if _population.dataset in LISTING_CHECKS:
+        _prefix, _side, _category = LISTING_CHECKS[_population.dataset]
+        _register_rules(
+            _population.dataset,
+            _prefix,
+            _side,
+            Severity.MEDIUM,
+            category=_category,
+            population=_population,
+        )
 
 
 # ------------------------------------------------- purchase-specific indicators

@@ -538,6 +538,18 @@ _SECTIONS = (
     ("vat_return", "VAT Return", RuleCategory.VAT_RETURN, DatasetKind.VAT_RETURN),
     ("sales", "Sales Register", RuleCategory.SALES, DatasetKind.SALES_REGISTER),
     ("purchase", "Purchase Register", RuleCategory.PURCHASE, DatasetKind.PURCHASE_REGISTER),
+    (
+        "exempt_purchases",
+        "Exempt Purchases",
+        RuleCategory.EXEMPT_PURCHASES,
+        DatasetKind.EXEMPT_PURCHASES,
+    ),
+    (
+        "reverse_charge_purchases",
+        "Reverse-Charge Purchases",
+        RuleCategory.REVERSE_CHARGE_PURCHASES,
+        DatasetKind.REVERSE_CHARGE_PURCHASES,
+    ),
     ("imports", "Import Declarations", RuleCategory.IMPORTS, DatasetKind.CUSTOMS_IMPORT),
     ("exports", "Export Declarations", RuleCategory.EXPORTS, DatasetKind.CUSTOMS_EXPORT),
     ("bank", "Bank Statement", RuleCategory.BANK, DatasetKind.BANK_STATEMENT),

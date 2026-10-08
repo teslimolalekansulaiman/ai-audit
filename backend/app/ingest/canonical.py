@@ -1823,8 +1823,19 @@ _UNTAXED_RELAXED: frozenset[str] = frozenset({"input_vat", "gross_amount"})
 #: the rules and the screen rather than to the schema. Should either kind ever
 #: need a column the other does not, the tuple is split at that moment rather
 #: than edited in place, or one kind changes silently with the other.
+#: Fields such a listing has no use for. The supplier's registration supports
+#: deducting the tax it charged, and nothing on the listing is deducted - on the
+#: reverse-charge one the supplier is not registered here at all - so a listing
+#: without the column is not missing anything, and reporting it as missing
+#: would put a permanent entry on every listing's structure check.
+_UNTAXED_UNEXPECTED: frozenset[str] = frozenset({"vendor_vatin"})
+
 UNTAXED_PURCHASE_FIELDS: tuple[CanonicalField, ...] = tuple(
-    replace(field, need=Need.OPTIONAL) if field.name in _UNTAXED_RELAXED else field
+    replace(field, need=Need.OPTIONAL)
+    if field.name in _UNTAXED_RELAXED
+    else replace(field, expected=False)
+    if field.name in _UNTAXED_UNEXPECTED
+    else field
     for field in PURCHASE_FIELDS
 )
 

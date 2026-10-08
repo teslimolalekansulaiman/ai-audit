@@ -124,6 +124,8 @@ export const RULE_CATEGORIES = [
   // already run carry results categorised that way and their history is theirs.
   'SALES',
   'PURCHASE',
+  'EXEMPT_PURCHASES',
+  'REVERSE_CHARGE_PURCHASES',
   'RECONCILIATION',
   'ANALYTICAL',
   'EVIDENCE',
@@ -139,6 +141,8 @@ export const CATEGORY_LABELS: Record<string, string> = {
   VAT_RETURN: 'VAT return',
   SALES: 'Sales',
   PURCHASE: 'Purchases',
+  EXEMPT_PURCHASES: 'Exempt purchases',
+  REVERSE_CHARGE_PURCHASES: 'Reverse-charge purchases',
   RECONCILIATION: 'Reconciliation',
   ANALYTICAL: 'Analytical review',
   EVIDENCE: 'Evidence',

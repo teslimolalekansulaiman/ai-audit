@@ -174,6 +174,31 @@ def vat_math_010(ctx: RuleContext, rule: SpecRule) -> Outcome:
     return _rate_check(view, rule, "input")
 
 
+def _filed_as_exempt(ctx: RuleContext) -> set[int]:
+    """Purchase register lines the taxpayer's own exempt listing carries as well.
+
+    The listing asserts its treatment by being the listing it is, so a register
+    line that is one of its purchases is a purchase the taxpayer filed as exempt
+    whatever the register's own treatment column says. Found on the keys the
+    overlap between the purchase files uses - the supplier with the invoice
+    number, or with the date and the amount - and nothing nearer. By identity,
+    because a line read from a file and not yet stored has no id to key on.
+    """
+    from ..overlap import overlap
+    from ..populations import Treatment
+
+    if ctx.register(DatasetKind.EXEMPT_PURCHASES) is None:
+        return set()
+    filed: set[int] = set()
+    for purchase in overlap(ctx).found:
+        if not any(seen.population.asserted_treatment is Treatment.EXEMPT for seen in purchase.sightings):
+            continue
+        for seen in purchase.sightings:
+            if seen.population.dataset is DatasetKind.PURCHASE_REGISTER:
+                filed.update(id(row) for row in seen.rows)
+    return filed
+
+
 @implements("VAT-MATH-011", fault="Recoverable VAT on a blocked purchase")
 def vat_math_011(ctx: RuleContext, rule: SpecRule) -> Outcome:
     """No recoverable VAT on a blocked or exempt-supply purchase.
@@ -192,11 +217,18 @@ def vat_math_011(ctx: RuleContext, rule: SpecRule) -> Outcome:
     path, not an authority - and it is not even a reliable fast path in the
     language it is written for, since Arabic attaches its article to the front
     of the word and turns a listed term into an unlisted one.
+
+    And an exemption can be stated somewhere other than the line. A taxpayer
+    who files an exempt purchases listing has said of every purchase on it that
+    it is exempt, so a register line that is one of those purchases is read as
+    exempt from the listing - the claim this rule exists for, made on a purchase
+    the taxpayer's own filing calls exempt.
     """
     view = ctx.register(DatasetKind.PURCHASE_REGISTER)
     if view is None:
         return not_run("No purchase register has been attached.")
 
+    filed_as_exempt = _filed_as_exempt(ctx)
     found = []
     evaluated = 0
     unclassified = 0
@@ -222,7 +254,8 @@ def vat_math_011(ctx: RuleContext, rule: SpecRule) -> Outcome:
             blocked = is_blocked_expense(row.description, row.supply_category)
             basis = "a term in this check's word list"
             by_word += blocked
-        exempt = is_exempt(row.supply_category)
+        listed = id(row) in filed_as_exempt
+        exempt = is_exempt(row.supply_category) or listed
 
         if not settled and not blocked and not exempt:
             # Nobody has read it, no listed term appears in it, and the file
@@ -247,15 +280,25 @@ def vat_math_011(ctx: RuleContext, rule: SpecRule) -> Outcome:
             continue
 
         reason = "a blocked expense" if blocked else "an exempt supply"
+        description = (
+            (
+                f"Purchase {row.reference} is on the taxpayer's exempt purchases listing as well, "
+                f"which files it as exempt, yet the register line claims {sar(claimed)} of its VAT "
+                "as recoverable. Either the listing holds a purchase it should not, or the VAT "
+                "should not have been claimed."
+            )
+            if listed and not blocked and not is_exempt(row.supply_category)
+            else (
+                f"Purchase {row.reference} is described as "
+                f"'{row.description or row.supply_category}', which reads as {reason}. The "
+                f"regulations block input VAT on these, but the line claims {sar(claimed)} "
+                "as recoverable. Either the description does not match what was bought, or "
+                "the VAT should not have been claimed."
+            )
+        )
         found.append(
             Failure(
-                description=(
-                    f"Purchase {row.reference} is described as "
-                    f"'{row.description or row.supply_category}', which reads as {reason}. The "
-                    f"regulations block input VAT on these, but the line claims {sar(claimed)} "
-                    "as recoverable. Either the description does not match what was bought, or "
-                    "the VAT should not have been claimed."
-                ),
+                description=description,
                 evidence_ref=row.reference,
                 amount_sar=abs(claimed),
                 detail=described(
@@ -267,7 +310,16 @@ def vat_math_011(ctx: RuleContext, rule: SpecRule) -> Outcome:
                         # Which of the two settled it, so an auditor reading the
                         # finding knows whether it rests on their own answer or
                         # on a word that happened to appear in the line.
-                        ("read from", "the stated treatment" if exempt and not blocked else basis),
+                        (
+                            "read from",
+                            (
+                                "the exempt purchases listing, which carries the same purchase"
+                                if listed and not blocked and not is_exempt(row.supply_category)
+                                else "the stated treatment"
+                            )
+                            if exempt and not blocked
+                            else basis,
+                        ),
                     ]
                 ),
                 row_id=row.row_id,

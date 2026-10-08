@@ -38,25 +38,40 @@ from ..domain.vat_return import BOXES_BY_KEY, VAT_BOXES
 from ..investigation.enums import DatasetKind
 from .registry import RegisterView, RuleContext
 
-#: Registers, and the document each one is.
+#: Registers and the listings filed beside them, and the document each one is.
 #:
-#: The two the checks are written against, and deliberately not the listings a
-#: taxpayer files beside them. An observation here is pinned to the top of its
-#: own document's validation section, and a listing no check reads has no
-#: section to pin it to - a section with no results is not drawn at all - so
-#: widening this would file facts about a named file under "About the files",
-#: which is the exact move this module's screen work undid.
-#:
-#: What that costs is stated rather than hidden: an all-negative listing is not
-#: reported on the validation screen, and nor is a listing whose identifiers
-#: were substituted. Closing it means the listings being read by checks of
-#: their own, which is a larger decision than a slot - and until then the sign
-#: settlement is deliberately left alone too, because negating a file without
-#: saying so is worse than not negating it.
+#: An observation here is pinned to the top of its own document's validation
+#: section, so only a file read by checks of its own belongs here - a section
+#: with no results is not drawn, and an observation with nowhere to sit would
+#: be filed under "About the files", which is the exact move this module's
+#: screen work undid. The exempt and reverse-charge listings are read by checks
+#: of their own now, and so an all-negative listing, or one whose identifiers
+#: were substituted, is said where its checks are.
 _REGISTERS: dict[DatasetKind, DocumentKind] = {
     DatasetKind.SALES_REGISTER: DocumentKind.SALES_REGISTER,
     DatasetKind.PURCHASE_REGISTER: DocumentKind.PURCHASE_REGISTER,
+    DatasetKind.EXEMPT_PURCHASES: DocumentKind.EXEMPT_PURCHASES,
+    DatasetKind.REVERSE_CHARGE_PURCHASES: DocumentKind.REVERSE_CHARGE_PURCHASES,
 }
+
+#: How a sentence names each of them.
+_CALLED: dict[DocumentKind, str] = {
+    DocumentKind.SALES_REGISTER: "sales register",
+    DocumentKind.PURCHASE_REGISTER: "purchase register",
+    DocumentKind.EXEMPT_PURCHASES: "exempt purchases listing",
+    DocumentKind.REVERSE_CHARGE_PURCHASES: "reverse-charge purchases listing",
+}
+
+#: Files whose suppliers are not registered here. A supplier whose tax the buyer
+#: accounts for is one the Kingdom's register does not hold, so its identifier is
+#: whatever its own country issues, and how long that is says nothing about
+#: whether it was substituted.
+_REGISTERED_ELSEWHERE: frozenset[DocumentKind] = frozenset({DocumentKind.REVERSE_CHARGE_PURCHASES})
+
+
+def _party(document: DocumentKind) -> str:
+    return "customer" if document is DocumentKind.SALES_REGISTER else "supplier"
+
 
 #: Below this share of a column the observation is not about the file, it is
 #: about a handful of rows - and a handful of rows is what the rules are for.
@@ -446,7 +461,7 @@ def _anonymised(view: RegisterView, document: DocumentKind) -> DocumentObservati
     counterparty names that are one- and two-letter codes. Both are checked
     because a file may scrub one and not the other.
     """
-    stated = [r for r in view.rows if r.counterparty_tax_id]
+    stated = [r for r in view.rows if r.counterparty_tax_id] if document not in _REGISTERED_ELSEWHERE else []
     named = [r for r in view.rows if r.counterparty_name]
 
     scrubbed_ids = [r for r in stated if len(str(r.counterparty_tax_id).strip()) <= PLACEHOLDER_LENGTH]
@@ -482,18 +497,19 @@ def _anonymised(view: RegisterView, document: DocumentKind) -> DocumentObservati
     if name_share >= PREVALENT:
         signals.append(f"{len(code_names)} of {len(names)} counterparty names are one- or two-letter codes")
 
-    side = "supplier" if document is DocumentKind.PURCHASE_REGISTER else "customer"
+    side = _party(document)
+    called = _CALLED.get(document, "register")
     return DocumentObservation(
         kind=ObservationKind.ANONYMISED,
         document=document,
         statement=(
-            f"The {side} identifiers in this register appear to have been replaced before the "
+            f"The {side} identifiers in this {called} appear to have been replaced before the "
             f"file was sent: {'; '.join(signals)}."
         ),
         consequence=(
             f"Every check on a {side} identifier will fire on every row, and those findings are "
             "about the substitution rather than about the taxpayer. They cannot be assessed until "
-            "the register is supplied with its real identifiers."
+            f"the {called} is supplied with its real identifiers."
         ),
         detail={
             "identifiers": f"{len(short_ids)} of {len(ids)}" if ids else "none stated",
@@ -556,15 +572,15 @@ def _sign(view: RegisterView, document: DocumentKind) -> DocumentObservation | N
     total = sum(amounts, Decimal("0.00"))
     vat = sum((r.vat_charged for r in view.rows if r.vat_charged is not None), Decimal("0.00"))
     everything = share == 1.0
-    label = "sales" if document is DocumentKind.SALES_REGISTER else "purchase"
+    called = _CALLED.get(document, "register")
 
     if everything:
         statement = (
-            f"Every one of the {len(amounts)} lines in this {label} register is negative, "
+            f"Every one of the {len(amounts)} lines in this {called} is negative, "
             f"totalling {total} gross and {vat} of VAT."
         )
         consequence = (
-            "Either the export carries amounts on the credit side by convention, or the register "
+            f"Either the export carries amounts on the credit side by convention, or the {called} "
             "is entirely reversals and credit notes. The two mean opposite things and nothing in "
             "the file says which, so every amount reported below carries that sign unexamined. "
             "Confirm the convention before reading any figure here as a claim."
@@ -572,11 +588,11 @@ def _sign(view: RegisterView, document: DocumentKind) -> DocumentObservation | N
         kind = ObservationKind.ALL_NEGATIVE
     else:
         statement = (
-            f"{len(negative)} of {len(amounts)} lines in this {label} register are negative "
+            f"{len(negative)} of {len(amounts)} lines in this {called} are negative "
             f"({share:.0%}), totalling {total} gross."
         )
         consequence = (
-            "A mixed-sign register is not a sign convention. The negative lines are reversals, "
+            f"A mixed-sign {called} is not a sign convention. The negative lines are reversals, "
             "credit notes or corrections, and which they are decides whether the VAT on them was "
             "properly adjusted."
         )
@@ -631,19 +647,19 @@ def _ambiguous_reference(view: RegisterView, document: DocumentKind) -> Document
     repeated = Counter(references)
     worst = repeated.most_common(1)[0]
     collisions = sum(count - 1 for count in repeated.values() if count > 1)
-    label = "sales" if document is DocumentKind.SALES_REGISTER else "purchase"
+    called = _CALLED.get(document, "register")
 
     return DocumentObservation(
         kind=ObservationKind.AMBIGUOUS_REFERENCE,
         document=document,
         statement=(
-            f"The {label} register's {len(references)} lines carry only {len(distinct)} distinct "
+            f"The {called}'s {len(references)} lines carry only {len(distinct)} distinct "
             f"document references; '{worst[0]}' appears {worst[1]} times on lines that differ in "
             f"amount and date."
         ),
         consequence=(
             "A finding recorded against one of these references cannot be traced back to a single "
-            "line, because the reference does not identify one. Ask for a register carrying a "
+            f"line, because the reference does not identify one. Ask for a {called} carrying a "
             "unique line reference before treating any per-invoice finding as settled - and read "
             "the duplicate checks as narrower than they look, since they are keyed on more than "
             "the number for exactly this reason."

@@ -120,6 +120,17 @@ class RuleCategory(StrEnum):
     #: them added up, so a finding about one does not read as a finding about
     #: the other.
     LEDGER = "LEDGER"
+    #: The purchases the taxpayer filed as exempt, as a population of their
+    #: own. Not more purchase work: the questions asked of a listing differ - a
+    #: check about tax the supplier charged has nothing to read on it and
+    #: declines by name - and its results counted under the purchase register
+    #: would put verdicts about one file under another's heading, against
+    #: another file's count of lines.
+    EXEMPT_PURCHASES = "EXEMPT_PURCHASES"
+    #: The purchases whose tax the taxpayer accounts for themselves. Apart from
+    #: the register for the same reasons, and from the exempt listing because
+    #: what is owed on it is not nil.
+    REVERSE_CHARGE_PURCHASES = "REVERSE_CHARGE_PURCHASES"
 
 
 class DatasetKind(StrEnum):
