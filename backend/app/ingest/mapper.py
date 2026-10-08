@@ -314,10 +314,35 @@ def normalise_header(value: object) -> str:
         return ""
     text = unicodedata.normalize("NFKC", str(value)).strip().lower()
     text = re.sub(r"^\s*\d+\s*[.)\-]\s*", "", text)
-    text = re.sub(r"\((?:sar|usd|eur|ر\.س)\)", " ", text)
+    # The riyal in every spelling, and the two foreign codes a register has
+    # been seen to carry beside it. Short on purpose rather than by neglect:
+    # the point of dropping a currency is that the heading then matches a
+    # vocabulary nobody writes one into, and an unlisted marker leaves the
+    # heading carrying an extra token - which loses to a riyal column stating
+    # the same figure and binds on its own where there is none. The riyal's
+    # spellings are the half that has to be complete, because a riyal column
+    # that keeps its marker loses to a foreign one that lost its.
+    text = re.sub(r"\((?:sar|usd|eur|ر\.س|ر[يی]ال)\)", " ", text)
     text = re.sub(r"[._/\\|\-()\[\]:*#,]+", " ", text)
     text = re.sub(r"\s+", " ", text)
     return fold(text.strip())
+
+
+#: The riyal, as a header writes it.
+#:
+#: The one currency this module recognises, and the only one it needs to: the
+#: return is denominated in riyals, so of two columns holding the same figure
+#: it is the riyal one that every box on the return is comparable with. No list
+#: of foreign currencies is kept - a header either says riyals or it does not,
+#: and what the other column is denominated in changes nothing about which of
+#: the two this engine can read.
+#:
+#: Written out rather than reduced to the two letters, because those two
+#: letters sit inside ordinary words a heading really uses - "رسوم", fees,
+#: carries them - and a heading that happens to contain them has not named a
+#: currency. What counts is the abbreviation as an abbreviation, the word
+#: itself, or the sign.
+_RIYAL = re.compile(r"(?<![a-z])sar(?![a-z])|ر\s*\.\s*س|ر\s+س|ريال|\ufdfc", re.IGNORECASE)
 
 
 def fingerprint(headers: list[object]) -> str:
@@ -432,8 +457,53 @@ def _prefer_filled(found: list[Candidate], filled: frozenset[int]) -> list[Candi
     return [c for c in found if c.column_index in filled or c.confidence > best_filled]
 
 
+def _prefer_the_riyal(found: list[Candidate], raw: list[str]) -> list[Candidate]:
+    """Of two columns the heading cannot tell apart, the one that says riyals.
+
+    A register exported from a system holding a foreign currency beside the
+    reporting one carries every money column twice - "Invoice Amount (SAR)"
+    next to "Invoice Amount (USD)" - and the currency is the only thing
+    separating them. :func:`normalise_header` drops it, which is right for
+    matching a heading against a vocabulary nobody writes a currency into, and
+    leaves the pair indistinguishable: both read as the field exactly, neither
+    wins the tie below, and the file is refused over a column it supplied twice.
+    A purchase register was turned away reporting three columns it carried -
+    "Required column(s) could not be identified: net consideration, input vat,
+    gross amount" - every one of them present, in two currencies.
+
+    The currency is the answer rather than the obstacle. The return is a riyal
+    document and every box on it is a riyal figure, so of two columns holding
+    the same amount the riyal one is the one anything here can compare. That is
+    a property of the jurisdiction this engine audits, not an assumption about
+    a taxpayer or a file, and the foreign column is still reported - unclaimed,
+    it lands in the unmapped headers, where the record shows the file carried a
+    second currency and which one was read.
+
+    Only where the headings are otherwise identical, and only where exactly one
+    of them says riyals. Two foreign columns, or two riyal ones, are a question
+    the heading does not answer, and an unanswered question goes to the auditor
+    rather than to a rule for picking one.
+    """
+    grouped: dict[str, list[Candidate]] = {}
+    for candidate in found:
+        grouped.setdefault(candidate.header, []).append(candidate)
+
+    beaten: set[int] = set()
+    for tied in grouped.values():
+        if len(tied) < 2:
+            continue
+        riyal = [c for c in tied if _RIYAL.search(raw[c.column_index])]
+        if len(riyal) != 1:
+            continue
+        beaten.update(c.column_index for c in tied if c.column_index != riyal[0].column_index)
+    return [c for c in found if c.column_index not in beaten]
+
+
 def _candidates(
-    headers: list[str], canonical: CanonicalField, filled: frozenset[int] | None = None
+    headers: list[str],
+    raw: list[str],
+    canonical: CanonicalField,
+    filled: frozenset[int] | None = None,
 ) -> list[Candidate]:
     found = []
     for index, header in enumerate(headers):
@@ -444,6 +514,10 @@ def _candidates(
             found.append(Candidate(index, header, best))
     if filled is not None:
         found = _prefer_filled(found, filled)
+    # After the filled check, not before: a riyal column the file never fills,
+    # beside a foreign one it does, holds no figures to prefer. What survives
+    # that is the columns carrying amounts, and among those the riyal one wins.
+    found = _prefer_the_riyal(found, raw)
     found.sort(key=lambda c: -c.confidence)
     return found
 
@@ -493,7 +567,7 @@ def map_headers(
     # Everything the profile did not settle, scored and allocated best-first so
     # a strong match takes its column before a weaker claim on the same one.
     pending = [f for f in schema if f.name not in bindings]
-    scored = {f.name: _candidates(normalised, f, filled) for f in pending}
+    scored = {f.name: _candidates(normalised, raw, f, filled) for f in pending}
     ranked = sorted(
         ((c.confidence, f.name, c) for f in pending for c in scored[f.name]),
         key=lambda item: -item[0],

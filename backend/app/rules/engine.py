@@ -52,6 +52,7 @@ _DATASET_FOR: dict[DocumentKind, DatasetKind] = {
     DocumentKind.CUSTOMS_EXPORT: DatasetKind.CUSTOMS_EXPORT,
     DocumentKind.TAXPAYER_IMPORTS: DatasetKind.TAXPAYER_IMPORTS,
     DocumentKind.TAXPAYER_EXPORTS: DatasetKind.TAXPAYER_EXPORTS,
+    DocumentKind.EXEMPT_PURCHASES: DatasetKind.EXEMPT_PURCHASES,
 }
 
 

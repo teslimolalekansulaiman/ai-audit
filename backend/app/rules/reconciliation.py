@@ -170,6 +170,9 @@ BRIDGE_SOURCES: dict[ReconciliationKind, BridgeSource] = {
         ("standard_rated_purchases", "imports_vat_at_customs", "imports_reverse_charge"),
     ),
     ReconciliationKind.NET_VAT: BridgeSource(None, "", ("net_vat_due",)),
+    ReconciliationKind.EXEMPT_PURCHASES_VS_RETURN: BridgeSource(
+        DatasetKind.EXEMPT_PURCHASES, "amount_excl_vat", ("exempt_purchases",)
+    ),
 }
 
 
@@ -271,16 +274,72 @@ def output_vat_bridge(ctx: RuleContext) -> Bridge | None:
 
 
 def purchase_bridge(ctx: RuleContext) -> Bridge | None:
+    """Total purchases: the declared total against what the register supports.
+
+    Against the total for the reason :func:`sales_bridge` is, and it inherits
+    that function's defect one document over. Box 12 is the sum of five boxes
+    and exempt purchases is one of them; a taxpayer who files those lines as a
+    listing of their own has a purchase register that does not carry them, and
+    the whole of the exempt population then reads as unexplained purchase
+    difference on every case that uses the slot.
+
+    So the same answer: the listing is named as a reconciling item rather than
+    the comparison being narrowed, drawn only where the taxpayer actually
+    attached one. Taking it from box 11 alone would explain the return with the
+    return.
+    """
     vat_return, register = ctx.vat_return(), ctx.register(DatasetKind.PURCHASE_REGISTER)
     if vat_return is None or register is None:
         return None
-    return Bridge(
+    bridge = Bridge(
         kind=ReconciliationKind.PURCHASE,
         label="Value of taxable purchases",
         declared=vat_return.amount("total_purchases"),
         reconstructed=register.total_amount,
         declared_source="VAT return, total purchases",
         reconstructed_source="Purchase register, sum of amounts excluding VAT",
+    )
+    _exempt_on_their_own_listing(ctx, vat_return, register, bridge)
+    return bridge
+
+
+def _exempt_on_their_own_listing(
+    ctx: RuleContext, vat_return: object, register: object, bridge: Bridge
+) -> None:
+    """The declared exempt purchases a separate listing carries and the register does not.
+
+    The mirror of :func:`_exports_on_their_own_listing`, and netted the same
+    way and for the same reason: a purchase register that already carries the
+    exempt lines needs no item, and one on top would subtract them twice.
+
+    What is netted is every line of the register charging no tax, which on this
+    side is wider than exempt purchases - imports carry no tax on the supplier's
+    invoice, and zero-rated and out-of-scope purchases carry none either. Wider
+    is the safe direction: it leaves part of the difference unexplained rather
+    than explaining a part of it twice, and the source line states the basis so
+    a reader knows which it was.
+    """
+    listing = ctx.register(DatasetKind.EXEMPT_PURCHASES)
+    exempt = vat_return.amount("exempt_purchases")
+    if listing is None or not listing.rows or not exempt:
+        return
+
+    no_tax = [row for row in register.rows if (row.vat_charged or ZERO) == ZERO]
+    untaxed = quantise(sum((row.contributes(row.amount_excl_vat) or ZERO for row in no_tax), ZERO))
+    carried = quantise(exempt - untaxed)
+    if carried <= ZERO:
+        return
+
+    bridge.items.append(
+        BridgeItem(
+            ExplanationCategory.CLASSIFICATION,
+            "Exempt purchases the return declares and the purchase register does not carry, "
+            "which the taxpayer lists separately",
+            carried,
+            f"VAT return, exempt purchases box, less {_untaxed_basis(untaxed)} - supported by the "
+            f"taxpayer's exempt purchase listing of {len(listing.rows)} line(s) totalling "
+            f"{listing.total_amount}",
+        )
     )
 
 

@@ -1624,6 +1624,33 @@ def taxpayer_imports_vs_customs(ctx: RuleContext) -> Bridge | None:
     return bridge
 
 
+@builds(ReconciliationKind.EXEMPT_PURCHASES_VS_RETURN)
+def exempt_purchases_vs_return(ctx: RuleContext) -> Bridge | None:
+    """The exempt box against the listing the taxpayer filed behind it.
+
+    The return is the declared side, as it is everywhere a return is one of the
+    two: the question is whether a figure they filed is supported, not whether
+    a listing they sent agrees with something. The box is passed through
+    unguarded on purpose - a return leaving box 11 empty reports as a side not
+    stated rather than as a zero, and a zero here would manufacture a
+    difference the size of the listing out of a box nobody filled in.
+    """
+    vat_return = ctx.vat_return()
+    listing = ctx.register(DatasetKind.EXEMPT_PURCHASES)
+    if vat_return is None or listing is None:
+        return None
+    return Bridge(
+        kind=ReconciliationKind.EXEMPT_PURCHASES_VS_RETURN,
+        label="Exempt purchases declared against the listing behind them",
+        declared=vat_return.amount("exempt_purchases"),
+        reconstructed=listing.total_amount,
+        declared_source="VAT return, exempt purchases box",
+        reconstructed_source=(
+            f"Exempt purchase listing, {len(listing.rows)} line(s), sum of amounts excluding VAT"
+        ),
+    )
+
+
 @builds(ReconciliationKind.TAXPAYER_IMPORTS_VS_PURCHASES)
 def taxpayer_imports_vs_purchases(ctx: RuleContext) -> Bridge | None:
     """The import listing against the purchases that should already contain it."""

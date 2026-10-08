@@ -44,6 +44,14 @@ class DocumentKind(StrEnum):
     #: and one that does not is the finding.
     TAXPAYER_IMPORTS = "TAXPAYER_IMPORTS"
     TAXPAYER_EXPORTS = "TAXPAYER_EXPORTS"
+    #: The taxpayer's listing of the purchases it treated as exempt. Purchase
+    #: shaped and filed apart from the purchase register on purpose: the
+    #: register is the population every input-tax test is drawn from, and lines
+    #: carrying no recoverable tax do not belong in it. Separating them is also
+    #: the only way the exempt box on the return has anything to be put
+    #: against - folded into the register they would be a share of a total
+    #: nobody can single out again.
+    EXEMPT_PURCHASES = "EXEMPT_PURCHASES"
     EXPORT_DOCUMENTATION = "EXPORT_DOCUMENTATION"
     CONTRACT = "CONTRACT"
     PAYMENT_EVIDENCE = "PAYMENT_EVIDENCE"
@@ -69,6 +77,7 @@ DOCUMENT_KIND_LABELS: dict[DocumentKind, str] = {
     DocumentKind.CUSTOMS_EXPORT: "Export Declarations",
     DocumentKind.TAXPAYER_IMPORTS: "Imports (from taxpayer)",
     DocumentKind.TAXPAYER_EXPORTS: "Exports (from taxpayer)",
+    DocumentKind.EXEMPT_PURCHASES: "Exempt Purchases",
     DocumentKind.EXPORT_DOCUMENTATION: "Export documentation",
     DocumentKind.CONTRACT: "Contracts",
     DocumentKind.PAYMENT_EVIDENCE: "Payment evidence",
@@ -108,6 +117,7 @@ PINNED_SLOTS: tuple[DocumentKind, ...] = (
     DocumentKind.CUSTOMS_EXPORT,
     DocumentKind.TAXPAYER_IMPORTS,
     DocumentKind.TAXPAYER_EXPORTS,
+    DocumentKind.EXEMPT_PURCHASES,
     DocumentKind.TRIAL_BALANCE,
     DocumentKind.BANK_STATEMENT,
 )
@@ -120,6 +130,7 @@ ATTACHABLE_KINDS: tuple[DocumentKind, ...] = (
     DocumentKind.CUSTOMS_EXPORT,
     DocumentKind.TAXPAYER_IMPORTS,
     DocumentKind.TAXPAYER_EXPORTS,
+    DocumentKind.EXEMPT_PURCHASES,
     DocumentKind.TRIAL_BALANCE,
     DocumentKind.GENERAL_LEDGER,
     DocumentKind.BANK_STATEMENT,

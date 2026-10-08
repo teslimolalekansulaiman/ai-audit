@@ -1386,6 +1386,10 @@ _MEASURES: dict[ReconciliationKind, str] = {
     ReconciliationKind.RESTRICTED_INPUT_VS_RETURN: "tax",
     ReconciliationKind.OUT_OF_PERIOD_PURCHASES: "tax",
     ReconciliationKind.CREDIT_NOTES_VS_SALES: "base",
+    # The value, and there is no tax edge to draw beside it: the population is
+    # defined by carrying none, so a tax comparison here would put nothing
+    # against nothing and report a match.
+    ReconciliationKind.EXEMPT_PURCHASES_VS_RETURN: "base",
 }
 
 #: The comparison whose residual is the side's headline figure. Named rather
@@ -1464,6 +1468,7 @@ _BRIDGE_LABELS: dict[ReconciliationKind, str] = {
     ReconciliationKind.RESTRICTED_INPUT_VS_RETURN: "Purchases with restricted input tax",
     ReconciliationKind.OUT_OF_PERIOD_PURCHASES: "Purchases dated outside the period",
     ReconciliationKind.CREDIT_NOTES_VS_SALES: "Credit notes against the sales they reduce",
+    ReconciliationKind.EXEMPT_PURCHASES_VS_RETURN: "Exempt purchases against their listing",
 }
 
 #: An amount below which a difference is rounding rather than a discrepancy.

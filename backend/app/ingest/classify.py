@@ -78,6 +78,18 @@ _TITLE_WORDS: dict[DocumentKind, tuple[str, ...]] = {
         "الصادرات",
         "صادر",
     ),
+    # Every phrase here is two words, and that is not a stylistic choice. The
+    # title text folds in the opening rows' own cells, not just the sheet name,
+    # so a bare "exempt" would be matched by the treatment column of an
+    # ordinary purchase register that happens to carry exempt lines - and an
+    # input-tax population would be read as the listing that excludes it.
+    DocumentKind.EXEMPT_PURCHASES: (
+        "exempt purchases",
+        "exempted purchases",
+        "exempt purchase",
+        "المشتريات المعفاة",
+        "مشتريات معفاة",
+    ),
     DocumentKind.SALES_INVOICE: ("sales invoice", "invoice sample", "invoice listing"),
     DocumentKind.PURCHASE_INVOICE: ("purchase invoice", "supplier invoice"),
     # The same direction words as the customs registers above, because they are
@@ -228,6 +240,13 @@ _REGISTERS = (DocumentKind.SALES_REGISTER, DocumentKind.PURCHASE_REGISTER)
 _TRADE_LISTINGS: dict[DocumentKind, DocumentKind] = {
     DocumentKind.TAXPAYER_IMPORTS: DocumentKind.PURCHASE_REGISTER,
     DocumentKind.TAXPAYER_EXPORTS: DocumentKind.SALES_REGISTER,
+    # Not a direction but a treatment, and the same relationship: the purchase
+    # register with one treatment kept and the rest left out. It is here for
+    # what this map feeds rather than for the scoring - without the pair, a
+    # sheet filed as exempt purchases that reads confidently as a purchase
+    # register is held as a contradiction, and a file an auditor placed
+    # correctly never reaches a dataset.
+    DocumentKind.EXEMPT_PURCHASES: DocumentKind.PURCHASE_REGISTER,
 }
 
 #: Pairs where one kind is the other filtered to one direction, so a reading of

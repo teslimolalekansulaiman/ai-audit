@@ -237,6 +237,7 @@ DATASET_FIELDS: dict[DatasetKind, frozenset[ProbeField]] = {
     DatasetKind.CUSTOMS_EXPORT: _CUSTOMS_FIELDS,
     DatasetKind.TAXPAYER_IMPORTS: _REGISTER_FIELDS,
     DatasetKind.TAXPAYER_EXPORTS: _REGISTER_FIELDS,
+    DatasetKind.EXEMPT_PURCHASES: _REGISTER_FIELDS,
 }
 
 

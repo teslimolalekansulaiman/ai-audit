@@ -1235,6 +1235,39 @@ _POPULATIONS: tuple[ReconSpec, ...] = (
         unlocked_by=(DocumentKind.SALES_REGISTER,),
         legal=("Art. 40",),
     ),
+    ReconSpec(
+        kind=ReconciliationKind.EXEMPT_PURCHASES_VS_RETURN,
+        title="Exempt purchases against the listing behind them",
+        # READY, where its three neighbours are PARTIAL, and for one reason:
+        # each of them has to identify its population inside the purchase
+        # register before it can measure anything, and this one does not. The
+        # taxpayer filed the population as a document of its own, so what is
+        # left is arithmetic over two figures both sides state.
+        availability=ReconciliationAvailability.READY,
+        requires=frozenset({DatasetKind.EXEMPT_PURCHASES, DatasetKind.VAT_RETURN}),
+        why="Whether the exempt purchases declared are the ones the taxpayer can produce.",
+        means=(
+            "Both sides are the taxpayer's own. Agreement says the box is supported by a listing "
+            "and says nothing about whether the supplies on it are exempt - that turns on what "
+            "was bought from whom, which no total settles."
+        ),
+        explains=(
+            "Purchases left on the main register rather than this listing",
+            "Timing across the period boundary",
+            "Supplies treated as exempt that are out of scope, or the reverse",
+        ),
+        next_step=(
+            "Put the difference against the purchase register first: a line declared exempt and "
+            "sitting in the input-tax population is a deduction as well as a classification."
+        ),
+        request_if_unresolved="The listing supporting the exempt box, and the invoices behind it.",
+        unlocked_by=(DocumentKind.EXEMPT_PURCHASES, DocumentKind.VAT_RETURN),
+        # No article. Nothing in the corpus this platform reads covers exempt
+        # supplies, and a citation invented to fill the field would be worse
+        # than the empty one - see BOOKS_OTHER_INCOME, which is empty for the
+        # same reason.
+        legal=(),
+    ),
 )
 
 

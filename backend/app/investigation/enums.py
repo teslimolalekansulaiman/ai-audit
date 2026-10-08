@@ -137,12 +137,18 @@ class DatasetKind(StrEnum):
     #: report a difference the taxpayer never made.
     TAXPAYER_IMPORTS = "TAXPAYER_IMPORTS"
     TAXPAYER_EXPORTS = "TAXPAYER_EXPORTS"
+    #: The purchases the taxpayer treated as exempt, listed on their own. Also
+    #: register-shaped, and separate for the same reason the two above are: a
+    #: population carrying no recoverable tax merged into the purchase register
+    #: is a share of an input-tax total nobody can single out again, and the
+    #: exempt box on the return would have nothing to be put against.
+    EXEMPT_PURCHASES = "EXEMPT_PURCHASES"
     SALES_INVOICE = "SALES_INVOICE"
     PURCHASE_INVOICE = "PURCHASE_INVOICE"
 
 
 #: Datasets read as a register: a row per invoice line, bound to the register
-#: schema, presented as a RegisterView. Four rather than two, and named once so
+#: schema, presented as a RegisterView. Five rather than two, and named once so
 #: the parser, the views and the probe engine cannot disagree about it - a list
 #: restated in three places is a file parsed into rows no view ever presents.
 REGISTER_DATASETS: tuple[DatasetKind, ...] = (
@@ -150,6 +156,7 @@ REGISTER_DATASETS: tuple[DatasetKind, ...] = (
     DatasetKind.PURCHASE_REGISTER,
     DatasetKind.TAXPAYER_IMPORTS,
     DatasetKind.TAXPAYER_EXPORTS,
+    DatasetKind.EXEMPT_PURCHASES,
 )
 
 
@@ -859,6 +866,15 @@ class ReconciliationKind(StrEnum):
     RESTRICTED_INPUT_VS_RETURN = "RESTRICTED_INPUT_VS_RETURN"
     OUT_OF_PERIOD_PURCHASES = "OUT_OF_PERIOD_PURCHASES"
     CREDIT_NOTES_VS_SALES = "CREDIT_NOTES_VS_SALES"
+    #: The exempt box against the listing the taxpayer filed behind it.
+    #:
+    #: It belongs with the three above rather than with the border block: no
+    #: border is crossed, and the exempt box sits in the purchases section of
+    #: the return. What makes it a comparison of its own is that the taxpayer
+    #: has already done the classifying - the population is a document they
+    #: sent, not a subset something here had to identify - so unlike its
+    #: neighbours it needs no confirmed treatment before it can run.
+    EXEMPT_PURCHASES_VS_RETURN = "EXEMPT_PURCHASES_VS_RETURN"
 
 
 class ReconciliationStatus(StrEnum):
@@ -944,6 +960,7 @@ RECONCILIATION_SIDES: dict[ReconciliationKind, ReconciliationSide] = {
     ReconciliationKind.TAXPAYER_EXPORTS_VS_SALES: ReconciliationSide.BORDER,
     ReconciliationKind.TAXPAYER_IMPORTS_VS_CUSTOMS: ReconciliationSide.BORDER,
     ReconciliationKind.TAXPAYER_IMPORTS_VS_PURCHASES: ReconciliationSide.BORDER,
+    ReconciliationKind.EXEMPT_PURCHASES_VS_RETURN: ReconciliationSide.PURCHASES,
 }
 
 

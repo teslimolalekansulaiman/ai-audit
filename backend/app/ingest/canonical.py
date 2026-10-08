@@ -27,7 +27,7 @@ evidence.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
@@ -272,6 +272,11 @@ _SHARED_NET = (
     "net consideration",
     "net",
     "net amount",
+    # What a ledger export calls the extended value of one invoice line, which
+    # is the net of it. Bound by character overlap with "net amount" before it
+    # was written down - 0.857 against a 0.85 floor, which a neighbouring
+    # column or a slightly different spelling was enough to lose.
+    "line amount",
     "amount excl vat",
     "amount excluding vat",
     "total excluding vat",
@@ -297,6 +302,10 @@ _SHARED_GROSS = (
     "amount incl vat",
     "total",
     "invoice total",
+    # The same figure the line above names, written the way a system that
+    # already has a "line amount" column writes it. Absent, a register
+    # carrying both was refused for a gross column it supplied.
+    "invoice amount",
     "الإجمالي",
     "المبلغ الإجمالي",
     *_ar_amounts("شامل", "شاملة"),
@@ -1617,6 +1626,35 @@ TAXPAYER_EXPORT_FIELDS: tuple[CanonicalField, ...] = SALES_FIELDS
 TAXPAYER_IMPORT_FIELDS: tuple[CanonicalField, ...] = PURCHASE_FIELDS
 
 
+#: Which of the purchase register's required columns an exempt listing is not
+#: refused for omitting, and why each one.
+#:
+#: ``input_vat`` is required of a purchase register because it is the figure
+#: every deduction test is about. A listing of purchases carrying no deductible
+#: tax need not state one, so demanding the column would refuse the document
+#: for being what it says it is. ``gross_amount`` is required there because it
+#: closes the line's arithmetic - net plus tax against what was paid - and with
+#: no tax on the line the net and the gross are one figure, so a listing
+#: stating the amount once has stated both.
+#:
+#: Relaxed and not dropped. Both stay expected columns, so an absent one is
+#: reported as the gap it is and the checks it cost are named: a listing with no
+#: tax column is how an auditor would see that input tax was claimed on an
+#: exempt purchase, and saying nothing about the column would leave that check
+#: declining with nothing on the screen to explain why. Where the column is
+#: there it is bound and read, and a figure in it is the whole reason to look.
+_EXEMPT_RELAXED: frozenset[str] = frozenset({"input_vat", "gross_amount"})
+
+#: The taxpayer's listing of purchases they treated as exempt. The purchase
+#: register's vocabulary, for the reason the trade listings share theirs:
+#: whatever header a purchase register learns, this learns, because it is the
+#: same document restricted to one treatment.
+EXEMPT_PURCHASE_FIELDS: tuple[CanonicalField, ...] = tuple(
+    replace(field, need=Need.OPTIONAL) if field.name in _EXEMPT_RELAXED else field
+    for field in PURCHASE_FIELDS
+)
+
+
 SCHEMAS: dict[DocumentKind, tuple[CanonicalField, ...]] = {
     DocumentKind.SALES_REGISTER: SALES_FIELDS,
     DocumentKind.PURCHASE_REGISTER: PURCHASE_FIELDS,
@@ -1626,6 +1664,7 @@ SCHEMAS: dict[DocumentKind, tuple[CanonicalField, ...]] = {
     DocumentKind.CUSTOMS_EXPORT: EXPORT_FIELDS,
     DocumentKind.TAXPAYER_IMPORTS: TAXPAYER_IMPORT_FIELDS,
     DocumentKind.TAXPAYER_EXPORTS: TAXPAYER_EXPORT_FIELDS,
+    DocumentKind.EXEMPT_PURCHASES: EXEMPT_PURCHASE_FIELDS,
     DocumentKind.VAT_RETURN: VAT_RETURN_FIELDS,
 }
 
@@ -1640,6 +1679,7 @@ TABULAR_KINDS: tuple[DocumentKind, ...] = (
     DocumentKind.CUSTOMS_EXPORT,
     DocumentKind.TAXPAYER_IMPORTS,
     DocumentKind.TAXPAYER_EXPORTS,
+    DocumentKind.EXEMPT_PURCHASES,
 )
 
 

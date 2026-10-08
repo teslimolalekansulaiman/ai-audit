@@ -41,6 +41,7 @@ export const DOCUMENT_LABELS: Record<string, string> = {
   CUSTOMS_EXPORT: 'Export declarations',
   TAXPAYER_IMPORTS: 'Imports (from taxpayer)',
   TAXPAYER_EXPORTS: 'Exports (from taxpayer)',
+  EXEMPT_PURCHASES: 'Exempt purchases',
 }
 
 export function documentLabel(kind: string): string {
