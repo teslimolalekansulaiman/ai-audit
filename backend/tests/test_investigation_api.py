@@ -220,7 +220,11 @@ class TestFullPack:
         view = (await client.get(f"/api/cases/{investigated}/investigation/flags")).json()
         assert view["flags"], "the pack raised no flags"
         for flag in view["flags"]:
-            assert flag["supporting_rules"], f"{flag['flag_code']} cites no rule"
+            # A flag raised by a comparison no rule measures cites that
+            # comparison instead, and says so on the row.
+            assert flag["supporting_rules"] or "Reconciliation" in flag["found_by"], (
+                f"{flag['flag_code']} cites no rule and no comparison"
+            )
 
     async def test_a_flag_that_cannot_be_priced_reports_no_impact(self, client, investigated):
         view = (await client.get(f"/api/cases/{investigated}/investigation/flags")).json()

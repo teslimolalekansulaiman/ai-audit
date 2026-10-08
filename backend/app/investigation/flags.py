@@ -9,19 +9,23 @@ rule results, carrying its evidence gap and a recommended next step. Only an
 auditor decision turns one into a finding.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
 
 from ..domain.documents import DocumentKind
-from ..domain.money import quantise
+from ..domain.money import MaterialityPolicy, quantise
+from ..rules.recon_catalogue import CATALOGUE, ReconSpec
 from ..rules.registry import ExecutedRule
 from .enums import (
     SEVERITY_ORDER,
     EvidenceStatus,
     FlagStatus,
     LifecycleTransition,
+    ReconciliationAvailability,
     ReconciliationKind,
     ReconciliationSide,
+    ReconciliationStatus,
     RuleCategory,
     RuleStatus,
     Severity,
@@ -692,6 +696,65 @@ FLAG_DEFINITIONS: tuple[FlagDefinition, ...] = (
     ),
 )
 
+# ------------------------------------------------- what only a comparison saw
+#
+# A material difference between two of the taxpayer's own documents that no
+# rule measures - the input tax the books carry against the input tax the return
+# declares - reached the auditor as a question on one panel and never as an
+# issue to decide. A question may be answered or left; an issue is decided
+# before the report, and a difference of millions nobody decided is the larger
+# hole of the two.
+#
+# One definition per comparison no rule's flag already speaks for, in the
+# catalogue's own words, so the issue says what the comparison means and what
+# to do about it in the sentences reviewed for it. Never a figure of tax: which
+# of the two documents is wrong is exactly what has not been established, and
+# the figure is carried as the difference it is.
+
+#: How a flag raised by a comparison is named, so it can be told from a rule's.
+RESIDUAL_PREFIX = "RECON-"
+
+
+def _from_the_comparison(spec: ReconSpec) -> FlagDefinition:
+    return FlagDefinition(
+        code=f"{RESIDUAL_PREFIX}{spec.kind.value}",
+        title=spec.title,
+        base_severity=Severity.MEDIUM,
+        contributing_rules=(),
+        observation=(
+            f"{spec.title}: the two sides differ by more than materiality, and nothing on the case "
+            "accounts for the difference."
+        ),
+        why_flagged=f"{spec.why} {spec.means}",
+        recommended_step=spec.next_step,
+        evidence_missing=(spec.request_if_unresolved,) if spec.request_if_unresolved else (),
+        vat_impact_calculable=False,
+        covers_reconciliations=(spec.kind,),
+    )
+
+
+_SPOKEN_FOR = frozenset(kind for definition in FLAG_DEFINITIONS for kind in definition.covers_reconciliations)
+
+#: One for each comparison that can conclude with a residual and that no
+#: rule's flag covers. An overlap is not among them: it concludes as a question
+#: with four answers, and is worked as one. Nor is a comparison that runs only
+#: in part: what it cannot yet separate is inside its residual, and a figure
+#: made partly of what the platform could not read is a question for the panel
+#: rather than an issue to decide. Nor one whose figures are made of others' -
+#: a net position's residual is its components' again, and an issue for it
+#: beside theirs would be one cause raised twice.
+RESIDUAL_DEFINITIONS: tuple[FlagDefinition, ...] = tuple(
+    _from_the_comparison(spec)
+    for spec in CATALOGUE
+    if spec.kind not in _SPOKEN_FOR
+    and spec.differs_as is ReconciliationStatus.UNEXPLAINED
+    and spec.availability is ReconciliationAvailability.READY
+    and not spec.derived_from
+)
+
+#: Every flag a round can raise: the rules' first, then the comparisons'.
+FLAG_DEFINITIONS = (*FLAG_DEFINITIONS, *RESIDUAL_DEFINITIONS)
+
 DEFINITIONS_BY_CODE: dict[str, FlagDefinition] = {d.code: d for d in FLAG_DEFINITIONS}
 
 #: Which flag a rule belongs to. Every way a rule can reach a flag counts:
@@ -742,6 +805,9 @@ class ConsolidatedFlag:
     conditional_vat: Decimal | None
     evidence_status: EvidenceStatus
     status: FlagStatus
+    #: What the flag rests on where no rule supports it - the comparison that
+    #: raised it, in its own figures. Recorded beside the rules' summaries.
+    evidence: tuple[str, ...] = ()
 
 
 def _worst_severity(rules: list[ExecutedRule], base: Severity) -> Severity:
@@ -838,6 +904,88 @@ def consolidate(results: list[ExecutedRule]) -> list[ConsolidatedFlag]:
             )
         )
     return flags
+
+
+def consolidate_residuals(
+    results: Sequence,
+    *,
+    raised: Sequence[ConsolidatedFlag],
+    materiality: MaterialityPolicy,
+) -> list[ConsolidatedFlag]:
+    """An issue for each material difference no rule measured, one per figure.
+
+    ``results`` are the round's reconciliation results. A comparison raises its
+    flag where it concluded with a residual nothing on the case explains, above
+    materiality, and where that figure is not already an issue - stated, to the
+    riyal, by a flag the rules raised, or by another comparison raising one. Two
+    comparisons stating one residual are one cause: the input tax residual is
+    the net residual again when there is no output tax under it, and the issue
+    is raised once, under the name the questions it gathers are counted under.
+    """
+    from .signals import SAME_FIGURE
+
+    by_kind = {definition.covers_reconciliations[0]: definition for definition in RESIDUAL_DEFINITIONS}
+    taken = [
+        abs(figure)
+        for flag in raised
+        for figure in (flag.amount_affected, flag.vat_impact)
+        if figure is not None
+    ]
+
+    material: list[tuple[FlagDefinition, Decimal, object]] = []
+    for result in results:
+        definition = by_kind.get(result.kind)
+        bridge = getattr(result, "bridge", None)
+        if definition is None or result.status is not ReconciliationStatus.UNEXPLAINED or bridge is None:
+            continue
+        residual = bridge.unexplained
+        if residual is None or not materiality.is_material(abs(residual)):
+            continue
+        if any(abs(abs(residual) - figure) <= SAME_FIGURE for figure in taken):
+            continue
+        material.append((definition, abs(residual), result))
+
+    found: list[ConsolidatedFlag] = []
+    placed: set[int] = set()
+    for at, (_, figure, _) in enumerate(material):
+        if at in placed:
+            continue
+        group = [
+            index
+            for index, (_, other, _) in enumerate(material)
+            if index not in placed and abs(other - figure) <= SAME_FIGURE
+        ]
+        placed.update(group)
+        members = sorted((material[index] for index in group), key=lambda member: member[0].code)
+        definition, residual, result = members[0]
+        said = [_said_by(member_result) for _, _, member_result in members]
+        found.append(
+            ConsolidatedFlag(
+                definition=definition,
+                supporting=[],
+                severity=definition.base_severity,
+                records_affected=0,
+                amount_affected=quantise(residual),
+                vat_impact=None,
+                conditional_vat=None,
+                # A difference between two of the taxpayer's own documents is
+                # theirs to account for, so the issue starts out waiting on them.
+                evidence_status=EvidenceStatus.ADDITIONAL_REQUIRED,
+                status=FlagStatus.OPEN,
+                evidence=tuple(said),
+            )
+        )
+    return found
+
+
+def _said_by(result) -> str:
+    """What one comparison found, in its own figures."""
+    bridge = result.bridge
+    return (
+        f"{result.spec.title}: {bridge.declared_source} {bridge.declared:,} against "
+        f"{bridge.reconstructed_source} {bridge.reconstructed:,}, leaving {bridge.unexplained:,} "
+        "that nothing on the case accounts for."
+    )
 
 
 def transition_for(

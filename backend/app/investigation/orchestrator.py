@@ -56,7 +56,7 @@ from .enums import (
     RuleStatus,
 )
 from .evidence_plan import Candidate, plan
-from .flags import ConsolidatedFlag, consolidate, transition_for
+from .flags import ConsolidatedFlag, consolidate, consolidate_residuals, transition_for
 from .models import (
     AuditFlag,
     BankLine,
@@ -792,10 +792,13 @@ async def run_round(
     await _run_probes(session, case_id, round_, ctx)
 
     # 3 - reconciliation bridges
-    await persist_bridges(session, round_, build_bridges(ctx))
+    bridges = build_bridges(ctx)
+    await persist_bridges(session, round_, bridges)
 
-    # 4 - consolidate into flags
+    # 4 - consolidate into flags: what the rules raised, then what only a
+    # comparison saw (a material residual no rule measured), one per figure.
     consolidated = consolidate(executed)
+    consolidated += consolidate_residuals(bridges, raised=consolidated, materiality=materiality)
     previous = await _previous_states(session, case_id, round_number)
     # Which flags evidence actually arrived for - a flag nobody was asked about
     # has not had "insufficient" evidence.
@@ -858,7 +861,10 @@ async def run_round(
             observation=definition.observation,
             why_flagged=definition.why_flagged,
             recommended_step=definition.recommended_step,
-            evidence_available=[f"{r.rule.spec.code}: {r.outcome.summary}" for r in flag_data.supporting],
+            evidence_available=[
+                *(f"{r.rule.spec.code}: {r.outcome.summary}" for r in flag_data.supporting),
+                *flag_data.evidence,
+            ],
             evidence_missing=list(definition.evidence_missing),
         )
         session.add(state)

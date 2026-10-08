@@ -592,8 +592,11 @@ class TestRuleRegistry:
 
 class TestFlagDefinitions:
     def test_every_flag_names_the_rules_that_raise_it(self):
+        """Or, where no rule measures what it is about, the comparison that does."""
         for definition in DEFINITIONS_BY_CODE.values():
-            assert definition.contributing_rules, f"{definition.code} is raised by nothing"
+            assert definition.contributing_rules or definition.covers_reconciliations, (
+                f"{definition.code} is raised by nothing"
+            )
             assert definition.observation, f"{definition.code} states no observation"
 
     def test_contributing_rules_all_exist(self):

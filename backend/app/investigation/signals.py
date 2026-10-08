@@ -567,7 +567,11 @@ def _one_figure(signals: list[Signal], *, floor: Decimal) -> list[Signal]:
     So a comparison whose figure another signal states, to the riyal and above
     what is worth matching, takes that signal's cause. A rule's cause first,
     because a rule measured the population and the comparison is that
-    population seen again; otherwise the earlier comparison's. Two rules are
+    population seen again; otherwise the first of the comparisons' causes in
+    order, which puts an issue's before a question's and does not depend on
+    which order the layers were read in - the issue raised for a residual no
+    rule measured is chosen the same way, and the two have to agree for the
+    question to leave with the issue. Two rules are
     never merged on a figure: each measured a population of its own, and two
     populations of equal value are a coincidence a figure cannot rule out. What
     is merged here is arithmetic - the same number - and nothing about what the
@@ -583,9 +587,9 @@ def _one_figure(signals: list[Signal], *, floor: Decimal) -> list[Signal]:
     merged: list[Signal] = []
     for index, signal in enumerate(signals):
         if signal.origin in _COMPARISONS and worth(signal):
-            # Rules from anywhere in the list; comparisons only from before
-            # this one, and as already merged, so a chain of three comparisons
-            # stating one figure ends under one cause rather than two.
+            # A rule from anywhere in the list; otherwise the same choice from
+            # every comparison stating the figure, itself included, so a chain
+            # of three ends under one cause rather than two.
             measured = [
                 other
                 for at, other in enumerate(signals)
@@ -594,14 +598,14 @@ def _one_figure(signals: list[Signal], *, floor: Decimal) -> list[Signal]:
                 and worth(other)
                 and same(signal, other)
             ]
-            earlier = [
+            peers = [
                 other
-                for other in merged
+                for other in signals
                 if other.origin in _COMPARISONS and worth(other) and same(signal, other)
             ]
-            owner = (measured or earlier or [None])[0]
-            if owner is not None and owner.grouping != signal.grouping:
-                signal = replace(signal, cause=owner.grouping)
+            cause = measured[0].grouping if measured else min(peer.grouping for peer in peers)
+            if cause != signal.grouping:
+                signal = replace(signal, cause=cause)
         merged.append(signal)
     return merged
 

@@ -219,6 +219,15 @@ class TestEveryOtherComparisonIsUnchanged:
         where the deferred goods' tax is counted in - and the comparison of the
         box against both sources together asks both ways from the start.
 
+        Three put a population against a part of itself: the purchase register
+        against the declarations of what was imported, the sales charging no
+        VAT against the declarations of what was exported, and the additions to
+        fixed assets against the capital imports. The larger side holds what
+        never crossed a border as well, so it standing higher is what it is, and
+        only the part standing above the whole is a question - read both ways,
+        the project company's domestic purchases arrived as 184.8 million
+        unexplained.
+
         The rest ask both ways and should. The sales comparison asks whether the
         register supports the return, and both directions of that are worth an
         auditor's time.
@@ -227,6 +236,9 @@ class TestEveryOtherComparisonIsUnchanged:
 
         one_way = {spec.kind for spec in CATALOGUE if spec.asks is not Asks.EITHER_WAY}
         assert one_way == {
+            ReconciliationKind.IMPORTS_VS_PURCHASES,
+            ReconciliationKind.EXPORTS_VS_SALES,
+            ReconciliationKind.BOOKS_FIXED_ASSETS,
             ReconciliationKind.BOOKS_RECEIVABLES,
             ReconciliationKind.BOOKS_INVENTORY_VS_SALES,
             ReconciliationKind.BANK_RECEIPTS_VS_RETURN,

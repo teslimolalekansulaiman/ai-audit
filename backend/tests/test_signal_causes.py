@@ -29,7 +29,7 @@ from app.investigation.enums import (
     Severity,
     SignalOrigin,
 )
-from app.investigation.flags import FLAG_DEFINITIONS, FLAG_OF_RULE, FLAG_OF_SIDE
+from app.investigation.flags import FLAG_DEFINITIONS, FLAG_OF_RULE, FLAG_OF_SIDE, RESIDUAL_PREFIX
 from app.investigation.signals import Signal, cause_for_key, collect, from_observations, raised_by_auditor
 
 D = Decimal
@@ -101,7 +101,10 @@ class TestACauseIsResolvedTheSameWayEverywhere:
         the register never carried reached the auditor as the purchase register
         failing to add up to the return."""
         signal = from_observations([_recon(kind)])[0]
-        assert signal.cause == f"recon:{kind.value}"
+        # Its own cause - the comparison's, or the flag raised for a residual
+        # on it that no rule measures - and never the register's.
+        assert signal.cause in {f"recon:{kind.value}", f"flag:{RESIDUAL_PREFIX}{kind.value}"}
+        assert signal.cause != f"flag:{FLAG_OF_SIDE[ReconciliationSide.PURCHASES]}"
         assert cause_for_key(signal.key) == signal.cause
 
 

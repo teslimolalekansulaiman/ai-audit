@@ -512,6 +512,15 @@ def _flag_checks() -> list[tuple[set[str], CatalogueCheck]]:
         raised_by = (*definition.contributing_rules, *definition.context_rules)
         if raised_by:
             detail.append(("Raised by", ", ".join(raised_by)))
+        elif definition.covers_reconciliations:
+            # No rule measures it: the comparison does, and raises it where a
+            # material difference nothing on the case accounts for remains.
+            detail.append(
+                (
+                    "Raised by",
+                    "A material residual on the comparison of the same name, which no rule measures",
+                )
+            )
         if definition.superseding_rules:
             detail.append(("Measured instead by, once they fire", ", ".join(definition.superseding_rules)))
         if not definition.vat_impact_calculable:

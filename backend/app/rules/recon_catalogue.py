@@ -276,6 +276,11 @@ class ReconSpec:
     #: its size says how much is at stake, not whether it happened, so no
     #: tolerance stands between it and the screen.
     differs_as: ReconciliationStatus = ReconciliationStatus.UNEXPLAINED
+    #: The comparisons whose figures this one is made of, where it is made of
+    #: others: a net position is output tax less input tax, so its residual is
+    #: their residuals again, combined. Such a residual is read beside its
+    #: components and never raised as an issue of its own.
+    derived_from: tuple[ReconciliationKind, ...] = ()
 
 
 #: The two registers against the return. The oldest comparisons on the platform
@@ -378,6 +383,7 @@ _CORE: tuple[ReconSpec, ...] = (
         kind=ReconciliationKind.NET_VAT,
         title="Net tax due against both registers",
         availability=ReconciliationAvailability.READY,
+        derived_from=(ReconciliationKind.OUTPUT_VAT, ReconciliationKind.INPUT_VAT),
         requires=frozenset(
             {DatasetKind.VAT_RETURN, DatasetKind.SALES_REGISTER, DatasetKind.PURCHASE_REGISTER}
         ),
@@ -455,6 +461,16 @@ _BORDER: tuple[ReconSpec, ...] = (
         request_if_unresolved="The supplier invoices for the unmatched declarations.",
         unlocked_by=(DocumentKind.CUSTOMS_IMPORT, DocumentKind.PURCHASE_REGISTER),
         legal=("Art. 49",),
+        # The register holds every purchase and the declarations only the ones
+        # that crossed a border, so the register standing above them is what a
+        # register is. Read both ways, the project company's 185 million of
+        # domestic purchases arrived as 184.8 million unexplained.
+        asks=Asks.SECOND_ABOVE,
+        other_way=(
+            "A purchase register above the declarations holds what was bought at home as well, "
+            "which no declaration covers. Only declarations standing above the register say that "
+            "goods crossed the border that no purchase records."
+        ),
     ),
     ReconSpec(
         kind=ReconciliationKind.IMPORTS_PAID_VS_RETURN,
@@ -643,6 +659,15 @@ _BORDER: tuple[ReconSpec, ...] = (
         ),
         next_step="Work the unmatched declarations; the totals will differ for valuation reasons alone.",
         request_if_unresolved="The commercial invoice or sales detail for the unmatched exports.",
+        # The sales charging no VAT include exempt and other zero-rated supplies
+        # that never crossed a border, so their standing above the declarations
+        # is what they are. The question is the other way.
+        asks=Asks.SECOND_ABOVE,
+        other_way=(
+            "Sales charging no VAT above the declarations include exempt supplies and zero-rated "
+            "supplies that never left the Kingdom. Only declarations standing above them say that "
+            "goods left that no untaxed sale records."
+        ),
         unlocked_by=(DocumentKind.CUSTOMS_EXPORT, DocumentKind.SALES_REGISTER),
         legal=("Art. 32", "Art. 33"),
     ),
@@ -775,7 +800,7 @@ _BOOKS: tuple[ReconSpec, ...] = (
         ),
         next_step=(
             "Explain exports and other income first. Only the residual after those moves to a "
-            "revenue-completeness hypothesis."
+            "revenue-completeness question."
         ),
         request_if_unresolved="The mapped revenue accounts from the general ledger.",
         needs=(ROLES_CONFIRMED,),
@@ -866,6 +891,7 @@ _BOOKS: tuple[ReconSpec, ...] = (
         kind=ReconciliationKind.BOOKS_NET_VAT,
         title="The net VAT position in the books against the return",
         availability=ReconciliationAvailability.READY,
+        derived_from=(ReconciliationKind.BOOKS_OUTPUT_VAT, ReconciliationKind.BOOKS_INPUT_VAT),
         requires=frozenset({DatasetKind.TRIAL_BALANCE, DatasetKind.VAT_RETURN}),
         why="Ties the accounting VAT position to the net position that was filed.",
         means=(
@@ -927,6 +953,15 @@ _BOOKS: tuple[ReconSpec, ...] = (
             "Reconcile the period's movement by asset class rather than additions against a closing balance."
         ),
         request_if_unresolved="The fixed asset register or additions schedule.",
+        # Additions take in what was bought at home beside what was imported, so
+        # their standing above the imports is ordinary. Imports above them are
+        # equipment that crossed the border and reached no asset account.
+        asks=Asks.FIRST_ABOVE,
+        other_way=(
+            "Additions above the capital imports are what was bought at home and capitalised "
+            "beside them. Only imports standing above the additions say equipment crossed the "
+            "border and reached no asset account."
+        ),
         needs=(GOODS_CLASSIFIED, ROLES_CONFIRMED),
         unlocked_by=(DocumentKind.CUSTOMS_IMPORT, DocumentKind.TRIAL_BALANCE),
         legal=("Art. 41", "Art. 42", "Art. 43", "Art. 44", "Art. 49"),

@@ -2023,7 +2023,7 @@ def _found_by(flag_code: str, has_rules: bool) -> list[str]:
     """
     found = ["Rule"] if has_rules else []
     definition = DEFINITIONS_BY_CODE.get(flag_code)
-    if definition is not None and definition.covers_sides:
+    if definition is not None and (definition.covers_sides or definition.covers_reconciliations):
         found.append("Reconciliation")
     return found
 
@@ -2153,12 +2153,24 @@ async def flag_detail(
         ).scalars()
         exceptions.extend(S.RuleExceptionOut.model_validate(r, from_attributes=True) for r in rows)
 
+    # The comparison the flag is the issue for, read off the definition rather
+    # than named here: a flag raised by a residual no rule measured carries its
+    # comparison the same way the register flags carry theirs.
     reconciliation = None
-    if flag.flag_code in ("SALES-RECON", "PURCHASE-RECON"):
-        kinds = ("SALES", "OUTPUT_VAT") if flag.flag_code == "SALES-RECON" else ("PURCHASE", "INPUT_VAT")
-        record = await session.scalar(
-            select(Reconciliation).where(Reconciliation.round_id == round_.id, Reconciliation.kind.in_(kinds))
-        )
+    definition = DEFINITIONS_BY_CODE.get(flag.flag_code)
+    kinds = definition.covers_reconciliations if definition is not None else ()
+    if kinds:
+        records = {
+            record.kind: record
+            for record in (
+                await session.execute(
+                    select(Reconciliation).where(
+                        Reconciliation.round_id == round_.id, Reconciliation.kind.in_(kinds)
+                    )
+                )
+            ).scalars()
+        }
+        record = next((records[kind] for kind in kinds if kind in records), None)
         if record is not None:
             reconciliation = S.ReconciliationOut.model_validate(record, from_attributes=True)
 

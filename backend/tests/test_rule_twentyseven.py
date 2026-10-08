@@ -150,9 +150,12 @@ class TestWhatTheFiguresSay:
     def test_the_lead_it_sets_down_is_picked_up_elsewhere(self):
         """Goods reaching no declaration at all is a missing sale, and the
         register is where a missing sale shows. Closing the direction here is
-        only defensible because that comparison exists and asks both ways."""
+        only defensible because that comparison exists and asks it: declarations
+        standing above the sales that charged no VAT. Untaxed sales above the
+        declarations are exempt and domestic zero-rated supplies, which is what
+        they are, and that direction is the one it does not ask."""
         other = next(s for s in CATALOGUE if s.kind is ReconciliationKind.EXPORTS_VS_SALES)
-        assert other.asks is Asks.EITHER_WAY
+        assert other.asks in (Asks.EITHER_WAY, Asks.SECOND_ABOVE)
         assert "missing sale" in other.means
 
     def test_the_two_directions_are_distinguishable_by_sign(self):
