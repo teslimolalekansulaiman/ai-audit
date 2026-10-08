@@ -424,6 +424,8 @@ def _warnings(
     outstanding: int,
     unresolved_reconciliations: int,
     unconcluded_findings: int = 0,
+    *,
+    overlapping_reconciliations: int = 0,
 ) -> list[S.FinalizeWarning]:
     """Reasons to pause. Every one is advisory."""
     warnings: list[S.FinalizeWarning] = []
@@ -475,6 +477,20 @@ def _warnings(
                     f"{unresolved_reconciliations} reconciliation(s) still carry an unexplained difference."
                 ),
                 count=unresolved_reconciliations,
+            )
+        )
+
+    # Its own warning rather than one more unexplained difference: nothing is
+    # short, and what is open is which of four readings the overlap is.
+    if overlapping_reconciliations:
+        warnings.append(
+            S.FinalizeWarning(
+                code="OVERLAPPING_PURCHASE_FILES",
+                message=(
+                    "The same purchase is on more than one purchase file, and what that means is not "
+                    "yet settled."
+                ),
+                count=overlapping_reconciliations,
             )
         )
 
@@ -647,6 +663,9 @@ async def build(session: AsyncSession, case_id: uuid.UUID) -> S.OutcomeView:
             outstanding,
             sum(1 for r in reconciliations if r.status is ReconciliationStatus.UNEXPLAINED),
             len(findings) - len(reportable),
+            overlapping_reconciliations=sum(
+                1 for r in reconciliations if r.status is ReconciliationStatus.OVERLAPPING
+            ),
         ),
     ]
 

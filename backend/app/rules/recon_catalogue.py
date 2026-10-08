@@ -47,6 +47,7 @@ from ..investigation.enums import (
     DatasetKind,
     ReconciliationAvailability,
     ReconciliationKind,
+    ReconciliationStatus,
 )
 
 
@@ -264,6 +265,17 @@ class ReconSpec:
     #: Carried on the result as a note, so a difference that did not conclude
     #: says why rather than looking like one nobody looked at.
     other_way: str = ""
+    #: Datasets of which the comparison needs any two, where it puts a family of
+    #: files against each other rather than two named documents against one
+    #: another. ``requires`` cannot say this: every dataset in it is needed.
+    requires_two_of: frozenset[DatasetKind] = frozenset()
+    #: What a difference that survives the explanations concludes as. A
+    #: residual everywhere but where the figure counts something that should
+    #: not exist at all - the same purchase on two files - which is not a
+    #: shortfall and is reported as what it is. There, any of it concludes:
+    #: its size says how much is at stake, not whether it happened, so no
+    #: tolerance stands between it and the screen.
+    differs_as: ReconciliationStatus = ReconciliationStatus.UNEXPLAINED
 
 
 #: The two registers against the return. The oldest comparisons on the platform
@@ -1423,7 +1435,71 @@ _LISTINGS: tuple[ReconSpec, ...] = (
 )
 
 
-CATALOGUE: tuple[ReconSpec, ...] = (*_CORE, *_BORDER, *_BOOKS, *_CASH, *_POPULATIONS, *_LISTINGS)
+#: Files against each other rather than a file against a figure. Every entry
+#: above puts one document against another it should agree with; this puts a
+#: family of documents against each other for what none of them should share.
+_ACROSS_FILES: tuple[ReconSpec, ...] = (
+    ReconSpec(
+        kind=ReconciliationKind.PURCHASE_POPULATION_OVERLAP,
+        title="The same purchase on more than one purchase file",
+        availability=ReconciliationAvailability.READY,
+        requires=frozenset(),
+        requires_two_of=frozenset(
+            {
+                DatasetKind.PURCHASE_REGISTER,
+                DatasetKind.EXEMPT_PURCHASES,
+                DatasetKind.REVERSE_CHARGE_PURCHASES,
+                DatasetKind.TAXPAYER_IMPORTS,
+            }
+        ),
+        why=(
+            "Each purchase file is compared with its own box and with nothing else, so a purchase on "
+            "two of them is supported twice - in two boxes, or in one box twice - and no other "
+            "comparison can say so."
+        ),
+        means=(
+            "Lines are one purchase only on an exact key: the supplier with the invoice number, or the "
+            "supplier with the date and the amount, in one currency where both state one. Finding none "
+            "says no line of one file carries another's key; it says nothing about whether each line "
+            "is on the right file, and nothing about lines stating no key. Finding one says the same "
+            "purchase is on two files, and nothing about why."
+        ),
+        explains=(
+            "Legitimately present in more than one supporting listing",
+            "Classified twice for VAT - the treatments are mutually exclusive",
+            "One is supporting detail for the other",
+            "A genuine duplicate claim",
+        ),
+        next_step=(
+            "Read the treatment each file states for the purchases on more than one. A file wholly "
+            "contained in another reads differently from a few lines on both, and files stating "
+            "different treatments for one purchase declare it in two boxes; the invoices, and how "
+            "each file was drawn from the books, settle which of the four it is."
+        ),
+        request_if_unresolved=(
+            "The invoices for the purchases on more than one file, and how each file was drawn from "
+            "the books."
+        ),
+        unlocked_by=(
+            DocumentKind.PURCHASE_REGISTER,
+            DocumentKind.EXEMPT_PURCHASES,
+            DocumentKind.REVERSE_CHARGE_PURCHASES,
+            DocumentKind.TAXPAYER_IMPORTS,
+        ),
+        differs_as=ReconciliationStatus.OVERLAPPING,
+    ),
+)
+
+
+CATALOGUE: tuple[ReconSpec, ...] = (
+    *_CORE,
+    *_BORDER,
+    *_BOOKS,
+    *_CASH,
+    *_POPULATIONS,
+    *_LISTINGS,
+    *_ACROSS_FILES,
+)
 
 _BY_KIND: dict[ReconciliationKind, ReconSpec] = {spec.kind: spec for spec in CATALOGUE}
 
@@ -1448,7 +1524,7 @@ def out_of_reach(held: set[DatasetKind]) -> dict[ReconciliationKind, tuple[Datas
     """
     missing: dict[ReconciliationKind, tuple[DatasetKind, ...]] = {}
     for spec in CATALOGUE:
-        absent = tuple(sorted(spec.requires - held, key=lambda dataset: dataset.value))
+        absent = lacks(spec, held)
         if absent:
             missing[spec.kind] = absent
     return missing
@@ -1456,4 +1532,18 @@ def out_of_reach(held: set[DatasetKind]) -> dict[ReconciliationKind, tuple[Datas
 
 def within_reach(held: set[DatasetKind]) -> tuple[ReconciliationKind, ...]:
     """The comparisons this case holds every document for, in catalogue order."""
-    return tuple(spec.kind for spec in CATALOGUE if not spec.requires - held)
+    return tuple(spec.kind for spec in CATALOGUE if not lacks(spec, held))
+
+
+def lacks(spec: ReconSpec, held: set[DatasetKind]) -> tuple[DatasetKind, ...]:
+    """What one comparison lacks on a case holding ``held``, by dataset.
+
+    Every dataset it requires that is not held, and - for a comparison between
+    any two of a family - the members not held, until two of them are. One
+    answer for the runner, the investigator's context and the reach lists, so
+    that none of them can call a comparison drawable that another calls blocked.
+    """
+    absent = set(spec.requires - held)
+    if spec.requires_two_of and len(spec.requires_two_of & held) < 2:
+        absent |= spec.requires_two_of - held
+    return tuple(sorted(absent, key=lambda dataset: dataset.value))

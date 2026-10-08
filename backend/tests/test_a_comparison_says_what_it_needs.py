@@ -47,9 +47,17 @@ TAXPAYER_OWN = (
 class TestWhatEachComparisonNeeds:
     def test_every_comparison_declares_its_documents(self):
         """A spec with no requirement is one nothing can say is out of reach,
-        so it would be proposed on every case and decline on most."""
+        so it would be proposed on every case and decline on most. Declared
+        either as documents every one of which it needs, or as a family any two
+        of which it needs."""
         for spec in CATALOGUE:
-            assert spec.requires, f"{spec.kind.value} declares no documents"
+            assert spec.requires or spec.requires_two_of, f"{spec.kind.value} declares no documents"
+
+    def test_a_comparison_between_any_two_is_out_of_reach_on_one(self):
+        """The family is a requirement like any other: one file of it is not
+        enough, and the reach lists say so rather than proposing it."""
+        assert R.PURCHASE_POPULATION_OVERLAP in out_of_reach({K.PURCHASE_REGISTER})
+        assert R.PURCHASE_POPULATION_OVERLAP in within_reach({K.PURCHASE_REGISTER, K.EXEMPT_PURCHASES})
 
     def test_the_two_export_comparisons_are_told_apart(self):
         """The exact substitution the auditor saw. Both are about exports; only

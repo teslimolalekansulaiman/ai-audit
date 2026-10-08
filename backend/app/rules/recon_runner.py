@@ -45,7 +45,7 @@ from ..investigation.enums import (
     ReconciliationStatus,
 )
 from ..investigation.questions import DEDUCTIBILITY_QUESTION_KEY, GOODS_QUESTION_KEY, RECEIPT_QUESTION_KEY
-from .recon_catalogue import CATALOGUE, ROLES_CONFIRMED, Asks, Blocker, Precondition, ReconSpec
+from .recon_catalogue import CATALOGUE, ROLES_CONFIRMED, Asks, Blocker, Precondition, ReconSpec, lacks
 from .reconciliation import Bridge
 from .registry import RuleContext
 from .unsettled import Trusted
@@ -123,12 +123,13 @@ class Result:
         return self.status in _CONCLUDED
 
 
-#: The three statuses that mean figures were actually computed.
+#: The statuses that mean figures were actually computed.
 _CONCLUDED = frozenset(
     {
         ReconciliationStatus.MATCHED,
         ReconciliationStatus.EXPLAINED,
         ReconciliationStatus.UNEXPLAINED,
+        ReconciliationStatus.OVERLAPPING,
     }
 )
 
@@ -140,7 +141,7 @@ def missing_documents(ctx: RuleContext, spec: ReconSpec) -> tuple[DocumentKind, 
     document and the screen has to name one. A dataset is what the engine calls
     it afterwards.
     """
-    absent = {kind for kind in spec.requires if kind not in ctx.datasets}
+    absent = set(lacks(spec, set(ctx.datasets)))
     if not absent:
         return ()
     wanted = {_DOCUMENT_FOR.get(kind) for kind in absent} - {None}
@@ -149,20 +150,30 @@ def missing_documents(ctx: RuleContext, spec: ReconSpec) -> tuple[DocumentKind, 
     return tuple(kind for kind in spec.unlocked_by if kind in wanted)
 
 
-def _not_on_case(ctx: RuleContext, absent: tuple[DocumentKind, ...]) -> str:
+def _not_on_case(ctx: RuleContext, absent: tuple[DocumentKind, ...], spec: ReconSpec | None = None) -> str:
     """What is missing, with an attached file that did not read said as that.
 
     "Not on this case" about a document the auditor uploaded sends them looking
     for a file they already gave. What stops the comparison there is the reason
     the file did not read, and that is what they are told.
+
+    A comparison between any two of a family is short of a second file rather
+    than of each of them, and says that: "not on this case" followed by three
+    listings reads as three uploads where one would do.
     """
     unread = {
         document: reason
         for dataset, reason in ctx.unreadable.items()
         if (document := _DOCUMENT_FOR.get(dataset)) is not None
     }
-    never = [kind for kind in absent if kind not in unread]
-    said = []
+    short = _short_of_two(ctx, spec) if spec is not None else ""
+    family = (
+        {_DOCUMENT_FOR[dataset] for dataset in spec.requires_two_of if dataset in _DOCUMENT_FOR}
+        if short
+        else set()
+    )
+    never = [kind for kind in absent if kind not in unread and kind not in family]
+    said = [short] if short else []
     if never:
         said.append(f"Not on this case: {', '.join(DOCUMENT_KIND_LABELS.get(k, k.value) for k in never)}.")
     for kind in absent:
@@ -172,6 +183,22 @@ def _not_on_case(ctx: RuleContext, absent: tuple[DocumentKind, ...]) -> str:
                 f"{DOCUMENT_KIND_LABELS.get(kind, kind.value)} is attached but could not be read: {reason}."
             )
     return " ".join(said)
+
+
+def _short_of_two(ctx: RuleContext, spec: ReconSpec) -> str:
+    """Why a comparison between any two of a family cannot run, where that is why."""
+    family = spec.requires_two_of
+    if not family or len(family & set(ctx.datasets)) >= 2:
+        return ""
+    members = [document for document in spec.unlocked_by if _DATASET_OF.get(document) in family]
+    held = [document for document in members if _DATASET_OF[document] in ctx.datasets]
+    named = ", ".join(DOCUMENT_KIND_LABELS.get(document, document.value) for document in members)
+    holding = (
+        f"this case holds one, the {DOCUMENT_KIND_LABELS.get(held[0], held[0].value)}"
+        if held
+        else "this case holds none of them"
+    )
+    return f"This comparison needs any two of: {named}; {holding}."
 
 
 #: Which document produces which dataset. The inverse of the ingestion map, and
@@ -189,6 +216,9 @@ _DOCUMENT_FOR: dict[DatasetKind, DocumentKind] = {
     DatasetKind.GENERAL_LEDGER: DocumentKind.GENERAL_LEDGER,
     DatasetKind.EXEMPT_PURCHASES: DocumentKind.EXEMPT_PURCHASES,
     DatasetKind.REVERSE_CHARGE_PURCHASES: DocumentKind.REVERSE_CHARGE_PURCHASES,
+}
+_DATASET_OF: dict[DocumentKind, DatasetKind] = {
+    document: dataset for dataset, document in _DOCUMENT_FOR.items()
 }
 
 
@@ -310,6 +340,12 @@ def _status_of(ctx: RuleContext, spec: ReconSpec, bridge: Bridge) -> tuple[Recon
     unexplained = bridge.unexplained
     if unexplained is None:
         return ReconciliationStatus.NOT_RUN, ""
+    if spec.differs_as is not ReconciliationStatus.UNEXPLAINED:
+        # A figure counting what should not exist at all - the same purchase on
+        # two files - concludes on any of it. Its size says how much is at
+        # stake, not whether it happened, and a tolerance would let a small one
+        # read as agreement.
+        return (spec.differs_as if unexplained else ReconciliationStatus.MATCHED), ""
     if ctx.tolerance.within_aggregate(unexplained):
         # Within tolerance either way. Whether anything had to be explained to
         # get there is the difference between the two: a bridge that needed an
@@ -377,7 +413,7 @@ def _attempt(ctx: RuleContext, spec: ReconSpec) -> Result:
             status=ReconciliationStatus.NOT_RUN,
             blocked=Blocked(
                 blocker=Blocker.EVIDENCE,
-                says=_not_on_case(ctx, absent),
+                says=_not_on_case(ctx, absent, spec),
                 documents=absent,
             ),
         )
@@ -415,7 +451,8 @@ def _attempt(ctx: RuleContext, spec: ReconSpec) -> Result:
             bridge=bridge,
             blocked=Blocked(
                 blocker=Blocker.EVIDENCE,
-                says=(
+                says=(bridge.withheld if bridge is not None and bridge.withheld else "")
+                or (
                     "One side of this comparison is not stated on the documents held, so "
                     "there is nothing to put against the other."
                 ),

@@ -991,15 +991,21 @@ async def _reconciliation_observations(
                 # apart is reported MATCHED on the reconciliation tab and was
                 # simultaneously raising an observation against the taxpayer.
                 #
-                # Only UNEXPLAINED. NOT_COMPARABLE is two populations that do
-                # not measure the same supplies, and a residual between them is
-                # not evidence of anything; NOT_RUN never computed one.
-                anomalous=record.status is ReconciliationStatus.UNEXPLAINED,
+                # UNEXPLAINED, and an overlap - the same purchase found on two
+                # files, which is a question though not a residual. NOT_COMPARABLE
+                # is two populations that do not measure the same supplies, and
+                # a residual between them is not evidence of anything; NOT_RUN
+                # never computed one.
+                anomalous=record.status in _ANOMALOUS,
                 detail=detail,
                 detail_basis={"unexplained": Basis.MOVEMENT},
             )
         )
     return observations
+
+
+#: What a reconciliation can conclude that is worth a question.
+_ANOMALOUS = frozenset({ReconciliationStatus.UNEXPLAINED, ReconciliationStatus.OVERLAPPING})
 
 
 def _reconciliation_sentence(record: Reconciliation) -> str:
@@ -1029,6 +1035,15 @@ def _reconciliation_sentence(record: Reconciliation) -> str:
         return f"{record.label}: {sides}, but the two sides do not measure the same supplies."
     if record.status is ReconciliationStatus.UNEXPLAINED and unexplained is not None:
         return f"{record.label}: {sides}, leaving {unexplained} unexplained."
+    if record.status is ReconciliationStatus.OVERLAPPING and unexplained is not None:
+        # The four readings travel with the question, because nothing else
+        # carries them to whoever works it: which one it is, is the question.
+        return (
+            f"{record.label}: {declared} across the files as filed, {reconstructed} with each purchase "
+            f"counted once - {unexplained} is stated on more than one file. Which it is is not "
+            "established: present on two listings legitimately, classified twice under treatments "
+            "that exclude each other, one file the supporting detail of the other, or claimed twice."
+        )
     # Everything left reached no conclusion, including the rows written before
     # these statuses existed - migration 0047 leaves those at NOT_RUN on the
     # grounds that a status inferred later is not the one the round reached.

@@ -548,6 +548,15 @@ def _reconciliation_text(rows: list[dict]) -> str:
             why = str(row.get("blocked_by") or "").strip()
             lines.append(f"- {name}: not compared" + (f" - {why}" if why else ""))
             continue
+        if row.get("status") == ReconciliationStatus.OVERLAPPING.value:
+            # Not a residual, and not printed as one: the files as filed against
+            # each purchase counted once, and what lies between is stated twice.
+            lines.append(
+                f"- {name}: as filed {_money(row.get('declared'))}, each purchase once "
+                f"{_money(row.get('reconstructed'))} - {_money(row.get('unexplained'))} stated on more than "
+                "one file"
+            )
+            continue
         state = "reconciles" if row.get("reconciles") else f"unexplained {_money(row.get('unexplained'))}"
         lines.append(
             f"- {name}: declared {_money(row.get('declared'))}, "

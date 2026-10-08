@@ -95,6 +95,11 @@ class Bridge:
     #: be tested both ways only when both sources are on the case; with one of
     #: them missing, a box above the other is that one's content, not a fault.
     asks: Asks | None = None
+    #: Why a side could not be stated, where the builder knows better than the
+    #: runner's general sentence - which file, and which of its fields. Read
+    #: only on a bridge that states no figure; a declined check names what
+    #: stopped it rather than leaving the auditor to guess.
+    withheld: str = ""
 
     @property
     def band(self) -> tuple[Decimal, Decimal] | None:

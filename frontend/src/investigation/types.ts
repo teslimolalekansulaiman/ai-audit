@@ -639,9 +639,31 @@ export interface ReconGuidance {
 export interface ReconPositionRow {
   label: string; lines?: number; base?: string; rate?: string; tax?: string
 }
+/** One file's statement of a purchase found on more than one. */
+export interface OverlapSighting {
+  file: string; lines: number; amount: string
+  /** The treatment this file gives it: a listing by being that listing, a
+   *  register by what its lines say, where they say anything. */
+  treatment: string
+}
+/** A purchase on more than one purchase file, as the overlap comparison names it. */
+export interface OverlapPurchase {
+  supplier: string; references: string[]; matchedOn: string; countedMoreThanOnce: string
+  /** Whether the files state different treatments for it. Read off what each
+   *  file says, never off the figures, and not a conclusion: which of the four
+   *  readings the overlap is stays the auditor's. */
+  treatmentsDiffer: boolean
+  where: OverlapSighting[]
+}
 export interface ReconPosition {
   title: string; measure: string; rows: ReconPositionRow[]
   declared?: { base: string; tax: string }
+  /** What the count column counts, where it is not lines. */
+  counts?: string
+  /** The purchases behind the rows, largest first, where the comparison names them. */
+  purchases?: OverlapPurchase[]
+  /** How many more there are than the list names. */
+  more?: number
 }
 export interface Reconciliation {
   kind: string; label: string; declared: string | null; reconstructed: string | null

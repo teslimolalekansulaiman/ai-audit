@@ -36,6 +36,8 @@ from ..investigation.questions import (
 from ..investigation.questions import RECEIPT_QUESTION_KEY as RECEIPT_QUESTION
 from .alignment import Partition, partition, quantity_key
 from .import_regime import ImportRegime, import_regime
+from .overlap import ON_THE_DATE_AND_AMOUNT, ON_THE_INVOICE, Overlap, Overlapping, Sighting, overlap
+from .populations import Treatment
 from .recon_catalogue import Asks
 from .recon_runner import builds
 from .reconciliation import (
@@ -2096,4 +2098,168 @@ def taxpayer_imports_vs_purchases(ctx: RuleContext) -> Bridge | None:
         listing_name="Taxpayer import listing",
         register=purchases,
         register_name="Purchase register",
+    )
+
+
+# ---------------------------------------------- one purchase on two files
+#
+# Every purchase file is compared with its own box and with nothing else. This
+# is the comparison between them; the pass itself is in app.rules.overlap.
+
+#: How many overlapping purchases the screen names one by one, largest first.
+#: The rows above them count every one, and the list says how many more.
+OVERLAPS_NAMED = 25
+
+_TREATMENT_SAID: dict[Treatment, str] = {
+    Treatment.STANDARD: "standard rated",
+    Treatment.ZERO_RATED: "zero rated",
+    Treatment.EXEMPT: "exempt",
+    Treatment.REVERSE_CHARGE: "reverse charge",
+    Treatment.OUT_OF_SCOPE: "out of scope",
+}
+
+#: The keys in the order a sentence names them: the number first, because it
+#: is what both files state about the document rather than about its figures.
+_MATCHED_ON: dict[str, str] = {
+    ON_THE_INVOICE: "the invoice number",
+    ON_THE_DATE_AND_AMOUNT: "the date and the amount",
+}
+
+
+def _and(words: list[str]) -> str:
+    return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
+
+
+def _treatment_said(sighting: Sighting) -> str:
+    """What one file says a purchase's treatment is, in words, and how it says it."""
+    if sighting.population.asserted_treatment is not None:
+        return f"{_TREATMENT_SAID[sighting.population.asserted_treatment]}, by being on this listing"
+    stated = sorted({_TREATMENT_SAID[treatment] for treatment in sighting.treatments if treatment})
+    if not stated:
+        return "none a word on the line places"
+    return " and ".join(stated) + (", and none placed on some lines" if None in sighting.treatments else "")
+
+
+def _overlapping_said(purchase: Overlapping) -> dict:
+    return {
+        "supplier": purchase.supplier,
+        "references": list(
+            dict.fromkeys(ref for sighting in purchase.sightings for ref in sighting.references)
+        ),
+        "matched_on": "the supplier with "
+        + " and with ".join(words for basis, words in _MATCHED_ON.items() if basis in purchase.basis),
+        "counted_more_than_once": str(purchase.counted_more_than_once),
+        "treatments_differ": purchase.treatments_differ,
+        "where": [
+            {
+                "file": sighting.population.label,
+                "lines": len(sighting.rows),
+                "amount": str(sighting.amount),
+                "treatment": _treatment_said(sighting),
+            }
+            for sighting in purchase.sightings
+        ],
+    }
+
+
+def _not_compared(found: Overlap) -> list[str]:
+    """Each file held and left out, and why, in the order the case holds them."""
+    said = [
+        f"{population.label.capitalize()}: {keyed} of {lines} line(s) name a supplier together with an "
+        "invoice number or with a date and an amount - fewer than half, so it was not compared"
+        for population, keyed, lines in found.set_aside
+    ]
+    said += [
+        f"{population.label.capitalize()} is a copy of the register by construction and is compared "
+        "through it"
+        for population in found.through
+    ]
+    return said
+
+
+@builds(ReconciliationKind.PURCHASE_POPULATION_OVERLAP)
+def purchase_population_overlap(ctx: RuleContext) -> Bridge | None:
+    """Every purchase file on the case against every other, for one purchase on two.
+
+    Declared is the files as filed, each in full; reconstructed is the same
+    lines with every purchase counted once; what lies between is the value
+    stated more than once. Not a residual: nothing is short of anything, and
+    the runner concludes it as an overlap rather than as a difference.
+    """
+    found = overlap(ctx)
+    label = "The same purchase on more than one purchase file"
+    if not found.speaks:
+        if not found.compared and not found.set_aside and not found.through:
+            return None
+        return Bridge(
+            kind=ReconciliationKind.PURCHASE_POPULATION_OVERLAP,
+            label=label,
+            declared=None,
+            reconstructed=None,
+            declared_source="",
+            reconstructed_source="",
+            withheld=(
+                "Fewer than two purchase files could be compared, and an overlap is between two. "
+                + ". ".join(_not_compared(found))
+                + "."
+            ),
+        )
+
+    declared = found.as_filed
+    at_stake = found.counted_more_than_once
+    filed = "; ".join(
+        f"{population.label}, {len(view.rows)} line(s), "
+        f"{quantise(sum((row.contributes(row.amount_excl_vat) or ZERO for row in view.rows), ZERO)):,}"
+        for population, view in found.compared
+    )
+    differing = sum(1 for purchase in found.found if purchase.treatments_differ)
+    once = (
+        "The same lines with each purchase counted once: "
+        + (f"{len(found.found)} purchase(s) are" if found.found else "no purchase is")
+        + " on more than one file, matched exactly on the supplier with the invoice number or with the "
+        "date and the amount"
+        + (f", {differing} of them stated with different treatments on different files" if differing else "")
+    )
+    if found.unkeyed:
+        once += f"; {found.unkeyed} line(s) naming neither could not be compared"
+    left_out = _not_compared(found)
+    if left_out:
+        once += "; " + "; ".join(part[0].lower() + part[1:] for part in left_out)
+
+    combinations: dict[tuple[str, ...], list[Overlapping]] = {}
+    for purchase in found.found:
+        combinations.setdefault(tuple(population.label for population in purchase.files), []).append(purchase)
+    named = found.found[:OVERLAPS_NAMED]
+    return Bridge(
+        kind=ReconciliationKind.PURCHASE_POPULATION_OVERLAP,
+        label=label,
+        declared=declared,
+        reconstructed=quantise(declared - at_stake),
+        declared_source=f"Purchase files as filed, each in full: {filed}",
+        reconstructed_source=once,
+        references=tuple(
+            dict.fromkeys(
+                reference
+                for purchase in named
+                for sighting in purchase.sightings
+                for reference in sighting.references
+            )
+        )[:NAMED_INVOICES],
+        position={
+            "title": "Purchases on more than one file",
+            "measure": "base",
+            "counts": "purchases",
+            "rows": [
+                {
+                    "label": "On " + _and(list(files)),
+                    "lines": len(purchases),
+                    "base": str(quantise(sum((p.counted_more_than_once for p in purchases), ZERO))),
+                }
+                for files, purchases in sorted(
+                    combinations.items(), key=lambda item: (-len(item[1]), item[0])
+                )
+            ],
+            "purchases": [_overlapping_said(purchase) for purchase in named],
+            "more": len(found.found) - len(named),
+        },
     )

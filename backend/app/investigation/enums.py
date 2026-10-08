@@ -904,15 +904,28 @@ class ReconciliationKind(StrEnum):
     #: deferred declarations. Nothing put a tax against the box before, because
     #: the listing states none: the supplier charges nothing.
     REVERSE_CHARGE_TAX_VS_RETURN = "REVERSE_CHARGE_TAX_VS_RETURN"
+    #: Every purchase file the case holds against every other, for the same
+    #: purchase on more than one. Each file was compared with its own box and
+    #: with nothing else, so a purchase on two of them was supported twice and
+    #: no comparison said so. Not a residual between two figures: what it
+    #: measures is the value stated more than once, and it concludes as an
+    #: overlap rather than as a difference.
+    PURCHASE_POPULATION_OVERLAP = "PURCHASE_POPULATION_OVERLAP"
 
 
 class ReconciliationStatus(StrEnum):
-    """What a reconciliation concluded. Five, and the last two are not failures.
+    """What a reconciliation concluded. Six, and the last two are not failures.
 
     The distinction that matters most is between a difference and an inability
     to compare. A screen that reports SAR 4m unexplained when the truth is that
     the two populations measure different things has not found anything; it has
     invented something, and an auditor who acts on it wastes a round.
+
+    An overlap is a third thing, and neither of those. The files were put
+    against each other and the comparison found something - the same purchase
+    on two of them - so it is not an inability to compare; and nothing is short
+    of anything, so it is not a difference. Reported as either it would be
+    misread as the other.
     """
 
     #: The comparable populations agree within tolerance.
@@ -925,6 +938,11 @@ class ReconciliationStatus(StrEnum):
     #: question, never a finding: what it proves is that the story does not yet
     #: tie, and why is the investigation's to establish.
     UNEXPLAINED = "UNEXPLAINED"
+    #: The same purchase is on more than one of the files that should each hold
+    #: it alone. What it means is a question with four answers - present on two
+    #: listings legitimately, classified twice, one file the detail of the
+    #: other, or claimed twice - and finding it establishes none of them.
+    OVERLAPPING = "OVERLAPPING"
     #: The two sides do not measure the same economic event, or cannot be
     #: aligned yet. Zero-rated sales against customs exports before the goods
     #: and the services have been separated is the standing example.
@@ -993,6 +1011,7 @@ RECONCILIATION_SIDES: dict[ReconciliationKind, ReconciliationSide] = {
     ReconciliationKind.REVERSE_CHARGE_LISTING_VS_RETURN: ReconciliationSide.PURCHASES,
     ReconciliationKind.REVERSE_CHARGE_BOX_VS_SOURCES: ReconciliationSide.PURCHASES,
     ReconciliationKind.REVERSE_CHARGE_TAX_VS_RETURN: ReconciliationSide.PURCHASES,
+    ReconciliationKind.PURCHASE_POPULATION_OVERLAP: ReconciliationSide.PURCHASES,
 }
 
 

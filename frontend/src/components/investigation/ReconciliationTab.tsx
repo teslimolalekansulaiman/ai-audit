@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import { humanise, sar } from '../../investigation/display'
 import type {
-  Breakdown, HeldCause, LineComparison, MatchState, Provisional,
+  Breakdown, HeldCause, LineComparison, MatchState, OverlapPurchase, Provisional,
   ReconPosition, Reconciliation, ReconciliationSide, ReconciliationView, Unlock,
 } from '../../investigation/types'
 import { AskTaxpayer } from './AskTaxpayer'
@@ -424,8 +424,13 @@ function Levels({ caseId, round, side }: {
 }) {
   const [showAll, setShowAll] = useState(false)
 
+  // An overlap is never folded away, whatever its size: the same purchase on
+  // two files is the finding, and a small one is still one.
   const quiet = side.entries.filter(
-    (entry) => entry.unexplained !== null && Math.abs(Number(entry.unexplained)) < 1,
+    (entry) =>
+      entry.unexplained !== null &&
+      Math.abs(Number(entry.unexplained)) < 1 &&
+      entry.status !== 'OVERLAPPING',
   )
   const fold = !showAll && side.entries.length > 3 && quiet.length > 1
   const shown = fold ? side.entries.filter((entry) => !quiet.includes(entry)) : side.entries
@@ -652,7 +657,11 @@ function Level({ caseId, round, entry }: {
   // trading makes it fall - is shown as a figure, not as a question. The note
   // under the grid says which way it fell and why that is not one.
   const notAQuestion = entry.status === 'EXPLAINED' && entry.note !== ''
-  const reconciled = Math.abs(unexplained) < 1 || notAQuestion
+  // The same purchase on more than one file. Not a residual - nothing is short
+  // of anything - so the figures are named for what they are and the last one
+  // is a question rather than a shortfall, in a tone that is not the residual's.
+  const overlap = entry.status === 'OVERLAPPING'
+  const reconciled = !overlap && (Math.abs(unexplained) < 1 || notAQuestion)
 
   // A comparison with no figures is not a level. It is a statement about why
   // there are no figures, and four columns of dashes would dress an absence up
@@ -660,10 +669,15 @@ function Level({ caseId, round, entry }: {
   if (entry.unexplained === null) return <Undrawn entry={entry} />
 
   const steps: { name: FigureName; label: string; value: string | null; source: string }[] = [
-    { name: 'declared', label: 'Declared', value: entry.declared, source: entry.declaredSource },
+    {
+      name: 'declared',
+      label: overlap ? 'As filed' : 'Declared',
+      value: entry.declared,
+      source: entry.declaredSource,
+    },
     {
       name: 'reconstructed',
-      label: 'Reconstructed',
+      label: overlap ? 'Each purchase once' : 'Reconstructed',
       value: entry.reconstructed,
       source: entry.reconstructedSource,
     },
@@ -677,9 +691,11 @@ function Level({ caseId, round, entry }: {
     },
     {
       name: 'unexplained',
-      label: 'Unexplained',
+      label: overlap ? 'On more than one file' : 'Unexplained',
       value: entry.unexplained,
-      source: 'What is left to account for',
+      source: overlap
+        ? 'Which of the four readings it is, is not established'
+        : 'What is left to account for',
     },
   ]
   const last = steps.length - 1
@@ -704,7 +720,11 @@ function Level({ caseId, round, entry }: {
               onClick={() => setOpen(isOpen ? null : step.name)}
               aria-expanded={isOpen}
               className={`px-5 py-3 text-left transition ${
-                residual ? 'bg-rose-50/60 hover:bg-rose-50' : 'bg-white hover:bg-slate-50'
+                residual
+                  ? overlap
+                    ? 'bg-amber-50/60 hover:bg-amber-50'
+                    : 'bg-rose-50/60 hover:bg-rose-50'
+                  : 'bg-white hover:bg-slate-50'
               } ${isOpen ? 'ring-brand-400 ring-2 ring-inset' : ''}`}
             >
               <p className="flex items-center gap-1 text-[11px] tracking-wide text-slate-500 uppercase">
@@ -716,7 +736,11 @@ function Level({ caseId, round, entry }: {
               <p className="mt-1">
                 <Figure
                   value={sar(step.value)}
-                  className={residual ? 'text-base font-semibold text-rose-700' : 'text-base'}
+                  className={
+                    residual
+                      ? `text-base font-semibold ${overlap ? 'text-amber-800' : 'text-rose-700'}`
+                      : 'text-base'
+                  }
                 />
               </p>
               <p className="mt-1 text-[11px] leading-snug text-slate-400">{step.source}</p>
@@ -856,7 +880,8 @@ function Position({ position }: { position: ReconPosition }) {
   const shows = (key: 'lines' | 'base' | 'rate' | 'tax') =>
     position.rows.some((row) => row[key] !== undefined && row[key] !== '')
   const columns = (['lines', 'base', 'rate', 'tax'] as const).filter(shows)
-  const headings = { lines: 'Lines', base: 'Base', rate: 'Rate', tax: 'Tax' }
+  const purchases = position.counts === 'purchases'
+  const headings = { lines: purchases ? 'Purchases' : 'Lines', base: 'Base', rate: 'Rate', tax: 'Tax' }
   return (
     <div className="border-t border-slate-100 px-5 py-3">
       <p className="text-xs font-medium text-slate-700">{position.title}</p>
@@ -864,7 +889,7 @@ function Position({ position }: { position: ReconPosition }) {
         <table className="w-full text-xs">
           <thead>
             <tr className="text-left text-[11px] tracking-wide text-slate-500 uppercase">
-              <th className="py-1 pr-3 font-normal">Source</th>
+              <th className="py-1 pr-3 font-normal">{purchases ? 'Where' : 'Source'}</th>
               {columns.map((column) => (
                 <th key={column} className="py-1 pr-3 text-right font-normal">
                   {headings[column]}
@@ -888,6 +913,60 @@ function Position({ position }: { position: ReconPosition }) {
           </tbody>
         </table>
       </div>
+      {position.purchases?.length ? (
+        <OverlapPurchases purchases={position.purchases} more={position.more ?? 0} />
+      ) : null}
+    </div>
+  )
+}
+
+/**
+ * The purchases found on more than one file, largest first.
+ *
+ * What each file says about the purchase, side by side - the amount it states
+ * and the treatment it gives - because which of the four readings an overlap
+ * is turns on exactly that, and nothing here chooses one.
+ */
+function OverlapPurchases({ purchases, more }: { purchases: OverlapPurchase[]; more: number }) {
+  return (
+    <div className="mt-3">
+      <p className="text-[11px] tracking-wide text-slate-500 uppercase">Largest of them</p>
+      <ul className="mt-1 divide-y divide-slate-100">
+        {purchases.map((purchase, index) => (
+          <li key={index} className="py-2">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
+              <span className="min-w-0 font-medium text-slate-700">
+                {purchase.supplier || 'Supplier not named'}{' '}
+                <span className="font-normal text-slate-500">{purchase.references.join(', ')}</span>
+              </span>
+              <span className="flex items-center gap-2">
+                {purchase.treatmentsDiffer ? (
+                  <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 ring-1 ring-amber-200 ring-inset">
+                    Treatments differ
+                  </span>
+                ) : null}
+                <Figure value={sar(purchase.countedMoreThanOnce)} className="text-xs" />
+              </span>
+            </div>
+            <ul className="mt-1 space-y-0.5 text-[11px] text-slate-500">
+              {purchase.where.map((sighting, at) => (
+                <li key={at} className="flex flex-wrap justify-between gap-2">
+                  <span>
+                    {sighting.file}: {sighting.treatment}
+                  </span>
+                  <span className="tabular-nums">{sar(sighting.amount)}</span>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-0.5 text-[11px] text-slate-400">Matched on {purchase.matchedOn}</p>
+          </li>
+        ))}
+      </ul>
+      {more > 0 ? (
+        <p className="mt-1 text-[11px] text-slate-500">
+          And {more} more, counted in the rows above.
+        </p>
+      ) : null}
     </div>
   )
 }

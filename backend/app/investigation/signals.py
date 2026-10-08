@@ -234,16 +234,26 @@ def _side_cause(kind: str) -> str:
     return f"flag:{owner}" if owner else ""
 
 
+#: Comparisons that put files against each other for what they share, rather
+#: than one figure against another.
+_ACROSS_FILES = frozenset({ReconciliationKind.PURCHASE_POPULATION_OVERLAP.value})
+
+
 def _origin_of(observation: Observation) -> SignalOrigin | None:
     """Which origin an observation belongs to, by what produced it.
 
     A probe is a deterministic exception rather than a cross-document one even
     though a model chose the question: what settles the origin is what
     *measured* it, and a probe runs over a single dataset. Cross-document means
-    two sources compared against each other, which in this codebase is the
-    triangle and nothing else.
+    two sources compared against each other: the triangle, and the purchase
+    files put against each other for a purchase on more than one. That one is
+    measured on the reconciliation screen, but what it found is a fact about
+    the populations - the same line in two of them - and not a residual on a
+    bridge.
     """
     if observation.ref.kind is RefKind.RECON:
+        if observation.ref.key in _ACROSS_FILES:
+            return SignalOrigin.CROSS_DOCUMENT_OBSERVATION
         return SignalOrigin.RECONCILIATION_DIFFERENCE
     if observation.ref.kind in (RefKind.RULE, RefKind.PROBE):
         return SignalOrigin.DETERMINISTIC_EXCEPTION

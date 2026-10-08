@@ -288,6 +288,7 @@ def case(
     exports=None,
     exempt=None,
     reverse_charge=None,
+    imports=None,
     period=PERIOD,
     materiality=None,
     tin=TIN,
@@ -297,7 +298,8 @@ def case(
 
     Passing nothing for a document means it was never uploaded, which is what
     makes "this rule reports NOT_RUN" testable. ``exempt`` and
-    ``reverse_charge`` are the two purchase listings, as rows.
+    ``reverse_charge`` are the two purchase listings, as rows, and ``imports``
+    the taxpayer's own import listing.
     """
     datasets = {}
     if sales is not None:
@@ -310,6 +312,8 @@ def case(
         datasets[DatasetKind.REVERSE_CHARGE_PURCHASES] = register(
             reverse_charge, DatasetKind.REVERSE_CHARGE_PURCHASES
         )
+    if imports is not None:
+        datasets[DatasetKind.TAXPAYER_IMPORTS] = register(imports, DatasetKind.TAXPAYER_IMPORTS)
     if returned is not None:
         datasets[DatasetKind.VAT_RETURN] = returned
     if statement is not None:

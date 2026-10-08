@@ -1430,6 +1430,9 @@ _MEASURES: dict[ReconciliationKind, str] = {
     ReconciliationKind.REVERSE_CHARGE_LISTING_VS_RETURN: "base",
     ReconciliationKind.REVERSE_CHARGE_BOX_VS_SOURCES: "base",
     ReconciliationKind.REVERSE_CHARGE_TAX_VS_RETURN: "tax",
+    # The value stated on more than one file. A tax figure would add nothing:
+    # the files that carry no tax are most of the ones being compared.
+    ReconciliationKind.PURCHASE_POPULATION_OVERLAP: "base",
 }
 
 #: The comparison whose residual is the side's headline figure. Named rather
@@ -1517,6 +1520,7 @@ _BRIDGE_LABELS: dict[ReconciliationKind, str] = {
     ReconciliationKind.REVERSE_CHARGE_LISTING_VS_RETURN: "Reverse-charge purchases against their listing",
     ReconciliationKind.REVERSE_CHARGE_BOX_VS_SOURCES: "Reverse-charge box against all its sources",
     ReconciliationKind.REVERSE_CHARGE_TAX_VS_RETURN: "Reverse-charge tax against the box",
+    ReconciliationKind.PURCHASE_POPULATION_OVERLAP: "The same purchase on more than one file",
 }
 
 #: An amount below which a difference is rounding rather than a discrepancy.
@@ -1550,7 +1554,7 @@ def _sides(entries: list[S.ReconciliationOut]) -> list[S.ReconciliationSideOut]:
             S.ReconciliationSideOut(
                 side=side,
                 label=_SIDE_LABELS[side],
-                reading=_reading(side, found),
+                reading=_reading(side, found) + _overlap_tail(found),
                 verdict=_verdict(side, found),
                 unexplained_vat=_headline(side, found),
                 entries=found,
@@ -1892,6 +1896,22 @@ def _one_level_reading(entries: list[S.ReconciliationOut]) -> str:
         lead = f"{len(open_ones)} of the {len(drawn)} comparisons drawn on this side leave a residual."
 
     return lead + _undrawn_tail(entries)
+
+
+def _overlap_tail(entries: list[S.ReconciliationOut]) -> str:
+    """Files on this side sharing a purchase, said beside the diagnosis.
+
+    Not part of it. The diagnosis reads a base against the tax on it, and an
+    overlap is neither - but a sentence about the side that leaves out two of
+    its files carrying the same purchase describes less than the side, and the
+    figure it would otherwise read as is a residual, which this is not.
+    """
+    if not any(entry.status is ReconciliationStatus.OVERLAPPING for entry in entries):
+        return ""
+    return (
+        " The same purchase is on more than one of the purchase files. That is not a difference "
+        "between them; what it means is the question below."
+    )
 
 
 def _undrawn_tail(entries: list[S.ReconciliationOut]) -> str:
