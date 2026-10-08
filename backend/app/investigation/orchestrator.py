@@ -36,7 +36,7 @@ from ..rules.registry import (
     LedgerAccountView,
     LedgerView,
 )
-from . import authored_rules, bank_accounts, receipts, taxpayer_names
+from . import authored_rules, bank_accounts, line_parts, receipts, taxpayer_names
 from .account_roles import roles_taken
 from .enums import (
     CLEAN_STATUSES,
@@ -526,6 +526,7 @@ async def build_rule_context(
         taxpayer_accounts=await _taxpayer_accounts(session, case_id),
         taxpayer_names=await _taxpayer_names(session, case_id),
         receipt_readings=await _receipt_readings(session, case_id, on_proposals=on_proposals),
+        line_parts=line_parts.taken(await line_parts.held(session, case_id)),
         on_proposals=on_proposals,
         unreadable=_unreadable(datasets),
     )
@@ -736,6 +737,7 @@ async def run_round(
         taxpayer_accounts=await _taxpayer_accounts(session, case_id),
         taxpayer_names=await _taxpayer_names(session, case_id),
         receipt_readings=await _receipt_readings(session, case_id, on_proposals=on_proposals),
+        line_parts=line_parts.taken(await line_parts.held(session, case_id)),
         on_proposals=on_proposals,
         unreadable=_unreadable(datasets),
     )

@@ -26,6 +26,7 @@ pick. Re-reading is the auditor's to ask for.
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
 from decimal import Decimal
 from enum import StrEnum
 
@@ -37,9 +38,9 @@ from ..ai.sweep import apply_criteria
 from ..domain.money import quantise
 from ..llm.service import LLMService
 from ..models import AuditCase
-from . import bank_accounts, group_store, ownership, reading_groups, receipts, taxpayer_names
+from . import bank_accounts, group_store, line_parts, ownership, reading_groups, receipts, taxpayer_names
 from .enums import DatasetKind, EventType, ReadingSource
-from .models import BankLine, Dataset
+from .models import BankLine, BankLinePart, Dataset
 from .questions import EXCLUSION_LABELS, INTERNAL_TRANSFER, STATED_EXCLUSIONS, SUPPLY_LABELS
 
 #: Where a claimed inter-account transfer goes when nobody has established the
@@ -409,6 +410,7 @@ async def view(session: AsyncSession, case_id: uuid.UUID) -> dict:
     held = await receipts.held_for(session, case.taxpayer_id, receipts.RECEIPT_QUESTION_KEY)
     accounts = await bank_accounts.known(session, case.taxpayer_id)
     trading = await taxpayer_names.known(session, case.taxpayer_id)
+    divided = await line_parts.held(session, case_id)
 
     rows = []
     for key, wording in wordings.items():
@@ -450,6 +452,9 @@ async def view(session: AsyncSession, case_id: uuid.UUID) -> dict:
                 # return declaring no exempt supply is asked about.
                 "engaged_under": read.engaged_limb if read else "",
                 "engaged_under_label": (SUPPLY_LABELS.get(read.engaged_limb, "") if read else ""),
+                # Lines carrying this wording that the auditor divided, and so
+                # placed part by part rather than by this reading.
+                "divided_lines": sum(1 for line in wording.rows if line.id in divided),
                 # The distinction the accounts list exists to draw, carried to
                 # the screen: a claim of internal backed by an account the
                 # taxpayer holds, and one backed by nothing.
@@ -509,6 +514,37 @@ async def view(session: AsyncSession, case_id: uuid.UUID) -> dict:
     }
 
 
+def line_out(line: BankLine, parts: list[BankLinePart] | None = None) -> dict:
+    """One credit for the screen, with the parts it was divided into, if any."""
+    return {
+        "row_id": str(line.id),
+        "row_number": line.row_number,
+        "date": line.transaction_date.isoformat() if line.transaction_date else "",
+        "amount": str(quantise(line.deposit_amount or Decimal("0.00"))),
+        "parts": [
+            {
+                "amount": str(quantise(part.amount)),
+                "label": part.label,
+                "excluded_under": part.disqualifier,
+                "excluded_under_label": EXCLUSION_LABELS.get(part.disqualifier, ""),
+                "engaged_under": part.engaged_under,
+                "engaged_under_label": SUPPLY_LABELS.get(part.engaged_under, ""),
+                "account_reference": part.account_reference,
+                "reason": part.reason,
+            }
+            for part in parts or []
+        ],
+    }
+
+
+async def lines_of(session: AsyncSession, case_id: uuid.UUID, key: str) -> dict:
+    """The credits one wording carries, in the order the statement has them."""
+    credits = await _deposit_lines(session, case_id)
+    lines = [line for line in credits if receipts.fingerprint(line.description) == key]
+    divided = await line_parts.held(session, case_id)
+    return {"key": key, "lines": [line_out(line, divided.get(line.id)) for line in lines]}
+
+
 async def groups(session: AsyncSession, case_id: uuid.UUID) -> list[reading_groups.Group]:
     """The credit side, divided the way rule 22 divides it.
 
@@ -553,12 +589,26 @@ async def groups(session: AsyncSession, case_id: uuid.UUID) -> list[reading_grou
             reason=reason,
         )
 
+    divided = await line_parts.held(session, case_id)
     members: list[tuple[reading_groups.Member, object | None]] = []
     described: set[uuid.UUID] = set()
     for wording in receipts.distinct(lines):
         read = held.readings.get(wording.key)
         for line in wording.rows:
             described.add(line.id)
+            parts = divided.get(line.id)
+            if parts:
+                # Placed part by part, as the comparison places it: a heading
+                # holding the whole line under its wording's reading would say
+                # something about the line the auditor has said is not true.
+                for part in parts:
+                    placed = replace(
+                        member(line, reason=part.reason),
+                        reference=f"Row {line.row_number}, part {part.position} of {len(parts)}",
+                        amount=quantise(part.amount),
+                    )
+                    members.append((placed, line_parts.as_reading(part, wording.text)))
+                continue
             members.append((member(line, wording_key=wording.key, reason=read.reason if read else ""), read))
     for line in lines:
         if line.id in described:

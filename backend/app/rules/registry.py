@@ -512,6 +512,19 @@ class CustomsView:
     total_duty: Decimal = Decimal("0.00")
 
 
+@dataclass(frozen=True, slots=True)
+class LinePart:
+    """One part of a bank credit the auditor divided, and what it was placed as.
+
+    ``reading`` has the shape of a stored reading of a wording - a label, the
+    exclusion or the business it was filed under, an account it names - so the
+    comparison places a part exactly as it places a line.
+    """
+
+    amount: Decimal
+    reading: object
+
+
 @dataclass(slots=True)
 class RuleContext:
     """Everything a rule may read. Policies are snapshotted per round."""
@@ -552,6 +565,13 @@ class RuleContext:
     #: built on proposals reports a figure nobody has stood behind, which is
     #: why that is a decision an auditor takes rather than a default.
     receipt_readings: dict[str, dict[str, object]] = field(default_factory=dict)
+    #: Bank credits the auditor divided, by the line's row id: each part with
+    #: what it was placed as, in the reading's own shape.
+    #:
+    #: A reading is about words and one credit can be two things they do not
+    #: separate - a deposit maturing with its interest. Where a line is here,
+    #: its parts are placed instead of its wording's reading.
+    line_parts: dict[object, tuple[LinePart, ...]] = field(default_factory=dict)
     #: Whether this round was told to proceed on readings nobody has settled.
     #:
     #: False is the default and the ordinary case: a check sees what an auditor

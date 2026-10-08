@@ -23,7 +23,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import { sar } from '../../investigation/display'
-import type { ReceiptsLastRead, ReceiptsView, ReceiptWording } from '../../investigation/types'
+import type {
+  ReceiptLine,
+  ReceiptsLastRead,
+  ReceiptsView,
+  ReceiptWording,
+} from '../../investigation/types'
 import { Chip, Notice, Panel } from './primitives'
 
 /** What each answer means here, in the auditor's terms rather than the enum's. */
@@ -258,8 +263,10 @@ export function ReceiptsReview({
         {view.wordings.map((row) => (
           <Wording
             key={row.key}
+            caseId={caseId}
             row={row}
             busy={busy}
+            onChanged={() => run(async () => undefined)}
             onLabel={(label, under, business) =>
               run(() => investigationApi.labelReceipt(caseId, row.key, label, '', under, business))
             }
@@ -304,15 +311,18 @@ function WhyUnread({ last }: { last: ReceiptsLastRead | null }) {
 }
 
 function Wording({
-  row, busy, onLabel, onAgree,
+  caseId, row, busy, onChanged, onLabel, onAgree,
 }: {
+  caseId: string
   row: ReceiptWording
   busy: boolean
+  onChanged: () => void
   onLabel: (label: string, excludedUnder?: string, engagedUnder?: string) => void
   onAgree: () => void
 }) {
   const isExcluded = row.label === 'NOT_ENGAGED' || row.label === 'EXCLUDED'
   const isSupply = row.label === 'ENGAGES'
+  const [linesOpen, setLinesOpen] = useState(false)
   return (
     <li className="py-3">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -321,6 +331,12 @@ function Wording({
           <p className="text-sm break-words text-slate-800" dir="auto">{row.wording}</p>
           <p className="mt-0.5 text-[11px] text-slate-500">
             {row.lines} credit(s) · {sar(row.amount)}
+            {row.dividedLines > 0 ? (
+              <span className="text-slate-600">
+                {' '}
+                · {row.dividedLines} divided by you, placed part by part
+              </span>
+            ) : null}
           </p>
           {row.reason ? (
             <p className="mt-1 text-[11px] leading-relaxed text-slate-500">{row.reason}</p>
@@ -491,7 +507,300 @@ function Wording({
           </div>
         </div>
       ) : null}
+
+      {/* One credit can be two things its words do not separate - a deposit
+          maturing with its interest. The reading answers for every line
+          carrying the words; this is where one line is answered on its own. */}
+      <div className="mt-2">
+        <button
+          type="button"
+          onClick={() => setLinesOpen((open) => !open)}
+          aria-expanded={linesOpen}
+          className="text-[11px] font-medium text-slate-500 underline-offset-2 hover:text-slate-700 hover:underline"
+        >
+          {linesOpen ? 'Hide the lines' : 'Divide a line into parts'}
+        </button>
+        {linesOpen ? <WordingLines caseId={caseId} wordingKey={row.key} onChanged={onChanged} /> : null}
+      </div>
     </li>
+  )
+}
+
+/** What a part of a credit can be placed as - the answers a reading gives. */
+const PART_ANSWERS: {
+  value: string
+  label: string
+  body: { label: string; excluded_under?: string; engaged_under?: string }
+}[] = [
+  { value: 'IN_THE_TRADE', label: 'A supply in its trade', body: { label: 'ENGAGES', engaged_under: 'IN_THE_TRADE' } },
+  {
+    value: 'OUTSIDE_THE_TRADE',
+    label: 'A supply outside its trade',
+    body: { label: 'ENGAGES', engaged_under: 'OUTSIDE_THE_TRADE' },
+  },
+  {
+    value: 'INTERNAL_TRANSFER',
+    label: 'Inter-account transfer',
+    body: { label: 'NOT_ENGAGED', excluded_under: 'INTERNAL_TRANSFER' },
+  },
+  { value: 'OWNER_FUNDING', label: "Owner's deposit", body: { label: 'NOT_ENGAGED', excluded_under: 'OWNER_FUNDING' } },
+  { value: 'FINANCING', label: 'Financing', body: { label: 'NOT_ENGAGED', excluded_under: 'FINANCING' } },
+  {
+    value: 'OTHER_NON_SUPPLY',
+    label: 'Something else, not a supply',
+    body: { label: 'NOT_ENGAGED', excluded_under: 'OTHER_NON_SUPPLY' },
+  },
+  { value: 'UNCLEAR', label: 'Could not tell', body: { label: 'UNCLEAR' } },
+]
+
+/** What a stored part was placed as, in the auditor's words. */
+function placedAs(part: ReceiptLine['parts'][number]): string {
+  if (part.label === 'ENGAGES') return part.engagedUnderLabel || 'Payment for a supply'
+  if (part.label === 'UNCLEAR') return 'Could not tell'
+  return part.excludedUnderLabel || 'Not a supply'
+}
+
+/**
+ * An amount as whole halalas, or null where it is not one.
+ *
+ * Integers, not floating point: "what is left to place" is shown while the
+ * auditor types, and a float would show a remainder of a millionth of a riyal.
+ * The server checks the parts again and refuses a division that does not add
+ * to the credit exactly; this is only the running count.
+ */
+function halalas(text: string): number | null {
+  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(text.replace(/,/g, '').trim())
+  if (!match) return null
+  return Number(match[1]) * 100 + Number((match[2] ?? '').padEnd(2, '0'))
+}
+
+function riyals(value: number): string {
+  const sign = value < 0 ? '-' : ''
+  const whole = Math.floor(Math.abs(value) / 100)
+  const cents = String(Math.abs(value) % 100).padStart(2, '0')
+  return `${sign}${whole.toLocaleString('en-US')}.${cents}`
+}
+
+function WordingLines({
+  caseId, wordingKey, onChanged,
+}: {
+  caseId: string
+  wordingKey: string
+  onChanged: () => void
+}) {
+  const [lines, setLines] = useState<ReceiptLine[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [editing, setEditing] = useState<string | null>(null)
+
+  const load = useCallback(
+    () =>
+      investigationApi.receiptLines(caseId, wordingKey)
+        .then((view) => setLines(view.lines))
+        .catch((cause: unknown) =>
+          setError(cause instanceof Error ? cause.message : 'Could not load the lines.'),
+        ),
+    [caseId, wordingKey],
+  )
+
+  useEffect(() => { void load() }, [load])
+
+  async function undo(line: ReceiptLine) {
+    setError(null)
+    try {
+      await investigationApi.undivideReceiptLine(caseId, line.rowId)
+      await load()
+      onChanged()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'That did not save.')
+    }
+  }
+
+  if (lines === null) return error ? <Notice tone="warn">{error}</Notice> : null
+
+  return (
+    <div className="mt-2 space-y-2 border-l-2 border-slate-200 pl-2.5">
+      {error ? <Notice tone="warn">{error}</Notice> : null}
+      <ul className="space-y-2">
+        {lines.map((line) => (
+          <li key={line.rowId} className="text-[11px] text-slate-600">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="tabular-nums">
+                Row {line.rowNumber}
+                {line.date ? ` · ${line.date}` : ''} · {sar(line.amount)}
+              </span>
+              {line.parts.length > 0 ? (
+                <button type="button" onClick={() => undo(line)} className="btn-ghost">
+                  Undo the division
+                </button>
+              ) : editing === line.rowId ? null : (
+                <button type="button" onClick={() => setEditing(line.rowId)} className="btn-ghost">
+                  Divide
+                </button>
+              )}
+            </div>
+            {line.parts.length > 0 ? (
+              <ul className="mt-1 space-y-0.5">
+                {line.parts.map((part, index) => (
+                  <li key={index} className="flex flex-wrap gap-x-2 tabular-nums text-slate-500">
+                    <span>{sar(part.amount)}</span>
+                    <span>{placedAs(part)}</span>
+                    {part.accountReference ? <span>from {part.accountReference}</span> : null}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {editing === line.rowId ? (
+              <DivideEditor
+                caseId={caseId}
+                line={line}
+                onCancel={() => setEditing(null)}
+                onSaved={async () => {
+                  setEditing(null)
+                  await load()
+                  onChanged()
+                }}
+              />
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+function DivideEditor({
+  caseId, line, onCancel, onSaved,
+}: {
+  caseId: string
+  line: ReceiptLine
+  onCancel: () => void
+  onSaved: () => void
+}) {
+  const [parts, setParts] = useState([
+    { amount: '', answer: '', account: '' },
+    { amount: '', answer: '', account: '' },
+  ])
+  const [error, setError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+
+  const whole = halalas(line.amount) ?? 0
+  const placed = parts.reduce((total, part) => total + (halalas(part.amount) ?? 0), 0)
+  const left = whole - placed
+  const complete =
+    left === 0 && parts.every((part) => halalas(part.amount) !== null && part.answer !== '')
+
+  function change(index: number, key: 'amount' | 'answer' | 'account', value: string) {
+    setParts((current) => current.map((part, at) => (at === index ? { ...part, [key]: value } : part)))
+  }
+
+  async function save() {
+    setSaving(true)
+    setError(null)
+    try {
+      await investigationApi.divideReceiptLine(
+        caseId,
+        line.rowId,
+        parts.map((part) => {
+          const answer = PART_ANSWERS.find((choice) => choice.value === part.answer)
+          return {
+            amount: part.amount.replace(/,/g, '').trim(),
+            ...(answer?.body ?? { label: 'UNCLEAR' }),
+            ...(part.answer === 'INTERNAL_TRANSFER' ? { account_reference: part.account.trim() } : {}),
+          }
+        }),
+      )
+      onSaved()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'That did not save.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="mt-2 space-y-2 rounded-md border border-slate-200 bg-white p-2.5">
+      {parts.map((part, index) => (
+        <div key={index} className="flex flex-wrap items-center gap-1.5">
+          <label className="sr-only" htmlFor={`part-amount-${line.rowId}-${index}`}>
+            Amount of part {index + 1}
+          </label>
+          <input
+            id={`part-amount-${line.rowId}-${index}`}
+            inputMode="decimal"
+            placeholder="Amount"
+            value={part.amount}
+            onChange={(event) => change(index, 'amount', event.target.value)}
+            className="w-32 rounded-md border border-slate-200 px-2 py-1 text-[11px] tabular-nums"
+          />
+          <label className="sr-only" htmlFor={`part-answer-${line.rowId}-${index}`}>
+            What part {index + 1} is
+          </label>
+          <select
+            id={`part-answer-${line.rowId}-${index}`}
+            value={part.answer}
+            onChange={(event) => change(index, 'answer', event.target.value)}
+            className="rounded-md border border-slate-200 px-2 py-1 text-[11px]"
+          >
+            <option value="">What it is…</option>
+            {PART_ANSWERS.map((choice) => (
+              <option key={choice.value} value={choice.value}>
+                {choice.label}
+              </option>
+            ))}
+          </select>
+          {part.answer === 'INTERNAL_TRANSFER' ? (
+            <>
+              <label className="sr-only" htmlFor={`part-account-${line.rowId}-${index}`}>
+                Account part {index + 1} came from
+              </label>
+              <input
+                id={`part-account-${line.rowId}-${index}`}
+                placeholder="From account"
+                value={part.account}
+                onChange={(event) => change(index, 'account', event.target.value)}
+                className="w-36 rounded-md border border-slate-200 px-2 py-1 font-mono text-[11px]"
+              />
+            </>
+          ) : null}
+          {parts.length > 1 ? (
+            <button
+              type="button"
+              onClick={() => setParts((current) => current.filter((_, at) => at !== index))}
+              className="text-[11px] text-slate-400 hover:text-slate-600"
+            >
+              Remove
+            </button>
+          ) : null}
+        </div>
+      ))}
+      <div className="flex flex-wrap items-center gap-2 text-[11px]">
+        <button
+          type="button"
+          onClick={() => setParts((current) => [...current, { amount: '', answer: '', account: '' }])}
+          className="btn-ghost"
+        >
+          Add a part
+        </button>
+        <span className={`tabular-nums ${left === 0 ? 'text-slate-500' : 'text-amber-800'}`}>
+          {left === 0 ? 'The parts add to the credit.' : `Still to place: SAR ${riyals(left)}`}
+        </span>
+      </div>
+      {parts.some((part) => part.answer === 'INTERNAL_TRANSFER') ? (
+        <p className="text-[11px] leading-relaxed text-slate-500">
+          A transfer between the taxpayer&rsquo;s own accounts comes out of the comparison only once the
+          account it came from is established as theirs - the claim is no stronger for being split.
+        </p>
+      ) : null}
+      {error ? <Notice tone="warn">{error}</Notice> : null}
+      <div className="flex gap-2">
+        <button type="button" disabled={!complete || saving} onClick={save} className="btn-primary">
+          Save the division
+        </button>
+        <button type="button" onClick={onCancel} className="btn-ghost">
+          Cancel
+        </button>
+      </div>
+    </div>
   )
 }
 

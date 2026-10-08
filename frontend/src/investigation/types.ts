@@ -1923,6 +1923,36 @@ export interface InvestigationView {
 }
 
 
+/** One part of a credit the auditor divided, and what it was placed as. */
+export interface ReceiptPart {
+  amount: string
+  /** ENGAGES / NOT_ENGAGED / EXCLUDED / UNCLEAR - a reading's answers. */
+  label: string
+  excludedUnder: string
+  excludedUnderLabel: string
+  engagedUnder: string
+  engagedUnderLabel: string
+  /** The account a part claimed as an inter-account transfer came from. It is
+   *  checked against the accounts established as the taxpayer's, as a
+   *  reading's is: the claim is no stronger for being split. */
+  accountReference: string
+  reason: string
+}
+
+/** One credit carrying a wording, with the parts it was divided into, if any. */
+export interface ReceiptLine {
+  rowId: string
+  rowNumber: number
+  date: string
+  amount: string
+  parts: ReceiptPart[]
+}
+
+export interface ReceiptLinesView {
+  key: string
+  lines: ReceiptLine[]
+}
+
 /** One distinct bank wording, and what it was read as. */
 export interface ReceiptWording {
   key: string
@@ -1958,6 +1988,9 @@ export interface ReceiptWording {
   engagedUnder: string
   /** What that reads as. Empty where nobody has said. */
   engagedUnderLabel: string
+  /** Lines carrying this wording that the auditor divided, and so placed part
+   *  by part rather than by this reading. */
+  dividedLines: number
   /**
    * The party the wording names, where it names one rather than an account.
    *

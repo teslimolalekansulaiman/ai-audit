@@ -510,6 +510,9 @@ class Receipts:
     #: judgement the rule does not make, so it is shown as one rather than
     #: netted off silently beside the three that are.
     excluded: dict[str, tuple[Decimal, int, bool]] = field(default_factory=dict)
+    #: Credits the auditor divided, each part placed on its own. Counted so
+    #: the comparison can say how much of its population rests on that.
+    divided_lines: int = 0
     #: Neither placed nor placeable: unread, unclear, or claiming a transfer
     #: from an account nobody has established.
     unplaced: Decimal = ZERO
@@ -576,68 +579,82 @@ def _receipts(ctx: RuleContext, statement: BankView, question: str) -> Receipts:
         found.total = quantise(found.total + amount)
         found.lines += 1
 
-        read = ctx.reading(question, line.description)
-        named = (getattr(read, "account_reference", "") or "").strip() if read else ""
-        established = bool(named) and normalise_account(named) in ctx.taxpayer_accounts
+        # A line the auditor divided is placed part by part. Only where the
+        # parts still add to the credit: a division that no longer describes
+        # the line it was written against is not an answer about this one.
+        row_id = getattr(line, "row_id", None)
+        parts = ctx.line_parts.get(row_id) if row_id is not None else None
+        if parts and quantise(sum((part.amount for part in parts), ZERO)) == quantise(amount):
+            found.divided_lines += 1
+            for part in parts:
+                _place(found, ctx, part.reading, part.amount)
+            continue
+        _place(found, ctx, ctx.reading(question, line.description), amount)
+    return found
 
-        if read is None or getattr(read, "is_unclear", False):
-            found.unplaced = quantise(found.unplaced + amount)
-            found.unplaced_lines += 1
-        elif getattr(read, "is_consideration", False):
-            # An account nobody has established cuts both ways, and only one of
-            # them was guarded. Taking a deposit *out* of the comparison on an
-            # unverified account has always been refused - that is the branch
-            # below, and it is why a claim of "internal" nothing supports stays
-            # in. Putting one *into* the comparison on the same unverified
-            # account was not refused, because this branch was reached first.
-            #
-            # A statement whose credit side said "internal transfer" and named
-            # a sender account, seventy lines and SAR 368,543,500 of it, was
-            # read as consideration for a supply and compared against declared
-            # sales of SAR 2.4m. The reading is not wrong to be uncertain; it
-            # is wrong to be certain, and the certainty rested on a fact the
-            # file does not carry. Unplaced is what that is: not counted as
-            # sales, not excluded from the comparison, and reported as neither
-            # until somebody says whose account it is.
-            if named and not established:
-                found.unplaced = quantise(found.unplaced + amount)
-                found.unplaced_lines += 1
-            else:
-                found.comparable = quantise(found.comparable + amount)
-                found.comparable_lines += 1
-                business = getattr(read, "engaged_limb", "") or ""
-                if business == OUTSIDE_THE_TRADE:
-                    found.outside_the_trade = quantise(found.outside_the_trade + amount)
-                    found.outside_the_trade_lines += 1
-                elif business != IN_THE_TRADE:
-                    found.unsorted = quantise(found.unsorted + amount)
-                    found.unsorted_lines += 1
-        elif (getattr(read, "excluded_under", "") or "").strip() == INTERNAL_TRANSFER:
-            # The one exclusion that is a claim about whose account the money
-            # came from, so the one that has to be corroborated. Three states,
-            # and only the first takes the line out.
-            if ownership.read_against(read, ctx.taxpayer_accounts, ctx.taxpayer_names).supports_exclusion:
-                found.take(EXCLUSION_LABELS[INTERNAL_TRANSFER], amount, stated=True)
-            else:
-                found.unplaced = quantise(found.unplaced + amount)
-                found.unplaced_lines += 1
-        elif established:
-            found.take(_OWN_ACCOUNTS, amount, stated=True)
-        elif named:
+
+def _place(found: Receipts, ctx: RuleContext, read: object | None, amount: Decimal) -> None:
+    """One credit, or one part of one, put where its reading says."""
+    named = (getattr(read, "account_reference", "") or "").strip() if read else ""
+    established = bool(named) and normalise_account(named) in ctx.taxpayer_accounts
+
+    if read is None or getattr(read, "is_unclear", False):
+        found.unplaced = quantise(found.unplaced + amount)
+        found.unplaced_lines += 1
+    elif getattr(read, "is_consideration", False):
+        # An account nobody has established cuts both ways, and only one of
+        # them was guarded. Taking a deposit *out* of the comparison on an
+        # unverified account has always been refused - that is the branch
+        # below, and it is why a claim of "internal" nothing supports stays
+        # in. Putting one *into* the comparison on the same unverified
+        # account was not refused, because this branch was reached first.
+        #
+        # A statement whose credit side said "internal transfer" and named
+        # a sender account, seventy lines and SAR 368,543,500 of it, was
+        # read as consideration for a supply and compared against declared
+        # sales of SAR 2.4m. The reading is not wrong to be uncertain; it
+        # is wrong to be certain, and the certainty rested on a fact the
+        # file does not carry. Unplaced is what that is: not counted as
+        # sales, not excluded from the comparison, and reported as neither
+        # until somebody says whose account it is.
+        if named and not established:
             found.unplaced = quantise(found.unplaced + amount)
             found.unplaced_lines += 1
         else:
-            # The exclusion the reading was filed under, by name. Grouping on
-            # the reason instead produced "Insurance payout", "Insurance
-            # proceeds" and "Refund from insurer" as three exclusions of one
-            # thing, and left nothing saying which of them rule 22 authorises.
-            under = (getattr(read, "excluded_under", "") or "").strip()
-            found.take(
-                EXCLUSION_LABELS.get(under, _UNFILED),
-                amount,
-                stated=under in STATED_EXCLUSIONS,
-            )
-    return found
+            found.comparable = quantise(found.comparable + amount)
+            found.comparable_lines += 1
+            business = getattr(read, "engaged_limb", "") or ""
+            if business == OUTSIDE_THE_TRADE:
+                found.outside_the_trade = quantise(found.outside_the_trade + amount)
+                found.outside_the_trade_lines += 1
+            elif business != IN_THE_TRADE:
+                found.unsorted = quantise(found.unsorted + amount)
+                found.unsorted_lines += 1
+    elif (getattr(read, "excluded_under", "") or "").strip() == INTERNAL_TRANSFER:
+        # The one exclusion that is a claim about whose account the money
+        # came from, so the one that has to be corroborated. Three states,
+        # and only the first takes the line out.
+        if ownership.read_against(read, ctx.taxpayer_accounts, ctx.taxpayer_names).supports_exclusion:
+            found.take(EXCLUSION_LABELS[INTERNAL_TRANSFER], amount, stated=True)
+        else:
+            found.unplaced = quantise(found.unplaced + amount)
+            found.unplaced_lines += 1
+    elif established:
+        found.take(_OWN_ACCOUNTS, amount, stated=True)
+    elif named:
+        found.unplaced = quantise(found.unplaced + amount)
+        found.unplaced_lines += 1
+    else:
+        # The exclusion the reading was filed under, by name. Grouping on
+        # the reason instead produced "Insurance payout", "Insurance
+        # proceeds" and "Refund from insurer" as three exclusions of one
+        # thing, and left nothing saying which of them rule 22 authorises.
+        under = (getattr(read, "excluded_under", "") or "").strip()
+        found.take(
+            EXCLUSION_LABELS.get(under, _UNFILED),
+            amount,
+            stated=under in STATED_EXCLUSIONS,
+        )
 
 
 def bank_receipts(ctx: RuleContext) -> Receipts | None:
@@ -671,7 +688,10 @@ def _receipts_bridge(
         declared=declared,
         reconstructed=found.total,
         declared_source=source,
-        reconstructed_source=f"Bank statement, {found.lines} credit(s)",
+        reconstructed_source=(
+            f"Bank statement, {found.lines} credit(s)"
+            + (f", {found.divided_lines} of them divided by the auditor" if found.divided_lines else "")
+        ),
         uncertain=found.unplaced or None,
     )
     # The rule's own exclusions first, then anything set aside beyond them, so

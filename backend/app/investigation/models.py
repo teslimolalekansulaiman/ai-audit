@@ -2456,6 +2456,54 @@ class BankLine(Base):
         return (self.deposit_amount or Decimal("0.00")) - (self.withdrawal_amount or Decimal("0.00"))
 
 
+class BankLinePart(Base):
+    """One part of a bank credit, placed by the auditor on its own.
+
+    A reading is about words, and one credit can be two things the words do
+    not separate: a deposit maturing comes back with its interest in one line,
+    and the principal is the taxpayer's own money returning while the interest
+    is consideration for a supply. No reading of the wording can put one line
+    on both sides of rule 22's comparison, so the line stayed on neither - and
+    the interest it carried could not be asked about at all.
+
+    The parts are the auditor's answer about the line, kept apart from the
+    reading of its wording for the reason :class:`ReadingRowOverride` is: the
+    reading stays an answer about the text, and this is an answer about one
+    transaction. Their amounts add to the credit exactly, which is checked in
+    Python when they are written; the comparison then places each part as it
+    would a line.
+
+    Per case, not per taxpayer. What one credit was is a fact about that
+    credit, and carrying the division into another period would divide a line
+    nobody looked at.
+    """
+
+    __tablename__ = "bank_line_parts"
+    __table_args__ = (UniqueConstraint("bank_line_id", "position", name="uq_bank_line_part"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("audit_cases.id", ondelete="CASCADE"), index=True)
+    bank_line_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("bank_lines.id", ondelete="CASCADE"), index=True
+    )
+    #: Its place in the line, from one, so the parts read back in the order
+    #: the auditor wrote them.
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)
+    #: The answers a reading gives, with the same vocabulary: a label, and the
+    #: exclusion or the business it was filed under.
+    label: Mapped[str] = mapped_column(String(16), nullable=False)
+    disqualifier: Mapped[str] = mapped_column(String(32), nullable=False, server_default="")
+    engaged_under: Mapped[str] = mapped_column(String(32), nullable=False, server_default="")
+    #: The account a part claimed as a transfer between the taxpayer's own
+    #: accounts came from. Checked against the accounts established as theirs,
+    #: exactly as a reading's is - the claim is no stronger for being split.
+    account_reference: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    reason: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    actor: Mapped[str] = mapped_column(String(255), nullable=False, server_default="")
+    created_at: Mapped[datetime] = _now()
+
+
 class LedgerAccount(Base):
     """One account of a trial balance.
 

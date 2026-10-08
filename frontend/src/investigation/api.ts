@@ -19,6 +19,8 @@ import type {
   ReadingsView,
   ReadingRun,
   ReadingWordingsView,
+  ReceiptLine,
+  ReceiptLinesView,
   ReceiptsView,
   AgentFinding, AgentRun, AskDraft, AskKind, AssessmentView, AuditReport, AuditorDecisionKind,
   ConfirmationResult, Determination, IssueAsk, ReviewCompleted, ReviewStatus,
@@ -414,6 +416,40 @@ export const investigationApi = {
   /** The same split as the purchases: draw first, read after. */
   readReceipts(caseId: string): Promise<ReceiptsView> {
     return request(`/cases/${caseId}/investigation/receipts/read`, { method: 'POST' })
+  },
+
+  /** The credits one wording carries, each with any division the auditor made. */
+  receiptLines(caseId: string, key: string): Promise<ReceiptLinesView> {
+    return request(`/cases/${caseId}/investigation/receipts/${encodeURIComponent(key)}/lines`)
+  },
+
+  /**
+   * Divides one credit into parts the comparison places one by one. Refused,
+   * with the reason, where the parts do not add to the credit to the halala.
+   */
+  divideReceiptLine(
+    caseId: string,
+    rowId: string,
+    parts: {
+      amount: string
+      label: string
+      excluded_under?: string
+      engaged_under?: string
+      account_reference?: string
+      reason?: string
+    }[],
+  ): Promise<ReceiptLine> {
+    return request(`/cases/${caseId}/investigation/receipts/lines/${rowId}/parts`, {
+      method: 'PUT',
+      body: JSON.stringify({ parts }),
+    })
+  },
+
+  /** Puts a credit back under the reading of its wording. */
+  undivideReceiptLine(caseId: string, rowId: string): Promise<{ cleared: boolean }> {
+    return request(`/cases/${caseId}/investigation/receipts/lines/${rowId}/parts`, {
+      method: 'DELETE',
+    })
   },
 
   /** Agrees a set of readings. Nothing counts in a comparison until this. */

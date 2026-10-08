@@ -245,6 +245,7 @@ def context(
     accounts=(),
     names=(),
     readings=None,
+    parts=None,
     **datasets,
 ) -> RuleContext:
     """A context over whichever documents the test names.
@@ -271,6 +272,7 @@ def context(
         taxpayer_accounts=frozenset(normalise(a) for a in accounts),
         taxpayer_names=frozenset(normalise_name(n) for n in names),
         receipt_readings=readings or {},
+        line_parts=parts or {},
     )
 
 
@@ -279,6 +281,7 @@ def case(
     accounts=(),
     names=(),
     readings=None,
+    parts=None,
     sales=None,
     purchases=None,
     returned=None,
@@ -338,6 +341,7 @@ def case(
         accounts=accounts,
         names=names,
         readings=readings,
+        parts=parts,
         **datasets,
     )
 

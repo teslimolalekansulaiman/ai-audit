@@ -46,6 +46,7 @@ from ..investigation import (
     group_decisions,
     group_store,
     hypothesis_service,
+    line_parts,
     mappings,
     notice,
     progress,
@@ -1385,6 +1386,27 @@ class ReceiptConfirmBody(S.Model):
     keys: list[str]
 
 
+class ReceiptPartBody(S.Model):
+    """One part of a credit, as the auditor places it."""
+
+    #: As written. Read as an exact decimal; a figure that is not one is
+    #: refused rather than rounded into one.
+    amount: str
+    label: str
+    excluded_under: str = ""
+    engaged_under: str = ""
+    #: The account a part claimed as a transfer between the taxpayer's own
+    #: accounts came from, checked as a reading's is.
+    account_reference: str = ""
+    reason: str = ""
+
+
+class ReceiptPartsBody(S.Model):
+    """The whole of one credit, in parts."""
+
+    parts: list[ReceiptPartBody]
+
+
 class BankAccountBody(S.Model):
     """An account the auditor is establishing as the taxpayer's."""
 
@@ -1532,6 +1554,88 @@ async def relabel_receipt(
         "engaged_under": row.engaged_under,
         "confirmed": row.confirmed,
     }
+
+
+@router.get("/receipts/{key}/lines")
+async def read_receipt_lines(case_id: uuid.UUID, key: str, session: AsyncSession = Depends(get_session)):
+    """The credits carrying one wording, each with any division the auditor made.
+
+    A reading answers for every line carrying the words; this is where one line
+    is answered on its own, because one credit can be two things its words do
+    not separate.
+    """
+    await _require_case(session, case_id)
+    return await receipts_service.lines_of(session, case_id, key)
+
+
+@router.put("/receipts/lines/{line_id}/parts")
+async def divide_receipt_line(
+    case_id: uuid.UUID,
+    line_id: uuid.UUID,
+    payload: ReceiptPartsBody,
+    actor: Actor,
+    session: AsyncSession = Depends(get_session),
+):
+    """Divides one credit into parts the comparison places one by one.
+
+    Refused, in words, where the parts are not positive amounts in riyals and
+    halalas, where an answer names an exclusion or a business the question
+    does not state, and where they do not add to the credit exactly.
+    """
+    from decimal import Decimal, InvalidOperation
+
+    await _require_case(session, case_id)
+    line = await line_parts.credit(session, case_id, line_id)
+    if line is None:
+        raise HTTPException(
+            http_status.HTTP_404_NOT_FOUND, "That line is not a credit on this case's statements."
+        )
+    parts: list[line_parts.Part] = []
+    for number, item in enumerate(payload.parts, start=1):
+        try:
+            label = Label(item.label.strip().upper())
+        except ValueError as error:
+            raise HTTPException(
+                http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+                f"Part {number}: {item.label!r} is not one of {', '.join(choice.value for choice in Label)}.",
+            ) from error
+        try:
+            amount = Decimal(item.amount.strip().replace(",", ""))
+        except (InvalidOperation, AttributeError) as error:
+            raise HTTPException(
+                http_status.HTTP_422_UNPROCESSABLE_ENTITY, f"Part {number}: {item.amount!r} is not an amount."
+            ) from error
+        if not amount.is_finite():
+            raise HTTPException(
+                http_status.HTTP_422_UNPROCESSABLE_ENTITY, f"Part {number}: {item.amount!r} is not an amount."
+            )
+        parts.append(
+            line_parts.Part(
+                amount=amount,
+                label=label,
+                disqualifier=item.excluded_under,
+                engaged_under=item.engaged_under,
+                account_reference=item.account_reference,
+                reason=item.reason,
+            )
+        )
+    try:
+        rows = await line_parts.divide(session, case_id, line, parts, actor=actor)
+    except line_parts.Refused as error:
+        raise HTTPException(http_status.HTTP_422_UNPROCESSABLE_ENTITY, str(error)) from error
+    await session.commit()
+    return receipts_service.line_out(line, rows)
+
+
+@router.delete("/receipts/lines/{line_id}/parts")
+async def undivide_receipt_line(
+    case_id: uuid.UUID, line_id: uuid.UUID, session: AsyncSession = Depends(get_session)
+):
+    """Puts a credit back under the reading of its wording."""
+    await _require_case(session, case_id)
+    cleared = await line_parts.undivide(session, case_id, line_id)
+    await session.commit()
+    return {"cleared": cleared}
 
 
 @router.get("/readings", response_model=S.ReadingsView)
