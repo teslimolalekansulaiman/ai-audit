@@ -87,6 +87,7 @@ from .models import (
     CaseProbe,
     Correspondence,
     CorrespondenceAttachment,
+    CustomsDeclarationLine,
     Dataset,
     EvidenceRecommendation,
     EvidenceSubmission,
@@ -259,6 +260,11 @@ async def summary(session: AsyncSession, case_id: uuid.UUID) -> S.InvestigationS
             if kind is DocumentKind.TRIAL_BALANCE and dataset is not None
             else []
         )
+        expected_vat, value_derived = (
+            await _declared(session, dataset.id)
+            if kind is DocumentKind.CUSTOMS_IMPORT and dataset is not None
+            else (None, False)
+        )
         skipped = list(dataset.skipped_rows or []) if dataset else []
         headings = sum(1 for entry in skipped if isinstance(entry, dict) and entry.get("kind") == "heading")
         # The slot is as healthy as its unhealthiest sheet.
@@ -306,6 +312,8 @@ async def summary(session: AsyncSession, case_id: uuid.UUID) -> S.InvestigationS
                 skipped_rows=len(skipped) - headings,
                 heading_rows=headings,
                 ledger_tiers=ledger_tiers,
+                expected_vat=expected_vat,
+                value_derived=value_derived,
                 mapping_confidence=mappings,
                 return_boxes=return_boxes,
             )
@@ -420,6 +428,24 @@ async def _ledger_tiers(session: AsyncSession, dataset_id: uuid.UUID) -> list[S.
                 S.LedgerTierOut(tier=tier, label=label, debit=quantise(debit), credit=quantise(credit))
             )
     return tiers
+
+
+async def _declared(session: AsyncSession, dataset_id: uuid.UUID) -> tuple[Decimal | None, bool]:
+    """What import declarations say the authority expected, and whether any value was derived.
+
+    None where no declaration states an expected figure: an extract without the
+    column says nothing about it, which is not the same as expecting nothing.
+    """
+    stated, expected, derived = (
+        await session.execute(
+            select(
+                func.count(CustomsDeclarationLine.expected_vat),
+                func.coalesce(func.sum(CustomsDeclarationLine.expected_vat), 0),
+                func.count().filter(CustomsDeclarationLine.value_derived.is_(True)),
+            ).where(CustomsDeclarationLine.dataset_id == dataset_id)
+        )
+    ).one()
+    return (quantise(expected) if stated else None), bool(derived)
 
 
 def _sheet_out(

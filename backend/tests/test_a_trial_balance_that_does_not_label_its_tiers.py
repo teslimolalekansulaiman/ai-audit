@@ -191,11 +191,28 @@ class TestNoCodes:
     def test_saying_the_file_has_no_codes_completes_the_layout(self):
         assert _answered(NO_CODES)["gl_account_code"] is None, "remembered as an answer, not a column"
 
-    def test_an_offered_code_column_is_still_asked_about(self):
-        """Only "not in this file" lets the code be derived."""
+    def test_the_name_taking_the_only_code_like_column_leaves_nothing_to_ask(self):
+        """ "Account Name" reads a little like a code, and it is the name.
+
+        It used to be offered as the code as well, so a chart with no codes
+        stopped on a question with one honest answer - not in this file - which
+        the file's own headings already gave. With the name placed, nothing
+        else reads as a code, and the code is derived from the names.
+        """
         table = parse_rows(NO_CODES, TB)
         code = table.mapping.by_field()["gl_account_code"]
-        assert code.resolution is Resolution.AMBIGUOUS, "the premise: 'Account Name' reads a little like one"
+        assert code.resolution is Resolution.UNRESOLVED
+        assert table.mapping.complete
+
+    def test_an_offered_code_column_is_still_asked_about(self):
+        """Only "not in this file" lets the code be derived where a column is offered as one."""
+        offered = [
+            [*row[:2], cell, *row[2:]]
+            for row, cell in zip(NO_CODES, ["Acct Ref", "BB-1", "PC-1", "IE-1", "SL-1"], strict=True)
+        ]
+        table = parse_rows(offered, TB)
+        code = table.mapping.by_field()["gl_account_code"]
+        assert code.resolution is Resolution.AMBIGUOUS, "the premise: 'Acct Ref' reads a little like one"
         assert not table.mapping.complete
         assert "gl_account_code" in [b.field for b in table.mapping.unresolved_required]
 

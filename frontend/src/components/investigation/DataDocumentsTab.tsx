@@ -439,12 +439,23 @@ function figuresFor(slot: PackSlot): { label: string; value: string }[] {
       return pair('Money in', 'Money out')
     case 'CUSTOMS_EXPORT':
       return slot.totalAmount ? [{ label: 'Value', value: slot.totalAmount }] : []
+    // Paid and expected side by side, because the gap between them is the
+    // point: an extract showing nothing paid against tax the authority
+    // expected read as an import carrying no VAT while only one was shown. And
+    // a value the file never stated says it was worked out, as it is wherever
+    // else it appears.
     case 'CUSTOMS_IMPORT':
       return [
-        ...(slot.totalAmount ? [{ label: 'Value', value: slot.totalAmount }] : []),
+        ...(slot.totalAmount
+          ? [{
+              label: slot.valueDerived ? 'Value (worked out from the expected VAT)' : 'Value',
+              value: slot.totalAmount,
+            }]
+          : []),
         ...(slot.missingFields.includes('import_vat')
           ? []
-          : [{ label: 'VAT', value: slot.totalVat ?? '0' }]),
+          : [{ label: 'VAT paid', value: slot.totalVat ?? '0' }]),
+        ...(slot.expectedVat !== null ? [{ label: 'VAT expected', value: slot.expectedVat }] : []),
       ]
     // The same gate as the import register above, on the column this listing
     // names. An exempt population sums to no tax either way - because the
@@ -469,7 +480,12 @@ function figuresFor(slot: PackSlot): { label: string; value: string }[] {
 }
 
 /** What one row of this kind is, so a count reads as what it counts. */
-function rowNoun(documentKind: string): string {
+function rowNoun(documentKind: string, count?: number): string {
+  const noun = pluralNoun(documentKind)
+  return count === 1 ? noun.replace(/s$/, '') : noun
+}
+
+function pluralNoun(documentKind: string): string {
   if (documentKind.endsWith('REGISTER')) return 'invoices'
   // The taxpayer's own trade listings are registers filtered to one direction,
   // so a line of one is an invoice, not a declaration.
@@ -920,6 +936,10 @@ function PackCard({
   const [dragging, setDragging] = useState(false)
   const depth = useRef(0)
   const empty = slot.sheets.length === 0
+  // A file that could not be read has no figures, and a zero shown for one
+  // reads as a file that was read and came to nothing - the same false
+  // statement a check makes when it passes without looking.
+  const unread = slot.parseError !== null && !slot.invoiceCount
 
   return (
     <div
@@ -957,9 +977,9 @@ function PackCard({
             {slot.periodFrom ? (
               <div className="text-slate-500">Period {slot.periodFrom} → {slot.periodTo}</div>
             ) : null}
-            {slot.invoiceCount !== null ? (
+            {slot.invoiceCount !== null && !unread ? (
               <div className="text-slate-500">
-                {slot.invoiceCount.toLocaleString('en-GB')} {rowNoun(slot.documentKind)}
+                {slot.invoiceCount.toLocaleString('en-GB')} {rowNoun(slot.documentKind, slot.invoiceCount)}
                 {slot.headingRows > 0 ? ' at the lowest level of the chart' : ''}
               </div>
             ) : null}
@@ -978,7 +998,7 @@ function PackCard({
                 and one tax figure: the totals and the computation beneath them
                 are what an auditor reads a return for, and what a
                 reconciliation is checked against. */}
-            {slot.returnBoxes.length > 0 ? (
+            {unread ? null : slot.returnBoxes.length > 0 ? (
               <>
                 {/* Two figures against every box, and until now neither said
                     which it was. The columns are fixed rather than laid out by

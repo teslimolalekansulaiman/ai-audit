@@ -79,6 +79,11 @@ export interface PackSlot {
   headingRows: number
   /** Trial balance only: each pair of columns the file carries, summed. */
   ledgerTiers: LedgerTier[]
+  /** Import declarations only: the VAT the authority expected, beside the VAT
+   *  paid (totalVat). Null where the file states no expected figure. */
+  expectedVat: string | null
+  /** Import declarations only: the value was worked out from the expected VAT. */
+  valueDerived: boolean
   /** Headers the file carried that no canonical field was bound to. */
   unmappedColumns: string[]
   mappingConfidence: { field: string; source_header: string; confidence: number }[]

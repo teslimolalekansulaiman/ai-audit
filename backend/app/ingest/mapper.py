@@ -34,6 +34,7 @@ import unicodedata
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from enum import StrEnum
+from functools import lru_cache
 
 from ..domain.documents import DocumentKind
 from .canonical import CanonicalField, FieldType, mappable_fields, required_fields, schema_for
@@ -46,6 +47,11 @@ EXACT = 0.999
 
 #: Below this a header is not considered a candidate at all.
 PLAUSIBLE = 0.60
+
+#: Character similarity between a heading and an alias that share no word
+#: counts only from here: a misspelling of the same word ("invocie"), not two
+#: different words that happen to share letters ("country" and "account").
+TYPO = 0.80
 
 #: Two candidates closer than this cannot be separated on score, so the auditor
 #: decides. Deliberately generous: a wrong column bound silently is far more
@@ -518,7 +524,19 @@ def score(header: str, alias: str) -> float:
         if header in alias and _says_less(header_tokens, alias_tokens):
             return PARTIAL
         return 0.88
-    return SequenceMatcher(None, header, alias).ratio()
+    ratio = SequenceMatcher(None, header, alias).ratio()
+    if ratio < TYPO and not set(header_tokens) & set(alias_tokens):
+        # Letters in common between words that are not the same word. "Country"
+        # read as "account" at 0.71, so every purchase listing carrying the
+        # supplier's country was asked whether that column was the ledger
+        # account; "import type" read as the importer's VAT number, and a
+        # customs extract's "TIN Cont" as the country of origin. None of those
+        # was a question anybody needed to answer, and each one left a card that
+        # had read its file correctly showing it was waiting on the auditor. A
+        # misspelling of the same word still reads, at the similarity a typo
+        # leaves, and a heading sharing a word with the alias is unaffected.
+        return 0.0
+    return ratio
 
 
 def _says_less(header_tokens: list[str], alias_tokens: list[str]) -> bool:
@@ -689,8 +707,54 @@ def _candidates(
     # beside a foreign one it does, holds no figures to prefer. What survives
     # that is the columns carrying amounts, and among those the riyal one wins.
     found = _prefer_the_riyal(found, raw)
+    found = _prefer_the_heading_only_it_answers_to(found, canonical)
     found.sort(key=lambda c: -c.confidence)
     return found
+
+
+@lru_cache(maxsize=1)
+def _answered_by() -> dict[str, frozenset[str]]:
+    """Every heading the schemas know, and the fields - across every document - that answer to it."""
+    index: dict[str, set[str]] = {}
+    for kind in DocumentKind:
+        for field in schema_for(kind):
+            for alias in field.aliases:
+                index.setdefault(normalise_header(alias), set()).add(field.name)
+    return {heading: frozenset(names) for heading, names in index.items()}
+
+
+def _prefer_the_heading_only_it_answers_to(
+    found: list[Candidate], canonical: CanonicalField
+) -> list[Candidate]:
+    """Of columns that read as a field exactly, the one headed with a word only this field answers to.
+
+    A trial balance headed "Description" and "Account Name" read as the account
+    name twice over, both exactly, and stopped on a question its own headings
+    answer. "Description" is what registers and statements head their narrative
+    with, and the item a customs line describes; "Account Name" is nothing but
+    the account's name. A heading every kind of document uses for something is
+    a weaker claim than one only this field answers to - "البيان" against "اسم
+    الحساب" the same way, because both languages are in the same vocabulary.
+
+    Not where one heading is the other with a word added. "Value Date" beside
+    "Date" is a different date, and "CIF Value" beside "Value" may be a
+    different value: the added word can name another thing, and only the
+    auditor can say whether it does. Nor where both, or neither, answer only to
+    this field.
+    """
+    exact = [candidate for candidate in found if candidate.confidence >= EXACT]
+    if len(exact) < 2:
+        return found
+    words = [set(candidate.header.split()) for candidate in exact]
+    if any(one & other for index, one in enumerate(words) for other in words[index + 1 :]):
+        return found
+    answered_by = _answered_by()
+    only = [
+        candidate for candidate in exact if answered_by.get(candidate.header, frozenset()) <= {canonical.name}
+    ]
+    if len(only) != 1:
+        return found
+    return [candidate for candidate in found if candidate.confidence < EXACT or candidate is only[0]]
 
 
 # ---------------------------------------------------------------------- mapping

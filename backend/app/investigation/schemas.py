@@ -303,6 +303,14 @@ class PackSlot(Model):
     heading_rows: int = 0
     #: Trial balance only: each pair of columns the file carries, summed.
     ledger_tiers: list[LedgerTierOut] = []
+    #: Import declarations only: the VAT the authority expected on them, beside
+    #: total_vat, which is what was paid. Two figures, and the difference
+    #: between them is the point - an extract showing nothing paid against
+    #: tax expected read as an import carrying no VAT when only one was shown.
+    expected_vat: Decimal | None = None
+    #: Import declarations only: the value was worked out from the expected VAT
+    #: at the rate in force on the declaration's date, the file stating none.
+    value_derived: bool = False
     mapping_confidence: list[dict] = []
     #: VAT return only: the boxes the return is read for, in form order. The
     #: totals and the computation that follows them, which is what an auditor
