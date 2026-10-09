@@ -63,53 +63,75 @@ export function ColumnMapping({ caseId, onSettled }: { caseId: string; onSettled
   )
 
   if (error) return <Notice tone="warn">{error}</Notice>
-  if (view === null || view.sheets.length === 0) return null
+  if (view === null || (view.sheets.length === 0 && (view.read ?? []).length === 0)) return null
+  const settle = () => {
+    reload()
+    onSettled?.()
+  }
 
   return (
     // A document's card points here when its error is a column only the
     // auditor can name, so the question has an address.
-    <div id={COLUMN_QUESTIONS} className="scroll-mt-4">
-      <Panel
-        title="Confirm which column is which"
-        subtitle={
-          view.settled > 0
-            ? `${count(view.sheets.length)} sheet(s) need an answer; ${count(view.settled)} mapped on their own.`
-            : `${count(view.sheets.length)} sheet(s) need an answer before their data can be analysed.`
-        }
-      >
-        <div className="space-y-4 px-5 py-4">
-          <p className="text-xs leading-relaxed text-slate-600">
-            Nothing is analysed on a guessed column. Each answer is remembered against this file&apos;s
-            header row, so the same export will not be asked about again - and one whose columns have
-            moved will be.
-          </p>
-          {/*
-            Two readings, and nothing here decides between them: a layout belongs to
-            an export rather than to a taxpayer, so a stored one may be a different
-            firm's file entirely. Saying "a column has moved" would be inventing the
-            more alarming of the two. The fact is stated and the auditor decides.
-          */}
-          {moved.length > 0 ? (
-            <Notice tone="warn">
-              {count(moved.length)} of these sheet(s) are a document type whose layout has been
-              confirmed before, and their header rows match none of those. Either this is a
-              different export, or a column has been renamed, inserted or reordered since - worth
-              reading the headers against what you expect before answering.
-            </Notice>
-          ) : null}
-          {view.sheets.map((sheet) => (
-            <SheetCard
-              key={sheet.sheetId}
-              caseId={caseId}
-              sheet={sheet}
-              onSettled={() => {
-                reload()
-                onSettled?.()
-              }}
-            />
-          ))}
-        </div>
-      </Panel>
+    <div id={COLUMN_QUESTIONS} className="scroll-mt-4 space-y-4">
+      {view.sheets.length > 0 ? (
+        <Panel
+          title="Confirm which column is which"
+          subtitle={
+            view.settled > 0
+              ? `${count(view.sheets.length)} sheet(s) need an answer; ${count(view.settled)} mapped on their own.`
+              : `${count(view.sheets.length)} sheet(s) need an answer before their data can be analysed.`
+          }
+        >
+          <div className="space-y-4 px-5 py-4">
+            <p className="text-xs leading-relaxed text-slate-600">
+              Nothing is analysed on a guessed column. Each answer is remembered against this file&apos;s
+              header row, so the same export will not be asked about again - and one whose columns have
+              moved will be.
+            </p>
+            {/*
+              Two readings, and nothing here decides between them: a layout belongs to
+              an export rather than to a taxpayer, so a stored one may be a different
+              firm's file entirely. Saying "a column has moved" would be inventing the
+              more alarming of the two. The fact is stated and the auditor decides.
+            */}
+            {moved.length > 0 ? (
+              <Notice tone="warn">
+                {count(moved.length)} of these sheet(s) are a document type whose layout has been
+                confirmed before, and their header rows match none of those. Either this is a
+                different export, or a column has been renamed, inserted or reordered since - worth
+                reading the headers against what you expect before answering.
+              </Notice>
+            ) : null}
+            {view.sheets.map((sheet) => (
+              <SheetCard key={sheet.sheetId} caseId={caseId} sheet={sheet} onSettled={settle} />
+            ))}
+          </div>
+        </Panel>
+      ) : null}
+      {/* Columns a model placed where the headings could not, each already
+          checked against the file - the sums, for an amount. Nothing waits on
+          this: it is where the auditor keeps or changes what the model read,
+          and keeping it remembers the layout like any other answer. */}
+      {(view.read ?? []).length > 0 ? (
+        <Panel
+          title="Columns the model read"
+          subtitle={`${count(view.read.length)} sheet(s) read with the model's help. Change any column it placed, or keep them.`}
+        >
+          <div className="space-y-4 px-5 py-4">
+            {view.read.map((sheet) => (
+              <SheetCard
+                key={sheet.sheetId}
+                caseId={caseId}
+                sheet={sheet}
+                initial={Object.fromEntries(
+                  sheet.needsConfirmation.map((binding) => [binding.field, binding.columnIndex]),
+                )}
+                onSettled={settle}
+              />
+            ))}
+          </div>
+        </Panel>
+      ) : null}
     </div>
   )
 }
@@ -117,13 +139,16 @@ export function ColumnMapping({ caseId, onSettled }: { caseId: string; onSettled
 function SheetCard({
   caseId,
   sheet,
+  initial,
   onSettled,
 }: {
   caseId: string
   sheet: SheetMapping
+  /** Answers already given - the model's, on a sheet it read - to keep or change. */
+  initial?: Record<string, number | null>
   onSettled: () => void
 }) {
-  const [choices, setChoices] = useState<Record<string, number | null>>({})
+  const [choices, setChoices] = useState<Record<string, number | null>>(initial ?? {})
   const [saving, setSaving] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
 
@@ -207,6 +232,13 @@ function SheetCard({
   )
 }
 
+/** The field another column already holds - not this one's own, which on a
+ *  sheet the model read is the column being kept or changed. */
+function ownedBy(taken: Map<number, string>, column: number, field: string): string | undefined {
+  const holder = taken.get(column)
+  return holder === field ? undefined : holder
+}
+
 /**
  * Below this, the mapper had a candidate but would not act on it - which is
  * exactly the case where "not in this file" is the likely answer, so it leads.
@@ -280,7 +312,7 @@ function FieldRow({
             key={candidate.columnIndex}
             label={candidate.header || `Column ${candidate.columnIndex + 1}`}
             hint={`${Math.round(candidate.confidence * 100)}% match`}
-            boundTo={taken.get(candidate.columnIndex)}
+            boundTo={ownedBy(taken, candidate.columnIndex, binding.field)}
             selected={chosen === candidate.columnIndex}
             onClick={() => onChoose(candidate.columnIndex)}
           />
@@ -289,7 +321,7 @@ function FieldRow({
           <ColumnButton
             key={index}
             label={headers[index] || `Column ${index + 1}`}
-            boundTo={taken.get(index)}
+            boundTo={ownedBy(taken, index, binding.field)}
             selected={chosen === index}
             onClick={() => onChoose(index)}
           />

@@ -23,6 +23,7 @@ from typing import NamedTuple
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..ai.sheet_reader import supports
 from ..domain.documents import DocumentKind, ValidationStatus
 from ..domain.money import money, quantise, total
 from ..ingest import (
@@ -52,6 +53,7 @@ from .models import (
     RegisterRow,
     VatReturnBox,
 )
+from .sheet_reading import SheetReader, read_kinds, recorded, settles
 
 #: Which parsed dataset a document kind produces. Kinds absent from this map are
 #: stored and listed but enable no dataset-specific rules yet.
@@ -304,8 +306,26 @@ def _against_the_card(data: bytes, found, stated_kind: DocumentKind) -> CardVerd
     return CardVerdict(False, False, found.reason)
 
 
+def _what_the_headings_said(found, verdict: CardVerdict) -> str:
+    """The headings' half of a hold, without the question the hold asked."""
+    if verdict.contradicted and verdict.suggests is not None:
+        said = found.scored.get(verdict.suggests, (0.0, ""))[1]
+        return f"Its headings read as a {_name(verdict.suggests)}" + (f" ({said})" if said else "")
+    return "Nothing in its headings says what it is"
+
+
+def _sentence(text: str) -> str:
+    """A model's reason as a sentence: it may or may not have ended one."""
+    text = text.strip()
+    return text if text.endswith((".", "!", "?")) else f"{text}."
+
+
 async def attach_document(
-    session: AsyncSession, document: CaseDocument, *, stated_kind: DocumentKind | None = None
+    session: AsyncSession,
+    document: CaseDocument,
+    *,
+    stated_kind: DocumentKind | None = None,
+    reader: SheetReader | None = None,
 ) -> list[PackSheet]:
     """Records what each worksheet of a newly attached workbook is.
 
@@ -341,13 +361,38 @@ async def attach_document(
     selected is ceremony, not control. A detected kind is only ever a proposal:
     it is recorded, shown with its reason, and contributes to nothing until a
     person accepts it.
+
+    Where the headings cannot settle a sheet, ``reader`` reads its rows - see
+    :mod:`app.investigation.sheet_reading`. A sheet held against its card is
+    read blind, and filed on the card where the reading lands there; a sheet
+    dropped on no card is read beside the vocabulary, and a disagreement
+    between the two is left for the auditor rather than proposed.
     """
     classifications = classify_workbook(document.data)
+    verdicts = (
+        {found.sheet_name: _against_the_card(document.data, found, stated_kind) for found in classifications}
+        if stated_kind is not None
+        else {}
+    )
+    # What the model reads: a sheet held against the card it was dropped on,
+    # and - where nobody named a card - every sheet with lines in it. A sheet
+    # the auditor and the headings agree about is not read at all.
+    wanted = [
+        found.sheet_name
+        for found in classifications
+        if found.data_rows and (verdicts[found.sheet_name].held if stated_kind is not None else True)
+    ]
+    readings = await read_kinds(reader, document.data, wanted) if reader is not None and wanted else {}
     sheets: list[PackSheet] = []
 
     for found in classifications:
         assigned: DocumentKind | None
         reason = found.reason
+        reading, rows = readings.get(found.sheet_name, (None, []))
+        if reading is not None and reading.stand_in:
+            reading = None
+        record: dict = {}
+        alternatives = _alternatives(found, stated_kind)
         # A sheet held against the card it was dropped on keeps which card that
         # was. The auditor said one thing and the sheet reads as another, and
         # that is theirs to settle: the bulk accept of detected kinds would
@@ -355,20 +400,77 @@ async def attach_document(
         # sales register its headings read as - the very error the hold is for.
         held_against: dict = {}
         if stated_kind is not None:
-            verdict = _against_the_card(document.data, found, stated_kind)
+            verdict = verdicts[found.sheet_name]
             reason = verdict.reason
-            assigned = None if verdict.held else (stated_kind if found.data_rows else None)
-            if verdict.held:
+            settled = verdict.held and settles(reading, stated_kind, rows)
+            held = verdict.held and not settled
+            assigned = None if held else (stated_kind if found.data_rows else None)
+            if settled:
+                # The auditor's card, and a blind reading of the rows that lands
+                # on it, against the headings. The headings lose, and the record
+                # says what each of the three said.
+                reason = (
+                    f"Filed as {_name(stated_kind)}. {_what_the_headings_said(found, verdict)}, and the "
+                    f"model read its rows as a {_name(reading.kind)}: {_sentence(reading.reason)}"
+                )
+            elif held and reading is not None and reading.read and reading.kind is not None:
+                # Said before the question rather than after it, so the hold
+                # still ends on what the auditor has to do.
+                asked = " Choose which it is."
+                reason = (
+                    f"{verdict.reason.removesuffix(asked)} The model read its rows as a "
+                    f"{_name(reading.kind)}: {_sentence(reading.reason)}{asked}"
+                )
+            if held:
                 held_against = {
                     "verdict": (
                         Consistency.CONTRADICTED if verdict.contradicted else Consistency.UNSUPPORTED
                     ).value,
                     "stated": stated_kind.value,
-                    "reason": verdict.reason,
+                    "reason": reason,
                     "suggests": verdict.suggests.value if verdict.suggests else None,
                 }
+            if reading is not None:
+                record = recorded(
+                    reading,
+                    rows,
+                    "SETTLED" if settled else "HELD",
+                    against={
+                        "stated": stated_kind.value,
+                        "reason": verdict.reason,
+                        "suggests": verdict.suggests.value if verdict.suggests else None,
+                    },
+                )
         else:
             assigned = found.kind if found.confident else None
+            read = reading.kind if reading is not None and reading.read else None
+            if read is not None and not supports(read, rows):
+                read = None
+            outcome = "UNREAD"
+            if read is not None and found.confident and not compatible(found.kind, read):
+                # Two readings of one sheet that disagree, and nobody has said
+                # which it is. Neither is proposed: a one-click accept would
+                # settle it for whichever happened to be proposed.
+                assigned = None
+                outcome = "DISPUTES"
+                reason = (
+                    f"Its headings read as a {_name(found.kind)} ({found.reason}), but the model read its "
+                    f"rows as a {_name(read)}: {_sentence(reading.reason)} Choose which it is."
+                )
+            elif read is not None and not found.confident:
+                assigned = read
+                outcome = "PROPOSED"
+                reason = f"Read by the model as a {_name(read)}: {_sentence(reading.reason)}"
+            elif read is not None:
+                outcome = "AGREES"
+            if reading is not None:
+                record = recorded(reading, rows, outcome)
+        if (
+            record
+            and record.get("kind")
+            and record["kind"] not in {option["document_kind"] for option in alternatives}
+        ):
+            alternatives.append({"document_kind": record["kind"], "confidence": 0.0, "read": True})
 
         stated = stated_kind is not None and assigned is not None
         sheet = PackSheet(
@@ -380,13 +482,14 @@ async def attach_document(
             detected_kind=found.kind,
             detection_confidence=Decimal(str(found.confidence)),
             detection_reason=reason,
-            alternatives=_alternatives(found, stated_kind),
+            alternatives=alternatives,
             assigned_by=ClassifiedBy.AUDITOR_CONFIRMED if stated else ClassifiedBy.SYSTEM_PROPOSED,
             included=assigned is not None,
             data_rows=found.data_rows,
             confirmed_at=datetime.now(UTC) if stated else None,
             confirmed_by="Auditor" if stated else "",
             consistency=held_against,
+            reading={"kind": record} if record else {},
         )
         session.add(sheet)
         sheets.append(sheet)
@@ -632,7 +735,15 @@ def _parse_sheet(data: bytes, kind: DocumentKind, sheet_name: str, profile: dict
     return parser(data, sheet_name, profile=profile)
 
 
-async def _parse_with_profile(session: AsyncSession, data: bytes, kind: DocumentKind, sheet_name: str):
+async def _parse_with_profile(
+    session: AsyncSession,
+    data: bytes,
+    kind: DocumentKind,
+    sheet_name: str,
+    *,
+    reading: dict | None = None,
+    count: bool = True,
+):
     """Parses a sheet, applying a mapping an auditor settled for this layout.
 
     Two passes, and only when the first one left something open. The mapper
@@ -646,28 +757,48 @@ async def _parse_with_profile(session: AsyncSession, data: bytes, kind: Document
     statement, a trial balance and a customs register put the same question to
     the auditor and stored the same answer; the answer just went nowhere,
     because nothing on the way back in ever looked it up.
+
+    ``reading`` is what a model read on this sheet (``PackSheet.reading``):
+    the fields it placed that the checks accepted, for this kind and this
+    header row. Applied after an auditor's layout and never over it - a field
+    the auditor settled is theirs - and labelled as read by the model rather
+    than as confirmed. ``count`` is False for a look that is not a read, so a
+    stored layout's use is counted once per read of the file.
     """
+    from ..ingest.mapper import read_by_model
     from ..ingest.profiles import _valid_bindings, lookup
+    from .sheet_reading import columns_read
 
     parsed = _parse_sheet(data, kind, sheet_name)
     mapping = parsed.mapping
     if mapping is None or mapping.complete or not mapping.fingerprint:
         return parsed
 
-    stored = await lookup(session, mapping.fingerprint, kind)
-    if stored is None:
-        return parsed
-
     # The same reading of a stored layout the mapping screen uses, so a column
     # out of range or given to two fields is dropped here too, and an auditor's
     # "not in this file" is kept rather than asked again on every read.
-    bindings = _valid_bindings(stored, len(mapping.headers))
-    if not bindings:
+    bindings: dict[str, int | None] = {}
+    stored = await lookup(session, mapping.fingerprint, kind)
+    if stored is not None:
+        bindings = _valid_bindings(stored, len(mapping.headers))
+        if bindings and count:
+            stored.times_used += 1
+            stored.last_used_at = datetime.now(UTC)
+
+    read = {
+        name: answer
+        for name, answer in columns_read(reading, kind, mapping.fingerprint).items()
+        if name not in bindings
+    }
+    if not bindings and not read:
         return parsed
 
-    stored.times_used += 1
-    stored.last_used_at = datetime.now(UTC)
-    return _parse_sheet(data, kind, sheet_name, profile=bindings)
+    parsed = _parse_sheet(
+        data, kind, sheet_name, profile={**bindings, **{name: column for name, (column, _) in read.items()}}
+    )
+    if read and parsed.mapping is not None:
+        parsed.mapping = read_by_model(parsed.mapping, {name: reason for name, (_, reason) in read.items()})
+    return parsed
 
 
 async def _ingest_registers(
@@ -697,7 +828,9 @@ async def _ingest_registers(
     treatments: list[dict[str, str]] = []
 
     for index, (sheet, document) in enumerate(sources):
-        parsed = await _parse_with_profile(session, document.data, kind, sheet.sheet_name)
+        parsed = await _parse_with_profile(
+            session, document.data, kind, sheet.sheet_name, reading=sheet.reading
+        )
         label = f"{document.filename} / {sheet.sheet_name}"
         # Row numbers are per sheet, so each source gets its own block and an
         # exception still points at a line the auditor can find.
@@ -842,7 +975,7 @@ async def _ingest_bank_statement(
 
     for index, (sheet, document) in enumerate(sources):
         parsed = await _parse_with_profile(
-            session, document.data, DocumentKind.BANK_STATEMENT, sheet.sheet_name
+            session, document.data, DocumentKind.BANK_STATEMENT, sheet.sheet_name, reading=sheet.reading
         )
         label = f"{document.filename} / {sheet.sheet_name}"
         offset = index * _ROW_BLOCK
@@ -990,7 +1123,7 @@ async def _ingest_trial_balance(
 
     for index, (sheet, document) in enumerate(sources):
         parsed = await _parse_with_profile(
-            session, document.data, DocumentKind.TRIAL_BALANCE, sheet.sheet_name
+            session, document.data, DocumentKind.TRIAL_BALANCE, sheet.sheet_name, reading=sheet.reading
         )
         label = f"{document.filename} / {sheet.sheet_name}"
         offset = index * _ROW_BLOCK
@@ -1093,7 +1226,9 @@ async def _ingest_customs_register(
     periods: list[tuple] = []
 
     for index, (sheet, document) in enumerate(sources):
-        parsed = await _parse_with_profile(session, document.data, kind, sheet.sheet_name)
+        parsed = await _parse_with_profile(
+            session, document.data, kind, sheet.sheet_name, reading=sheet.reading
+        )
         label = f"{document.filename} / {sheet.sheet_name}"
         offset = index * _ROW_BLOCK
         names.append(sheet.sheet_name)

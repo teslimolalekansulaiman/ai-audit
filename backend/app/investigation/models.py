@@ -165,6 +165,12 @@ class PackSheet(Base):
     #: what an earlier round's numbers meant.
     mapping: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     mapping_fingerprint: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    #: What a model read on this sheet where the headings could not settle it,
+    #: and whether the reading counted: ``kind`` - what the sheet is, with the
+    #: cells quoted for it - and ``columns`` - which column holds a field the
+    #: mapper left open, each answer with the check it passed or failed. See
+    #: :mod:`app.ai.sheet_reader`. Empty where nothing was read.
+    reading: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
 
     @property
     def confirmed(self) -> bool:

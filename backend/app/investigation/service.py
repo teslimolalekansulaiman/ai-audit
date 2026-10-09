@@ -482,6 +482,7 @@ def _sheet_out(
         treatments_apart=shown,
         treatments_apart_more=more,
         columns_open=_columns_open(sheet),
+        reading=dict(sheet.reading or {}),
     )
 
 

@@ -5,6 +5,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi import status as http_status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import documents, services
@@ -13,9 +14,10 @@ from ..domain.documents import DocumentKind
 from ..domain.money import money
 from ..domain.spreadsheet import SpreadsheetError
 from ..ingest.canonical import TABULAR_KINDS
-from ..ingest.registers import parse_register
 from ..ingest.returns import parse_vat_return
 from ..ingest.workbook import read_sheet, sheet_names
+from ..investigation.ingestion import _parse_with_profile
+from ..investigation.models import PackSheet
 from ..schemas import (
     CaseDocumentOut,
     DocumentPreview,
@@ -157,7 +159,21 @@ async def preview_case_document(
         unmatched = parsed.unmatched_rows
         labels = _sheet_headers(rows, parsed.header_columns.values())
     elif document.document_kind in _REGISTER_KINDS:
-        register = parse_register(document.data, document.document_kind, sheet_title)
+        # Read the way the dataset read it: through a layout an auditor settled
+        # for these headings, and what a model placed where they could not. On
+        # the headings alone, a register whose card says three invoices showed
+        # none read here, because its tax column is one only those answered.
+        filed = await session.scalar(
+            select(PackSheet).where(PackSheet.document_id == document.id, PackSheet.sheet_name == sheet_title)
+        )
+        register = await _parse_with_profile(
+            session,
+            document.data,
+            document.document_kind,
+            sheet_title,
+            reading=filed.reading if filed is not None else None,
+            count=False,
+        )
         roles = {match.field: match.column_index for match in register.matches}
         parsed_rows = len(register.rows)
         mapped = {match.column_index for match in register.matches}

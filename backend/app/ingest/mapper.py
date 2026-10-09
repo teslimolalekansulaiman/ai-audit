@@ -80,6 +80,10 @@ class Resolution(StrEnum):
     #: balance's unlabelled debit/credit pairs, placed by opening plus movement
     #: equalling closing on every account. See :mod:`app.ingest.tiers`.
     PROVED = "PROVED"
+    #: The headings could not say, and a model read it from what the cells
+    #: hold - checked against the file before it was used, and never taken for
+    #: an auditor's answer. See :mod:`app.ai.sheet_reader`.
+    READ_BY_MODEL = "READ_BY_MODEL"
     #: Candidates exist but cannot be separated. Needs a person.
     AMBIGUOUS = "AMBIGUOUS"
     #: Nothing plausible in this file.
@@ -1254,6 +1258,61 @@ def apply_confirmation(mapping: Mapping, choices: dict[str, int | None]) -> Mapp
             )
         )
 
+    return Mapping(
+        document_kind=mapping.document_kind,
+        header_row=mapping.header_row,
+        headers=mapping.headers,
+        fingerprint=mapping.fingerprint,
+        bindings=tuple(bindings),
+    )
+
+
+#: How a binding the model placed opens its note, so a screen listing what the
+#: model read can find the fields it said a file does not carry - an absence
+#: has no resolution of its own to tell it from the auditor's.
+READ_NOTE = "Read by the model"
+
+
+def read_by_model(mapping: Mapping, reasons: dict[str, str]) -> Mapping:
+    """The mapping, with the fields a model placed marked as read rather than remembered.
+
+    They reach the parse through the profile path, the way an auditor's answer
+    does, so every other field is decided against their columns being spoken
+    for. Then they are labelled for what they are: nobody confirmed them, and
+    "confirmed previously for this exact layout" would say somebody had.
+
+    Only a binding the profile path produced is relabelled. A trial balance's
+    tiers that the file's own arithmetic proved instead stay proved.
+    """
+    bindings = []
+    for binding in mapping.bindings:
+        reason = reasons.get(binding.field)
+        if reason is None:
+            bindings.append(binding)
+            continue
+        said = f": {reason}" if reason else "."
+        if binding.bound and binding.resolution is Resolution.PROFILE:
+            bindings.append(
+                FieldBinding(
+                    field=binding.field,
+                    resolution=Resolution.READ_BY_MODEL,
+                    column_index=binding.column_index,
+                    header=binding.header,
+                    confidence=binding.confidence,
+                    note=f"{READ_NOTE} from what the column holds, and checked against the file{said}",
+                )
+            )
+        elif binding.absent and binding.resolution is Resolution.UNRESOLVED:
+            bindings.append(
+                FieldBinding(
+                    field=binding.field,
+                    resolution=Resolution.UNRESOLVED,
+                    note=f"{READ_NOTE} as not carried by this file{said}",
+                    absent=True,
+                )
+            )
+        else:
+            bindings.append(binding)
     return Mapping(
         document_kind=mapping.document_kind,
         header_row=mapping.header_row,

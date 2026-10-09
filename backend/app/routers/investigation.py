@@ -104,6 +104,7 @@ from ..investigation.models import (
     TaxpayerRequest,
 )
 from ..investigation.questions import DEDUCTIBILITY_QUESTION_KEY
+from ..investigation.sheet_reading import SheetReader, agrees, disputes, read_columns
 from ..investigation.sla import Ladder
 from ..llm import LLMService
 from ..models import AuditCase, CaseDocument
@@ -190,6 +191,8 @@ async def upload_documents(
     to what is there, and a replaced one is detached first.
     """
     case = await _require_case(session, case_id)
+    llm, _ = build_traced_llm_service()
+    reader = SheetReader.over(llm, case.case_number)
     accepted, rejected, detected = [], [], []
     touched: set[DocumentKind] = set()
     #: Items answered in this batch, settled once every dataset is rebuilt.
@@ -246,7 +249,7 @@ async def upload_documents(
             session.add(document)
             await session.flush()
 
-            sheets = await attach_document(session, document, stated_kind=document_kind)
+            sheets = await attach_document(session, document, stated_kind=document_kind, reader=reader)
             if not any(sheet.document_kind for sheet in sheets):
                 document.validation_status = ValidationStatus.UPLOADED
             touched.update(sheet.document_kind for sheet in sheets if sheet.document_kind)
@@ -323,7 +326,7 @@ async def upload_documents(
         finally:
             await upload.close()
 
-    parsed = await _rebuild(session, case_id, touched)
+    parsed = await _rebuild(session, case_id, touched, reader)
 
     # Now that what arrived has been read, decide what it answers. A request
     # item is no longer closed by the fact that something turned up: the match
@@ -360,7 +363,11 @@ async def _confirm(
     of the return, and no rule further along has any way to notice.
     """
     report = await _consistency(session, sheet, kind)
-    if report is not None and report.blocks and not override_reason.strip():
+    # A model's blind reading of the rows that lands on the kind chosen
+    # answers the headings' objection: the auditor and the rows agree, and
+    # the record shows both. It never raises one - a kind the auditor picks
+    # against the model's reading is theirs to pick.
+    if report is not None and report.blocks and not override_reason.strip() and not agrees(sheet, kind):
         raise HTTPException(
             status_code=http_status.HTTP_409_CONFLICT,
             detail=report.reason,
@@ -388,8 +395,19 @@ async def _consistency(session: AsyncSession, sheet: PackSheet, kind: DocumentKi
     return check_consistency(sheet.sheet_name, rows, kind)
 
 
-async def _rebuild(session: AsyncSession, case_id: uuid.UUID, kinds: set[DocumentKind]) -> list[dict]:
-    """Reparses each affected kind, and reports what its population now is."""
+async def _rebuild(
+    session: AsyncSession,
+    case_id: uuid.UUID,
+    kinds: set[DocumentKind],
+    reader: SheetReader | None = None,
+) -> list[dict]:
+    """Reparses each affected kind, and reports what its population now is.
+
+    With a reader, the fields a filed table's headings left open are read
+    first, so the parse applies what the checks accepted. Without one - a
+    workbook taken off the case - nothing new is read.
+    """
+    await read_columns(session, case_id, kinds, reader)
     results = []
     for kind in sorted(kinds, key=lambda k: k.value):
         dataset = await rebuild_dataset(session, case_id, kind)
@@ -427,7 +445,7 @@ async def assign_sheet(
     no reason for overruling that was given.
     """
     payload.assigned_by = actor  # the caller's claim is not evidence
-    await _require_case(session, case_id)
+    case = await _require_case(session, case_id)
     sheet = await session.get(PackSheet, sheet_id)
     if sheet is None or sheet.case_id != case_id:
         raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Worksheet not found.")
@@ -471,7 +489,8 @@ async def assign_sheet(
             actor=actor,
         )
     )
-    datasets = await _rebuild(session, case_id, touched)
+    llm, _ = build_traced_llm_service()
+    datasets = await _rebuild(session, case_id, touched, SheetReader.over(llm, case.case_number))
     await session.commit()
     return {"sheet_id": str(sheet.id), "datasets": datasets}
 
@@ -499,7 +518,7 @@ async def confirm_sheets(
     register held because its headings read as sales would be filed as sales.
     """
     payload.confirmed_by = actor  # the caller's claim is not evidence
-    await _require_case(session, case_id)
+    case = await _require_case(session, case_id)
 
     query = select(PackSheet).where(PackSheet.case_id == case_id, PackSheet.confirmed_at.is_(None))
     if payload.sheet_ids:
@@ -516,8 +535,13 @@ async def confirm_sheets(
         if stated and not compatible(DocumentKind(stated), proposed):
             needs_attention.append(sheet)
             continue
+        # A model that read the rows as something else is a second reading
+        # nobody has settled, and one click is not a person settling it.
+        if disputes(sheet, proposed):
+            needs_attention.append(sheet)
+            continue
         report = await _consistency(session, sheet, proposed)
-        if report is not None and report.blocks:
+        if report is not None and report.blocks and not agrees(sheet, proposed):
             needs_attention.append(sheet)
             continue
 
@@ -526,6 +550,10 @@ async def confirm_sheets(
         sheet.confirmed_at = datetime.now(UTC)
         sheet.confirmed_by = actor
         sheet.consistency = report.as_dict() if report is not None else {}
+        # Confirming a kind includes the sheet, as naming one does. A sheet the
+        # classifier read too weakly to propose arrives left out, and was
+        # confirmed and still left out - counted as confirmed, fed nothing.
+        sheet.included = True
         confirmed += 1
         touched.add(proposed)
 
@@ -544,7 +572,8 @@ async def confirm_sheets(
             )
         )
     await session.flush()
-    datasets = await _rebuild(session, case_id, touched)
+    llm, _ = build_traced_llm_service()
+    datasets = await _rebuild(session, case_id, touched, SheetReader.over(llm, case.case_number))
     await session.commit()
 
     out = []

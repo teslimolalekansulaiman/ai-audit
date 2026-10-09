@@ -5,6 +5,7 @@ import { DocumentPreviewModal } from './DocumentPreviewModal'
 import { humanise, sar } from '../../investigation/display'
 import type {
   DocumentKindOption, InvestigationSummary, LedgerTier, PackSheet, PackSlot, SheetDetection,
+  SheetKindReading,
 } from '../../investigation/types'
 import { ApiError } from '../../lib/api'
 import { CloseIcon, EyeIcon, TrashIcon, UploadIcon } from '../Icons'
@@ -638,10 +639,12 @@ function AwaitingConfirmation({
   onConfirmAll: () => void
 }) {
   // A sheet held against the card it was dropped on is a disagreement between
-  // the auditor and the reading. Accepting the reading in bulk would settle it
-  // against the auditor without asking, so it is left for its own decision.
+  // the auditor and the reading, and one whose headings and rows were read as
+  // two different things is a disagreement between two readings. Accepting
+  // either in bulk would settle it without asking, so each is left for its
+  // own decision.
   const named = sheets.filter(
-    (sheet) => (sheet.documentKind ?? sheet.detectedKind) && heldAgainst(sheet) === null,
+    (sheet) => (sheet.documentKind ?? sheet.detectedKind) && heldChoices(sheet).length === 0,
   )
   return (
     <section className="rounded-xl border border-amber-300 bg-amber-50 px-5 py-4" role="status">
@@ -810,31 +813,28 @@ function UnassignedSheets({
                 </button>
               </div>
             </div>
-            {/* The question the hold is asking, as the two answers it has: the
-                card the file was dropped on, and what its columns read as. */}
+            {/* The cells the model quoted, where it read the rows. The reason
+                above says what it made of them; these are what to check. */}
+            <QuotedCells reading={modelRead(sheet)} />
+            {/* The question the hold is asking, as the answers it has: the card
+                the file was dropped on, what its columns read as, and what the
+                model read from its rows where that is something else again. */}
             {(() => {
-              const against = heldAgainst(sheet)
-              if (against === null) return null
+              const choices = heldChoices(sheet)
+              if (choices.length === 0) return null
               return (
                 <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={busy === sheet.id}
-                    onClick={() => onAssign(sheet.id, { documentKind: against.stated })}
-                    className="btn-secondary text-xs"
-                  >
-                    File as {labelOf(against.stated)} - where you dropped it
-                  </button>
-                  {against.suggests ? (
+                  {choices.map((choice, index) => (
                     <button
+                      key={choice.documentKind}
                       type="button"
                       disabled={busy === sheet.id}
-                      onClick={() => onAssign(sheet.id, { documentKind: against.suggests ?? '' })}
-                      className="btn-ghost text-xs"
+                      onClick={() => onAssign(sheet.id, { documentKind: choice.documentKind })}
+                      className={index === 0 ? 'btn-secondary text-xs' : 'btn-ghost text-xs'}
                     >
-                      File as {labelOf(against.suggests)} - what its columns read as
+                      File as {labelOf(choice.documentKind)} - {choice.why}
                     </button>
-                  ) : null}
+                  ))}
                 </div>
               )
             })()}
@@ -852,6 +852,127 @@ function heldAgainst(sheet: PackSheet): { stated: string; suggests: string | nul
   const { verdict, stated, suggests } = sheet.consistency
   if (verdict !== 'CONTRADICTED' && verdict !== 'UNSUPPORTED') return null
   return { stated, suggests }
+}
+
+/** The kind a model read a sheet as, where the reading counted: it survived its
+ *  checks and the sheet has that kind's shape. */
+function modelRead(sheet: PackSheet): SheetKindReading | null {
+  const kind = sheet.reading?.kind
+  if (!kind || !kind.read || !kind.kind || !kind.supported) return null
+  return kind
+}
+
+/** The answers a sheet waiting on the auditor has, each with where it came
+ *  from: the card it was dropped on first, then its headings, then the model. */
+function heldChoices(sheet: PackSheet): { documentKind: string; why: string }[] {
+  const choices: { documentKind: string; why: string }[] = []
+  const add = (documentKind: string | null | undefined, why: string) => {
+    if (documentKind && !choices.some((choice) => choice.documentKind === documentKind)) {
+      choices.push({ documentKind, why })
+    }
+  }
+  const against = heldAgainst(sheet)
+  const read = modelRead(sheet)
+  if (against !== null) {
+    add(against.stated, 'where you dropped it')
+    add(against.suggests, 'what its columns read as')
+    add(read?.kind, 'what the model read from its rows')
+  } else if (!sheet.confirmed && read?.outcome === 'DISPUTES') {
+    add(sheet.detectedKind, 'what its headings read as')
+    add(read.kind, 'what the model read from its rows')
+  }
+  return choices
+}
+
+/** The cells a reading quoted, by their position in the file. */
+function QuotedCells({ reading }: { reading: SheetKindReading | null }) {
+  if (reading === null || reading.evidence.length === 0) return null
+  return (
+    <p className="mt-1 text-[11px] text-slate-500">
+      Quoted from the file:{' '}
+      {reading.evidence.map((quote, index) => (
+        <span key={quote.cell}>
+          {index > 0 ? ', ' : ''}"<bdi>{quote.quote}</bdi>" ({quote.cell})
+        </span>
+      ))}
+    </p>
+  )
+}
+
+/** What the model read on a filed sheet, beside the sheet it is about: what
+ *  the sheet was read as, which columns were placed and how each was checked,
+ *  and any answer the checks refused. Nothing here was confirmed by anybody,
+ *  and it says so. */
+function ReadFromRows({ sheet, labelOf }: { sheet: PackSheet; labelOf: (kind: string) => string }) {
+  const kind = modelRead(sheet)
+  const columns = sheet.reading?.columns
+  const accepted = columns?.accepted ?? []
+  const rejected = columns?.rejected ?? []
+  if (kind === null && accepted.length === 0 && rejected.length === 0) return null
+  return (
+    <div className="mt-1 space-y-0.5 text-[11px] leading-relaxed text-slate-500">
+      {kind !== null && kind.kind && sheet.documentKind && kind.kind !== sheet.documentKind ? (
+        // Filed as something else - by the auditor, who may. The model's
+        // reading stays on the record as the second opinion it was.
+        <p>
+          The model read its rows as {labelOf(kind.kind)}; filed as {labelOf(sheet.documentKind)}.
+          {kind.reason ? ` ${kind.reason}` : ''}
+        </p>
+      ) : kind !== null && kind.kind ? (
+        <p>
+          Read by the model as {labelOf(kind.kind)} from its rows
+          {kind.evidence.length > 0 ? (
+            <>
+              {' '}- {kind.evidence.map((quote, index) => (
+                <span key={quote.cell}>
+                  {index > 0 ? ', ' : ''}"<bdi>{quote.quote}</bdi>" ({quote.cell})
+                </span>
+              ))}
+            </>
+          ) : null}
+          {kind.reason ? `. ${kind.reason}` : '.'}
+        </p>
+      ) : null}
+      {accepted.length > 0 ? (
+        <p>
+          Columns read by the model:{' '}
+          {accepted.map((answer, index) => (
+            <span key={answer.field}>
+              {index > 0 ? '; ' : ''}
+              {humanise(answer.field)}{' '}
+              {answer.column === null ? (
+                'is not in this file'
+              ) : (
+                <>
+                  is "<bdi>{answer.header}</bdi>"{answer.basis === 'arithmetic' ? ' (the sums agree)' : ''}
+                </>
+              )}
+            </span>
+          ))}
+          .{' '}
+          <button
+            type="button"
+            onClick={showColumnQuestions}
+            className="font-medium text-brand-700 hover:underline"
+          >
+            Check or change them
+          </button>
+        </p>
+      ) : null}
+      {rejected.length > 0 ? (
+        <p className="text-amber-700">
+          Not used:{' '}
+          {rejected.map((answer, index) => (
+            <span key={`${answer.field}-${index}`}>
+              {index > 0 ? '; ' : ''}
+              {humanise(answer.field)}
+              {answer.column ? ` as column ${answer.column}` : ''} - {answer.why}
+            </span>
+          ))}
+        </p>
+      ) : null}
+    </div>
+  )
 }
 
 /** The kinds a sheet can be. Candidates the engine weighed come first. */
@@ -936,6 +1057,7 @@ function PackCard({
   const [dragging, setDragging] = useState(false)
   const depth = useRef(0)
   const empty = slot.sheets.length === 0
+  const labelOf = (kind: string) => options.find((option) => option.value === kind)?.label ?? humanise(kind)
   // A file that could not be read has no figures, and a zero shown for one
   // reads as a file that was read and came to nothing - the same false
   // statement a check makes when it passes without looking.
@@ -1143,6 +1265,7 @@ function PackCard({
                     <TrashIcon className="h-3.5 w-3.5" />
                   </button>
                 </div>
+                <ReadFromRows sheet={sheet} labelOf={labelOf} />
                 {/* Two sheets under one kind are one population, and nothing in
                     the columns says whether that is a quarter sent a month to a
                     tab or a register with a listing beside it. Sharing no

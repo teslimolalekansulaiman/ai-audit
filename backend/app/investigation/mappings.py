@@ -27,11 +27,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..domain.documents import DocumentKind
 from ..ingest.canonical import schema_for
-from ..ingest.mapper import FieldBinding, Mapping, Resolution, apply_confirmation
+from ..ingest.mapper import READ_NOTE, FieldBinding, Mapping, Resolution, apply_confirmation
 from ..ingest.profiles import remember
 from ..models import CaseDocument
 from . import schemas as S
 from .models import MappingProfile, PackSheet
+from .sheet_reading import columns_read
 
 
 async def pending(session: AsyncSession, case_id: uuid.UUID) -> S.MappingWorkView:
@@ -47,6 +48,7 @@ async def pending(session: AsyncSession, case_id: uuid.UUID) -> S.MappingWorkVie
     """
     sheets = await _sheets(session, case_id)
     outstanding = []
+    read = []
     settled = 0
     known: dict[DocumentKind | None, int] = {}
     for sheet, filename in sheets:
@@ -55,12 +57,35 @@ async def pending(session: AsyncSession, case_id: uuid.UUID) -> S.MappingWorkVie
             continue
         if mapping.complete:
             settled += 1
+            # Settled by a model's reading rather than by the headings or a
+            # person: listed apart, with its answers as the choices, so the
+            # auditor can keep or change them - and nothing waits on it.
+            placed = _read_by_model(sheet, mapping)
+            if placed:
+                read.append(_out(sheet, filename, mapping, open_fields=placed))
             continue
         kind = _kind(sheet)
         if kind not in known:
             known[kind] = await _layouts_for(session, kind)
         outstanding.append(_out(sheet, filename, mapping, known_layouts=known[kind]))
-    return S.MappingWorkView(sheets=outstanding, settled=settled)
+    return S.MappingWorkView(sheets=outstanding, settled=settled, read=read)
+
+
+def _read_by_model(sheet: PackSheet, mapping: Mapping) -> list[FieldBinding]:
+    """The bindings a model placed on this sheet's layout, as it now stands."""
+    kind = _kind(sheet)
+    if kind is None:
+        return []
+    placed = columns_read(sheet.reading, kind, mapping.fingerprint)
+    return [
+        binding
+        for binding in mapping.bindings
+        if binding.field in placed
+        and (
+            binding.resolution is Resolution.READ_BY_MODEL
+            or (binding.absent and not binding.bound and binding.note.startswith(READ_NOTE))
+        )
+    ]
 
 
 async def _layouts_for(session: AsyncSession, kind: DocumentKind | None) -> int:
@@ -189,7 +214,12 @@ def _binding(binding, purposes: dict[str, str]) -> S.FieldBindingOut:
 
 
 def _out(
-    sheet: PackSheet, filename: str, mapping: Mapping, *, known_layouts: int = 0
+    sheet: PackSheet,
+    filename: str,
+    mapping: Mapping,
+    *,
+    known_layouts: int = 0,
+    open_fields: list[FieldBinding] | None = None,
 ) -> S.SheetMappingOut:
     """One sheet's binding, with what is open stated separately from what is not.
 
@@ -216,7 +246,9 @@ def _out(
         complete=mapping.complete,
         failure=mapping.failure(),
         bindings=[_binding(b, purposes) for b in mapping.bindings],
-        needs_confirmation=[_binding(b, purposes) for b in _open(mapping)],
+        needs_confirmation=[
+            _binding(b, purposes) for b in (open_fields if open_fields is not None else _open(mapping))
+        ],
         known_layouts=known_layouts,
     )
 

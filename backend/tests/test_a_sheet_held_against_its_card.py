@@ -108,6 +108,20 @@ class TestConfirmingWhatWasDetectedDoesNotSettleIt:
         assert response.json()["confirmed"] == 1
         assert len(_slot(await _summary(client, case_id), "SALES_REGISTER")["sheets"]) == 1
 
+    async def test_a_weak_reading_confirmed_in_one_click_is_read(self, client, case_id):
+        """A sheet read too weakly to be proposed arrives left out of the pack.
+        Confirming its kind in one click counted it as confirmed and left it
+        out: in the waiting list still, feeding nothing."""
+        deposits = [[None, None, "المبلغ", "الوصف"], [None, None, 1000, "حوالة"], [None, None, 2000, "ايداع"]]
+        await _drop(client, case_id, None, deposits, tab="Bank Deposits")
+
+        response = await client.post(f"/api/cases/{case_id}/investigation/documents/sheets/confirm", json={})
+
+        assert response.json()["confirmed"] == 1
+        summary = await _summary(client, case_id)
+        assert summary["unassigned"] == []
+        assert _slot(summary, "BANK_STATEMENT")["invoice_count"] == 2
+
 
 @pytest.mark.asyncio
 class TestTheAuditorSettlesIt:

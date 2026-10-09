@@ -224,6 +224,12 @@ class PackSheetOut(Model):
     #: the question, because the sheet's error and the panel that clears it
     #: are otherwise two places on the screen with nothing joining them.
     columns_open: bool = False
+    #: What a model read on this sheet where the headings could not settle it:
+    #: ``kind`` - what it read the sheet as, the cells it quoted, and what
+    #: became of the reading - and ``columns`` - each field it placed with the
+    #: check that accepted it, and each answer refused with the check that
+    #: refused it. Empty where nothing was read.
+    reading: dict = {}
 
 
 class ReturnBoxOut(Model):
@@ -848,6 +854,10 @@ class MappingWorkView(Model):
     sheets: list[SheetMappingOut] = []
     #: How many sheets the mapper settled without asking.
     settled: int = 0
+    #: Settled sheets whose columns a model placed, each listing those fields
+    #: as its questions with the model's answers bound - for the auditor to
+    #: keep or change. Nothing waits on them.
+    read: list[SheetMappingOut] = []
 
 
 class MappingConfirmation(BaseModel):

@@ -487,3 +487,63 @@ class AnalyticalEnquiryAgent(Agent):
 
     async def run(self, *, case_id: str, figures: str, period: str, limit: str) -> str:
         return await self._complete(case_id=case_id, figures=figures, period=period, limit=limit)
+
+
+class SheetKindAgent(Agent):
+    """Reads what kind of document a worksheet is, from its cells.
+
+    Called only where the headings could not settle it: a sheet held against
+    the card it was dropped on, or one the vocabulary could not place at all.
+    The vocabulary reads headings, and headings are whatever the exporting
+    system wrote - a purchase register exported with its supplier column headed
+    "customer" reads as sales, while every line of it says "cash purchases".
+    Reading what the rows say is comprehension, which is what this role is for.
+
+    Deliberately never told which card the sheet was dropped on, for the reason
+    the business profile is never shown the registration: a reader handed the
+    expected answer finds it, and agreement with the card would then be the
+    card agreeing with itself. A blind reading that lands on the card is
+    evidence for it; one that lands elsewhere is a second opinion the auditor
+    sees beside their own.
+
+    What it returns is checked before it counts - see
+    :mod:`app.ai.sheet_reader`. Every reading quotes cells, and a quote that is
+    not in the cell it names is discarded with the reading it supported.
+    """
+
+    spec = AgentSpec(
+        name="sheet_kind",
+        role=ModelRole.DOCUMENT_ANALYSIS,
+        prompt=prompts.SHEET_KIND,
+        requires=requires(Capability.JSON_OUTPUT),
+    )
+
+    async def run(self, *, case_id: str, kinds: str, sheet: str, cells: str) -> str:
+        return await self._complete(case_id=case_id, kinds=kinds, sheet=sheet, cells=cells)
+
+
+class SheetColumnsAgent(Agent):
+    """Says which column holds a field the headings could not place.
+
+    The second half of reading a file whose structure has changed. The mapper
+    binds a column by its heading, and stops where two headings read as one
+    field or none reads as a field it needs - "VAT on items" beside "VAT after
+    discount", a supplier column headed "customer". Which of those holds the
+    tax charged, or the supplier, is a question about what the cells hold.
+
+    It answers in column letters and reasons and nothing else. Every answer is
+    tested against the file in Python before it binds anything: the cells'
+    shape, the column not already spoken for, and for amounts the rows' own
+    arithmetic - so a model that names the wrong VAT column is refused by the
+    sums, not believed.
+    """
+
+    spec = AgentSpec(
+        name="sheet_columns",
+        role=ModelRole.DOCUMENT_ANALYSIS,
+        prompt=prompts.SHEET_COLUMNS,
+        requires=requires(Capability.JSON_OUTPUT),
+    )
+
+    async def run(self, *, case_id: str, kind: str, columns: str, rows: str, fields: str) -> str:
+        return await self._complete(case_id=case_id, kind=kind, columns=columns, rows=rows, fields=fields)

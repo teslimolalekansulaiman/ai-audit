@@ -50,6 +50,50 @@ export interface PackSheet {
   treatmentsApart: string[]; treatmentsApartMore: number
   /** A column this sheet needs is waiting on the auditor's answer. */
   columnsOpen: boolean
+  /** What a model read where the headings could not settle the sheet. */
+  reading: SheetReading
+}
+
+/** What a model read on a sheet, and whether each part of it counted. Every
+ *  part was checked before it was used: a quote against the cell it names, a
+ *  column against its cells' shape and the rows' own sums. */
+export interface SheetReading {
+  kind?: SheetKindReading
+  columns?: SheetColumnReading
+}
+
+export interface SheetKindReading {
+  /** False where nothing usable came back - see ``note``. */
+  read: boolean
+  kind: string | null
+  reason: string
+  evidence: { cell: string; quote: string }[]
+  /** Quotes refused for not being in the cell they named. */
+  discarded: number
+  note: string
+  /** Whether the sheet has the shape the kind's own reader needs. */
+  supported: boolean
+  /** SETTLED filed it on the card it was dropped on; HELD left the card in
+   *  dispute; PROPOSED, AGREES and DISPUTES are a sheet dropped on no card,
+   *  read beside its headings. */
+  outcome: 'SETTLED' | 'HELD' | 'PROPOSED' | 'AGREES' | 'DISPUTES' | 'UNREAD'
+}
+
+export interface SheetColumnReading {
+  kind: string
+  read: boolean
+  accepted: {
+    field: string
+    column: number | null
+    header: string
+    reason: string
+    /** What the check rested on: the rows' sums, the cells' shape, or an
+     *  optional field the sheet does not carry. */
+    basis: 'arithmetic' | 'shape' | 'absent'
+  }[]
+  rejected: { field: string; column: string; why: string }[]
+  unanswered: string[]
+  note: string
 }
 
 /** What the sheet's own columns say about the kind chosen for it - or, on a
@@ -381,7 +425,15 @@ export interface MappingCandidate {
 /** What became of one canonical field on one sheet. */
 export interface FieldBinding {
   field: string
-  resolution: 'MATCHED' | 'PROFILE' | 'CONFIRMED' | 'PROVED' | 'AMBIGUOUS' | 'UNRESOLVED' | 'NOT_NEEDED'
+  resolution:
+    | 'MATCHED'
+    | 'PROFILE'
+    | 'CONFIRMED'
+    | 'PROVED'
+    | 'READ_BY_MODEL'
+    | 'AMBIGUOUS'
+    | 'UNRESOLVED'
+    | 'NOT_NEEDED'
   columnIndex: number | null
   header: string
   confidence: number
@@ -416,6 +468,9 @@ export interface MappingWorkView {
   sheets: SheetMapping[]
   /** How many sheets the mapper settled without asking. */
   settled: number
+  /** Settled sheets whose columns a model placed: its answers are the
+   *  questions' choices, for the auditor to keep or change. Nothing waits. */
+  read: SheetMapping[]
 }
 
 /** One role an auditor may give an account, as the picker lists it. */
