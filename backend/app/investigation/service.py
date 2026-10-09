@@ -25,6 +25,7 @@ from ..domain.documents import (
 from ..domain.legal_basis import reference_for
 from ..domain.money import MaterialityPolicy, quantise
 from ..domain.spreadsheet import SpreadsheetError, checksum, inspect_workbook
+from ..ingest.mapper import Mapping
 from ..models import AuditCase, CaseDocument, Taxpayer
 from ..rules.coverage import DocumentCoverage
 from ..rules.profile import qualifies_for
@@ -412,7 +413,18 @@ def _sheet_out(
         override_reason=sheet.override_reason,
         treatments_apart=shown,
         treatments_apart_more=more,
+        columns_open=_columns_open(sheet),
     )
+
+
+def _columns_open(sheet: PackSheet) -> bool:
+    """Whether the sheet's mapping has a question only the auditor can settle.
+
+    The same test the column panel lists a sheet by, so a card never points at
+    a question the panel is not asking.
+    """
+    mapping = Mapping.from_dict(sheet.mapping or {})
+    return mapping is not None and not mapping.complete
 
 
 def _readiness(available: list[str], has_evidence: bool, unassigned: int = 0, awaiting: int = 0) -> dict:

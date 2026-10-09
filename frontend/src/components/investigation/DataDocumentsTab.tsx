@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
-import { ColumnMapping } from './ColumnMapping'
+import { COLUMN_QUESTIONS, ColumnMapping } from './ColumnMapping'
 import { DocumentPreviewModal } from './DocumentPreviewModal'
 import { humanise, sar } from '../../investigation/display'
 import type {
@@ -787,6 +787,10 @@ function KindPicker({
   )
 }
 
+function showColumnQuestions() {
+  document.getElementById(COLUMN_QUESTIONS)?.scrollIntoView({ behavior: 'smooth' })
+}
+
 function PackCard({
   slot,
   options,
@@ -928,6 +932,20 @@ function PackCard({
               </div>
             ) : null}
             {slot.parseError ? <div className="text-rose-600">{slot.parseError}</div> : null}
+            {/* The error above and the question that clears it were two places
+                on the screen with nothing joining them, and the question sits
+                above the pack - where nobody reading a card looks. */}
+            {slot.sheets.some((sheet) => sheet.columnsOpen) ? (
+              <div>
+                <button
+                  type="button"
+                  onClick={showColumnQuestions}
+                  className="font-medium text-brand-700 hover:underline"
+                >
+                  Answer which column is which
+                </button>
+              </div>
+            ) : null}
             {!slot.analysed ? (
               <div className="text-slate-500">Held on the case. No rules read this type yet.</div>
             ) : null}

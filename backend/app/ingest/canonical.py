@@ -261,6 +261,17 @@ def _ar_of(*heads: str) -> tuple[str, ...]:
     return tuple(found)
 
 
+#: The tax on a line, in the wordings an Arabic register heads it with beside
+#: the bare word: its amount, and its value. The English lists carry "tax
+#: amount", "vat amount" and "vat value"; these are the same three.
+_VAT_AMOUNT_AR: tuple[str, ...] = (
+    "مبلغ الضريبة",
+    "قيمة الضريبة",
+    "مبلغ ضريبة القيمة المضافة",
+    "قيمة ضريبة القيمة المضافة",
+)
+
+
 # --------------------------------------------------------------- sales register
 #: Aliases that mean the same thing on either register, kept together so a
 #: vocabulary learned from one file helps with the other.
@@ -627,6 +638,11 @@ SALES_FIELDS: tuple[CanonicalField, ...] = (
         "sales tax",
         "الضريبة",
         "ضريبة القيمة المضافة",
+        # The English list's other wordings, in Arabic: tax amount, VAT value,
+        # output tax, sales tax. Only the bare word and the full name were here.
+        *_VAT_AMOUNT_AR,
+        "ضريبة المخرجات",
+        "ضريبة المبيعات",
         need=Need.REQUIRED,
         stored_as="vat_charged",
         purpose=(
@@ -807,6 +823,10 @@ PURCHASE_FIELDS: tuple[CanonicalField, ...] = (
         "purchase tax",
         "الضريبة",
         "ضريبة القيمة المضافة",
+        # As on the sales side: tax amount, VAT value, input tax, purchase tax.
+        *_VAT_AMOUNT_AR,
+        "ضريبة المدخلات",
+        "ضريبة المشتريات",
         need=Need.REQUIRED,
         stored_as="vat_charged",
         purpose=(
@@ -1158,6 +1178,15 @@ TRIAL_BALANCE_FIELDS: tuple[CanonicalField, ...] = (
         "اسم الحساب",
         "الاسم",
         "البيان",
+        # The bare words the English list already carries - "account",
+        # "description" - in Arabic. A chart headed رقم الحساب and الحساب, the
+        # account number and the account, had its names column offered to
+        # nothing, and the trial balance stopped at a required field while the
+        # same layout in English bound on its own.
+        "الحساب",
+        "حساب",
+        "الوصف",
+        "وصف",
         need=Need.REQUIRED,
         purpose=(
             "What the taxpayer calls the account. Read with the code to establish what the "

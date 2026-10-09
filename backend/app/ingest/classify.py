@@ -19,7 +19,9 @@ from enum import StrEnum
 
 from ..domain.documents import DocumentKind
 from ..domain.vat_return import BOX_ALIASES
+from .canonical import TABULAR_KINDS
 from .mapping import find_header_row, match_columns, normalise_header
+from .tabular import parse_rows
 from .workbook import read_sheet, sheet_names
 
 #: Above this a detection is acted on; below it the auditor is asked.
@@ -241,17 +243,51 @@ _HEADER_CONCEPTS: dict[DocumentKind, tuple[tuple[str, ...], ...]] = {
 }
 
 #: Which way a register runs. Direction decides output VAT from input VAT, so it
-#: is read from the sheet rather than assumed.
-_DIRECTION_WORDS: dict[DocumentKind, tuple[str, ...]] = {
-    DocumentKind.SALES_REGISTER: ("customer", "client", "buyer", "output vat", "output tax", "sales"),
-    DocumentKind.PURCHASE_REGISTER: (
-        "supplier",
-        "vendor",
-        "input vat",
-        "input tax",
-        "purchase",
-        "expense",
-    ),
+#: is read from the sheet rather than assumed. Each word is kept with what it
+#: names, which is what the reason says.
+#:
+#: In both languages a register is written in. The words were English alone, so
+#: an Arabic register naming its customer read no more as sales than as
+#: purchases: a sales register dropped on the purchase card led by a column's
+#: worth rather than by the word, and was filed on the wrong side of the return
+#: where the same file in English was held. The Arabic is the English list's own
+#: words - customer and client (one word), sales, output tax; supplier and vendor
+#: (one word), purchase and purchases, input tax, expense - and not one more.
+#: The buyer is the one left out: المشتري is the first letters of المشتريات,
+#: purchases, so as a fragment it would read every purchase register as naming
+#: its buyer.
+_DIRECTION_WORDS: dict[DocumentKind, tuple[tuple[str, str], ...]] = {
+    kind: tuple((normalise_header(word), names) for word, names in words)
+    for kind, words in {
+        DocumentKind.SALES_REGISTER: (
+            ("customer", "customer"),
+            ("client", "client"),
+            ("buyer", "buyer"),
+            ("output vat", "output vat"),
+            ("output tax", "output tax"),
+            ("sales", "sales"),
+            ("عميل", "customer"),
+            ("عملاء", "customer"),
+            ("زبون", "customer"),
+            ("زبائن", "customer"),
+            ("مبيعات", "sales"),
+            ("ضريبة المخرجات", "output tax"),
+        ),
+        DocumentKind.PURCHASE_REGISTER: (
+            ("supplier", "supplier"),
+            ("vendor", "vendor"),
+            ("input vat", "input vat"),
+            ("input tax", "input tax"),
+            ("purchase", "purchase"),
+            ("expense", "expense"),
+            ("مورد", "supplier"),
+            ("شراء", "purchase"),
+            ("مشتريات", "purchase"),
+            ("ضريبة المدخلات", "input tax"),
+            ("مصروف", "expense"),
+            ("مصاريف", "expense"),
+        ),
+    }.items()
 }
 
 _REGISTERS = (DocumentKind.SALES_REGISTER, DocumentKind.PURCHASE_REGISTER)
@@ -357,10 +393,18 @@ class SheetClassification:
     #: eventually disagree, and the disagreement would surface as the platform
     #: objecting to a kind it had just proposed itself.
     supports: frozenset[DocumentKind] = frozenset()
+    #: Every kind the sheet scored as, with the reason - the evidence a stated
+    #: kind is judged against on upload, by :func:`judge`, so the upload and
+    #: the later consistency check reach one verdict from one set of scores.
+    scores: tuple[tuple[DocumentKind, float, str], ...] = ()
 
     @property
     def confident(self) -> bool:
         return self.kind is not None and self.confidence >= CONFIDENT
+
+    @property
+    def scored(self) -> dict[DocumentKind, tuple[float, str]]:
+        return {kind: (score, reason) for kind, score, reason in self.scores}
 
 
 def classify_workbook(data: bytes) -> list[SheetClassification]:
@@ -435,8 +479,18 @@ def classify_sheet(name: str, rows: list[list[object]], *, position: int = 0) ->
         header_row = find_header_row(rows, _TRADE_LISTINGS.get(best, best))
     else:
         header_row = _concept_header_row(rows, best)
-    data_rows = max(len(populated) - (0 if header_row is None else header_row + 1), 0)
+    # The rows below the header that carry anything. Counted from the header's
+    # own place in the sheet: subtracting its index from a count that skips
+    # blank rows read a register exported with five empty rows above its
+    # heading as having no lines at all - and a file with no lines is one an
+    # upload will not file, whatever the auditor dropped it on.
+    data_rows = (
+        len(populated)
+        if header_row is None
+        else sum(1 for row in rows[header_row + 1 :] if any(_filled(cell) for cell in row))
+    )
     alternatives = tuple((kind, round(score, 2)) for kind, (score, _) in ranked[1:4] if score > 0.2)
+    every = tuple((kind, round(score, 2), why) for kind, (score, why) in scores.items())
 
     # Two readings the sheet itself does not separate. Naming one would decide
     # output VAT against input VAT on a coin toss, so the auditor is asked.
@@ -457,6 +511,7 @@ def classify_sheet(name: str, rows: list[list[object]], *, position: int = 0) ->
             # what the reason asked them to choose between.
             alternatives=((best, round(confidence, 2)), *alternatives),
             supports=supports,
+            scores=every,
         )
 
     return SheetClassification(
@@ -469,6 +524,7 @@ def classify_sheet(name: str, rows: list[list[object]], *, position: int = 0) ->
         data_rows=data_rows,
         alternatives=alternatives,
         supports=supports,
+        scores=every,
     )
 
 
@@ -799,15 +855,28 @@ def _register_score(
 
     headers = " ".join(normalise_header(cell) for cell in rows[header_row])
     haystack = f"{headers} {title}"
-    own = [w for w in _DIRECTION_WORDS[kind] if w in haystack]
+    own = [(word, names) for word, names in _DIRECTION_WORDS[kind] if word in haystack]
     sales = kind is DocumentKind.SALES_REGISTER
     other = DocumentKind.PURCHASE_REGISTER if sales else DocumentKind.SALES_REGISTER
-    against = [w for w in _DIRECTION_WORDS[other] if w in haystack]
+    against = [word for word, _ in _DIRECTION_WORDS[other] if word in haystack]
     score += 0.12 * len(own) - 0.12 * len(against)
 
     reason = f"{len(strong)} invoice column(s) matched"
     if own:
-        reason += f", and the sheet names the {own[0]}"
+        word, names = own[0]
+        reason += f", and the sheet names the {names}"
+        # Quoted where the word is not the one the reason uses, so an Arabic
+        # heading is shown as written rather than as a fragment of it.
+        heading = next(
+            (
+                str(cell).strip()
+                for cell in rows[header_row]
+                if cell is not None and word in normalise_header(cell)
+            ),
+            None,
+        )
+        if heading and word != names:
+            reason += f" ({heading})"
     return max(min(score, 0.98), 0.0), reason, header_row
 
 
@@ -963,10 +1032,85 @@ def check_consistency(name: str, rows: list[list[object]], stated: DocumentKind)
         )
 
     scores = _score_sheet(name, rows)
-    own_score, own_reason = scores.get(stated, (0.0, ""))
+    report = judge(scores, stated)
+    if report.verdict is Consistency.UNSUPPORTED:
+        return read_by_its_columns(name, rows, scores, stated) or report
+    return report
+
+
+def read_by_its_columns(
+    name: str,
+    rows: list[list[object]],
+    scores: dict[DocumentKind, tuple[float, str]],
+    stated: DocumentKind,
+) -> ConsistencyReport | None:
+    """A stated kind the headings could not place, read by its own parser instead.
+
+    The vocabulary's job is telling unknown files apart, so it scores only the
+    words a kind carries and others do not. A deposits listing headed "the
+    amount" and "the description" names nothing that is only ever on a
+    statement, and the vocabulary is rightly silent about it - while the
+    statement's parser, which reads exactly those two headings, reads it. Where
+    somebody has said what the sheet is, nothing else reads it as anything, and
+    the stated kind's parser binds its required columns and finds lines, that
+    is evidence for the claim, and the report says it was read by its columns
+    rather than recognised by its headings.
+
+    None where any of the three fails: the sheet stays unsupported. A sheet that
+    reads as some other kind, however weakly, is still the auditor's to answer,
+    and a return is a form rather than a table, recognised by its boxes or not
+    at all.
+    """
+    if stated not in TABULAR_KINDS:
+        return None
+    if any(score >= SUPPORTED and not compatible(stated, kind) for kind, (score, _) in scores.items()):
+        return None
+    table = parse_rows(rows, stated, sheet_name=name)
+    if not table.ok or not table.rows:
+        return None
+    return ConsistencyReport(
+        Consistency.CONSISTENT,
+        stated,
+        (
+            f"Its headings name nothing only a {_name(stated)} carries, and its columns read as "
+            f"one: {len(table.rows)} line(s) under the columns a {_name(stated)} needs."
+        ),
+    )
+
+
+def judge(scores: dict[DocumentKind, tuple[float, str]], stated: DocumentKind) -> ConsistencyReport:
+    """Whether a sheet's scores support the kind somebody said it is.
+
+    The judgement itself, apart from reading the sheet, so the two places a
+    stated kind is tested reach it from the same scores: here, when an auditor
+    confirms a kind, and on upload, when a file is dropped on a card. They used
+    to apply different rules. The upload held a sheet wherever the detection
+    was confident about anything else, with no margin - so a purchase register
+    whose supplier column the taxpayer's system heads "customer name" scored
+    0.66 as sales against 0.60 as purchases, and was refused on the card it was
+    dropped on, while this check, which knows that two registers share every
+    invoice column and a small lead means nothing, would have passed it.
+
+    A listing and the register it filters are one shape: a reading of either
+    is a reading of both, and never an objection to the other.
+    """
+    if stated not in VERIFIABLE:
+        return ConsistencyReport(
+            Consistency.UNVERIFIED,
+            stated,
+            f"There is no expected column layout for {_name(stated)}, so nothing was checked.",
+        )
+    partners = {kind for pair in _SAME_SHAPE if stated in pair for kind in pair}
+    own_score, own_reason = max(
+        (scores.get(kind, (0.0, "")) for kind in (stated, *partners)), key=lambda entry: entry[0]
+    )
 
     others = sorted(
-        ((kind, score, reason) for kind, (score, reason) in scores.items() if kind is not stated),
+        (
+            (kind, score, reason)
+            for kind, (score, reason) in scores.items()
+            if kind is not stated and kind not in partners
+        ),
         key=lambda entry: entry[1],
         reverse=True,
     )

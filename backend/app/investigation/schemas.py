@@ -219,6 +219,11 @@ class PackSheetOut(Model):
     treatments_apart: list[str] = []
     #: How many more there were than are named.
     treatments_apart_more: int = 0
+    #: A column this sheet needs is waiting on the auditor - a field the
+    #: mapper could not bind, or bound two ways. The card says so and points at
+    #: the question, because the sheet's error and the panel that clears it
+    #: are otherwise two places on the screen with nothing joining them.
+    columns_open: bool = False
 
 
 class ReturnBoxOut(Model):

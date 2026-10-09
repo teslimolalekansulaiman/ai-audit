@@ -39,8 +39,8 @@ from app.ingest.classify import (
     check_consistency,
     classify_sheet,
     classify_workbook,
-    compatible,
 )
+from app.investigation.ingestion import _against_the_card
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -78,10 +78,14 @@ BANK_ROWS = [
 
 
 def _held(data: bytes, stated: DocumentKind) -> bool:
-    """Whether the upload path would hold this sheet rather than file it."""
+    """Whether the upload path holds this sheet rather than filing it.
+
+    Asked of the upload's own judgement rather than of a copy of its rule. The
+    copy kept the rule the upload used to apply after the upload stopped
+    applying it, and went on passing.
+    """
     found = classify_workbook(data)[0]
-    contradicted = found.confident and not compatible(stated, found.kind)
-    unsupported = stated in VERIFIABLE and stated not in found.supports
+    contradicted, unsupported, _ = _against_the_card(data, found, stated)
     return contradicted or unsupported
 
 

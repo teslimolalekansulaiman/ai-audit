@@ -48,6 +48,8 @@ export interface PackSheet {
   /** Treatments only this sheet carries, where it shares none with the other
    *  sheets read into the same population. Says so; says nothing of what it is. */
   treatmentsApart: string[]; treatmentsApartMore: number
+  /** A column this sheet needs is waiting on the auditor's answer. */
+  columnsOpen: boolean
 }
 
 /** What the sheet's own columns say about the kind chosen for it. */

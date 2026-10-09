@@ -21,6 +21,9 @@ import { count, documentLabel, humanise } from '../../investigation/display'
 import type { FieldBinding, MappingWorkView, SheetMapping } from '../../investigation/types'
 import { Chip, Notice, Panel } from './primitives'
 
+/** Where the column questions are on the page, for a card that points at them. */
+export const COLUMN_QUESTIONS = 'column-questions'
+
 export function ColumnMapping({ caseId, onSettled }: { caseId: string; onSettled?: () => void }) {
   const [view, setView] = useState<MappingWorkView | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -63,47 +66,51 @@ export function ColumnMapping({ caseId, onSettled }: { caseId: string; onSettled
   if (view === null || view.sheets.length === 0) return null
 
   return (
-    <Panel
-      title="Confirm which column is which"
-      subtitle={
-        view.settled > 0
-          ? `${count(view.sheets.length)} sheet(s) need an answer; ${count(view.settled)} mapped on their own.`
-          : `${count(view.sheets.length)} sheet(s) need an answer before their data can be analysed.`
-      }
-    >
-      <div className="space-y-4 px-5 py-4">
-        <p className="text-xs leading-relaxed text-slate-600">
-          Nothing is analysed on a guessed column. Each answer is remembered against this file&apos;s
-          header row, so the same export will not be asked about again - and one whose columns have
-          moved will be.
-        </p>
-        {/*
-          Two readings, and nothing here decides between them: a layout belongs to
-          an export rather than to a taxpayer, so a stored one may be a different
-          firm's file entirely. Saying "a column has moved" would be inventing the
-          more alarming of the two. The fact is stated and the auditor decides.
-        */}
-        {moved.length > 0 ? (
-          <Notice tone="warn">
-            {count(moved.length)} of these sheet(s) are a document type whose layout has been
-            confirmed before, and their header rows match none of those. Either this is a
-            different export, or a column has been renamed, inserted or reordered since - worth
-            reading the headers against what you expect before answering.
-          </Notice>
-        ) : null}
-        {view.sheets.map((sheet) => (
-          <SheetCard
-            key={sheet.sheetId}
-            caseId={caseId}
-            sheet={sheet}
-            onSettled={() => {
-              reload()
-              onSettled?.()
-            }}
-          />
-        ))}
-      </div>
-    </Panel>
+    // A document's card points here when its error is a column only the
+    // auditor can name, so the question has an address.
+    <div id={COLUMN_QUESTIONS} className="scroll-mt-4">
+      <Panel
+        title="Confirm which column is which"
+        subtitle={
+          view.settled > 0
+            ? `${count(view.sheets.length)} sheet(s) need an answer; ${count(view.settled)} mapped on their own.`
+            : `${count(view.sheets.length)} sheet(s) need an answer before their data can be analysed.`
+        }
+      >
+        <div className="space-y-4 px-5 py-4">
+          <p className="text-xs leading-relaxed text-slate-600">
+            Nothing is analysed on a guessed column. Each answer is remembered against this file&apos;s
+            header row, so the same export will not be asked about again - and one whose columns have
+            moved will be.
+          </p>
+          {/*
+            Two readings, and nothing here decides between them: a layout belongs to
+            an export rather than to a taxpayer, so a stored one may be a different
+            firm's file entirely. Saying "a column has moved" would be inventing the
+            more alarming of the two. The fact is stated and the auditor decides.
+          */}
+          {moved.length > 0 ? (
+            <Notice tone="warn">
+              {count(moved.length)} of these sheet(s) are a document type whose layout has been
+              confirmed before, and their header rows match none of those. Either this is a
+              different export, or a column has been renamed, inserted or reordered since - worth
+              reading the headers against what you expect before answering.
+            </Notice>
+          ) : null}
+          {view.sheets.map((sheet) => (
+            <SheetCard
+              key={sheet.sheetId}
+              caseId={caseId}
+              sheet={sheet}
+              onSettled={() => {
+                reload()
+                onSettled?.()
+              }}
+            />
+          ))}
+        </div>
+      </Panel>
+    </div>
   )
 }
 

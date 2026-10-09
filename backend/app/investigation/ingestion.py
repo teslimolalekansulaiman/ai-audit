@@ -26,11 +26,14 @@ from ..domain.documents import DocumentKind, ValidationStatus
 from ..domain.money import money, quantise, total
 from ..ingest import (
     VERIFIABLE,
+    Consistency,
     classify_workbook,
     compatible,
+    judge,
     parse_customs_register,
     parse_register,
     parse_vat_return,
+    read_by_its_columns,
 )
 from ..ingest.statements import parse_bank_statement, parse_trial_balance
 from ..ingest.workbook import read_sheet
@@ -224,6 +227,66 @@ def _alternatives(found, stated_kind: DocumentKind | None) -> list[dict]:
     return options
 
 
+def _against_the_card(data: bytes, found, stated_kind: DocumentKind) -> tuple[bool, bool, str]:
+    """Whether a sheet dropped on a card is that kind: (contradicted, unsupported, why).
+
+    The judgement the consistency check applies when a kind is confirmed later -
+    :func:`app.ingest.judge` on the scores the detection already produced, then
+    :func:`app.ingest.read_by_its_columns` where the headings placed nothing - so
+    the card a file is dropped on and the confirmation cannot disagree about one
+    sheet. They used to: the upload held a sheet wherever the detection was
+    confident about anything else, with no margin, and held one the headings
+    could not place even where the kind's own parser read it.
+
+    A kind with no expected layout is checked the way it always was: only a
+    confident reading of something else holds it.
+    """
+    if stated_kind not in VERIFIABLE:
+        if found.confident and not compatible(stated_kind, found.kind):
+            return (
+                True,
+                False,
+                f"Filed as {_name(stated_kind)}, but reads as a {_name(found.kind)}: "
+                f"{found.reason}. Choose which it is.",
+            )
+        return False, False, found.reason
+
+    report = judge(found.scored, stated_kind)
+    by_its_columns = None
+    if report.verdict is Consistency.UNSUPPORTED:
+        _, rows = read_sheet(data, found.sheet_name)
+        by_its_columns = read_by_its_columns(found.sheet_name, rows, found.scored, stated_kind)
+        report = by_its_columns or report
+
+    if report.verdict is Consistency.CONTRADICTED:
+        other = found.scored.get(report.suggests, (0.0, ""))[1]
+        return (
+            True,
+            False,
+            f"Filed as {_name(stated_kind)}, but reads as a {_name(report.suggests)}: {other}. "
+            "Choose which it is.",
+        )
+    if report.verdict is Consistency.UNSUPPORTED:
+        return (
+            False,
+            True,
+            f"Filed as {_name(stated_kind)}, but nothing in this sheet's columns says it is one. "
+            f"{found.reason or 'No expected column matched.'}",
+        )
+    if by_its_columns is not None:
+        return False, False, f"Filed as {_name(stated_kind)}. {by_its_columns.reason}"
+    # Filed as stated. Where the detection also reads it as something else,
+    # that is said beside it rather than acted on: the auditor chose the card.
+    if found.kind is not None and not compatible(stated_kind, found.kind):
+        return (
+            False,
+            False,
+            f"Filed as {_name(stated_kind)}. Its headings read nearly as well as a "
+            f"{_name(found.kind)} ({found.reason}) - change it if that is what it is.",
+        )
+    return False, False, found.reason
+
+
 async def attach_document(
     session: AsyncSession, document: CaseDocument, *, stated_kind: DocumentKind | None = None
 ) -> list[PackSheet]:
@@ -269,19 +332,8 @@ async def attach_document(
         assigned: DocumentKind | None
         reason = found.reason
         if stated_kind is not None:
-            contradicted = found.confident and not compatible(stated_kind, found.kind)
-            unsupported = stated_kind in VERIFIABLE and stated_kind not in found.supports
+            contradicted, unsupported, reason = _against_the_card(document.data, found, stated_kind)
             assigned = None if (contradicted or unsupported) else (stated_kind if found.data_rows else None)
-            if contradicted:
-                reason = (
-                    f"Filed as {_name(stated_kind)}, but reads as a {_name(found.kind)}: "
-                    f"{found.reason}. Choose which it is."
-                )
-            elif unsupported:
-                reason = (
-                    f"Filed as {_name(stated_kind)}, but nothing in this sheet's columns says "
-                    f"it is one. {found.reason or 'No expected column matched.'}"
-                )
         else:
             assigned = found.kind if found.confident else None
 
