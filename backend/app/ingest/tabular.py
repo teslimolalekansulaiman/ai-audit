@@ -58,6 +58,11 @@ _FALSE = {"n", "no", "false", "0", "non-recoverable", "blocked", "not claimed", 
 class SkippedRow:
     row_number: int
     reason: str
+    #: What the row was, where that is a fact rather than prose: "heading" for
+    #: a trial balance line that is the checked sum of the accounts beneath it.
+    #: A screen counts those apart from totals and notes, because a chart's
+    #: group headings are accounts the file lists, not lines it failed to read.
+    kind: str = ""
 
 
 @dataclass(slots=True)

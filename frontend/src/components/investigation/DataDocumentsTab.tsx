@@ -1,10 +1,10 @@
-import { useRef, useState } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { investigationApi } from '../../investigation/api'
 import { COLUMN_QUESTIONS, ColumnMapping } from './ColumnMapping'
 import { DocumentPreviewModal } from './DocumentPreviewModal'
 import { humanise, sar } from '../../investigation/display'
 import type {
-  DocumentKindOption, InvestigationSummary, PackSheet, PackSlot, SheetDetection,
+  DocumentKindOption, InvestigationSummary, LedgerTier, PackSheet, PackSlot, SheetDetection,
 } from '../../investigation/types'
 import { ApiError } from '../../lib/api'
 import { CloseIcon, EyeIcon, TrashIcon, UploadIcon } from '../Icons'
@@ -148,6 +148,21 @@ export function DataDocumentsTab({
   }
 
   const hasRounds = summary.rounds.length > 0
+  // The question an objection asks, under the sheet it objects to. It used to
+  // sit at the top of the tab, out of sight of the sheet whose type had just
+  // been chosen - so choosing a type for a held sheet looked like it did
+  // nothing, and the sheet stayed held.
+  const overrideFor = (sheetId: string): ReactNode =>
+    challenged?.sheetId === sheetId ? (
+      <OverrideRequired
+        challenge={challenged}
+        busy={busy === challenged.sheetId}
+        onCancel={() => setChallenged(null)}
+        onConfirm={(overrideReason) =>
+          assign(challenged.sheetId, { documentKind: challenged.documentKind, overrideReason })
+        }
+      />
+    ) : null
   // Kinds with nothing attached stay out of the way unless the pack pins them:
   // the three the arithmetic needs, and both directions of the customs
   // register. A slot that only appears once a file has been dropped on it is
@@ -262,17 +277,6 @@ export function DataDocumentsTab({
       */}
       <ColumnMapping caseId={caseId} onSettled={onRefresh} />
 
-      {challenged ? (
-        <OverrideRequired
-          challenge={challenged}
-          busy={busy === challenged.sheetId}
-          onCancel={() => setChallenged(null)}
-          onConfirm={(overrideReason) =>
-            assign(challenged.sheetId, { documentKind: challenged.documentKind, overrideReason })
-          }
-        />
-      ) : null}
-
       {error ? <StateNotice tone="error" title="Upload problem" message={error} /> : null}
 
       {rejections.length > 0 ? (
@@ -334,6 +338,7 @@ export function DataDocumentsTab({
             onAssign={assign}
             onDetach={detach}
             onView={setViewing}
+            overrideFor={overrideFor}
           />
         ) : null}
 
@@ -348,11 +353,61 @@ export function DataDocumentsTab({
               onAssign={assign}
               onDetach={detach}
               onView={setViewing}
+              overrideFor={overrideFor}
             />
           ))}
         </div>
       </section>
     </div>
+  )
+}
+
+/**
+ * A trial balance's pairs of columns, each named.
+ *
+ * A debit and a credit total mean nothing until it is said which pair they are,
+ * and a trial balance may carry three: the balance the period opened on, the
+ * movement in it, and the balance it closed on. The card showed one unnamed
+ * pair - the closing one, where there was one - so a file with three read as a
+ * single debit and credit for no stated reason. Each pair is shown with whether
+ * its sides agree, which is what a trial balance is read for first.
+ */
+function LedgerTiers({ tiers }: { tiers: LedgerTier[] }) {
+  const cents = (value: string) => Math.round(Number(value) * 100)
+  const apart = tiers.filter((tier) => cents(tier.debit) !== cents(tier.credit))
+  return (
+    <>
+      <div className="flex items-baseline justify-between gap-2 border-b border-slate-100 pb-1">
+        <span className="min-w-0" aria-hidden="true" />
+        <span className="flex shrink-0 items-baseline gap-3">
+          <span className={RETURN_COLUMN}>Debit</span>
+          <span className={RETURN_COLUMN}>Credit</span>
+        </span>
+      </div>
+      {tiers.map((tier) => (
+        <div key={tier.tier} className="flex items-baseline justify-between gap-2">
+          <span className="min-w-0 text-slate-500">{tier.label}</span>
+          <span className="flex shrink-0 items-baseline gap-3">
+            <span className="w-[104px] text-right">
+              <Figure value={sar(tier.debit)} className="text-xs" />
+            </span>
+            <span className="w-[104px] text-right">
+              <Figure value={sar(tier.credit)} className="text-xs" />
+            </span>
+          </span>
+        </div>
+      ))}
+      {apart.length === 0 ? (
+        <div className="text-slate-500">Debits equal credits in each.</div>
+      ) : (
+        apart.map((tier) => (
+          <div key={tier.tier} className="text-amber-700">
+            {tier.label}: debits and credits differ by{' '}
+            {sar(Math.abs(cents(tier.debit) - cents(tier.credit)) / 100)}
+          </div>
+        ))
+      )}
+    </>
   )
 }
 
@@ -566,7 +621,12 @@ function AwaitingConfirmation({
   busy: boolean
   onConfirmAll: () => void
 }) {
-  const named = sheets.filter((sheet) => sheet.documentKind ?? sheet.detectedKind)
+  // A sheet held against the card it was dropped on is a disagreement between
+  // the auditor and the reading. Accepting the reading in bulk would settle it
+  // against the auditor without asking, so it is left for its own decision.
+  const named = sheets.filter(
+    (sheet) => (sheet.documentKind ?? sheet.detectedKind) && heldAgainst(sheet) === null,
+  )
   return (
     <section className="rounded-xl border border-amber-300 bg-amber-50 px-5 py-4" role="status">
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -625,6 +685,9 @@ function OverrideRequired({
       </label>
       <textarea
         id="override-reason"
+        // It appears because a type was just chosen, so the next thing typed
+        // is the answer to it.
+        autoFocus
         rows={2}
         value={reason}
         onChange={(event) => setReason(event.target.value)}
@@ -656,6 +719,7 @@ function UnassignedSheets({
   onAssign,
   onDetach,
   onView,
+  overrideFor,
 }: {
   sheets: PackSheet[]
   options: DocumentKindOption[]
@@ -666,7 +730,9 @@ function UnassignedSheets({
   ) => void
   onDetach: (documentId: string) => void
   onView: (documentId: string) => void
+  overrideFor: (sheetId: string) => ReactNode
 }) {
+  const labelOf = (kind: string) => options.find((option) => option.value === kind)?.label ?? humanise(kind)
   return (
     <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3">
       <p className="text-sm font-semibold text-amber-900">
@@ -728,11 +794,48 @@ function UnassignedSheets({
                 </button>
               </div>
             </div>
+            {/* The question the hold is asking, as the two answers it has: the
+                card the file was dropped on, and what its columns read as. */}
+            {(() => {
+              const against = heldAgainst(sheet)
+              if (against === null) return null
+              return (
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={busy === sheet.id}
+                    onClick={() => onAssign(sheet.id, { documentKind: against.stated })}
+                    className="btn-secondary text-xs"
+                  >
+                    File as {labelOf(against.stated)} - where you dropped it
+                  </button>
+                  {against.suggests ? (
+                    <button
+                      type="button"
+                      disabled={busy === sheet.id}
+                      onClick={() => onAssign(sheet.id, { documentKind: against.suggests ?? '' })}
+                      className="btn-ghost text-xs"
+                    >
+                      File as {labelOf(against.suggests)} - what its columns read as
+                    </button>
+                  ) : null}
+                </div>
+              )
+            })()}
+            {overrideFor(sheet.id) ? <div className="mt-2">{overrideFor(sheet.id)}</div> : null}
           </li>
         ))}
       </ul>
     </div>
   )
+}
+
+/** The card a held sheet was dropped on, and what it reads as instead - or null. */
+function heldAgainst(sheet: PackSheet): { stated: string; suggests: string | null } | null {
+  if (sheet.confirmed || !('stated' in sheet.consistency)) return null
+  const { verdict, stated, suggests } = sheet.consistency
+  if (verdict !== 'CONTRADICTED' && verdict !== 'UNSUPPORTED') return null
+  return { stated, suggests }
 }
 
 /** The kinds a sheet can be. Candidates the engine weighed come first. */
@@ -799,6 +902,7 @@ function PackCard({
   onAssign,
   onDetach,
   onView,
+  overrideFor,
 }: {
   slot: PackSlot
   options: DocumentKindOption[]
@@ -810,6 +914,7 @@ function PackCard({
   ) => void
   onDetach: (documentId: string) => void
   onView: (documentId: string) => void
+  overrideFor: (sheetId: string) => ReactNode
 }) {
   const inputRef = useRef<HTMLInputElement>(null)
   const [dragging, setDragging] = useState(false)
@@ -855,6 +960,18 @@ function PackCard({
             {slot.invoiceCount !== null ? (
               <div className="text-slate-500">
                 {slot.invoiceCount.toLocaleString('en-GB')} {rowNoun(slot.documentKind)}
+                {slot.headingRows > 0 ? ' at the lowest level of the chart' : ''}
+              </div>
+            ) : null}
+            {/* A chart listed at every level carries its group headings as
+                rows of their own. They are accounts the file lists, not lines
+                it failed to read, so they are counted apart from totals and
+                notes - and said to have been checked, because a heading is
+                only set aside where it equals what sits under it. */}
+            {slot.headingRows > 0 ? (
+              <div className="text-slate-500">
+                {slot.headingRows} group heading{slot.headingRows === 1 ? '' : 's'} - each equals the
+                sum of the accounts under it, so it is not counted again
               </div>
             ) : null}
             {/* A return is reported by its own boxes rather than by one value
@@ -894,6 +1011,8 @@ function PackCard({
                   </div>
                 ))}
               </>
+            ) : slot.ledgerTiers.length > 0 ? (
+              <LedgerTiers tiers={slot.ledgerTiers} />
             ) : (
               <>
                 {figuresFor(slot).map((figure) => (
@@ -913,7 +1032,9 @@ function PackCard({
                 file rather than the taxpayer: what the schema expected and this
                 export did not carry, and what it carried that nothing reads. */}
             {slot.missingFields.length > 0 ? (
-              <div className="text-amber-700">Not in this file: {slot.missingFields.join(', ')}</div>
+              <div className="text-amber-700">
+                Not in this file: {slot.missingFields.map((field) => field.replace(/_/g, ' ')).join(', ')}
+              </div>
             ) : null}
             {/* The headings below are the file's own and may run right to left,
                 so each is isolated from the English around it. */}
@@ -1019,6 +1140,7 @@ function PackCard({
                     is read into one population with them; if it is a listing of its own, choose that type.
                   </p>
                 ) : null}
+                {overrideFor(sheet.id) ? <div className="mt-2">{overrideFor(sheet.id)}</div> : null}
               </li>
             ))}
           </ul>

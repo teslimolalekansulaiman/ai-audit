@@ -321,6 +321,7 @@ def parse_trial_balance(
             f"The total of account(s) {', '.join(codes)} beneath it on this sheet - an export "
             "listing every level of the chart. Read through those accounts rather than counted "
             "a second time.",
+            kind="heading",
         )
         for row, codes in sorted(summed.items())
     ]

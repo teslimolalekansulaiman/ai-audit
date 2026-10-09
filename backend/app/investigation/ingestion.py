@@ -18,6 +18,7 @@ import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
+from typing import NamedTuple
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -227,8 +228,22 @@ def _alternatives(found, stated_kind: DocumentKind | None) -> list[dict]:
     return options
 
 
-def _against_the_card(data: bytes, found, stated_kind: DocumentKind) -> tuple[bool, bool, str]:
-    """Whether a sheet dropped on a card is that kind: (contradicted, unsupported, why).
+class CardVerdict(NamedTuple):
+    """What a sheet dropped on a card was found to be, against the card."""
+
+    contradicted: bool
+    unsupported: bool
+    reason: str
+    #: What the sheet reads as instead, where it is contradicted.
+    suggests: DocumentKind | None = None
+
+    @property
+    def held(self) -> bool:
+        return self.contradicted or self.unsupported
+
+
+def _against_the_card(data: bytes, found, stated_kind: DocumentKind) -> CardVerdict:
+    """Whether a sheet dropped on a card is that kind: (contradicted, unsupported, why, instead).
 
     The judgement the consistency check applies when a kind is confirmed later -
     :func:`app.ingest.judge` on the scores the detection already produced, then
@@ -243,13 +258,14 @@ def _against_the_card(data: bytes, found, stated_kind: DocumentKind) -> tuple[bo
     """
     if stated_kind not in VERIFIABLE:
         if found.confident and not compatible(stated_kind, found.kind):
-            return (
+            return CardVerdict(
                 True,
                 False,
                 f"Filed as {_name(stated_kind)}, but reads as a {_name(found.kind)}: "
                 f"{found.reason}. Choose which it is.",
+                found.kind,
             )
-        return False, False, found.reason
+        return CardVerdict(False, False, found.reason)
 
     report = judge(found.scored, stated_kind)
     by_its_columns = None
@@ -260,31 +276,32 @@ def _against_the_card(data: bytes, found, stated_kind: DocumentKind) -> tuple[bo
 
     if report.verdict is Consistency.CONTRADICTED:
         other = found.scored.get(report.suggests, (0.0, ""))[1]
-        return (
+        return CardVerdict(
             True,
             False,
             f"Filed as {_name(stated_kind)}, but reads as a {_name(report.suggests)}: {other}. "
             "Choose which it is.",
+            report.suggests,
         )
     if report.verdict is Consistency.UNSUPPORTED:
-        return (
+        return CardVerdict(
             False,
             True,
             f"Filed as {_name(stated_kind)}, but nothing in this sheet's columns says it is one. "
             f"{found.reason or 'No expected column matched.'}",
         )
     if by_its_columns is not None:
-        return False, False, f"Filed as {_name(stated_kind)}. {by_its_columns.reason}"
+        return CardVerdict(False, False, f"Filed as {_name(stated_kind)}. {by_its_columns.reason}")
     # Filed as stated. Where the detection also reads it as something else,
     # that is said beside it rather than acted on: the auditor chose the card.
     if found.kind is not None and not compatible(stated_kind, found.kind):
-        return (
+        return CardVerdict(
             False,
             False,
             f"Filed as {_name(stated_kind)}. Its headings read nearly as well as a "
             f"{_name(found.kind)} ({found.reason}) - change it if that is what it is.",
         )
-    return False, False, found.reason
+    return CardVerdict(False, False, found.reason)
 
 
 async def attach_document(
@@ -331,9 +348,25 @@ async def attach_document(
     for found in classifications:
         assigned: DocumentKind | None
         reason = found.reason
+        # A sheet held against the card it was dropped on keeps which card that
+        # was. The auditor said one thing and the sheet reads as another, and
+        # that is theirs to settle: the bulk accept of detected kinds would
+        # otherwise settle it for them, filing a purchase register as the
+        # sales register its headings read as - the very error the hold is for.
+        held_against: dict = {}
         if stated_kind is not None:
-            contradicted, unsupported, reason = _against_the_card(document.data, found, stated_kind)
-            assigned = None if (contradicted or unsupported) else (stated_kind if found.data_rows else None)
+            verdict = _against_the_card(document.data, found, stated_kind)
+            reason = verdict.reason
+            assigned = None if verdict.held else (stated_kind if found.data_rows else None)
+            if verdict.held:
+                held_against = {
+                    "verdict": (
+                        Consistency.CONTRADICTED if verdict.contradicted else Consistency.UNSUPPORTED
+                    ).value,
+                    "stated": stated_kind.value,
+                    "reason": verdict.reason,
+                    "suggests": verdict.suggests.value if verdict.suggests else None,
+                }
         else:
             assigned = found.kind if found.confident else None
 
@@ -353,6 +386,7 @@ async def attach_document(
             data_rows=found.data_rows,
             confirmed_at=datetime.now(UTC) if stated else None,
             confirmed_by="Auditor" if stated else "",
+            consistency=held_against,
         )
         session.add(sheet)
         sheets.append(sheet)
@@ -978,7 +1012,10 @@ async def _ingest_trial_balance(
         for header in parsed.unmapped_columns:
             if header not in unmapped:
                 unmapped.append(header)
-        skipped.extend({"row": s.row_number, "reason": s.reason, "source": label} for s in parsed.skipped)
+        skipped.extend(
+            {"row": s.row_number, "reason": s.reason, "source": label, **({"kind": s.kind} if s.kind else {})}
+            for s in parsed.skipped
+        )
 
         for account in parsed.accounts:
             raw = dict(account.raw)

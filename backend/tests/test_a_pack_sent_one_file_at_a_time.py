@@ -39,7 +39,7 @@ from app.ingest.classify import (
     read_by_its_columns,
 )
 from app.ingest.mapper import map_headers
-from app.investigation.ingestion import _against_the_card
+from app.investigation.ingestion import CardVerdict, _against_the_card
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -106,15 +106,14 @@ def book(rows: list[list], tab: str = "Sheet1") -> bytes:
     return buffer.getvalue()
 
 
-def on_the_card(rows: list[list], stated: DocumentKind) -> tuple[bool, bool, str]:
-    """What the upload makes of a sheet dropped on a card: (contradicted, unsupported, why)."""
+def on_the_card(rows: list[list], stated: DocumentKind) -> CardVerdict:
+    """What the upload makes of a sheet dropped on a card."""
     data = book(rows)
     return _against_the_card(data, classify_workbook(data)[0], stated)
 
 
 def held(rows: list[list], stated: DocumentKind) -> bool:
-    contradicted, unsupported, _ = on_the_card(rows, stated)
-    return contradicted or unsupported
+    return on_the_card(rows, stated).held
 
 
 class TestTheLinesUnderAHeadingWrittenFurtherDown:
@@ -228,16 +227,15 @@ class TestWhichWayARegisterRunsInEitherLanguage:
 
     def test_the_reason_quotes_the_heading_it_read(self):
         """Not "names the عميل": what the word names, and the heading as written."""
-        contradicted, _, reason = on_the_card(
-            register(REGISTER_AR, "اسم العميل"), DocumentKind.PURCHASE_REGISTER
-        )
+        verdict = on_the_card(register(REGISTER_AR, "اسم العميل"), DocumentKind.PURCHASE_REGISTER)
 
-        assert contradicted
-        assert "names the customer (اسم العميل)" in reason
-        assert "Choose which it is" in reason
+        assert verdict.contradicted
+        assert verdict.suggests is DocumentKind.SALES_REGISTER
+        assert "names the customer (اسم العميل)" in verdict.reason
+        assert "Choose which it is" in verdict.reason
 
     def test_an_english_heading_is_not_quoted_back(self):
-        _, _, reason = on_the_card(register(REGISTER_EN, "Customer Name"), DocumentKind.PURCHASE_REGISTER)
+        reason = on_the_card(register(REGISTER_EN, "Customer Name"), DocumentKind.PURCHASE_REGISTER).reason
 
         assert "names the customer" in reason
         assert "(Customer Name)" not in reason
@@ -265,9 +263,10 @@ class TestAListingTheHeadingsCannotPlace:
 
     @pytest.mark.parametrize("rows", [DEPOSITS_AR, DEPOSITS_EN], ids=["arabic", "english"])
     def test_on_the_statement_card_it_is_read_by_its_columns(self, rows):
-        contradicted, unsupported, reason = on_the_card(rows, DocumentKind.BANK_STATEMENT)
+        verdict = on_the_card(rows, DocumentKind.BANK_STATEMENT)
+        reason = verdict.reason
 
-        assert not contradicted and not unsupported
+        assert not verdict.held
         assert reason.startswith("Filed as bank statement.")
         assert "its columns read as one" in reason
         assert "3 line(s)" in reason, "the total on the last line is not a deposit"

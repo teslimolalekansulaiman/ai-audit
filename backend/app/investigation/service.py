@@ -98,6 +98,7 @@ from .models import (
     InvestigationEvent,
     InvestigationOutcome,
     InvestigationRound,
+    LedgerAccount,
     PackSheet,
     ProbeResult,
     RecommendationIssue,
@@ -253,6 +254,13 @@ async def summary(session: AsyncSession, case_id: uuid.UUID) -> S.InvestigationS
                 for key in _RETURN_HEADLINE_BOXES
                 if key in by_key
             ]
+        ledger_tiers = (
+            await _ledger_tiers(session, dataset.id)
+            if kind is DocumentKind.TRIAL_BALANCE and dataset is not None
+            else []
+        )
+        skipped = list(dataset.skipped_rows or []) if dataset else []
+        headings = sum(1 for entry in skipped if isinstance(entry, dict) and entry.get("kind") == "heading")
         # The slot is as healthy as its unhealthiest sheet.
         statuses = [document.validation_status for _, document in held]
         status = (
@@ -295,7 +303,9 @@ async def summary(session: AsyncSession, case_id: uuid.UUID) -> S.InvestigationS
                 total_gross=dataset.total_gross if dataset else None,
                 missing_fields=list(dataset.missing_fields or []) if dataset else [],
                 unmapped_columns=list(dataset.unmapped_columns or []) if dataset else [],
-                skipped_rows=len(dataset.skipped_rows or []) if dataset else 0,
+                skipped_rows=len(skipped) - headings,
+                heading_rows=headings,
+                ledger_tiers=ledger_tiers,
                 mapping_confidence=mappings,
                 return_boxes=return_boxes,
             )
@@ -378,6 +388,38 @@ def _pending_round_out(found: pending_round.Pending) -> S.PendingRound:
         ],
         more=len(found.changes) - len(shown),
     )
+
+
+#: A trial balance's pairs of columns, as the card names them.
+_TIERS = (
+    ("opening", "Opening balance", "opening_debit", "opening_credit"),
+    ("movement", "Movement in the period", "period_debit", "period_credit"),
+    ("closing", "Closing balance", "closing_debit", "closing_credit"),
+)
+
+
+async def _ledger_tiers(session: AsyncSession, dataset_id: uuid.UUID) -> list[S.LedgerTierOut]:
+    """Each pair of columns the trial balance carries, summed over its accounts.
+
+    A pair is shown where any account states either side of it. The card used
+    to show one debit and one credit total - the closing pair where there was
+    one, the movement otherwise - without saying which, so a balance read off
+    three pairs of columns came with nothing saying which pair it was.
+    """
+    columns = []
+    for _, _, debit, credit in _TIERS:
+        for name in (debit, credit):
+            column = getattr(LedgerAccount, name)
+            columns += [func.count(column), func.coalesce(func.sum(column), 0)]
+    row = (await session.execute(select(*columns).where(LedgerAccount.dataset_id == dataset_id))).one()
+    tiers = []
+    for index, (tier, label, _, _) in enumerate(_TIERS):
+        stated_debit, debit, stated_credit, credit = row[index * 4 : index * 4 + 4]
+        if stated_debit or stated_credit:
+            tiers.append(
+                S.LedgerTierOut(tier=tier, label=label, debit=quantise(debit), credit=quantise(credit))
+            )
+    return tiers
 
 
 def _sheet_out(

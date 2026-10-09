@@ -23,7 +23,7 @@ from ..domain.documents import (
 )
 from ..domain.spreadsheet import MAX_UPLOAD_BYTES, SpreadsheetError, checksum, inspect_workbook
 from ..identity import Actor
-from ..ingest.classify import check_consistency
+from ..ingest.classify import check_consistency, compatible
 from ..ingest.workbook import read_sheet
 from ..investigation import (
     account_roles,
@@ -492,8 +492,11 @@ async def confirm_sheets(
     Required confirmation would be unusable without this: a twelve-tab workbook
     the classifier read correctly should cost one action, not twelve. What it
     will not do is sweep up the sheets that actually need a person - anything
-    the classifier could not name, and anything whose columns contradict what it
-    proposed, is returned for a decision instead of being confirmed silently.
+    the classifier could not name, anything whose columns contradict what it
+    proposed, and anything dropped on a card its columns argue against. The
+    last is a disagreement between the auditor and the reading, and accepting
+    the reading would settle it against the auditor without asking: a purchase
+    register held because its headings read as sales would be filed as sales.
     """
     payload.confirmed_by = actor  # the caller's claim is not evidence
     await _require_case(session, case_id)
@@ -507,6 +510,10 @@ async def confirm_sheets(
     for sheet in sheets:
         proposed = sheet.document_kind or sheet.detected_kind
         if proposed is None:
+            needs_attention.append(sheet)
+            continue
+        stated = (sheet.consistency or {}).get("stated")
+        if stated and not compatible(DocumentKind(stated), proposed):
             needs_attention.append(sheet)
             continue
         report = await _consistency(session, sheet, proposed)

@@ -52,9 +52,10 @@ export interface PackSheet {
   columnsOpen: boolean
 }
 
-/** What the sheet's own columns say about the kind chosen for it. */
+/** What the sheet's own columns say about the kind chosen for it - or, on a
+ *  sheet held on upload, about the card it was dropped on (``stated``). */
 export interface SheetConsistency {
-  verdict: 'CONSISTENT' | 'UNVERIFIED' | 'CONTRADICTED'
+  verdict: 'CONSISTENT' | 'UNVERIFIED' | 'UNSUPPORTED' | 'CONTRADICTED'
   stated: string
   reason: string
   suggests: string | null
@@ -73,11 +74,22 @@ export interface PackSlot {
   /** The population's second figure, where it has one: credits, payments. */
   totalGross: string | null
   missingFields: string[]; skippedRows: number
+  /** Trial balance only: group headings above the accounts, each checked to be
+   *  the sum of the accounts beneath it, so not counted again. */
+  headingRows: number
+  /** Trial balance only: each pair of columns the file carries, summed. */
+  ledgerTiers: LedgerTier[]
   /** Headers the file carried that no canonical field was bound to. */
   unmappedColumns: string[]
   mappingConfidence: { field: string; source_header: string; confidence: number }[]
   /** VAT return only: the totals and the computation, in form order. */
   returnBoxes: ReturnBox[]
+}
+
+/** One pair of a trial balance's columns: opening, movement or closing. */
+export interface LedgerTier {
+  tier: string; label: string
+  debit: string; credit: string
 }
 
 /** One box of the return as declared, carrying a value, a tax figure, or both. */

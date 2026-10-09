@@ -240,6 +240,20 @@ class ReturnBoxOut(Model):
     vat: Decimal | None = None
 
 
+class LedgerTierOut(Model):
+    """One pair of a trial balance's columns, summed over its accounts.
+
+    Named, because a debit and a credit total mean nothing until it is said
+    which pair they are: the balance the year opened with, the movement in it,
+    or the balance it closed on. A trial balance may carry any of the three.
+    """
+
+    tier: str
+    label: str
+    debit: Decimal
+    credit: Decimal
+
+
 class PackSlot(Model):
     """Everything attached under one kind, and what it adds up to.
 
@@ -283,6 +297,12 @@ class PackSlot(Model):
     #: file is short a column" from "this file is a different shape entirely".
     unmapped_columns: list[str] = []
     skipped_rows: int = 0
+    #: Trial balance only: group headings the file lists above its accounts,
+    #: each checked to be the sum of the accounts beneath it and so not counted
+    #: again. Apart from skipped_rows, which are totals and notes.
+    heading_rows: int = 0
+    #: Trial balance only: each pair of columns the file carries, summed.
+    ledger_tiers: list[LedgerTierOut] = []
     mapping_confidence: list[dict] = []
     #: VAT return only: the boxes the return is read for, in form order. The
     #: totals and the computation that follows them, which is what an auditor

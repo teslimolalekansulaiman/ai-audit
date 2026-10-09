@@ -84,9 +84,7 @@ def _held(data: bytes, stated: DocumentKind) -> bool:
     copy kept the rule the upload used to apply after the upload stopped
     applying it, and went on passing.
     """
-    found = classify_workbook(data)[0]
-    contradicted, unsupported, _ = _against_the_card(data, found, stated)
-    return contradicted or unsupported
+    return _against_the_card(data, classify_workbook(data)[0], stated).held
 
 
 class TestTheQuietVersion:
