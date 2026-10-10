@@ -254,6 +254,31 @@ async def _readings(session: AsyncSession, case_id: uuid.UUID) -> list[Outstandi
     return found
 
 
+async def _suppliers(session: AsyncSession, case_id: uuid.UUID) -> Outstanding | None:
+    """Suppliers nobody has agreed sell goods from abroad or not, where declarations wait on them.
+
+    Not a card of the schedule's: the customs declarations are matched to the
+    purchases from the suppliers agreed here, and until one is, that comparison
+    puts them against the register's total instead. Counted by
+    :func:`import_suppliers.pending`, which the Readings badge counts too.
+    """
+    from . import import_suppliers
+
+    waiting = await import_suppliers.pending(session, case_id)
+    if not waiting:
+        return None
+    return Outstanding(
+        kind=Kind.READING,
+        label="Which suppliers sell goods from abroad",
+        waiting=waiting,
+        unlocks=(
+            "Import declarations against the purchase records: each declaration is looked for among the "
+            "purchases from the suppliers agreed here, and a declaration none of them records is said."
+        ),
+        settle_at=Where.READINGS,
+    )
+
+
 async def what_is_pending(session: AsyncSession, case_id: uuid.UUID) -> Pending:
     """Every confirmation this case is waiting on, worst first.
 
@@ -271,6 +296,9 @@ async def what_is_pending(session: AsyncSession, case_id: uuid.UUID) -> Pending:
     if activity is not None:
         items.append(activity)
     items.extend(await _readings(session, case_id))
+    suppliers = await _suppliers(session, case_id)
+    if suppliers is not None:
+        items.append(suppliers)
 
     items.sort(key=lambda item: (_RANK[item.kind], -item.waiting, item.label))
     return Pending(items=tuple(items))

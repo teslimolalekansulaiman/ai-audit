@@ -336,6 +336,30 @@ class AccountRoleAgent(Agent):
         return await self._complete(case_id=case_id, roles=roles, accounts=accounts, declared=declared)
 
 
+class ImportSupplierAgent(Agent):
+    """Reads, supplier by supplier, whether the taxpayer's purchases are imported goods.
+
+    The question customs declarations are matched behind. Where the supplier is,
+    the currency, the VAT charged and what the lines describe are each
+    ambiguous on their own - a supplier abroad may sell services, a supplier at
+    home may invoice in dollars - so they are read together, and no list of
+    words stands in for the reading.
+
+    A proposal and nothing more. Every answer reaches an auditor, and a
+    declaration is looked for only among the lines of suppliers they agreed.
+    """
+
+    spec = AgentSpec(
+        name="import_suppliers",
+        role=ModelRole.AUDIT_REASONING,
+        prompt=prompts.IMPORT_SUPPLIERS,
+        requires=requires(Capability.JSON_OUTPUT),
+    )
+
+    async def run(self, *, case_id: str, activities: str, suppliers: str) -> str:
+        return await self._complete(case_id=case_id, activities=activities, suppliers=suppliers)
+
+
 class CaseDraftAgent(Agent):
     """Drafts a fictitious taxpayer and case for an auditor to review and edit.
 

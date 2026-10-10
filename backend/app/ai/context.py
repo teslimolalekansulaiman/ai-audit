@@ -1081,16 +1081,31 @@ def _reconciliation_sentence(record: Reconciliation) -> str:
             f"comparable with what was declared, {proposed.get('comparable_less_declared')} more than "
             f"it, and {proposed.get('unplaced')} cannot be placed until its nature is established."
         )
+    if position.get("matching") and position.get("reading"):
+        # Found one by one rather than totalled: what each declaration was
+        # found against is the finding, and the sentence the bridge wrote from
+        # its own counts says it better than two totals can.
+        return f"{record.label}: {sides}. {position['reading']}"
     if record.status is ReconciliationStatus.MATCHED:
         return f"{record.label} reconciles: {sides}."
     note = " ".join(str(getattr(record, "note", "") or "").split())
+    held = position.get("matching_held") or {}
     if record.status is ReconciliationStatus.EXPLAINED and note and not record.explained:
         # Concluded with nothing reconciling it: the difference fell the way
         # the comparison says is ordinary. "Reconciles once 0.00 of known
         # items is allowed" said a register 184 million above the
         # declarations agreed with them.
         direction = "in the direction that is not a question"
-        return f"{record.label}: {sides}, {unexplained} apart, {direction}. {note}"
+        said = f"{record.label}: {sides}, {unexplained} apart, {direction}. {note}"
+        if held:
+            said += f" {held.get('says', '')}"
+            proposals = held.get("on_proposals") or {}
+            if proposals.get("reading"):
+                said += (
+                    f" On the supplier readings proposed and not yet agreed: {proposals['reading']} That "
+                    "rests on readings nobody has agreed and concludes nothing."
+                )
+        return said
     if record.status is ReconciliationStatus.EXPLAINED:
         # Worth keeping apart from MATCHED. A bridge that needed an import VAT
         # line to close is a different statement from one that closed on its

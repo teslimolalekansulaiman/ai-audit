@@ -215,6 +215,7 @@ async def _build_views(
                         exchange_rate=r.exchange_rate,
                         foreign_net_amount=r.foreign_net_amount,
                         foreign_vat=r.foreign_vat,
+                        counterparty_country=r.counterparty_country,
                     )
                     for r in rows
                 ],

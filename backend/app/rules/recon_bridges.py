@@ -38,6 +38,7 @@ from ..investigation.questions import (
 )
 from ..investigation.questions import RECEIPT_QUESTION_KEY as RECEIPT_QUESTION
 from ..investigation.receipts import fingerprint
+from . import import_matching
 from .alignment import Partition, partition, quantity_key
 from .import_regime import ImportRegime, import_regime
 from .overlap import ON_THE_DATE_AND_AMOUNT, ON_THE_INVOICE, Overlap, Overlapping, Sighting, overlap
@@ -425,11 +426,21 @@ def imports_value_vs_return(ctx: RuleContext) -> Bridge | None:
 
 @builds(ReconciliationKind.IMPORTS_VS_PURCHASES)
 def imports_vs_purchases(ctx: RuleContext) -> Bridge | None:
-    """Goods that crossed the border against the purchases that recorded them."""
+    """Each declaration looked for among the purchases that record it; the totals only as a stand-in.
+
+    The matching needs to know which purchases were bought from abroad, and
+    that is the auditor's answer about each supplier. Until any supplier on the
+    records has one, the declarations are put against the whole register as
+    they always were - a total, which a register of home purchases stands above
+    in the direction that is not a question - and the card says why, with what
+    the proposals would show.
+    """
     imports = ctx.imports()
     purchases = ctx.register(DatasetKind.PURCHASE_REGISTER)
     if imports is None or purchases is None:
         return None
+    if import_matching.answered(ctx):
+        return import_matching.bridge_for(ctx, imports)
 
     bridge = Bridge(
         kind=ReconciliationKind.IMPORTS_VS_PURCHASES,
@@ -451,6 +462,7 @@ def imports_vs_purchases(ctx: RuleContext) -> Bridge | None:
                 "Import register, duty column",
             )
         )
+    bridge.position["matching_held"] = import_matching.held_for(ctx, imports)
     return bridge
 
 

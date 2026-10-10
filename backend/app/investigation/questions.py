@@ -100,6 +100,22 @@ ACCOUNT_ROLE_QUESTION_KEY = "TB-ROLE"
 #: other with the wrong verdict.
 GOODS_QUESTION_KEY = "IMP-GOODS"
 
+#: Which suppliers on the purchase records sell the taxpayer goods from abroad.
+#:
+#: Asked of a supplier rather than of a line or a wording, because that is the
+#: unit the evidence comes in: where the supplier is, the currency it invoices
+#: in, whether it charges the Kingdom's VAT and what its lines describe are
+#: read together, and no one of them settles it. A supplier abroad may sell
+#: services, and a supplier at home may invoice in dollars and charge VAT on
+#: every line.
+#:
+#: Not a rule of the schedule. It is what matching the customs declarations to
+#: the purchase records stands behind: a declaration is looked for among the
+#: lines of suppliers the auditor agreed sell goods from abroad, and nowhere
+#: else. The one check that asked before - whether a purchase carrying no VAT
+#: was an import - read it off four English words in the description.
+IMPORT_SUPPLIER_QUESTION_KEY = "IMP-SUPPLIER"
+
 #: The questions whose agreed readings are loaded onto the rule context.
 #:
 #: One list, read by the orchestrator when it builds the context and by the
@@ -114,6 +130,7 @@ CONTEXT_QUESTION_KEYS: tuple[str, ...] = (
     RECEIPT_QUESTION_KEY,
     DEDUCTIBILITY_QUESTION_KEY,
     GOODS_QUESTION_KEY,
+    IMPORT_SUPPLIER_QUESTION_KEY,
 )
 
 

@@ -4,6 +4,7 @@ import { humanise, sar } from '../../investigation/display'
 import type {
   Breakdown, HeldCause, LineComparison, MatchState, OverlapPurchase, Provisional,
   ReconPosition, Reconciliation, ReconciliationSide, ReconciliationView, Unlock,
+  ImportMatching, MatchedDeclaration, MatchedPurchase, MatchingHeld,
 } from '../../investigation/types'
 import { AskTaxpayer } from './AskTaxpayer'
 import { ChevronIcon } from '../Icons'
@@ -762,6 +763,8 @@ function Level({ caseId, round, entry }: {
 
       {hasPosition(entry.position) ? <Position position={entry.position} /> : null}
 
+      <ImportMatchingDetail entry={entry} />
+
       <Band entry={entry} />
 
       {notAQuestion ? (
@@ -899,7 +902,13 @@ function Position({ position }: { position: ReconPosition }) {
     position.rows.some((row) => row[key] !== undefined && row[key] !== '')
   const columns = (['lines', 'base', 'rate', 'tax'] as const).filter(shows)
   const purchases = position.counts === 'purchases'
-  const headings = { lines: purchases ? 'Purchases' : 'Lines', base: 'Base', rate: 'Rate', tax: 'Tax' }
+  const declarations = position.counts === 'declarations'
+  const headings = {
+    lines: purchases ? 'Purchases' : declarations ? 'Declarations' : 'Lines',
+    base: declarations ? 'Value' : 'Base',
+    rate: 'Rate',
+    tax: declarations ? 'VAT on them' : 'Tax',
+  }
   return (
     <div className="border-t border-slate-100 px-5 py-3">
       <p className="text-xs font-medium text-slate-700">{position.title}</p>
@@ -907,7 +916,9 @@ function Position({ position }: { position: ReconPosition }) {
         <table className="w-full text-xs">
           <thead>
             <tr className="text-left text-[11px] tracking-wide text-slate-500 uppercase">
-              <th className="py-1 pr-3 font-normal">{purchases ? 'Where' : 'Source'}</th>
+              <th className="py-1 pr-3 font-normal">
+                {purchases ? 'Where' : declarations ? 'How it was found' : 'Source'}
+              </th>
               {columns.map((column) => (
                 <th key={column} className="py-1 pr-3 text-right font-normal">
                   {headings[column]}
@@ -1013,6 +1024,7 @@ function Undrawn({ entry }: { entry: Reconciliation }) {
           {entry.blockedBy || 'One side of this comparison is not stated on the documents held.'}
         </p>
         <Band entry={entry} />
+        <ImportMatchingDetail entry={entry} />
       </div>
       {/* Never a request. The guide is explicit: a letter sent because the
           engine is short of an analysis arrives as a question the taxpayer
@@ -1266,12 +1278,160 @@ interface OnProposedRoles {
  * Where it was held for want of settled readings, this says what the readings
  * as proposed would show, labelled as resting on readings nobody has agreed.
  */
+/** How each outcome of the import matching reads at a glance. */
+const FOUND_TONE: Record<string, string> = {
+  NO_RECORD: 'bg-rose-50 text-rose-700 ring-rose-200',
+  NOT_YET: 'bg-amber-50 text-amber-800 ring-amber-200',
+  NOT_TIED: 'bg-amber-50 text-amber-800 ring-amber-200',
+  BY_VALUE: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+  BY_REFERENCE: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+}
+const FOUND_SHORT: Record<string, string> = {
+  NO_RECORD: 'No purchase record',
+  NOT_YET: 'Not found yet',
+  NOT_TIED: 'Not tied',
+  BY_VALUE: 'Same value',
+  BY_REFERENCE: 'By number',
+}
+
+/**
+ * The import declarations, each looked for on the purchase records, and the
+ * purchases from abroad nothing tied to a declaration.
+ *
+ * Also the note a totals comparison carries while it stands in for this: why
+ * the declarations were not looked for one by one, and what the supplier
+ * readings proposed would show. Draws nothing on any other comparison.
+ */
+function ImportMatchingDetail({ entry }: { entry: Reconciliation }) {
+  const position = entry.position as Record<string, unknown>
+  const matching = (position.matching ?? null) as ImportMatching | null
+  const held = (position.matchingHeld ?? null) as MatchingHeld | null
+  if (held) {
+    return (
+      <div className="border-t border-slate-100 px-5 py-3 text-xs leading-relaxed text-slate-600">
+        <p>
+          <span className="font-medium text-slate-700">Not matched yet.</span> {held.says} Settle the
+          suppliers under Readings and run a round.
+        </p>
+        {held.onProposals ? (
+          <p className="mt-1 rounded border border-amber-100 bg-amber-50/50 px-3 py-2 text-amber-900">
+            On the supplier readings proposed and not yet agreed: {held.onProposals.reading} It rests on
+            readings nobody has agreed and concludes nothing until they are.
+          </p>
+        ) : null}
+      </div>
+    )
+  }
+  if (!matching) return null
+  const otherWay = matching.untied.length > 0
+  return (
+    <div className="border-t border-slate-100 px-5 py-3">
+      <p className="text-xs font-medium text-slate-700">The declarations, one by one</p>
+      <ul className="mt-1 divide-y divide-slate-100">
+        {matching.declarations.map((declaration) => (
+          <DeclarationRow key={declaration.reference} declaration={declaration} />
+        ))}
+      </ul>
+      {matching.moreDeclarations > 0 ? (
+        <p className="mt-1 text-[11px] text-slate-500">
+          And {matching.moreDeclarations} more, counted in the figures above.
+        </p>
+      ) : null}
+      {otherWay ? (
+        <div className="mt-3">
+          <p className="text-xs font-medium text-slate-700">
+            {matching.unrecorded
+              ? 'The other way: purchases from abroad with no declaration on the case'
+              : 'Purchases from abroad not tied to a declaration'}
+            <span className="ml-2 font-normal text-slate-500 tabular-nums">
+              SAR {sar(matching.untiedValue)}
+            </span>
+          </p>
+          <ul className="mt-1 divide-y divide-slate-100">
+            {matching.untied.map((purchase) => (
+              <PurchaseLine key={`${purchase.document}:${purchase.reference}`} purchase={purchase} />
+            ))}
+          </ul>
+          {matching.moreUntied > 0 ? (
+            <p className="mt-1 text-[11px] text-slate-500">And {matching.moreUntied} more.</p>
+          ) : null}
+        </div>
+      ) : null}
+      {/* Which readings this rests on. The counts are in the sentence above. */}
+      <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
+        Looked for among the purchases from suppliers read as selling goods from abroad, on{' '}
+        {matching.basis}.
+      </p>
+    </div>
+  )
+}
+
+function DeclarationRow({ declaration }: { declaration: MatchedDeclaration }) {
+  return (
+    <li className="py-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
+        <span className="flex flex-wrap items-center gap-2 text-slate-700">
+          <Chip label={FOUND_SHORT[declaration.found] ?? declaration.found} tone={FOUND_TONE[declaration.found] ?? ''} title={declaration.says} />
+          <span className="font-medium">Declaration {declaration.reference}</span>
+          {declaration.cleared ? <span className="text-slate-500">cleared {declaration.cleared}</span> : null}
+          {declaration.origins.length > 0 ? (
+            <span className="text-slate-500">from {declaration.origins.join(', ')}</span>
+          ) : null}
+        </span>
+        <span className="text-slate-600 tabular-nums">
+          SAR {sar(declaration.value)}
+          {declaration.valueDerived ? ' (derived from the VAT due)' : ''}
+          {declaration.vatDue !== null
+            ? ` · VAT ${sar(declaration.vatDue)} ${declaration.deferred ? 'deferred' : 'paid'}`
+            : ''}
+        </span>
+      </div>
+      {declaration.purchases.length > 0 ? (
+        <ul className="mt-1 space-y-0.5 pl-4">
+          {declaration.purchases.map((purchase) => (
+            <PurchaseLine key={`${purchase.document}:${purchase.reference}`} purchase={purchase} compact />
+          ))}
+        </ul>
+      ) : null}
+    </li>
+  )
+}
+
+function PurchaseLine({ purchase, compact = false }: { purchase: MatchedPurchase; compact?: boolean }) {
+  return (
+    <li className={`flex flex-wrap items-baseline justify-between gap-2 text-[11px] ${compact ? '' : 'py-1.5'}`}>
+      <span className="text-slate-600" dir="auto">
+        {purchase.supplier || 'No supplier named'} · {purchase.reference}
+        {purchase.dated ? ` · ${purchase.dated}` : ''}
+        {purchase.countries.length > 0 ? ` · ${purchase.countries.join(', ')}` : ''}
+        <span className="text-slate-400"> · {purchase.file}</span>
+      </span>
+      <span className="text-slate-600 tabular-nums">
+        SAR {sar(purchase.amount)}
+        {purchase.currencies.length > 0 ? ` (${purchase.currencies.join(', ')})` : ''}
+      </span>
+    </li>
+  )
+}
+
 function Band({ entry }: { entry: Reconciliation }) {
   const position = entry.position as Record<string, unknown>
   const band = (position.band ?? null) as BandFigures | null
   const proposed = (position.asProposed ?? null) as AsProposed | null
   const roles = (position.onProposedRoles ?? null) as OnProposedRoles | null
   if (roles) return <ProposedRoles roles={roles} />
+  if (band && position.matching) {
+    /* The import matching's own band: what is open is declarations nobody can
+       yet call found or unrecorded, and saying it as money nobody could place
+       would send the auditor to the wrong screen. */
+    return (
+      <div className="border-t border-amber-100 bg-amber-50/50 px-5 py-2.5 text-xs leading-relaxed text-amber-900">
+        SAR {sar(band.unplaced ?? null)} of the declarations is not established either way - not tied to
+        a purchase, or waiting on suppliers nobody has placed - so it is not counted as unrecorded.
+        Counted as unrecorded, the difference would be SAR {sar(band.widest ?? null)}.
+      </div>
+    )
+  }
   if (!band && !proposed) return null
   return (
     <div className="border-t border-amber-100 bg-amber-50/50 px-5 py-2.5 text-xs leading-relaxed text-amber-900">

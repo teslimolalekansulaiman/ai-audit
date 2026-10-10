@@ -235,6 +235,31 @@ def _party_aliases(side: str, words: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(f"{party} {word}".strip() for party in _PARTY_WORDS[side] for word in words)
 
 
+#: Where the other party is, as a register states it. Generated like the
+#: identifiers above, and for the same reason: "supplier country", "vendor
+#: country" and "seller country" are one heading written three ways.
+_COUNTRY_WORDS: tuple[str, ...] = ("country", "country code")
+
+
+def _country_field(side: str, name: str, arabic: tuple[str, ...], purpose: str) -> CanonicalField:
+    """The party's country, on either register. One definition, both sides."""
+    return _f(
+        name,
+        FieldType.TEXT,
+        "country",
+        "country code",
+        *_party_aliases(side, _COUNTRY_WORDS),
+        f"country of {side}",
+        f"{side}'s country",
+        "الدولة",
+        "البلد",
+        *arabic,
+        stored_as="counterparty_country",
+        expected=False,
+        purpose=purpose,
+    )
+
+
 #: What an Arabic column heading is *of*. A statement heads its date column
 #: تاريخها - "its date", the row being the thing it belongs to - and its
 #: description column وصف العملية, "description of the transaction". Neither is
@@ -587,6 +612,16 @@ SALES_FIELDS: tuple[CanonicalField, ...] = (
             "register - the checks that need it decline and say which column stopped them."
         ),
     ),
+    _country_field(
+        "customer",
+        "customer_country",
+        ("بلد العميل", "دولة العميل"),
+        (
+            "Where the customer is, where the register says. With the currency and the VAT "
+            "charged it is what says whether a supply left the Kingdom, which a register's "
+            "figures alone cannot."
+        ),
+    ),
     # Not a column of the register template in use: the sheets the platform is
     # given carry the invoice, the parties and the figures, and nothing else.
     # Declared so a rule needing it reports that it did not run, rather than
@@ -785,6 +820,20 @@ PURCHASE_FIELDS: tuple[CanonicalField, ...] = (
             "deductible on a supply from a registered supplier, so this is the column a "
             "deduction's supporting registration is tested against. Without it those checks "
             "decline and name the absence."
+        ),
+    ),
+    # Read as evidence and never as an answer. A supplier abroad may invoice
+    # services, and a supplier at home may invoice in dollars: whether a line is
+    # goods that crossed the border is read from this beside the currency, the
+    # VAT charged and what the lines describe, and an auditor confirms it.
+    _country_field(
+        "vendor",
+        "vendor_country",
+        ("بلد المورد", "دولة المورد"),
+        (
+            "Where the supplier is, where the register says. With the currency and the VAT "
+            "charged it is the evidence for whether a purchase crossed the border - which is "
+            "what decides whether a customs declaration should stand behind it."
         ),
     ),
     # Not a column of the register template in use: the sheets the platform is

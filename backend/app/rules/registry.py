@@ -77,6 +77,10 @@ class RowView:
     exchange_rate: Decimal | None = None
     foreign_net_amount: Decimal | None = None
     foreign_vat: Decimal | None = None
+    #: Where the other party is, as the file states it. Read beside the
+    #: currency and the VAT charged as evidence of whether a purchase crossed
+    #: the border; nothing concludes from it alone.
+    counterparty_country: str | None = None
 
     @property
     def reference(self) -> str:

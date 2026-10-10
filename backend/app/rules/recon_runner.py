@@ -520,7 +520,8 @@ def _attempt(ctx: RuleContext, spec: ReconSpec) -> Result:
             bridge=bridge,
             blocked=Blocked(
                 blocker=Blocker.MAPPING,
-                says=(
+                says=bridge.open_because
+                or (
                     "The answer turns on value nobody has placed on either side of this "
                     "comparison. Settle those lines and it concludes either way."
                 ),

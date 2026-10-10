@@ -785,6 +785,8 @@ async def outstanding(session, case_id) -> int:
     regimes - so a queue counted by key alone would be counted twice or once
     depending on which rule reached it first.
     """
+    from . import import_suppliers
+
     seen: set[tuple[str, str]] = set()
     total = 0
     for rule in (*rules(), classification()):
@@ -794,7 +796,10 @@ async def outstanding(session, case_id) -> int:
                 continue
             seen.add(key)
             total += await outstanding_for(session, case_id, question)
-    return total
+    # The suppliers the import matching waits on, settled on the same tab. Not
+    # a card of the schedule's, and counted by their own service - the same
+    # count the pre-round list takes, so the two cannot disagree.
+    return total + await import_suppliers.pending(session, case_id)
 
 
 async def outstanding_for(session, case_id, question) -> int:

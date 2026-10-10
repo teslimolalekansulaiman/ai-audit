@@ -474,7 +474,9 @@ class TestAnEdgeIsDrawnWaitingOrHeld:
     def test_one_pair_differing_is_one_question_not_three(self):
         shape = self._border(Stored(K.IMPORTS_VS_PURCHASES, St.UNEXPLAINED, D("-25000")))
         reading = shape.reading()
-        assert reading.startswith("One pair differs - import declarations against the purchase register")
+        assert reading.startswith(
+            "One pair differs - import declarations against the purchases that record them"
+        )
         assert "All three sources differ" not in reading
 
     def test_an_edge_takes_its_figure_from_the_round_and_never_computes_one(self):

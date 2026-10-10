@@ -35,6 +35,7 @@ import { useCallback, useEffect, useState } from 'react'
 import type { ComponentType } from 'react'
 import { investigationApi } from '../../investigation/api'
 import { AccountRoles } from './AccountRoles'
+import { ImportSuppliers } from './ImportSuppliers'
 import type { ReadingQuestion, ReadingRule, ReadingsView } from '../../investigation/types'
 import { StateNotice } from '../StateNotice'
 import { ActivityProfilePanel } from './ActivityProfile'
@@ -159,6 +160,12 @@ export function ReadingsTab({
           <NameARoleYourself caseId={caseId} onSettled={settled} />
         </>
       ) : null}
+
+      {/* Before the rules, for the reason the chart is: the customs
+          declarations are looked for among the purchases from the suppliers
+          agreed here, and until one is agreed that comparison falls back to a
+          total. Draws nothing on a case whose purchase records name nobody. */}
+      <ImportSuppliers caseId={caseId} onSettled={settled} />
 
       {view.rules.map((rule) => (
         <RuleCard key={rule.number} rule={rule} caseId={caseId} onSettled={settled} />

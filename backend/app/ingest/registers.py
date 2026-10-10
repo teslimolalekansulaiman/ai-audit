@@ -63,6 +63,8 @@ class RegisterRow:
     exchange_rate: Decimal | None = None
     foreign_net_amount: Decimal | None = None
     foreign_vat: Decimal | None = None
+    #: Where the other party is, as the file states it.
+    counterparty_country: str | None = None
 
     raw: dict[str, str] = field(default_factory=dict)
 
@@ -209,6 +211,7 @@ def from_table(table: ParsedTable) -> ParsedRegister:
                 exchange_rate=record.get("exchange_rate"),
                 foreign_net_amount=record.get("foreign_net_amount"),
                 foreign_vat=record.get("foreign_vat"),
+                counterparty_country=record.get("counterparty_country"),
                 raw=dict(record.raw),
             )
         )

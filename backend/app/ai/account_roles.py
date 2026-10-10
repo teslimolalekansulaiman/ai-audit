@@ -196,7 +196,7 @@ async def read_account_roles(
         return RoleProposal.unread("The classification did not come back in a form that could be read.")
 
     known = {account.code for account in accounts}
-    given = _given(stated, declared)
+    given = given_figures(stated, declared)
     proposals: list[ProposedRole] = []
     seen: set[str] = set()
     invented = 0
@@ -243,7 +243,7 @@ _BETWEEN_SENTENCES = re.compile(r"(?<=[.!?])\s+")
 REMOVED = "A sentence citing a figure the reading was not given was taken out of this reason."
 
 
-def _given(*texts: str) -> frozenset[str]:
+def given_figures(*texts: str) -> frozenset[str]:
     """Every figure the request stated, in the forms a reason may write it."""
     found: set[str] = set()
     for text in texts:

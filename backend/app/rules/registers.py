@@ -30,6 +30,7 @@ from .registry import (
     repeated,
     rule,
 )
+from .suppliers import Standing, standing
 
 #: The fast path for descriptions this check can recognise without a model.
 #:
@@ -48,7 +49,6 @@ _BLOCKED_HINTS = re.compile(
 #: against the criteria and a word that happened to appear are not the same
 #: quality of evidence and should not read as though they were.
 _BY_WORD = "matched this check's word list"
-_IMPORT_HINTS = re.compile(r"\b(import\w*|customs|shipment|freight\s+inbound)\b", re.IGNORECASE)
 
 
 def _view(ctx: RuleContext, kind: DatasetKind) -> RegisterView:
@@ -1423,16 +1423,40 @@ def blocked_input_vat(ctx: RuleContext) -> RuleOutcome:
     )
 )
 def import_indicators(ctx: RuleContext) -> RuleOutcome:
+    """Purchase lines charging no VAT, and which of them were bought from abroad.
+
+    Which of them are imports is read supplier by supplier - where the supplier
+    is, the currency, the VAT and what its lines describe, together - and
+    agreed by the auditor; this counts what the readings say. It used to be a
+    list of four English words over the description, which called a line an
+    import on the word "shipment" and could not read an Arabic register at all.
+    What nobody has agreed is counted as that, never as either answer.
+    """
     view = ctx.register(DatasetKind.PURCHASE_REGISTER)
     zero = [r for r in view.rows if r.vat_charged is not None and r.vat_charged == 0 and r.amount_excl_vat]
     if not zero:
         return passed("No zero-VAT purchase lines.", evaluated=len(view.rows))
-    likely_import = [r for r in zero if r.description and _IMPORT_HINTS.search(r.description)]
+    placed = [(row, standing(ctx, row)) for row in zero]
+    imported = sum(1 for _, stood in placed if stood is Standing.IMPORTED)
+    at_home = sum(1 for _, stood in placed if stood is Standing.NOT_IMPORTED)
+    unplaced = len(zero) - imported - at_home
     value = sum_money(r.amount_excl_vat for r in zero)
+    said = [f"{len(zero)} purchase line(s) carry no VAT, totalling SAR {value:,}."]
+    if imported:
+        said.append(
+            f"{imported} are bought from suppliers agreed to sell goods from abroad, which a customs "
+            "declaration should stand behind."
+        )
+    if at_home:
+        said.append(f"{at_home} are bought from suppliers agreed not to.")
+    if unplaced:
+        said.append(
+            f"{unplaced} are bought from suppliers nobody has agreed either way, so whether they are "
+            "imports is not established."
+        )
     return RuleOutcome(
         RuleStatus.WARNING,
-        f"{len(zero)} purchase line(s) carry no VAT, totalling SAR {value:,}; "
-        f"{len(likely_import)} are described as imports.",
+        " ".join(said),
         records_evaluated=len(view.rows),
         exceptions=[
             ExceptionRecord(
@@ -1440,14 +1464,18 @@ def import_indicators(ctx: RuleContext) -> RuleOutcome:
                 {
                     "amount_excl_vat": str(r.amount_excl_vat),
                     "description": r.description or "",
-                    "likely_import": str(bool(r.description and _IMPORT_HINTS.search(r.description))),
+                    "supplier_reading": stood.value,
                 },
                 amount=r.amount_excl_vat,
                 row_id=r.row_id,
                 dataset_id=view.dataset_id,
             )
-            for r in zero
+            for r, stood in placed
         ],
         amount_affected=value,
-        metrics={"described_as_import": str(len(likely_import))},
+        metrics={
+            "from_suppliers_abroad": str(imported),
+            "from_suppliers_at_home": str(at_home),
+            "supplier_not_agreed": str(unplaced),
+        },
     )

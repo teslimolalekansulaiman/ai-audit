@@ -521,6 +521,10 @@ class RegisterRow(Base):
     exchange_rate: Mapped[Decimal | None] = mapped_column(Numeric(20, 6), nullable=True)
     foreign_net_amount: Mapped[Decimal | None] = _money(nullable=True)
     foreign_vat: Mapped[Decimal | None] = _money(nullable=True)
+    #: Where the other party is, as the file states it. Evidence for whether a
+    #: purchase crossed the border, read beside the currency and the VAT
+    #: charged - never an answer on its own.
+    counterparty_country: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     raw: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
 

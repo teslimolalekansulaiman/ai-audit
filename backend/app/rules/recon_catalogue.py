@@ -456,32 +456,39 @@ _BORDER: tuple[ReconSpec, ...] = (
     ),
     ReconSpec(
         kind=ReconciliationKind.IMPORTS_VS_PURCHASES,
-        title="Import declarations against the purchase register",
+        title="Import declarations against the purchases that record them",
         availability=ReconciliationAvailability.READY,
         requires=frozenset({DatasetKind.CUSTOMS_IMPORT, DatasetKind.PURCHASE_REGISTER}),
         why="Whether goods that crossed the border reached the taxpayer's purchase records.",
         means=(
-            "Value differences are expected here and are not the point. Customs assesses a value "
-            "that includes freight and insurance to the border; an invoice states what the "
-            "supplier charged. What is worth reading is a declaration with no purchase behind it "
-            "at all."
+            "Each declaration is looked for among the purchases bought from suppliers the auditor "
+            "agreed sell the taxpayer goods from abroad: by a document number both files state, by "
+            "the same value, or paired by date with what is left. Value differences are expected "
+            "and are not the point - customs assesses a value that includes freight and insurance "
+            "to the border, and an invoice states what the supplier charged. What is worth reading "
+            "is a declaration with no purchase behind it at all, and, the other way, goods bought "
+            "from abroad that no declaration shows crossing the border."
         ),
         explains=(
             "Customs value against invoice value: freight, insurance and duty",
             "Foreign currency converted on different dates",
             "Goods cleared in one period and invoiced in another",
+            "One invoice cleared in several shipments, or one shipment covering several invoices",
         ),
         next_step=(
-            "Work from unmatched declarations rather than from the value difference. A declaration "
-            "with no purchase record is a question; a value gap usually is not."
+            "Work from the declarations with no purchase record rather than from a value difference. "
+            "A declaration with no purchase record is a question; a value gap usually is not. Where "
+            "the card says suppliers have not been placed, settle them first: until then a "
+            "declaration they could be the purchase for is not called unrecorded."
         ),
-        request_if_unresolved="The supplier invoices for the unmatched declarations.",
+        request_if_unresolved="The supplier invoices for the declarations with no purchase record.",
         unlocked_by=(DocumentKind.CUSTOMS_IMPORT, DocumentKind.PURCHASE_REGISTER),
         legal=("Art. 49",),
-        # The register holds every purchase and the declarations only the ones
-        # that crossed a border, so the register standing above them is what a
-        # register is. Read both ways, the project company's 185 million of
-        # domestic purchases arrived as 184.8 million unexplained.
+        # Read this way only where it stands in for the matching: the whole
+        # register against the declarations, which a register of home
+        # purchases stands above on every case. Read both ways, the project
+        # company's 185 million of domestic purchases arrived as 184.8 million
+        # unexplained. The matching says which way it asks on its own bridge.
         asks=Asks.SECOND_ABOVE,
         other_way=(
             "A purchase register above the declarations holds what was bought at home as well, "

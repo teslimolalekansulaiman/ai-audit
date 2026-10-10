@@ -19,6 +19,7 @@ from ..rules.recon_catalogue import CATALOGUE, ReconSpec, spec_for
 from ..rules.registry import ExecutedRule
 from .enums import (
     SEVERITY_ORDER,
+    DatasetKind,
     EvidenceStatus,
     FlagStatus,
     LifecycleTransition,
@@ -1034,7 +1035,7 @@ def consolidate_residuals(
             if index not in placed and abs(other - figure) <= SAME_FIGURE
         ]
         placed.update(group)
-        members = sorted((material[index] for index in group), key=lambda member: member[0].code)
+        members = sorted((material[index] for index in group), key=_leads)
         definition, residual, result = members[0]
         said = [_said_by(member_result, raised=candidates) for _, _, member_result in members]
         # And what other comparisons put down to this gap, so the issue carries
@@ -1063,6 +1064,23 @@ def consolidate_residuals(
             )
         )
     return found
+
+
+def _leads(member) -> tuple:
+    """Which of several comparisons stating one figure names the issue they share.
+
+    One against the return first. A residual against what the taxpayer declared
+    is the tax question, and the same figure between two of their own documents
+    is the evidence for it: a deferred import missing from box 9 and missing
+    from the purchase records is one import nobody accounted for, and the box is
+    where the tax went unaccounted. Then by code, so the choice is the same
+    every round - an issue renamed between rounds reads as one resolved and
+    another opened, over a gap nobody closed.
+    """
+    definition, _, result = member
+    spec = getattr(result, "spec", None)
+    against_the_return = spec is not None and DatasetKind.VAT_RETURN in spec.requires
+    return (not against_the_return, definition.code)
 
 
 def _said_by(result, raised=None) -> str:

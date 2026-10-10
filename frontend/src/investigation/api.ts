@@ -16,6 +16,7 @@ import type {
   ReadingGroups,
   TaxpayerNameResult,
   AccountRoleWorkView,
+  ImportSuppliersView,
   ReadingsView,
   ReadingRun,
   ReadingWordingsView,
@@ -403,6 +404,37 @@ export const investigationApi = {
    */
   accountRoles(caseId: string): Promise<AccountRoleWorkView> {
     return request(`/cases/${caseId}/investigation/documents/account-roles`)
+  },
+
+  /** Every supplier on the purchase records, what its lines say, and what it was read as. */
+  importSuppliers(caseId: string): Promise<ImportSuppliersView> {
+    return request(`/cases/${caseId}/investigation/imports/suppliers`)
+  },
+
+  /** Puts every supplier nothing has answered for to the model, now. */
+  readImportSuppliers(caseId: string): Promise<ImportSuppliersView> {
+    return request(`/cases/${caseId}/investigation/imports/suppliers/read`, { method: 'POST' })
+  },
+
+  /** Agrees the proposals for these suppliers, as they stand. */
+  confirmImportSuppliers(caseId: string, keys: string[]): Promise<ImportSuppliersView> {
+    return request(`/cases/${caseId}/investigation/imports/suppliers/confirm`, {
+      method: 'POST',
+      body: JSON.stringify({ keys }),
+    })
+  },
+
+  /** The auditor's own answer for one supplier: ENGAGES, NOT_ENGAGED or UNCLEAR. */
+  answerImportSupplier(
+    caseId: string,
+    key: string,
+    label: string,
+    reason = '',
+  ): Promise<ImportSuppliersView> {
+    return request(`/cases/${caseId}/investigation/imports/suppliers/answer`, {
+      method: 'POST',
+      body: JSON.stringify({ key, label, reason }),
+    })
   },
 
   /**

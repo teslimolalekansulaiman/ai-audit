@@ -729,6 +729,49 @@ export interface OverlapPurchase {
   treatmentsDiffer: boolean
   where: OverlapSighting[]
 }
+/** One purchase on the purchase records, as the import matching names it. */
+export interface MatchedPurchase {
+  document: string; file: string; supplier: string; reference: string
+  dated: string | null; amount: string; currencies: string[]; countries: string[]
+  lines: number
+  /** What its supplier was read as: IMPORTED, NOT_IMPORTED, UNCLEAR, UNREAD or UNNAMED. */
+  standing: string
+}
+/** One customs declaration, and how it was found on the purchase records. */
+export interface MatchedDeclaration {
+  reference: string; cleared: string | null; value: string
+  valueDerived: boolean; valueUnstated: boolean
+  vatDue: string | null; deferred: boolean; origins: string[]
+  /** BY_REFERENCE, BY_VALUE, NOT_TIED, NOT_YET or NO_RECORD. */
+  found: string; says: string
+  /** What it was found against - or, where it was not, what could be its record. */
+  purchases: MatchedPurchase[]
+}
+/** Purchase-record lines by what their supplier was read as. */
+export interface StandingCounts {
+  imported: number; notImported: number; unclear: number; unread: number; unnamed: number
+}
+/** Each declaration looked for on the purchase records, and the other direction. */
+export interface ImportMatching {
+  declarations: MatchedDeclaration[]; moreDeclarations: number
+  /** Import purchases no number or value tied to a declaration. */
+  untied: MatchedPurchase[]; moreUntied: number; untiedValue: string
+  /** Whether those are established as having no declaration: true only where
+   *  no declaration is left open that they could be. */
+  unrecorded: boolean
+  unplacedValue: string
+  lines: StandingCounts
+  byDocument: (StandingCounts & { document: string; file: string; lines: number })[]
+  suppliers: number; basis: string
+}
+/** Why the declarations were put against the register's total instead of matched. */
+export interface MatchingHeld {
+  says: string; suppliers: number
+  onProposals?: {
+    basis: string; reading: string; noRecord: number; noRecordValue: string; noRecordVat: string
+    importedLines: number; lines: number
+  }
+}
 export interface ReconPosition {
   title: string; measure: string; rows: ReconPositionRow[]
   declared?: { base: string; tax: string }
@@ -741,6 +784,8 @@ export interface ReconPosition {
   /** What the rows say together, where arithmetic alone says it - the box is
    *  one of its sources to the riyal, so the other is what it leaves out. */
   reading?: string
+  /** The import declarations, each looked for on the purchase records. */
+  matching?: ImportMatching
 }
 export interface Reconciliation {
   kind: string; label: string; declared: string | null; reconstructed: string | null
@@ -3055,4 +3100,35 @@ export interface RelationshipVocabulary {
 export interface RelationshipsView {
   relationships: Relationship[]
   vocabulary: RelationshipVocabulary
+}
+
+/** A count of lines stating one value of a column, for a supplier. */
+export interface SupplierCount { value: string; lines: number }
+
+/** One supplier on the purchase records, what its lines say, and what it was read as. */
+export interface ImportSupplier {
+  key: string; name: string; lines: number
+  documents: { document: string; label: string; lines: number }[]
+  taxNumbers: string[]
+  countries: SupplierCount[]; countryUnstated: number
+  currencies: SupplierCount[]; currencyUnstated: number
+  charging: number; notCharging: number; vatUnstated: number
+  rates: SupplierCount[]
+  net: string; vat: string; first: string | null; last: string | null
+  descriptions: SupplierCount[]; moreDescriptions: number
+  /** ENGAGES (goods from abroad), NOT_ENGAGED or UNCLEAR, and whether agreed. */
+  reading: { label: string; standing: string; reason: string; confirmed: boolean } | null
+}
+
+/** The suppliers screen: every supplier, and how much is settled. */
+export interface ImportSuppliersView {
+  suppliers: ImportSupplier[]
+  total: number; confirmed: number; proposed: number; unread: number; unnamedLines: number
+  /** Lines by what was agreed about their supplier - never by what was proposed. */
+  lines: StandingCounts
+  /** Customs declaration lines on the case; none means nothing is matched. */
+  declarations: number
+  answers: { value: string; label: string; effect: string }[]
+  outcome?: { read: number; outstanding?: number; reason: string }
+  changed?: number
 }

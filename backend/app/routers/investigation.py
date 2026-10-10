@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import services
 from ..ai import AccountRoleAgent, AskedForAgent, TaxpayerReplyAgent, drafting
+from ..ai.agents import ImportSupplierAgent
 from ..ai.criteria import Label
 from ..db import get_session
 from ..domain import identity
@@ -46,6 +47,7 @@ from ..investigation import (
     group_decisions,
     group_store,
     hypothesis_service,
+    import_suppliers,
     line_parts,
     mappings,
     notice,
@@ -751,6 +753,11 @@ async def run_investigation_round(
         # proposals, and there are none until something has read the accounts.
         progress.step(case_id, "accounts", "Reading what each account is for")
         await account_roles.read_before_round(case_id, llm)
+        # And the suppliers, where there are customs declarations to look for:
+        # the matching held for want of agreed answers says what the proposals
+        # would show, and there are none until something has read them.
+        progress.step(case_id, "suppliers", "Reading which suppliers sell goods from abroad")
+        await import_suppliers.read_before_round(case_id, llm)
 
         progress.step(case_id, "rules", "Running the validation rules and reconciling the registers")
         try:
@@ -4498,3 +4505,88 @@ async def read_findings_page(
         tax_at_risk=page.tax_at_risk,
         counts=page.counts,
     )
+
+
+class SupplierKeysBody(S.Model):
+    """The suppliers whose proposals the auditor agrees, as they stand."""
+
+    keys: list[str]
+
+
+class SupplierAnswerBody(S.Model):
+    """The auditor's own answer for one supplier."""
+
+    key: str
+    #: ENGAGES (goods from abroad), NOT_ENGAGED, or UNCLEAR.
+    label: str
+    reason: str = ""
+
+
+@router.get("/imports/suppliers")
+async def read_import_suppliers(case_id: uuid.UUID, session: AsyncSession = Depends(get_session)):
+    """Every supplier on the purchase records, what its lines say, and what it was read as.
+
+    Reads nothing. The suppliers are read before a round where the case holds
+    customs declarations, and on request below; opening the screen is not a
+    reason to call a model.
+    """
+    await _require_case(session, case_id)
+    return await import_suppliers.view(session, case_id)
+
+
+@router.post("/imports/suppliers/read")
+async def read_import_suppliers_now(case_id: uuid.UUID, session: AsyncSession = Depends(get_session)):
+    """Puts every supplier nothing has answered for to the model, now.
+
+    Never over an answer already held - see :func:`import_suppliers.propose`.
+    """
+    case = await _require_case(session, case_id)
+    llm, _sink = build_traced_llm_service()
+    outcome = await import_suppliers.propose(
+        session, case_id, agent=ImportSupplierAgent(llm), case_number=case.case_number
+    )
+    await session.commit()
+    return {**await import_suppliers.view(session, case_id), "outcome": outcome}
+
+
+@router.post("/imports/suppliers/confirm")
+async def confirm_import_suppliers(
+    case_id: uuid.UUID,
+    payload: SupplierKeysBody,
+    actor: Actor,
+    session: AsyncSession = Depends(get_session),
+):
+    """Agrees the proposals for these suppliers, as they stand, as the caller."""
+    await _require_case(session, case_id)
+    changed = await import_suppliers.confirm(session, case_id, payload.keys, by=actor)
+    await session.commit()
+    return {**await import_suppliers.view(session, case_id), "changed": changed}
+
+
+@router.post("/imports/suppliers/answer")
+async def answer_import_supplier(
+    case_id: uuid.UUID,
+    payload: SupplierAnswerBody,
+    actor: Actor,
+    session: AsyncSession = Depends(get_session),
+):
+    """The auditor's own answer for one supplier, recorded as theirs and agreed."""
+    await _require_case(session, case_id)
+    try:
+        label = Label(payload.label)
+    except ValueError as error:
+        raise HTTPException(
+            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="The answer is one of ENGAGES, NOT_ENGAGED or UNCLEAR.",
+        ) from error
+    if label is Label.EXCLUDED:
+        raise HTTPException(
+            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="The answer is one of ENGAGES, NOT_ENGAGED or UNCLEAR.",
+        )
+    try:
+        await import_suppliers.answer(session, case_id, payload.key, label, by=actor, reason=payload.reason)
+    except LookupError as error:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail=str(error)) from error
+    await session.commit()
+    return await import_suppliers.view(session, case_id)

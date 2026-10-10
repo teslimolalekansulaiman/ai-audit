@@ -907,6 +907,7 @@ async def _ingest_registers(
                     exchange_rate=row.exchange_rate,
                     foreign_net_amount=row.foreign_net_amount,
                     foreign_vat=row.foreign_vat,
+                    counterparty_country=row.counterparty_country,
                     raw=raw,
                 )
             )

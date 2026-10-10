@@ -1588,7 +1588,7 @@ _BRIDGE_LABELS: dict[ReconciliationKind, str] = {
     ReconciliationKind.IMPORTS_VALUE_VS_RETURN: "Imports declared at the border",
     ReconciliationKind.IMPORTS_PAID_VS_RETURN: "Imports with VAT paid at customs",
     ReconciliationKind.IMPORTS_DEFERRED_VS_RETURN: "Imports with VAT deferred to the return",
-    ReconciliationKind.IMPORTS_VS_PURCHASES: "Imports against the purchase register",
+    ReconciliationKind.IMPORTS_VS_PURCHASES: "Import declarations against the purchase records",
     ReconciliationKind.EXPORTS_VS_RETURN: "Exports against the return's export box",
     ReconciliationKind.EXPORTS_VS_SALES: "Exports against the sales register",
     ReconciliationKind.TAXPAYER_EXPORTS_VS_CUSTOMS: (

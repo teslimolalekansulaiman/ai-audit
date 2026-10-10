@@ -113,6 +113,12 @@ class Bridge:
     #: out is the box's missing goods again, and one cause raised twice is the
     #: same figure counted twice in front of an auditor.
     same_cause: dict[ReconciliationKind, Decimal] = field(default_factory=dict)
+    #: Why the answer waits on something, where the builder knows better than
+    #: the runner's general sentence about value nobody has placed. Read only
+    #: where the band does not conclude: what is open on the import matching
+    #: is a declaration no number ties to a purchase, which settling a reading
+    #: does not answer and a sentence about unplaced lines would misdirect.
+    open_because: str = ""
 
     @property
     def band(self) -> tuple[Decimal, Decimal] | None:
