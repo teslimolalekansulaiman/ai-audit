@@ -227,11 +227,15 @@ class TestWhatWasStoredBeforeCausesExisted:
     """
 
     def _stored(self, key: str, state=None):
-        from app.investigation.enums import HypothesisState
+        from app.investigation.enums import HypothesisState, SignalOrigin
 
         return SimpleNamespace(
             signal_key=key,
             state=state or HypothesisState.PROPOSED,
+            # What every stored question carries. Read since an investigator's
+            # question can give way to a measured one stating its figure.
+            origin=SignalOrigin.DETERMINISTIC_EXCEPTION,
+            amount_at_stake=None,
         )
 
     def test_a_question_the_rules_now_consolidate_is_taken_off_the_panel(self):

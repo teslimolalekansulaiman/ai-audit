@@ -181,6 +181,14 @@ def _only_outside_the_checks(
         if record.state in (HypothesisState.CONFIRMED, HypothesisState.DISMISSED):
             kept.append(record)
             continue
+        # An investigator's question whose figure a measured question on the
+        # case states is that question. The measured one stays - it stands up
+        # with no model, and it carries the reasoning (see `_folded`) -
+        # whichever was opened first. A case opened before the two were folded
+        # where they are raised holds both, and this is where it stops showing
+        # them as two.
+        if coordinator.restated(record, records) is not None:
+            continue
         # The cause the round counted it under where the round read it - which
         # is the only place a figure shared with another signal is known - and
         # the key reasoned about afresh where it did not.
@@ -192,6 +200,28 @@ def _only_outside_the_checks(
         seen.add(cause)
         kept.append(record)
     return kept
+
+
+def _folded(records: list[Hypothesis], shown: list[Hypothesis]) -> dict[uuid.UUID, dict]:
+    """The investigator's reasoning, for a measured question that carries none of its own.
+
+    Where the investigator's question was folded into a measured one, what it
+    found - the evidence, the explanations that would also fit, what would
+    tell them apart - is shown on the question that stayed rather than lost
+    with the one that did not.
+    """
+    showing = {record.id for record in shown}
+    found: dict[uuid.UUID, dict] = {}
+    for record in records:
+        if record.id in showing or record.state in (HypothesisState.CONFIRMED, HypothesisState.DISMISSED):
+            continue
+        measured = coordinator.restated(record, records)
+        investigated = (record.signal_detail or {}).get(_INVESTIGATED)
+        if measured is None or not isinstance(investigated, dict):
+            continue
+        if not isinstance((measured.signal_detail or {}).get(_INVESTIGATED), dict):
+            found.setdefault(measured.id, investigated)
+    return found
 
 
 async def _already_an_issue(session: AsyncSession, case_id: uuid.UUID) -> frozenset[str]:
@@ -214,9 +244,9 @@ async def _already_an_issue(session: AsyncSession, case_id: uuid.UUID) -> frozen
 async def view(session: AsyncSession, case_id: uuid.UUID, round_number: int | None) -> S.InvestigationView:
     """The panel: everything no check covers, worst first."""
     signals = await signals_for(session, case_id, round_number)
-    records = _only_outside_the_checks(
-        await _hypotheses(session, case_id), await _already_an_issue(session, case_id), signals.causes
-    )
+    stored = await _hypotheses(session, case_id)
+    records = _only_outside_the_checks(stored, await _already_an_issue(session, case_id), signals.causes)
+    folded = _folded(stored, records)
     observations = await _observations(session, case_id)
 
     counts: dict[str, int] = {}
@@ -262,7 +292,7 @@ async def view(session: AsyncSession, case_id: uuid.UUID, round_number: int | No
 
     return S.InvestigationView(
         hypotheses=[
-            _out(record, observations.get(record.id, []), list(record.assessments))
+            _out(record, observations.get(record.id, []), list(record.assessments), folded.get(record.id))
             for record in _worst_first(records)
         ],
         counts=counts,
@@ -280,8 +310,8 @@ async def view(session: AsyncSession, case_id: uuid.UUID, round_number: int | No
 _INVESTIGATED = "investigated"
 
 
-def _investigated(record: Hypothesis) -> S.InvestigatedOut | None:
-    found = (record.signal_detail or {}).get(_INVESTIGATED)
+def _investigated(record: Hypothesis, folded: dict | None = None) -> S.InvestigatedOut | None:
+    found = (record.signal_detail or {}).get(_INVESTIGATED) or folded
     if not isinstance(found, dict):
         return None
     try:
@@ -357,6 +387,7 @@ def _out(
     record: Hypothesis,
     observations: list[EvidenceObservation],
     assessments: list[HypothesisAssessment] | None = None,
+    investigated: dict | None = None,
 ) -> S.HypothesisOut:
     """The hypothesis as the panel sees it.
 
@@ -373,7 +404,7 @@ def _out(
         signal_statement=record.signal_statement,
         signal_refs=[str(ref) for ref in (record.signal_refs or [])],
         detail={str(k): str(v) for k, v in (record.signal_detail or {}).items() if k != _INVESTIGATED},
-        investigated=_investigated(record),
+        investigated=_investigated(record, investigated),
         flag_id=record.flag_id,
         opened_round=record.opened_round,
         statement=record.statement,

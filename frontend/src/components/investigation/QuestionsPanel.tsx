@@ -514,6 +514,15 @@ export function QuestionDetail({
         <Field label="Why it may matter">{detail(hypothesis, 'why')}</Field>
       ) : null}
       <Field label="Where it stands">{hypothesis.stateReason}</Field>
+      {/* A question the investigator raised before anything measured it.
+          One question, not two: the measured statement leads, and the
+          reasoning it was raised on stays with it. */}
+      {detail(hypothesis, 'first_raised_by') ? (
+        <Field label="First raised by">
+          {detail(hypothesis, 'first_raised_by')}. Measured since, so it now stands on the
+          figure above rather than on the investigator&rsquo;s reasoning alone.
+        </Field>
+      ) : null}
       {hypothesis.prediction ? (
         <Field label="What was predicted, before the test ran">{hypothesis.prediction}</Field>
       ) : null}

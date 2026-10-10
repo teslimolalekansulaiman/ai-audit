@@ -22,6 +22,7 @@ no model is configured at all neither runs, and the run says so.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
@@ -37,7 +38,7 @@ from . import case_brief
 from .enums import AgentRunStatus, Severity, SignalOrigin
 from .models import AgentRun, InvestigationRound
 from .orchestrator import build_rule_context
-from .signals import Signal
+from .signals import Signal, same_figure
 
 
 @dataclass(slots=True)
@@ -119,11 +120,12 @@ async def run(
     record.finished_at = datetime.now(UTC)
     await session.flush()
 
-    figures = {
-        abs(signal.amount) for signal in [*raised, *getattr(raised, "immaterial", [])] if signal.amount
-    }
     return Outcome(
-        signals=to_signals(inquiry, already=case_investigator.already(asked), figures=figures),
+        signals=to_signals(
+            inquiry,
+            already=case_investigator.already(asked),
+            raised=[*raised, *getattr(raised, "immaterial", [])],
+        ),
         reported=inquiry.reported,
         stand_in=inquiry.stand_in,
         note=_note(inquiry),
@@ -131,14 +133,18 @@ async def run(
 
 
 def to_signals(
-    inquiry: Inquiry, *, already: frozenset[str] = frozenset(), figures: frozenset | set = frozenset()
+    inquiry: Inquiry, *, already: frozenset[str] = frozenset(), raised: Sequence[Signal] = ()
 ) -> list[Signal]:
     """One signal per hypothesis the report carried, less any already raised.
 
-    Already raised in words, or by its figure: a hypothesis whose amount at
-    stake is exactly what a rule or a comparison already put on the case is
-    that question again, in the investigator's words, and an auditor would
-    read the same difference twice.
+    Already raised in words, or by its figure. A hypothesis whose amount at
+    stake is the figure a rule or a comparison already put on the case - to the
+    riyal, the test the signals put to each other - is that question again in
+    the investigator's words, and an auditor would read the same difference
+    twice. It is not opened. Its reasoning joins the question already raised
+    instead: the evidence, the explanations that would also fit and what would
+    tell them apart are worth as much beside a measured figure as beside a
+    reasoned one.
 
     The amount is the figure the investigator named as at stake, and only
     where a look returned it; otherwise none. The structured record of what it
@@ -147,30 +153,33 @@ def to_signals(
     would tell them apart - the three things that make it arguable.
     """
     looks = {look.ref: look for look in inquiry.looks}
-    return [
-        Signal(
-            origin=SignalOrigin.CASE_INVESTIGATION,
-            key=lead.key,
-            statement=f"{lead.title}. {lead.statement}",
-            severity=Severity.MEDIUM,
-            amount=lead.at_stake,
-            needs=lead.documents,
-            detail={
-                "why": lead.statement,
-                "nature": NATURE_LABELS[lead.nature],
-                "would_settle_it": lead.would_settle_it,
-                "alternatives": " / ".join(lead.alternatives),
-                "raised_by": "the investigator, exploring the case with the platform's own measurements",
-                "investigated": _investigated(lead, looks),
-            },
+    out: list[Signal] = []
+    for lead in inquiry.leads:
+        if case_investigator.raised(lead.title, already) or case_investigator.raised(lead.statement, already):
+            continue
+        restated = next((signal for signal in raised if same_figure(signal.amount, lead.at_stake)), None)
+        if restated is not None:
+            restated.detail.setdefault("investigated", _investigated(lead, looks))
+            continue
+        out.append(
+            Signal(
+                origin=SignalOrigin.CASE_INVESTIGATION,
+                key=lead.key,
+                statement=f"{lead.title}. {lead.statement}",
+                severity=Severity.MEDIUM,
+                amount=lead.at_stake,
+                needs=lead.documents,
+                detail={
+                    "why": lead.statement,
+                    "nature": NATURE_LABELS[lead.nature],
+                    "would_settle_it": lead.would_settle_it,
+                    "alternatives": " / ".join(lead.alternatives),
+                    "raised_by": "the investigator, exploring the case with the platform's own measurements",
+                    "investigated": _investigated(lead, looks),
+                },
+            )
         )
-        for lead in inquiry.leads
-        if not (
-            case_investigator.raised(lead.title, already)
-            or case_investigator.raised(lead.statement, already)
-            or (lead.at_stake is not None and lead.at_stake in figures)
-        )
-    ]
+    return out
 
 
 def _investigated(lead: Lead, looks: dict) -> dict:

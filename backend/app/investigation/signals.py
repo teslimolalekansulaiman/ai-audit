@@ -553,6 +553,20 @@ WORTH_MATCHING = Decimal("100.00")
 _COMPARISONS = frozenset({SignalOrigin.RECONCILIATION_DIFFERENCE, SignalOrigin.CROSS_DOCUMENT_OBSERVATION})
 
 
+def same_figure(one: Decimal | None, other: Decimal | None, *, floor: Decimal = WORTH_MATCHING) -> bool:
+    """Whether two amounts state one figure: to the riyal, and worth matching.
+
+    The test :func:`_one_figure` puts to two signals, named so a stored
+    question can be put to it as well. The sign is set aside, because a
+    residual and the excess it measures are one figure written from opposite
+    sides: receipts 18,238,428.65 above declared sales, and declared sales
+    leaving -18,238,428.65 against receipts.
+    """
+    if one is None or other is None or abs(one) < floor or abs(other) < floor:
+        return False
+    return abs(abs(one) - abs(other)) <= SAME_FIGURE
+
+
 def _one_figure(signals: list[Signal], *, floor: Decimal) -> list[Signal]:
     """A comparison stating a figure the case already states, under that figure's cause.
 
@@ -582,7 +596,7 @@ def _one_figure(signals: list[Signal], *, floor: Decimal) -> list[Signal]:
         return signal.amount is not None and abs(signal.amount) >= floor
 
     def same(one: Signal, other: Signal) -> bool:
-        return abs(abs(one.amount) - abs(other.amount)) <= SAME_FIGURE
+        return same_figure(one.amount, other.amount, floor=floor)
 
     merged: list[Signal] = []
     for index, signal in enumerate(signals):
@@ -595,14 +609,9 @@ def _one_figure(signals: list[Signal], *, floor: Decimal) -> list[Signal]:
                 for at, other in enumerate(signals)
                 if at != index
                 and other.origin is SignalOrigin.DETERMINISTIC_EXCEPTION
-                and worth(other)
                 and same(signal, other)
             ]
-            peers = [
-                other
-                for other in signals
-                if other.origin in _COMPARISONS and worth(other) and same(signal, other)
-            ]
+            peers = [other for other in signals if other.origin in _COMPARISONS and same(signal, other)]
             cause = measured[0].grouping if measured else min(peer.grouping for peer in peers)
             if cause != signal.grouping:
                 signal = replace(signal, cause=cause)
@@ -631,6 +640,7 @@ def _worst_first(signal: Signal) -> tuple[int, Decimal, str]:
 __all__ = [
     "SAME_FIGURE",
     "WORTH_MATCHING",
+    "same_figure",
     "Signal",
     "Signals",
     "cause_for_key",

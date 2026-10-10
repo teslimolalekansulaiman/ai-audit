@@ -999,3 +999,227 @@ class TestOnePlacementForTheComparisonAndTheScreen:
         (found,) = [flag for flag in FLAG_DEFINITIONS if "BNK-PER-001" in flag.contributing_rules]
         assert found.title.startswith("Evidence completeness")
         assert not found.vat_impact_calculable
+
+
+# --------------------------------------------- one gap, one question, measured
+GAP = Decimal("18238428.65")
+
+
+def _reasoned(amount: Decimal = GAP):
+    from app.investigation.enums import SignalOrigin
+    from app.investigation.signals import Signal
+
+    return Signal(
+        origin=SignalOrigin.CASE_INVESTIGATION,
+        key="investigation-receipts-exceed",
+        statement="Receipts from customers exceed declared sales.",
+        amount=amount,
+        detail={
+            "why": "Receipts from four customers exceed declared sales.",
+            "investigated": {
+                "title": "Receipts from customers exceed declared sales",
+                "alternatives": ["Advances"],
+            },
+        },
+    )
+
+
+def _measured(amount: Decimal = -GAP):
+    from app.investigation.enums import SignalOrigin
+    from app.investigation.signals import Signal
+
+    return Signal(
+        origin=SignalOrigin.RECONCILIATION_DIFFERENCE,
+        key="recon:BANK_RECEIPTS_VS_RETURN",
+        statement="Customer receipts against the sales the return declares: the difference that stands is "
+        f"{amount}.",
+        refs=("recon:BANK_RECEIPTS_VS_RETURN@r2",),
+        amount=amount,
+        detail={"unexplained": str(amount)},
+    )
+
+
+def _stored(case, round_, signal):
+    """A question as a case opened before the two were folded holds it."""
+    from app.investigation.enums import HypothesisState
+    from app.investigation.models import Hypothesis
+
+    return Hypothesis(
+        case_id=case.id,
+        round_id=round_.id,
+        opened_round=1,
+        origin=signal.origin,
+        signal_key=signal.key,
+        signal_statement=signal.statement,
+        signal_refs=list(signal.refs),
+        signal_detail=dict(signal.detail),
+        amount_at_stake=signal.amount,
+        state=HypothesisState.PROPOSED,
+    )
+
+
+@pytest.mark.asyncio
+class TestOneGapIsOneQuestion:
+    """The investigator put 18,238,428.65 at stake in a round where rule 22
+    could not conclude; agreed readings let it conclude on exactly that figure
+    the next round, and the two arrived as two questions about one gap. A
+    measured signal stating the figure an investigator's question put at stake
+    is that question, measured."""
+
+    async def _open(self, session, round_, *signals):
+        from app.investigation import coordinator
+
+        return await coordinator.open_from_signals(
+            session, case_id=round_.case_id, round_=round_, signals=list(signals)
+        )
+
+    async def _questions(self, session, case_id):
+        from sqlalchemy import select
+
+        from app.investigation.models import Hypothesis
+
+        return (
+            (await session.execute(select(Hypothesis).where(Hypothesis.case_id == case_id))).scalars().all()
+        )
+
+    async def test_the_comparison_lands_on_the_investigators_question(self, clean_tables):
+        from app.db import SessionLocal
+        from app.investigation.enums import HypothesisState, SignalOrigin
+
+        async with SessionLocal() as session:
+            case, round_ = await _a_case(session)
+            await self._open(session, round_, _reasoned())
+            opened = await self._open(session, round_, _measured())
+
+            assert opened == []
+            (question,) = await self._questions(session, case.id)
+            assert question.signal_key == "recon:BANK_RECEIPTS_VS_RETURN"
+            assert question.origin is SignalOrigin.RECONCILIATION_DIFFERENCE
+            assert question.signal_statement.startswith("Customer receipts")
+            assert question.amount_at_stake == -GAP
+            assert question.state is HypothesisState.PROPOSED
+            # The investigator's reasoning stays on it, and where it began.
+            assert question.signal_detail["investigated"]["alternatives"] == ["Advances"]
+            assert question.signal_detail["first_raised_by"] == "the investigator, in round 1"
+            assert question.signal_detail["unexplained"] == str(-GAP)
+
+    async def test_a_later_round_keeps_the_reasoning(self, clean_tables):
+        from app.db import SessionLocal
+
+        async with SessionLocal() as session:
+            case, round_ = await _a_case(session)
+            await self._open(session, round_, _reasoned())
+            await self._open(session, round_, _measured())
+            # The comparison raised again, as every round raises it: from the
+            # documents, knowing nothing of the investigator.
+            await self._open(session, round_, _measured())
+
+            (question,) = await self._questions(session, case.id)
+            assert "investigated" in question.signal_detail
+            assert "first_raised_by" in question.signal_detail
+
+    async def test_the_investigator_raising_it_again_does_not_unmeasure_it(self, clean_tables):
+        from app.db import SessionLocal
+        from app.investigation.enums import SignalOrigin
+
+        async with SessionLocal() as session:
+            case, round_ = await _a_case(session)
+            await self._open(session, round_, _reasoned())
+            await self._open(session, round_, _measured())
+            await self._open(session, round_, _reasoned())
+
+            questions = await self._questions(session, case.id)
+            assert len(questions) == 1
+            assert questions[0].origin is SignalOrigin.RECONCILIATION_DIFFERENCE
+            assert questions[0].signal_statement.startswith("Customer receipts")
+
+    async def test_another_figure_is_another_question(self, clean_tables):
+        from app.db import SessionLocal
+
+        async with SessionLocal() as session:
+            case, round_ = await _a_case(session)
+            await self._open(session, round_, _reasoned())
+            await self._open(session, round_, _measured(Decimal("-5000000.00")))
+            assert len(await self._questions(session, case.id)) == 2
+
+    async def test_small_figures_agreeing_are_not_one_question(self, clean_tables):
+        from app.db import SessionLocal
+
+        async with SessionLocal() as session:
+            case, round_ = await _a_case(session)
+            await self._open(session, round_, _reasoned(Decimal("40.00")))
+            await self._open(session, round_, _measured(Decimal("-40.00")))
+            assert len(await self._questions(session, case.id)) == 2
+
+    async def test_a_question_the_auditor_settled_stays_settled(self, clean_tables):
+        from app.db import SessionLocal
+        from app.investigation.enums import HypothesisState
+
+        async with SessionLocal() as session:
+            case, round_ = await _a_case(session)
+            (question,) = await self._open(session, round_, _reasoned())
+            question.state = HypothesisState.DISMISSED
+            await session.flush()
+            await self._open(session, round_, _measured())
+
+            (question,) = await self._questions(session, case.id)
+            assert question.state is HypothesisState.DISMISSED
+            assert question.signal_key == "recon:BANK_RECEIPTS_VS_RETURN"
+
+    async def test_in_one_round_the_reasoning_joins_the_measured_question(self):
+        """Raised in the same round as the comparison, the investigator's
+        question is not opened at all; what it found travels on the signal."""
+        from app.investigation import case_investigation
+
+        measured = _measured()
+        inquiry = ci.Inquiry(
+            leads=[
+                ci.Lead(
+                    key="investigation-x",
+                    title="Receipts from customers exceed declared sales",
+                    nature=ci.Nature.UNEXPLAINED_DIFFERENCE,
+                    statement="Receipts exceed declared sales.",
+                    evidence=(),
+                    alternatives=("Advances",),
+                    would_settle_it="The sales register.",
+                    documents=(),
+                    at_stake=GAP,
+                    at_stake_from="L7",
+                )
+            ]
+        )
+        assert case_investigation.to_signals(inquiry, raised=[measured]) == []
+        assert measured.detail["investigated"]["alternatives"] == ["Advances"]
+
+    async def test_a_case_already_holding_both_works_only_the_measured_one(self, clean_tables):
+        """The folded question is not worked either: that would be the same
+        gap tested twice, at the price of one of them."""
+        from app.db import SessionLocal
+        from app.investigation import coordinator
+        from app.investigation.enums import SignalOrigin
+
+        async with SessionLocal() as session:
+            case, round_ = await _a_case(session)
+            for signal in (_reasoned(), _measured()):
+                session.add(_stored(case, round_, signal))
+            await session.flush()
+
+            queue = await coordinator._worth_working(session, case.id, limit=6)
+            assert [record.origin for record in queue] == [SignalOrigin.RECONCILIATION_DIFFERENCE]
+
+    async def test_a_case_already_holding_both_shows_one_and_keeps_the_reasoning(self, client):
+        """Opened before the two were folded where they are raised: the panel
+        shows the measured question, with the investigator's reasoning on it."""
+        from app.db import SessionLocal
+        from app.investigation.enums import SignalOrigin
+
+        async with SessionLocal() as session:
+            case, round_ = await _a_case(session)
+            for signal in (_reasoned(), _measured()):
+                session.add(_stored(case, round_, signal))
+            await session.commit()
+
+        body = (await client.get(f"/api/cases/{case.id}/investigation/hypotheses")).json()
+        (question,) = body["hypotheses"]
+        assert question["origin"] == SignalOrigin.RECONCILIATION_DIFFERENCE.value
+        assert question["investigated"]["alternatives"] == ["Advances"]

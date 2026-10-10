@@ -67,10 +67,12 @@ from ..llm import CallContext, Capability, LLMService, ModelRole, requires
 from ..llm.reading import why_not_an_object
 from . import narrative
 from .enums import (
+    MEASURED_ORIGINS,
     TESTED_STATES,
     AgentRunStatus,
     HypothesisState,
     Priority,
+    SignalOrigin,
     SpecialistRole,
 )
 from .hypothesis import Measurement, Move, Verdict, advance, grade, prioritise
@@ -81,7 +83,7 @@ from .models import (
     HypothesisAssessment,
     InvestigationRound,
 )
-from .signals import Signal
+from .signals import Signal, same_figure
 
 #: Hypotheses worked in one pass. Bounded so a case with forty signals cannot
 #: silently become two hundred model calls.
@@ -151,23 +153,53 @@ async def open_from_signals(
     A signal that reaches a hypothesis an auditor has already settled does not
     reopen it. Re-raising something a person has ruled on is how an assistant
     becomes noise, and the auditor can reopen it themselves if they want to.
+
+    And a measured signal that states the figure an investigator's question
+    put at stake is that question, measured - found by the figure where the
+    key cannot find it. See :func:`_measured_now`.
     """
-    existing = {
-        record.signal_key: record
-        for record in (await session.execute(select(Hypothesis).where(Hypothesis.case_id == case_id)))
-        .scalars()
-        .all()
-    }
+    existing: dict[str, Hypothesis] = {}
+    for record in (
+        (await session.execute(select(Hypothesis).where(Hypothesis.case_id == case_id))).scalars().all()
+    ):
+        existing[record.signal_key] = record
+        # And under the key it was first raised with, where something measured
+        # it since: the investigator raising its question again by the old key
+        # is still asking this question, not a new one.
+        earlier = (record.signal_detail or {}).get("first_raised_key")
+        if earlier:
+            existing.setdefault(earlier, record)
 
     opened: list[Hypothesis] = []
     for signal in signals:
         found = existing.get(signal.key)
+        if found is None and signal.measured:
+            restated = _restated_by(signal, existing.values())
+            if restated is not None:
+                _measured_now(restated, signal)
+                existing[signal.key] = restated
+                continue
+        if (
+            found is not None
+            and signal.origin is SignalOrigin.CASE_INVESTIGATION
+            and found.origin in MEASURED_ORIGINS
+        ):
+            # The investigator raising again a question something now measures.
+            # Its reasoning is the newer reading and joins the question; the
+            # measured statement and figure stand, because a reasoned sentence
+            # replacing a measured one would be the footing moving backwards.
+            if "investigated" in signal.detail:
+                found.signal_detail = {
+                    **(found.signal_detail or {}),
+                    "investigated": signal.detail["investigated"],
+                }
+            continue
         if found is not None:
             # The statement is refreshed because the underlying figure moved;
             # the state is not, because that is the auditor's or the gate's.
             found.signal_statement = signal.statement
             found.signal_refs = list(signal.refs)
-            found.signal_detail = dict(signal.detail)
+            found.signal_detail = {**_carried(found.signal_detail), **signal.detail}
             found.amount_at_stake = signal.amount
             continue
 
@@ -196,6 +228,90 @@ async def open_from_signals(
 
     await session.flush()
     return opened
+
+
+#: What a question carries that no signal restates: the investigator's own
+#: reasoning, and where the question was first raised. Kept when a later round
+#: refreshes the question from its signal, because the signal is regenerated
+#: from the documents each round and knows nothing about either.
+_CARRIED = ("investigated", "first_raised_by", "first_raised_key")
+
+
+def _carried(detail: dict | None) -> dict:
+    return {key: value for key, value in (detail or {}).items() if key in _CARRIED}
+
+
+def _restated_by(signal: Signal, records: Iterable[Hypothesis]) -> Hypothesis | None:
+    """The investigator's question whose figure this measured signal states, if any.
+
+    Matched on the figure, to the riyal and above what is worth matching - the
+    test the signals already put to each other (:func:`signals.same_figure`),
+    and for the same reason: two layers that saw one difference named it for
+    themselves. The investigator put 18,238,428.65 at stake in a round where
+    rule 22 could not yet conclude; agreed readings let it conclude on exactly
+    that figure the next round, and the two arrived as two questions about one
+    gap. Nothing about what the figures mean is matched, only the number.
+    """
+    candidates = [
+        record
+        for record in records
+        if record.origin is SignalOrigin.CASE_INVESTIGATION
+        and same_figure(signal.amount, record.amount_at_stake)
+    ]
+    if not candidates:
+        return None
+    return min(candidates, key=lambda record: (record.created_at is None, record.created_at or datetime.min))
+
+
+def restated(record: Hypothesis, records: Iterable[Hypothesis]) -> Hypothesis | None:
+    """The measured question that states this investigator's question's figure, if any.
+
+    :func:`_restated_by`'s test, put to two questions already stored rather
+    than to a signal arriving: a case opened before the two were folded where
+    they are raised holds both. Only an investigator's question gives way, and
+    only to a measured one - two measured questions of equal value are two
+    populations, and a coincidence a figure cannot rule out.
+    """
+    if record.origin is not SignalOrigin.CASE_INVESTIGATION:
+        return None
+    return next(
+        (
+            other
+            for other in records
+            if other is not record
+            and other.origin in MEASURED_ORIGINS
+            and same_figure(other.amount_at_stake, record.amount_at_stake)
+        ),
+        None,
+    )
+
+
+def _measured_now(record: Hypothesis, signal: Signal) -> None:
+    """The investigator's question, now that something on the case measures it.
+
+    One question, not two. It keeps its state, its history and every test and
+    challenge it has been through - a question the auditor settled stays
+    settled - and the investigator's reasoning stays on it: the evidence it
+    rested on, the explanations that would also fit, what would tell them
+    apart. What changes is what it stands on: the measured statement, its
+    references and its figure, and the origin, because from here the question
+    stands up with no model configured. Where it was first raised is recorded,
+    so the change of footing is on the question rather than lost.
+    """
+    first = {
+        "first_raised_by": f"the investigator, in round {record.opened_round}",
+        "first_raised_key": record.signal_key,
+    }
+    record.signal_detail = {**_carried(record.signal_detail), **first, **signal.detail}
+    record.signal_key = signal.key
+    record.origin = signal.origin
+    record.signal_statement = signal.statement
+    record.signal_refs = list(signal.refs)
+    record.amount_at_stake = signal.amount
+    if signal.needs:
+        record.would_settle_it = list(
+            dict.fromkeys([*(record.would_settle_it or []), *(kind.value for kind in signal.needs)])
+        )
 
 
 # ------------------------------------------------------- working the questions
@@ -329,21 +445,19 @@ async def _worth_working(session: AsyncSession, case_id: uuid.UUID, *, limit: in
     question against unchanged data produces the same answer at the cost of
     four more model calls.
     """
-    rows = (
-        (
-            await session.execute(
-                select(Hypothesis).where(
-                    Hypothesis.case_id == case_id,
-                    # TESTING as well as PROPOSED: a hypothesis left in TESTING
-                    # is one a previous pass died part-way through, and leaving
-                    # it there would strand the question forever.
-                    Hypothesis.state.in_((HypothesisState.PROPOSED, HypothesisState.TESTING)),
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
+    every = (await session.execute(select(Hypothesis).where(Hypothesis.case_id == case_id))).scalars().all()
+    rows = [
+        record
+        for record in every
+        # TESTING as well as PROPOSED: a hypothesis left in TESTING is one a
+        # previous pass died part-way through, and leaving it there would
+        # strand the question forever.
+        if record.state in (HypothesisState.PROPOSED, HypothesisState.TESTING)
+        # Not an investigator's question a measured one already states. The
+        # panel shows the measured one in its place, and working both would be
+        # the same gap tested twice at the price of one of them.
+        and restated(record, every) is None
+    ]
     # Ordered before it is capped. "Worst first" was the docstring's claim and
     # not the code's: the rows came back in whatever order the database chose,
     # and on a case with more open questions than the cap, which ones got
