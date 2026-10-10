@@ -1803,6 +1803,10 @@ export interface AskedItem {
    */
   shapeBasis: 'TEMPLATE' | 'SCHEMA' | 'NONE' 
   replies: ReplyAnswer[]
+  /** The schedules that went out as the layout to return this in. How the
+   *  document should come back, not a second thing asked for - so it is shown
+   *  on the document's own row. */
+  layouts: string[]
 }
 
 /** One difference between what was asked for and what came back. */

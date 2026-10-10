@@ -27,6 +27,11 @@ from .workbook import read_sheet, sheet_names
 #: Above this a detection is acted on; below it the auditor is asked.
 CONFIDENT = 0.65
 
+#: Two readings closer than this are ones the sheet does not separate. Named
+#: because a second reader asks the same question of a sheet - which kinds is
+#: it, equally - and two thresholds for one question would drift apart.
+TIE = 0.06
+
 #: How far down a sheet to look for its column headings. The same depth the
 #: register path uses, so the two cannot disagree about where a table starts -
 #: which they did, by three rows, for every file with a title block.
@@ -495,7 +500,7 @@ def classify_sheet(name: str, rows: list[list[object]], *, position: int = 0) ->
     # Two readings the sheet itself does not separate. Naming one would decide
     # output VAT against input VAT on a coin toss, so the auditor is asked.
     runner_up = ranked[1] if len(ranked) > 1 else None
-    if runner_up is not None and abs(runner_up[1][0] - confidence) < 0.06:
+    if runner_up is not None and abs(runner_up[1][0] - confidence) < TIE:
         return SheetClassification(
             sheet_name=name,
             position=position,

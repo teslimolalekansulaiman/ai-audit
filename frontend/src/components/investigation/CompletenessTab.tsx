@@ -212,17 +212,6 @@ function shapeAnswer(asked: AskedItem[], gaps: CompletenessGap[]): Answer {
   const compared = clean + short + changed
   const differing = short + changed
 
-  let verdict: string
-  if (!compared && !gone) {
-    verdict = 'Not checked - no blank schedule was sent.'
-  } else if (!compared) {
-    verdict = `Cannot say - ${plural(gone, 'the schedule we sent has', 'neither schedule has')} come back.`
-  } else if (differing) {
-    verdict = `Yes - ${differing} of the ${compared} ${plural(compared, 'schedule', 'schedules')} that came back changed shape.`
-  } else {
-    verdict = `No - ${plural(compared, 'the schedule', `all ${compared} schedules`)} came back as sent.`
-  }
-
   // How many of the compared rows were held to the stronger test. The rest were
   // read against the canonical fields, which is a real comparison and a weaker
   // claim, and saying so is the difference between a screen an auditor can rely
@@ -231,6 +220,29 @@ function shapeAnswer(asked: AskedItem[], gaps: CompletenessGap[]): Answer {
     (item, index) => item.shapeBasis === 'TEMPLATE' && shapes[index].tone !== 'unchecked',
   ).length
   const onSchema = compared + gone - onTemplate
+  // "Schedules" only where every one of them was measured against a schedule
+  // we sent. A file read against the analysis's columns is a document, and
+  // calling it a schedule claims the comparison it did not get.
+  const allOnSchedules = onSchema === 0
+  const noun = (n: number) =>
+    allOnSchedules ? plural(n, 'schedule', 'schedules') : plural(n, 'document', 'documents')
+  // Came back as the taxpayer's own export rather than on the schedule.
+  const ownLayout = asked.filter((item) =>
+    gaps.some((gap) => gap.askKey === item.key && gap.code === 'OWN_LAYOUT'),
+  ).length
+
+  let verdict: string
+  if (!compared && !gone) {
+    verdict = 'Not checked - no blank schedule was sent.'
+  } else if (!compared) {
+    verdict = `Cannot say - ${plural(gone, 'the schedule we sent has', 'none of the schedules we sent has')} come back.`
+  } else if (differing) {
+    verdict = `Yes - ${differing} of the ${compared} ${noun(compared)} that came back changed shape.`
+  } else if (allOnSchedules) {
+    verdict = `No - ${compared === 1 ? 'the schedule' : `all ${compared} schedules`} came back as sent.`
+  } else {
+    verdict = `No - ${compared === 1 ? 'the document that came back did not' : `none of the ${compared} documents that came back`} change shape.`
+  }
 
   const cannot: string[] = []
   if (unchecked) {
@@ -239,7 +251,7 @@ function shapeAnswer(asked: AskedItem[], gaps: CompletenessGap[]): Answer {
     )
   }
   if (gone) {
-    cannot.push(`${gone} ${plural(gone, 'schedule')} that ${plural(gone, 'has', 'have')} not come back`)
+    cannot.push(`${gone} ${plural(gone, 'schedule')} that ${plural(gone, 'has', 'have')} not come back yet`)
   }
 
   return {
@@ -249,10 +261,13 @@ function shapeAnswer(asked: AskedItem[], gaps: CompletenessGap[]): Answer {
       { count: clean, colour: 'bg-brand-600', label: 'As sent' },
       { count: changed, colour: 'bg-sky-600', label: 'Changed' },
       { count: short, colour: 'bg-amber-500', label: 'Came back short' },
-      { count: gone, colour: 'bg-rose-600', label: 'Never came back' },
+      { count: gone, colour: 'bg-rose-600', label: 'Not back yet' },
       { count: unchecked, colour: 'bg-slate-300', label: 'Not checked' },
     ].filter((segment) => segment.count > 0),
     note: [
+      ownLayout > 0
+        ? `${ownLayout === 1 ? 'One' : ownLayout} came back in the taxpayer's own layout rather than on the schedule we sent, so each of the schedule's columns was looked for by what it holds rather than by its heading.`
+        : '',
       onSchema > 0
         ? `${onSchema} ${plural(onSchema, 'document was', 'documents were')} measured against the columns the analysis reads rather than against a schedule we sent - which says the file can be worked with, not that it came back as asked.`
         : '',
@@ -353,7 +368,7 @@ function BasisLine({ view }: { view: CompletenessView }) {
 const SHAPE_CODES = new Set([
   'COLUMNS_REMOVED', 'COLUMNS_ADDED', 'COLUMNS_REORDERED', 'SHEET_RENAMED',
   'SHEET_NOT_RETURNED', 'TEMPLATE_NOT_RETURNED', 'FIELDS_NOT_FOUND', 'SECOND_TABLE',
-  'SHEET_ADDED',
+  'SHEET_ADDED', 'OWN_LAYOUT',
 ])
 
 type ShapeTone = 'clean' | 'changed' | 'short' | 'gone' | 'unchecked' | 'none'
@@ -367,7 +382,9 @@ const GAP_LABELS: Record<string, string> = {
   NOT_RECEIVED: 'Not received',
   TEMPLATE_NOT_RETURNED: 'Not returned',
   SHEET_NOT_RETURNED: 'Sheet not returned',
-  COLUMNS_REMOVED: 'Columns removed',
+  // Not "removed": a taxpayer whose own export lacks a column the schedule had
+  // did not take it out of anything, and the chip sits on both cases.
+  COLUMNS_REMOVED: 'Columns not returned',
   COLUMNS_ADDED: 'Columns added',
   COLUMNS_REORDERED: 'Columns reordered',
   SHEET_RENAMED: 'Sheet renamed',
@@ -376,6 +393,7 @@ const GAP_LABELS: Record<string, string> = {
   FIELDS_NOT_FOUND: 'Columns the analysis needs are missing',
   SECOND_TABLE: 'A second table below, not read',
   SHEET_ADDED: 'Worksheets added',
+  OWN_LAYOUT: 'Their own layout',
 }
 
 const SHAPE_TONE: Record<ShapeTone, string> = {
@@ -409,7 +427,13 @@ function shapeGaps(item: AskedItem, gaps: CompletenessGap[]): CompletenessGap[] 
 function shapeOf(item: AskedItem, gaps: CompletenessGap[]): ShapeCell {
   const mine = shapeGaps(item, gaps)
   if (mine.some((gap) => gap.code === 'TEMPLATE_NOT_RETURNED')) {
-    return { tone: 'gone', label: 'Never came back' }
+    return { tone: 'gone', label: 'Not back yet' }
+  }
+  // A document asked for with a layout attached, and not here yet. Said in the
+  // shape column too, because the card above counts it: a layout that has not
+  // come back cannot answer whether the structure changed, either way.
+  if (!item.arrived && item.layouts.length) {
+    return { tone: 'gone', label: 'Not back yet' }
   }
   if (!item.shapeChecked) {
     return item.arrived
@@ -429,6 +453,18 @@ function shapeOf(item: AskedItem, gaps: CompletenessGap[]): ShapeCell {
           ? `${second.evidence.length} sheets hold a second table`
           : 'A second table below, not read',
     }
+  }
+  // Their own export rather than our schedule filled in. Its columns were
+  // matched to the schedule's by what each holds, so the count is the answer:
+  // how many of the schedule's columns are in it. The total is what was found
+  // and what was not, each listed on its own difference.
+  const own = mine.find((gap) => gap.code === 'OWN_LAYOUT')
+  if (own) {
+    const short = mine.find((gap) => gap.code === 'COLUMNS_REMOVED')?.evidence.length ?? 0
+    const total = own.evidence.length + short
+    return short
+      ? { tone: 'short', label: `Own layout · ${short} of ${total} missing` }
+      : { tone: 'changed', label: `Own layout · all ${total} found` }
   }
   const removed = mine.find((gap) => gap.code === 'COLUMNS_REMOVED')
   if (removed) {
@@ -532,7 +568,7 @@ function Ledger({
     >
       {view.asked.length ? (
         <div>
-          <div className="hidden grid-cols-[minmax(0,1fr)_11rem_8.5rem_10rem_9rem] gap-3 border-b border-slate-200 bg-slate-50/60 px-5 py-2 text-[10px] font-semibold tracking-wider text-slate-400 uppercase lg:grid">
+          <div className="hidden grid-cols-[minmax(0,1fr)_10rem_8rem_10rem_12rem] gap-3 border-b border-slate-200 bg-slate-50/60 px-5 py-2 text-[10px] font-semibold tracking-wider text-slate-400 uppercase lg:grid">
             <span>What we asked for</span>
             <span>Asked in</span>
             <span>Arrived</span>
@@ -588,7 +624,7 @@ function Row({ item, gaps }: { item: AskedItem; gaps: CompletenessGap[] }) {
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((current) => !current)}
-        className="grid w-full grid-cols-1 gap-x-3 gap-y-1.5 px-5 py-3 text-left hover:bg-slate-50/70 lg:grid-cols-[minmax(0,1fr)_11rem_8.5rem_10rem_9rem] lg:items-center"
+        className="grid w-full grid-cols-1 gap-x-3 gap-y-1.5 px-5 py-3 text-left hover:bg-slate-50/70 lg:grid-cols-[minmax(0,1fr)_10rem_8rem_10rem_12rem] lg:items-center"
       >
         <span className="min-w-0">
           <span className="block text-sm text-slate-900" dir="auto">{item.what}</span>
@@ -596,6 +632,14 @@ function Row({ item, gaps }: { item: AskedItem; gaps: CompletenessGap[] }) {
               column, and printing it twice is how one fact becomes two. */}
           {item.documentLabel ? (
             <span className="block text-[11px] text-slate-400">{item.documentLabel}</span>
+          ) : null}
+          {/* The layout it was asked in. Part of this ask, not an ask of its
+              own: four documents with a layout each are four things. */}
+          {item.layouts.length ? (
+            <span className="mt-0.5 block text-[11px] text-slate-500">
+              Layout sent:{' '}
+              <span className="font-mono break-words text-slate-600">{item.layouts.join(', ')}</span>
+            </span>
           ) : null}
         </span>
 
@@ -653,13 +697,7 @@ function Row({ item, gaps }: { item: AskedItem; gaps: CompletenessGap[] }) {
             ) : null}
 
             <dt className="text-slate-400">Shape</dt>
-            <dd className="text-slate-700">
-              {item.shapeChecked
-                ? 'Compared against the blank schedule that went out.'
-                : item.arrived
-                  ? 'Not checked. No blank schedule went out for this, so there is nothing to compare its columns against - which is not a statement that the file is unchanged.'
-                  : 'Not applicable - nothing came back to compare.'}
-            </dd>
+            <dd className="text-slate-700">{shapeBasisText(item)}</dd>
           </dl>
 
           {mine.length ? (
@@ -671,7 +709,9 @@ function Row({ item, gaps }: { item: AskedItem; gaps: CompletenessGap[] }) {
                     <Chip label={GAP_LABELS[gap.code] ?? gap.code} tone="bg-slate-100 text-slate-600 ring-slate-200" />
                   </div>
                   <p className="mt-1 text-[11px] text-slate-500" dir="auto">{gap.detail}</p>
-                  {gap.evidence.length ? (
+                  {gap.code === 'OWN_LAYOUT' && gap.evidence.length ? (
+                    <ColumnPairs entries={gap.evidence} />
+                  ) : gap.evidence.length ? (
                     <ul className="mt-1.5 flex flex-wrap gap-1.5">
                       {gap.evidence.map((entry, position) => (
                         <li
@@ -701,6 +741,76 @@ function Row({ item, gaps }: { item: AskedItem; gaps: CompletenessGap[] }) {
       ) : null}
     </div>
   )
+}
+
+/**
+ * Which column of the schedule was found as which column of what came back.
+ *
+ * Two columns rather than "ours → theirs" in one chip: the headings are as
+ * often Arabic as English, and a right-to-left heading on either side of an
+ * arrow lays the pair out backwards - the arrow then points from their column
+ * to ours. Each heading is isolated in its own cell and keeps its own
+ * direction; the order of the pair is the table's, not the text's.
+ */
+function ColumnPairs({ entries }: { entries: string[] }) {
+  const pairs = entries.map((entry) => {
+    const [sent, ...back] = entry.split(' → ')
+    return { sent, back: back.join(' → ') }
+  })
+  return (
+    <div className="mt-2 overflow-x-auto">
+      <table className="text-[11px]" dir="ltr">
+        <thead>
+          <tr className="text-left text-[10px] tracking-wide text-slate-400 uppercase">
+            <th className="py-0.5 pr-3 font-medium">On the schedule we sent</th>
+            <th className="px-1 py-0.5 font-medium" aria-hidden="true" />
+            <th className="py-0.5 pl-1 font-medium">Found in what came back as</th>
+          </tr>
+        </thead>
+        <tbody>
+          {pairs.map(({ sent, back }, index) => (
+            <tr key={`${sent}:${index}`} className="border-t border-slate-100">
+              <td className="py-0.5 pr-3 font-mono text-slate-700">
+                <bdi>{sent}</bdi>
+              </td>
+              <td className="px-1 py-0.5 text-slate-400" aria-hidden="true">→</td>
+              <td className="py-0.5 pl-1 font-mono text-slate-700">
+                <bdi>{back}</bdi>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+/**
+ * What the shape column was measured against, in a sentence.
+ *
+ * The basis is part of the answer. This used to say "compared against the
+ * blank schedule that went out" for every row that was compared at all,
+ * including the ones measured only against the columns the analysis reads -
+ * the weaker claim, printed as the stronger.
+ */
+function shapeBasisText(item: AskedItem): string {
+  const layouts = item.layouts.join(', ')
+  if (!item.arrived) {
+    return layouts
+      ? `Nothing to compare yet. It will be compared against the layout that went out with the request (${layouts}).`
+      : 'Not applicable - nothing came back to compare.'
+  }
+  if (!item.shapeChecked) {
+    return layouts
+      ? `Not checked. A layout went out for this (${layouts}), and what came back could not be read as the document it is the layout of - which is not a statement that the file is unchanged.`
+      : 'Not checked. No blank schedule went out for this, and the file could not be read as a kind the analysis has columns for - which is not a statement that the file is unchanged.'
+  }
+  if (item.shapeBasis === 'TEMPLATE') {
+    return layouts
+      ? `Compared against the layout that went out with the request (${layouts}), column by column.`
+      : 'Compared against the blank schedule that went out.'
+  }
+  return 'Compared against the columns the analysis reads. No schedule went out for this, so it cannot be said to have come back as asked - only that the file can be worked with.'
 }
 
 /**

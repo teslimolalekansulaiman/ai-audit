@@ -3691,6 +3691,7 @@ def _completeness_out(result: completeness.Completeness) -> S.CompletenessView:
                 shape_checked=item.shape_checked,
                 shape_basis=item.shape_basis.value,
                 replies=[_reply_answer_out(answer) for answer in item.replies],
+                layouts=list(item.layouts),
             )
             for item in result.asked
         ],

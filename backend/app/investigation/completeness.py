@@ -15,6 +15,18 @@ Three comparisons, and they are three because they fail in three different ways:
                                the one that was sent
     arrived unasked            something came back that answers nothing
 
+A workbook that went out with a letter is usually not a fourth thing asked for
+but the layout of one of the three: "send the purchase register, in this form".
+Which document a schedule is the layout of is read off the schedule's own
+headings by the classifier every returned sheet goes through, and a schedule
+that reads as a document the letter asks for belongs to that ask - its row, its
+comparison, its gap. Counting it separately is how an email asking for four
+documents with a layout for each was reported as eight asks with six missing.
+What comes back is compared with the layout it was asked in, and where the
+taxpayer sent their own export rather than the layout filled in, column by
+column on what each column holds rather than on what it is called - an export
+in another language carrying every column asked for has not come back short.
+
 And one thing that is not a comparison of files at all. A taxpayer answers a
 request in prose as often as in documents - explaining a movement, saying a
 record is not held, promising a schedule next week - and an ask like "explain
@@ -68,7 +80,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..ai.quoting import flatten
 from ..ai.reply import STANCE_LABELS, Stance
 from ..domain.documents import DOCUMENT_KIND_LABELS, DocumentKind, DocumentPack
-from ..ingest.mapper import find_header_row, header_at, normalise_header
+from ..ingest.canonical import TABULAR_KINDS
+from ..ingest.classify import CONFIDENT, TIE, classify_sheet
+from ..ingest.mapper import HEADER_SCAN, find_header_row, header_at, map_headers, normalise_header
 from ..ingest.workbook import read_sheet
 from ..models import CaseDocument
 from ..rules.declared import DeclaredCheck
@@ -92,8 +106,17 @@ from .models import (
 INTERNAL_KINDS: tuple[DocumentKind, ...] = (DocumentKind.VAT_RETURN,)
 
 #: Rows to scan for a blank template's header. Deep enough for a title block, a
-#: period line and a merged banner above the real thing.
-_HEADER_SCAN = 12
+#: period line and a merged banner above the real thing - and the same depth the
+#: upload reads a returned sheet to, so the two sides of one comparison cannot
+#: disagree about where a table starts. They did: a bank statement's headings
+#: sit on row 13 under its bank, account and period lines, and twelve rows read
+#: its period line as its columns.
+_HEADER_SCAN = HEADER_SCAN
+
+#: Rows read to decide what a schedule we sent is the layout of. A blank
+#: schedule is its headings and nothing else; one sent with a few example rows
+#: is read on them too, which only ever helps tell a register's direction.
+_LAYOUT_ROWS = 40
 
 #: Below this share of a template's columns in common, two sheets are not the
 #: same schedule and pairing them would report an entire layout as "changed".
@@ -103,11 +126,15 @@ _PAIR_THRESHOLD = 0.5
 #: written by an earlier reading is an answer to a different question - a file
 #: attached before two-tier headers were understood carries its title as its
 #: only column, and trusting that would keep reporting the old answer forever.
-_HEADER_VERSION = "2"
+_HEADER_VERSION = "3"
 
 #: Where that marker is kept inside the cached map. A worksheet name cannot
 #: contain a colon, so this can never be mistaken for a sheet.
 _HEADER_VERSION_KEY = "::header-version"
+
+#: Where what each sheet of a sent workbook is the layout of is kept, beside its
+#: header rows and under the same version. See :class:`Layout`.
+_LAYOUT_KEY = "::layout"
 
 
 class AskSource(StrEnum):
@@ -219,6 +246,15 @@ class GapCode(StrEnum):
     #: file everywhere else. Raised off the parse, which is the only thing that
     #: reads to the bottom of the sheet.
     SECOND_TABLE = "SECOND_TABLE"
+    #: The document came back in the taxpayer's own layout rather than on the
+    #: schedule that went out for it, and was compared with the schedule column
+    #: by column on what each column holds.
+    #:
+    #: Not a shortfall in itself: an accounting system's own export is the
+    #: ordinary answer to a request, and the headings it uses say nothing about
+    #: whether it carries what was asked for. What it is missing is raised
+    #: beside this as COLUMNS_REMOVED, against the schedule's own headings.
+    OWN_LAYOUT = "OWN_LAYOUT"
 
 
 #: The three comparisons this module draws, declared beside the code that draws
@@ -244,12 +280,15 @@ DECLARES: tuple[DeclaredCheck, ...] = (
         what_is_checked=(
             "Sheets and column headers of a returned workbook against the blank template that "
             "went out with the request, in both directions - what we sent that did not come "
-            "back, and what came back that we did not send."
+            "back, and what came back that we did not send. A document returned in the "
+            "taxpayer's own layout rather than on the template sent for it is compared column "
+            "by column on the field each column reads as, not on its heading."
         ),
         means=(
             "Columns removed or a sheet missing mean the schedule came back narrower than it "
-            "was asked for. A renamed tab, a reordered column, an added column or an added "
-            "worksheet are reported and are not shortfalls: the schedule came back whole."
+            "was asked for. A renamed tab, a reordered column, an added column, an added "
+            "worksheet or the taxpayer's own layout carrying every column asked for are "
+            "reported and are not shortfalls: the schedule came back whole."
         ),
         settled_by=("The schedule again, on the template that was sent",),
     ),
@@ -421,6 +460,14 @@ class Asked:
     #: What the taxpayer's reply said about this ask, where one has been
     #: recorded and an auditor has confirmed the reading of it.
     replies: tuple[ReplyAnswer, ...] = ()
+    #: The schedules that went out as the layout to return this in - a
+    #: workbook, or one sheet of it where it carried more than one.
+    #:
+    #: A schedule sent with a request is how the document should come back,
+    #: not a second thing to send. It used to be counted as one: an email asking
+    #: for four documents with a layout attached for each read as eight asks
+    #: and six outstanding, each missing document twice over.
+    layouts: tuple[str, ...] = ()
 
     @property
     def key(self) -> str:
@@ -710,6 +757,24 @@ def _looks_like_a_figure(text: str) -> bool:
     return True
 
 
+def _current(document: CaseDocument) -> dict:
+    """The reading cached with a sent workbook, made again where it is stale.
+
+    And kept once it has been made again. A cache written by an earlier reading
+    used to be passed over and the file re-read on every request without the
+    answer being stored, so every workbook attached before a reading changed
+    was opened each time this screen was - the cost the cache exists to remove,
+    paid for ever on exactly the cases that had been running longest.
+    """
+    cached = document.sheet_headers or {}
+    stamp = cached.get(_HEADER_VERSION_KEY) or [""]
+    if str(stamp[0]) == _HEADER_VERSION:
+        return cached
+    fresh = cache_headers(document)
+    document.sheet_headers = fresh
+    return fresh
+
+
 def _shapes(document: CaseDocument) -> list[SheetShape]:
     """Every sheet of one workbook, as its column names.
 
@@ -720,24 +785,23 @@ def _shapes(document: CaseDocument) -> list[SheetShape]:
     slow thing on it, repeated for an answer that was settled the day the file
     was sent.
 
-    Falling back to the file is not a failure path: a workbook attached before
-    the cache existed has none, and an empty entry means the header row could
-    not be found rather than that the sheet has no columns.
+    Falling back to the file is not a failure path: an empty entry means the
+    header row could not be found rather than that the sheet has no columns,
+    and a file that cannot be opened at all says so here, where the caller
+    reports it.
 
     Reading the file opens an outbound document, which the storage rule for them
     forbids being done casually. That rule exists so an empty template is never
-    *parsed* - never classified, never turned into a dataset, never counted as a
-    population a rule could pass against. None of that happens here: the header
-    row is read and the file is closed.
+    *parsed* - never turned into a dataset, never counted as a population a rule
+    could pass against. None of that happens here: the header row is read and
+    the file is closed.
     """
-    cached = document.sheet_headers or {}
-    stamp = cached.get(_HEADER_VERSION_KEY) or [""]
-    current = str(stamp[0]) == _HEADER_VERSION
+    cached = _current(document)
     shapes: list[SheetShape] = []
     for name in document.sheet_names or [""]:
         sheet = name or "Sheet1"
         stored = [str(header) for header in cached.get(sheet, []) if str(header).strip()]
-        if stored and current:
+        if stored:
             shapes.append(SheetShape(sheet_name=sheet, headers=tuple(stored)))
             continue
         _, rows = read_sheet(document.data, name or None, max_rows=_HEADER_SCAN)
@@ -745,23 +809,141 @@ def _shapes(document: CaseDocument) -> list[SheetShape]:
     return shapes
 
 
-def cache_headers(document: CaseDocument) -> dict[str, list[str]]:
+@dataclass(frozen=True, slots=True)
+class Layout:
+    """One sheet of a workbook we sent, read as the layout of a document.
+
+    An auditor who asks for the purchase register and attaches the layout to
+    return it in has asked for one thing, and the attachment says how. Which
+    document a schedule is the layout of is read off the schedule itself, by
+    the same classifier that reads every sheet the taxpayer sends back - its
+    headings and its title - so a schedule and the file returned on it are
+    judged by one reader and cannot be held to two standards.
+
+    Read, never filed. Nothing here gives the schedule a document type, a slot
+    or a dataset: a blank purchase register read as a purchase register with no
+    invoices in it is exactly the empty population the storage rule for sent
+    files exists to keep away from the rules. What the reading settles is which
+    ask the schedule belongs to, and how its columns read for that kind.
+    """
+
+    sheet_name: str
+    #: Every kind the sheet reads as equally well, best first. One, almost
+    #: always; two where the sheet itself does not separate them - a register
+    #: layout naming neither customer nor supplier - and none where it reads as
+    #: nothing the engine knows, or not clearly enough to act on.
+    kinds: tuple[DocumentKind, ...] = ()
+    #: The sheet's columns as read for each of those kinds: the header row the
+    #: mapper finds for that kind, a heading written over two rows read as one.
+    #: The same reading a sheet returned on it gets, so the two are compared
+    #: like for like.
+    headers: tuple[tuple[DocumentKind, tuple[str, ...]], ...] = ()
+
+    def headers_for(self, kind: DocumentKind) -> tuple[str, ...]:
+        return next((found for read_as, found in self.headers if read_as is kind), ())
+
+    def as_dict(self) -> dict:
+        return {
+            "kinds": [kind.value for kind in self.kinds],
+            "headers": {kind.value: list(found) for kind, found in self.headers},
+        }
+
+    @classmethod
+    def from_dict(cls, sheet_name: str, stored: object) -> Layout:
+        if not isinstance(stored, dict):
+            return cls(sheet_name=sheet_name)
+        kinds: list[DocumentKind] = []
+        for value in stored.get("kinds") or ():
+            try:
+                kinds.append(DocumentKind(value))
+            except ValueError:
+                continue
+        headers = stored.get("headers") or {}
+        return cls(
+            sheet_name=sheet_name,
+            kinds=tuple(kinds),
+            headers=tuple(
+                (kind, tuple(str(header) for header in headers.get(kind.value) or ())) for kind in kinds
+            ),
+        )
+
+
+def _layout_kinds(name: str, rows: list[list[object]]) -> tuple[DocumentKind, ...]:
+    """What a sheet we sent reads as, by the classifier the upload uses.
+
+    Only a reading clear enough that the upload would act on it. A sheet two
+    kinds read equally well as is both of them - which of the two it is can
+    then be settled by which of them was asked for, and only that way. A sheet
+    nothing reads as clearly is the layout of nothing, and keeps a row of its
+    own rather than being attached to an ask on a guess.
+    """
+    reading = classify_sheet(name, rows)
+    if reading.kind is not None:
+        return (reading.kind,) if reading.confidence >= CONFIDENT else ()
+    if not reading.alternatives:
+        return ()
+    leader = reading.alternatives[0][1]
+    if leader < CONFIDENT:
+        return ()
+    return tuple(kind for kind, score in reading.alternatives if leader - score < TIE)
+
+
+def _read_layout(name: str, rows: list[list[object]]) -> Layout:
+    """One sheet of a sent workbook, read as the layout it is."""
+    try:
+        kinds = _layout_kinds(name, rows)
+    except Exception:  # noqa: BLE001 - a sheet nothing could read is the layout of nothing
+        return Layout(sheet_name=name)
+    headers: list[tuple[DocumentKind, tuple[str, ...]]] = []
+    for kind in kinds:
+        row: Sequence[object] = []
+        if kind in TABULAR_KINDS:
+            index = find_header_row(rows, kind, scan=_HEADER_SCAN)
+            if index is not None:
+                row = header_at(rows, index, kind)
+        found = (
+            [str(cell).strip() for cell in row if cell is not None and str(cell).strip()]
+            if row
+            else _header_band(rows[:_HEADER_SCAN])
+        )
+        headers.append((kind, tuple(found)))
+    return Layout(sheet_name=name, kinds=kinds, headers=tuple(headers))
+
+
+def _layouts(document: CaseDocument) -> dict[str, Layout]:
+    """What each sheet of a sent workbook is the layout of, by sheet."""
+    stored = _current(document).get(_LAYOUT_KEY) or {}
+    return {
+        (name or "Sheet1"): Layout.from_dict(name or "Sheet1", stored.get(name or "Sheet1"))
+        for name in document.sheet_names or [""]
+    }
+
+
+def cache_headers(document: CaseDocument) -> dict:
     """The header row of every sheet of a workbook, to store with it.
+
+    And what each sheet is the layout of (see :class:`Layout`), read in the
+    same pass for the same reason: a schedule cannot change after it has gone
+    out, and reading it is the slow part.
 
     Called once when a file is attached. Returns the map rather than assigning
     it, so the caller decides whether a file that could not be opened is worth
     failing over - here it never is, and an unreadable workbook simply caches
     nothing and is read again next time.
     """
-    headers: dict[str, list[str]] = {}
+    headers: dict = {}
+    layouts: dict[str, dict] = {}
     for name in document.sheet_names or [""]:
         try:
-            _, rows = read_sheet(document.data, name or None, max_rows=_HEADER_SCAN)
+            _, read = read_sheet(document.data, name or None, max_rows=_LAYOUT_ROWS)
         except Exception:  # noqa: BLE001 - an unreadable sheet caches nothing
             continue
-        found = _header_band(rows)
+        rows = [list(row) for row in read]
+        found = _header_band(rows[:_HEADER_SCAN])
         if found:
             headers[name or "Sheet1"] = found
+        layouts[name or "Sheet1"] = _read_layout(name or "Sheet1", rows).as_dict()
+    headers[_LAYOUT_KEY] = layouts
     # Stamped even when nothing could be read, so a workbook that caches no
     # header is not re-opened on every screen for the sake of finding that out
     # again - and so a cache from an earlier reading is never taken for this one.
@@ -769,7 +951,45 @@ def cache_headers(document: CaseDocument) -> dict[str, list[str]]:
     return headers
 
 
-def _returned_shapes(sheets: Sequence[tuple[PackSheet, CaseDocument]]) -> list[tuple[str, SheetShape]]:
+@dataclass(frozen=True, slots=True)
+class Returned:
+    """One sheet the taxpayer sent back, as the comparison needs it."""
+
+    filename: str
+    shape: SheetShape
+    #: What the sheet is analysed as, or what reading it proposed where nobody
+    #: has settled it yet. None where neither has happened.
+    kind: DocumentKind | None = None
+    #: (canonical field, the heading it was read from), as the mapping the
+    #: analysis ran on bound them. What lets a column be found by what it
+    #: holds rather than by what it is called.
+    fields: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def where(self) -> str:
+        return f"{self.filename} · {self.shape.sheet_name}"
+
+
+def _bound_fields(sheet: PackSheet, kind: DocumentKind | None) -> tuple[tuple[str, str], ...]:
+    """The fields the stored mapping bound on a sheet, with the heading of each.
+
+    Only a mapping made for the kind the sheet is now read as. A sheet the
+    auditor moved from one kind to another carries the old kind's mapping until
+    it is read again, and its fields are another schema's.
+    """
+    mapping = sheet.mapping or {}
+    if kind is None or mapping.get("document_kind") != kind.value:
+        return ()
+    return tuple(
+        (str(binding.get("field")), str(binding.get("header")).strip())
+        for binding in mapping.get("bindings") or ()
+        if binding.get("column_index") is not None
+        and binding.get("field")
+        and str(binding.get("header") or "").strip()
+    )
+
+
+def _returned_shapes(sheets: Sequence[tuple[PackSheet, CaseDocument]]) -> list[Returned]:
     """What came back, as columns.
 
     Three sources, in descending order of authority, and the order is the point.
@@ -786,16 +1006,19 @@ def _returned_shapes(sheets: Sequence[tuple[PackSheet, CaseDocument]]) -> list[t
     structural guess used for a blank template, because the mapper's scored
     search has no schema to score against without a kind.
     """
-    out: list[tuple[str, SheetShape]] = []
+    out: list[Returned] = []
     for sheet, document in sheets:
+        kind = sheet.document_kind or sheet.detected_kind
         stored = [str(header) for header in (sheet.mapping or {}).get("headers", []) if str(header).strip()]
         headers = stored or _read_headers(document, sheet)
         if not headers:
             continue
         out.append(
-            (
-                document.filename,
-                SheetShape(sheet_name=sheet.sheet_name, headers=tuple(headers)),
+            Returned(
+                filename=document.filename,
+                shape=SheetShape(sheet_name=sheet.sheet_name, headers=tuple(headers)),
+                kind=kind,
+                fields=_bound_fields(sheet, kind),
             )
         )
     return out
@@ -995,6 +1218,113 @@ def compare_shape(template: SheetShape, filename: str, returned: SheetShape) -> 
     return gaps
 
 
+def _read_columns(headers: Sequence[str], kind: DocumentKind) -> dict[int, str]:
+    """{column: the canonical field it reads as}, for one heading row read as a kind.
+
+    A field the mapper could not settle between columns that read as it equally
+    well is given to the first of them. Which of two is a question the mapping
+    screen exists to settle on a file being analysed, and nobody settles it on
+    a schedule; for a comparison of the schedule's columns with a file's, either
+    answer finds and misses the same number of columns, and only which of the
+    two is named could differ.
+    """
+    mapping = map_headers(list(headers), kind)
+    columns = {binding.column_index: binding.field for binding in mapping.bindings if binding.bound}
+    for binding in mapping.bindings:
+        if binding.bound or not binding.candidates:
+            continue
+        best = max(candidate.confidence for candidate in binding.candidates)
+        for candidate in sorted(binding.candidates, key=lambda candidate: candidate.column_index):
+            if candidate.confidence >= best and candidate.column_index not in columns:
+                columns[candidate.column_index] = binding.field
+                break
+    return {index: name for index, name in columns.items() if 0 <= index < len(headers)}
+
+
+def compare_by_field(template: SheetShape, label: str, kind: DocumentKind, back: Returned) -> list[Gap]:
+    """What a document returned in its own layout carries of the schedule sent for it.
+
+    The ordinary answer to a request is the taxpayer's own export, not our
+    schedule filled in: their accounting system writes its own headings, in its
+    own order and its own language, and compared heading by heading a register
+    carrying every column asked for reads as all of them removed and all of its
+    own added. So each of the schedule's columns is looked for by what it holds
+    - the canonical field its heading binds for this kind of document, against
+    the field the returned sheet's own mapping bound - and only a column that
+    binds no field is looked for by its heading.
+
+    Both sides are read by the same mapper the analysis uses, so a column found
+    here is one the analysis reads from that heading, and one missing here is
+    missing for the analysis too. Nothing is inferred about why: a taxpayer
+    whose system does not export a column has not removed it, and the gap says
+    the column is not in what came back - not that anybody took it out.
+    """
+    field_at = _read_columns(template.headers, kind)
+    theirs = dict(back.fields) or {
+        name: back.shape.headers[index] for index, name in _read_columns(back.shape.headers, kind).items()
+    }
+    by_heading = {normalise_header(heading): heading for heading in back.shape.headers}
+
+    found: list[tuple[str, str]] = []
+    missing: list[str] = []
+    used: set[str] = set()
+    for index, heading in enumerate(template.headers):
+        field_name = field_at.get(index)
+        match = theirs.get(field_name) if field_name else None
+        if match is None:
+            match = by_heading.get(normalise_header(heading))
+        if match is None:
+            missing.append(heading)
+            continue
+        found.append((heading, match))
+        used.add(normalise_header(match))
+    added = [heading for heading in back.shape.headers if normalise_header(heading) not in used]
+
+    total = len(template.headers)
+    alike = sum(1 for sent, came in found if normalise_header(sent) == normalise_header(came))
+    against = f"{back.where}, against the schedule {label}."
+    gaps = [
+        Gap(
+            code=GapCode.OWN_LAYOUT,
+            headline=(
+                f"Came back in its own layout rather than on the schedule we sent - "
+                f"{len(found)} of the schedule's {total} column(s) are in it"
+            ),
+            detail=(
+                f"{against} It shares {alike} of the schedule's {total} headings, so it was "
+                f"matched to the schedule by what it was read as - {_label(kind)} - and each of "
+                "the schedule's columns was looked for by what it holds rather than by its heading."
+            ),
+            document_kind=kind,
+            evidence=tuple(f"{sent} → {came}" for sent, came in found),
+        )
+    ]
+    if missing:
+        gaps.append(
+            Gap(
+                code=GapCode.COLUMNS_REMOVED,
+                headline=(
+                    f"{len(missing)} of the {total} column(s) on the schedule we sent are not in what "
+                    "came back"
+                ),
+                detail=f"{against} Looked for by what each column holds, and by its heading.",
+                document_kind=kind,
+                evidence=tuple(missing),
+            )
+        )
+    if added:
+        gaps.append(
+            Gap(
+                code=GapCode.COLUMNS_ADDED,
+                headline=f"{len(added)} column(s) came back that the schedule we sent did not have",
+                detail=f"{against} Not a shortfall - the file carries more than the schedule asked for.",
+                document_kind=kind,
+                evidence=tuple(added),
+            )
+        )
+    return gaps
+
+
 # ------------------------------------------------------------------ the arrivals
 def _label(kind: DocumentKind | None) -> str:
     return DOCUMENT_KIND_LABELS.get(kind, "an unnamed document") if kind else "an unnamed document"
@@ -1137,14 +1467,25 @@ async def _dataset_gaps(
             )
 
         missing = [str(field) for field in (dataset.missing_fields or [])]
-        if not missing:
+        # Where a schedule went out for it, what the file is missing has been
+        # measured against what the taxpayer was actually asked for, and said
+        # there in the schedule's own headings. The schema's list beside it
+        # would put the same absence on the row twice, in two vocabularies, and
+        # into the chase letter as columns nobody asked the taxpayer to supply:
+        # a field the analysis reads that the schedule never carried is a
+        # limit of the schedule, reported where the checks it costs are.
+        if not missing or (item is not None and item.shape_basis is ShapeBasis.TEMPLATE):
             continue
         gaps.append(
             Gap(
                 code=GapCode.FIELDS_NOT_FOUND,
+                # Not "required". The parser stops on a required field it cannot
+                # find, so what reaches this list is mostly the optional ones -
+                # and calling a counterparty reference a required column is a
+                # claim about the file this has no grounds for.
                 headline=(
-                    f"{_label(kind)}: {len(missing)} required column(s) could not be found in what "
-                    "was supplied"
+                    f"{_label(kind)}: {len(missing)} column(s) the analysis reads could not be found "
+                    "in what was supplied"
                 ),
                 detail=(
                     "Measured against the columns the analysis reads, not against a schedule we "
@@ -1320,39 +1661,170 @@ async def _returned_sheets(session: AsyncSession, case_id: uuid.UUID) -> list[tu
 
 
 # ------------------------------------------------------------------ the compare
+@dataclass(slots=True)
+class _Laid:
+    """What the schedules sent as one requested document's layout came to."""
+
+    layouts: list[str] = field(default_factory=list)
+    #: Whether anything that came back as the document was compared with them.
+    compared: bool = False
+    #: Whether what came back is short of them.
+    short: bool = False
+
+
+def _layout_for(layout: Layout | None, documents: Sequence[Asked], subject: str) -> Asked | None:
+    """The requested document a sheet we sent is the layout of, where it is one.
+
+    By kind: the sheet reads as a kind, and a document of that kind was asked
+    for. A sheet two kinds read equally well as is settled by which of the two
+    was asked for, and only that way - where both were, it keeps a row of its
+    own rather than being attached to one of them on a coin toss. Where one
+    kind was asked for twice, on the request and in the email, the ask made on
+    the letter the schedule went out with is the one it belongs to.
+    """
+    if layout is None or not layout.kinds:
+        return None
+    candidates = [item for item in documents if item.document_kind in layout.kinds]
+    if len({item.document_kind for item in candidates}) != 1:
+        return None
+    same_letter = [item for item in candidates if item.origin == subject]
+    return (same_letter or candidates)[0]
+
+
+def _one_per_cause(found: Sequence[tuple[str, Sequence[Gap]]]) -> list[Gap]:
+    """Files that came back alike, as one difference rather than one per file.
+
+    Twelve monthly registers exported by one system come back in one layout,
+    and what happened is that the layout differs from the schedule - once.
+    """
+    merged: dict[tuple[GapCode, tuple[str, ...]], tuple[Gap, list[str]]] = {}
+    for filename, gaps in found:
+        for gap in gaps:
+            merged.setdefault((gap.code, gap.evidence), (gap, []))[1].append(filename)
+    out: list[Gap] = []
+    for gap, files in merged.values():
+        others = [name for name in dict.fromkeys(files) if name != files[0]]
+        if others:
+            gap = replace(
+                gap,
+                detail=f"{gap.detail} The same in {len(others)} other file(s): {', '.join(others)}.",
+            )
+        out.append(gap)
+    return out
+
+
+def _against_its_layout(
+    template: SheetShape,
+    label: str,
+    kind: DocumentKind,
+    returned: Sequence[Returned],
+    claimed: set[tuple[str, str]],
+) -> tuple[list[Gap], list[str]]:
+    """Everything that came back as a document, against the schedule sent as its layout.
+
+    Every sheet read as that kind, not one: a register returned as twelve
+    monthly files is twelve sheets of the one document asked for. A sheet that
+    carries most of the schedule's own headings is the schedule filled in, and
+    is compared heading by heading as a schedule always has been; anything else
+    is the taxpayer's own layout, and is compared by what each column holds.
+
+    Returns the differences and the files compared.
+    """
+    candidates = [
+        back
+        for back in returned
+        if back.kind is kind and (back.filename, back.shape.sheet_name) not in claimed
+    ]
+    found: list[tuple[str, list[Gap]]] = []
+    for back in candidates:
+        claimed.add((back.filename, back.shape.sheet_name))
+        # A kind with no canonical columns has nothing to match on but its
+        # headings, and is compared on them whatever layout it came back in.
+        if _overlap(template, back.shape) >= _PAIR_THRESHOLD or kind not in TABULAR_KINDS:
+            found.append((back.filename, compare_shape(template, back.filename, back.shape)))
+        else:
+            found.append((back.filename, compare_by_field(template, label, kind, back)))
+    return _one_per_cause(found), [back.filename for back in candidates]
+
+
 def _template_gaps(
     templates: Sequence[tuple[CaseDocument, str]],
-    returned: Sequence[tuple[str, SheetShape]],
-) -> tuple[list[Gap], list[Asked], int, list[str]]:
-    """Every blank schedule that went out, against what came back on it."""
+    returned: Sequence[Returned],
+    documents: Sequence[Asked] = (),
+) -> tuple[list[Gap], list[Asked], int, list[str], dict[str, _Laid]]:
+    """Every blank schedule that went out, against what came back on it.
+
+    A sheet that is the layout of a document asked for belongs to that ask. It
+    is compared with what came back as that document, its differences go on
+    that ask's row, and it is not an ask of its own: an auditor who asks for
+    four documents and attaches the layout of each has asked for four things,
+    and the screen used to count eight - each missing document twice over, and
+    each layout "never came back" beside a document that had.
+
+    Every other sheet is the schedule it always was: an ask of its own, paired
+    to what came back by its columns.
+
+    The layouts are settled first, across every workbook, because what they
+    claim is known by kind and what the rest claim is inferred from headings. A
+    schedule nobody asked for in words must not take the returned purchase
+    register by its headings before the purchase register's own layout has been
+    compared with it.
+    """
     gaps: list[Gap] = []
     asked: list[Asked] = []
     read = 0
     unreadable: list[str] = []
+    laid: dict[str, _Laid] = {}
 
     # One returned sheet answers one schedule. Two blank workbooks that both
     # went out as "Sheet1" would otherwise both pair to the first arrival, and
     # the second arrival - compared against nothing - reads as not checked.
     claimed: set[tuple[str, str]] = set()
-    # {filename: the template ask it answered}. Kept because a sheet added to a
-    # returned schedule belongs to the ask that schedule answers, and without
-    # it the difference would be raised against nothing an auditor can act on.
+    # {filename: the ask the schedule it came back on answers}. Kept because a
+    # sheet added to a returned schedule belongs to that ask, and without it
+    # the difference would be raised against nothing an auditor can act on.
     answering: dict[str, str] = {}
+    rest: list[tuple[CaseDocument, str, list[SheetShape]]] = []
+
     for document, subject in templates:
         try:
             shapes = _shapes(document)
+            layouts = _layouts(document)
         except Exception as error:  # noqa: BLE001 - an unreadable template is reported, not fatal
             unreadable.append(f"{document.filename}: {type(error).__name__}")
             continue
         read += 1
 
+        unlaid: list[SheetShape] = []
+        for shape in shapes:
+            layout = layouts.get(shape.sheet_name)
+            target = _layout_for(layout, documents, subject)
+            if layout is None or target is None or target.document_kind is None:
+                unlaid.append(shape)
+                continue
+            kind = target.document_kind
+            label = document.filename if len(shapes) == 1 else f"{document.filename} · {shape.sheet_name}"
+            entry = laid.setdefault(target.key, _Laid())
+            entry.layouts.append(label)
+            sent = SheetShape(sheet_name=shape.sheet_name, headers=layout.headers_for(kind) or shape.headers)
+            found, files = _against_its_layout(sent, label, kind, returned, claimed)
+            entry.compared = entry.compared or bool(files)
+            entry.short = entry.short or any(gap.code in _INCOMPLETE_CODES for gap in found)
+            gaps.extend(replace(gap, ask_key=target.key) for gap in found)
+            for filename in files:
+                answering.setdefault(filename, target.key)
+        if unlaid:
+            rest.append((document, subject, unlaid))
+
+    pairs = [(back.filename, back.shape) for back in returned]
+    for document, subject, shapes in rest:
         what = f"The schedule {document.filename}, filled in and returned"
         key = ask_key(AskSource.TEMPLATE, what)
 
         answered: list[str] = []
         mine: list[Gap] = []
         for shape in shapes:
-            paired = _pair(shape, returned, filename=document.filename, taken=claimed)
+            paired = _pair(shape, pairs, filename=document.filename, taken=claimed)
             if paired is not None:
                 claimed.add((paired[0], paired[1].sheet_name))
             if paired is None:
@@ -1401,8 +1873,29 @@ def _template_gaps(
         )
         gaps.extend(mine)
 
-    gaps.extend(_sheets_added(returned, claimed, answering))
-    return gaps, asked, read, unreadable
+    # A sheet of a kind somebody asked for answers that ask, whatever workbook
+    # it came back in, and is not a worksheet added to a schedule: one file
+    # carrying the purchase register and the trial balance on two tabs has
+    # answered two asks, not one ask and an extra tab.
+    wanted = {item.document_kind for item in documents if item.document_kind is not None}
+    extra = [(back.filename, back.shape) for back in returned if back.kind is None or back.kind not in wanted]
+    gaps.extend(_sheets_added(extra, claimed, answering))
+    return gaps, asked, read, unreadable, laid
+
+
+def _onto_its_layouts(item: Asked, laid: _Laid | None) -> Asked:
+    """A requested document, with the schedules sent as its layout and what they found."""
+    if laid is None:
+        return item
+    return replace(
+        item,
+        layouts=tuple(dict.fromkeys(laid.layouts)),
+        shape_basis=ShapeBasis.TEMPLATE,
+        # Only where something came back to compare. A layout whose document has
+        # not arrived has measured nothing, and must not read as unchanged.
+        shape_checked=laid.compared,
+        incomplete=item.incomplete or laid.short,
+    )
 
 
 def _sheets_added(
@@ -1672,7 +2165,13 @@ async def assess(session: AsyncSession, case_id: uuid.UUID) -> Completeness:
     awaiting_review = len(letters) - letters_confirmed
 
     # --- what the blank schedules asked for ------------------------------
-    template_gaps, template_asks, templates_read, unreadable = _template_gaps(templates, returned)
+    #
+    # A schedule that is the layout of a document asked for is that ask's, not
+    # an ask of its own; see _template_gaps.
+    template_gaps, template_asks, templates_read, unreadable, laid = _template_gaps(
+        templates, returned, documents=asked
+    )
+    asked = [_onto_its_layouts(item, laid.get(item.key)) for item in asked]
     asked.extend(template_asks)
     gaps.extend(template_gaps)
 
@@ -1788,6 +2287,11 @@ async def assess(session: AsyncSession, case_id: uuid.UUID) -> Completeness:
                     ""
                     if item.document_kind is None
                     else f" Nothing on the case reads as {_label(item.document_kind)}."
+                )
+                + (
+                    f" The schedule to return it on went out as {', '.join(item.layouts)}."
+                    if item.layouts
+                    else ""
                 )
                 + (
                     # What the taxpayer has already said about it, so a chase

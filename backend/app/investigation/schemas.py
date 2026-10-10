@@ -2689,6 +2689,10 @@ class AskedOut(Model):
     #: What the taxpayer's reply said about this ask, where one is recorded and
     #: an auditor has confirmed the reading of it.
     replies: list[ReplyAnswerOut]
+    #: The schedules that went out as the layout to return this in. A layout
+    #: is how the document should come back, not a second thing asked for, so
+    #: it is carried on the document's row rather than given one of its own.
+    layouts: list[str] = []
 
 
 class GapOut(Model):

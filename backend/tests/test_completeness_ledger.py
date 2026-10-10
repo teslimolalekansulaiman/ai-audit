@@ -303,7 +303,16 @@ class TestTheHeaderCache:
 
     def test_headers_are_read_out_of_a_workbook_once(self):
         document = self._Doc(_book("Imports", TEMPLATE_HEADERS), ["Imports"])
-        assert completeness.cache_headers(document) == self._cached({"Imports": TEMPLATE_HEADERS})
+        assert completeness.cache_headers(document) == self._cached(
+            {
+                "Imports": TEMPLATE_HEADERS,
+                # What the sheet is the layout of, read in the same pass: the
+                # slow part is opening the file, and it is opened once.
+                completeness._LAYOUT_KEY: {
+                    "Imports": {"kinds": ["CUSTOMS_IMPORT"], "headers": {"CUSTOMS_IMPORT": TEMPLATE_HEADERS}}
+                },
+            }
+        )
 
     def test_a_cached_header_row_is_used_instead_of_reopening_the_file(self):
         """The bytes carry a different header row from the cache, so the result
@@ -345,7 +354,10 @@ class TestTheHeaderCache:
         # The stamp is still written. It says which reading looked, not what it
         # found, and without it an unreadable workbook is re-opened on every
         # request for the sake of discovering it is unreadable again.
-        assert cached == {completeness._HEADER_VERSION_KEY: [completeness._HEADER_VERSION]}
+        assert cached == {
+            completeness._LAYOUT_KEY: {},
+            completeness._HEADER_VERSION_KEY: [completeness._HEADER_VERSION],
+        }
 
 
 class TestTheChaseLetter:
