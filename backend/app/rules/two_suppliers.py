@@ -112,6 +112,12 @@ def same_amount_two_suppliers(ctx: RuleContext) -> RuleOutcome:
                         "vat_each": str(vat),
                         "currency": currency or "",
                         "suppliers": str(len(suppliers)),
+                        # Each line by name, invoice and row. The reference
+                        # carried them only joined, and is cut at a length a
+                        # cluster of three long names runs past.
+                        "lines": " | ".join(
+                            f"{_named(row)}, row {row.row_number}, {row.invoice_date}" for row in cluster
+                        ),
                         "dates": ", ".join(str(row.invoice_date) for row in cluster),
                         "as_described": " | ".join((row.description or "").strip() for row in cluster),
                         "vat_if_one_piece_of_work": str(repeated),

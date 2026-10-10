@@ -777,6 +777,7 @@ function Panel({
         <div className="rounded-xl border border-sand-rule bg-white p-6">
           <ValidationBox
             caseId={caseId}
+            round={views.validation.roundNumber || null}
             row={box.row}
             exceptions={views.exceptions}
             onRecorded={onRecorded}
@@ -840,9 +841,11 @@ function Panel({
 
 /** The validation screen's own three panels, chosen the way it chooses them. */
 function ValidationBox({
-  caseId, row, exceptions, onRecorded,
+  caseId, round, row, exceptions, onRecorded,
 }: {
   caseId: string
+  /** The round the row is from, so a check's lines are read from the same one. */
+  round: number | null
   row: ValidationRow
   exceptions: ExceptionLogView
   onRecorded: () => void
@@ -875,6 +878,7 @@ function ValidationBox({
   return (
     <CheckDetail
       caseId={caseId}
+      round={round}
       group={row.group}
       result={row.result}
       onActed={onRecorded}

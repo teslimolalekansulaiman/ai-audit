@@ -15,6 +15,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
     Boolean,
     Date,
@@ -638,9 +639,38 @@ class RuleException(Base):
     register_row_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("register_rows.id", ondelete="CASCADE"), nullable=True, index=True
     )
+    #: The bank line, customs declaration or trial balance account it is about,
+    #: where it is about one. A column for each, for the reason
+    #: ``register_row_id`` is resolved rather than assumed: until these, an
+    #: exception about anything but a register row could name its line only in
+    #: its reference - a date and a narrative, a declaration number, an account
+    #: code - so the screen could not show the row to go to or what the line
+    #: stated.
+    bank_line_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("bank_lines.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    customs_line_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("customs_declarations.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    ledger_account_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("ledger_accounts.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    #: Where it stood in the rule's own list. A finding's lines are read in the
+    #: order the rule raised them - the file's order, or largest first where
+    #: the rule ranked them - and a primary key that is a random UUID keeps no
+    #: order at all, so a table cut at two hundred lines showed whichever two
+    #: hundred the database happened to return.
+    position: Mapped[int | None] = mapped_column(Integer, nullable=True)
     reference: Mapped[str] = mapped_column(String(160), nullable=False, default="")
     #: The computed values behind the exception, for the drill-down table.
-    computed: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    #:
+    #: JSON rather than JSONB, which is the one column here where the
+    #: difference is the point. JSONB stores an object's keys sorted by length,
+    #: so a rate check's "rate stated, official rate, VAT stated, VAT at the
+    #: official rate, difference" came back as "currency, difference, rate
+    #: stated..." - the answer before the figures it answers. The rule writes
+    #: its figures in the order they are read, and that order is kept.
+    computed: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     amount: Mapped[Decimal | None] = _money(nullable=True)
     vat_impact: Mapped[Decimal | None] = _money(nullable=True)
 

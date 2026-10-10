@@ -3,7 +3,7 @@ import { useModalDismiss } from '../../hooks/useModalDismiss'
 import { investigationApi } from '../../investigation/api'
 import {
   APPLICABILITY_LABELS, OUTCOME_LABELS, OUTCOME_STYLES, RULE_STATUS_STYLES,
-  SEVERITY_STYLES, count, groupDigits, humanise, sar,
+  SEVERITY_STYLES, count, humanise, sar,
 } from '../../investigation/display'
 import type {
   AskKind, AuditorDecisionKind, DocumentKindOption, FlagDetail, FlagRow, IssueAsk,
@@ -11,6 +11,7 @@ import type {
 } from '../../investigation/types'
 import { CloseIcon } from '../Icons'
 import { StateNotice } from '../StateNotice'
+import { AffectedLines } from './AffectedLines'
 import { PeriodStrip } from './PeriodStrip'
 import { Chip, Figure, ModelText } from './primitives'
 
@@ -233,45 +234,24 @@ export function IssueDetailPanel({
               {/* 2. The rows themselves. What an auditor actually opened the
                   card for, and what used to sit below three blocks of prose. */}
               {detail.exceptions.length > 0 ? (
-                <Step
-                  number={2}
-                  title="The transactions"
-                  aside={`${count(Math.min(detail.exceptions.length, 20))} of ${count(detail.exceptions.length)} shown`}
-                >
-                  {/* Every dated row, not the twenty the table shows: the
-                      question the picture answers is whether this is a handful
-                      of late invoices or a whole file filed against the wrong
-                      quarter, and a strip drawn from the first twenty cannot
-                      tell the two apart. It draws itself only where the rows
-                      carry a period to place them against, so nothing here has
-                      to know which checks are about dates. */}
+                <Step number={2} title="The transactions">
+                  {/* Every dated row at once: the question the picture
+                      answers is whether this is a handful of late invoices or
+                      a whole file filed against the wrong quarter, and a table
+                      read row by row cannot tell the two apart. It draws
+                      itself only where the rows carry a period to place them
+                      against, so nothing here has to know which checks are
+                      about dates. */}
                   <PeriodStrip rows={detail.exceptions} />
 
-                  <div className="mt-3 overflow-x-auto rounded-lg border border-slate-200 bg-white">
-                    <table className="w-full min-w-[480px] text-left text-xs">
-                      <thead className="bg-slate-50 text-[10px] tracking-wide text-slate-500 uppercase">
-                        <tr>
-                          <th className="px-3 py-2 font-medium">Reference</th>
-                          <th className="px-3 py-2 text-right font-medium">Amount</th>
-                          <th className="px-3 py-2 font-medium">What was measured</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {detail.exceptions.slice(0, 20).map((row, index) => (
-                          <tr key={`${row.reference}-${index}`}>
-                            <td className="px-3 py-2 font-mono text-[11px] text-slate-700">{row.reference}</td>
-                            <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-700">
-                              {sar(row.amount)}
-                            </td>
-                            <td className="px-3 py-2 text-slate-500">
-                              {Object.entries(row.computed).slice(0, 3)
-                                .map(([key, value]) => `${humanise(key)}: ${groupDigits(String(value))}`)
-                                .join(' · ')}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                  {/* Each line as the file states it, then what the check
+                      measured on it - the same table the check's own panel
+                      shows, so a line reads the same wherever it is opened. */}
+                  <div className="mt-3">
+                    <AffectedLines
+                      rows={detail.exceptions}
+                      total={Math.max(detail.exceptions.length, detail.row.recordsAffected ?? 0)}
+                    />
                   </div>
                 </Step>
               ) : null}

@@ -25,12 +25,13 @@
  * expansion, so the number of things on screen never changes.
  */
 
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { investigationApi } from '../../investigation/api'
-import { count, humanise, sar } from '../../investigation/display'
+import { MOST_LINES, count, figureLabel, groupDigits, humanise, sar } from '../../investigation/display'
 import type {
-  ConsolidatedIssue, DocumentObservation, RuleResult, SpecException, ValidationSection,
+  ConsolidatedIssue, DocumentObservation, RuleExceptionRow, RuleResult, SpecException, ValidationSection,
 } from '../../investigation/types'
+import { AffectedLines } from './AffectedLines'
 import { ObservationRow } from './DocumentObservations'
 import { observationUnder, validationGroups } from './validationRail'
 import type { ValidationGroup, ValidationRow } from './validationRail'
@@ -71,6 +72,7 @@ const SEVERITY_CHIP: Record<string, string> = {
 
 export function ValidationFindings({
   caseId,
+  round,
   sections,
   issues,
   observations,
@@ -78,6 +80,9 @@ export function ValidationFindings({
   onDecided,
 }: {
   caseId: string
+  /** The round these sections are from, so a check's lines are read from the
+      same one. Absent means the latest. */
+  round?: number | null
   sections: ValidationSection[]
   issues: ConsolidatedIssue[]
   /**
@@ -205,6 +210,7 @@ export function ValidationFindings({
             ) : (
               <CheckDetail
                 caseId={caseId}
+                round={round}
                 group={current.group}
                 result={current.result}
                 onActed={onDecided}
@@ -408,11 +414,14 @@ export function DecisionDetail({
 /** One check's verdict, read against what it actually looked at. */
 export function CheckDetail({
   caseId,
+  round,
   group,
   result,
   onActed,
 }: {
   caseId: string
+  /** The round the result is from. Absent means the latest. */
+  round?: number | null
   group: string
   result: RuleResult
   onActed: () => void
@@ -479,6 +488,18 @@ export function CheckDetail({
       <Caveats reasons={result.qualifiedBy} />
       <RestedOn reasons={result.restedOn} />
 
+      {/* Keyed by the check, so moving to another one starts from its own
+          lines rather than flashing the last check's. */}
+      {!notRun && result.recordsAffected > 0 ? (
+        <CheckLines
+          key={`${result.ruleCode}-${round ?? 'latest'}`}
+          caseId={caseId}
+          round={round}
+          ruleCode={result.ruleCode}
+          total={result.recordsAffected}
+        />
+      ) : null}
+
       {metrics.length > 0 ? (
         <div className="overflow-hidden rounded-lg border border-sand-rule">
           <p className="border-b border-sand-rule bg-sand-paper px-3 py-1.5 text-[11px] font-medium tracking-wide text-ink-muted uppercase">
@@ -487,8 +508,10 @@ export function CheckDetail({
           <dl className="divide-y divide-sand-rule/60">
             {metrics.map(([key, value]) => (
               <div key={key} className="flex items-start gap-4 px-3 py-1.5">
-                <dt className="w-56 shrink-0 text-xs text-ink-muted">{humanise(key)}</dt>
-                <dd className="min-w-0 flex-1 font-mono text-xs break-words text-ink-soft">{value}</dd>
+                <dt className="w-56 shrink-0 text-xs text-ink-muted">{figureLabel(key)}</dt>
+                <dd className="min-w-0 flex-1 font-mono text-xs break-words text-ink-soft">
+                  {String(value ?? '') === '' ? 'none' : groupDigits(String(value))}
+                </dd>
               </div>
             ))}
           </dl>
@@ -497,6 +520,71 @@ export function CheckDetail({
 
       <CheckDecision caseId={caseId} result={result} onActed={onActed} />
     </div>
+  )
+}
+
+/** How many lines a check's panel reads before it is asked for the rest. */
+const FIRST_LINES = 200
+
+/**
+ * The lines one check took issue with, read when its panel opens.
+ *
+ * Read rather than carried on the validation view: a round of a hundred and
+ * forty checks over a register of thousands of lines is a page nobody would
+ * wait for, and the lines of one check are what an auditor opens one check to
+ * see.
+ */
+function CheckLines({
+  caseId,
+  round,
+  ruleCode,
+  total,
+}: {
+  caseId: string
+  round?: number | null
+  ruleCode: string
+  total: number
+}) {
+  const [rows, setRows] = useState<RuleExceptionRow[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [limit, setLimit] = useState(FIRST_LINES)
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    let cancelled = false
+    investigationApi
+      .ruleExceptions(caseId, ruleCode, round, limit)
+      .then((found) => {
+        if (cancelled) return
+        setRows(found)
+        setError(null)
+      })
+      .catch((cause: unknown) => {
+        if (!cancelled) setError(cause instanceof Error ? cause.message : 'Could not read the lines.')
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [caseId, ruleCode, round, limit])
+
+  const showAll = useCallback(() => {
+    setLoading(true)
+    setLimit(Math.min(total, MOST_LINES))
+  }, [total])
+
+  return (
+    <AffectedLines
+      rows={rows}
+      total={total}
+      loading={loading}
+      error={error}
+      onShowAll={limit < Math.min(total, MOST_LINES) ? showAll : undefined}
+      // Fewer came back than were asked for, so these are all there are.
+      complete={rows !== null && rows.length < limit}
+    />
   )
 }
 

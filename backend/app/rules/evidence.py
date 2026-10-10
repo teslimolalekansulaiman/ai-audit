@@ -64,7 +64,12 @@ def _confirmed(ledger: LedgerView, *roles: AccountRole) -> list[LedgerAccountVie
         return []
 
     outstanding = len(ledger.awaiting_a_role)
-    named = ", ".join(label_for(role).lower() for role in roles)
+    # In the order the roles are declared. They arrive from a set, and a set of
+    # string enums iterates in a different order in every process, so the same
+    # case said "trading revenue, other income" on one run and the reverse on
+    # the next.
+    order = list(AccountRole)
+    named = ", ".join(label_for(role).lower() for role in sorted(roles, key=order.index))
     if outstanding:
         return not_run(
             f"{outstanding} of {len(ledger.accounts)} account(s) on this trial balance have not "

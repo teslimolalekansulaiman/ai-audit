@@ -41,6 +41,34 @@ def _foreign(row: RowView) -> bool:
     return code is not None and code != LOCAL
 
 
+def _rate(value: Decimal) -> str:
+    """A rate as it was written, without the places storage pads it to.
+
+    The column keeps six places, so a rate the file wrote as 3.7514 comes back
+    as 3.751400 - which reads as a rate stated to six places, and the precision
+    a rate was quoted to is part of what an auditor compares.
+    """
+    text = format(value, "f")
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
+def _base_at(row: RowView, fixed: Decimal) -> dict[str, str]:
+    """The line's value as invoiced, in riyals as stated, and at the official rate.
+
+    Beside the tax because the rate moved both: what a line was converted at is
+    read off the value first, and an auditor checking the tax figure starts
+    from the base it was charged on. Only where the file states the amount
+    before conversion - the riyal figure is never converted back to make one.
+    """
+    if row.foreign_net_amount is None:
+        return {}
+    return {
+        "net_as_invoiced": str(row.foreign_net_amount),
+        "net_stated_in_riyals": "not stated" if row.amount_excl_vat is None else str(row.amount_excl_vat),
+        "net_at_the_official_rate": str(quantise(row.foreign_net_amount * fixed)),
+    }
+
+
 def _install(kind: DatasetKind, prefix: str, side: str, category: RuleCategory) -> None:
     requires = frozenset({kind})
     noun = f"{side} register"
@@ -93,8 +121,12 @@ def _install(kind: DatasetKind, prefix: str, side: str, category: RuleCategory) 
             if not differences:
                 continue
             affected += abs(row.amount_excl_vat)
-            computed = {"currency": currency_code(row.invoice_currency) or "", "rate_stated": str(rate)}
+            computed = {"currency": currency_code(row.invoice_currency) or "", "rate_stated": _rate(rate)}
             for label, (converted, riyals) in differences.items():
+                # The amount as invoiced first: the three figures the check
+                # set against each other are this, the rate, and the riyals.
+                invoiced = row.foreign_net_amount if label == "net" else row.foreign_vat
+                computed[f"{label}_as_invoiced"] = str(invoiced)
                 computed[f"{label}_converted_at_the_stated_rate"] = str(converted)
                 computed[f"{label}_stated_in_riyals"] = str(riyals)
                 computed[f"{label}_difference"] = str(quantise(riyals - converted))
@@ -187,8 +219,10 @@ def _install(kind: DatasetKind, prefix: str, side: str, category: RuleCategory) 
                     reference=row.reference,
                     computed={
                         "currency": currency_code(row.invoice_currency) or "",
-                        "rate_stated": str(row.exchange_rate),
-                        "official_rate": str(fixed),
+                        "rate_used": _rate(row.exchange_rate),
+                        "official_rate": _rate(fixed),
+                        **_base_at(row, fixed),
+                        **({"vat_as_invoiced": str(row.foreign_vat)} if row.foreign_vat is not None else {}),
                         "vat_stated_in_riyals": str(riyals),
                         "vat_at_the_official_rate": str(at_fixed),
                         "difference": str(difference),

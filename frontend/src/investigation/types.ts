@@ -364,8 +364,50 @@ export interface RuleResult {
   settledBy: DocumentKindOption[]
 }
 
+/** One thing a line states, under the heading an auditor reads it by. */
+export interface LineField {
+  /** The same on every line of one kind, so one column holds it for each. */
+  key: string
+  label: string
+  /** As read; null where the file stated nothing that read. */
+  value: string | null
+  /** What the file wrote in the cell where it did not read as the field's
+      type - a date of "31/02/2025". An empty date and that one are different
+      findings, and a blank cell cannot show which. */
+  written: string | null
+  /** An amount in riyals. */
+  money: boolean
+  /** What the line is named by - an invoice, a date, who it is with - read
+      first, ahead of the detail. */
+  lead: boolean
+}
+
+/**
+ * The line of the file an exception is about, as the file states it.
+ *
+ * Read from the stored line rather than from what the rule copied into its
+ * figures, which for most rules was nothing: a check on undated invoices could
+ * say that one line had no readable date and not which line, whose, or for how
+ * much.
+ */
+export interface ExceptionLine {
+  document: string
+  /** The workbook and sheet the line was read from. */
+  source: string
+  /** The row in that sheet. */
+  rowNumber: number
+  /** What the line states, in the order an auditor reads such a line. */
+  fields: LineField[]
+}
+
 export interface RuleExceptionRow {
-  reference: string; computed: Record<string, string>; amount: string | null; vatImpact: string | null
+  reference: string
+  /** What the rule measured on this line, in the order the rule wrote it. */
+  computed: Record<string, string>
+  amount: string | null; vatImpact: string | null
+  /** Absent where the exception is not about one line - an account, a group
+      of lines, the file as a whole. */
+  line: ExceptionLine | null
 }
 
 export interface ValidationSection {

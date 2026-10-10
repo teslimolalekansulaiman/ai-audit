@@ -52,12 +52,16 @@ export function ExceptionLog({
   emptyMessage,
   part = 'all',
   sections,
+  round,
 }: {
   caseId: string
   phase?: 1 | 2
   emptyTitle: string
   emptyMessage: string
   part?: LogPart
+  /** The round the sections are from, so a check's lines are read from the
+      same one. Absent means the latest. */
+  round?: number | null
   /**
    * Every check this round ran, by section. Supplied only by the validation
    * screen, and what turns this component's lead half from a list of
@@ -139,6 +143,7 @@ export function ExceptionLog({
       ) : sections !== undefined ? (
         <ValidationFindings
           caseId={caseId}
+          round={round}
           sections={sections}
           issues={liveIssues}
           observations={view.observations ?? []}

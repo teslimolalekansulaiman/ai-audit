@@ -1128,10 +1128,11 @@ async def read_rule_exceptions(
     case_id: uuid.UUID,
     rule_code: str,
     round: int | None = RoundParam,
+    limit: int = Query(200, ge=1, le=5000),
     session: AsyncSession = Depends(get_session),
 ):
     await _require_case(session, case_id)
-    return await service.rule_exceptions(session, case_id, round, rule_code)
+    return await service.rule_exceptions(session, case_id, round, rule_code, limit=limit)
 
 
 @router.get("/documents/mappings", response_model=S.MappingWorkView)

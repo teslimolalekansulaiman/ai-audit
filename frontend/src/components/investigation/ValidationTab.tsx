@@ -95,6 +95,7 @@ export function ValidationTab({
           phase={1}
           part="lead"
           sections={view.sections}
+          round={view.roundNumber || null}
           emptyTitle="No documents to validate"
           emptyMessage="Attach a VAT return, a register, a bank statement or a trial balance from Data & Documents. Each one starts the checks that apply to it."
         />

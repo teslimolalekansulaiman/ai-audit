@@ -238,3 +238,25 @@ export function groupDigits(value: string): string {
   const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
   return `${negative ? '-' : ''}${grouped}${fraction === undefined ? '' : `.${fraction}`}`
 }
+
+/** The most lines one check's table reads in one go. Past it the table says so. */
+export const MOST_LINES = 5000
+
+/** Abbreviations kept in capitals when a figure's name is turned into words. */
+const ACRONYMS = new Set(['vat', 'sar', 'id', 'gl', 'fx', 'ksa', 'tin', 'vatin', 'iban', 'pos', 'rcm', 'hs', 'cr', 'dr'])
+
+/**
+ * A figure's wire name in words: "vat_at_the_official_rate" → "VAT at the
+ * official rate". Not `humanise`, which lowercases everything after the first
+ * letter and turns the tax this platform is about into "Vat".
+ */
+export function figureLabel(key: string): string {
+  const words = key.replace(/_/g, ' ').trim().split(/\s+/)
+  return words
+    .map((word, index) => {
+      const lower = word.toLowerCase()
+      if (ACRONYMS.has(lower)) return lower.toUpperCase()
+      return index === 0 ? lower.charAt(0).toUpperCase() + lower.slice(1) : lower
+    })
+    .join(' ')
+}

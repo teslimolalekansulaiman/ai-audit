@@ -16,6 +16,7 @@ from ..domain.money import quantise
 from ..domain.money import total as sum_money
 from ..investigation.enums import DatasetKind, RuleCategory, RuleStatus, Severity
 from ..investigation.questions import DEDUCTIBILITY_QUESTION_KEY
+from .cells import EMPTY, NOWHERE, Cells
 from .populations import PURCHASE_POPULATIONS, PurchasePopulation, Treatment
 from .registry import (
     ExceptionRecord,
@@ -156,6 +157,28 @@ def _exception(
 #: What one invoice has exactly one of. Rows sharing a reference and disagreeing
 #: about any of it are two invoices wearing one number, on any register.
 _SINGULAR = (("date", lambda row: row.invoice_date),)
+
+
+def _stated_treatment(row) -> dict[str, str]:
+    """The rate and treatment a line states, where it states them.
+
+    Beside what the arithmetic implies, because the two together say which of
+    the line's figures is wrong: a stated 15% with 5% of tax on the line is a
+    wrong amount, a stated 5% is a wrong rate, and "exempt" is neither.
+    """
+    stated = {}
+    if row.vat_rate is not None:
+        stated["rate_stated"] = f"{row.vat_rate:.2%}"
+    if row.supply_category:
+        stated["treatment_stated"] = row.supply_category
+    return stated
+
+
+def _said(value) -> str:
+    """A value a line states, or that it states none."""
+    if value is None:
+        return "not stated"
+    return value.isoformat() if hasattr(value, "isoformat") else str(value)
 
 
 def _identity(side: str):
@@ -417,12 +440,19 @@ def _register_rules(
         bad = [r for r in view.rows if not r.invoice_number]
         if not bad:
             return passed("All lines carry an invoice number.", evaluated=len(view.rows))
+        cells = Cells(view.rows)
         return RuleOutcome(
             RuleStatus.EXCEPTION,
             f"{len(bad)} line(s) have no invoice number.",
             records_evaluated=len(view.rows),
             exceptions=[
-                _exception(r, {"row": str(r.row_number)}, view, amount=r.amount_excl_vat) for r in bad
+                _exception(
+                    r,
+                    {"row": str(r.row_number), "invoice_number_cell": cells.of(r, "invoice_number")},
+                    view,
+                    amount=r.amount_excl_vat,
+                )
+                for r in bad
             ],
             amount_affected=sum_money(r.amount_excl_vat for r in bad),
         )
@@ -440,12 +470,38 @@ def _register_rules(
         bad = [r for r in view.rows if r.invoice_date is None]
         if not bad:
             return passed("All lines carry an invoice date.", evaluated=len(view.rows))
+        # Which of the three kinds of nothing each line is: an empty cell, a
+        # cell holding something that is not a date, or a column no line
+        # fills. One summary covering all three told the auditor none of them.
+        cells = Cells(view.rows)
+        written = [cells.of(r, "invoice_date") for r in bad]
+        unreadable = sum(1 for cell in written if cell not in (EMPTY, NOWHERE))
+        empty = len(bad) - unreadable
+        if not unreadable:
+            said = ""
+        elif not empty:
+            said = (
+                " It holds something that does not read as a date."
+                if unreadable == 1
+                else " Each holds something that does not read as a date."
+            )
+        else:
+            said = (
+                f" {unreadable} of them {'holds' if unreadable == 1 else 'hold'} something that does not "
+                f"read as a date; {'the other is' if empty == 1 else 'the rest are'} empty."
+            )
         return RuleOutcome(
             RuleStatus.EXCEPTION,
-            f"{len(bad)} line(s) have no readable invoice date.",
+            f"{len(bad)} line(s) have no readable invoice date.{said}",
             records_evaluated=len(view.rows),
             exceptions=[
-                _exception(r, {"row": str(r.row_number)}, view, amount=r.amount_excl_vat) for r in bad
+                _exception(
+                    r,
+                    {"row": str(r.row_number), "invoice_date_cell": cell},
+                    view,
+                    amount=r.amount_excl_vat,
+                )
+                for r, cell in zip(bad, written, strict=True)
             ],
             amount_affected=sum_money(r.amount_excl_vat for r in bad),
         )
@@ -470,6 +526,7 @@ def _register_rules(
         bad = [r for r in view.rows if not r.counterparty_tax_id]
         if not bad:
             return passed(f"All lines carry a {counterparty} tax ID.", evaluated=len(view.rows))
+        cells = Cells(view.rows)
         status = (
             RuleStatus.WARNING if tax_id_severity in (Severity.INFO, Severity.LOW) else RuleStatus.EXCEPTION
         )
@@ -481,7 +538,14 @@ def _register_rules(
             exceptions=[
                 _exception(
                     r,
-                    {"name": r.counterparty_name or "", "row": str(r.row_number)},
+                    {
+                        "name": r.counterparty_name or "",
+                        "row": str(r.row_number),
+                        "tax_id_cell": cells.of(r, "counterparty_tax_id"),
+                        # The line it matters on is the one carrying tax: a
+                        # deduction or a charge with no number behind it.
+                        "vat_charged": "not stated" if r.vat_charged is None else str(r.vat_charged),
+                    },
                     view,
                     amount=r.amount_excl_vat,
                 )
@@ -580,6 +644,7 @@ def _register_rules(
                         "amount_excl_vat": str(row.amount_excl_vat),
                         "vat_charged": str(row.vat_charged),
                         "implied_rate": f"{implied:.4%}",
+                        **_stated_treatment(row),
                         "expected_rate": f"{standard:.2%}",
                         "expected_vat": str(expected),
                         "band": str(ctx.tolerance.rate_band),
@@ -641,6 +706,7 @@ def _register_rules(
                     {
                         "amount_excl_vat": str(r.amount_excl_vat),
                         "description": r.description or "",
+                        **_stated_treatment(r),
                         "treatment": "REQUIRES VALIDATION",
                     },
                     view,
@@ -848,6 +914,18 @@ def _register_rules(
                 computed={
                     "rows": ", ".join(str(r.row_number) for r in rows),
                     "disagree_about": ", ".join(disagrees),
+                    # What each row says about it, which is the finding: that
+                    # they disagree is a conclusion, and these are its grounds.
+                    **{
+                        f"{name}_on_each_row": "; ".join(
+                            f"row {r.row_number}: {_said(stated(r))}" for r in rows
+                        )
+                        for name, stated in _SINGULAR
+                        if name in disagrees
+                    },
+                    "net_on_each_row": "; ".join(
+                        f"row {r.row_number}: {_said(r.amount_excl_vat)}" for r in rows
+                    ),
                     "why_it_is_here": "two invoices under one number",
                 },
                 amount=sum_money(r.amount_excl_vat for r in rows[1:]),

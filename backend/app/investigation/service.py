@@ -81,6 +81,7 @@ from .enums import (
     RuleCategory,
     RuleStatus,
 )
+from .exception_lines import exceptions_out
 from .flags import DEFINITIONS_BY_CODE, FLAG_DEFINITIONS
 from .ingestion import DOCUMENT_TO_DATASET
 from .models import (
@@ -1029,6 +1030,11 @@ async def update_probe(
 async def rule_exceptions(
     session: AsyncSession, case_id: uuid.UUID, round_number: int | None, rule_code: str, limit: int = 200
 ) -> list[S.RuleExceptionOut]:
+    """The lines one check took issue with, in the order it raised them.
+
+    Each with the line itself where it is about one, so the screen says which
+    line and what was on it rather than a count of lines and a total.
+    """
     round_ = await resolve_round(session, case_id, round_number)
     if round_ is None:
         return []
@@ -1039,10 +1045,13 @@ async def rule_exceptions(
         return []
     rows = (
         await session.execute(
-            select(RuleException).where(RuleException.rule_result_id == result.id).limit(limit)
+            select(RuleException)
+            .where(RuleException.rule_result_id == result.id)
+            .order_by(RuleException.position.nulls_last(), RuleException.reference)
+            .limit(limit)
         )
     ).scalars()
-    return [S.RuleExceptionOut.model_validate(r, from_attributes=True) for r in rows]
+    return await exceptions_out(session, list(rows))
 
 
 # --------------------------------------------------- tab 3: reconciliation
@@ -2333,10 +2342,13 @@ async def flag_detail(
         supporting.append(S.RuleResultOut.model_validate(result, from_attributes=True))
         rows = (
             await session.execute(
-                select(RuleException).where(RuleException.rule_result_id == result.id).limit(60)
+                select(RuleException)
+                .where(RuleException.rule_result_id == result.id)
+                .order_by(RuleException.position.nulls_last(), RuleException.reference)
+                .limit(60)
             )
         ).scalars()
-        exceptions.extend(S.RuleExceptionOut.model_validate(r, from_attributes=True) for r in rows)
+        exceptions.extend(await exceptions_out(session, list(rows)))
 
     # The comparison the flag is the issue for, read off the definition rather
     # than named here: a flag raised by a residual no rule measured carries its

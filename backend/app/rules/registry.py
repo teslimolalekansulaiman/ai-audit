@@ -81,6 +81,11 @@ class RowView:
     #: currency and the VAT charged as evidence of whether a purchase crossed
     #: the border; nothing concludes from it alone.
     counterparty_country: str | None = None
+    #: Every cell the file filled on this line, as it wrote it, keyed by the
+    #: column it was read into. What a check quotes when the value it needed is
+    #: missing: an empty date and a date of "31/02/2025" are different findings,
+    #: and the typed field above is None for both.
+    cells: dict[str, str] = field(default_factory=dict)
 
     @property
     def reference(self) -> str:
@@ -158,6 +163,11 @@ class BankLineView:
     deposit_amount: Decimal | None
     withdrawal_amount: Decimal | None
     running_balance: Decimal | None
+    #: Every cell the file filled on this line, as it wrote it, keyed by the
+    #: column it was read into. What a check quotes when the value it needed is
+    #: missing: an empty date and a date of "31/02/2025" are different findings,
+    #: and the typed field above is None for both.
+    cells: dict[str, str] = field(default_factory=dict)
 
     @property
     def reference(self) -> str:
@@ -249,6 +259,11 @@ class LedgerAccountView:
     #: :attr:`role` - and read only to say which accounts a held comparison is
     #: waiting on and what it would show on them, labelled as that.
     proposed: AccountRole | None = None
+    #: Every cell the file filled on this line, as it wrote it, keyed by the
+    #: column it was read into. What a check quotes about a row it cannot name:
+    #: a line with no code and no name is a subtotal, a heading or an account
+    #: somebody left unlabelled, and only what else it says tells them apart.
+    cells: dict[str, str] = field(default_factory=dict)
 
     @property
     def reference(self) -> str:
@@ -532,6 +547,11 @@ class CustomsLineView:
     #: Whether ``customs_value`` was derived from the expected VAT at the
     #: standard rate, the file stating no value.
     value_derived: bool = False
+    #: Every cell the file filled on this line, as it wrote it, keyed by the
+    #: column it was read into. What a check quotes when the value it needed is
+    #: missing: an empty date and a date of "31/02/2025" are different findings,
+    #: and the typed field above is None for both.
+    cells: dict[str, str] = field(default_factory=dict)
 
     @property
     def reference(self) -> str:
@@ -743,6 +763,16 @@ class ExceptionRecord:
     vat_impact: Decimal | None = None
     row_id: object = None
     dataset_id: object = None
+
+    def __post_init__(self) -> None:
+        # A figure the line did not state reached the screen as the word
+        # "None" - a negative line's VAT, a bank line's empty column - because
+        # a rule wrote ``str()`` of a value that was not there. Said once here
+        # for every rule, in the words the rest of the engine uses for it.
+        self.computed = {
+            key: "not stated" if value is None or value == "None" else value
+            for key, value in (self.computed or {}).items()
+        }
 
 
 @dataclass(slots=True)

@@ -61,6 +61,7 @@ from ..domain.money import ZERO, quantise
 from ..ingest.canonical import spec_document
 from ..investigation.enums import DatasetKind, RuleCategory, RuleStatus, Severity
 from ..investigation.questions import DEDUCTIBILITY_QUESTION_KEY
+from .cells import Cells
 from .import_regime import ImportRegime, import_regime, known_deferral
 from .registry import (
     CustomsLineView,
@@ -496,6 +497,7 @@ def _period(direction: Direction) -> Callable[[RuleContext], RuleOutcome]:
                 **metrics,
             )
 
+        cells = Cells(view.lines)
         exceptions = [
             ExceptionRecord(
                 reference=line.reference,
@@ -514,7 +516,11 @@ def _period(direction: Direction) -> Callable[[RuleContext], RuleOutcome]:
             ExceptionRecord(
                 reference=line.reference,
                 computed={
-                    "declaration_date": "not stated",
+                    # What the date cell held, which "not stated" asserted
+                    # whatever it was: an empty cell and a date that would not
+                    # read are different things to ask the taxpayer about.
+                    "declaration_date_cell": cells.of(line, "declaration_date"),
+                    **({"hijri_date": line.hijri_date} if line.hijri_date else {}),
                     "consequence": "This line cannot be placed inside or outside the period.",
                 },
                 amount=line.customs_value,

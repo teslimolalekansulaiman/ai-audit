@@ -303,6 +303,11 @@ def _closing_control(ctx: RuleContext) -> RuleOutcome:
 
 
 # ----------------------------------------------------------------- the identity
+def _rows(numbers: list[int]) -> str:
+    """The rows a name sits on: "row 4", or "rows 4, 9"."""
+    return f"row {numbers[0]}" if len(numbers) == 1 else f"rows {', '.join(str(n) for n in numbers)}"
+
+
 def _identity(ctx: RuleContext) -> RuleOutcome:
     """Whether every row names an account, and one code means one account.
 
@@ -321,11 +326,13 @@ def _identity(ctx: RuleContext) -> RuleOutcome:
         if not (account.gl_account_code or "").strip() and not (account.account_name or "").strip()
     ]
     by_code: dict[str, set[str]] = defaultdict(set)
+    rows_of: dict[tuple[str, str], list[int]] = defaultdict(list)
     for account in view.accounts:
         code = (account.gl_account_code or "").strip()
         name = " ".join((account.account_name or "").split())
         if code and name:
             by_code[code].add(name)
+            rows_of[(code, name)].append(account.row_number)
     inconsistent = {code: names for code, names in by_code.items() if len(names) > 1}
 
     metrics = {
@@ -346,6 +353,12 @@ def _identity(ctx: RuleContext) -> RuleOutcome:
             reference=f"row {account.row_number}",
             computed={
                 "state": "NO IDENTITY",
+                # What else the row says, which is what tells a subtotal or a
+                # heading from an account somebody left unlabelled.
+                "what_the_row_states": "; ".join(
+                    f"{column.replace('_', ' ')}: {cell}" for column, cell in account.cells.items()
+                )
+                or "nothing",
                 "consequence": "Nothing can map this row to an account role.",
             },
             row_id=account.row_id,
@@ -356,7 +369,7 @@ def _identity(ctx: RuleContext) -> RuleOutcome:
         ExceptionRecord(
             reference=code,
             computed={
-                "names": " | ".join(sorted(names)),
+                "names": " | ".join(f"{name} ({_rows(rows_of[(code, name)])})" for name in sorted(names)),
                 "state": "ONE CODE, SEVERAL NAMES",
                 "consequence": "A mapping confirmed against this code would not say which is meant.",
             },

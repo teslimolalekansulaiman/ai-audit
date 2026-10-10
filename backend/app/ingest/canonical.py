@@ -1960,6 +1960,25 @@ def field_for(kind: DocumentKind, name: str) -> CanonicalField | None:
     return next((f for f in schema_for(kind) if f.name == name), None)
 
 
+def cells_by_column(kind: DocumentKind | None, raw: dict | None) -> dict[str, str]:
+    """A line's cells as the file wrote them, keyed by the column each was read into.
+
+    The reader keeps them keyed by the canonical field's name and a line keeps
+    its values by the column they are stored in, which are not always the same
+    word - a purchase's supplier is a field of its own, stored as the
+    counterparty - so the schema says which is which. What the reader added
+    about where the line came from is not a cell, and is left out.
+    """
+    if not raw:
+        return {}
+    columns = {f.name: f.column for f in schema_for(kind)} if kind is not None else {}
+    return {
+        columns.get(name, name): str(cell).strip()
+        for name, cell in raw.items()
+        if not str(name).startswith("_") and cell is not None and str(cell).strip()
+    }
+
+
 def required_fields(kind: DocumentKind) -> tuple[str, ...]:
     return tuple(f.name for f in schema_for(kind) if f.required)
 

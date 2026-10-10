@@ -368,8 +368,23 @@ export const investigationApi = {
     return request(`/cases/${caseId}/investigation/findings-page${roundQuery(round)}`)
   },
 
-  ruleExceptions(caseId: string, ruleCode: string, round?: number | null): Promise<RuleExceptionRow[]> {
-    return request(`/cases/${caseId}/investigation/validation/${ruleCode}/exceptions${roundQuery(round)}`)
+  /**
+   * The lines one check took issue with, in the order it raised them, each
+   * with the line itself where it is about one.
+   */
+  ruleExceptions(
+    caseId: string,
+    ruleCode: string,
+    round?: number | null,
+    limit?: number,
+  ): Promise<RuleExceptionRow[]> {
+    const query = new URLSearchParams()
+    if (round != null) query.set('round', String(round))
+    if (limit != null) query.set('limit', String(limit))
+    const suffix = query.toString() ? `?${query}` : ''
+    return request(
+      `/cases/${caseId}/investigation/validation/${encodeURIComponent(ruleCode)}/exceptions${suffix}`,
+    )
   },
 
   /** Sheets with a column binding an auditor still has to settle. */

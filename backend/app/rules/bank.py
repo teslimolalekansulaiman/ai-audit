@@ -50,6 +50,7 @@ from decimal import Decimal
 from ..domain.documents import DocumentKind
 from ..domain.money import ZERO, quantise
 from ..investigation.enums import DatasetKind, RuleCategory, RuleStatus, Severity
+from .cells import Cells
 from .registry import (
     BankLineView,
     BankView,
@@ -119,6 +120,23 @@ def _movement(line: BankLineView) -> Decimal | None:
 
 def _dated(lines: Iterable[BankLineView]) -> list[BankLineView]:
     return [line for line in lines if line.transaction_date is not None]
+
+
+def _listed(values: list[str], most: int = 20) -> str:
+    """Values in a line of text, the first ``most`` of them and how many more."""
+    shown = ", ".join(values[:most])
+    return f"{shown} and {len(values) - most} more" if len(values) > most else shown
+
+
+def _cells_behind(cells: Cells, line: BankLineView, absent: list[str]) -> dict[str, str]:
+    """What the file had where a line's date or amount should have been."""
+    found = {}
+    if "date" in absent:
+        found["date_cell"] = cells.of(line, "transaction_date")
+    if "amount" in absent:
+        found["in_cell"] = cells.of(line, "deposit_amount")
+        found["out_cell"] = cells.of(line, "withdrawal_amount")
+    return found
 
 
 # --------------------------------------------------------------- the structure
@@ -283,11 +301,23 @@ def _period(ctx: RuleContext) -> RuleOutcome:
             )
         )
     if undated:
+        # Which lines, and what their date cells held. The count alone said
+        # there were some and left the auditor to find them; each is also
+        # raised on its own by the completeness check, so this names them
+        # rather than repeating them.
+        cells = Cells(view.lines)
+        lines = [line for line in view.lines if line.transaction_date is None]
+        written = sorted({cells.of(line, "transaction_date") for line in lines})
         exceptions.append(
             ExceptionRecord(
                 reference="Transactions with no readable date",
                 computed={
                     "transactions": str(undated),
+                    "rows": _listed([str(line.row_number) for line in lines]),
+                    "date_cells": _listed(written),
+                    "value_moved": str(
+                        quantise(sum((abs(m) for line in lines if (m := _movement(line)) is not None), ZERO))
+                    ),
                     "consequence": "These lines cannot be placed inside or outside the period.",
                 },
                 dataset_id=view.dataset_id,
@@ -481,6 +511,7 @@ def _complete(ctx: RuleContext) -> RuleOutcome:
 
     known = quantise(sum((abs(m) for m in (_movement(line) for line in view.lines) if m is not None), ZERO))
     unstated = quantise(sum((abs(m) for line, _ in incomplete if (m := _movement(line)) is not None), ZERO))
+    cells = Cells(view.lines)
     metrics = {
         "transactions": str(len(view.lines)),
         "incomplete": str(len(incomplete)),
@@ -509,7 +540,11 @@ def _complete(ctx: RuleContext) -> RuleOutcome:
         exceptions=[
             ExceptionRecord(
                 reference=line.reference,
-                computed={"absent": ", ".join(absent), "row": str(line.row_number)},
+                computed={
+                    "absent": ", ".join(absent),
+                    "row": str(line.row_number),
+                    **_cells_behind(cells, line, absent),
+                },
                 amount=abs(m) if (m := _movement(line)) is not None else None,
                 row_id=line.row_id,
                 dataset_id=view.dataset_id,

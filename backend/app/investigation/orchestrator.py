@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..domain.documents import DocumentKind
 from ..domain.money import MaterialityPolicy, TolerancePolicy, quantise
+from ..ingest.canonical import cells_by_column
 from ..models import AuditCase, Taxpayer
 from ..probes import catalogue
 from ..probes import execute as run_probe
@@ -104,6 +105,13 @@ _REGISTER_KINDS = REGISTER_DATASETS
 _CUSTOMS_KINDS = (DatasetKind.CUSTOMS_IMPORT, DatasetKind.CUSTOMS_EXPORT)
 
 
+def _document_of(kind: DatasetKind) -> DocumentKind | None:
+    """The document a population was read from, whose schema names its cells."""
+    from .ingestion import DOCUMENT_TO_DATASET
+
+    return next((document for document, dataset in DOCUMENT_TO_DATASET.items() if dataset is kind), None)
+
+
 def _stated_currencies(lines) -> list[str]:
     """Every invoice currency a customs register names, in the order it names them.
 
@@ -178,6 +186,7 @@ async def _build_views(
             )
 
         elif dataset.kind in _REGISTER_KINDS:
+            document = _document_of(dataset.kind)
             rows = (
                 await session.execute(
                     select(RegisterRow)
@@ -216,6 +225,7 @@ async def _build_views(
                         foreign_net_amount=r.foreign_net_amount,
                         foreign_vat=r.foreign_vat,
                         counterparty_country=r.counterparty_country,
+                        cells=cells_by_column(document, r.raw),
                     )
                     for r in rows
                 ],
@@ -243,6 +253,7 @@ async def _build_views(
                         line.deposit_amount,
                         line.withdrawal_amount,
                         line.running_balance,
+                        cells=cells_by_column(DocumentKind.BANK_STATEMENT, line.raw),
                     )
                     for line in lines
                 ],
@@ -293,6 +304,7 @@ async def _build_views(
                         role=_role_of(roles, a.gl_account_code),
                         settled=_settled(roles, a.gl_account_code),
                         proposed=_proposed(offered, a.gl_account_code),
+                        cells=cells_by_column(DocumentKind.TRIAL_BALANCE, a.raw),
                     )
                     for a in accounts
                 ],
@@ -339,6 +351,7 @@ async def _build_views(
                         line.import_vat,
                         expected_vat=line.expected_vat,
                         value_derived=line.value_derived,
+                        cells=cells_by_column(_document_of(dataset.kind), line.raw),
                     )
                     for line in declarations
                 ],
@@ -430,8 +443,18 @@ async def _taxpayer(session: AsyncSession, case_id: uuid.UUID) -> tuple[str | No
     return taxpayer.tin, taxpayer.vat_number
 
 
-async def _register_rows(session: AsyncSession, executed: list[ExecutedRule]) -> set[uuid.UUID]:
-    """Which of the rows these exceptions point at are register lines.
+#: Each table an exception's ``row_id`` can point into, and the column of
+#: ``rule_exceptions`` that records it.
+_LINE_TABLES = (
+    ("register_row_id", RegisterRow),
+    ("bank_line_id", BankLine),
+    ("customs_line_id", CustomsDeclarationLine),
+    ("ledger_account_id", LedgerAccount),
+)
+
+
+async def _lines_behind(session: AsyncSession, executed: list[ExecutedRule]) -> dict[uuid.UUID, str]:
+    """Which table each row these exceptions point at lives in, by the column that records it.
 
     ``rule_exceptions.register_row_id`` is a foreign key into ``register_rows``
     and means what it says, but a rule may attach any row it read - a bank
@@ -441,9 +464,10 @@ async def _register_rows(session: AsyncSession, executed: list[ExecutedRule]) ->
     named a row; the first customs or bank exception to fire would have hit it.
 
     So the ids are resolved rather than assumed, once per round and only for the
-    ids that actually appear. An exception about a line that is not a register
-    row keeps its reference and its computed figures, which is what the drill-
-    down shows; what it does not do is claim a register row behind it.
+    ids that actually appear, against each table an exception can point into.
+    An exception about anything else keeps its reference and its computed
+    figures, which is what the drill-down shows; what it does not do is claim a
+    line behind it that is not one.
     """
     wanted = {
         exception.row_id
@@ -451,10 +475,14 @@ async def _register_rows(session: AsyncSession, executed: list[ExecutedRule]) ->
         for exception in item.outcome.exceptions
         if isinstance(exception.row_id, uuid.UUID)
     }
-    if not wanted:
-        return set()
-    found = await session.execute(select(RegisterRow.id).where(RegisterRow.id.in_(wanted)))
-    return set(found.scalars())
+    found: dict[uuid.UUID, str] = {}
+    for column, model in _LINE_TABLES:
+        left = wanted - found.keys()
+        if not left:
+            break
+        rows = await session.execute(select(model.id).where(model.id.in_(left)))
+        found.update((row_id, column) for row_id in rows.scalars())
+    return found
 
 
 #: Where a round records what its checks were allowed to read.
@@ -763,7 +791,7 @@ async def run_round(
     from ..rules.profile import profile
 
     executed = execute(ctx, limitations=profile(ctx))
-    register_rows = await _register_rows(session, executed)
+    lines_behind = await _lines_behind(session, executed)
     result_ids: dict[str, uuid.UUID] = {}
     exception_ids: dict[str, list[uuid.UUID]] = {}
     for item in executed:
@@ -789,11 +817,13 @@ async def run_round(
         result_ids[item.rule.spec.code] = record.id
 
         ids: list[uuid.UUID] = []
-        for exception in item.outcome.exceptions:
+        for position, exception in enumerate(item.outcome.exceptions):
+            behind = lines_behind.get(exception.row_id) if isinstance(exception.row_id, uuid.UUID) else None
             entry = RuleException(
                 rule_result_id=record.id,
+                position=position,
                 dataset_id=exception.dataset_id if isinstance(exception.dataset_id, uuid.UUID) else None,
-                register_row_id=(exception.row_id if exception.row_id in register_rows else None),
+                **({behind: exception.row_id} if behind else {}),
                 reference=exception.reference[:160],
                 computed=exception.computed,
                 amount=exception.amount,

@@ -637,11 +637,60 @@ class RuleResultOut(Model):
     settled_by: list[DocumentKindOption] = []
 
 
+class LineFieldOut(Model):
+    """One thing a line states, under the heading an auditor reads it by."""
+
+    #: The same on every line of one kind, so a table can put the same field of
+    #: each line in one column.
+    key: str
+    label: str
+    #: As read. None where the file stated nothing that read.
+    value: str | None = None
+    #: What the file wrote in the cell where it did not read as the field's
+    #: type - a date of "31/02/2025". An empty date and that one are different
+    #: findings about a register, and a blank column cannot tell them apart.
+    written: str | None = None
+    #: An amount in riyals.
+    money: bool = False
+    #: Whether it is what a line is named by - an invoice, a date, who it is
+    #: with - and leads when the line is read, rather than the detail after.
+    lead: bool = False
+
+
+class ExceptionLineOut(Model):
+    """The line of the file an exception is about, as the file states it.
+
+    Read from the stored line rather than from whatever the rule chose to copy
+    into its figures. A check on missing dates recorded the row number and
+    nothing else, so the screen could say that a line had no readable date and
+    not which line it was, whose invoice, for how much, or what the date cell
+    actually held - and the auditor had to open the workbook to find out what
+    the platform had in front of it all along.
+    """
+
+    #: Which document it is on, as the validation screen names that document.
+    document: str
+    #: The workbook and sheet the line was read from. A population may be read
+    #: from several - a year of monthly registers - and a row number means
+    #: nothing until it is known which sheet it counts in.
+    source: str = ""
+    #: The row in that sheet, which is where the auditor goes to look.
+    row_number: int
+    #: What the line states, in the order an auditor reads such a line: what
+    #: identifies it, then what it came to.
+    fields: list[LineFieldOut] = []
+
+
 class RuleExceptionOut(Model):
     reference: str
+    #: What the rule measured on this line, in the order the rule wrote it.
     computed: dict
     amount: Decimal | None
     vat_impact: Decimal | None
+    #: The line itself, where the exception is about one line of a register or
+    #: a bank statement. Absent for what is not a line - an account, a group of
+    #: lines, the file as a whole - which the reference and figures describe.
+    line: ExceptionLineOut | None = None
 
 
 class ValidationSection(Model):
