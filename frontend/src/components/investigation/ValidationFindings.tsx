@@ -397,6 +397,10 @@ export function DecisionDetail({
                transactions, SAR 1,234.00)" and the draft states the count in
                its own sentence a clause later. */
             subject={issue.fault || issue.headline}
+            /* So the request cites the article recorded for the check, where
+               one is - never the check's code, which is the platform's name
+               for its own work. */
+            checkCode={issue.ruleId}
             remediation={issue.remediation}
             count={issue.count}
             /* The invoice numbers, account references and the rest, which the
@@ -648,7 +652,12 @@ function CheckDecision({
         // this screen has no basis for.
         periodFrom: null,
         periodTo: null,
-        relatedReference: result.ruleCode,
+        // The check is where the finding came from, not a document or a
+        // transaction it is about: carried apart, so the finding names the
+        // article it rests on - which the server cites from the check's
+        // recorded basis - and never the platform's own code for the check.
+        relatedReference: '',
+        checkCode: result.ruleCode,
         relatedDocumentId: null,
         regulatoryReference: '',
         regulationVersionId: null,
@@ -676,7 +685,11 @@ function CheckDecision({
       </p>
       <AskTaxpayer
         caseId={caseId}
-        subject={result.summary || `${result.ruleCode} - ${result.ruleName}`}
+        /* Never the code. It used to lead the fallback, so a check with no
+           summary reached the taxpayer as "PR-BLK-001 - ..."; the code goes to
+           the server instead, which cites the article recorded for it. */
+        subject={result.summary || result.ruleName}
+        checkCode={result.ruleCode}
         count={result.recordsAffected}
         /* What the rule itself says would settle it. The picker used to open
            on "Choose a document…" over a rule that had already named one. */

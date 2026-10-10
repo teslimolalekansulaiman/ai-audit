@@ -159,13 +159,16 @@ const SHOWN = 12
 const NOTHING_DECLARED: DocumentKindOption[] = []
 
 export function ReadingGroups({
-  caseId, number, question, ruleLabel = '', settledBy = NOTHING_DECLARED,
+  caseId, number, question, ruleLabel = '', ruleArticle = '', settledBy = NOTHING_DECLARED,
   readElsewhere = false, reload = 0, onSettled,
 }: {
   caseId: string
-  /** What the rule is called. Carried so an ask raised over one of these
-   *  populations names the rule and the population rather than a group key. */
+  /** What the rule is about. Carried so an ask raised over one of these
+   *  populations names what it is about rather than a group key - and never
+   *  the rule's number, which is the audit's own numbering. */
   ruleLabel?: string
+  /** The article the schedule records against the rule. */
+  ruleArticle?: string
   /** What this question declares would answer it, carried to the ask control
    *  so a request for evidence names the document the check named rather than
    *  opening a list of every kind the platform knows. */
@@ -363,6 +366,7 @@ export function ReadingGroups({
           number={number}
           question={question}
           ruleLabel={ruleLabel}
+          ruleArticle={ruleArticle}
           settledBy={settledBy}
           onChanged={changed}
         />
@@ -372,7 +376,7 @@ export function ReadingGroups({
 }
 
 function GroupCard({
-  group, decisions, caseId, number, question, ruleLabel, settledBy, onChanged,
+  group, decisions, caseId, number, question, ruleLabel, ruleArticle, settledBy, onChanged,
   child = false, classifying = false,
 }: {
   group: ReadingGroup
@@ -385,8 +389,10 @@ function GroupCard({
    *  opening a list of every kind the platform knows. */
   settledBy: DocumentKindOption[]
 
-  /** What the rule is called, for the subject of an ask raised over this group. */
+  /** What the rule is about, for the subject of an ask raised over this group. */
   ruleLabel: string
+  /** The article the schedule records against the rule. */
+  ruleArticle: string
   onChanged: () => void
   /** Whether this question classifies rather than finds. See {@link CLASSIFYING}. */
   classifying?: boolean
@@ -573,6 +579,7 @@ function GroupCard({
       <AskBar
         group={group}
         ruleLabel={ruleLabel}
+        ruleArticle={ruleArticle}
         settledBy={settledBy}
         caseId={caseId}
         onAsked={onChanged}
@@ -942,11 +949,13 @@ function ApproveBar({
  * an unsettled reading, reached from the other end.
  */
 function AskBar({
-  group, ruleLabel, settledBy, caseId, onAsked,
+  group, ruleLabel, ruleArticle, settledBy, caseId, onAsked,
 }: {
   group: ReadingGroup
-  /** What the rule is called, so the request names it rather than a group key. */
+  /** What the rule is about, so the request names it rather than a group key. */
   ruleLabel: string
+  /** The article the schedule records against the rule. */
+  ruleArticle: string
   /** What the question declares would answer it. */
   settledBy: DocumentKindOption[]
   caseId: string
@@ -980,6 +989,10 @@ function AskBar({
       <AskTaxpayer
         caseId={caseId}
         subject={ruleLabel ? `${ruleLabel} - ${group.label}` : group.label}
+        /* The population's own citation where it has one - the limb of the
+           article it falls under is narrower than the article the rule cites -
+           and the rule's where it does not. Never the rule itself. */
+        article={group.citation || ruleArticle}
         count={group.selected}
         references={references}
         settledBy={settledBy}

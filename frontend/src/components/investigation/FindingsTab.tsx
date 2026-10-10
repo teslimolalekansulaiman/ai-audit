@@ -113,6 +113,12 @@ export function FindingsTab({
 
   const outcomes = view.outcomes ?? []
   const added = view.findings.filter((finding) => finding.origin === 'AUDITOR_ADDED')
+  // What each finding confirmed from an issue cites, by that issue.
+  const rests = new Map(
+    view.findings
+      .filter((finding) => finding.flagId && finding.regulatoryReference)
+      .map((finding) => [finding.flagId as string, finding.regulatoryReference]),
+  )
 
   /**
    * The Critical exceptions still open. They block until the investigation
@@ -212,6 +218,7 @@ export function FindingsTab({
         outcome="CONFIRMED_FINDING"
         rows={confirmed}
         blurb="Confirmed by a named person. These are what the report is built from."
+        rests={rests}
       />
       <Bucket
         outcome="OUTSTANDING_ISSUE"
@@ -387,7 +394,9 @@ function AuditorAdded({
                   {finding.relatedReference ? ` · ${finding.relatedReference}` : ''}
                 </p>
                 {finding.regulatoryReference ? (
-                  <p className="mt-1 text-[11px] text-slate-500">{finding.regulatoryReference}</p>
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    <span className="font-medium text-slate-600">Rests on:</span> {finding.regulatoryReference}
+                  </p>
                 ) : null}
                 {finding.supportingEvidence.length > 0 || finding.attachments.length > 0 ? (
                   <p className="mt-1 text-[11px] text-slate-500">
@@ -426,14 +435,24 @@ function AuditorAdded({
   )
 }
 
+/** No citations, for a bucket whose rows are not findings. Module-level so it
+ *  is one object rather than a new one on every render. */
+const NO_CITATIONS = new Map<string, string>()
+
 function Bucket({
-  outcome, rows, blurb, busy, onDecide,
+  outcome, rows, blurb, busy, onDecide, rests = NO_CITATIONS,
 }: {
   outcome: IssueOutcome
   rows: Reassessment[]
   blurb: string
   busy?: string | null
   onDecide?: (flagId: string, decision: 'CONFIRM_FINDING' | 'ACCEPT_EXPLANATION') => void
+  /**
+   * What each confirmed finding rests on, by the issue it was confirmed from:
+   * the article, where one is recorded. A finding is named by the law it
+   * rests on - never by the rule or check that raised it.
+   */
+  rests?: Map<string, string>
 }) {
   if (rows.length === 0) return null
 
@@ -453,6 +472,11 @@ function Bucket({
                 </div>
                 {row.whatChanged ? (
                   <p className="mt-1 text-xs text-slate-600">{row.whatChanged}</p>
+                ) : null}
+                {rests.get(row.flagId) ? (
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    <span className="font-medium text-slate-600">Rests on:</span> {rests.get(row.flagId)}
+                  </p>
                 ) : null}
                 {row.stillMissing.length > 0 ? (
                   <p className="mt-1 text-xs text-amber-800">

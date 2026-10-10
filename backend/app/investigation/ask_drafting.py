@@ -33,6 +33,7 @@ import re
 from dataclasses import dataclass
 
 from ..domain.documents import DOCUMENT_KIND_LABELS, DocumentKind
+from .correspondence import without_rule_references
 from .schemas import AskKind
 
 #: Where the words came from, carried back to the caller and onto the record.
@@ -99,6 +100,15 @@ class Material:
     #: taxpayer to explain a position; this one asks them what the transactions
     #: were for, because that is the thing nothing on the file established.
     unsettled: bool = False
+    #: The provision this is asked under, as the platform records it -
+    #: "Implementing Regulations, Article 50(1)(b)". Empty where none is.
+    #:
+    #: What the request cites, and the only thing it cites. The screen used to
+    #: send the rule's own heading as the subject, so a request reached the
+    #: taxpayer as "Under Rule 15 - Expenditure whose input tax may be
+    #: restricted": a line of the audit's working schedule, which they cannot
+    #: look up, in place of the article of the law, which they can.
+    article: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -267,12 +277,18 @@ def compose(material: Material) -> Draft:
     around "where..." meant lower-casing it, which is how "SAR 399.53 of input
     VAT" became "sar 399.53 of input vat" the first time this was written.
     """
-    subject = _trim(material.subject)
+    # Never a rule. Whatever the screen called the thing - its card heading, a
+    # check's code - the taxpayer is told what it is about and which article it
+    # falls under, and the platform's own numbering stays on the platform.
+    subject = _trim(without_rule_references(material.subject))
     if not subject:
         return Draft(question="", basis=SUBJECT_ONLY, opener_only=True)
+    article = _trim(material.article)
+    if article:
+        subject = f"{subject} ({article})"
 
     rows = _rows(material.count)
-    wanted = _asked_for(material.remediation)
+    wanted = _asked_for(without_rule_references(material.remediation))
     # Which records, as a sentence of its own rather than folded into another.
     # It is the part a taxpayer acts on first - they go and find these - and a
     # clause buried mid-sentence behind a count is one they read past.

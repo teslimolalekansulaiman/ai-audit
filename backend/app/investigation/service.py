@@ -40,6 +40,7 @@ from ..rules.transactions import Comparison
 from ..rules.triangle import Triangle, triangle
 from . import (
     basis_service,
+    citing,
     clocks,
     completeness,
     deductibility_service,
@@ -3554,7 +3555,14 @@ async def record_decision(
                     rationale=payload.rationale,
                     amount=state.amount_affected if state else None,
                     vat_impact=state.vat_impact if state else None,
-                    regulatory_reference=reference_for(flag.flag_code),
+                    # The reviewed table first; where it is silent, the article
+                    # recorded as founding the issue - what the issue's own panel
+                    # cites in its title. Never the rule, and never a passage the
+                    # search only returned.
+                    regulatory_reference=(
+                        reference_for(flag.flag_code)
+                        or await citing.article_for(session, case_id, flag.flag_code)
+                    ),
                     supporting_evidence=sorted(set(evidence)),
                 )
             )
@@ -5948,13 +5956,25 @@ async def create_finding(session: AsyncSession, case_id: uuid.UUID, payload: S.F
     they cannot do is attribute it to a check that examined nothing, because
     the report and the letter both present such a finding as measured.
     """
-    blocked = await _check_that_did_not_run(session, case_id, payload.related_reference or "")
+    # The check a finding comes from is named separately from what it is about.
+    # It used to arrive as the "related document or transaction", which is how
+    # a registry code reached the findings screen and the report where the
+    # finding was meant to say what it rests on. A reference that is itself a
+    # check code - from a screen not yet sending it apart - is read as the check.
+    source = payload.check_code.strip()
+    related = payload.related_reference.strip()
+    if not source and citing.is_check_code(related):
+        source, related = related, ""
+    blocked = await _check_that_did_not_run(session, case_id, source or related)
     if blocked:
         raise NothingToConfirm(
-            f"{payload.related_reference.strip()} did not run on this case: {blocked} A check that "
+            f"{(source or related)} did not run on this case: {blocked} A check that "
             "could not look has found nothing to confirm. Ask the taxpayer for what it needs, or "
             "record what you found in your own words without naming this check."
         )
+    # What it rests on: the auditor's citation where they gave one, otherwise
+    # the article recorded for the check it came from, otherwise nothing.
+    regulatory = payload.regulatory_reference.strip() or await citing.article_for(session, case_id, source)
     round_ = await resolve_round(session, case_id, None)
     record = Finding(
         case_id=case_id,
@@ -5971,11 +5991,12 @@ async def create_finding(session: AsyncSession, case_id: uuid.UUID, payload: S.F
         category=payload.category,
         period_from=payload.period_from,
         period_to=payload.period_to,
-        related_reference=payload.related_reference.strip(),
+        related_reference=related,
+        source_check=source,
         related_document_id=payload.related_document_id,
         amount=payload.amount,
         vat_impact=payload.vat_impact,
-        regulatory_reference=payload.regulatory_reference.strip(),
+        regulatory_reference=regulatory,
         regulation_version_id=payload.regulation_version_id,
         regulation_article=payload.regulation_article.strip(),
         supporting_evidence=[line for line in payload.supporting_evidence if line.strip()],

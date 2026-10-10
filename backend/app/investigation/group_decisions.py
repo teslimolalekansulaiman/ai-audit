@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..domain.documents import DocumentKind
 from . import group_store
 from . import schemas as S
+from .citing import schedule_article
 from .enums import EventType, GroupDecision, Priority
 from .models import EvidenceRecommendation, ReadingGroupDecision
 from .reading_groups import Group
@@ -195,16 +196,25 @@ async def _request(
 
 
 def _scope_note(group: Group, rule_number: str, note: str) -> str:
-    """What the request is about, in one line an auditor would recognise."""
-    where = f"Rule {rule_number}, " if rule_number else ""
+    """What the request is about, in one line the taxpayer reads too.
+
+    The letter prints it under the document it asks for, so it names the
+    population and the article it falls under - never the rule. It used to open
+    "Rule 15, ...", which put a line of the audit's working schedule into a
+    letter to the taxpayer in place of the provision of the law. The
+    population's own citation where it has one, being the narrower; the
+    article the schedule records against its rule where it does not; nothing
+    where neither is recorded.
+    """
     counted = (
         f"{len(group.selected)} of {group.total} transaction(s)"
         if group.excluded
         else f"{group.total} transaction(s)"
     )
-    said = f"{where}{group.label}: {counted}"
-    if group.citation:
-        said += f" ({group.citation})"
+    said = f"{group.label}: {counted}"
+    cited = group.citation or schedule_article(rule_number)
+    if cited:
+        said += f" ({cited})"
     return f"{said}. {note}".strip()
 
 

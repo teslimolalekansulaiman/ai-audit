@@ -24,8 +24,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..domain.money import MaterialityPolicy, quantise
 from ..models import CaseDocument
 from ..rules.rulebook import blocking_severities
+from . import citing, service
 from . import schemas as S
-from . import service
 from .enums import (
     FINDING_STATUS_LABELS,
     NON_RESPONSE_TREATMENT_LABELS,
@@ -129,6 +129,28 @@ async def findings_for(session: AsyncSession, case_id: uuid.UUID) -> list[S.Find
         )
     ).all()
     attachments = await service.finding_attachments_for(session, [f.id for f, _ in rows])
+
+    # What each finding rests on, named by its article and never by the rule.
+    # The check it came from is provenance - kept, and shown as that - and a
+    # finding recorded before checks were named apart carries its code in the
+    # related reference, where it is read as the check rather than printed as a
+    # document. A finding with no citation of its own cites the article recorded
+    # for its check or its issue, so one confirmed before a round established
+    # the basis is not left citing nothing once it has.
+    def _source(finding: Finding) -> str:
+        if finding.source_check:
+            return finding.source_check
+        return finding.related_reference.strip() if citing.is_check_code(finding.related_reference) else ""
+
+    cited = await citing.articles_for(
+        session,
+        case_id,
+        [
+            _source(f) or code or ""
+            for f, code in rows
+            if not f.regulatory_reference.strip() and (_source(f) or code)
+        ],
+    )
     return [
         S.FindingOut(
             id=f.id,
@@ -144,11 +166,12 @@ async def findings_for(session: AsyncSession, case_id: uuid.UUID) -> list[S.Find
             category=f.category,
             period_from=f.period_from,
             period_to=f.period_to,
-            related_reference=f.related_reference,
+            related_reference="" if citing.is_check_code(f.related_reference) else f.related_reference,
             related_document_id=f.related_document_id,
+            source_check=_source(f),
             amount=f.amount,
             vat_impact=f.vat_impact,
-            regulatory_reference=f.regulatory_reference,
+            regulatory_reference=f.regulatory_reference.strip() or cited.get(_source(f) or code or "", ""),
             regulation_version_id=f.regulation_version_id,
             regulation_article=f.regulation_article,
             supporting_evidence=list(f.supporting_evidence or []),

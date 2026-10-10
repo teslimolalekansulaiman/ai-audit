@@ -35,6 +35,7 @@ from ..investigation import (
     bank_accounts,
     breakdown,
     chat_service,
+    citing,
     classification,
     classification_service,
     clocks,
@@ -70,6 +71,7 @@ from ..investigation import (
 from ..investigation import report as report_service
 from ..investigation import schemas as S
 from ..investigation.breakdown import Figure
+from ..investigation.correspondence import without_rule_references as corr_without_rules
 from ..investigation.enums import (
     NON_RESPONSE_TREATMENT_LABELS,
     PENALTY_LIMB_LABELS,
@@ -3028,6 +3030,11 @@ async def draft_the_ask(
     is the call that records anything.
     """
     case = await _require_case(session, case_id)
+    # The article, never the rule. What the screen holds for exactly this
+    # population first; failing that, what is recorded for the check behind it;
+    # failing both, nothing - a request may cite no article, and may not cite
+    # one nobody recorded.
+    article = payload.article.strip() or await citing.article_for(session, case_id, payload.check_code)
     drafted = ask_drafting.compose(
         ask_drafting.Material(
             subject=payload.subject,
@@ -3038,6 +3045,7 @@ async def draft_the_ask(
             document_kind=payload.document_kind,
             settled_by=tuple(payload.settled_by),
             unsettled=payload.unsettled,
+            article=article,
         )
     )
     if not drafted.question:
@@ -3048,13 +3056,22 @@ async def draft_the_ask(
         llm,
         case_number=case.case_number,
         ask_kind="a document" if payload.ask_kind is S.AskKind.DOCUMENT else "an explanation",
-        subject=payload.subject,
+        # What the request is about, without the rule the screen headed it with:
+        # a model shown "Rule 15" is a model that may write it back.
+        subject=corr_without_rules(payload.subject),
         draft=drafted.question,
         # So a rewrite cannot tidy away the records the request is about, nor
         # the documents it asks for. A polished sentence that lost "General
         # ledger" would be the vague request this exists to replace, arriving
         # back by a different door.
-        names=[*payload.references, *(DOCUMENT_KIND_LABELS[kind] for kind in payload.settled_by)],
+        names=[
+            *payload.references,
+            *(DOCUMENT_KIND_LABELS[kind] for kind in payload.settled_by),
+            # Nor the article it cites: a request that lost it would be asking
+            # under nothing, and one that reworded it would be citing something
+            # nobody recorded.
+            *([article] if article else []),
+        ],
     )
     return S.AskDraftOut(
         question=polished,

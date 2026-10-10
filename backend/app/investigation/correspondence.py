@@ -18,11 +18,13 @@ taxpayer needs: what is being asked for, or what was found.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 from enum import StrEnum
+from functools import cache
 
 from ..domain.documents import DocumentKind
 from .enums import CorrespondenceType
@@ -54,9 +56,87 @@ def internal_leaks(text: str) -> list[str]:
     Used as a guard on generated drafts. It cannot police what an auditor
     chooses to type afterwards - that is their call to make - but nothing the
     platform composes should ever trip it.
+
+    A reference to one of the platform's own rules or checks is internal
+    vocabulary too. "Rule 15" is a line in the audit's working schedule and
+    "PR-BLK-001" is a key in its registry; neither is anything a taxpayer can
+    look up, and a letter that cites one cites the platform instead of the law.
+    What a taxpayer is pointed to is the article, where one is recorded.
     """
     lowered = text.lower()
-    return [term.strip() for term in INTERNAL_TERMS if term in lowered]
+    found = [term.strip() for term in INTERNAL_TERMS if term in lowered]
+    return found + [reference.lower() for reference in rule_references(text)]
+
+
+#: "Rule 15", "rule 22", "Rules 8": the audit schedule's own numbering.
+_RULE_NUMBER = re.compile(r"\brules?\s+\d+[a-z]?\b", re.IGNORECASE)
+
+
+@cache
+def _check_codes() -> tuple[str, ...]:
+    """Every code the platform names its checks by.
+
+    Read from the registries rather than written down here, so a check added
+    tomorrow is covered tomorrow. Only codes shaped like identifiers - capitals
+    joined by a hyphen or an underscore - because a code that is also an
+    ordinary word would turn the guard on every letter that used the word.
+    """
+    from ..rules import registry
+    from . import checks
+
+    codes = {check.code for check in checks.catalogue()} | {rule.spec.code for rule in registry.all_rules()}
+    return tuple(
+        sorted(
+            (
+                code
+                for code in codes
+                if code == code.upper() and ("-" in code or "_" in code) and code[:1].isalpha()
+            ),
+            key=len,
+            reverse=True,
+        )
+    )
+
+
+@cache
+def _code_pattern(*, joined: bool) -> re.Pattern[str] | None:
+    """The check codes as one pattern; ``joined`` takes the separator after one too."""
+    codes = _check_codes()
+    if not codes:
+        return None
+    tail = r"\s*(?:[-–—:,]\s*)?" if joined else ""
+    return re.compile(r"(?<![\w-])(?:" + "|".join(re.escape(code) for code in codes) + r")(?![\w-])" + tail)
+
+
+def rule_references(text: str) -> list[str]:
+    """The platform's own rule numbers and check codes named in a piece of text."""
+    found = [match.group(0) for match in _RULE_NUMBER.finditer(text or "")]
+    codes = _code_pattern(joined=False)
+    if codes is not None:
+        found += [match.group(0) for match in codes.finditer(text or "")]
+    return list(dict.fromkeys(found))
+
+
+#: A rule reference with whatever joined it to the words around it.
+_RULE_LEAD = re.compile(r"\brules?\s+\d+[a-z]?\b\s*(?:[-–—:,]\s*)?", re.IGNORECASE)
+
+
+def without_rule_references(text: str) -> str:
+    """The same words with the platform's rule numbers and check codes taken out.
+
+    For text the platform composes from what a screen sent it. A subject that
+    arrives as "Rule 15 - Expenditure whose input tax may be restricted" says
+    what it is about after the dash, and the dash and the number before it are
+    the working schedule's, not the taxpayer's. Structure only: a rule number
+    and a registry code are patterns, and nothing about what the words mean is
+    decided here.
+    """
+    cleaned = _RULE_LEAD.sub("", text or "")
+    codes = _code_pattern(joined=True)
+    if codes is not None:
+        cleaned = codes.sub("", cleaned)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
+    return cleaned.strip(" -–—:,")
 
 
 def _money(value: Decimal | None) -> str | None:

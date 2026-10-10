@@ -863,6 +863,9 @@ function Level({ caseId, round, entry }: {
                out opening "BOOKS_REVENUE - ", a word that means nothing to the
                person being asked and tells them only that it was generated. */
             subject={entry.label}
+            /* The comparison's own key, sent so the request cites the articles
+               its catalogue records - and only sent, never printed. */
+            checkCode={entry.kind}
             /* Which accounts the comparison was drawn from, so the request names
                them instead of leaving the taxpayer to work out which four of
                their revenue accounts this is about. */

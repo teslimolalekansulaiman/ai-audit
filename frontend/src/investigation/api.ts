@@ -985,6 +985,17 @@ export const investigationApi = {
        * establish.
        */
       unsettled?: boolean
+      /**
+       * The article this is asked under, where the screen holds one recorded
+       * for exactly what is being asked about. Cited in the request; a rule
+       * never is.
+       */
+      article?: string
+      /**
+       * The check this is about, so the server can cite the article recorded
+       * for it where the screen holds none. Never written into the request.
+       */
+      checkCode?: string
     },
   ): Promise<AskDraft> {
     return request(`/cases/${caseId}/investigation/ask/draft`, {
@@ -996,7 +1007,14 @@ export const investigationApi = {
         count: about.count ?? 0,
         references: about.references ?? [],
         document_kind: about.documentKind ?? null,
+        // Sent at last. The draft was built to name the documents the check
+        // declares would answer it, and never received them - so every
+        // request asked for "any supporting documentation" while the screen
+        // beside it named the invoice.
+        settled_by: about.settledBy ?? [],
         unsettled: about.unsettled ?? false,
+        article: about.article ?? '',
+        check_code: about.checkCode ?? '',
       }),
     })
   },
@@ -1304,6 +1322,7 @@ export const investigationApi = {
         supporting_evidence: draft.supportingEvidence,
         attachment_document_ids: draft.attachmentDocumentIds,
         auditor_comment: draft.auditorComment,
+        check_code: draft.checkCode ?? '',
       }),
     })
   },

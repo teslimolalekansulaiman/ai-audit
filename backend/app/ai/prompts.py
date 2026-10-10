@@ -563,7 +563,7 @@ CASE_CHAT_CORRECTION = (
 
 ASK_POLISH = PromptTemplate(
     name="ask_polish",
-    version="1.0.0",
+    version="1.1.0",
     system_prompt=(
         f"{_AUDITOR_ROLE}\n\n"
         "You are rewriting one line of an evidence request that will be sent to "
@@ -584,6 +584,10 @@ ASK_POLISH = PromptTemplate(
         "Where the draft is thin because the platform knew little, keep it "
         "thin. Filling it out with plausible detail is the one failure that "
         "matters here.\n\n"
+        "Where the draft cites an article of the law, keep the citation exactly "
+        "as written. Never refer to a rule, a check or a code of the audit "
+        "itself - the taxpayer is pointed to the law, not to the audit's own "
+        "working papers.\n\n"
         "Return a JSON object with one key: question."
     ),
     user_prompt=(

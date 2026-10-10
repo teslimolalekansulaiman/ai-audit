@@ -204,10 +204,17 @@ export function RuleCard({
     setReload((count) => count + 1)
     onSettled()
   }, [onSettled])
-  /* What this card calls the rule. Computed once and used by both ask controls
-     - the one over a population and the one at the foot of the card - so two
-     requests about the same rule do not reach the taxpayer under two names. */
-  const label = numbered ? `Rule ${rule.number} - ${rule.title}` : rule.title
+  /* What a request raised from this card is about, and the article it is
+     asked under. Computed once and used by both ask controls - the one over a
+     population and the one at the foot of the card - so two requests about the
+     same rule do not reach the taxpayer under two names.
+
+     Never the rule's number. The card is headed "Rule 15" because that is how
+     the audit's working schedule numbers it, and a request headed that way
+     pointed the taxpayer at a document they have never seen in place of the
+     article of the law, which they can look up. */
+  const label = rule.title
+  const article = rule.article ? `${rule.instrument}, ${rule.article}` : ''
   return (
     <section className="rounded-xl border border-slate-200 bg-white">
       <header className="border-b border-slate-200 px-5 py-4">
@@ -270,6 +277,7 @@ export function RuleCard({
           only={rule.questions.length === 1}
           reload={reload}
           ruleLabel={label}
+          ruleArticle={article}
         />
       ))}
 
@@ -281,6 +289,7 @@ export function RuleCard({
         <AskTaxpayer
           caseId={caseId}
           subject={label}
+          article={article}
           /* What the rule's own questions say would answer them, so a request
              raised here names the document instead of opening a list of
              twenty-two for the auditor to pick from. The rule's, not a
@@ -296,16 +305,19 @@ export function RuleCard({
 
 /** One question under a rule: what it asks, what each answer does, and the rows. */
 function QuestionBlock({
-  rule, question, caseId, onSettled, only, reload, ruleLabel,
+  rule, question, caseId, onSettled, only, reload, ruleLabel, ruleArticle,
 }: {
   rule: ReadingRule
   question: ReadingQuestion
   caseId: string
   onSettled: () => void
   only: boolean
-  /** What the card calls this rule, so an ask raised over one of its
+  /** What a request about this rule is about, so an ask raised over one of its
    *  populations reads the same as one raised over the rule itself. */
   ruleLabel: string
+  /** The article the schedule records against the rule, cited where a
+   *  population has no narrower one of its own. */
+  ruleArticle: string
   /** Bumped whenever anything settles, so the populations follow the readings
    *  even when the panel that produced them is a sibling rather than a child. */
   reload: number
@@ -358,6 +370,7 @@ function QuestionBlock({
               number={rule.number}
               question={question.key}
               ruleLabel={ruleLabel}
+              ruleArticle={ruleArticle}
               settledBy={question.settledBy}
               readElsewhere={question.readElsewhere}
               reload={reload}

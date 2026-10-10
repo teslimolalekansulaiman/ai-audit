@@ -1039,6 +1039,12 @@ class Finding(Base):
     #: refers to it. Free text because the reference an auditor has is an
     #: invoice number on one case and a GL line on the next.
     related_reference: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    #: The check this finding was confirmed from, where it came from one - a
+    #: validation check's code. Provenance, and nothing a finding is read from:
+    #: a finding names the article it rests on, never the platform's own key
+    #: for the check that raised it. Empty on one an auditor wrote themselves
+    #: and on one confirmed from an issue, which carries its flag instead.
+    source_check: Mapped[str] = mapped_column(String(64), nullable=False, server_default="")
     #: Set when that reference is a document already on the case.
     related_document_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("case_documents.id", ondelete="SET NULL"), nullable=True

@@ -1617,6 +1617,9 @@ export interface Finding {
   periodFrom: string | null
   periodTo: string | null
   relatedReference: string
+  /** The check it was confirmed from, where it came from one. Shown as where
+   *  it came from; the finding cites its article, never this. */
+  sourceCheck: string
   relatedDocumentId: string | null
   amount: string | null
   vatImpact: string | null
@@ -1650,6 +1653,10 @@ export interface FindingDraft {
   supportingEvidence: string[]
   attachmentDocumentIds: string[]
   auditorComment: string
+  /** The check this finding is confirmed from, where it is one. Provenance,
+   *  and the key the server reads the check's recorded article by - never
+   *  what the finding cites, which is the article itself. */
+  checkCode?: string
 }
 
 export interface OutcomeCounters {

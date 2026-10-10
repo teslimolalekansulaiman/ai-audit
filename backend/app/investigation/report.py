@@ -33,7 +33,7 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from ..domain.money import money
 from ..models import AuditCase
-from . import docx_template
+from . import citing, docx_template
 from . import schemas as S
 from .enums import (
     PENALTY_POSITION_LABELS,
@@ -451,8 +451,12 @@ def _findings_text(findings: list[dict]) -> str:
             lines.append(f"Amount concerned: {amount}")
         if impact:
             lines.append(f"VAT impact: {impact}")
-        if finding.get("related_reference"):
-            lines.append(f"Related document or transaction: {finding['related_reference']}")
+        # A check's code is not a document or a transaction, and a finding is
+        # never named by the check that raised it. Snapshots taken before the
+        # two were recorded apart carry it here, so it is read as what it is.
+        related = str(finding.get("related_reference") or "")
+        if related and not citing.is_check_code(related):
+            lines.append(f"Related document or transaction: {related}")
         if finding.get("regulatory_reference"):
             lines.append(f"Relevant requirement: {finding['regulatory_reference']}")
         evidence = list(finding.get("supporting_evidence") or [])

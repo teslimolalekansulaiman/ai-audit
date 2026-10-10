@@ -50,13 +50,32 @@ export function AskTaxpayer({
   references = NONE,
   settledBy = NOTHING_DECLARED,
   unsettled = false,
+  article = '',
+  checkCode = '',
   kindOptions,
   onAsked,
   compact = false,
 }: {
   caseId: string
-  /** What prompted it, recorded on the ask so the request says what it is about. */
+  /**
+   * What it is about, in words the taxpayer reads - recorded on the ask so
+   * the request says what it is about.
+   *
+   * Never a rule. A card's own heading - "Rule 15 - ..." - names a line of the
+   * audit's working schedule, which a taxpayer cannot look up; what they are
+   * pointed to is `article`.
+   */
   subject: string
+  /**
+   * The article this is asked under, where the screen holds one recorded for
+   * exactly what is being asked about. Cited in the request.
+   */
+  article?: string
+  /**
+   * The check this is about, so the article recorded for it is cited where
+   * the screen holds none. Sent to the server, never written into the request.
+   */
+  checkCode?: string
   /**
    * The rulebook's own words on what would settle it, where the surface has
    * them - the same text the panel prints under "What would resolve it".
@@ -189,6 +208,8 @@ export function AskTaxpayer({
         documentKind: asking === 'DOCUMENT' ? documentKind || null : null,
         settledBy: settledBy.map((option) => option.value),
         unsettled,
+        article,
+        checkCode,
       })
       .then((written) => {
         if (!live) return
@@ -202,7 +223,7 @@ export function AskTaxpayer({
     // document would overwrite the sentence they are part-way through editing,
     // and the draft is about what was found rather than about which file holds it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [asking, caseId, count, references, remediation, settledBy, subject, unsettled])
+  }, [article, asking, caseId, checkCode, count, references, remediation, settledBy, subject, unsettled])
 
   function open(kind: AskKind) {
     setAsked(null)

@@ -2438,6 +2438,14 @@ class AskDraftBody(BaseModel):
     #: draft asks for, from explaining a position to saying what the
     #: transactions were for.
     unsettled: bool = False
+    #: The provision this is asked under, where the screen holds one recorded
+    #: for exactly what is being asked about - a population's own citation is
+    #: narrower than its rule's. Cited in the request; never a rule.
+    article: str = ""
+    #: The check this is about, where there is one, so the article recorded for
+    #: it can be cited when the screen holds none. Never written into the
+    #: request itself: a check's code is the platform's name for its own work.
+    check_code: str = ""
 
 
 class AskDraftOut(Model):
@@ -2491,6 +2499,10 @@ class FindingOut(Model):
     period_to: date | None = None
     related_reference: str = ""
     related_document_id: uuid.UUID | None = None
+    #: The check it was confirmed from, where it came from one. Provenance for
+    #: the auditor's screen; never what the finding cites - that is
+    #: ``regulatory_reference``, the article, where one is recorded.
+    source_check: str = ""
     amount: Decimal | None
     vat_impact: Decimal | None
     regulatory_reference: str
@@ -2532,6 +2544,12 @@ class FindingCreate(BaseModel):
     attachment_document_ids: list[uuid.UUID] = []
     auditor_comment: str = ""
     created_by: str = "Auditor"
+    #: The check this finding is confirmed from, where it is one. Kept as the
+    #: finding's provenance and used to refuse a finding from a check that did
+    #: not run - and never written where the finding names what it rests on.
+    #: Where the auditor gives no regulatory reference, the article recorded
+    #: for this check is cited, if one is.
+    check_code: str = ""
 
 
 class FindingUpdate(BaseModel):

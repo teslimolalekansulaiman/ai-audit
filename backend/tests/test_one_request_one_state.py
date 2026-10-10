@@ -181,6 +181,10 @@ class TestTheRequestLandsInTheCentralPlan:
         assert (made.scope["identified"], made.scope["selected"]) == (2, 2)
 
     async def test_the_citation_reaches_the_scope_note(self, session, case_id):
+        """The scope note is printed in the letter, so it carries the article
+        and never the rule: "Rule 15" is the audit's working schedule, and the
+        taxpayer is pointed to the law. The rule stays on the record's own
+        scope, where the plan traces the request back to the population."""
         case = await with_a_round(session, case_id)
         _, made = await group_decisions.decide(
             session,
@@ -190,8 +194,9 @@ class TestTheRequestLandsInTheCentralPlan:
             decision=GroupDecision.REQUEST_INFORMATION,
             rule_number="15",
         )
-        assert "Rule 15" in made.scope_note
+        assert "Rule 15" not in made.scope_note
         assert "Article 50(1)(b)" in made.scope_note
+        assert made.scope["rule"] == "15"
 
     async def test_a_bank_group_asks_for_the_evidence_a_receipt_needs(self, session, case_id):
         case = await with_a_round(session, case_id)
