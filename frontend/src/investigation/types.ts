@@ -1978,11 +1978,32 @@ export interface ProposedAsk {
 }
 
 /** What the investigator reported the last time it read the case as a whole. */
+/** A fact that frames the case, with what shows it. Context, never an explanation. */
+export interface FramingFact {
+  fact: string
+  evidence: { look: string; shows: string }[]
+  /** The question it leads to, by the title the investigator gave it. */
+  raises: string
+}
+
+/** A relationship the investigator proposed, as filed for the auditor. */
+export interface ProposedRelationship {
+  title: string
+  question: string
+  why: string
+  measures: string
+  key: string
+  state: string
+  /** False where the case already measured the same two sides. */
+  new: boolean
+}
+
 export interface InvestigatorReport {
   roundNumber: number
   status: string
   summary: string
-  context: string[]
+  context: FramingFact[]
+  relationships: ProposedRelationship[]
   requests: ProposedAsk[]
   hypotheses: number
   looks: number

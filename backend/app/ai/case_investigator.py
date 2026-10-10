@@ -28,7 +28,16 @@ not hold is withheld - counted, never silently dropped.
 
 **It explores; it does not write.** The looks are read-only by construction.
 A question asked while looking around is not filed as a probe, and the tests it
-commits to are proposed later, by the questions it opens.
+commits to are proposed later, by the questions it opens. A relationship its
+report proposes - two sides it reasoned belong together, either side summing
+several documents - is filed by the round once the guard has read it, as a
+proposal the auditor confirms, and measured by the engine every time it is
+shown.
+
+**It frames; it does not explain.** A fact about what the case looks like is
+recorded only with the evidence it cites, and never as a reason a measured
+difference needs no explaining. Where it changes what to ask, it names the
+question it raised.
 
 **It is bounded.** Replies, looks per reply and looks in all are capped, and
 once the looks are spent the model is told so and has to report.
@@ -53,6 +62,7 @@ from typing import Any
 from ..domain.documents import DocumentKind
 from ..llm import CallContext, Capability, LLMService, Message, ModelRole, Role, requires, user
 from ..llm.reading import why_not_an_object
+from ..probes.spec import Probe, ProbeOrigin, ProbeShape, SpecError
 from . import prompts
 from .context import CaseContext
 from .guards import GuardReport, check_basis, check_numbers, check_regulation, renderings, scalars
@@ -73,6 +83,11 @@ BUDGET = 24
 #: handful of well-founded questions and skims a list.
 MAX_HYPOTHESES = 5
 MAX_REQUESTS = 8
+#: Relationships one report may propose, and facts it may record. Each
+#: relationship is a comparison the auditor is asked to confirm, and a page of
+#: them is a page nobody confirms.
+MAX_RELATIONSHIPS = 4
+MAX_FACTS = 5
 
 #: Characters kept of one field of the report.
 _TEXT = 900
@@ -92,6 +107,7 @@ EXPLORING: tuple[str, ...] = (
     "bank_lines",
     "measure",
     "vat_return_boxes",
+    "trial_balance",
     "sample_rows",
     "rule_exceptions",
     "reading_answers",
@@ -214,6 +230,57 @@ class Ask:
         }
 
 
+@dataclass(frozen=True, slots=True)
+class Relationship:
+    """A comparison the investigator proposes the case needs, as the engine will run it.
+
+    The investigator writes which populations make up each side - several
+    documents on either, where that is what the two sides are - and never a
+    figure. It is filed as a proposal for the auditor to confirm, and Python
+    measures both sides every time it is shown.
+    """
+
+    title: str
+    question: str
+    #: What in the brief or the looks makes the two sides belong together.
+    why: str
+    probe: Probe
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "title": self.title,
+            "question": self.question,
+            "why": self.why,
+            "measures": self.probe.describe(),
+            "spec": self.probe.to_json(),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class Framing:
+    """A fact that frames the case, with what shows it.
+
+    Context and never an explanation. That a case looks like a project under
+    construction says why its books carry work in progress; it does not say
+    why the work in progress exceeds the purchases recorded, and a framing
+    fact used that way would explain a measured difference away without a
+    single document. So a fact stands only on evidence it cites, and where it
+    changes what to ask, it names the question it raises.
+    """
+
+    fact: str
+    evidence: tuple[tuple[str, str], ...]
+    #: The title of a hypothesis in the same report that this fact leads to.
+    raises: str = ""
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "fact": self.fact,
+            "evidence": [{"look": ref, "shows": shows} for ref, shows in self.evidence],
+            "raises": self.raises,
+        }
+
+
 @dataclass(slots=True)
 class Inquiry:
     """What one investigation produced, including the nothing."""
@@ -221,7 +288,8 @@ class Inquiry:
     leads: list[Lead] = field(default_factory=list)
     asks: list[Ask] = field(default_factory=list)
     summary: str = ""
-    context: list[str] = field(default_factory=list)
+    context: list[Framing] = field(default_factory=list)
+    relationships: list[Relationship] = field(default_factory=list)
     looks: list[Look] = field(default_factory=list)
     #: Why no report came back, where none did.
     declined: str = ""
@@ -241,7 +309,8 @@ class Inquiry:
         return {
             "kind": AGENT,
             "summary": self.summary,
-            "context": list(self.context),
+            "context": [fact.as_dict() for fact in self.context],
+            "relationships": [relationship.as_dict() for relationship in self.relationships],
             "hypotheses": [lead.as_dict() for lead in self.leads],
             "requests": [ask.as_dict() for ask in self.asks],
             "looks": len(self.looks),
@@ -279,6 +348,8 @@ async def investigate(
         budget=BUDGET,
         max_hypotheses=MAX_HYPOTHESES,
         max_requests=MAX_REQUESTS,
+        max_relationships=MAX_RELATIONSHIPS,
+        max_facts=MAX_FACTS,
         kinds=", ".join(kind.value for kind in DocumentKind),
     )
     corrected = False
@@ -445,8 +516,12 @@ class _Accepted:
     leads: list[Lead] = field(default_factory=list)
     asks: list[Ask] = field(default_factory=list)
     summary: str = ""
-    context: list[str] = field(default_factory=list)
+    context: list[Framing] = field(default_factory=list)
+    relationships: list[Relationship] = field(default_factory=list)
+    #: Withheld for a figure nobody computed.
     withheld: list[str] = field(default_factory=list)
+    #: Withheld for something other than a figure, each with its reason.
+    refused: list[str] = field(default_factory=list)
 
 
 def _accept(
@@ -482,12 +557,6 @@ def _accept(
     elif summary:
         accepted.withheld.append("the summary")
 
-    for note in _strings(report.get("context"))[:MAX_HYPOTHESES]:
-        if holds(note):
-            accepted.context.append(note)
-        else:
-            accepted.withheld.append("a note")
-
     seen: set[str] = set()
     for entry in _entries(report.get("hypotheses"))[:MAX_HYPOTHESES]:
         lead = _lead(entry, looks)
@@ -516,6 +585,35 @@ def _accept(
             accepted.withheld.append("a request")
             continue
         accepted.asks.append(ask)
+
+    # After the hypotheses, so a fact can name the question it raises.
+    raised = {lead.title for lead in accepted.leads}
+    for entry in report.get("context") or []:
+        if len(accepted.context) >= MAX_FACTS:
+            break
+        fact, refused = _framing(entry, looks, raised)
+        if fact is None:
+            if refused:
+                accepted.refused.append(refused)
+            continue
+        if not holds(" ".join([fact.fact, *(shows for _, shows in fact.evidence)])):
+            accepted.withheld.append("a framing fact")
+            continue
+        accepted.context.append(fact)
+
+    measured: set[str] = set()
+    for entry in _entries(report.get("relationships"))[:MAX_RELATIONSHIPS]:
+        relationship, refused = _relationship(entry)
+        if relationship is None:
+            accepted.refused.append(refused)
+            continue
+        if relationship.probe.identity() in measured:
+            continue
+        if not holds(" ".join([relationship.title, relationship.question, relationship.why])):
+            accepted.withheld.append(f"the relationship '{relationship.title}'")
+            continue
+        measured.add(relationship.probe.identity())
+        accepted.relationships.append(relationship)
     return accepted, objections
 
 
@@ -524,12 +622,84 @@ def _fill(inquiry: Inquiry, accepted: _Accepted) -> None:
     inquiry.asks = accepted.asks
     inquiry.summary = accepted.summary
     inquiry.context = accepted.context
-    inquiry.withheld = len(accepted.withheld)
+    inquiry.relationships = accepted.relationships
+    inquiry.withheld = len(accepted.withheld) + len(accepted.refused)
+    said = []
     if accepted.withheld:
-        inquiry.withheld_because = (
+        said.append(
             "Withheld because a figure in it appears in nothing the investigator was shown or "
             "measured: " + ", ".join(accepted.withheld) + "."
         )
+    if accepted.refused:
+        said.append("Withheld: " + "; ".join(accepted.refused) + ".")
+    inquiry.withheld_because = " ".join(said)
+
+
+def _framing(entry: object, looks: Sequence[Look], raised: set[str]) -> tuple[Framing | None, str]:
+    """One framing fact, standing on the evidence it cites - or why it does not stand.
+
+    A fact citing nothing it was shown is not recorded. Framing is the one part
+    of the report that reads as settled background, and background nobody can
+    trace is the shape an assumption takes on its way into a conclusion.
+    """
+    if isinstance(entry, str):
+        entry = {"fact": entry}
+    if not isinstance(entry, Mapping):
+        return None, ""
+    fact = _text(entry.get("fact"))
+    if not fact:
+        return None, ""
+    evidence = _cited(entry.get("evidence"), looks)
+    if not evidence:
+        return None, f"a framing fact cited nothing it was shown ('{fact[:80]}')"
+    raises = _text(entry.get("raises"))[:200]
+    return Framing(fact=fact, evidence=evidence, raises=raises if raises in raised else ""), ""
+
+
+def _relationship(entry: Mapping[str, Any]) -> tuple[Relationship | None, str]:
+    """One proposed relationship as the engine will run it - or why it cannot be.
+
+    The spec is read by the probe parser and nothing else, so a population on
+    a document the case cannot hold, a column a document does not carry or a
+    side that is not a sum is refused here, by name, rather than filed as a
+    question that would answer nothing.
+    """
+    title = _text(entry.get("title"))[:160]
+    if not title:
+        return None, "a relationship had no title"
+    spec = entry.get("spec")
+    if not isinstance(spec, Mapping):
+        return None, f"the relationship '{title}' gave no comparison to run"
+    question = _text(entry.get("question"))
+    why = _text(entry.get("why"))
+    try:
+        probe = Probe.from_json(
+            {
+                **dict(spec),
+                "key": _key(title).replace("investigation-", "relationship-"),
+                "title": title,
+                "question": question,
+                "rationale": why,
+                "origin": ProbeOrigin.MODEL_PROPOSED.value,
+            }
+        )
+    except (SpecError, TypeError) as error:
+        return None, f"the relationship '{title}' could not be run as written: {error}"
+    if probe.shape is not ProbeShape.COMPARE:
+        return None, f"the relationship '{title}' puts nothing against anything: it must be a COMPARE"
+    return Relationship(title=title, question=question, why=why, probe=probe), ""
+
+
+def _cited(value: object, looks: Sequence[Look]) -> tuple[tuple[str, str], ...]:
+    """Evidence pointing at a look that ran, or at the brief, with what it shows."""
+    refs = {look.ref for look in looks if look.ok}
+    cited = []
+    for item in _entries(value):
+        ref = str(item.get("look") or "").strip().upper()
+        shows = _text(item.get("shows"))
+        if shows and (ref == "BRIEF" or ref in refs):
+            cited.append((ref, shows))
+    return tuple(cited)
 
 
 def _lead(entry: Mapping[str, Any], looks: Sequence[Look]) -> Lead | None:
@@ -541,23 +711,16 @@ def _lead(entry: Mapping[str, Any], looks: Sequence[Look]) -> Lead | None:
         nature = Nature(str(entry.get("nature") or "").strip().upper())
     except ValueError:
         nature = Nature.PATTERN
-    refs = {look.ref for look in looks if look.ok}
-    evidence = []
-    for item in _entries(entry.get("evidence")):
-        ref = str(item.get("look") or "").strip().upper()
-        shows = _text(item.get("shows"))
-        # Evidence points at a look that ran, or at the brief. A look that was
-        # refused showed nothing, and one that never happened cannot be cited.
-        if not shows or (ref != "BRIEF" and ref not in refs):
-            continue
-        evidence.append((ref, shows))
+    # Evidence points at a look that ran, or at the brief. A look that was
+    # refused showed nothing, and one that never happened cannot be cited.
+    evidence = _cited(entry.get("evidence"), looks)
     amount, source = _at_stake(entry.get("at_stake"), looks)
     return Lead(
         key=_key(title),
         title=title,
         nature=nature,
         statement=statement,
-        evidence=tuple(evidence),
+        evidence=evidence,
         alternatives=tuple(_strings(entry.get("alternatives"))[:4]),
         would_settle_it=_text(entry.get("would_settle_it")),
         documents=_kinds(entry.get("documents")),

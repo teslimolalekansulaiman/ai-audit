@@ -343,7 +343,12 @@ async def _investigator(session: AsyncSession, case_id: uuid.UUID) -> S.Investig
         round_number=run.round_number,
         status=run.status.value,
         summary=str(report.get("summary") or ""),
-        context=[str(item) for item in report.get("context") or []],
+        context=[_framing(item) for item in report.get("context") or []],
+        relationships=[
+            S.ProposedRelationshipOut.model_validate(item)
+            for item in report.get("relationships") or []
+            if isinstance(item, dict)
+        ],
         requests=[S.ProposedAskOut.model_validate(item) for item in report.get("requests") or []],
         hypotheses=len(report.get("hypotheses") or []),
         looks=int(report.get("looks") or 0),
@@ -354,6 +359,13 @@ async def _investigator(session: AsyncSession, case_id: uuid.UUID) -> S.Investig
         model=run.model or "",
         finished_at=run.finished_at,
     )
+
+
+def _framing(item: object) -> S.FramingFactOut:
+    """One framing fact as stored, including the plain sentences an earlier run kept."""
+    if isinstance(item, dict):
+        return S.FramingFactOut.model_validate(item)
+    return S.FramingFactOut(fact=str(item))
 
 
 def _worst_first(records: list[Hypothesis]) -> list[Hypothesis]:

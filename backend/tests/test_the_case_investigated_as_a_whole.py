@@ -536,7 +536,13 @@ def _explored() -> list[dict]:
                         "at_stake": {"look": "L1", "figure": "10045000.00"},
                     }
                 ],
-                "context": ["Retained over the period: 75000.00."],
+                "context": [
+                    {
+                        "fact": "Almost nothing paid in stays in the account.",
+                        "evidence": [{"look": "L2", "shows": "Retained over the period: 75000.00."}],
+                        "raises": None,
+                    }
+                ],
                 "requests": [
                     {
                         "ask": "Who holds account 900001.",

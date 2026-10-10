@@ -41,7 +41,6 @@ import hashlib
 import logging
 import uuid
 from datetime import UTC, datetime
-from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -54,6 +53,7 @@ from ..domain.vat_return import VAT_BOXES
 from ..llm import LLMService
 from ..models import AuditCase
 from . import schemas as S
+from .books import figures_of
 from .elsewhere import CaseWords, lines_of
 from .enums import DatasetKind, RoleSource
 from .models import CaseAccountRole, Dataset, LedgerAccount, TaxpayerAccountRole
@@ -133,44 +133,6 @@ def _stated_role(account: LedgerAccount) -> AccountRole | None:
     which is rare and costs nothing to honour when it happens.
     """
     return parse_role(account.account_type)
-
-
-def _balance(debit: Decimal | None, credit: Decimal | None) -> tuple[Decimal, str] | None:
-    """A balance and the side it stands on, or nothing where the file stated neither."""
-    if debit is None and credit is None:
-        return None
-    net = (debit or Decimal("0.00")) - (credit or Decimal("0.00"))
-    return abs(net), "Dr" if net > 0 else "Cr" if net < 0 else ""
-
-
-def figures_of(account: LedgerAccount) -> tuple[str, ...]:
-    """What the trial balance states one account at and moved by, labelled.
-
-    Balances on the side they stand on; the period's movement as the file
-    gives it - its debits and its credits where it separates them, sign
-    included, and its net movement where that is all it states. Nothing is
-    recomputed beyond putting a balance's two columns on one side, which is
-    what Dr and Cr say.
-    """
-    said: list[str] = []
-    opening = _balance(account.opening_debit, account.opening_credit)
-    if opening is not None:
-        said.append(_with_side("opening", *opening))
-    if account.period_debit is not None or account.period_credit is not None:
-        if account.period_debit is not None:
-            said.append(f"debits in the period {account.period_debit:,.2f}")
-        if account.period_credit is not None:
-            said.append(f"credits in the period {account.period_credit:,.2f}")
-    elif account.period_net is not None:
-        said.append(f"net movement in the period, debits less credits, {account.period_net:,.2f}")
-    closing = _balance(account.closing_debit, account.closing_credit)
-    if closing is not None:
-        said.append(_with_side("closing", *closing))
-    return tuple(said)
-
-
-def _with_side(label: str, amount: Decimal, side: str) -> str:
-    return f"{label} {amount:,.2f}{f' {side}' if side else ''}"
 
 
 async def _the_case(session: AsyncSession, case_id: uuid.UUID) -> tuple[CaseWords, str]:

@@ -322,6 +322,7 @@ const LOOKUP_NAMES: Record<string, string> = {
   regulation_search: 'Searched the regulation',
   rule_exceptions: 'Exceptions a rule raised',
   sample_rows: 'Sampled rows',
+  trial_balance: 'Read the trial balance accounts',
   vat_return_boxes: 'The VAT return boxes',
 }
 

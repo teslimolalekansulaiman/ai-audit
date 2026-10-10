@@ -18,6 +18,14 @@ reads silence as a clean result.
 
 **What is already raised is listed,** so a question already open is built on
 rather than asked again in vaguer words.
+
+**The books are on the page.** A trial balance was "19 account(s)" here, so an
+investigator could not see that a company with no sales was capitalising
+hundreds of millions into work in progress, financed by a lender whose
+interest sat on the exempt listing. Each account is set out with what it was
+taken to be - confirmed by the auditor, proposed and not confirmed, or
+neither - and what the file states for it, and the accounts are totalled by
+role with confirmed and proposed kept apart. All of it is counted here.
 """
 
 from __future__ import annotations
@@ -33,7 +41,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..ai.context import CaseContext, RefKind
 from ..rules.registry import RuleContext
-from . import business_service, enquiry
+from . import books, business_service, enquiry
 from .enums import DatasetKind, RuleStatus
 from .models import Dataset, InvestigationRound, RuleResult
 
@@ -44,6 +52,10 @@ CHECKS_SHOWN = 30
 NOT_RUN_SHOWN = 25
 WORDINGS_SHOWN = 15
 RAISED_SHOWN = 25
+#: Accounts named one by one. A chart longer than this is named by its largest
+#: accounts, and every account is still in the totals by role and reachable
+#: through the trial balance look.
+ACCOUNTS_SHOWN = 40
 
 _WORDING_CHARS = 140
 
@@ -101,6 +113,7 @@ async def build(
         _the_case(context, await business_service.read(session, case_id)),
         _documents(datasets, rules, context),
         enquiry.picture(rules).render(),
+        _books(rules),
         _found(context),
         await _not_run(session, round_),
         _comparisons(context),
@@ -230,6 +243,62 @@ def _against(first: date | None, last: date | None, start: date | None, end: dat
     return ("; ".join(notes) + ".") if notes else "it covers the whole period."
 
 
+def _books(rules: RuleContext) -> str:
+    """The trial balance, account by account, and totalled by role.
+
+    Every account says whose word its role rests on. A proposal is a model's
+    reading until the auditor confirms it, and the totals keep the two apart,
+    so a figure built from proposals can never read as the books' own.
+    """
+    ledger = rules.ledger()
+    if ledger is None or not ledger.accounts:
+        return ""
+    held = [books.standing(account)[1] for account in ledger.accounts]
+    counted = (
+        f"{held.count(books.Standing.CONFIRMED)} confirmed by the auditor, "
+        f"{held.count(books.Standing.PROPOSED)} proposed and not confirmed, "
+        f"{held.count(books.Standing.NONE)} with no role proposed or confirmed"
+    )
+    lines = [
+        f"The books: the trial balance, account by account ({len(ledger.accounts)} account(s): {counted})",
+        "- Each account is written as [its code, exactly] then its name. A proposed role is a reading "
+        "nobody has agreed: a comparison over the books reads only the roles the auditor confirmed, "
+        "while a relationship that names an account by its code reads it whatever its role. The "
+        "trial_balance look shows any account with its figures.",
+    ]
+    shown = ledger.accounts
+    if len(shown) > ACCOUNTS_SHOWN:
+        largest = set(map(id, sorted(shown, key=books.activity, reverse=True)[:ACCOUNTS_SHOWN]))
+        shown = [account for account in shown if id(account) in largest]
+    for account in shown:
+        role, standing = books.standing(account)
+        figures = _sentence("; ".join(books.figures_of(account)) or "the file states no figures for it")
+        lines.append(f"- {_named(account)}: {books.described(role, standing)}. {figures}.")
+    if len(shown) < len(ledger.accounts):
+        lines.append(
+            f"- and {len(ledger.accounts) - len(shown)} smaller account(s), in the totals below and "
+            "in the trial_balance look."
+        )
+    lines.append("Totals by role (confirmed and proposed kept apart):")
+    for found in books.totals_by_role(ledger.accounts):
+        figures = "; ".join(found.figures()) or "no figures stated"
+        lines.append(f"- {found.label}, {found.accounts} account(s): {figures}.")
+    return "\n".join(lines)
+
+
+def _named(account) -> str:
+    """An account as [its code] and its name, the code exactly as the file wrote it."""
+    code = (account.gl_account_code or "").strip()
+    name = (account.account_name or "").strip()
+    if not code:
+        return f"[no code] {name or f'row {account.row_number}'}"
+    return f"[{code}]" if not name or name == code else f"[{code}] {name}"
+
+
+def _sentence(text: str) -> str:
+    return text[:1].upper() + text[1:]
+
+
 def _found(context: CaseContext) -> str:
     anomalous = [
         observation
@@ -292,12 +361,22 @@ def _comparisons(context: CaseContext) -> str:
         if observation.detail.get("declared") not in (None, "not stated")
         and observation.detail.get("reconstructed") not in (None, "not computed")
     ]
+    # Held for want of confirmed account roles, and drawn again on the roles
+    # as proposed: the figures the investigator most needs about the books,
+    # said as resting on proposals.
+    on_proposals = [
+        observation
+        for observation in recons
+        if observation not in drawn and observation.detail.get("on_proposed_roles_difference")
+    ]
     lines = ["The comparisons between documents"]
     lines.extend(f"- {observation.ref}: {observation.statement}" for observation in drawn)
-    if len(drawn) < len(recons):
+    lines.extend(f"- {observation.ref}: {observation.statement}" for observation in on_proposals)
+    rest = len(recons) - len(drawn) - len(on_proposals)
+    if rest:
         lines.append(
-            f"- {len(recons) - len(drawn)} other comparison(s) could not be drawn: a side they need "
-            "is not on the case."
+            f"- {rest} other comparison(s) could not be drawn: a side they need is not on the case, or "
+            "they wait on an answer the auditor has not given."
         )
     return "\n".join(lines)
 

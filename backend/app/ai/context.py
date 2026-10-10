@@ -987,6 +987,14 @@ async def _reconciliation_observations(
                 proposed.get("comparable_less_declared") or ""
             )
             detail["on_unconfirmed_readings_unplaced"] = str(proposed.get("unplaced") or "")
+        # A books comparison held for want of confirmed roles, drawn again on
+        # the roles as proposed. Beside the held result and never as its own:
+        # the record's two sides stay empty, so nothing here is a residual.
+        roles = position.get("on_proposed_roles") or {}
+        if roles:
+            detail["on_proposed_roles_declared"] = str(roles.get("declared") or "")
+            detail["on_proposed_roles_reconstructed"] = str(roles.get("reconstructed") or "")
+            detail["on_proposed_roles_difference"] = str(roles.get("difference") or "")
         observations.append(
             Observation(
                 ref=EvidenceRef(RefKind.RECON, record.kind.value, round_.round_number),
@@ -1036,6 +1044,21 @@ def _reconciliation_sentence(record: Reconciliation) -> str:
     declared = _plain(record.declared)
     reconstructed = _plain(record.reconstructed)
     unexplained = _plain(record.unexplained)
+    roles = (getattr(record, "position", None) or {}).get("on_proposed_roles") or {}
+    if record.status is ReconciliationStatus.NOT_COMPARABLE and roles:
+        # Held: no account it reads is confirmed. What the proposals would
+        # give is said as that, so it can be cited and never as a difference
+        # the comparison found.
+        taken = "; ".join(
+            f"{account.get('reference')} as {account.get('role')}" for account in roles.get("accounts") or []
+        )
+        return (
+            f"{record.label} is held: no account it reads has been confirmed. On the account roles "
+            f"proposed and not yet confirmed{f' ({taken})' if taken else ''}, it would put "
+            f"{roles.get('declared')} ({roles.get('declared_source')}) against {roles.get('reconstructed')} "
+            f"({roles.get('reconstructed_source')}), {roles.get('difference')} apart. That rests on roles "
+            "nobody has agreed and concludes nothing."
+        )
     if declared is None or reconstructed is None:
         return f"{record.label} could not be reconciled: one side was not available."
     sides = f"{declared} declared against {reconstructed} reconstructed"
@@ -1060,6 +1083,14 @@ def _reconciliation_sentence(record: Reconciliation) -> str:
         )
     if record.status is ReconciliationStatus.MATCHED:
         return f"{record.label} reconciles: {sides}."
+    note = " ".join(str(getattr(record, "note", "") or "").split())
+    if record.status is ReconciliationStatus.EXPLAINED and note and not record.explained:
+        # Concluded with nothing reconciling it: the difference fell the way
+        # the comparison says is ordinary. "Reconciles once 0.00 of known
+        # items is allowed" said a register 184 million above the
+        # declarations agreed with them.
+        direction = "in the direction that is not a question"
+        return f"{record.label}: {sides}, {unexplained} apart, {direction}. {note}"
     if record.status is ReconciliationStatus.EXPLAINED:
         # Worth keeping apart from MATCHED. A bridge that needed an import VAT
         # line to close is a different statement from one that closed on its

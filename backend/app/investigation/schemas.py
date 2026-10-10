@@ -3435,13 +3435,45 @@ class ProposedAskOut(Model):
     priority: str = "MEDIUM"
 
 
+class FramingEvidenceOut(Model):
+    """What one look, or the brief, shows behind a framing fact."""
+
+    look: str
+    shows: str
+
+
+class FramingFactOut(Model):
+    """A fact that frames the case, with what shows it - never an explanation."""
+
+    fact: str
+    evidence: list[FramingEvidenceOut] = []
+    #: The question it leads to, by the title the investigator gave it.
+    raises: str = ""
+
+
+class ProposedRelationshipOut(Model):
+    """A relationship the investigator proposed, as filed for the auditor."""
+
+    title: str
+    question: str = ""
+    why: str = ""
+    #: The comparison, read back from the parsed spec.
+    measures: str = ""
+    key: str = ""
+    #: PROPOSED, ACCEPTED or DISMISSED - where it stands now it is filed.
+    state: str = ""
+    #: False where the case already measured the same two sides.
+    new: bool = True
+
+
 class InvestigatorReportOut(Model):
     """What the investigator reported on the latest round it ran."""
 
     round_number: int
     status: str
     summary: str = ""
-    context: list[str] = []
+    context: list[FramingFactOut] = []
+    relationships: list[ProposedRelationshipOut] = []
     requests: list[ProposedAskOut] = []
     hypotheses: int = 0
     looks: int = 0

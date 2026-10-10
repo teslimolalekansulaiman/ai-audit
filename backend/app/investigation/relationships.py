@@ -170,6 +170,64 @@ async def listed(session: AsyncSession, case_id: uuid.UUID) -> dict:
 _KEYED = re.compile(r"[^a-z0-9]+")
 
 
+async def measuring_the_same(session: AsyncSession, case_id: uuid.UUID, probe: Probe) -> CaseProbe | None:
+    """A probe already on the case that measures what this one measures.
+
+    Whatever it is called and whoever filed it, and whatever became of it: a
+    question the auditor set aside stays set aside, and asking it again under
+    another name does not revive it.
+    """
+    identity = probe.identity()
+    for held in (await session.execute(select(CaseProbe).where(CaseProbe.case_id == case_id))).scalars():
+        try:
+            if Probe.from_json(held.spec).identity() == identity:
+                return held
+        except SpecError:
+            continue
+    return None
+
+
+async def file_proposed(
+    session: AsyncSession, case_id: uuid.UUID, probe: Probe, *, asking: str
+) -> tuple[CaseProbe, bool]:
+    """A model's question, filed as a proposal for the auditor; and whether it is new.
+
+    The same populations asked about again are the same question, so a
+    proposal is matched on what it measures before it is matched on its name,
+    and the one already on the case is returned unchanged. A key already taken
+    by a different question is never reused - the result recorded against it
+    would be attributed to a question nobody asked - so the proposal gets a
+    key of its own.
+    """
+    same = await measuring_the_same(session, case_id, probe)
+    if same is not None:
+        return same, False
+
+    taken = set((await session.execute(select(CaseProbe.key).where(CaseProbe.case_id == case_id))).scalars())
+    key, suffix = probe.key, 2
+    while key in taken:
+        key = f"{probe.key}-{suffix}"
+        suffix += 1
+    if key != probe.key:
+        probe = Probe.from_json({**probe.to_json(), "key": key})
+
+    record = CaseProbe(
+        case_id=case_id,
+        key=probe.key,
+        title=probe.title,
+        question=probe.question,
+        rationale=probe.rationale,
+        dataset_kind=probe.dataset,
+        spec=probe.to_json(),
+        origin=ProbeOrigin.MODEL_PROPOSED,
+        status=ProbeState.PROPOSED,
+        proposed_by=asking,
+    )
+    session.add(record)
+    await session.flush()
+    return record, True
+
+
 async def write(
     session: AsyncSession,
     case_id: uuid.UUID,
@@ -249,4 +307,4 @@ async def write(
     return record
 
 
-__all__ = ["Refused", "listed", "vocabulary", "write"]
+__all__ = ["Refused", "file_proposed", "listed", "measuring_the_same", "vocabulary", "write"]

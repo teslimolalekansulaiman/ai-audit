@@ -919,9 +919,63 @@ function InvestigatorCard({
       {report.context.length > 0 ? (
         <div className="px-4 py-3">
           <p className="text-xs font-medium text-slate-700">Context</p>
-          <ul className="mt-1 list-disc space-y-0.5 pl-4">
-            {report.context.map((note) => (
-              <li key={note} className="text-xs text-slate-600">{note}</li>
+          <p className="mt-0.5 text-[11px] text-slate-500">
+            What frames the case. None of it explains a difference: where it changes what to ask,
+            it names the question it raised.
+          </p>
+          <ul className="mt-1.5 space-y-1.5">
+            {report.context.map((fact) => (
+              <li key={fact.fact} className="text-xs text-slate-700">
+                <p>{fact.fact}</p>
+                {fact.evidence.length > 0 ? (
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    Shown by{' '}
+                    {fact.evidence
+                      .map(
+                        (item) =>
+                          `${item.look === 'BRIEF' ? 'the brief' : `measurement ${item.look}`}: ` +
+                          item.shows.replace(/[.\s]+$/, ''),
+                      )
+                      .join('; ')}
+                    .
+                  </p>
+                ) : null}
+                {fact.raises ? (
+                  <p className="mt-0.5 text-[11px] text-violet-700">Raises: {fact.raises}</p>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {(report.relationships ?? []).length > 0 ? (
+        <div className="border-t border-violet-100 px-4 py-3">
+          <p className="text-xs font-medium text-slate-700">
+            Relationships proposed between the documents ({report.relationships.length})
+          </p>
+          <p className="mt-0.5 text-[11px] text-slate-500">
+            Each is measured by the platform and waits for you under Relationships between the
+            documents; it counts once you confirm it.
+          </p>
+          <ul className="mt-1.5 space-y-1.5">
+            {report.relationships.map((relationship) => (
+              <li key={relationship.key || relationship.title} className="text-xs text-slate-700">
+                <p className="font-medium text-slate-900">{relationship.title}</p>
+                {relationship.why ? (
+                  <p className="mt-0.5 text-[11px] text-slate-500">Why: {relationship.why}</p>
+                ) : null}
+                {!relationship.new ? (
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    Already on the case,{' '}
+                    {relationship.state === 'ACCEPTED'
+                      ? 'confirmed'
+                      : relationship.state === 'DISMISSED'
+                        ? 'set aside'
+                        : 'waiting for you'}
+                    .
+                  </p>
+                ) : null}
+              </li>
             ))}
           </ul>
         </div>

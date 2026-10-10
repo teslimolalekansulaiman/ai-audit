@@ -7,6 +7,8 @@ from, the run it is recorded on, and the questions its report opens.
     explore     the investigator's looks, each one a recorded tool call
     report      kept whole on the run - summary, framing facts, requests and
                 what the guard withheld - and each hypothesis becomes a signal
+    relate      each relationship it proposed is filed for the auditor to
+                confirm, where the case does not already measure it
 
 A hypothesis opens at PROPOSED, like every other question. From there it meets
 the coordinator: an explanation committed to a direction before its probe
@@ -35,6 +37,7 @@ from ..ai.regulation import RegulationSource, null_source
 from ..ai.tools import ToolContext
 from ..llm import LLMService, ModelRole
 from . import case_brief
+from . import relationships as relationships_module
 from .enums import AgentRunStatus, Severity, SignalOrigin
 from .models import AgentRun, InvestigationRound
 from .orchestrator import build_rule_context
@@ -111,7 +114,7 @@ async def run(
         inquiry = Inquiry(declined=f"{type(error).__name__}: {error}")
 
     record.tool_calls = [look.as_dict() for look in inquiry.looks]
-    record.report = inquiry.as_dict()
+    record.report = {**inquiry.as_dict(), "relationships": await _relate(session, case_id, inquiry)}
     record.anomalies_considered = len(asked)
     record.hypotheses = len(inquiry.leads)
     record.stand_in = inquiry.stand_in
@@ -130,6 +133,23 @@ async def run(
         stand_in=inquiry.stand_in,
         note=_note(inquiry),
     )
+
+
+async def _relate(session: AsyncSession, case_id: uuid.UUID, inquiry: Inquiry) -> list[dict]:
+    """Each relationship the investigator proposed, filed for the auditor - or found already filed.
+
+    Filed as a proposal and never as a confirmation: the comparison is the
+    investigator's reasoning, and it counts once the auditor agrees the two
+    sides belong together. One the case already measures is not filed again,
+    whatever it is called, and one the auditor set aside stays set aside.
+    """
+    filed: list[dict] = []
+    for relationship in inquiry.relationships:
+        record, new = await relationships_module.file_proposed(
+            session, case_id, relationship.probe, asking="case investigator"
+        )
+        filed.append({**relationship.as_dict(), "key": record.key, "state": record.status.value, "new": new})
+    return filed
 
 
 def to_signals(
