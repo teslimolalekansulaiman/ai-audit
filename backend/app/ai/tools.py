@@ -74,6 +74,21 @@ ACCOUNT_LIMIT = 40
 #: auditor has agreed; this is for looking at the ones being argued about.
 READING_LIMIT = 25
 
+#: Series one look at a numbering lists, largest first, and absent runs named
+#: within each. Both are counted in full whatever is listed, so a long tail is
+#: reported as a number rather than lost.
+SERIES_LIMIT = 30
+ABSENT_LIMIT = 10
+
+#: The registers whose references are the taxpayer's own numbering. Everything
+#: else a register holds is numbered by whoever issued it.
+_OWN_NUMBERING = frozenset({DatasetKind.SALES_REGISTER, DatasetKind.TAXPAYER_EXPORTS})
+
+#: Validation checks listed with their metrics. Past this a listing is an
+#: inventory, and the metrics of sixty checks would crowd out the answer; the
+#: checks named in a call always come back whole.
+DETAILED_CHECKS = 10
+
 #: Characters allowed in an arithmetic expression. Anything else is refused
 #: before parsing rather than sanitised, so there is nothing to get wrong.
 _EXPRESSION_CHARS = set("0123456789.+-*/() \t")
@@ -442,6 +457,136 @@ async def _sample_rows(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]
     }
 
 
+async def _rule_context(ctx: ToolContext) -> Any:
+    """The documents as every check reads them, built the way the screens build it.
+
+    On the basis the last round ran on, so what the chat reads about a check is
+    what the validation screen shows for it rather than a re-run on a basis
+    nobody chose.
+    """
+    from ..investigation.orchestrator import build_rule_context, ran_on_proposals
+
+    return await build_rule_context(
+        ctx.session, ctx.case_id, on_proposals=await ran_on_proposals(ctx.session, ctx.case_id)
+    )
+
+
+async def _invoice_sequence(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    """How a register's invoices are numbered, as the sequence checks read it.
+
+    The question an auditor asks of every register - are the invoices in
+    sequence, is any missing - and one a model cannot answer from a sample: it
+    sees twenty-five lines, and a numbering is a fact about all of them. Worse,
+    working it out means writing figures nobody measured. Asked about a register
+    numbered 250200374 onwards, the chat named the series 2502 and 2503 itself,
+    and the guard rightly withheld the whole answer.
+
+    So the engine reads it, with :func:`app.rules.series.read` - the same
+    reading every sequence check makes - and every series, extent and absent
+    number in the answer is one this returned.
+    """
+    from ..rules.series import read
+
+    kind = _dataset_kind(args.get("dataset") or DatasetKind.SALES_REGISTER.value)
+    if kind not in REGISTER_DATASETS:
+        allowed = ", ".join(item.value for item in REGISTER_DATASETS)
+        raise ToolError(f"'{kind.value}' is not a register of invoices. Allowed: {allowed}.")
+    by_counterparty = bool(args.get("by_counterparty"))
+
+    rules = await _rule_context(ctx)
+    view = rules.register(kind)
+    if view is None:
+        return {
+            "dataset": kind.value,
+            "series": [],
+            "note": "This case holds no such register, or it could not be read.",
+        }
+    # An invoice number belongs to a numbering, not to a file: exports are
+    # issued from the sales sequence and listed apart.
+    listed = rules.register(DatasetKind.TAXPAYER_EXPORTS) if kind is DatasetKind.SALES_REGISTER else None
+    populations = [population for population in (view, listed) if population is not None]
+    rows = [row for population in populations for row in population.rows]
+
+    groups: dict[str, list[str | None]] = {}
+    for row in rows:
+        party = (row.counterparty_tax_id or row.counterparty_name or "").strip() if by_counterparty else ""
+        groups.setdefault(party, []).append(row.invoice_number)
+
+    found: list[dict[str, Any]] = []
+    unnumbered = 0
+    for party, references in groups.items():
+        numbering = read(references)
+        unnumbered += numbering.unnumbered
+        for series in numbering.series:
+            numbers = series.numbers
+            entry: dict[str, Any] = {
+                "series": series.name or "(no prefix)",
+                "first": series.reference(numbers[0]),
+                "last": series.reference(numbers[-1]),
+                "present": len(series),
+            }
+            if by_counterparty:
+                entry["counterparty"] = party or "(none stated)"
+            if len(series) < 2:
+                entry["reads_as"] = "a single invoice - nothing to be in sequence with"
+            elif not series.is_sequence():
+                # Listing the numbers between would report a numbering that
+                # does not exist. What these share is a prefix.
+                entry["reads_as"] = "numbers too far apart to be one running sequence"
+            else:
+                runs = series.absent()
+                entry["missing"] = series.missing()
+                entry["absent"] = [
+                    {
+                        "from": series.reference(first),
+                        "to": series.reference(last),
+                        "count": last - first + 1,
+                    }
+                    for first, last in runs[:ABSENT_LIMIT]
+                ]
+                if len(runs) > ABSENT_LIMIT:
+                    entry["absent_runs_not_listed"] = len(runs) - ABSENT_LIMIT
+            found.append(entry)
+
+    found.sort(key=lambda entry: (-entry["present"], entry["series"]))
+    names = (
+        ["sales register", "export listing"] if listed is not None else [kind.value.replace("_", " ").lower()]
+    )
+    result: dict[str, Any] = {
+        "dataset": kind.value,
+        "populations_read": names,
+        "references_read": len(rows),
+        "without_a_running_number": unnumbered,
+        "series_count": len(found),
+        "series": found[:SERIES_LIMIT],
+        "how_read": (
+            "References are grouped on what precedes the running number, and where a group's "
+            "numbers are too far apart to be one sequence, on the leading digits that name a "
+            "series written in digits. Absent numbers lie between the first and last present "
+            "and no line carries them: whether each is a cancelled invoice, an invoice kept "
+            "elsewhere or a supply left out is not something the numbering can say."
+        ),
+    }
+    if len(found) > SERIES_LIMIT:
+        result["series_not_listed"] = len(found) - SERIES_LIMIT
+    if kind not in _OWN_NUMBERING:
+        # Said with the reading rather than left to the model, because the
+        # figures look the same either way: a supplier numbers every invoice it
+        # issues, to every customer, and the numbers between two of its
+        # invoices to this taxpayer are ordinarily invoices to somebody else.
+        result["whose_numbering"] = (
+            "These references are normally the counterparties' own numbers. A supplier numbers "
+            "the invoices it issues to all its customers, so a number absent here is ordinarily "
+            "an invoice to somebody else - not a missing purchase - unless the register numbers "
+            "the purchases itself."
+        )
+    if kind is DatasetKind.SALES_REGISTER and listed is None:
+        result["export_listing"] = (
+            "not attached - an export issued from the same sequence would read as absent here"
+        )
+    return result
+
+
 async def _trial_balance(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     """The trial balance's accounts: what each was taken to be, and what the file states.
 
@@ -565,6 +710,18 @@ async def _rule_exceptions(ctx: ToolContext, args: dict[str, Any]) -> dict[str, 
         select(RuleResult).where(RuleResult.round_id == ctx.round_id, RuleResult.rule_code == code)
     )
     if result is None:
+        from ..rules import spec_rules  # noqa: F401 - registers every implementation
+        from ..rules.rulebook import rulebook
+
+        if rulebook().get(code) is not None:
+            # The validation checks are kept apart from a round's rules, and
+            # "did not run" about one of them was simply untrue.
+            return {
+                "rule_code": code,
+                "exceptions": [],
+                "note": f"{code} is a validation check rather than one of the round's rules. "
+                "Ask validation_checks for what it found.",
+            }
         return {"rule_code": code, "exceptions": [], "note": "That rule did not run in this round."}
 
     limit = _bounded(args.get("limit"), default=10, ceiling=EXCEPTION_LIMIT)
@@ -580,10 +737,16 @@ async def _rule_exceptions(ctx: ToolContext, args: dict[str, Any]) -> dict[str, 
         .scalars()
         .all()
     )
-    return {
+    found: dict[str, Any] = {
         "rule_code": code,
         "rule_name": result.rule_name,
         "status": result.status.value,
+        # What the rule said, and - where it did not look - why. A status of
+        # NOT_RUN with nothing beside it was all the chat had, so it told the
+        # auditor the check "did not attempt" what it had in fact declined for
+        # a reason it had written down.
+        "summary": result.summary,
+        "records_evaluated": result.records_evaluated,
         "records_affected": result.records_affected,
         "returned": len(rows),
         "exceptions": [
@@ -596,6 +759,94 @@ async def _rule_exceptions(ctx: ToolContext, args: dict[str, Any]) -> dict[str, 
             for row in rows
         ],
     }
+    if result.skipped_reason:
+        found["why_not_run"] = result.skipped_reason
+    if result.metrics:
+        found["metrics"] = {key: str(value) for key, value in result.metrics.items()}
+    return found
+
+
+async def _validation_checks(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    """What the validation checks make of the case's documents, read fresh.
+
+    The checks on the validation screen - duplicates, numbering, credit notes,
+    cut-off, the arithmetic of every line - are a separate rulebook from the
+    round's rules, and nothing put them in front of the chat. An auditor asking
+    whether the sales invoices run in sequence was answered from the round's
+    pattern check alone, while the validation check that tests every series sat
+    on a screen the conversation could not see.
+
+    Run exactly as that screen runs them, on the same documents and the same
+    basis, and stored nowhere: the chat reads and changes nothing.
+    """
+    from ..rules import spec_rules  # noqa: F401 - registers every implementation
+    from ..rules.engine import run
+    from ..rules.rulebook import rulebook
+
+    book = rulebook()
+    named = [str(item).strip().upper() for item in args.get("rule_ids") or [] if str(item).strip()]
+    unknown = [code for code in named if book.get(code) is None]
+    if unknown:
+        raise ToolError(
+            f"Not validation checks: {', '.join(unknown)}. Omit rule_ids to list every check and its result."
+        )
+    domain = str(args.get("domain") or "").strip().lower()
+    status = str(args.get("status") or "").strip().upper()
+    limit = _bounded(args.get("limit"), default=10, ceiling=EXCEPTION_LIMIT)
+
+    ran = run(await _rule_context(ctx), only=named or None)
+    outcomes = [
+        outcome
+        for outcome in ran.outcomes
+        if (not domain or domain in book.get(outcome.rule_id).domain.lower())
+        and (not status or outcome.status.value == status)
+    ]
+    detailed = bool(named) or len(outcomes) <= DETAILED_CHECKS
+
+    checks: list[dict[str, Any]] = []
+    for outcome in outcomes:
+        rule = book.get(outcome.rule_id)
+        entry: dict[str, Any] = {
+            "rule_id": outcome.rule_id,
+            "domain": rule.domain,
+            "tests": rule.formula,
+            "status": outcome.status.value,
+            "evaluated": outcome.evaluated,
+            "exceptions": outcome.count,
+        }
+        if outcome.skipped_reason:
+            entry["why_not_run"] = outcome.skipped_reason
+        if outcome.qualified_by:
+            entry["qualified_by"] = list(outcome.qualified_by)
+        if detailed:
+            if outcome.metrics:
+                entry["metrics"] = {key: str(value) for key, value in outcome.metrics.items()}
+            entry["failures"] = [
+                {
+                    "reference": failure.evidence_ref,
+                    "what": failure.description,
+                    "amount": _plain(failure.amount_sar),
+                }
+                for failure in outcome.failures[:limit]
+            ]
+            if outcome.count > limit:
+                entry["failures_not_listed"] = outcome.count - limit
+        checks.append(entry)
+
+    waiting = [
+        {
+            "rule_id": pending.rule_id,
+            "domain": pending.domain,
+            "waiting_for": [kind.value for kind in pending.waiting_for],
+            "needs_all": pending.needs_all,
+        }
+        for pending in ran.pending
+        if (not domain or domain in pending.domain.lower()) and status in ("", "NOT_RUN")
+    ]
+    found: dict[str, Any] = {"checks": checks, "waiting_for_documents": waiting}
+    if not detailed:
+        found["note"] = "Listed without their failures. Name the checks in rule_ids to see what each found."
+    return found
 
 
 async def _reading_answers(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -1139,7 +1390,10 @@ _TOOLS: tuple[Tool, ...] = (
     ),
     Tool(
         name="rule_exceptions",
-        description="Return the individual records that caused a named rule to fire.",
+        description=(
+            "Return one of the round's rules as it came out - what it found, or why it could "
+            "not look - and the individual records that caused it to fire."
+        ),
         parameters={
             "type": "object",
             "properties": {
@@ -1150,6 +1404,62 @@ _TOOLS: tuple[Tool, ...] = (
         },
         handler=_rule_exceptions,
         capabilities=frozenset({Capability.INVESTIGATOR, Capability.CHAT}),
+    ),
+    Tool(
+        name="invoice_sequence",
+        description=(
+            "How a register's invoices are numbered: the series they run in, where each starts "
+            "and ends, how many are present and which numbers are absent. Use this whenever "
+            "the auditor asks whether invoices are in sequence or whether any are missing - "
+            "never work a numbering out from sample rows. The sales register is read together "
+            "with the export listing, since exports are issued from the same sequence. A "
+            "purchase register's numbers are usually each supplier's own, so ask for it by "
+            "counterparty."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "dataset": {
+                    "type": "string",
+                    "enum": [kind.value for kind in REGISTER_DATASETS],
+                },
+                "by_counterparty": {
+                    "type": "boolean",
+                    "description": "Read each counterparty's references as a numbering of its own.",
+                },
+            },
+            "required": ["dataset"],
+        },
+        handler=_invoice_sequence,
+        capabilities=frozenset({Capability.CHAT}),
+    ),
+    Tool(
+        name="validation_checks",
+        description=(
+            "What the validation checks found on this case's documents - duplicates, invoice "
+            "numbering, credit notes, cut-off, line arithmetic, reconciliations - each one passed, "
+            "found exceptions, or could not run and why, plus the checks still waiting for a "
+            "document. Name checks in rule_ids to see their failures; filter by domain or status "
+            "to narrow the list."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "rule_ids": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "e.g. ['SEQ-001', 'DUP-001']. Omit to list every check.",
+                },
+                "domain": {"type": "string", "description": "e.g. 'Sequence', 'Duplicate', 'Cut-off'."},
+                "status": {
+                    "type": "string",
+                    "enum": ["PASSED", "PASS_WITH_TOLERANCE", "EXCEPTION", "WARNING", "NOT_RUN"],
+                },
+                "limit": {"type": "integer", "maximum": EXCEPTION_LIMIT},
+            },
+        },
+        handler=_validation_checks,
+        capabilities=frozenset({Capability.CHAT}),
     ),
     Tool(
         name="reading_answers",

@@ -38,6 +38,7 @@ import json
 import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from enum import StrEnum
 from typing import Any
 
@@ -307,11 +308,18 @@ def check_numbers(text: str, context: CaseContext, *, extra: Iterable[Any] = ())
     look things up and passes the ones that did not need to.
     """
     allowed = set(context.numbers())
-    for value in scalars(extra):
+    shown = list(scalars(extra))
+    for value in shown:
         allowed.update(renderings(value))
 
+    # A reference quoted whole is a reference, not a figure. Read digit by digit,
+    # "2025-11-000168" - an invoice the purchase register holds - is the figure
+    # 000168, which nothing measured, and an answer naming the invoice the
+    # auditor asked about was withheld for it.
+    held = _held_references([*shown, *scalars(context.as_prompt_dict())])
+
     breaches = []
-    for token in _figures(text):
+    for token in _figures(_without(text, held)):
         if token in allowed or token.replace(",", "") in allowed:
             continue
         breaches.append(
@@ -669,8 +677,55 @@ def _figures(text: str) -> list[str]:
         bare = token.rstrip(",")
         if _YEAR.match(bare) and int(bare) in _YEAR_RANGE:
             continue
-        found.append(token)
+        # The bare figure, so a refusal names "000168" rather than "000168,"
+        # and reads "It quoted 000168, which..." instead of doubling the comma.
+        found.append(bare)
     return found
+
+
+#: The longest piece of held text worth looking for whole in an answer. Past
+#: this it is a paragraph, and an answer quoting a paragraph verbatim is not
+#: where a fabricated figure hides.
+_LONGEST_REFERENCE = 200
+
+
+def _held_references(values: Iterable[Any]) -> list[str]:
+    """The text the model was shown that carries digits and is not a figure.
+
+    Invoice numbers, declaration numbers, account codes - anything a result
+    holds as text with digits in it. A value that reads as a number is not one
+    of these: it is judged as a figure, in every rendering, by the check itself.
+    Longest first, so a reference that contains another is matched whole.
+    """
+    found: set[str] = set()
+    for value in values:
+        if not isinstance(value, str):
+            continue
+        text = value.strip()
+        if len(text) < 3 or len(text) > _LONGEST_REFERENCE or not any(c.isdigit() for c in text):
+            continue
+        try:
+            Decimal(text.replace(",", ""))
+        except (ArithmeticError, ValueError):
+            found.add(text)
+    return sorted(found, key=len, reverse=True)
+
+
+def _without(text: str, references: Sequence[str]) -> str:
+    """The text with every whole quotation of a held reference taken out.
+
+    Whole only: bounded on both sides by something that is not a letter or a
+    digit, so a held "INV-0001" does not swallow the front of "INV-00015000"
+    and leave the rest of a figure nobody can account for.
+    """
+    if not references:
+        return text
+    pattern = re.compile(
+        r"(?<![0-9A-Za-z])(?:"
+        + "|".join(re.escape(reference) for reference in references)
+        + r")(?![0-9A-Za-z])"
+    )
+    return pattern.sub(" ", text)
 
 
 def scalars(value: Any) -> Iterator[Any]:

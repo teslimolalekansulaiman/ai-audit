@@ -9,9 +9,21 @@ written down twice becomes two thresholds.
 
 Nothing here decides whether a gap is a finding. It says which numbers are
 absent and whether the numbers are a sequence at all.
+
+**The grouping lives here too.** It used to be written twice, once per rule
+family, and only one of the two learned that a series can be written in digits.
+So the same register, read by the same engine, had its numbering tested by one
+check and declined by the other - and the chat, handed the check that declined,
+worked the series out for itself and had its answer withheld for quoting
+figures nobody measured. :func:`read` is the one reading both families start
+from, and so does anything that answers a question about a numbering.
 """
 
 from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
 
 #: How far a series may spread before it stops being one running sequence,
 #: expressed as a multiple of the numbers present rather than as a fixed span.
@@ -115,3 +127,151 @@ def numeric_stem(numbers: list[int] | set[int]) -> int | None:
         if all(spans_a_sequence(group) for group in grouped.values()):
             return stem
     return None
+
+
+#: A reference as what precedes its running number and the running number.
+#: Non-greedy on the prefix, so every trailing digit belongs to the number.
+_REFERENCE = re.compile(r"^(?P<prefix>.*?)(?P<number>\d+)\s*$")
+
+
+def parse(reference: str | None) -> tuple[str, str] | None:
+    """A reference split into its prefix and the digits of its running number.
+
+    The digits are returned as written, leading zeros and all, because how wide
+    the taxpayer writes a number is part of how an absent one should be named.
+    """
+    if reference is None:
+        return None
+    text = str(reference).strip()
+    if not text:
+        return None
+    match = _REFERENCE.match(text)
+    if match is None:
+        return None
+    return match.group("prefix"), match.group("number")
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class Series:
+    """One numbering, and the numbers of it a file holds.
+
+    ``prefix`` is what the references write before the running number. ``stem``
+    is the leading digits that name the series where the numbering is written in
+    digits - ``2502`` of ``250200374`` - and empty where the letters say it. The
+    running number keeps its stem: ``250200374`` is the number, and the stem is
+    how it was grouped, never something to be written in front of it again.
+    """
+
+    prefix: str
+    stem: str
+    #: Each number present, with the reference that carried it as written.
+    written: Mapping[int, str] = field(default_factory=dict)
+    #: The widest running number seen, so an absent number is padded the way
+    #: the series pads the ones that are present.
+    width: int = 0
+
+    @property
+    def name(self) -> str:
+        """The series as a reader would name it: ``INV-``, ``2502``, or empty."""
+        return f"{self.prefix}{self.stem}"
+
+    @property
+    def numbers(self) -> list[int]:
+        return sorted(self.written)
+
+    def __len__(self) -> int:
+        return len(self.written)
+
+    def reference(self, number: int) -> str:
+        """How the taxpayer writes this number.
+
+        As written where the file holds it. An absent number has no written form,
+        so it is given the series' own: its prefix, padded to its width.
+        """
+        held = self.written.get(number)
+        if held is not None:
+            return held
+        return f"{self.prefix}{number:0{self.width}d}"
+
+    def is_sequence(self) -> bool:
+        return spans_a_sequence(self.numbers)
+
+    def absent(self) -> list[tuple[int, int]]:
+        return absent_runs(self.numbers)
+
+    def missing(self) -> int:
+        return missing_count(self.numbers)
+
+
+@dataclass(frozen=True, slots=True)
+class Numbering:
+    """Every series a set of references runs in, and which series each is in."""
+
+    series: tuple[Series, ...] = ()
+    #: Each reference as written, against the series it was read into.
+    placed: Mapping[str, Series] = field(default_factory=dict)
+    #: References with no running number to read - ``A/B/C`` - counted rather
+    #: than dropped, so a reading that skipped them can say how many it did.
+    unnumbered: int = 0
+
+    def of(self, reference: str | None) -> Series | None:
+        """The series a reference was read into, or None if it carries no number."""
+        if reference is None:
+            return None
+        return self.placed.get(str(reference).strip())
+
+
+def read(references: Iterable[str | None], *, shortest: int = 1) -> Numbering:
+    """The numberings these references run in.
+
+    Grouped on the letters first, then - where a group's numbers are too far
+    apart to be one running sequence - on the leading digits that name the
+    series, as :func:`numeric_stem` finds them. A group that needs no splitting
+    is never split.
+
+    ``shortest`` is the fewest digits a running number may have and still count.
+    A caller whose population holds references like ``2025-01-15`` - a date, read
+    as the fifteenth number of a series called ``2025-01-`` - says how many it
+    needs before a tail is a number rather than a day.
+    """
+    grouped: dict[str, dict[int, str]] = {}
+    widths: dict[str, int] = {}
+    seen: list[tuple[str, str, int]] = []
+    unnumbered = 0
+    for reference in references:
+        parsed = parse(reference)
+        if parsed is None:
+            if reference is not None and str(reference).strip():
+                unnumbered += 1
+            continue
+        prefix, digits = parsed
+        if len(digits) < shortest:
+            unnumbered += 1
+            continue
+        text, number = str(reference).strip(), int(digits)
+        # The first spelling of a number is the one it is shown by; a second -
+        # "0413" beside "413" - is the same invoice and is placed with it.
+        grouped.setdefault(prefix, {}).setdefault(number, text)
+        widths[prefix] = max(widths.get(prefix, 0), len(digits))
+        seen.append((text, prefix, number))
+
+    series: list[Series] = []
+    home: dict[tuple[str, int], Series] = {}
+    for prefix, written in grouped.items():
+        stem = numeric_stem(written.keys())
+        if stem is None:
+            parts = {"": written}
+        else:
+            parts = {}
+            for number, as_written in written.items():
+                parts.setdefault(str(number)[:stem], {})[number] = as_written
+        for leading, part in parts.items():
+            one = Series(prefix=prefix, stem=leading, written=part, width=widths[prefix])
+            series.append(one)
+            for number in part:
+                home[(prefix, number)] = one
+
+    placed = {text: home[(prefix, number)] for text, prefix, number in seen}
+
+    series.sort(key=lambda item: (item.prefix, item.stem))
+    return Numbering(series=tuple(series), placed=placed, unnumbered=unnumbered)

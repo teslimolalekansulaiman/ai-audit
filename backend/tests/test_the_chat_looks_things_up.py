@@ -488,7 +488,7 @@ class TestWhatThePromptNowAsksFor:
         failed two tests in two files and invited whoever was in a hurry to
         loosen one of them.
         """
-        assert CASE_CHAT.version == "1.7.1"
+        assert CASE_CHAT.version == "1.8.0"
 
 
 class TestNothingHereWrites:

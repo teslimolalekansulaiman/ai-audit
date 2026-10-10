@@ -316,13 +316,15 @@ const LOOKUP_NAMES: Record<string, string> = {
   bank_movements: 'Who the money came from and went to',
   bank_pattern: 'Whether money stays in the account',
   check_arithmetic: 'Recomputed a calculation',
+  invoice_sequence: 'Read how the invoices are numbered',
   measure: 'Measured a population',
   outstanding_requests: 'What is still outstanding',
   reading_answers: 'How descriptions were classified',
   regulation_search: 'Searched the regulation',
-  rule_exceptions: 'Exceptions a rule raised',
+  rule_exceptions: 'What a rule found',
   sample_rows: 'Sampled rows',
   trial_balance: 'Read the trial balance accounts',
+  validation_checks: 'What the validation checks found',
   vat_return_boxes: 'The VAT return boxes',
 }
 

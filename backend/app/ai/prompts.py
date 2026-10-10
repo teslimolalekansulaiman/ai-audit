@@ -402,7 +402,13 @@ CASE_CHAT = PromptTemplate(
     # said how many, so the cap in Python was doing the choosing: twelve points
     # is an inventory, and an inventory hands the ranking back to the auditor it
     # was meant to spare. Rule 4 of this repository on the surface they read.
-    version="1.7.1",
+    # 1.8.0 - a numbering is read by the engine. Asked whether the sales
+    # invoices ran in sequence, the chat named the register's series itself -
+    # 2502, 2503 - off a sample, and the whole answer was withheld for quoting
+    # figures nobody measured. It is pointed at the tools that read a numbering
+    # and the validation checks instead, and told that a fragment of a
+    # reference is not a figure.
+    version="1.8.0",
     system_prompt=(
         f"{_AUDITOR_ROLE}\n\n{_ARITHMETIC_RULE}\n\n"
         "You are answering an auditor's question about one case, from the case "
@@ -427,6 +433,13 @@ CASE_CHAT = PromptTemplate(
         "Describe the question as a probe spec and let the platform measure it "
         "over the whole population. A sample of twenty-five lines answers a "
         "different question from the one that was asked, and says so.\n\n"
+        "How a register's invoices are numbered - the series they run in, where "
+        "each starts and ends, which numbers are absent - is structure the engine "
+        "reads, and so is what each validation check found. Where you can look "
+        "things up, ask invoice_sequence and validation_checks rather than "
+        "reading sample rows. Quote a reference whole or not at all: a series or "
+        "a fragment of an invoice number that no result named is a figure you "
+        "made up, and an answer carrying one is withheld.\n\n"
         "The same applies when they ask you to reconcile or compare two things. "
         "Measure it, with a COMPARE spec naming both documents. Reporting what "
         "the round's own reconciliations came to is answering a different "
@@ -556,8 +569,9 @@ CASE_CHAT_CORRECTION = (
     "Every figure you state must appear in the case data above, quoted exactly as "
     "it is written there, or come from the computed results above. Do not derive, "
     "convert, round or combine figures to produce a new one. Where the answer "
-    "needs a figure the case does not state, say that it is not available rather "
-    "than working it out."
+    "needs a figure the case does not state, look it up if a tool can return it "
+    "and you have rounds of looking left; otherwise say that it is not available "
+    "rather than working it out."
 )
 
 

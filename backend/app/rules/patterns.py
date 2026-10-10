@@ -25,11 +25,23 @@ from .registry import (
     RuleContext,
     RuleOutcome,
     RuleSpec,
+    dataset_name,
     not_run,
     passed,
     rule,
 )
-from .series import absent_runs, missing_count, spans_a_sequence
+from .series import Series, read
+
+#: The fewest invoices a series needs before a gap in it says anything. Five
+#: references are not a numbering, and testing them as one would report a gap
+#: on any register that simply starts partway through.
+SHORTEST_SERIES = 20
+
+#: The fewest digits a running number needs before it is read as one. A
+#: reference written as a date - ``2025-01-15`` - is otherwise the fifteenth
+#: invoice of a series called ``2025-01-``, and a month's quiet days become its
+#: missing numbers.
+SHORTEST_RUNNING_NUMBER = 3
 
 #: How far past this register's own median gap a quiet stretch has to reach
 #: before it is reported, and how many dated lines are needed before a median
@@ -354,102 +366,126 @@ def _pattern_rules(kind: DatasetKind, prefix: str, side: str, counterparty: str)
     )
     def sequence(ctx: RuleContext) -> RuleOutcome:
         register = ctx.register(kind)
-        series: dict[str, set[int]] = defaultdict(set)
-        #: The zero-padding each series uses, so a reported gap reads exactly as
-        #: the taxpayer's own reference does.
-        width: dict[str, int] = {}
-        for row in register.rows:
-            reference = (row.invoice_number or "").strip()
-            if not reference:
-                continue
-            tail = ""
-            while reference and reference[-1].isdigit():
-                tail = reference[-1] + tail
-                reference = reference[:-1]
-            if len(tail) >= 3:
-                series[reference].add(int(tail))
-                width[reference] = max(width.get(reference, 0), len(tail))
+        # An invoice number belongs to a numbering, not to a file. Exports are
+        # issued from the sales sequence and kept in a schedule of their own, so
+        # reading the register alone reports every export as an absent invoice.
+        listed = ctx.register(DatasetKind.TAXPAYER_EXPORTS) if kind is DatasetKind.SALES_REGISTER else None
+        populations = [view for view in (register, listed) if view is not None]
+        # Read the way every sequence check reads a numbering - on its letters,
+        # and on the leading digits that name a series written in digits. This
+        # rule used to group on letters alone, so 250200374 and 250300028 were
+        # one "series" spanning a million and the check declined on a register
+        # whose every numbering is dense.
+        numbering = read(
+            (row.invoice_number for view in populations for row in view.rows),
+            shortest=SHORTEST_RUNNING_NUMBER,
+        )
 
-        long_enough = {prefix_: numbers for prefix_, numbers in series.items() if len(numbers) >= 20}
-        # Long enough is not the same as being a sequence. A prefix is whatever
-        # precedes the trailing digits, so every reference carrying no letters
-        # shares the prefix "" - and a register numbered 1001..1200 with one
-        # nine-digit reference among it puts all of them in one "series"
-        # spanning nine hundred million. Enumerating that is what took the
-        # engine past twelve gigabytes; claiming those numbers as absent
-        # invoices would have been worse, because it reads as a finding about
-        # the taxpayer when it is an artefact of how references were grouped.
-        #
-        # The bound is deliberately loose. It is here to exclude the absurd,
-        # not to judge how dense a real series should be: a register holding
-        # one month of an annual sequence is legitimately about eight per cent
-        # present, and must still be tested.
-        usable = {p: n for p, n in long_enough.items() if spans_a_sequence(n)}
-        not_a_sequence = sorted(set(long_enough) - set(usable))
+        long_enough = [series for series in numbering.series if len(series) >= SHORTEST_SERIES]
+        too_short = [series for series in numbering.series if len(series) < SHORTEST_SERIES]
+        # Long enough is not the same as being a sequence. The bound is
+        # deliberately loose: it is here to exclude the absurd, not to judge how
+        # dense a real series should be - a register holding one month of an
+        # annual sequence is legitimately about eight per cent present, and must
+        # still be tested. Enumerating an absurd one is what took the engine
+        # past twelve gigabytes; claiming its numbers as absent invoices would
+        # have been worse.
+        usable = [series for series in long_enough if series.is_sequence()]
+        not_a_sequence = [series for series in long_enough if not series.is_sequence()]
         if not usable:
             if not_a_sequence:
+                rest = (
+                    f" The other {len(too_short)} series hold fewer than {SHORTEST_SERIES} invoices each."
+                    if too_short
+                    else ""
+                )
                 return not_run(
                     f"{len(not_a_sequence)} reference series carry numbers too far apart to be one "
-                    "running sequence; what they share is a prefix, not a numbering."
+                    f"running sequence; what they share is a prefix, not a numbering.{rest}"
                 )
+            longest = max((len(series) for series in numbering.series), default=0)
+            held = (
+                f"the longest of the {len(numbering.series)} series the references run in holds "
+                f"{longest} invoice(s)"
+                if numbering.series
+                else "no reference carries a running number"
+            )
             return not_run(
-                "No invoice-number series long enough to test; references do not share a numbered format."
+                f"No invoice-number series long enough to test: {held}, and a gap says nothing "
+                f"about a numbering until it has {SHORTEST_SERIES}."
             )
 
         gaps: list[ExceptionRecord] = []
         missing_total = 0
-        for prefix_, numbers in sorted(usable.items()):
-            ordered = sorted(numbers)
-            low, high = ordered[0], ordered[-1]
-            missing_total += missing_count(ordered)
-            pad = width.get(prefix_, 0)
-
-            def reference_for(number: int, prefix_=prefix_, pad=pad) -> str:
-                return f"{prefix_}{number:0{pad}d}"
-
-            for first, last in absent_runs(ordered):
+        for series in usable:
+            ordered = series.numbers
+            extent = f"{series.reference(ordered[0])} to {series.reference(ordered[-1])}"
+            missing_total += series.missing()
+            for first, last in series.absent():
                 gaps.append(
                     ExceptionRecord(
                         reference=(
-                            reference_for(first)
+                            series.reference(first)
                             if first == last
-                            else f"{reference_for(first)} to {reference_for(last)}"
+                            else f"{series.reference(first)} to {series.reference(last)}"
                         ),
                         computed={
-                            "series": prefix_ or "(no prefix)",
+                            "series": series.name or "(no prefix)",
                             "missing_numbers": str(last - first + 1),
-                            "series_range": f"{reference_for(low)} to {reference_for(high)}",
+                            "series_range": extent,
                         },
                         dataset_id=register.dataset_id,
                     )
                 )
 
+        seen = sum(len(series) for series in usable)
         metrics = {
             "series_tested": str(len(usable)),
-            "invoices_seen": str(sum(len(numbers) for numbers in usable.values())),
+            "invoices_seen": str(seen),
             "numbers_missing": str(missing_total),
             "gaps": str(len(gaps)),
+            # Each series by name and extent, so what passed can be named as
+            # well as counted: "three series run unbroken" is a pass nobody can
+            # check against the register in front of them.
+            "series": _extents(usable),
+            "populations_read": (
+                "sales register and export listing" if listed is not None else dataset_name(kind).lower()
+            ),
         }
         # An incompleteness that is visible is a limitation; one that is silent
-        # is a false pass. A series this rule could not read as a sequence is
-        # reported beside the ones it could, so a clean result is read against
-        # the population it actually covered.
+        # is a false pass. A series this rule could not read as a sequence, or
+        # one too short to say anything, is reported beside the ones it could,
+        # so a clean result is read against the population it actually covered.
         if not_a_sequence:
             metrics["series_not_a_sequence"] = str(len(not_a_sequence))
+        if too_short:
+            metrics["series_too_short"] = str(len(too_short))
+            metrics["invoices_in_short_series"] = str(sum(len(series) for series in too_short))
+        untested = _untested(not_a_sequence, too_short)
         if not gaps:
             return passed(
-                f"{len(usable)} invoice series run without a missing number.",
-                evaluated=sum(len(numbers) for numbers in usable.values()),
+                f"{len(usable)} invoice series {'runs' if len(usable) == 1 else 'run'} without a "
+                f"missing number.{untested}",
+                evaluated=seen,
                 **metrics,
+            )
+        elsewhere = ""
+        if listed is None and kind is DatasetKind.SALES_REGISTER and _declares_exports(ctx):
+            # Not withheld: a pattern is an indicator and the gap is real about
+            # the file. What it is not is established, and saying so is the
+            # difference between a question and an accusation.
+            elsewhere = (
+                " The return declares exports and no export listing is attached, so a number "
+                "absent here may be an export recorded there."
             )
         return RuleOutcome(
             status=RuleStatus.WARNING,
             summary=(
                 f"{missing_total} invoice number(s) are absent across {len(gaps)} gap(s) in "
                 f"{len(usable)} series. Each needs an explanation - a cancellation, or a supply "
-                f"not in the register."
+                f"not in the register.{elsewhere}{untested}"
             ),
-            records_evaluated=sum(len(numbers) for numbers in usable.values()),
+            records_evaluated=seen,
             metrics=metrics,
             exceptions=gaps[:200],
         )
@@ -678,3 +714,41 @@ def _pattern_rules(kind: DatasetKind, prefix: str, side: str, counterparty: str)
 
 _pattern_rules(DatasetKind.SALES_REGISTER, "SR", "Sales", "customer")
 _pattern_rules(DatasetKind.PURCHASE_REGISTER, "PR", "Purchase", "supplier")
+
+
+#: Series named one by one in a sequence result; past this they are counted.
+SERIES_NAMED = 10
+
+
+def _extents(tested: list[Series]) -> str:
+    """Each series tested, by name and by its first and last reference."""
+    named = [
+        f"{series.name or '(no prefix)'}: {series.reference(series.numbers[0])} to "
+        f"{series.reference(series.numbers[-1])}, {len(series)} present"
+        for series in tested[:SERIES_NAMED]
+    ]
+    if len(tested) > SERIES_NAMED:
+        named.append(f"and {len(tested) - SERIES_NAMED} more")
+    return "; ".join(named)
+
+
+def _untested(not_a_sequence: list[Series], too_short: list[Series]) -> str:
+    """What a sequence result did not cover, said beside what it did."""
+    parts = []
+    if not_a_sequence:
+        parts.append(f"{len(not_a_sequence)} series carry numbers too far apart to be one running sequence")
+    if too_short:
+        held = sum(len(series) for series in too_short)
+        parts.append(
+            f"{len(too_short)} series, holding {held} invoice(s) between them, are shorter than "
+            f"the {SHORTEST_SERIES} a gap needs before it says anything"
+        )
+    if not parts:
+        return ""
+    return " Not tested: " + "; ".join(parts) + "."
+
+
+def _declares_exports(ctx: RuleContext) -> bool:
+    """Whether the return declares exports - somewhere else invoices are kept."""
+    declared = ctx.vat_return()
+    return declared is not None and bool(declared.amount("exports"))

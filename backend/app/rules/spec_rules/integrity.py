@@ -12,7 +12,6 @@ file; the only trace it leaves is a gap in the series.
 
 from __future__ import annotations
 
-import re
 from collections import defaultdict
 from decimal import Decimal
 
@@ -22,13 +21,8 @@ from ..engine import Failure, Outcome, failures, not_run, passed
 from ..narrative import extract
 from ..registry import RegisterView, RowView, RuleContext, repeated
 from ..rulebook import SpecRule, implements
-from ..series import numeric_stem, spans_a_sequence
+from ..series import Numbering, absent_runs, parse, read, spans_a_sequence
 from .support import described, money_or_zero
-
-#: An invoice number as a series prefix and a running number. A register mixes
-#: series - branches, document types, years - and comparing across them would
-#: report a gap between every one.
-_SERIES = re.compile(r"^(?P<prefix>.*?)(?P<number>\d+)\s*$")
 
 
 @implements("SEQ-001", fault="Gap in the invoice sequence")
@@ -46,8 +40,8 @@ def seq_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
     found = []
     evaluated = 0
     unreadable = 0
-    for prefix, numbers in _series(view, listed).items():
-        ordered = sorted(numbers)
+    for series in _series(view, listed).series:
+        ordered = series.numbers
         if len(ordered) < 2:
             continue
         # References sharing a prefix are not necessarily one numbering. Where
@@ -59,22 +53,29 @@ def seq_001(ctx: RuleContext, rule: SpecRule) -> Outcome:
             unreadable += 1
             continue
         evaluated += len(ordered)
-        for first, last in _gaps(ordered):
+        name = series.name or "unprefixed"
+        for first, last in absent_runs(ordered):
             missing = last - first + 1
-            label = f"{prefix}{first}" if missing == 1 else f"{prefix}{first} to {prefix}{last}"
+            # Named the way the taxpayer writes the number. The series is how
+            # the numbers were grouped, not text to put in front of them: a
+            # stem written ahead of a number that already starts with it named
+            # 250200400 as "2502250200400", an invoice nobody ever issued.
+            label = (
+                series.reference(first)
+                if missing == 1
+                else f"{series.reference(first)} to {series.reference(last)}"
+            )
             found.append(
                 Failure(
                     description=(
-                        f"The '{prefix or 'unprefixed'}' invoice series skips {missing} "
+                        f"The '{name}' invoice series skips {missing} "
                         f"number(s): {label}. Invoice numbers run without gaps, so each missing "
                         "number is an invoice that was either issued and left out of this "
                         "register, or cancelled - and a cancellation should have evidence "
                         "behind it."
                     ),
                     evidence_ref=label,
-                    detail=described(
-                        [("series", prefix or "unprefixed"), ("missing", missing), ("range", label)]
-                    ),
+                    detail=described([("series", name), ("missing", missing), ("range", label)]),
                 )
             )
     if evaluated == 0 and unreadable:
@@ -487,17 +488,18 @@ def cut_005(ctx: RuleContext, rule: SpecRule) -> Outcome:
 
 # --------------------------------------------------------------------- helpers
 def _parse_reference(reference: str | None) -> tuple[str, int] | None:
-    """A reference split into its series prefix and its number."""
-    if not reference:
-        return None
-    match = _SERIES.match(str(reference).strip())
-    if match is None:
-        return None
-    return match.group("prefix"), int(match.group("number"))
+    """A reference split into its series prefix and its number.
+
+    A register mixes series - branches, document types, years - and comparing
+    across them would report a gap between every one. Read by the one parser
+    every sequence check shares.
+    """
+    parsed = parse(reference)
+    return None if parsed is None else (parsed[0], int(parsed[1]))
 
 
-def _series(*views: RegisterView) -> dict[str, set[int]]:
-    """The numbers present in each series, across every population given.
+def _series(*views: RegisterView | None) -> Numbering:
+    """The series the invoices run in, across every population given.
 
     More than one view because an invoice number belongs to a numbering, not to
     a file. A taxpayer issuing domestic sales and exports from one sequence
@@ -507,42 +509,9 @@ def _series(*views: RegisterView) -> dict[str, set[int]]:
     a taxpayer who issued the invoice and filed it where it belonged.
 
     A series whose numbers do not run as one sequence is split again on the
-    leading digits that name it, where they do. See :func:`numeric_stem`.
+    leading digits that name it, where they do. See :func:`app.rules.series.read`.
     """
-    found: dict[str, set[int]] = defaultdict(set)
-    for view in views:
-        if view is None:
-            continue
-        for row in view.rows:
-            parsed = _parse_reference(row.invoice_number)
-            if parsed is not None:
-                found[parsed[0]].add(parsed[1])
-
-    split: dict[str, set[int]] = {}
-    for prefix, numbers in found.items():
-        stem = numeric_stem(numbers)
-        if stem is None:
-            split[prefix] = numbers
-            continue
-        for number in numbers:
-            split.setdefault(f"{prefix}{str(number)[:stem]}", set()).add(number)
-    return split
-
-
-def _gaps(ordered: list[int]) -> list[tuple[int, int]]:
-    """Runs of absent numbers between the ones present, as (first, last).
-
-    The endpoints, never the numbers between them. Materialising the run costs
-    memory in proportion to the size of the gap, and a gap is as large as the
-    highest reference in the file: one register whose references were grouped
-    into a single series spanning two hundred million took the engine past its
-    twelve-gigabyte limit on a few hundred rows.
-    """
-    runs: list[tuple[int, int]] = []
-    for previous, current in zip(ordered, ordered[1:], strict=False):
-        if current - previous > 1:
-            runs.append((previous + 1, current - 1))
-    return runs
+    return read(row.invoice_number for view in views if view is not None for row in view.rows)
 
 
 #: Above this share of a series running out of order, the register is not in
@@ -628,12 +597,19 @@ def _ordering_check(view: RegisterView, *, by, inverted, value, subject: str, ag
     finds, and the population-level one names examples rather than listing
     everything.
     """
+    # Grouped by the same reading the gap check uses. Grouped on letters alone,
+    # a numbering written in digits put its export series and two smaller ones
+    # in among the domestic series, and every invoice of theirs dated between
+    # two domestic ones was read as out of step - fourteen findings from each of
+    # the two order checks, on a register whose every series runs in order.
+    numbering = _series(view)
     by_series: dict[str, list[tuple[int, RowView]]] = defaultdict(list)
     for row in view.rows:
         parsed = _parse_reference(row.invoice_number)
-        if parsed is None or row.invoice_date is None:
+        series = numbering.of(row.invoice_number)
+        if parsed is None or series is None or row.invoice_date is None:
             continue
-        by_series[parsed[0]].append((parsed[1], row))
+        by_series[series.name].append((parsed[1], row))
 
     if not by_series:
         return not_run(
