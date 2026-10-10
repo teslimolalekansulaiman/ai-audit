@@ -1762,6 +1762,10 @@ class AgentRun(Base):
     #: Every call the run made, in order, with its arguments and its result.
     tool_calls: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
     guard_report: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    #: What the case investigator reported, on its own runs: the summary, the
+    #: facts that frame the case, the hypotheses and the requests it proposed,
+    #: and what the guard withheld. Empty on every other run.
+    report: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}", default=dict)
     #: True when no model was reached and the offline adapter answered. Recorded
     #: on the run so nothing downstream can mistake a stand-in for a reading.
     stand_in: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

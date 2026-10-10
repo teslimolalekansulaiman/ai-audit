@@ -473,7 +473,7 @@ def _probe_checks() -> list[tuple[set[str], CatalogueCheck]]:
                     family=CheckFamily.INVESTIGATION,
                     what_is_checked=probe.describe(),
                     expected_condition=(
-                        probe.threshold.describe(as_share=probe.shape is ProbeShape.SHARE)
+                        probe.threshold.describe(as_share=probe.unit == "share")
                         if probe.threshold is not None
                         else ""
                     ),

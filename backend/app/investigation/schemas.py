@@ -3,7 +3,7 @@
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
@@ -3375,6 +3375,77 @@ class HypothesisMove(Model):
     reason: str = ""
 
 
+class InvestigatedEvidenceOut(Model):
+    """One thing the investigator cites, and what it says that look showed."""
+
+    look: str
+    shows: str = ""
+
+
+class InvestigatedLookOut(Model):
+    """A look the investigator asked for, as it asked for it."""
+
+    ref: str
+    tool: str
+    arguments: dict[str, Any] = {}
+    why: str = ""
+
+
+class InvestigatedOut(Model):
+    """What the investigator found, as it reported it, for a question it opened.
+
+    Structured rather than flattened into the signal's detail strings, because
+    the three things that make it arguable - what it rests on, what else would
+    explain it and what would tell them apart - are each lists, and a list
+    turned into one sentence is a list nobody can check item by item.
+    """
+
+    title: str = ""
+    nature: str = ""
+    nature_label: str = ""
+    statement: str = ""
+    evidence: list[InvestigatedEvidenceOut] = []
+    alternatives: list[str] = []
+    would_settle_it: str = ""
+    documents: list[str] = []
+    at_stake: str | None = None
+    at_stake_from: str = ""
+    looks: list[InvestigatedLookOut] = []
+
+
+class ProposedAskOut(Model):
+    """Something the investigator proposes asking the taxpayer for.
+
+    A priority and a reason, and no confidence: both are things an auditor can
+    argue with. Nothing is sent - the auditor adds it to the request, or not.
+    """
+
+    ask: str
+    kind: str = "INFORMATION"
+    document: str | None = None
+    why: str = ""
+    priority: str = "MEDIUM"
+
+
+class InvestigatorReportOut(Model):
+    """What the investigator reported on the latest round it ran."""
+
+    round_number: int
+    status: str
+    summary: str = ""
+    context: list[str] = []
+    requests: list[ProposedAskOut] = []
+    hypotheses: int = 0
+    looks: int = 0
+    #: Why no report came back, where none did.
+    declined: str = ""
+    stand_in: bool = False
+    withheld: int = 0
+    withheld_because: str = ""
+    model: str = ""
+    finished_at: datetime | None = None
+
+
 class HypothesisOut(Model):
     """One question the investigation is working, and everything done to it."""
 
@@ -3386,6 +3457,8 @@ class HypothesisOut(Model):
     #: What the signal carried, as whatever raised it recorded it. Open because
     #: a rule, a provision and a description sweep record different things.
     detail: dict[str, str] = {}
+    #: What the investigator found, where it opened this question.
+    investigated: InvestigatedOut | None = None
     flag_id: uuid.UUID | None = None
     opened_round: int = 0
 
@@ -3437,6 +3510,8 @@ class InvestigationView(Model):
     #: completed on this case. An empty list otherwise means either "nothing has
     #: looked yet" or "it looked and found nothing", and those are opposite.
     read_beyond_the_checks: bool = False
+    #: What the investigator reported when it last read the case as a whole.
+    investigator: InvestigatorReportOut | None = None
 
 
 class RaiseHypothesisBody(BaseModel):

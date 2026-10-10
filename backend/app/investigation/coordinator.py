@@ -46,6 +46,7 @@ import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import select
@@ -359,9 +360,19 @@ _ORDER: dict[Priority, int] = {
 }
 
 
-def _urgency(record: Hypothesis) -> tuple[int, datetime]:
-    """Worst first; among equals, the one that has waited longest."""
-    return (_ORDER.get(record.priority, len(_ORDER)), record.created_at)
+def _urgency(record: Hypothesis) -> tuple[int, Decimal, datetime]:
+    """Worst first; among equals, the most at stake, then the one that has waited longest.
+
+    The amount is the tie-break that matters on a first round, where nothing
+    has a priority yet and every question was opened in the same transaction:
+    by priority and opening time alone they all tie, and which six were worked
+    was the order the database returned them in.
+    """
+    return (
+        _ORDER.get(record.priority, len(_ORDER)),
+        -(record.amount_at_stake or Decimal("0")),
+        record.created_at,
+    )
 
 
 async def _work_one(
@@ -660,6 +671,13 @@ async def _explain(llm: LLMService, record: Hypothesis, context: CaseContext) ->
                     "origin": record.origin.value,
                     "statement": record.signal_statement,
                     "refs": list(record.signal_refs or []),
+                    # What raised it recorded about it. A question the
+                    # investigator opened carries the evidence it rests on, the
+                    # explanations that would also fit and what would tell them
+                    # apart - exactly what a test should be designed against,
+                    # and a test designed from the one-line statement alone
+                    # re-derives it from nothing.
+                    "detail": dict(record.signal_detail or {}),
                 }
             ),
             "context": _json(context.as_prompt_dict()),

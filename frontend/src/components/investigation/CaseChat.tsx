@@ -312,6 +312,9 @@ const LOOKUP_NAMES: Record<string, string> = {
   // would otherwise have no way to tell from one where nothing needed looking up.
   tool_calling: 'Could not look anything up',
   article_coverage: 'What the sweep made of an article',
+  bank_lines: 'Read bank statement lines',
+  bank_movements: 'Who the money came from and went to',
+  bank_pattern: 'Whether money stays in the account',
   check_arithmetic: 'Recomputed a calculation',
   measure: 'Measured a population',
   outstanding_requests: 'What is still outstanding',

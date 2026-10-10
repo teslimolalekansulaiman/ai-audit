@@ -401,6 +401,8 @@ async def view(session: AsyncSession, case_id: uuid.UUID) -> dict:
     argument. The value is Python's: the reading says what a line is and the
     rows say what it came to.
     """
+    from ..rules.recon_bridges import placement
+
     case = await session.get(AuditCase, case_id)
     if case is None:
         raise LookupError("case not found")
@@ -472,6 +474,11 @@ async def view(session: AsyncSession, case_id: uuid.UUID) -> dict:
                 # not leave the comparison: the exclusion is the taxpayer's own
                 # word about the taxpayer's own money until something checks it.
                 "exclusion_supported": bool(owner is None or owner.supports_exclusion),
+                # Where rule 22's comparison puts these credits, from the same
+                # function the comparison uses: inside it, out under an
+                # exclusion, or on neither side while what they are is not
+                # established. What the row's own label has to agree with.
+                "placed_as": placement(read, frozenset(accounts.accounts), frozenset(trading.names)),
             }
         )
 

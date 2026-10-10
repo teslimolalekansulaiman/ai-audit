@@ -57,6 +57,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 
 from ..ai.agents import AnalyticalEnquiryAgent
+from ..ai.parsing import parse_object
 from ..domain.accounts import ROLES
 from ..domain.vat_return import VAT_BOXES
 from ..llm import LLMService
@@ -430,11 +431,16 @@ def accept(raw: str, *, already_asked: tuple[str, ...] = ()) -> Enquiry:
     actually stripped rather than merely discouraged in a prompt.
     """
     enquiry = Enquiry()
-    try:
-        parsed = json.loads(raw)
-    except (TypeError, ValueError):
-        enquiry.declined = "The reply could not be read as the shape this asks for."
-        return enquiry
+    # Read the way every other stage reads a reply: a model that wraps its JSON
+    # in a fence or a sentence has still answered, and refusing it here threw
+    # away a round's only questions on a formatting habit.
+    parsed = parse_object(raw) if isinstance(raw, str) else None
+    if parsed is None:
+        try:
+            parsed = json.loads(raw)
+        except (TypeError, ValueError):
+            enquiry.declined = "The reply could not be read as the shape this asks for."
+            return enquiry
 
     entries = parsed.get("questions") if isinstance(parsed, dict) else parsed
     if not isinstance(entries, list):

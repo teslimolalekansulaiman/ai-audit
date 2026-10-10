@@ -52,6 +52,9 @@ const OPAQUE_KEYS = new Set([
   'metrics', 'computed', 'detail', 'summary', 'totals', 'shown', 'previous', 'readiness',
   'materiality', 'raw', 'mapping_confidence', 'provenance', 'traceability',
   'values',
+  // What the investigator asked a look for, in the look's own parameter names.
+  // Shown as asked; renamed, it would not be the request that ran.
+  'arguments',
   // Document kinds, as the wire names them, to the reason the file did not read.
   'unreadable',
   // Seconds keyed by phase name, as the round recorded them. Every key today

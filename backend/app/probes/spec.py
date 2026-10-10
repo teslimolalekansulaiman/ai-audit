@@ -311,6 +311,22 @@ class ProbeShape(StrEnum):
     #: the difference is arithmetic, so a model proposing one still never
     #: supplies a figure.
     COMPARE = "COMPARE"
+    #: Of the money paid into an account, the share still there: money in less
+    #: money out, over money in. Bank statements only. The shape that lets an
+    #: explanation about money passing through an account be put to a test -
+    #: one that stays and one that leaves look identical in every sum of one
+    #: column.
+    RETENTION = "RETENTION"
+    #: The share of money paid in that arrived on days when the money paid out
+    #: was within five per cent of it. Bank statements only, for the same
+    #: reason: whether what comes in leaves on the day it came is a question
+    #: about two columns together, by day.
+    MATCHED_DAYS = "MATCHED_DAYS"
+
+
+#: The shapes that read a bank statement's two money columns together, and
+#: nothing else. Neither takes a measure or a grouping: what they sum is fixed.
+FLOW_SHAPES = frozenset({ProbeShape.RETENTION, ProbeShape.MATCHED_DAYS})
 
 
 class ThresholdOp(StrEnum):
@@ -580,6 +596,16 @@ class Probe:
     def __post_init__(self) -> None:
         if not self.key or not self.key.replace("-", "").replace("_", "").isalnum():
             raise SpecError(f"A probe key must be a plain identifier, not {self.key!r}")
+        if self.shape in FLOW_SHAPES:
+            if self.dataset is not DatasetKind.BANK_STATEMENT:
+                raise SpecError(
+                    f"{self.shape.value} reads a bank statement's money in and out, and nothing else"
+                )
+            if self.measure is not None or self.group_by is not None:
+                raise SpecError(
+                    f"{self.shape.value} sums deposits and withdrawals itself, "
+                    "so it takes no measure or grouping"
+                )
         if self.shape in (ProbeShape.SUM, ProbeShape.SHARE, ProbeShape.CONCENTRATION):
             if self.measure is None:
                 raise SpecError(f"{self.shape.value} needs a measure")
@@ -608,7 +634,7 @@ class Probe:
     @property
     def unit(self) -> str:
         """What the measure is counted in, for display."""
-        if self.shape in (ProbeShape.SHARE, ProbeShape.CONCENTRATION):
+        if self.shape in (ProbeShape.SHARE, ProbeShape.CONCENTRATION, *FLOW_SHAPES):
             return "share"
         if self.shape in (ProbeShape.COUNT, ProbeShape.DISTINCT):
             return "count"
@@ -686,6 +712,13 @@ class Probe:
             )
         elif self.shape is ProbeShape.COMPARE:
             body = f"{self.own_side.describe()}, against {self.against.describe()}"
+        elif self.shape is ProbeShape.RETENTION:
+            body = f"Of the money paid into the account{where}, the share still there after what was paid out"
+        elif self.shape is ProbeShape.MATCHED_DAYS:
+            body = (
+                f"The share of the money paid into the account{where} that arrived on days when "
+                "the money paid out was within 5% of it"
+            )
         else:
             body = f"How many distinct {self.group_by.value.replace('_', ' ')} values{where}"
         if self.threshold is None:
@@ -766,6 +799,12 @@ def spec_language() -> str:
         "",
         "COMPARE takes 'against': {dataset, measure, where}. It sums this side, sums "
         "that side, and returns what is left between them.",
+        "",
+        "RETENTION and MATCHED_DAYS read a bank statement only, and take no measure or "
+        "group_by. RETENTION is the share of the money paid in that is still there after "
+        "what was paid out (money in less money out, over money in). MATCHED_DAYS is the "
+        "share of the money paid in that arrived on days when the money paid out was within "
+        "5% of it. Both are shares written as fractions: a threshold of 0.01 is one per cent.",
         "",
         "Either side of a COMPARE may be more than one document: 'plus' on the probe adds "
         "populations to this side, and 'plus' inside 'against' adds them to that one - each "

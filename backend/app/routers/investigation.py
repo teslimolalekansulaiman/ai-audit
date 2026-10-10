@@ -625,7 +625,7 @@ async def detach_document(
 
 # ------------------------------------------------------------------ rounds
 async def _read_beyond_the_checks(
-    session: AsyncSession, case: AuditCase, round_number: int, llm: LLMService
+    session: AsyncSession, case: AuditCase, round_number: int, llm: LLMService, *, deposits_read: bool = False
 ) -> None:
     """The half of a round no deterministic check performs.
 
@@ -647,7 +647,13 @@ async def _read_beyond_the_checks(
         case_id=case.case_number,
     )
     _, refused = await hypothesis_service.investigate(
-        session, case.id, round_number, llm, regulation=regulation, actor="System"
+        session,
+        case.id,
+        round_number,
+        llm,
+        regulation=regulation,
+        actor="System",
+        deposits_read=deposits_read,
     )
     if refused:
         # Reported rather than dropped. A round that measured everything and
@@ -732,6 +738,15 @@ async def run_investigation_round(
     #: "the round is made and this failed later".
     round_: InvestigationRound | None = None
     try:
+        # The bank's credit side is read first, because rule 22's comparison is
+        # drawn by the checks below and reads what the deposits were read as.
+        # Read afterwards, a first round's comparison found every credit unread
+        # and could not say even what the proposed readings would show. On its
+        # own session and committed, like every reading pass.
+        llm, sink = build_traced_llm_service()
+        progress.step(case_id, "deposits", "Reading the bank deposits")
+        await hypothesis_service.read_deposits(case_id, llm)
+
         progress.step(case_id, "rules", "Running the validation rules and reconciling the registers")
         try:
             round_ = await run_round(session, case_id, trigger=trigger, on_proposals=payload.on_proposals)
@@ -751,7 +766,6 @@ async def run_investigation_round(
         # reason for them to depend on the half that takes minutes.
         await session.commit()
 
-        llm, sink = build_traced_llm_service()
         await service.enrich_round(session, case_id, round_, llm, sink, case.case_number)
         # And again, for the same reason: explaining every finding and
         # establishing its regulatory basis is model work that has now been
@@ -769,7 +783,7 @@ async def run_investigation_round(
         # pass that could reach no model records what it could not do rather
         # than failing. What is left to raise is the kind of failure the round
         # should fail on, which is how the step above already behaves.
-        await _read_beyond_the_checks(session, case, round_.round_number, llm)
+        await _read_beyond_the_checks(session, case, round_.round_number, llm, deposits_read=True)
 
         progress.step(case_id, "finalise", "Recording the result on the case")
         await services.advance_status(session, case, "ROUND_COMPLETED")

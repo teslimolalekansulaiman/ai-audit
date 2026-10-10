@@ -562,6 +562,32 @@ FLAG_DEFINITIONS: tuple[FlagDefinition, ...] = (
         regulatory_tags=("record keeping",),
     ),
     FlagDefinition(
+        code="BANK-PERIOD",
+        title="Evidence completeness: the bank statement does not cover the whole period under audit",
+        base_severity=Severity.MEDIUM,
+        contributing_rules=("BNK-PER-001",),
+        observation="The bank statement's first and last transactions leave part of the period under "
+        "audit with no statement lines at all, or the statement and the period do not meet.",
+        why_flagged="This is about the evidence, not the taxpayer. A statement short at either end "
+        "makes every comparison against it measure a shorter period than the return declares: money "
+        "received in the missing days reads as undeclared nowhere and money paid out reads as never "
+        "having left. Until the missing days are supplied, nothing compared with the statement covers "
+        "the period.",
+        recommended_step="Obtain the statement for the days it does not cover, for every account the "
+        "taxpayer holds, before relying on any comparison drawn from it.",
+        evidence_missing=("The bank statement for the days not covered",),
+        strategies=(
+            EvidenceStrategy(
+                DocumentKind.BANK_STATEMENT,
+                "the transactions on the days the statement does not cover",
+                _HIGH,
+                SamplingPolicy("FULL_POPULATION", 1, ("PERIOD",)),
+            ),
+        ),
+        vat_impact_calculable=False,
+        regulatory_tags=("records", "bank statement"),
+    ),
+    FlagDefinition(
         code="CREDIT-NOTES",
         title="Some lines reduce a supply the file does not show",
         base_severity=Severity.LOW,

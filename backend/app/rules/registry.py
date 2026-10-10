@@ -565,6 +565,12 @@ class RuleContext:
     #: built on proposals reports a figure nobody has stood behind, which is
     #: why that is a decision an auditor takes rather than a default.
     receipt_readings: dict[str, dict[str, object]] = field(default_factory=dict)
+    #: Every reading there is, agreed or not, for the one thing a check may do
+    #: with a proposal on an ordinary round: say what it *would* show, labelled
+    #: as resting on readings nobody has agreed, beside the conclusion it
+    #: declined to draw. Never read by :meth:`reading`, so nothing a check
+    #: concludes can rest on it.
+    proposed_readings: dict[str, dict[str, object]] = field(default_factory=dict)
     #: Bank credits the auditor divided, by the line's row id: each part with
     #: what it was placed as, in the reading's own shape.
     #:

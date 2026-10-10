@@ -17,8 +17,10 @@ from enum import StrEnum
 
 from ..domain.money import ZERO, quantise, total
 from ..investigation.enums import REGISTER_DATASETS, DatasetKind
+from ..rules import flows
 from ..rules.registry import RuleContext, concentrated, not_held
 from .spec import (
+    FLOW_SHAPES,
     NUMERIC_FIELDS,
     CompareOp,
     Condition,
@@ -491,6 +493,9 @@ def _apply(
         metrics["groups"] = str(len(groups))
         return Decimal(len(groups)), _group_rows(groups, probe), None
 
+    if probe.shape in FLOW_SHAPES:
+        return _flow(probe, matched, metrics)
+
     measured_total = total(_value(row, probe.measure) for row in matched)
 
     if probe.shape is ProbeShape.SUM:
@@ -532,6 +537,51 @@ def _apply(
     return ranking.share(1).quantize(Decimal("0.0001")), _group_rows(ordered, probe), measured_total
 
 
+def _flow(
+    probe: Probe, matched: list[object], metrics: dict[str, str]
+) -> tuple[Decimal, list[ProbeRow], Decimal]:
+    """Money in against money out on the lines that matched, by the shared arithmetic.
+
+    The investigator measured the same thing with the same function, so a
+    figure it quoted and the test that checks it cannot disagree about what
+    "matched" means.
+    """
+    money_in = total(_value(row, ProbeField.DEPOSIT_AMOUNT) for row in matched)
+    money_out = total(_value(row, ProbeField.WITHDRAWAL_AMOUNT) for row in matched)
+    metrics["money_in"] = str(quantise(money_in))
+    metrics["money_out"] = str(quantise(money_out))
+
+    if probe.shape is ProbeShape.RETENTION:
+        retained = money_in - money_out
+        metrics["retained"] = str(quantise(retained))
+        return _share(retained, money_in), _rows(matched, probe), retained
+
+    days = flows.by_day(
+        (
+            _value(row, ProbeField.TRANSACTION_DATE),
+            _value(row, ProbeField.DEPOSIT_AMOUNT),
+            _value(row, ProbeField.WITHDRAWAL_AMOUNT),
+        )
+        for row in matched
+    )
+    found = flows.matched(days)
+    value = total(flows_[0] for flows_ in found.values())
+    metrics["active_days"] = str(len(days))
+    metrics["days_with_money_in_and_out"] = str(len(flows.both_ways(days)))
+    metrics["matched_days"] = str(len(found))
+    metrics["tolerance"] = f"{flows.DEFAULT_TOLERANCE:.0%}"
+    metrics["value_in_on_matched_days"] = str(quantise(value))
+    detail = [
+        ProbeRow(
+            reference=day.isoformat(),
+            values={"money_in": str(quantise(money[0])), "money_out": str(quantise(money[1]))},
+            amount=money[0],
+        )
+        for day, money in sorted(found.items(), key=lambda item: item[1][0], reverse=True)[:DETAIL_LIMIT]
+    ]
+    return _share(value, money_in), detail, value
+
+
 def _sum_rows(rows: list[object], measure: ProbeField | None) -> Decimal:
     return total(_value(row, measure) for row in rows) if measure else ZERO
 
@@ -556,7 +606,15 @@ def _detail_fields(probe: Probe) -> tuple[ProbeField, ...]:
     here*.
     """
     seen: list[ProbeField] = []
-    for probe_field in (probe.measure, probe.group_by, *(c.field for c in probe.where)):
+    named = (probe.measure, probe.group_by, *(c.field for c in probe.where))
+    if probe.shape in FLOW_SHAPES:
+        named = (
+            ProbeField.TRANSACTION_DATE,
+            ProbeField.DEPOSIT_AMOUNT,
+            ProbeField.WITHDRAWAL_AMOUNT,
+            *(c.field for c in probe.where),
+        )
+    for probe_field in named:
         if probe_field is not None and probe_field not in seen:
             seen.append(probe_field)
     return tuple(seen[:6])
@@ -617,6 +675,13 @@ def _summarise(probe: Probe, measured: Decimal | None, matched: int, status: Pro
         body = f"SAR {quantise(measured)} across {matched} row(s)."
     elif probe.shape is ProbeShape.SHARE:
         body = f"{measured:.2%} of the register's value, across {matched} row(s)."
+    elif probe.shape is ProbeShape.RETENTION:
+        body = f"{measured:.2%} of the money paid in is still in the account, across {matched} line(s)."
+    elif probe.shape is ProbeShape.MATCHED_DAYS:
+        body = (
+            f"{measured:.2%} of the money paid in arrived on days when the money paid out was within "
+            f"{flows.DEFAULT_TOLERANCE:.0%} of it, across {matched} line(s)."
+        )
     else:
         name = probe.group_by.value.replace("_", " ")
         body = f"The largest {name} takes {measured:.2%} of the value across {matched} row(s)."

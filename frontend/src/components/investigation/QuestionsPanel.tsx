@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { investigationApi } from '../../investigation/api'
 import { PRIORITY_STYLES, documentLabel, humanise, sar } from '../../investigation/display'
 import type {
-  DocumentKindOption, Hypothesis, HypothesisState, InvestigationView,
+  DocumentKindOption, Hypothesis, HypothesisState, Investigated, InvestigationView,
+  InvestigatorReport, ProposedAsk,
 } from '../../investigation/types'
 import { AskTaxpayer } from './AskTaxpayer'
 import { Chip, EmptyState, Notice, Panel } from './primitives'
@@ -68,6 +69,7 @@ const ORIGIN_LABEL: Record<string, string> = {
   DOCUMENT_READING: 'Read in the file',
   REGULATORY_CONDITION: 'Regulation',
   ANALYTICAL_ENQUIRY: 'Analytical',
+  CASE_INVESTIGATION: 'AI-identified',
   AUDITOR_RAISED: 'You raised it',
 }
 
@@ -91,6 +93,7 @@ const ORIGIN_TONE: Record<string, string> = {
   DOCUMENT_READING: 'bg-violet-50 text-violet-700 ring-violet-200',
   REGULATORY_CONDITION: 'bg-violet-50 text-violet-700 ring-violet-200',
   ANALYTICAL_ENQUIRY: 'bg-violet-50 text-violet-700 ring-violet-200',
+  CASE_INVESTIGATION: 'bg-violet-50 text-violet-700 ring-violet-200',
   AUDITOR_RAISED: 'bg-amber-50 text-amber-800 ring-amber-200',
 }
 
@@ -143,6 +146,13 @@ function provenance(origin: string, measured: boolean): string {
     // carries no amount of its own, and saying so is what stops it being read
     // beside the measured ones as though it had been tested.
     return 'Asked by a model looking at the figures this platform counted, with no rule or reconciliation behind it. A question, carrying no amount until something measures one.'
+  }
+  if (origin === 'CASE_INVESTIGATION') {
+    // The investigator read the whole case and explored it with the
+    // platform's own measurements. Every figure on it came back from one of
+    // those; the pattern and what it might mean are the model's reasoning,
+    // which is why it carries the explanations that would also fit.
+    return 'Found by the investigator exploring the case with the platform\u2019s own measurements. Every figure came back from a measurement it asked for; the pattern, and what it might mean, are a model\u2019s reasoning - not a conclusion.'
   }
   return 'Raised by a person, and does not claim to be anything else.'
 }
@@ -291,6 +301,10 @@ export function QuestionsPanel({
             survives the refresh that used to lose it. */}
         {view.note ? <Notice tone="warn">{view.note}</Notice> : null}
 
+        {view.investigator ? (
+          <InvestigatorCard caseId={caseId} report={view.investigator} onAsked={onRefresh} />
+        ) : null}
+
         {raising ? (
           <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3">
             <label className="block text-xs font-medium text-slate-700" htmlFor="raise-question">
@@ -391,6 +405,12 @@ function QuestionRow({
               tone={ORIGIN_TONE[hypothesis.origin] ?? 'bg-slate-100 text-slate-700 ring-slate-300'}
               title={provenance(hypothesis.origin, hypothesis.measured)}
             />
+            {hypothesis.investigated?.natureLabel ? (
+              <Chip
+                label={hypothesis.investigated.natureLabel}
+                tone="bg-white text-violet-800 ring-violet-300"
+              />
+            ) : null}
             {hypothesis.priority ? (
               <Chip
                 label={humanise(hypothesis.priority)}
@@ -488,7 +508,9 @@ export function QuestionDetail({
           sweep since both existed, and shown nowhere until now - so the
           question arrived on screen as a bare sentence and an auditor had to
           reconstruct what made anybody ask it. */}
-      {detail(hypothesis, 'why') ? (
+      {hypothesis.investigated ? (
+        <InvestigatedDetail found={hypothesis.investigated} />
+      ) : detail(hypothesis, 'why') ? (
         <Field label="Why it may matter">{detail(hypothesis, 'why')}</Field>
       ) : null}
       <Field label="Where it stands">{hypothesis.stateReason}</Field>
@@ -550,7 +572,7 @@ export function QuestionDetail({
         </Field>
       ) : null}
 
-      {detail(hypothesis, 'would_settle_it') ? (
+      {detail(hypothesis, 'would_settle_it') && !hypothesis.investigated ? (
         <Field label="What would settle it">{detail(hypothesis, 'would_settle_it')}</Field>
       ) : null}
 
@@ -753,7 +775,7 @@ function BadgeLegend() {
         </div>
         <div>
           <div className="flex flex-wrap gap-1">
-            {['Regulation', 'Read in the file', 'Analytical'].map((label) => (
+            {['Regulation', 'Read in the file', 'Analytical', 'AI-identified'].map((label) => (
               <Chip key={label} label={label} tone="bg-violet-50 text-violet-700 ring-violet-200" />
             ))}
           </div>
@@ -767,5 +789,170 @@ function BadgeLegend() {
         </div>
       </div>
     </div>
+  )
+}
+
+
+/**
+ * What the investigator found, in the three parts that make it arguable.
+ *
+ * Each piece of evidence names the look that measured it, so an auditor can
+ * see which figure came from which question; the explanations that would also
+ * fit are listed beside the one being raised, because a pattern that an
+ * innocent explanation fits as well is a question and not a finding.
+ */
+function InvestigatedDetail({ found }: { found: Investigated }) {
+  const asked = new Map(found.looks.map((look) => [look.ref, look]))
+  return (
+    <div className="space-y-3 rounded-lg border border-violet-200 bg-violet-50/40 p-3">
+      <Field label="What may be going on">{found.statement}</Field>
+      {found.evidence.length > 0 ? (
+        <div>
+          <p className="text-xs font-medium text-slate-700">What it rests on</p>
+          <ul className="mt-1 space-y-1">
+            {found.evidence.map((item, index) => {
+              const look = asked.get(item.look)
+              return (
+                <li key={`${item.look}-${index}`} className="text-xs text-slate-700">
+                  <span
+                    className="mr-1.5 rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-violet-800 ring-1 ring-violet-200"
+                    title={look ? `${look.tool}: ${look.why}` : 'From the brief the investigator was given'}
+                  >
+                    {item.look === 'BRIEF' ? 'brief' : item.look}
+                  </span>
+                  {item.shows}
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+      ) : null}
+      {found.alternatives.length > 0 ? (
+        <div>
+          <p className="text-xs font-medium text-slate-700">Ordinary explanations that would also fit</p>
+          <ul className="mt-1 list-disc space-y-0.5 pl-4">
+            {found.alternatives.map((alternative) => (
+              <li key={alternative} className="text-xs text-slate-600">{alternative}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {found.wouldSettleIt ? <Field label="What would tell them apart">{found.wouldSettleIt}</Field> : null}
+    </div>
+  )
+}
+
+const ASK_PRIORITY: Record<string, string> = {
+  HIGH: 'bg-rose-50 text-rose-700 ring-rose-200',
+  MEDIUM: 'bg-amber-50 text-amber-800 ring-amber-200',
+  LOW: 'bg-slate-100 text-slate-600 ring-slate-200',
+}
+
+/**
+ * The investigator's reading of the case as a whole, and what it would ask for.
+ *
+ * Shown above the questions it opened because it is the context they were
+ * raised in: the summary says what the case looks like as far as the evidence
+ * goes, the facts beside it frame the case without being questions of their
+ * own, and the requests are a targeted information request the auditor can
+ * take item by item. Nothing is sent from here - each request joins the
+ * pending letter only when the auditor adds it.
+ */
+function InvestigatorCard({
+  caseId,
+  report,
+  onAsked,
+}: {
+  caseId: string
+  report: InvestigatorReport
+  onAsked: () => void
+}) {
+  const [added, setAdded] = useState<Record<number, boolean>>({})
+  const [failed, setFailed] = useState<string | null>(null)
+
+  async function add(ask: ProposedAsk, index: number) {
+    setFailed(null)
+    try {
+      await investigationApi.askOnTheCase(caseId, {
+        askKind: ask.kind === 'DOCUMENT' && ask.document ? 'DOCUMENT' : 'INFORMATION',
+        question: ask.ask,
+        documentKind: ask.kind === 'DOCUMENT' ? ask.document : null,
+        rationale: ask.why,
+      })
+      setAdded((was) => ({ ...was, [index]: true }))
+      onAsked()
+    } catch (caught) {
+      setFailed(caught instanceof Error ? caught.message : 'That request could not be added.')
+    }
+  }
+
+  if (report.standIn) return null
+  if (report.declined) {
+    return (
+      <Notice tone="warn">
+        The investigator did not report on round {report.roundNumber}: {report.declined}
+      </Notice>
+    )
+  }
+  return (
+    <section className="rounded-lg border border-violet-200 bg-white" aria-label="What the investigator found">
+      <div className="border-b border-violet-100 px-4 py-3">
+        <p className="text-[11px] font-semibold tracking-wide text-violet-800 uppercase">
+          The case as a whole - round {report.roundNumber}
+        </p>
+        {report.summary ? <p className="mt-1 text-sm text-slate-900">{report.summary}</p> : null}
+        <p className="mt-1 text-[11px] text-slate-500">
+          {report.looks} measurement(s) asked for, {report.hypotheses} question(s) opened
+          {report.withheld > 0 ? `, ${report.withheld} withheld` : ''}. Every figure came back from
+          a measurement; the reasoning is the investigator&rsquo;s.
+        </p>
+      </div>
+      {report.context.length > 0 ? (
+        <div className="px-4 py-3">
+          <p className="text-xs font-medium text-slate-700">Context</p>
+          <ul className="mt-1 list-disc space-y-0.5 pl-4">
+            {report.context.map((note) => (
+              <li key={note} className="text-xs text-slate-600">{note}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {report.withheldBecause ? (
+        <p className="px-4 pb-2 text-[11px] text-amber-800">{report.withheldBecause}</p>
+      ) : null}
+      {report.requests.length > 0 ? (
+        <div className="border-t border-violet-100 px-4 py-3">
+          <p className="text-xs font-medium text-slate-700">
+            Proposed information request ({report.requests.length})
+          </p>
+          {failed ? <p className="mt-1 text-xs text-rose-700">{failed}</p> : null}
+          <ol className="mt-2 space-y-2">
+            {report.requests.map((ask, index) => (
+              <li key={`${index}-${ask.ask}`} className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Chip label={humanise(ask.priority)} tone={ASK_PRIORITY[ask.priority] ?? ASK_PRIORITY.MEDIUM} />
+                    <Chip
+                      label={ask.kind === 'DOCUMENT' && ask.document ? documentLabel(ask.document) : 'An explanation'}
+                      tone="bg-slate-50 text-slate-600 ring-slate-200"
+                    />
+                  </div>
+                  <p className="mt-1 text-xs text-slate-900">{ask.ask}</p>
+                  {ask.why ? <p className="mt-0.5 text-[11px] text-slate-500">Why: {ask.why}</p> : null}
+                </div>
+                <button
+                  type="button"
+                  disabled={added[index]}
+                  onClick={() => add(ask, index)}
+                  className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  {added[index] ? 'Added to the request' : 'Add to the request'}
+                </button>
+              </li>
+            ))}
+          </ol>
+        </div>
+      ) : null}
+    </section>
   )
 }

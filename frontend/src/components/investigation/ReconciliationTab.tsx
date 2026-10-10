@@ -757,6 +757,8 @@ function Level({ caseId, round, entry }: {
 
       {hasPosition(entry.position) ? <Position position={entry.position} /> : null}
 
+      <Band entry={entry} />
+
       {notAQuestion ? (
         <p className="border-t border-slate-100 bg-slate-50/60 px-5 py-2.5 text-xs leading-relaxed text-slate-600">
           <span className="font-medium text-slate-700">Not a question in this direction.</span>{' '}
@@ -995,6 +997,7 @@ function Undrawn({ entry }: { entry: Reconciliation }) {
         <p className="mt-1 max-w-3xl text-[11px] leading-relaxed text-slate-500">
           {entry.blockedBy || 'One side of this comparison is not stated on the documents held.'}
         </p>
+        <Band entry={entry} />
       </div>
       {/* Never a request. The guide is explicit: a letter sent because the
           engine is short of an analysis arrives as a question the taxpayer
@@ -1204,6 +1207,65 @@ function BreakdownPanel({ caseId, round, kind, figure }: {
             </p>
           ) : null}
         </div>
+      ) : null}
+    </div>
+  )
+}
+
+
+interface BandFigures {
+  established?: string
+  widest?: string
+  nearest?: string
+  unplaced?: string
+}
+
+interface AsProposed {
+  comparable?: string
+  comparableLines?: string
+  comparableLessDeclared?: string
+  unplaced?: string
+  unplacedLines?: string
+  wordingsNotConfirmed?: string
+}
+
+/**
+ * What could not be placed, said beside the comparison and never inside it.
+ *
+ * Two shapes. Where the comparison concluded, the difference shown leaves the
+ * unplaced value out - counting money nobody has placed as receipts is the
+ * open question, not a figure - and this says what it would be counted in.
+ * Where it was held for want of settled readings, this says what the readings
+ * as proposed would show, labelled as resting on readings nobody has agreed.
+ */
+function Band({ entry }: { entry: Reconciliation }) {
+  const position = entry.position as Record<string, unknown>
+  const band = (position.band ?? null) as BandFigures | null
+  const proposed = (position.asProposed ?? null) as AsProposed | null
+  if (!band && !proposed) return null
+  return (
+    <div className="border-t border-amber-100 bg-amber-50/50 px-5 py-2.5 text-xs leading-relaxed text-amber-900">
+      {band?.established ? (
+        <p>
+          SAR {sar(band.unplaced ?? null)} of the reconstructed side cannot be placed until what it
+          is has been established, so the difference above leaves it out. Counted in, it would be
+          SAR {sar(band.widest ?? null)} - which would treat the unplaced money as settled.
+        </p>
+      ) : band ? (
+        <p>
+          SAR {sar(band.unplaced ?? null)} cannot be placed on either side, and the answer turns on
+          it: between SAR {sar(band.nearest ?? null)} and SAR {sar(band.widest ?? null)} depending on
+          where it belongs.
+        </p>
+      ) : null}
+      {proposed ? (
+        <p className={band ? 'mt-1' : ''}>
+          On the readings proposed and not yet confirmed ({proposed.wordingsNotConfirmed ?? '0'}{' '}
+          wording(s)): SAR {sar(proposed.comparable ?? null)} of the credits would be comparable,
+          SAR {sar(proposed.comparableLessDeclared ?? null)} more than declared, and SAR{' '}
+          {sar(proposed.unplaced ?? null)} would stay unplaced. Settle the readings for the
+          comparison to conclude on them.
+        </p>
       ) : null}
     </div>
   )

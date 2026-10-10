@@ -211,6 +211,40 @@ def _period(ctx: RuleContext) -> RuleOutcome:
     first = min(line.transaction_date for line in dated)
     last = max(line.transaction_date for line in dated)
     outside = [line for line in dated if not (ctx.period_from <= line.transaction_date <= ctx.period_to)]
+    if len(outside) == len(dated):
+        # Not a statement short by some days: a statement and a period that
+        # never meet. Counted as a shortfall it read as hundreds of days
+        # missing, which is a finding about the bank file when the fault may
+        # as easily be the period typed on the case. Both are named, and
+        # neither is chosen.
+        return RuleOutcome(
+            RuleStatus.EXCEPTION,
+            f"None of the statement's {len(dated)} dated transaction(s) falls inside the period under "
+            f"audit: the statement runs {first.isoformat()} to {last.isoformat()}, and the case period "
+            f"is {ctx.period_from.isoformat()} to {ctx.period_to.isoformat()}. Either the case period or "
+            "the statement is wrong, and nothing on this statement can be compared with the period "
+            "until that is settled.",
+            records_evaluated=len(view.lines),
+            exceptions=[
+                ExceptionRecord(
+                    reference="Statement coverage",
+                    computed={
+                        "covers": f"{first.isoformat()} to {last.isoformat()}",
+                        "audit_period": f"{ctx.period_from.isoformat()} to {ctx.period_to.isoformat()}",
+                        "overlap": "none",
+                    },
+                    dataset_id=view.dataset_id,
+                )
+            ],
+            metrics={
+                "statement_from": first.isoformat(),
+                "statement_to": last.isoformat(),
+                "audit_from": ctx.period_from.isoformat(),
+                "audit_to": ctx.period_to.isoformat(),
+                "transactions": str(len(view.lines)),
+                "outside_the_period": str(len(outside)),
+            },
+        )
     metrics = {
         "statement_from": first.isoformat(),
         "statement_to": last.isoformat(),

@@ -1303,6 +1303,14 @@ class SignalOrigin(StrEnum):
     #: gate as everything else - a test that has to execute, a challenger, and
     #: an auditor.
     ANALYTICAL_ENQUIRY = "ANALYTICAL_ENQUIRY"
+    #: A pattern the investigator found by reading the case as a whole and
+    #: exploring it with the platform's own measurements - who the money came
+    #: from and went to, whether it stays, what the documents together imply.
+    #: Every figure behind it came back from a measurement it asked for; the
+    #: pattern, and what it might mean, are a model's reasoning. So it is not
+    #: measured, and it carries the ordinary explanations that would also fit
+    #: and the evidence that would tell them apart.
+    CASE_INVESTIGATION = "CASE_INVESTIGATION"
     #: The auditor saw something and said so. Needs no other justification.
     AUDITOR_RAISED = "AUDITOR_RAISED"
 

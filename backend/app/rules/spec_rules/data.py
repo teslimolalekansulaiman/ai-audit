@@ -20,6 +20,7 @@ from ...domain.documents import DocumentKind
 from ...ingest.canonical import schema_for
 from ...investigation.enums import DatasetKind
 from ..engine import Failure, Outcome, failures, not_run, passed
+from ..period import outside
 from ..registry import RuleContext
 from ..rulebook import SpecRule, implements, standard_rate
 from .support import (
@@ -398,6 +399,13 @@ def data_011(ctx: RuleContext, rule: SpecRule) -> Outcome:
     year typed as 2205 - and those are only visible relative to the period the
     file claims to cover.
     """
+    # A window built around a period no document is about flags every line on
+    # the case as a typing error, when the likelier error is the period. The
+    # dates are not judged against it; why is said once, naming both.
+    stray = outside(ctx)
+    if stray:
+        return not_run(f"Dates are not judged against the case period here. {stray}")
+
     lower, upper = _plausible_window(ctx)
     found: list[Failure] = []
     evaluated = 0

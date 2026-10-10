@@ -322,6 +322,10 @@ function Wording({
 }) {
   const isExcluded = row.label === 'NOT_ENGAGED' || row.label === 'EXCLUDED'
   const isSupply = row.label === 'ENGAGES'
+  // Read as a transfer, or as a payment, from an account or a party nothing
+  // establishes: the comparison puts it on neither side. The row used to say
+  // "out of the comparison" above a sentence saying it was not excluded.
+  const unplacedClaim = Boolean(row.label) && row.label !== 'UNCLEAR' && row.placedAs === 'UNPLACED'
   const [linesOpen, setLinesOpen] = useState(false)
   return (
     <li className="py-3">
@@ -380,6 +384,13 @@ function Wording({
 
         <div className="flex shrink-0 flex-col items-end gap-1.5">
           <Chip label={LABELS[row.label] ?? row.label} tone={TONES[row.label] ?? TONES['']} />
+          {unplacedClaim ? (
+            <Chip
+              label="Unplaced - not established"
+              tone="bg-amber-50 text-amber-800 ring-amber-200"
+              title="The comparison puts these credits on neither side until what they are is established."
+            />
+          ) : null}
           {/* Only where there is a reading to agree with. On a wording nobody
               has read, "Agree" agreed with nothing - the answer is one of the
               choices below, and it is recorded as the auditor's own. */}
@@ -418,11 +429,18 @@ function Wording({
       {isExcluded ? (
         <div className="mt-2 border-l-2 border-slate-200 pl-2.5">
           <p className="text-[11px] text-slate-500">
-            Out of the comparison under -{' '}
+            {unplacedClaim ? 'Claimed as -' : 'Out of the comparison under -'}{' '}
             <span className="text-slate-400">
               rule 22 excludes inter-account transfers, owners&rsquo; deposits and financing
             </span>
           </p>
+          {unplacedClaim ? (
+            <p className="mt-0.5 text-[11px] leading-relaxed text-amber-800">
+              Not out of the comparison: nothing establishes the account or the party it names, so
+              these credits are unplaced - counted neither as receipts nor as excluded - until their
+              ownership and relationship to the taxpayer are evidenced.
+            </p>
+          ) : null}
           <div className="mt-1 flex flex-wrap gap-1.5">
             {EXCLUSIONS.map((choice) => (
               <button

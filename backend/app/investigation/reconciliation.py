@@ -40,6 +40,7 @@ async def persist_bridges(session: AsyncSession, round_: InvestigationRound, res
     stored = 0
     for result in results:
         bridge = result.bridge
+        residual, position = _settled(bridge)
         record = Reconciliation(
             round_id=round_.id,
             kind=result.kind,
@@ -51,13 +52,13 @@ async def persist_bridges(session: AsyncSession, round_: InvestigationRound, res
             declared=bridge.declared if bridge else None,
             reconstructed=bridge.reconstructed if bridge else None,
             explained=bridge.explained if bridge else 0,
-            unexplained=bridge.unexplained if bridge else None,
+            unexplained=residual,
             declared_source=bridge.declared_source if bridge else "",
             reconstructed_source=bridge.reconstructed_source if bridge else "",
             references=list(bridge.references) if bridge else [],
             rested_on=[took.to_json() for took in result.rested_on],
             located=_located(bridge),
-            position=dict(bridge.position) if bridge else {},
+            position=position,
         )
         session.add(record)
         await session.flush()
@@ -76,6 +77,38 @@ async def persist_bridges(session: AsyncSession, round_: InvestigationRound, res
         if result.status is not ReconciliationStatus.NOT_RUN:
             stored += 1
     return stored
+
+
+def _settled(bridge) -> tuple[object, dict]:
+    """The residual a comparison can stand behind, and the band it sits in.
+
+    Where some of a side could not be placed, the residual is a band and only
+    one end of it is established: the one that leaves the unplaced value out
+    of the comparison. On a statement whose credit side is mostly a claimed
+    transfer nobody has established, the other end counts that claim as
+    customer receipts - and stored as *the* difference it read as hundreds of
+    millions undeclared, which is a conclusion about money whose nature is the
+    open question. So the end nearer nothing is stored as the residual, and
+    the band and the value that widens it travel beside it, named.
+    """
+    if bridge is None:
+        return None, {}
+    position = dict(bridge.position)
+    ends = bridge.band
+    if ends is None:
+        return bridge.unexplained, position
+    nearer, wider = sorted(ends, key=abs)
+    position["band"] = {
+        "established": str(nearer) if bridge.concludes else "",
+        "widest": str(wider),
+        "nearest": str(nearer),
+        "unplaced": str(bridge.uncertain),
+    }
+    # A band that straddles nothing has no established difference at all: one
+    # end says one document exceeds the other and the other end says the
+    # reverse. Storing either as the residual put a figure in red under a
+    # comparison held for want of the very lines that decide its sign.
+    return (nearer if bridge.concludes else None), position
 
 
 def _located(bridge) -> dict:

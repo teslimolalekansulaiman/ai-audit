@@ -36,6 +36,7 @@ from ..investigation.questions import (
     STATED_EXCLUSIONS,
 )
 from ..investigation.questions import RECEIPT_QUESTION_KEY as RECEIPT_QUESTION
+from ..investigation.receipts import fingerprint
 from .alignment import Partition, partition, quantity_key
 from .import_regime import ImportRegime, import_regime
 from .overlap import ON_THE_DATE_AND_AMOUNT, ON_THE_INVOICE, Overlap, Overlapping, Sighting, overlap
@@ -540,7 +541,7 @@ class Receipts:
         self.excluded[group] = (quantise(held + amount), count + 1, was_stated)
 
 
-def _receipts(ctx: RuleContext, statement: BankView, question: str) -> Receipts:
+def _receipts(ctx: RuleContext, statement: BankView, question: str, *, proposed: bool = False) -> Receipts:
     """Every credit on the statement, put where its reading says.
 
     A line whose wording claims a movement between the taxpayer's own accounts
@@ -589,14 +590,94 @@ def _receipts(ctx: RuleContext, statement: BankView, question: str) -> Receipts:
             for part in parts:
                 _place(found, ctx, part.reading, part.amount)
             continue
-        _place(found, ctx, ctx.reading(question, line.description), amount)
+        read = (
+            ctx.proposed_readings.get(question, {}).get(fingerprint(line.description))
+            if proposed
+            else ctx.reading(question, line.description)
+        )
+        _place(found, ctx, read, amount)
     return found
+
+
+def _placed(found: Receipts) -> dict[str, str]:
+    """Where the credit side went, as figures a reader sets beside the comparison."""
+    excluded = quantise(sum((amount for amount, _, _ in found.excluded.values()), ZERO))
+    return {
+        "credits": str(found.total),
+        "credit_lines": str(found.lines),
+        "comparable": str(found.comparable),
+        "comparable_lines": str(found.comparable_lines),
+        "excluded": str(excluded),
+        "excluded_lines": str(sum(count for _, count, _ in found.excluded.values())),
+        "unplaced": str(found.unplaced),
+        "unplaced_lines": str(found.unplaced_lines),
+    }
+
+
+def _as_proposed(ctx: RuleContext, statement: BankView, question: str, declared: Decimal | None) -> dict:
+    """What the comparison would show on the readings as they stand, where that differs.
+
+    On an ordinary round a check reads only what an auditor agreed, and a
+    credit side nobody has settled is all unplaced - so the comparison cannot
+    conclude, and says so. That is the gate and it holds here: nothing below is
+    concluded from, and nothing reads it as a result. It is said beside the
+    refusal because "this cannot be compared until the credits are settled"
+    and "settled as proposed, the comparable credits exceed declared sales by
+    eighteen million" are both true, and an auditor deciding whether to settle
+    them is entitled to the second.
+    """
+    if ctx.on_proposals or not ctx.proposed_readings.get(question):
+        return {}
+    taken = ctx.receipt_readings.get(question, {})
+    unconfirmed = [key for key in ctx.proposed_readings[question] if key not in taken]
+    if not unconfirmed:
+        return {}
+    found = _receipts(ctx, statement, question, proposed=True)
+    placed = _placed(found)
+    if declared is not None:
+        placed["comparable_less_declared"] = str(quantise(found.comparable - declared))
+    placed["wordings_not_confirmed"] = str(len(unconfirmed))
+    placed["basis"] = "readings proposed and not yet confirmed by the auditor"
+    return placed
+
+
+#: Where rule 22's comparison puts a credit: inside it, out of it under an
+#: exclusion, or on neither side because what it is has not been established.
+COMPARABLE = "COMPARABLE"
+EXCLUDED = "EXCLUDED"
+UNPLACED = "UNPLACED"
+
+
+def placement(read: object | None, accounts: frozenset[str], names: frozenset[str]) -> str:
+    """Which side of the comparison a reading puts its credit on.
+
+    The one answer both the comparison and the screen that settles readings
+    give, from one function. They used to answer apart, and a credit claiming
+    an internal transfer from an account nobody had established read on the
+    Readings tab as "out of the comparison" beside a sentence saying it was not
+    excluded - while the comparison had put it on neither side.
+    """
+    named = (getattr(read, "account_reference", "") or "").strip() if read else ""
+    established = bool(named) and normalise_account(named) in accounts
+    if read is None or getattr(read, "is_unclear", False):
+        return UNPLACED
+    if getattr(read, "is_consideration", False):
+        return UNPLACED if named and not established else COMPARABLE
+    if (getattr(read, "excluded_under", "") or "").strip() == INTERNAL_TRANSFER:
+        return EXCLUDED if ownership.read_against(read, accounts, names).supports_exclusion else UNPLACED
+    if established:
+        return EXCLUDED
+    return UNPLACED if named else EXCLUDED
 
 
 def _place(found: Receipts, ctx: RuleContext, read: object | None, amount: Decimal) -> None:
     """One credit, or one part of one, put where its reading says."""
     named = (getattr(read, "account_reference", "") or "").strip() if read else ""
     established = bool(named) and normalise_account(named) in ctx.taxpayer_accounts
+    if placement(read, ctx.taxpayer_accounts, ctx.taxpayer_names) == UNPLACED:
+        found.unplaced = quantise(found.unplaced + amount)
+        found.unplaced_lines += 1
+        return
 
     if read is None or getattr(read, "is_unclear", False):
         found.unplaced = quantise(found.unplaced + amount)
@@ -693,6 +774,7 @@ def _receipts_bridge(
             + (f", {found.divided_lines} of them divided by the auditor" if found.divided_lines else "")
         ),
         uncertain=found.unplaced or None,
+        position={"receipts": _placed(found)},
     )
     # The rule's own exclusions first, then anything set aside beyond them, so
     # the order on screen is the order of how much the reader had to decide.
@@ -721,13 +803,17 @@ def bank_receipts_vs_return(ctx: RuleContext) -> Bridge | None:
     sales = _declared_sales(vat_return)
     if sales is None:
         return None
-    return _receipts_bridge(
+    declared = quantise(sales + _declared_output_vat(vat_return))
+    bridge = _receipts_bridge(
         ReconciliationKind.BANK_RECEIPTS_VS_RETURN,
         "Customer receipts against declared sales including VAT",
-        quantise(sales + _declared_output_vat(vat_return)),
+        declared,
         _receipts(ctx, statement, RECEIPT_QUESTION),
         "VAT return, total sales plus the output tax on them",
     )
+    if proposed := _as_proposed(ctx, statement, RECEIPT_QUESTION, declared):
+        bridge.position["as_proposed"] = proposed
+    return bridge
 
 
 @builds(ReconciliationKind.BANK_RECEIPTS_VS_SALES)
@@ -743,13 +829,17 @@ def bank_receipts_vs_sales(ctx: RuleContext) -> Bridge | None:
     sales = ctx.register(DatasetKind.SALES_REGISTER)
     if statement is None or sales is None:
         return None
-    return _receipts_bridge(
+    declared = quantise(sales.total_amount + sales.total_vat)
+    bridge = _receipts_bridge(
         ReconciliationKind.BANK_RECEIPTS_VS_SALES,
         "Customer receipts against the sales register",
-        quantise(sales.total_amount + sales.total_vat),
+        declared,
         _receipts(ctx, statement, RECEIPT_QUESTION),
         "Sales register, amounts plus the VAT charged on them",
     )
+    if proposed := _as_proposed(ctx, statement, RECEIPT_QUESTION, declared):
+        bridge.position["as_proposed"] = proposed
+    return bridge
 
 
 @builds(ReconciliationKind.EXPORTS_VS_RETURN)

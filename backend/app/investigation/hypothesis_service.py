@@ -34,6 +34,7 @@ from ..llm import LLMService
 from ..rules.triangle import triangle
 from . import (
     business_service,
+    case_investigation,
     coordinator,
     deductibility_service,
     discovery,
@@ -54,6 +55,7 @@ from .enums import (
 )
 from .hypothesis import Move, advance
 from .models import (
+    AgentRun,
     AuditFlag,
     EvidenceObservation,
     Finding,
@@ -270,6 +272,57 @@ async def view(session: AsyncSession, case_id: uuid.UUID, round_number: int | No
         unavailable_reason=unavailable,
         read_beyond_the_checks=read is not None,
         note=str((read.detail or {}).get("note", "")) if read is not None else "",
+        investigator=await _investigator(session, case_id),
+    )
+
+
+#: Where a question the investigator opened keeps what it found.
+_INVESTIGATED = "investigated"
+
+
+def _investigated(record: Hypothesis) -> S.InvestigatedOut | None:
+    found = (record.signal_detail or {}).get(_INVESTIGATED)
+    if not isinstance(found, dict):
+        return None
+    try:
+        return S.InvestigatedOut.model_validate(found)
+    except ValueError:
+        return None
+
+
+async def _investigator(session: AsyncSession, case_id: uuid.UUID) -> S.InvestigatorReportOut | None:
+    """The latest report the investigator made on this case, whatever it said."""
+    from ..ai.case_investigator import AGENT
+
+    run = (
+        (
+            await session.execute(
+                select(AgentRun)
+                .where(AgentRun.case_id == case_id, AgentRun.report["kind"].astext == AGENT)
+                .order_by(AgentRun.started_at.desc())
+                .limit(1)
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if run is None:
+        return None
+    report = run.report or {}
+    return S.InvestigatorReportOut(
+        round_number=run.round_number,
+        status=run.status.value,
+        summary=str(report.get("summary") or ""),
+        context=[str(item) for item in report.get("context") or []],
+        requests=[S.ProposedAskOut.model_validate(item) for item in report.get("requests") or []],
+        hypotheses=len(report.get("hypotheses") or []),
+        looks=int(report.get("looks") or 0),
+        declined=str(report.get("declined") or ""),
+        stand_in=bool(report.get("stand_in")),
+        withheld=int(report.get("withheld") or 0),
+        withheld_because=str(report.get("withheld_because") or ""),
+        model=run.model or "",
+        finished_at=run.finished_at,
     )
 
 
@@ -319,7 +372,8 @@ def _out(
         signal_key=record.signal_key,
         signal_statement=record.signal_statement,
         signal_refs=[str(ref) for ref in (record.signal_refs or [])],
-        detail={str(k): str(v) for k, v in (record.signal_detail or {}).items()},
+        detail={str(k): str(v) for k, v in (record.signal_detail or {}).items() if k != _INVESTIGATED},
+        investigated=_investigated(record),
         flag_id=record.flag_id,
         opened_round=record.opened_round,
         statement=record.statement,
@@ -450,6 +504,19 @@ _APART: tuple[tuple[Callable[[AsyncSession, uuid.UUID, LLMService], Awaitable[No
 )
 
 
+async def read_deposits(case_id: uuid.UUID, llm: LLMService) -> None:
+    """The bank's credit side read before the checks run, on a session of its own.
+
+    Before rather than inside the investigation, because rule 22's comparison
+    is drawn by the checks and reads the deposits' readings. Read after it, a
+    first round's comparison found every credit unread and could say nothing
+    at all - not even what the readings, once proposed, would show. Nothing
+    here is confirmed: the checks still conclude only on what an auditor
+    agreed, and the proposals are what the comparison can report beside that.
+    """
+    await _apart(case_id, llm, _receipts_pass)
+
+
 async def _apart(
     case_id: uuid.UUID,
     llm: LLMService,
@@ -526,8 +593,13 @@ async def investigate(
     *,
     regulation: RegulationSource | None = None,
     actor: str = "Auditor",
+    deposits_read: bool = False,
 ) -> tuple[S.InvestigationView | None, str | None]:
-    """Opens every question the arithmetic raises, then works what it can."""
+    """Opens every question the arithmetic raises, then works what it can.
+
+    ``deposits_read`` says the round already read the bank deposits before its
+    checks, so the pass does not read them a second time.
+    """
     snapshot = await case_context.build(session, case_id, round_number=round_number)
     if snapshot is None or snapshot.round is None:
         return None, "There is no completed round to investigate."
@@ -564,13 +636,14 @@ async def investigate(
     # `progress.seconds` attributes a phase's whole duration to its key: three
     # keys starting at the same moment would report two of them as having taken
     # no time, which is a worse answer than one honest number.
-    named = [label for _, label in _APART]
+    passes = [(run, label) for run, label in _APART if not (deposits_read and run is _receipts_pass)]
+    named = [label for _, label in passes]
     progress.step(
         case_id,
         "reading",
         "Reading " + (f"{', '.join(named[:-1])} and {named[-1]}" if len(named) > 1 else named[0]),
     )
-    await asyncio.gather(*(_apart(case_id, llm, run) for run, _ in _APART))
+    await asyncio.gather(*(_apart(case_id, llm, run) for run, _ in passes))
 
     # Then read the registers against it. This is the only source that can
     # raise a question on a file where every deterministic check passes, and it
@@ -587,18 +660,33 @@ async def investigate(
     signals = await signals_for(session, case_id, round_number)
     signals.extend(discovery.to_signals(found))
 
-    # And the figures themselves. Every source above needs somebody to have
+    # And the case as a whole. Every source above needs somebody to have
     # written the question first - a rule, a bridge, an article, a description
-    # worth reading. This is the investigation looking at what the documents add
-    # up to and asking why one total sits where it does against another, which
-    # is the first thing an auditor does and the last thing the platform could.
+    # worth reading. This is the investigator reading the whole case and
+    # exploring it with the platform's own measurements: who the money came
+    # from and went to, whether it stays, what the documents imply together.
+    # Its figures are all Python's; what it reports opens questions that go
+    # through the same gate as every other.
     #
-    # It runs last and is told what has already been raised, so a question about
-    # a difference a bridge computed does not arrive a second time under a
-    # vaguer name.
-    progress.step(case_id, "totals", "Asking why the totals sit where they do")
-    asked = await _enquire(session, case_id, round_number, snapshot.case.case_number, signals, llm)
-    signals.extend(asked)
+    # It runs last and is told what has already been raised, so a question a
+    # rule or a bridge already opened is built on rather than asked again under
+    # a vaguer name. Where it could not report, the round falls back to the
+    # narrower enquiry it replaced: why the totals sit where they do.
+    progress.step(case_id, "totals", "Investigating the case as a whole")
+    investigated = await case_investigation.run(
+        session,
+        case_id=case_id,
+        round_=round_,
+        context=snapshot,
+        raised=signals,
+        llm=llm,
+        regulation=regulation,
+    )
+    signals.extend(investigated.signals)
+    if not investigated.reported:
+        signals.extend(
+            await _enquire(session, case_id, round_number, snapshot.case.case_number, signals, llm)
+        )
 
     progress.step(case_id, "questions", "Opening a question for each thing raised, and working it")
     outcome = await coordinator.run(
@@ -637,6 +725,7 @@ async def investigate(
         part
         for part in (
             outcome.note or (outcome.run.error or ""),
+            investigated.note,
             found.reason,
             found.limitations(),
             held,

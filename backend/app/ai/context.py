@@ -971,6 +971,22 @@ async def _reconciliation_observations(
             # arrived carrying no amount at all, so nothing could rank it and
             # materiality could not assess it.
             detail["unexplained"] = _plain(unexplained) or "0.00"
+        # What could not be placed, and what the difference would be counting
+        # it - beside the residual and never inside it. See
+        # `app.investigation.reconciliation._settled`.
+        position = record.position or {}
+        band = position.get("band") or {}
+        if band:
+            detail["unplaced"] = str(band.get("unplaced") or "")
+            if band.get("established"):
+                detail["difference_counting_the_unplaced"] = str(band.get("widest") or "")
+        proposed = position.get("as_proposed") or {}
+        if proposed:
+            detail["on_unconfirmed_readings_comparable"] = str(proposed.get("comparable") or "")
+            detail["on_unconfirmed_readings_comparable_less_declared"] = str(
+                proposed.get("comparable_less_declared") or ""
+            )
+            detail["on_unconfirmed_readings_unplaced"] = str(proposed.get("unplaced") or "")
         observations.append(
             Observation(
                 ref=EvidenceRef(RefKind.RECON, record.kind.value, round_.round_number),
@@ -1023,6 +1039,25 @@ def _reconciliation_sentence(record: Reconciliation) -> str:
     if declared is None or reconstructed is None:
         return f"{record.label} could not be reconciled: one side was not available."
     sides = f"{declared} declared against {reconstructed} reconstructed"
+    position = record.position or {}
+    band = position.get("band") or {}
+    proposed = position.get("as_proposed") or {}
+    if record.status is ReconciliationStatus.UNEXPLAINED and band and unexplained is not None:
+        # The established difference and the value that would widen it, said
+        # apart. Counting money nobody has placed as receipts is the
+        # conclusion the open question is about.
+        return (
+            f"{record.label}: {sides}. {band.get('unplaced')} of the reconstructed side cannot be placed "
+            f"until its nature is established, so the difference that stands without it is {unexplained}; "
+            f"counted in, it would be {band.get('widest')}."
+        )
+    if record.status is ReconciliationStatus.NOT_COMPARABLE and proposed:
+        return (
+            f"{record.label}: {sides}, but it cannot conclude until the credits are settled. On the "
+            f"readings proposed and not yet confirmed, {proposed.get('comparable')} of the credits are "
+            f"comparable with what was declared, {proposed.get('comparable_less_declared')} more than "
+            f"it, and {proposed.get('unplaced')} cannot be placed until its nature is established."
+        )
     if record.status is ReconciliationStatus.MATCHED:
         return f"{record.label} reconciles: {sides}."
     if record.status is ReconciliationStatus.EXPLAINED:
@@ -1475,7 +1510,7 @@ def _probe_unit(shape: str | None) -> Unit:
             return Unit.COUNT
         case "SUM":
             return Unit.MONEY
-        case "SHARE" | "CONCENTRATION":
+        case "SHARE" | "CONCENTRATION" | "RETENTION" | "MATCHED_DAYS":
             return Unit.SHARE
         case _:
             return Unit.NONE

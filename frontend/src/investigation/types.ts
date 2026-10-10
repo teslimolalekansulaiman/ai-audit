@@ -1874,6 +1874,7 @@ export type SignalOrigin =
   | 'DOCUMENT_READING'
   | 'REGULATORY_CONDITION'
   | 'ANALYTICAL_ENQUIRY'
+  | 'CASE_INVESTIGATION'
   | 'AUDITOR_RAISED'
 
 /** How far a question has got. The last two are an auditor's alone. */
@@ -1932,6 +1933,54 @@ export interface HypothesisMove {
   reason: string
 }
 
+/**
+ * What the investigator found, for a question it opened.
+ *
+ * The three things that make a pattern a model reasoned its way to arguable:
+ * what it rests on (each piece citing the look that measured it), the ordinary
+ * explanations that would also fit, and what would tell them apart.
+ */
+export interface Investigated {
+  title: string
+  nature: string
+  natureLabel: string
+  statement: string
+  evidence: { look: string; shows: string }[]
+  alternatives: string[]
+  wouldSettleIt: string
+  documents: string[]
+  atStake: string | null
+  atStakeFrom: string
+  looks: { ref: string; tool: string; arguments: Record<string, unknown>; why: string }[]
+}
+
+/** Something the investigator proposes asking the taxpayer for. A priority and
+ *  a reason, never a confidence. Nothing is sent until the auditor adds it. */
+export interface ProposedAsk {
+  ask: string
+  kind: string
+  document: string | null
+  why: string
+  priority: string
+}
+
+/** What the investigator reported the last time it read the case as a whole. */
+export interface InvestigatorReport {
+  roundNumber: number
+  status: string
+  summary: string
+  context: string[]
+  requests: ProposedAsk[]
+  hypotheses: number
+  looks: number
+  declined: string
+  standIn: boolean
+  withheld: number
+  withheldBecause: string
+  model: string
+  finishedAt: string | null
+}
+
 export interface Hypothesis {
   id: string
   origin: SignalOrigin
@@ -1941,6 +1990,8 @@ export interface Hypothesis {
   /** What the signal carried. Open, because a rule, a provision and a reading
       of the descriptions each record different things. */
   detail: Record<string, string>
+  /** What the investigator found, where it opened this question. */
+  investigated: Investigated | null
   flagId: string | null
   openedRound: number
 
@@ -1994,6 +2045,8 @@ export interface InvestigationView {
    * without being told.
    */
   readBeyondTheChecks: boolean
+  /** What the investigator reported when it last read the case as a whole. */
+  investigator: InvestigatorReport | null
 }
 
 
@@ -2085,9 +2138,14 @@ export interface ReceiptWording {
    *  never an answer: a similarity score that took a deposit out of the
    *  comparison would be the keyword defect with an extra decimal place. */
   ownershipResembles: string
-  /** Whether the exclusion is backed by anything. False leaves the deposit in
-   *  the comparison, which is the whole point of asking. */
+  /** Whether the exclusion is backed by anything. False keeps the deposit out
+   *  of the exclusion: it is not taken out of the comparison on the
+   *  taxpayer's own word, and it is not counted as a receipt either. */
   exclusionSupported: boolean
+  /** Where rule 22's comparison puts these credits, from the same function
+   *  the comparison uses: COMPARABLE, EXCLUDED, or UNPLACED while what they
+   *  are has not been established. What the row's label has to agree with. */
+  placedAs: 'COMPARABLE' | 'EXCLUDED' | 'UNPLACED' | string
 }
 
 

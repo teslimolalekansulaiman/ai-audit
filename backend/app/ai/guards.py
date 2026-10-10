@@ -307,7 +307,7 @@ def check_numbers(text: str, context: CaseContext, *, extra: Iterable[Any] = ())
     """
     allowed = set(context.numbers())
     for value in scalars(extra):
-        allowed.update(_renderings(value))
+        allowed.update(renderings(value))
 
     breaches = []
     for token in _figures(text):
@@ -433,7 +433,7 @@ def declared_bases(payload: Any) -> Iterator[tuple[str, Basis]]:
                 value = payload.get(field_)
                 if value is None or isinstance(value, (dict, list, tuple)):
                     continue
-                for rendering in _renderings(str(value)):
+                for rendering in renderings(str(value)):
                     yield rendering, basis
         for item in payload.values():
             yield from declared_bases(item)
@@ -684,8 +684,14 @@ def scalars(value: Any) -> Iterator[Any]:
         yield value
 
 
-def _renderings(value: str) -> set[str]:
-    """The forms one figure might reasonably be written in."""
+def renderings(value: str) -> set[str]:
+    """The forms one figure might reasonably be written in.
+
+    Exact forms only. A whole amount is also admitted without its zero
+    halalas - 368,543,500.00 written as 368,543,500 is the same figure - but
+    nothing is rounded: 368.5 million is a different number, and admitting it
+    would let a guard about invention pass an approximation of anything.
+    """
     raw = str(value).strip()
     if not raw:
         return set()
@@ -701,6 +707,10 @@ def _renderings(value: str) -> set[str]:
     try:
         forms.add(f"{number:,.2f}")
         forms.add(format(number, ".2f"))
+        if number == number.to_integral_value():
+            whole = int(number)
+            forms.add(str(whole))
+            forms.add(f"{whole:,}")
     except (ValueError, ArithmeticError):
         pass
     return forms

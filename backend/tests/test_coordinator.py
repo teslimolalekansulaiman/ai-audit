@@ -357,13 +357,41 @@ def test_among_equals_the_longest_waiting_goes_first():
 
     start = datetime(2026, 1, 1, tzinfo=UTC)
     rows = [
-        SimpleNamespace(id="low-old", priority=Priority.LOW, created_at=start),
-        SimpleNamespace(id="critical-new", priority=Priority.CRITICAL, created_at=start + timedelta(hours=2)),
-        SimpleNamespace(id="unranked", priority=None, created_at=start),
-        SimpleNamespace(id="critical-old", priority=Priority.CRITICAL, created_at=start + timedelta(hours=1)),
+        SimpleNamespace(id="low-old", priority=Priority.LOW, created_at=start, amount_at_stake=None),
+        SimpleNamespace(
+            id="critical-new",
+            priority=Priority.CRITICAL,
+            created_at=start + timedelta(hours=2),
+            amount_at_stake=None,
+        ),
+        SimpleNamespace(id="unranked", priority=None, created_at=start, amount_at_stake=None),
+        SimpleNamespace(
+            id="critical-old",
+            priority=Priority.CRITICAL,
+            created_at=start + timedelta(hours=1),
+            amount_at_stake=None,
+        ),
     ]
     ordered = [row.id for row in sorted(rows, key=coordinator._urgency)]
     assert ordered == ["critical-old", "critical-new", "low-old", "unranked"]
+
+
+def test_among_questions_nothing_has_ranked_the_most_at_stake_goes_first():
+    """A first round: no question has a priority yet, and every one was opened
+    in the same transaction, so priority and opening time all tie. Which six
+    were worked was the order the database returned them in."""
+    from datetime import UTC, datetime
+    from decimal import Decimal
+    from types import SimpleNamespace
+
+    same = datetime(2026, 1, 1, tzinfo=UTC)
+    rows = [
+        SimpleNamespace(id="nothing-at-stake", priority=None, created_at=same, amount_at_stake=None),
+        SimpleNamespace(id="large", priority=None, created_at=same, amount_at_stake=Decimal("368543500.00")),
+        SimpleNamespace(id="small", priority=None, created_at=same, amount_at_stake=Decimal("383.25")),
+    ]
+    ordered = [row.id for row in sorted(rows, key=coordinator._urgency)]
+    assert ordered == ["large", "small", "nothing-at-stake"]
 
 
 # ---------------------------------------------------------------- the parsing

@@ -427,6 +427,7 @@ def _attempt(ctx: RuleContext, spec: ReconSpec) -> Result:
             spec=spec,
             status=ReconciliationStatus.NOT_COMPARABLE,
             blocked=Blocked(blocker=condition.blocker, says=condition.says),
+            bridge=_as_proposed(ctx, spec, condition),
         )
 
     builder = _BUILDERS.get(spec.kind)
@@ -481,6 +482,25 @@ def _attempt(ctx: RuleContext, spec: ReconSpec) -> Result:
 
     status, note = _status_of(ctx, spec, bridge)
     return Result(spec=spec, status=status, bridge=bridge, notes=[note] if note else [])
+
+
+def _as_proposed(ctx: RuleContext, spec: ReconSpec, condition: Precondition) -> Bridge | None:
+    """The comparison held for want of agreed readings, with what the proposals show.
+
+    Held is right and stays the status: nothing an auditor agreed places the
+    credit side, so nothing concludes. But the readings exist as proposals,
+    and "this cannot be compared until the credits are settled" beside
+    nothing at all left the auditor deciding whether to settle them blind. The
+    bridge is attached only where its builder states what the proposals would
+    show, and every figure in it is labelled as resting on them.
+    """
+    if condition.key != "RECEIPTS_CLASSIFIED" or not ctx.proposed_readings.get(RECEIPT_QUESTION_KEY):
+        return None
+    builder = _BUILDERS.get(spec.kind)
+    bridge = builder(ctx) if builder is not None else None
+    if bridge is None or "as_proposed" not in bridge.position:
+        return None
+    return bridge
 
 
 def _widen_for_unplaced_accounts(ctx: RuleContext, spec: ReconSpec, bridge: Bridge) -> None:
