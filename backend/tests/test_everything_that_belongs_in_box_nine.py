@@ -19,7 +19,10 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
+from app.domain.money import MaterialityPolicy
 from app.investigation.enums import ReconciliationKind, ReconciliationStatus
+from app.investigation.flags import consolidate_residuals
+from app.rules.recon_catalogue import Blocker, spec_for
 from app.rules.recon_runner import run
 
 from .spec_fixtures import case, declaration, row, vat_return
@@ -97,8 +100,20 @@ class TestTheBoxAgainstEverythingThatBelongsInIt:
 
 
 class TestTheListingAloneCannotSayTheBoxIsShort:
-    def test_the_box_matching_the_listing_still_matches(self):
+    def test_beside_the_declarations_it_gives_way_to_the_box_against_both(self):
+        """It "matched" a box the deferred goods were missing from, on the same
+        screen as the comparison saying they were - and read as box 9 being right."""
         ctx = case(returned=_box(), reverse_charge=[_service()], declarations=[_deferred()])
+        found = _result(ctx, ReconciliationKind.REVERSE_CHARGE_LISTING_VS_RETURN)
+        assert found.status is ReconciliationStatus.NOT_RUN
+        assert found.bridge is None
+        assert found.blocked.blocker is Blocker.SUPERSEDED
+        wider = spec_for(ReconciliationKind.REVERSE_CHARGE_BOX_VS_SOURCES).title
+        assert wider in found.blocked.says
+
+    def test_without_them_the_box_matching_the_listing_still_matches(self):
+        """The strongest test left where the wider one cannot be drawn."""
+        ctx = case(returned=_box(), reverse_charge=[_service()])
         found = _result(ctx, ReconciliationKind.REVERSE_CHARGE_LISTING_VS_RETURN)
         assert found.status is ReconciliationStatus.MATCHED
 
@@ -109,15 +124,98 @@ class TestTheListingAloneCannotSayTheBoxIsShort:
         assert found.notes and "deferred to the return" in found.notes[0]
 
     def test_unless_the_declarations_on_the_case_defer_nothing(self):
+        """Then nothing could account for an excess. The box against both
+        sources is drawn on that case, and it is the one that asks."""
         paid = declaration("221134", import_vat=D("1500"), expected_vat=D("1500"), customs_value=D("10000"))
         ctx = case(returned=_box(amount="400000.00"), reverse_charge=[_service()], declarations=[paid])
-        found = _result(ctx, ReconciliationKind.REVERSE_CHARGE_LISTING_VS_RETURN)
+        listing = _result(ctx, ReconciliationKind.REVERSE_CHARGE_LISTING_VS_RETURN)
+        assert listing.blocked.blocker is Blocker.SUPERSEDED
+        found = _result(ctx, ReconciliationKind.REVERSE_CHARGE_BOX_VS_SOURCES)
+        assert found.bridge.unexplained == D("113125.00")
         assert found.status is ReconciliationStatus.UNEXPLAINED
 
     def test_a_box_below_the_listing_is_always_a_question(self):
         ctx = case(returned=_box(amount="100000.00"), reverse_charge=[_service()])
         found = _result(ctx, ReconciliationKind.REVERSE_CHARGE_LISTING_VS_RETURN)
         assert found.status is ReconciliationStatus.UNEXPLAINED
+
+
+class TestTheDeferredGoodsAgainstTheBoxAlone:
+    """Rule 25: the deferred declarations against box 9, as the schedule writes it.
+
+    Where the services listing is on the case too, the box against both sources
+    asks rule 25's question with the services taken out, and this one stands
+    aside for it. Drawn beside it on the case that exposed it, this one's
+    difference was the goods' value less the services' - 253,972.53, a figure
+    that measures nothing - under a note reading as no question the shortfall the
+    wider comparison raised. Where the listing is not on the case, it is the
+    strongest test left and runs exactly as the schedule says.
+    """
+
+    def test_beside_the_listing_it_gives_way_to_the_box_against_both(self):
+        ctx = case(returned=_box(), reverse_charge=[_service()], declarations=[_deferred()])
+        found = _result(ctx, ReconciliationKind.IMPORTS_DEFERRED_VS_RETURN)
+        assert found.status is ReconciliationStatus.NOT_RUN
+        assert found.blocked.blocker is Blocker.SUPERSEDED
+        assert found.bridge is None
+
+    def test_and_the_box_against_both_still_asks_its_question(self):
+        ctx = case(returned=_box(amount="900000.00"), reverse_charge=[_service()], declarations=[_deferred()])
+        found = _result(ctx, ReconciliationKind.REVERSE_CHARGE_BOX_VS_SOURCES)
+        assert found.status is ReconciliationStatus.UNEXPLAINED
+        assert found.bridge.unexplained == D("72277.47")
+
+    def test_without_the_listing_the_return_above_the_declarations_is_the_question(self):
+        ctx = case(returned=_box(amount="900000.00"), declarations=[_deferred()])
+        found = _result(ctx, ReconciliationKind.IMPORTS_DEFERRED_VS_RETURN)
+        assert found.status is ReconciliationStatus.UNEXPLAINED
+
+    def test_and_the_other_way_is_not_one_as_the_schedule_says(self):
+        ctx = case(returned=_box(), declarations=[_deferred()])
+        found = _result(ctx, ReconciliationKind.IMPORTS_DEFERRED_VS_RETURN)
+        assert found.status is ReconciliationStatus.EXPLAINED
+        assert found.notes and "only where the return is higher" in found.notes[0]
+
+
+class TestThePartsSayWhatReplacedThem:
+    def test_nothing_gives_way_in_a_circle(self):
+        """Two comparisons standing aside for each other would both leave the
+        screen, and the case would lose the figure entirely."""
+        from app.rules.recon_catalogue import CATALOGUE
+
+        kinds = {spec.kind for spec in CATALOGUE}
+
+        def walk(kind, path=frozenset()):
+            assert kind in kinds, kind
+            assert kind not in path, f"{kind.value} gives way in a circle"
+            for wider in spec_for(kind).gives_way_to:
+                walk(wider, path | {kind})
+
+        for spec in CATALOGUE:
+            walk(spec.kind)
+
+    def test_a_part_replaced_by_a_part_names_the_whole(self):
+        """The value against both import boxes stands aside for the regimes, and
+        the deferred regime for the box against both of its sources: the record
+        names what is actually on the screen, not the comparison in between."""
+        ctx = case(returned=_box(), reverse_charge=[_service()], declarations=[_deferred()])
+        found = _result(ctx, ReconciliationKind.IMPORTS_VALUE_VS_RETURN)
+        assert found.blocked.blocker is Blocker.SUPERSEDED
+        says = found.blocked.says
+        assert spec_for(ReconciliationKind.REVERSE_CHARGE_BOX_VS_SOURCES).title in says
+        assert spec_for(ReconciliationKind.IMPORTS_DEFERRED_VS_RETURN).title not in says
+
+    def test_it_never_reads_as_a_side_that_was_not_stated(self):
+        ctx = case(returned=_box(), reverse_charge=[_service()], declarations=[_deferred()])
+        found = _result(ctx, ReconciliationKind.IMPORTS_VALUE_VS_RETURN)
+        assert "not stated" not in found.blocked.says
+
+    def test_nothing_gives_way_to_a_comparison_that_was_not_drawn(self):
+        """No declarations: the box against both cannot be drawn, so nothing
+        stands aside for it."""
+        ctx = case(returned=_box(), reverse_charge=[_service()])
+        superseded = [r.kind for r in run(ctx) if r.blocked and r.blocked.blocker is Blocker.SUPERSEDED]
+        assert superseded == []
 
 
 class TestTheTaxTheBoxOwes:
@@ -210,3 +308,68 @@ class TestThePositionIsKept:
         stored = {r.kind: r for r in session.added if isinstance(r, Reconciliation)}
         position = stored[ReconciliationKind.REVERSE_CHARGE_TAX_VS_RETURN].position
         assert [r["tax"] for r in position["rows"]] == ["43031.25", "81127.13"]
+
+
+class TestOneCauseIsOneIssue:
+    """Box 9's value short by the goods, and its tax short by their tax, are one cause.
+
+    Raised as two issues, the deferred goods' tax was counted in both: once as
+    the value they took out of the box, and again inside the tax the box did not
+    state. Which of the box's sources its value is made of is arithmetic, so the
+    tax on what it leaves out is attributed to that gap and the tax comparison
+    keeps only its own part - the tax due on what the box does declare.
+    """
+
+    def _ctx(self, **box):
+        return case(returned=_box(**box), reverse_charge=[_service()], declarations=[_deferred()])
+
+    def test_the_box_says_which_source_it_leaves_out(self):
+        found = _result(self._ctx(), ReconciliationKind.REVERSE_CHARGE_BOX_VS_SOURCES)
+        assert found.bridge.position["reading"] == (
+            "The box is the services on the reverse-charge listing to the riyal. "
+            "Not in it: the goods deferred to the return at the border, 540,847.53."
+        )
+
+    def test_the_tax_on_what_the_value_leaves_out_is_that_gap_again(self):
+        found = _result(self._ctx(), ReconciliationKind.REVERSE_CHARGE_TAX_VS_RETURN)
+        assert found.bridge.same_cause == {ReconciliationKind.REVERSE_CHARGE_BOX_VS_SOURCES: D("-81127.13")}
+        assert found.bridge.unexplained == D("-124158.38"), "the figure on the screen is still the whole"
+        reading = found.bridge.position["reading"]
+        assert "81,127.13 is the tax due on the goods deferred" in reading
+        assert "The other 43,031.25 is the box's own: 43,031.25 due on what it does declare" in reading
+
+    def test_nothing_is_attributed_where_no_single_combination_is_the_box(self):
+        ctx = self._ctx(amount="100000.00")
+        assert "reading" not in _result(ctx, ReconciliationKind.REVERSE_CHARGE_BOX_VS_SOURCES).bridge.position
+        assert _result(ctx, ReconciliationKind.REVERSE_CHARGE_TAX_VS_RETURN).bridge.same_cause == {}
+
+    def test_nor_where_the_box_holds_everything(self):
+        ctx = self._ctx(amount="827722.53", tax="124158.38")
+        assert "reading" not in _result(ctx, ReconciliationKind.REVERSE_CHARGE_BOX_VS_SOURCES).bridge.position
+        assert _result(ctx, ReconciliationKind.REVERSE_CHARGE_TAX_VS_RETURN).bridge.same_cause == {}
+
+    def test_one_issue_for_the_missing_goods_carrying_their_tax(self):
+        """The tax comparison's own part, 43,031.25, is below materiality on its
+        own and raises nothing; the screen still shows it, split, on the card."""
+        issues = consolidate_residuals(run(self._ctx()), raised=[], materiality=MaterialityPolicy())
+        codes = {issue.definition.code: issue for issue in issues}
+        assert set(codes) >= {"RECON-REVERSE_CHARGE_BOX_VS_SOURCES"}
+        assert "RECON-REVERSE_CHARGE_TAX_VS_RETURN" not in codes
+        goods = codes["RECON-REVERSE_CHARGE_BOX_VS_SOURCES"]
+        assert goods.amount_affected == D("540847.53")
+        assert any("puts 81,127.13 of its own difference down to this gap" in line for line in goods.evidence)
+
+    def test_the_tax_on_what_the_box_declares_is_its_own_issue_where_material(self):
+        ctx = case(
+            returned=_box(amount="1000000.00"),
+            reverse_charge=[_service(amount="1000000.00")],
+            declarations=[_deferred()],
+        )
+        issues = {
+            issue.definition.code: issue
+            for issue in consolidate_residuals(run(ctx), raised=[], materiality=MaterialityPolicy())
+        }
+        tax = issues["RECON-REVERSE_CHARGE_TAX_VS_RETURN"]
+        assert tax.amount_affected == D("150000.00")
+        assert any("Raised separately: 81,127.13 of it with" in line for line in tax.evidence)
+        assert issues["RECON-REVERSE_CHARGE_BOX_VS_SOURCES"].amount_affected == D("540847.53")

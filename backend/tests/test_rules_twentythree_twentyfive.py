@@ -349,6 +349,31 @@ class TestTheGraphIsTheShapeTheyMake:
     def test_agreement_reads_as_agreement(self):
         assert "agrees" in self.fork("0.00", "0.00").reading()
 
+    def test_a_part_that_agrees_has_no_direction(self):
+        """It was read as differing "in the same direction" as the part that
+        did, which said the whole population was out over a single part."""
+        reading = self.fork("0.00", "-540847.53").reading()
+        assert reading.startswith("Only one part differs - VAT deferred to the return.")
+        assert "same direction" not in reading
+
+    def test_the_deferred_part_draws_on_what_replaced_it(self):
+        """Where the box against both of its sources replaced the deferred
+        comparison, that is the deferred part's measure, and the comparison it
+        replaced has no figure of its own to draw."""
+        box = ReconciliationKind.REVERSE_CHARGE_BOX_VS_SOURCES
+        fork = splits_for(
+            ReconciliationSide.BORDER,
+            self.HELD,
+            {
+                PAID: Stored(PAID, ReconciliationStatus.MATCHED, Decimal("0.00")),
+                DEFERRED: Stored(DEFERRED, ReconciliationStatus.NOT_RUN, None, blocked_by="Replaced"),
+                box: Stored(box, ReconciliationStatus.UNEXPLAINED, Decimal("-540847.53")),
+            },
+        )[0]
+        deferred = dict(fork.parts)["VAT deferred to the return"]
+        assert deferred.kind is box
+        assert deferred.difference == Decimal("-540847.53")
+
     def test_a_part_that_could_not_be_drawn_stops_the_parts_being_read_together(self):
         """Two residuals only offset if both of them exist."""
         fork = splits_for(

@@ -62,6 +62,11 @@ class Blocker(StrEnum):
     #: anybody: the guide says so in terms, and a request sent because the
     #: engine is short of a feature wastes the taxpayer's time and the round.
     CAPABILITY = "CAPABILITY"
+    #: Nothing is in the way. Another comparison on the case puts the same
+    #: figure against more of what belongs beside it, and is drawn instead -
+    #: see :attr:`ReconSpec.gives_way_to`. Recorded so the round says why this
+    #: one has no figures, and never shown beside the one that replaced it.
+    SUPERSEDED = "SUPERSEDED"
 
 
 @dataclass(frozen=True, slots=True)
@@ -276,6 +281,18 @@ class ReconSpec:
     #: its size says how much is at stake, not whether it happened, so no
     #: tolerance stands between it and the screen.
     differs_as: ReconciliationStatus = ReconciliationStatus.UNEXPLAINED
+    #: The comparisons wherever drawn this one stands aside for: each puts the
+    #: same declared figure against everything this one reads and more.
+    #:
+    #: Box 9 is the case that needs it. It declares services bought from abroad
+    #: and goods whose tax the border deferred, so the box against either source
+    #: alone is half a comparison - and drawn beside the box against both, the
+    #: halves contradicted it. The services listing "matched" a box the
+    #: deferred goods were missing from, and the goods "differed" by a figure
+    #: that was their value less the services', which measures nothing. Where
+    #: the whole comparison cannot be drawn, the part is still the strongest
+    #: test the case supports, and it runs as before.
+    gives_way_to: tuple[ReconciliationKind, ...] = ()
     #: The comparisons whose figures this one is made of, where it is made of
     #: others: a net position is output tax less input tax, so its residual is
     #: their residuals again, combined. Such a residual is read beside its
@@ -556,6 +573,13 @@ _BORDER: tuple[ReconSpec, ...] = (
         ),
         unlocked_by=(DocumentKind.CUSTOMS_IMPORT, DocumentKind.VAT_RETURN),
         legal=("Art. 49",),
+        # Rule 25 as the schedule writes it, and the direction is the schedule's.
+        # Where the services listing is on the case too, the box against both
+        # sources asks the same question with the services taken out - and
+        # drawn beside it this one's difference was the goods' value less the
+        # services', which measures nothing, under a note reading the box's
+        # shortfall as no question while the wider comparison raised it.
+        gives_way_to=(ReconciliationKind.REVERSE_CHARGE_BOX_VS_SOURCES,),
     ),
     ReconSpec(
         kind=ReconciliationKind.IMPORTS_VALUE_VS_RETURN,
@@ -593,6 +617,13 @@ _BORDER: tuple[ReconSpec, ...] = (
         ),
         unlocked_by=(DocumentKind.CUSTOMS_IMPORT, DocumentKind.VAT_RETURN),
         legal=("Art. 49",),
+        # Drawn only where the regimes cannot be told apart. Where they can, the
+        # two regime comparisons say this and more, and the builder stands aside;
+        # declared here so the round records that rather than a missing side.
+        gives_way_to=(
+            ReconciliationKind.IMPORTS_PAID_VS_RETURN,
+            ReconciliationKind.IMPORTS_DEFERRED_VS_RETURN,
+        ),
     ),
     ReconSpec(
         kind=ReconciliationKind.EXPORTS_VS_RETURN,
@@ -1387,6 +1418,10 @@ _LISTINGS: tuple[ReconSpec, ...] = (
             "services; where the import declarations are on the case, the comparison of the box "
             "against everything that belongs in it says whether they account for the rest."
         ),
+        # Where the declarations are on the case too, the box against both says
+        # this and the rest. Drawn beside it, a listing that "matches" the box
+        # reads as box 9 being right while the deferred goods are missing from it.
+        gives_way_to=(ReconciliationKind.REVERSE_CHARGE_BOX_VS_SOURCES,),
     ),
     ReconSpec(
         kind=ReconciliationKind.REVERSE_CHARGE_BOX_VS_SOURCES,
@@ -1413,9 +1448,9 @@ _LISTINGS: tuple[ReconSpec, ...] = (
             "A declaration on which the border collected nothing for a reason other than deferral",
         ),
         next_step=(
-            "Find which source the difference sits in first: the listing and the deferred "
-            "declarations are each compared with the box beside this, and the one that disagrees "
-            "with it is where the difference is."
+            "Find which source the difference sits in first. The table under the figures says "
+            "what each source puts in the box, and where the box is one of them to the riyal it "
+            "says so: the other is what the box leaves out."
         ),
         request_if_unresolved=(
             "The import declarations deferred to the return in the period, and the listing of "

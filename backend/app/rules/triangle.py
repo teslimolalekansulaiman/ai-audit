@@ -160,6 +160,12 @@ class Leg:
     #: The comparison this edge is, where it is one of the catalogue's. The
     #: sales and purchase triangles predate the catalogue and leave it unset.
     kind: ReconciliationKind | None = None
+    #: Whether a difference on this edge is a question. False where the
+    #: comparison behind it concluded that the direction the figures fell in is
+    #: an ordinary one - a purchase register above the import declarations
+    #: holds what was bought at home - so the edge is drawn as a figure and not
+    #: as a difference somebody has to account for.
+    question: bool = True
 
     @property
     def drawn(self) -> bool:
@@ -181,6 +187,17 @@ class Leg:
         if not self.drawn or self.difference is None:
             return None
         return abs(self.difference) < NOISE
+
+    @property
+    def differs(self) -> bool:
+        """Whether this edge carries a difference somebody has to account for.
+
+        Not the same as not agreeing. An edge whose comparison concluded that
+        the direction it fell in is an ordinary one differs, and is not a
+        question - and counted as one it made a triangle with two agreeing
+        edges read as three sources that all disagree.
+        """
+        return self.agrees is False and self.question
 
 
 @dataclass(frozen=True, slots=True)
@@ -214,7 +231,7 @@ class Triangle:
         if len(drawn) != len(self.legs):
             return None
 
-        disagreeing = [leg for leg in drawn if leg.agrees is False]
+        disagreeing = [leg for leg in drawn if leg.differs]
         if len(disagreeing) != 2:
             return None
 
@@ -234,17 +251,17 @@ class Triangle:
         """
         unusable = [source for source in self.sources if source.unusable]
         if unusable:
-            names = ", ".join(source.label.lower() for source in unusable)
+            names = ", ".join(in_a_sentence(source.label) for source in unusable)
             drawn = sum(1 for leg in self.legs if leg.drawn)
             return (
-                f"Every source this needs is attached. {names.capitalize()} cannot be read yet, "
-                f"so {drawn} of {len(self.legs)} comparisons could be drawn. No document would "
-                f"change that."
+                f"Every source this needs is attached. {names[:1].upper()}{names[1:]} cannot be "
+                f"read yet, so {drawn} of {len(self.legs)} comparisons could be drawn. No document "
+                f"would change that."
             )
 
         missing = [source for source in self.sources if source.absent]
         if missing:
-            names = ", ".join(source.label.lower() for source in missing)
+            names = ", ".join(in_a_sentence(source.label) for source in missing)
             here = len(self.sources) - len(missing)
             drawn = sum(1 for leg in self.legs if leg.drawn)
             return (
@@ -262,8 +279,26 @@ class Triangle:
                 f"other. That is what points at where the error is, and it is the conclusion no "
                 f"pair of two-way comparisons can reach."
             )
-        if all(leg.agrees for leg in self.legs if leg.drawn):
+        drawn = [leg for leg in self.legs if leg.drawn]
+        if all(leg.agrees for leg in drawn):
             return "All three sources agree, which is the strongest clean result available here."
+        differing = [leg for leg in drawn if leg.differs]
+        if not differing:
+            ordinary = sum(1 for leg in drawn if not leg.agrees)
+            return (
+                f"No pair of the three differs in a way that is a question: {len(drawn) - ordinary} "
+                f"agree, and {ordinary} {'differs' if ordinary == 1 else 'differ'} only in the "
+                f"direction that is not one, as stated under {'it' if ordinary == 1 else 'each'}."
+            )
+        if len(differing) == 1:
+            # Two-way comparisons of different things need not be transitive,
+            # so one pair can differ while the other two agree. That is one
+            # question, not three sources at odds with each other.
+            return (
+                f"One pair differs - {in_a_sentence(differing[0].label)} - "
+                "and the others do not. A difference between two sources cannot say which of "
+                "them is wrong."
+            )
         return (
             "All three sources differ from one another, so no single one of them can be treated "
             "as the reference. Each pair is a separate question."
@@ -462,9 +497,22 @@ def _as_date(value: object) -> date | None:
     return None
 
 
+def in_a_sentence(label: str) -> str:
+    """A label as it reads inside a sentence: its first letter lowered, nothing else.
+
+    Lowering the whole of it turned "The VAT return" into "the vat return" on
+    every edge that named the return. And a label that opens on an acronym
+    keeps it: "VAT deferred to the return" is not "vAT deferred".
+    """
+    first = label.split(" ", 1)[0]
+    if len(first) > 1 and first.isupper():
+        return label
+    return label[:1].lower() + label[1:]
+
+
 def _leg(left: Source, right: Source) -> Leg:
     meaning = EDGE_MEANING[(left.key, right.key)]
-    label = f"{left.label} against {right.label.lower()}"
+    label = f"{left.label} against {in_a_sentence(right.label)}"
 
     unavailable = [source for source in (left, right) if not source.available]
     if unavailable:

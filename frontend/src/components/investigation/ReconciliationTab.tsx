@@ -697,11 +697,16 @@ function Level({ caseId, round, entry }: {
     },
     {
       name: 'unexplained',
-      label: overlap ? 'On more than one file' : 'Unexplained',
+      // A difference the comparison does not ask about is a figure, and named
+      // as one. "Unexplained - what is left to account for" above a note saying
+      // it is not a question read as 184.8m to account for.
+      label: overlap ? 'On more than one file' : notAQuestion ? 'Difference' : 'Unexplained',
       value: entry.unexplained,
       source: overlap
         ? 'Which of the four readings it is, is not established'
-        : 'What is left to account for',
+        : notAQuestion
+          ? 'Not a question in this direction - see below'
+          : 'What is left to account for',
     },
   ]
   const last = steps.length - 1
@@ -842,26 +847,31 @@ function Level({ caseId, round, entry }: {
       {/* A difference the file cannot close is one the taxpayer may be able to
           explain, and until now this screen could state the residual and offer
           nothing to do about it. The ask joins the case's one pending request
-          rather than starting a letter of its own. */}
-      <div className="mt-3 border-t border-slate-200 pt-3">
-        <AskTaxpayer
-          caseId={caseId}
-          /* The label alone. It used to lead with `entry.kind`, which is this
-             platform's own enum - so a request about revenue in the books went
-             out opening "BOOKS_REVENUE - ", a word that means nothing to the
-             person being asked and tells them only that it was generated. */
-          subject={entry.label}
-          /* Which accounts the comparison was drawn from, so the request names
-             them instead of leaving the taxpayer to work out which four of
-             their revenue accounts this is about. */
-          references={entry.references}
-          /* The catalogue's own words on what would settle it - the same text
-             the panel prints under "If it stays open, ask for". Without it the
-             draft had the comparison's name and nothing on what to ask. */
-          remediation={entry.guidance.requestIfUnresolved}
-          unsettled={entry.restedOn.length > 0}
-        />
-      </div>
+          rather than starting a letter of its own. Only where there is
+          something to ask: a comparison that agrees, or whose difference fell
+          the way it says is not a question, was offering to write to the
+          taxpayer about nothing. */}
+      {!reconciled ? (
+        <div className="mt-3 border-t border-slate-200 pt-3">
+          <AskTaxpayer
+            caseId={caseId}
+            /* The label alone. It used to lead with `entry.kind`, which is this
+               platform's own enum - so a request about revenue in the books went
+               out opening "BOOKS_REVENUE - ", a word that means nothing to the
+               person being asked and tells them only that it was generated. */
+            subject={entry.label}
+            /* Which accounts the comparison was drawn from, so the request names
+               them instead of leaving the taxpayer to work out which four of
+               their revenue accounts this is about. */
+            references={entry.references}
+            /* The catalogue's own words on what would settle it - the same text
+               the panel prints under "If it stays open, ask for". Without it the
+               draft had the comparison's name and nothing on what to ask. */
+            remediation={entry.guidance.requestIfUnresolved}
+            unsettled={entry.restedOn.length > 0}
+          />
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -921,6 +931,11 @@ function Position({ position }: { position: ReconPosition }) {
           </tbody>
         </table>
       </div>
+      {/* What the rows say together, where arithmetic alone says it: the box is
+          one of its sources to the riyal, so the other is what it leaves out. */}
+      {position.reading ? (
+        <p className="mt-2 text-xs leading-relaxed text-slate-700">{position.reading}</p>
+      ) : null}
       {position.purchases?.length ? (
         <OverlapPurchases purchases={position.purchases} more={position.more ?? 0} />
       ) : null}

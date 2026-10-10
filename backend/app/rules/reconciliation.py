@@ -22,7 +22,8 @@ from ..investigation.enums import (
     Severity,
 )
 from .alignment import Partition
-from .recon_catalogue import Asks
+from .period import outside as period_outside
+from .recon_catalogue import Asks, Blocker
 from .registry import ExceptionRecord, RuleContext, RuleOutcome, RuleSpec, not_run, passed, rule
 
 SALES_PAIR = frozenset({DatasetKind.VAT_RETURN, DatasetKind.SALES_REGISTER})
@@ -100,6 +101,18 @@ class Bridge:
     #: only on a bridge that states no figure; a declined check names what
     #: stopped it rather than leaving the auditor to guess.
     withheld: str = ""
+    #: Which kind of obstacle that is, where it is not a document the taxpayer
+    #: has. A case period no document falls in is the auditor's to settle, and
+    #: reported as missing evidence it would read as a letter to write.
+    withheld_as: Blocker | None = None
+    #: How much of this residual is another comparison's gap, by that
+    #: comparison, signed as the residual is. Never subtracted from the figure
+    #: on the screen - it is still the difference this comparison measured -
+    #: and never an explanation. What it changes is how many issues the case
+    #: carries: box 9's tax falling short by the tax on goods its value leaves
+    #: out is the box's missing goods again, and one cause raised twice is the
+    #: same figure counted twice in front of an auditor.
+    same_cause: dict[ReconciliationKind, Decimal] = field(default_factory=dict)
 
     @property
     def band(self) -> tuple[Decimal, Decimal] | None:
@@ -534,6 +547,10 @@ def dated_outside_the_period(
     reduces the item rather than adding to it.
     """
     if ctx.period_from is None or ctx.period_to is None:
+        return
+    # A period no document on the case falls in makes every line "outside" it,
+    # and whatever that item explained would be explained by the wrong period.
+    if period_outside(ctx):
         return
     before = bridge.unexplained
     if before is None or ctx.tolerance.within_aggregate(before):

@@ -738,6 +738,9 @@ export interface ReconPosition {
   purchases?: OverlapPurchase[]
   /** How many more there are than the list names. */
   more?: number
+  /** What the rows say together, where arithmetic alone says it - the box is
+   *  one of its sources to the riyal, so the other is what it leaves out. */
+  reading?: string
 }
 export interface Reconciliation {
   kind: string; label: string; declared: string | null; reconstructed: string | null
@@ -878,6 +881,16 @@ export interface ReconciliationLeg {
    *  An upload answers `blocked` and answers nothing here. */
   held: string
   kind: string | null
+  /** Whether the two sources agree within tolerance; null where the edge was
+   *  not drawn. Stated by the engine rather than worked out here, because the
+   *  edge's meaning is written for a disagreement and was printed under edges
+   *  that agreed. */
+  agrees: boolean | null
+  /** Whether a difference on this edge is a question at all. False where the
+   *  comparison concluded that the direction it fell in is an ordinary one -
+   *  a purchase register above the import declarations holds what was bought
+   *  at home. */
+  question: boolean
 }
 
 /**

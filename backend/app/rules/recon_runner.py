@@ -384,7 +384,49 @@ def run(ctx: RuleContext, specs: tuple[ReconSpec, ...] = CATALOGUE) -> list[Resu
         result = _attempt(ctx, spec)
         result.rested_on = ctx.unsettled.trusted()
         results.append(result)
-    return results
+    return _giving_way(results)
+
+
+def _giving_way(results: list[Result]) -> list[Result]:
+    """Each comparison that a wider one on the case replaces, recorded as that.
+
+    Decided on what was drawn, after everything has been attempted, because the
+    test is whether the wider comparison actually stated both of its figures on
+    this case - not whether its documents are here. Where it could not, the
+    narrower one is the strongest test left and stands as it was drawn.
+    """
+    drawn = {result.kind: result for result in results if result.ran}
+
+    def replacing(kind: ReconciliationKind, seen: frozenset = frozenset()) -> list[ReconSpec]:
+        # Followed to the comparison actually on the screen: a part replaced by
+        # a part that is itself replaced names the whole, not the middle.
+        spec = drawn[kind].spec
+        wider = [other for other in spec.gives_way_to if other in drawn and other not in seen]
+        if not wider:
+            return [spec]
+        return [found for other in wider for found in replacing(other, seen | {kind})]
+
+    settled: list[Result] = []
+    for result in results:
+        wider = [kind for kind in result.spec.gives_way_to if kind in drawn]
+        if not wider:
+            settled.append(result)
+            continue
+        named = list(dict.fromkeys(spec.title for kind in wider for spec in replacing(kind)))
+        settled.append(
+            Result(
+                spec=result.spec,
+                status=ReconciliationStatus.NOT_RUN,
+                blocked=Blocked(
+                    blocker=Blocker.SUPERSEDED,
+                    says=(
+                        f"Not drawn on its own: {'; '.join(named)} puts the same figure against "
+                        "this and the rest of what belongs beside it, and is drawn instead."
+                    ),
+                ),
+            )
+        )
+    return settled
 
 
 def _attempt(ctx: RuleContext, spec: ReconSpec) -> Result:
@@ -451,7 +493,9 @@ def _attempt(ctx: RuleContext, spec: ReconSpec) -> Result:
             status=ReconciliationStatus.NOT_RUN,
             bridge=bridge,
             blocked=Blocked(
-                blocker=Blocker.EVIDENCE,
+                blocker=(
+                    bridge.withheld_as if bridge is not None and bridge.withheld_as else Blocker.EVIDENCE
+                ),
                 says=(bridge.withheld if bridge is not None and bridge.withheld else "")
                 or (
                     "One side of this comparison is not stated on the documents held, so "

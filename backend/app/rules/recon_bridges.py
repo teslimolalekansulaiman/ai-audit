@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from decimal import Decimal
+from itertools import combinations
 
 from ..domain.accounts import AccountRole
 from ..domain.money import ZERO, expected_vat, quantise, standard_rate_on
@@ -40,8 +41,9 @@ from ..investigation.receipts import fingerprint
 from .alignment import Partition, partition, quantity_key
 from .import_regime import ImportRegime, import_regime
 from .overlap import ON_THE_DATE_AND_AMOUNT, ON_THE_INVOICE, Overlap, Overlapping, Sighting, overlap
+from .period import outside as period_outside
 from .populations import Treatment
-from .recon_catalogue import Asks
+from .recon_catalogue import Asks, Blocker
 from .recon_runner import builds
 from .reconciliation import (
     Bridge,
@@ -1656,6 +1658,23 @@ def out_of_period_purchases(ctx: RuleContext) -> Bridge | None:
     dated = [row for row in purchases.rows if row.invoice_date is not None]
     if not dated:
         return None
+    # The answer DATA-011 gives, for the reason it gives it. Against a period
+    # no document on the case falls in, every line is dated outside it, and
+    # this card put the register's whole input tax on the screen as a figure
+    # nothing explained - a property of how the case was opened, reported as
+    # one of the taxpayer's.
+    stray = period_outside(ctx)
+    if stray:
+        return Bridge(
+            kind=ReconciliationKind.OUT_OF_PERIOD_PURCHASES,
+            label="Input tax on invoices dated outside the period",
+            declared=None,
+            reconstructed=None,
+            declared_source="",
+            reconstructed_source="",
+            withheld=f"Dates are not judged against the case period here. {stray}",
+            withheld_as=Blocker.MAPPING,
+        )
     outside = [row for row in dated if not (ctx.period_from <= row.invoice_date <= ctx.period_to)]
     return Bridge(
         kind=ReconciliationKind.OUT_OF_PERIOD_PURCHASES,
@@ -2081,6 +2100,44 @@ def _stated(figure: Decimal | None) -> str:
     return "" if figure is None else str(figure)
 
 
+def _made_of(
+    declared: Decimal | None, sources: list[tuple[str, Decimal]], ctx: RuleContext
+) -> tuple[tuple[int, ...], tuple[int, ...]] | None:
+    """Which of a box's sources its declared figure is, where exactly one combination is.
+
+    Arithmetic and nothing else. The box is put against the sum of every
+    combination of its sources, and only where a single combination meets it
+    within tolerance does that say anything: the box is those sources, and the
+    rest are what it leaves out. Where none meets it there is nothing to
+    attribute, and where several do - a source stating nothing fits both in and
+    out - choosing one would be a guess. Returns the positions held and left out.
+    """
+    if declared is None:
+        return None
+    fits = [
+        chosen
+        for size in range(len(sources) + 1)
+        for chosen in combinations(range(len(sources)), size)
+        if ctx.tolerance.within_aggregate(declared - sum((sources[i][1] for i in chosen), ZERO))
+    ]
+    if len(fits) != 1:
+        return None
+    held = fits[0]
+    return held, tuple(i for i in range(len(sources)) if i not in held)
+
+
+def _box_nine_sources(listing: RegisterView, deferred_value: Decimal) -> list[tuple[str, Decimal]]:
+    """What belongs in box 9, by name and value, in the order both comparisons read it."""
+    return [
+        ("the services on the reverse-charge listing", listing.total_amount),
+        ("the goods deferred to the return at the border", deferred_value),
+    ]
+
+
+def _joined(names: list[str]) -> str:
+    return " and ".join(names)
+
+
 @builds(ReconciliationKind.REVERSE_CHARGE_BOX_VS_SOURCES)
 def reverse_charge_box_vs_sources(ctx: RuleContext) -> Bridge | None:
     """Box 9 against the services listing and the deferred declarations together.
@@ -2143,6 +2200,20 @@ def reverse_charge_box_vs_sources(ctx: RuleContext) -> Bridge | None:
                 "Import register, duty column",
             )
         )
+    # Where the box is some of its sources to the riyal, which one it left out
+    # is arithmetic, and it is the sentence an auditor would otherwise work out
+    # from the table by hand.
+    sources = _box_nine_sources(listing, deferred.value)
+    found = _made_of(bridge.declared, sources, ctx)
+    if found is not None and found[1]:
+        held, left_out = found
+        missing = _joined([f"{sources[i][0]}, {sources[i][1]:,}" for i in left_out])
+        if held:
+            bridge.position["reading"] = (
+                f"The box is {_joined([sources[i][0] for i in held])} to the riyal. Not in it: {missing}."
+            )
+        else:
+            bridge.position["reading"] = f"The box declares none of what belongs in it: {missing}."
     return bridge
 
 
@@ -2224,7 +2295,49 @@ def reverse_charge_tax_vs_return(ctx: RuleContext) -> Bridge | None:
     # question too: nothing else belongs in it.
     if goods is not None:
         bridge.asks = Asks.EITHER_WAY
+        _attribute_to_the_value(ctx, bridge, listing, services.tax, goods.tax)
     return bridge
+
+
+def _attribute_to_the_value(
+    ctx: RuleContext, bridge: Bridge, listing: RegisterView, services_tax: Decimal, goods_tax: Decimal
+) -> None:
+    """The part of the tax gap that is the value gap again.
+
+    Where the box's value is some of its sources to the riyal, the tax due on
+    the sources it leaves out is missing from the tax because those sources are
+    missing from the box - one cause, already raised by the box against
+    everything that belongs in it. What is left is the box's own: the tax due on
+    what it does declare, against the tax it states. Attributed, never
+    subtracted, so the figure on the screen is still the whole difference.
+    """
+    imports = ctx.imports()
+    regimes = _regimes(imports) if imports is not None else None
+    residual = bridge.unexplained
+    if regimes is None or residual is None:
+        return
+    found = _made_of(
+        ctx.vat_return().amount("imports_reverse_charge"), _box_nine_sources(listing, regimes[1].value), ctx
+    )
+    if found is None or not found[1]:
+        return
+    held, left_out = found
+    taxes = (services_tax, goods_tax)
+    names = [name for name, _ in _box_nine_sources(listing, regimes[1].value)]
+    elsewhere = quantise(sum((taxes[i] for i in left_out), ZERO))
+    if not elsewhere:
+        return
+    # Signed as the residual is: tax missing from the box makes it negative.
+    bridge.same_cause[ReconciliationKind.REVERSE_CHARGE_BOX_VS_SOURCES] = -elsewhere
+    own = quantise(residual + elsewhere)
+    owed = quantise(sum((taxes[i] for i in held), ZERO))
+    declared = bridge.declared if bridge.declared is not None else ZERO
+    bridge.position["reading"] = (
+        f"Of the {abs(residual):,} difference, {elsewhere:,} is the tax due on "
+        f"{_joined([names[i] for i in left_out])}, which the box's value leaves out - the gap the box "
+        f"against everything that belongs in it measures. The other {abs(own):,} is the box's own: "
+        f"{owed:,} due on what it does declare, against the {declared:,} it states."
+    )
 
 
 @builds(ReconciliationKind.TAXPAYER_IMPORTS_VS_PURCHASES)

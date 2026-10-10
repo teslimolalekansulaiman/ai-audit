@@ -27,10 +27,11 @@ from ..domain.money import MaterialityPolicy, quantise
 from ..domain.spreadsheet import SpreadsheetError, checksum, inspect_workbook
 from ..ingest.mapper import Mapping
 from ..models import AuditCase, CaseDocument, Taxpayer
+from ..rules import recon_bridges  # noqa: F401 - registers the builders this screen asks after
 from ..rules.coverage import DocumentCoverage
 from ..rules.profile import qualifies_for
 from ..rules.recon_catalogue import CATALOGUE, Blocker, spec_for
-from ..rules.recon_runner import missing_documents, unmet
+from ..rules.recon_runner import builder_for, missing_documents, unmet
 from ..rules.recon_runner import run as run_reconciliations
 from ..rules.registry import RuleContext, get_rule
 from ..rules.rulebook import Phase, Rulebook, fault_of, rulebook
@@ -1099,7 +1100,7 @@ async def reconciliation_view(
         if absent:
             waiting[entry.kind] = absent
 
-    shown = [entry for entry in entries if entry.kind not in waiting]
+    shown = [entry for entry in entries if entry.kind not in waiting and _on_a_side(entry)]
 
     # What the next round would conclude, on the readings agreed since this one.
     _mark_what_a_round_would_change(entries, ctx, await pending_round.agreed_since(session, case_id, round_))
@@ -1114,12 +1115,13 @@ async def reconciliation_view(
             status=entry.status,
             unexplained=entry.unexplained,
             blocked_by=entry.blocked_by or "",
+            note=entry.note or "",
         )
         for entry in entries
     }
     attached = set(ctx.datasets)
 
-    sides = _sides(shown)
+    sides = _sides(shown, waiting)
     case = await session.get(AuditCase, case_id)
     for side in sides:
         # Sales and purchases keep the e-invoice triangle, which computes its
@@ -1160,6 +1162,18 @@ async def reconciliation_view(
         unlocks=_unlocks(waiting),
         causes=_causes(ctx, shown),
     )
+
+
+def _on_a_side(entry: S.ReconciliationOut) -> bool:
+    """Whether a stored comparison belongs on the screen at all.
+
+    Two never do. A comparison a wider one replaced on this case is that one's
+    part, and drawn beside it the part contradicted the whole. And one the
+    platform has no builder for says nothing about this taxpayer: it is our
+    backlog, and on a case it read as a check that had been held - or asked for
+    readings that would unlock nothing.
+    """
+    return entry.blocker != Blocker.SUPERSEDED.value and builder_for(entry.kind) is not None
 
 
 def _mark_what_a_round_would_change(entries: list[S.ReconciliationOut], ctx, agreed_since: int) -> None:
@@ -1377,6 +1391,8 @@ def _leg_out(leg) -> S.LegOut:
         blocked=leg.blocked,
         held=leg.held,
         kind=leg.kind,
+        agrees=leg.agrees,
+        question=leg.question,
     )
 
 
@@ -1620,14 +1636,22 @@ _BRIDGE_LABELS: dict[ReconciliationKind, str] = {
 _NOISE = Decimal("1.00")
 
 
-def _sides(entries: list[S.ReconciliationOut]) -> list[S.ReconciliationSideOut]:
+def _sides(
+    entries: list[S.ReconciliationOut],
+    waiting: dict[ReconciliationKind, tuple[DocumentKind, ...]] | None = None,
+) -> list[S.ReconciliationSideOut]:
     """The bridges grouped into the two halves of the return, and the net.
 
     Ordered so the money comes first. The net position is the only figure here
     that is tax rather than a subtotal, and reading it before the workings is
     the difference between "four numbers disagree" and "the return understates
     by this much".
+
+    ``waiting`` is what this screen does not place on a side because it waits
+    on a document the case does not hold. Each side's sentence counts its own,
+    so it never says every document it needs is here when one is not.
     """
+    waiting = waiting or {}
     grouped: dict[ReconciliationSide, list[S.ReconciliationOut]] = {}
     for entry in entries:
         side = RECONCILIATION_SIDES.get(entry.kind)
@@ -1647,7 +1671,12 @@ def _sides(entries: list[S.ReconciliationOut]) -> list[S.ReconciliationSideOut]:
             S.ReconciliationSideOut(
                 side=side,
                 label=_SIDE_LABELS[side],
-                reading=_reading(side, found) + _overlap_tail(found),
+                reading=_reading(
+                    side,
+                    found,
+                    waiting=sum(1 for kind in waiting if RECONCILIATION_SIDES.get(kind) is side),
+                )
+                + _overlap_tail(found),
                 verdict=_verdict(side, found),
                 unexplained_vat=_headline(side, found),
                 entries=found,
@@ -1886,7 +1915,7 @@ def _net_reading(sides: list[S.ReconciliationSideOut]) -> str:
     return "The return " + " and ".join(parts) + "." + tail
 
 
-def _reading(side: ReconciliationSide, entries: list[S.ReconciliationOut]) -> str:
+def _reading(side: ReconciliationSide, entries: list[S.ReconciliationOut], *, waiting: int = 0) -> str:
     """What the base and the tax jointly say, which neither says alone.
 
     The whole reason for putting them on one panel. A base that differs while
@@ -1914,15 +1943,22 @@ def _reading(side: ReconciliationSide, entries: list[S.ReconciliationOut]) -> st
         )
 
     if side not in _PAIRED_SIDES:
-        return _one_level_reading(entries)
+        return _one_level_reading(entries, waiting=waiting)
 
+    # The diagnosis reads two comparisons. A side carrying more says what the
+    # rest found as well: "the total and the VAT on it both agree" above three
+    # comparisons on the same side that each left a residual read as a side
+    # with nothing on it.
+    rest = _residual_tail([e for e in entries if e is not base and e is not tax])
     if base is None or tax is None or base.unexplained is None or tax.unexplained is None:
         # A side that is a consideration and the tax on it, missing one of the
         # two. Not the same as a side that was never a pair: here the reader is
         # owed the fact that the diagnosis they usually get is unavailable.
         return (
             "Only one of the two levels could be reconciled, so neither explains the other."
+            + rest
             + _undrawn_tail(entries)
+            + _waiting_tail(waiting)
         )
 
     base_differs = abs(base.unexplained) >= _NOISE
@@ -1951,10 +1987,10 @@ def _reading(side: ReconciliationSide, entries: list[S.ReconciliationOut]) -> st
     # The diagnosis speaks for two comparisons. A side now carries up to five,
     # and the ones that could not be drawn have to be counted somewhere or the
     # sentence describes the side while omitting most of it.
-    return diagnosis + _undrawn_tail(entries)
+    return diagnosis + rest + _undrawn_tail(entries) + _waiting_tail(waiting)
 
 
-def _one_level_reading(entries: list[S.ReconciliationOut]) -> str:
+def _one_level_reading(entries: list[S.ReconciliationOut], *, waiting: int = 0) -> str:
     """What a side says when it is not a consideration-and-tax pair.
 
     The border, the books and cash each compare several things that are not two
@@ -1962,33 +1998,87 @@ def _one_level_reading(entries: list[S.ReconciliationOut]) -> str:
     auditor needs instead is plainer: how many of this side's comparisons could
     be drawn, how many of those left a residual, and - the part that must never
     be silent - how many could not be drawn and why.
+
+    Nothing here asserts what it has not counted. It used to open "every
+    document this side needs is attached ... no upload would clear it" whenever
+    nothing on the side was drawn, beside a picture of the side whose missing
+    sales register would have drawn two of its edges.
     """
     drawn = [e for e in entries if e.unexplained is not None]
-    held = [e for e in entries if e.status is ReconciliationStatus.NOT_COMPARABLE]
 
     if not drawn:
-        if held:
-            return (
-                f"Every document this side needs is attached and none of its "
-                f"{len(entries)} comparisons could be drawn. What is in the way is below each "
-                f"of them, and no upload would clear it."
-            )
-        return (
-            "Nothing on this side could be compared. Each comparison says below it which side "
-            "of it was not stated."
+        lead = (
+            f"None of the {len(entries)} comparisons on this side could be drawn. What holds each "
+            "is stated below it."
+            if len(entries) > 1
+            else "The one comparison on this side could not be drawn. What holds it is stated below it."
         )
+        return lead + _waiting_tail(waiting)
 
-    open_ones = [e for e in drawn if e.unexplained is not None and abs(e.unexplained) >= _NOISE]
-    if not open_ones:
+    open_ones = [e for e in drawn if _asks(e)]
+    ordinary = [e for e in drawn if _ordinary(e)]
+    if open_ones:
+        lead = f"{len(open_ones)} of the {len(drawn)} comparisons drawn on this side leave a residual."
+    elif ordinary:
+        lead = (
+            f"None of the {len(drawn)} comparisons drawn on this side leaves a residual to ask about."
+            if len(drawn) > 1
+            else "The one comparison drawn on this side leaves no residual to ask about."
+        )
+    else:
         lead = (
             f"All {len(drawn)} comparisons drawn on this side meet within tolerance."
             if len(drawn) > 1
             else "The one comparison drawn on this side meets within tolerance."
         )
-    else:
-        lead = f"{len(open_ones)} of the {len(drawn)} comparisons drawn on this side leave a residual."
+    if ordinary:
+        lead += (
+            f" {len(ordinary)} {'differs' if len(ordinary) == 1 else 'differ'} only in the direction "
+            f"that is not a question, as stated under {'it' if len(ordinary) == 1 else 'each'}."
+        )
+    return lead + _undrawn_tail(entries) + _waiting_tail(waiting)
 
-    return lead + _undrawn_tail(entries)
+
+def _asks(entry: S.ReconciliationOut) -> bool:
+    """Whether this comparison left a residual somebody has to account for."""
+    return (
+        entry.status is ReconciliationStatus.UNEXPLAINED
+        and entry.unexplained is not None
+        and abs(entry.unexplained) >= _NOISE
+    )
+
+
+def _ordinary(entry: S.ReconciliationOut) -> bool:
+    """Whether its residual fell the way the comparison says is not a question.
+
+    The comparison concludes one way only and the figures fell the other: a
+    purchase register above the import declarations holds what was bought at
+    home. A figure, said as one, and never counted as a residual to work.
+    """
+    return (
+        entry.status is ReconciliationStatus.EXPLAINED
+        and bool(entry.note)
+        and entry.unexplained is not None
+        and abs(entry.unexplained) >= _NOISE
+    )
+
+
+def _residual_tail(entries: list[S.ReconciliationOut]) -> str:
+    """The other comparisons on a side that left a residual, named."""
+    open_ones = [entry for entry in entries if _asks(entry)]
+    if not open_ones:
+        return ""
+    named = "; ".join(entry.label for entry in open_ones)
+    if len(open_ones) == 1:
+        return f" 1 more comparison on this side leaves a residual: {named}."
+    return f" {len(open_ones)} more comparisons on this side leave a residual: {named}."
+
+
+def _waiting_tail(waiting: int) -> str:
+    """How many of this side's comparisons wait on a document the case does not hold."""
+    if not waiting:
+        return ""
+    return f" {waiting} more {'waits' if waiting == 1 else 'wait'} on a document this case does not hold."
 
 
 def _overlap_tail(entries: list[S.ReconciliationOut]) -> str:
@@ -2015,15 +2105,29 @@ def _undrawn_tail(entries: list[S.ReconciliationOut]) -> str:
     "the consideration and the tax both agree" has no way to know that three
     further comparisons on the same evidence never ran.
     """
-    held = [e for e in entries if e.status is ReconciliationStatus.NOT_COMPARABLE]
-    stalled = [
-        e for e in entries if e.unexplained is None and e.status is not ReconciliationStatus.NOT_COMPARABLE
+    # Held is what stands in the way, whichever status carried it: a period
+    # card declining for a case period no document falls in is held for
+    # something the auditor settles, and "had nothing on one side to compare
+    # against" would send them looking for a figure that is there.
+    held = [
+        e
+        for e in entries
+        if e.status is ReconciliationStatus.NOT_COMPARABLE
+        or (e.unexplained is None and e.blocker in (Blocker.MAPPING.value, Blocker.CAPABILITY.value))
     ]
+    holding = {id(e) for e in held}
+    stalled = [e for e in entries if e.unexplained is None and id(e) not in holding]
+    said = ""
+    # Both, where both are there. Counting only the held ones said "1 more
+    # could not be drawn" above two cards that had not been.
     if held:
-        return f" {len(held)} more could not be drawn at all, for the reason stated on each."
+        said += (
+            f" {len(held)} more could not be drawn, for the reason stated on "
+            f"{'it' if len(held) == 1 else 'each'}."
+        )
     if stalled:
-        return f" {len(stalled)} more had nothing on one side to compare against."
-    return ""
+        said += f" {len(stalled)} more had nothing on one side to compare against."
+    return said
 
 
 # ------------------------------------------------------- tab 4: audit flags

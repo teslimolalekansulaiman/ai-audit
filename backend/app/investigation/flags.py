@@ -15,7 +15,7 @@ from decimal import Decimal
 
 from ..domain.documents import DocumentKind
 from ..domain.money import MaterialityPolicy, quantise
-from ..rules.recon_catalogue import CATALOGUE, ReconSpec
+from ..rules.recon_catalogue import CATALOGUE, ReconSpec, spec_for
 from ..rules.registry import ExecutedRule
 from .enums import (
     SEVERITY_ORDER,
@@ -351,9 +351,9 @@ FLAG_DEFINITIONS: tuple[FlagDefinition, ...] = (
         title="Imports whose input tax Article 50 may block",
         base_severity=Severity.MEDIUM,
         contributing_rules=("IMP-BLK-001",),
-        observation="The import declarations carry goods whose description engages Article 50, on "
-        "both regimes: declarations cleared with VAT paid at the border and declarations cleared "
-        "with it deferred.",
+        observation="The import declarations carry goods whose description may fall under Article "
+        "50, on both regimes: declarations cleared with VAT paid at the border and declarations "
+        "cleared with it deferred.",
         why_flagged="Each distinct description was read against Article 50 and the auditor settled "
         "what it meant. Where the article reaches the goods, the tax charged at the border is not "
         "recoverable however it was cleared - so if these declarations are what they say and their "
@@ -997,7 +997,7 @@ def consolidate_residuals(
         if figure is not None
     ]
 
-    material: list[tuple[FlagDefinition, Decimal, object]] = []
+    candidates: dict[ReconciliationKind, tuple[FlagDefinition, Decimal, object]] = {}
     for result in results:
         definition = by_kind.get(result.kind)
         bridge = getattr(result, "bridge", None)
@@ -1006,9 +1006,22 @@ def consolidate_residuals(
         residual = bridge.unexplained
         if residual is None or not materiality.is_material(abs(residual)):
             continue
-        if any(abs(abs(residual) - figure) <= SAME_FIGURE for figure in taken):
+        candidates[result.kind] = (definition, residual, result)
+
+    material: list[tuple[FlagDefinition, Decimal, object]] = []
+    for definition, residual, result in candidates.values():
+        # Part of this residual is another comparison's gap, where that one is
+        # raised too: box 9's tax short by the tax on goods its value leaves
+        # out is the missing goods again. The issue is this comparison's own
+        # part; the screen still shows the whole difference it measured.
+        own = residual - sum(
+            (share for kind, share in _same_cause(result).items() if kind in candidates), Decimal(0)
+        )
+        if not materiality.is_material(abs(own)):
             continue
-        material.append((definition, abs(residual), result))
+        if any(abs(abs(own) - figure) <= SAME_FIGURE for figure in taken):
+            continue
+        material.append((definition, abs(own), result))
 
     found: list[ConsolidatedFlag] = []
     placed: set[int] = set()
@@ -1023,7 +1036,16 @@ def consolidate_residuals(
         placed.update(group)
         members = sorted((material[index] for index in group), key=lambda member: member[0].code)
         definition, residual, result = members[0]
-        said = [_said_by(member_result) for _, _, member_result in members]
+        said = [_said_by(member_result, raised=candidates) for _, _, member_result in members]
+        # And what other comparisons put down to this gap, so the issue carries
+        # the tax its missing value took with it rather than leaving that only
+        # on a card whose own issue may be the remainder, or nothing.
+        for _, _, member_result in members:
+            for _, _, other in candidates.values():
+                share = _same_cause(other).get(member_result.kind)
+                if share is None or other is member_result:
+                    continue
+                said.append(f"{other.spec.title} puts {abs(share):,} of its own difference down to this gap.")
         found.append(
             ConsolidatedFlag(
                 definition=definition,
@@ -1043,14 +1065,34 @@ def consolidate_residuals(
     return found
 
 
-def _said_by(result) -> str:
-    """What one comparison found, in its own figures."""
+def _said_by(result, raised=None) -> str:
+    """What one comparison found, in its own figures.
+
+    With where part of it went, where part of it is another raised issue's gap,
+    and the comparison's own sentence about what the figures are made of, where
+    it has one: the issue is read without the screen beside it.
+    """
     bridge = result.bridge
-    return (
+    said = (
         f"{result.spec.title}: {bridge.declared_source} {bridge.declared:,} against "
         f"{bridge.reconstructed_source} {bridge.reconstructed:,}, leaving {bridge.unexplained:,} "
         "that nothing on the case accounts for."
     )
+    reading = (getattr(bridge, "position", None) or {}).get("reading")
+    if reading:
+        said += f" {reading}"
+    shared = {kind: share for kind, share in _same_cause(result).items() if raised is None or kind in raised}
+    if shared and raised is not None:
+        named = "; ".join(
+            f"{abs(share):,} of it with {spec.title if (spec := spec_for(kind)) else kind.value}"
+            for kind, share in shared.items()
+        )
+        said += f" Raised separately: {named}, which is the same gap."
+    return said
+
+
+def _same_cause(result) -> dict:
+    return dict(getattr(getattr(result, "bridge", None), "same_cause", None) or {})
 
 
 def transition_for(

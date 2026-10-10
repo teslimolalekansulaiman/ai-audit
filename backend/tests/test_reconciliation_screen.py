@@ -42,6 +42,7 @@ from app.investigation.service import (
     _causes,
     _guidance,
     _headline,
+    _on_a_side,
     _reading,
     _sides,
     _unlocks,
@@ -204,8 +205,77 @@ class TestASideThatIsNotAPairStillSaysSomething:
         """The false pass this engine exists to refuse. A books card with no
         figures must never read as a books card with nothing wrong."""
         reading = _reading(Side.BOOKS, [held(K.BOOKS_REVENUE, "x"), held(K.BOOKS_OUTPUT_VAT, "x")])
-        assert "none of its" in reading
-        assert "no upload would clear it" in reading
+        assert "None of the 2 comparisons on this side could be drawn" in reading
+        assert "What holds each is stated below it" in reading
+
+    def test_it_never_says_every_document_is_here_without_counting(self):
+        """It opened "every document this side needs is attached ... no upload
+        would clear it" above a picture whose missing sales register would have
+        drawn two of its edges, and beside a list saying that register opens
+        eight comparisons."""
+        reading = _reading(Side.BOOKS, [held(K.BOOKS_REVENUE, "x"), held(K.BOOKS_OUTPUT_VAT, "x")], waiting=8)
+        assert "8 more wait on a document this case does not hold" in reading
+        assert "attached" not in reading
+        assert "no upload" not in reading
+
+    def test_a_difference_that_is_not_a_question_is_not_counted_as_a_residual(self):
+        """A purchase register above the import declarations holds what was
+        bought at home. "2 of the 4 comparisons leave a residual" counted it,
+        and a second one like it, as differences to work."""
+        ordinary = entry(
+            K.IMPORTS_VS_PURCHASES,
+            declared="185384834.27",
+            reconstructed="540847.53",
+            unexplained="184843986.74",
+            status=St.EXPLAINED,
+        )
+        ordinary.note = "A purchase register above the declarations holds what was bought at home as well."
+        reading = _reading(
+            Side.BORDER, [drawn(K.IMPORT_VAT_VS_RETURN, "0"), ordinary, drawn(K.IMPORTS_PAID_VS_RETURN, "0")]
+        )
+        assert "None of the 3 comparisons drawn on this side leaves a residual to ask about" in reading
+        assert "1 differs only in the direction that is not a question" in reading
+        assert "leave a residual." not in reading
+
+    def test_a_pair_that_agrees_still_names_the_rest_of_its_side(self):
+        """ "The total and the VAT on it both agree with the return" stood above
+        three comparisons on the same side that each left a residual."""
+        reading = _reading(
+            Side.PURCHASES,
+            [
+                drawn(K.PURCHASE, "0"),
+                drawn(K.INPUT_VAT, "0"),
+                drawn(K.OUT_OF_PERIOD_PURCHASES, "7246746.46"),
+                drawn(K.REVERSE_CHARGE_BOX_VS_SOURCES, "-540847.53"),
+            ],
+        )
+        assert "both agree" in reading
+        assert "2 more comparisons on this side leave a residual" in reading
+        assert _BRIDGE_LABELS[K.REVERSE_CHARGE_BOX_VS_SOURCES] in reading
+
+    def test_both_kinds_of_undrawn_comparison_are_counted(self):
+        """Counting only the held ones said "1 more could not be drawn" above
+        two cards that had not been."""
+        reading = _reading(
+            Side.PURCHASES,
+            [
+                drawn(K.PURCHASE, "0"),
+                drawn(K.INPUT_VAT, "0"),
+                held(K.REVERSE_CHARGE_VS_RETURN, "x"),
+                entry(K.EXEMPT_PURCHASES_VS_RETURN, status=St.NOT_RUN, blocked_by="box empty"),
+            ],
+        )
+        assert "1 more could not be drawn" in reading
+        assert "1 more had nothing on one side to compare against" in reading
+
+    def test_a_card_declined_for_the_auditor_to_settle_is_counted_as_held(self):
+        """A period card declining for a case period no document falls in is
+        held for something the auditor settles, not short of a figure."""
+        declined = entry(K.OUT_OF_PERIOD_PURCHASES, status=St.NOT_RUN, blocked_by="None of the documents")
+        declined.blocker = Blocker.MAPPING.value
+        reading = _reading(Side.PURCHASES, [drawn(K.PURCHASE, "0"), drawn(K.INPUT_VAT, "0"), declined])
+        assert "1 more could not be drawn, for the reason stated on it" in reading
+        assert "nothing on one side" not in reading
 
     def test_a_side_that_agrees_throughout_says_that_plainly(self):
         reading = _reading(
@@ -220,6 +290,24 @@ class TestASideThatIsNotAPairStillSaysSomething:
             [drawn(K.PURCHASE, "0"), drawn(K.INPUT_VAT, "-27000"), held(K.REVERSE_CHARGE_VS_RETURN, "x")],
         )
         assert "1 more could not be drawn" in reading
+
+
+class TestWhatNeverReachesASide:
+    def test_a_comparison_a_wider_one_replaced(self):
+        replaced = entry(K.IMPORTS_DEFERRED_VS_RETURN, status=St.NOT_RUN, blocked_by="Not drawn on its own")
+        replaced.blocker = Blocker.SUPERSEDED.value
+        assert _on_a_side(replaced) is False
+
+    def test_a_comparison_the_platform_has_no_builder_for(self):
+        """Our backlog, not the taxpayer's file: on a case it read as a check
+        that had been held, or asked for readings that would unlock nothing."""
+        assert _on_a_side(held(K.REVERSE_CHARGE_VS_RETURN, "x")) is False
+        assert _on_a_side(held(K.RESTRICTED_INPUT_VS_RETURN, "x")) is False
+        assert _on_a_side(held(K.BANK_PAYMENTS_VS_PURCHASES, "x")) is False
+
+    def test_everything_else_does_including_what_was_held(self):
+        assert _on_a_side(held(K.BOOKS_REVENUE, "x")) is True
+        assert _on_a_side(drawn(K.REVERSE_CHARGE_BOX_VS_SOURCES, "-540847.53")) is True
 
 
 class TestWhatOneMoreDocumentOpens:
@@ -354,6 +442,40 @@ class TestAnEdgeIsDrawnWaitingOrHeld:
 
     def _imports(self, stored):
         return next(s for s in shapes_for(Side.BORDER, self.HELD, stored) if s.key == "BORDER_IMPORTS")
+
+    def _border(self, imports_vs_purchases: Stored):
+        return self._imports(
+            {
+                K.INPUT_VAT: Stored(K.INPUT_VAT, St.MATCHED, D("-0.01")),
+                K.IMPORTS_VS_PURCHASES: imports_vs_purchases,
+                K.IMPORT_VAT_VS_RETURN: Stored(K.IMPORT_VAT_VS_RETURN, St.MATCHED, D("0")),
+            }
+        )
+
+    def test_an_edge_differing_the_ordinary_way_is_not_a_question(self):
+        """A purchase register above the import declarations holds what was
+        bought at home. The triangle read that, beside two edges that agreed,
+        as "all three sources differ from one another"."""
+        shape = self._border(
+            Stored(
+                K.IMPORTS_VS_PURCHASES,
+                St.EXPLAINED,
+                D("184843986.74"),
+                note="A purchase register above the declarations holds what was bought at home.",
+            )
+        )
+        leg = next(x for x in shape.legs if x.kind is K.IMPORTS_VS_PURCHASES)
+        assert leg.agrees is False and leg.question is False and not leg.differs
+        assert shape.odd_one_out() is None
+        reading = shape.reading()
+        assert reading.startswith("No pair of the three differs in a way that is a question")
+        assert "2 agree, and 1 differs only in the direction that is not one" in reading
+
+    def test_one_pair_differing_is_one_question_not_three(self):
+        shape = self._border(Stored(K.IMPORTS_VS_PURCHASES, St.UNEXPLAINED, D("-25000")))
+        reading = shape.reading()
+        assert reading.startswith("One pair differs - import declarations against the purchase register")
+        assert "All three sources differ" not in reading
 
     def test_an_edge_takes_its_figure_from_the_round_and_never_computes_one(self):
         """One arithmetic, one answer. A picture that recomputed its own

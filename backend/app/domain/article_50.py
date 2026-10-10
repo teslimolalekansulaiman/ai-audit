@@ -313,7 +313,10 @@ def relief_keys() -> tuple[str, ...]:
 #: has no heading for under the nearest heading, which is how a taxonomy stops
 #: being checkable.
 UNPLACED = "A50_LIMB_UNPLACED"
-UNPLACED_LABEL = "Engages Article 50, but no limb could be established"
+#: Said as a possibility, because that is all a description establishes. It
+#: read "Engages Article 50", which on a heading reads as the article applied -
+#: and without a limb there is not even an exception yet to argue.
+UNPLACED_LABEL = "May fall under Article 50 - the description does not say which limb"
 
 
 @dataclass(frozen=True, slots=True)

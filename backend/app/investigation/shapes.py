@@ -48,7 +48,7 @@ from ..investigation.enums import (
     ReconciliationStatus,
 )
 from ..rules.recon_catalogue import spec_for
-from ..rules.triangle import SOURCE_LABELS, Leg, Source, SourceKey, Triangle
+from ..rules.triangle import SOURCE_LABELS, Leg, Source, SourceKey, Triangle, in_a_sentence
 
 #: Which dataset establishes each source. A source whose dataset is not on the
 #: case is drawn absent rather than omitted: an auditor has no reason to doubt
@@ -184,8 +184,9 @@ class Split:
     whole: SourceKey
     #: The source whose parts each division answers to.
     counterpart: SourceKey
-    #: Each part: what to call it, and the comparison that draws it.
-    parts: tuple[tuple[str, ReconciliationKind], ...]
+    #: Each part: what to call it, and the comparison that draws it - or the
+    #: comparisons, strongest first, as an edge of a triangle may name them.
+    parts: tuple[tuple[str, ReconciliationKind | tuple[ReconciliationKind, ...]], ...]
     #: What the parts add up to, said once. Never computed - a sentence about
     #: the arithmetic, not the arithmetic.
     sums_to: str = ""
@@ -200,7 +201,17 @@ SPLITS: tuple[Split, ...] = (
         counterpart=SourceKey.RETURN,
         parts=(
             ("VAT paid at the border", ReconciliationKind.IMPORTS_PAID_VS_RETURN),
-            ("VAT deferred to the return", ReconciliationKind.IMPORTS_DEFERRED_VS_RETURN),
+            # The deferred goods against box 9 alone where nothing separates the
+            # services the same box declares; where the reverse-charge listing
+            # does, the box against both is the deferred part's measure, and the
+            # comparison it replaced has no figure of its own to draw.
+            (
+                "VAT deferred to the return",
+                (
+                    ReconciliationKind.IMPORTS_DEFERRED_VS_RETURN,
+                    ReconciliationKind.REVERSE_CHARGE_BOX_VS_SOURCES,
+                ),
+            ),
         ),
         sums_to=(
             "The two parts are the whole import population, and the two boxes are everything the "
@@ -240,7 +251,19 @@ class DrawnSplit:
             return "Not every part could be drawn, so the parts cannot be read against each other."
         if all(leg.agrees for leg in drawn):
             return "Each part agrees with the box that declares it."
-        opposed = any(leg.difference > 0 for leg in drawn) and any(leg.difference < 0 for leg in drawn)
+        # Only the parts that differ have a direction. A part that agrees was
+        # being read as differing "in the same direction" as the one that did
+        # not, which said the whole population was out over a single part.
+        differing = [(name, leg) for name, leg in self.parts if leg.drawn and not leg.agrees]
+        if len(differing) == 1:
+            name, leg = differing[0]
+            how = "" if leg.question else ", and only in the direction that is not a question for it"
+            return (
+                f"Only one part differs - {in_a_sentence(name)}{how}. The other agrees with the box "
+                "that declares it."
+            )
+        legs = [leg for _, leg in differing]
+        opposed = any(leg.difference > 0 for leg in legs) and any(leg.difference < 0 for leg in legs)
         if opposed:
             return (
                 "The parts differ in opposite directions, which is what value declared under the "
@@ -263,6 +286,10 @@ class Stored:
     unexplained: object | None = None
     #: What was in the way, where nothing ran.
     blocked_by: str = ""
+    #: Why a residual left standing is not a question, where the comparison
+    #: concludes one way only. An edge carrying one is drawn as the figure it
+    #: is, and not in the colour of a difference to account for.
+    note: str = ""
 
 
 def shapes_for(
@@ -303,7 +330,8 @@ def splits_for(
 
 def _fork(split: Split, held: set[DatasetKind], stored: dict[ReconciliationKind, Stored]) -> DrawnSplit:
     parts = tuple(
-        (name, _edge(split.whole, split.counterpart, kind, held, stored)) for name, kind in split.parts
+        (name, _edge(split.whole, split.counterpart, _preferred(kinds, stored), held, stored))
+        for name, kinds in split.parts
     )
     legs = tuple(leg for _, leg in parts)
     return DrawnSplit(
@@ -431,6 +459,7 @@ def _edge(
         label=label,
         meaning=meaning,
         vat_difference=found.unexplained,
+        question=not (found.status is ReconciliationStatus.EXPLAINED and found.note),
     )
 
 

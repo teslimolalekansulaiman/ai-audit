@@ -825,6 +825,51 @@ class TestAPeriodNoDocumentIsAbout:
         assert period.outside(case(statement=self._statement(date(2025, 3, 1), 10))) == ""
         assert period.outside(case(statement=self._statement(date(2022, 1, 1), 10)))
 
+    def _purchases(self, *dates: date):
+        from tests.spec_fixtures import row
+
+        return [
+            row(f"PI-{n}", invoice_date=when, amount_excl_vat=Decimal("1000"), vat_charged=Decimal("150"))
+            for n, when in enumerate(dates)
+        ]
+
+    def _out_of_period(self, ctx):
+        import app.rules.recon_bridges  # noqa: F401 - registers the builders
+        from app.investigation.enums import ReconciliationKind
+        from app.rules.recon_runner import run
+
+        return next(r for r in run(ctx) if r.kind is ReconciliationKind.OUT_OF_PERIOD_PURCHASES)
+
+    def test_the_purchases_dated_outside_card_declines_with_it(self):
+        """It put every line's tax on the screen as a figure nothing explained:
+        all of the register, against a week no document is about."""
+        from app.investigation.enums import ReconciliationStatus
+        from app.rules.recon_catalogue import Blocker
+        from tests.spec_fixtures import case, vat_return
+
+        ctx = case(
+            purchases=self._purchases(date(2025, 4, 10), date(2025, 5, 22)),
+            returned=vat_return(period=(date(2025, 4, 1), date(2025, 6, 30))),
+            period=(date(2026, 10, 1), date(2026, 10, 9)),
+        )
+        found = self._out_of_period(ctx)
+        assert found.status is ReconciliationStatus.NOT_RUN
+        assert found.blocked.blocker is Blocker.MAPPING, "the case period is the auditor's to settle"
+        assert "None of the documents falls inside" in found.blocked.says
+        assert found.bridge.declared is None
+
+    def test_and_still_measures_them_against_a_period_the_documents_meet(self):
+        from tests.spec_fixtures import case, vat_return
+
+        ctx = case(
+            purchases=self._purchases(date(2025, 3, 20), date(2025, 4, 10)),
+            returned=vat_return(period=(date(2025, 4, 1), date(2025, 6, 30))),
+            period=(date(2025, 4, 1), date(2025, 6, 30)),
+        )
+        found = self._out_of_period(ctx)
+        assert found.bridge.declared == Decimal("150.00")
+        assert "1 of 2 line(s)" in found.bridge.declared_source
+
 
 # ---------------------------------------------- rule 22 says only what stands
 class TestRuleTwentyTwoSaysOnlyWhatIsEstablished:

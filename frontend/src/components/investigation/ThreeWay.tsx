@@ -97,12 +97,16 @@ export function ThreeWay({ triangle, side }: { triangle: Triangle; side: Reconci
               />
               {/* The difference sits on the edge it belongs to, so which pair
                   disagrees is read from the picture rather than a legend. */}
-              {tone === 'gap' && gap !== null ? (
+              {(tone === 'gap' || tone === 'ordinary') && gap !== null ? (
                 <text
                   x={(from.x + to.x) / 2}
                   y={(from.y + to.y) / 2 - 6}
                   textAnchor="middle"
-                  className="fill-rose-700 text-[10px] font-semibold"
+                  className={
+                    tone === 'gap'
+                      ? 'fill-rose-700 text-[10px] font-semibold'
+                      : 'fill-slate-500 text-[10px]'
+                  }
                 >
                   {sar(String(Math.abs(gap)))}
                 </text>
@@ -167,7 +171,7 @@ export function ThreeWay({ triangle, side }: { triangle: Triangle; side: Reconci
               // file they already sent.
               <span className="text-violet-700"> - held: {leg.held}</span>
             ) : (
-              <span> - {leg.meaning}</span>
+              <EdgeSays leg={leg} />
             )}
           </p>
         ))}
@@ -179,6 +183,34 @@ export function ThreeWay({ triangle, side }: { triangle: Triangle; side: Reconci
         ) : null}
       </div>
     </div>
+  )
+}
+
+/**
+ * What a drawn edge found, in words.
+ *
+ * The edge's meaning is written for a disagreement - "the books and the
+ * declaration disagree, which points at how the return was prepared" - and it
+ * was printed under every drawn edge, including the ones that agreed, beside a
+ * heading saying they reconciled. It is said only where there is a difference
+ * to read it against.
+ */
+function EdgeSays({ leg }: { leg: Triangle['legs'][number] }) {
+  const tone = toneOf(leg)
+  if (tone === 'settled') return <span> - agree</span>
+  const gap = leg.difference === null ? null : sar(String(Math.abs(Number(leg.difference))))
+  if (tone === 'ordinary') {
+    return (
+      <span>
+        {' '}- differ{gap ? ` by ${gap}` : ''}, only in the direction that is not a question, as
+        the comparison says
+      </span>
+    )
+  }
+  return (
+    <span>
+      {' '}- differ{gap ? ` by ${gap}` : ''}. {leg.meaning}
+    </span>
   )
 }
 

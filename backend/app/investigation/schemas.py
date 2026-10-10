@@ -1414,6 +1414,14 @@ class LegOut(Model):
     held: str = ""
     #: The comparison behind this edge, where it is one of the catalogue's.
     kind: ReconciliationKind | None = None
+    #: Whether the two sources agree within tolerance; None where the edge was
+    #: not drawn. Stated rather than left to the screen to work out, because
+    #: the screen was printing what a disagreement would mean under an edge
+    #: that agreed.
+    agrees: bool | None = None
+    #: Whether a difference on this edge is a question at all. False where the
+    #: comparison concluded that the direction it fell in is an ordinary one.
+    question: bool = True
 
 
 class LineDifferenceOut(Model):
