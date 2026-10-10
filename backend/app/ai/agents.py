@@ -9,6 +9,7 @@ URLs, credentials, and any branch on which platform is deployed. The
 architecture tests enforce that.
 """
 
+import ast
 from dataclasses import dataclass
 
 from ..llm import CallContext, Capability, CapabilityRequirement, LLMService, ModelRole, requires
@@ -188,13 +189,36 @@ class FlagHypothesisAgent(Agent):
         )
 
 
+_EXPLANATION = "Possible explanation:"
+_SETTLES = "What would settle it:"
+_FIRST = "Worth asking first:"
+
+
+def _settling(value: object) -> list[str]:
+    """What would settle an explanation, one document or fact to an entry.
+
+    A model asked for it answers with a sentence or with a list of them, and
+    the list was written out with ``str()`` - so the screen showed Python's
+    brackets and quotes around every document an auditor was meant to ask for.
+    """
+    if value is None:
+        return []
+    if isinstance(value, dict):
+        value = " - ".join(str(item).strip() for item in value.values() if str(item).strip())
+    if isinstance(value, (list, tuple)):
+        return [entry for item in value for entry in _settling(item)]
+    text = str(value).strip()
+    return [text] if text else []
+
+
 def _hypothesis_prose(parsed: dict[str, object] | None) -> str:
     """The model's own sentences, laid out for a person to read.
 
     Formatting only. Nothing here summarises, rewrites, joins or infers - every
     sentence returned is one the model wrote, and an object carrying no usable
     hypothesis produces an empty string rather than a heading with nothing
-    under it.
+    under it. What would settle an explanation is one line where the model
+    gave one thing, and a line each where it gave several.
     """
     if not parsed:
         return ""
@@ -207,18 +231,78 @@ def _hypothesis_prose(parsed: dict[str, object] | None) -> str:
         explanation = str(entry.get("explanation") or "").strip()
         if not explanation:
             continue
-        lines.append(f"Possible explanation: {explanation}")
-        settles = str(entry.get("evidence_that_would_settle_it") or "").strip()
-        if settles:
-            lines.append(f"What would settle it: {settles}")
+        lines.append(f"{_EXPLANATION} {explanation}")
+        settles = _settling(entry.get("evidence_that_would_settle_it"))
+        if len(settles) == 1:
+            lines.append(f"{_SETTLES} {settles[0]}")
+        elif settles:
+            lines.append(_SETTLES)
+            lines.extend(f"- {item}" for item in settles)
 
     if not lines:
         return ""
 
     question = str(parsed.get("priority_question") or "").strip()
     if question:
-        lines.append(f"Worth asking first: {question}")
+        lines.append(f"{_FIRST} {question}")
     return "\n".join(lines)
+
+
+def _settled_by(rest: str) -> list[str]:
+    """What follows the label on its own line, in either way it has been written.
+
+    Readings recorded before the list was written properly carry Python's own
+    rendering of it, and they are read back rather than shown as they are.
+    ``literal_eval`` only, which evaluates a literal and nothing else.
+    """
+    text = rest.strip()
+    if not text:
+        return []
+    if text.startswith("[") and text.endswith("]"):
+        try:
+            return _settling(ast.literal_eval(text))
+        except (ValueError, SyntaxError):
+            return [text]
+    return [text]
+
+
+def hypothesis_reading(content: str) -> dict | None:
+    """A recorded hypothesis read back into its parts, or None where it is not one.
+
+    The inverse of :func:`_hypothesis_prose` and nothing more: each explanation
+    with what would settle it, and the question worth asking first, every word
+    as recorded. Text that does not open with an explanation is not one of
+    these, and None tells the screen to show it as written.
+    """
+    explanations: list[dict] = []
+    ask_first = ""
+    current: dict | None = None
+    settling = False
+    for raw_line in (content or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith(_EXPLANATION):
+            current = {"explanation": line[len(_EXPLANATION) :].strip(), "settled_by": []}
+            explanations.append(current)
+            settling = False
+        elif line.startswith(_FIRST):
+            ask_first = line[len(_FIRST) :].strip()
+            settling = False
+        elif current is None:
+            return None
+        elif line.startswith(_SETTLES):
+            current["settled_by"].extend(_settled_by(line[len(_SETTLES) :]))
+            settling = True
+        elif settling and line.startswith("- "):
+            current["settled_by"].append(line[2:].strip())
+        elif settling and current["settled_by"]:
+            current["settled_by"][-1] += f" {line}"
+        else:
+            current["explanation"] += f" {line}"
+    if not explanations:
+        return None
+    return {"explanations": explanations, "ask_first": ask_first}
 
 
 class AskedForAgent(Agent):

@@ -89,6 +89,10 @@ class Verdict(StrEnum):
 #: it cannot drift into something that reads like a finding or like an omission.
 NOT_ESTABLISHED = "No regulatory basis established"
 
+#: How many of the passages put to the reading are kept to be shown. The ones
+#: it ranked first; past three an auditor is reading search results.
+RETRIEVED_SHOWN = 3
+
 _WHY: dict[Verdict, str] = {
     Verdict.UNRELATED: (
         "The regulations were searched and the provisions retrieved were read against this check. "
@@ -160,6 +164,33 @@ class Provision:
     extract: str
     effective_from: date | None = None
     effective_to: date | None = None
+    #: The article's own heading, where the corpus gives it one.
+    title: str = ""
+
+    @classmethod
+    def of(cls, item: retrieval.Evidence) -> Provision:
+        return cls(
+            citation_id=item.citation_id,
+            reference=item.reference,
+            document_title=item.document_title,
+            document_code=item.document_code,
+            extract=item.text[:1200],
+            effective_from=item.effective_from,
+            effective_to=item.effective_to,
+            title=item.article_title,
+        )
+
+    def as_dict(self) -> dict:
+        return {
+            "citation_id": self.citation_id,
+            "article": self.reference,
+            "title": self.title,
+            "document": self.document_title,
+            "document_code": self.document_code,
+            "extract": self.extract,
+            "effective_from": self.effective_from.isoformat() if self.effective_from else "",
+            "effective_to": self.effective_to.isoformat() if self.effective_to else "",
+        }
 
 
 @dataclass(slots=True)
@@ -169,6 +200,12 @@ class Basis:
     subject: str
     verdict: Verdict = Verdict.NOT_FOUND
     provisions: tuple[Provision, ...] = ()
+    #: What the search returned and was read against the check, whichever way
+    #: the reading went - the passages an auditor can read for themselves.
+    #: Never a basis: :attr:`provisions` is the only thing a check may be said
+    #: to rest on, and these are kept apart from it so that a passage sharing
+    #: a check's vocabulary is shown as what it is rather than cited.
+    retrieved: tuple[Provision, ...] = ()
     #: What the cited provisions require, in their own terms. Empty unless the
     #: verdict is FOUNDS.
     requirement: str = ""
@@ -210,18 +247,8 @@ class Basis:
             "reason": self.reason or _WHY.get(self.verdict, ""),
             "retrieval_confidence": self.retrieval_confidence.value,
             "confidence_basis": self.confidence_basis,
-            "provisions": [
-                {
-                    "citation_id": p.citation_id,
-                    "article": p.reference,
-                    "document": p.document_title,
-                    "document_code": p.document_code,
-                    "extract": p.extract,
-                    "effective_from": p.effective_from.isoformat() if p.effective_from else "",
-                    "effective_to": p.effective_to.isoformat() if p.effective_to else "",
-                }
-                for p in self.provisions
-            ],
+            "provisions": [p.as_dict() for p in self.provisions],
+            "retrieved_provisions": [p.as_dict() for p in self.retrieved],
             "rejected_citations": list(self.rejected_citations),
             "notes": list(self.notes),
             "model": self.model,
@@ -273,6 +300,15 @@ async def establish(
         found.notes.extend(package.notes)
         return found
 
+    # What the reading is about to be given, kept whichever way it goes. Read
+    # in the order the passages were put to it, which is the order they ranked.
+    by_id = {item.citation_id: item for item in result.evidence}
+    retrieved = tuple(
+        Provision.of(item)
+        for citation in package.citation_ids[:RETRIEVED_SHOWN]
+        if (item := by_id.get(citation)) is not None
+    )
+
     grade, why = answering.grade_retrieval(result, settings)
     payload, model = await answering.complete_grounded(
         llm,
@@ -291,6 +327,7 @@ async def establish(
 
     found = Basis(
         subject=subject.code,
+        retrieved=retrieved,
         retrieval_confidence=grade,
         confidence_basis=why,
         model=model,
@@ -337,19 +374,8 @@ async def establish(
     found.reason = str(payload.get("reason") or "").strip() or _WHY.get(verdict, "")
     if verdict is Verdict.FOUNDS:
         found.requirement = str(payload.get("requirement") or "").strip()
-        by_id = {item.citation_id: item for item in result.evidence}
         found.provisions = tuple(
-            Provision(
-                citation_id=item.citation_id,
-                reference=item.reference,
-                document_title=item.document_title,
-                document_code=item.document_code,
-                extract=item.text[:1200],
-                effective_from=item.effective_from,
-                effective_to=item.effective_to,
-            )
-            for citation in kept
-            if (item := by_id.get(citation)) is not None
+            Provision.of(item) for citation in kept if (item := by_id.get(citation)) is not None
         )
         if not found.provisions:
             found.verdict = Verdict.UNRELATED

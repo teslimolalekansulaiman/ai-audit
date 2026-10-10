@@ -1171,8 +1171,58 @@ export interface FlagRow {
   foundBy: string[]
 }
 
+/** One possible explanation the system offered, and what would settle it. */
+export interface NarrativeExplanation {
+  explanation: string
+  /** The documents or facts that would confirm or eliminate it, one each. */
+  settledBy: string[]
+}
+
+/** The system's reading of an issue, in the parts it was written in. */
+export interface NarrativeReading {
+  explanations: NarrativeExplanation[]
+  askFirst: string
+}
+
 export interface Narrative {
   kind: string; content: string; model: string; target: string; promptVersion: string
+  /** `content` in its parts, where it reads as a hypothesis does; null where
+      it does not, and the screen shows the text as written. */
+  reading: NarrativeReading | null
+}
+
+/** One provision of the regulations, as the corpus holds it. */
+export interface IssueProvision {
+  citationId: string
+  /** The article as the corpus writes it. */
+  article: string
+  /** Its own heading, where the corpus gives it one. */
+  title: string
+  document: string
+  extract: string
+  effectiveFrom: string
+  effectiveTo: string
+}
+
+/**
+ * Which provision an issue rests on, and what the search returned for it.
+ *
+ * `provisions` founds the issue - read against it and found to impose the
+ * requirement it tests, or recorded by a person. `retrieved` is what the
+ * search returned and was read against it: passages an auditor can read for
+ * themselves, which may govern the issue or may only share its vocabulary.
+ * Only the first is an article the issue rests on.
+ */
+export interface IssueBasis {
+  established: boolean
+  /** RETRIEVED, DECLARED, AUDITOR or NOT_ESTABLISHED. */
+  source: string
+  verdict: string
+  articles: string[]
+  requirement: string
+  reason: string
+  provisions: IssueProvision[]
+  retrieved: IssueProvision[]
 }
 
 export interface Citation {
@@ -1194,6 +1244,9 @@ export interface FlagDetail {
   supporting: RuleResult[]; exceptions: RuleExceptionRow[]
   reconciliation: Reconciliation | null; narratives: Narrative[]; citations: Citation[]
   decision: Record<string, string> | null
+  /** The provision this issue rests on, or what the search returned for it and
+      why none was established. */
+  basis: IssueBasis | null
 }
 
 /** Where an issue stands. The last two require a recorded auditor decision. */

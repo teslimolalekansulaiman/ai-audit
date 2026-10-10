@@ -1820,12 +1820,85 @@ class ReassessmentOut(Model):
     recommended_document_kind: DocumentKind | None = None
 
 
+class ExplanationOut(Model):
+    """One possible explanation the system offered, and what would settle it."""
+
+    explanation: str
+    #: The documents or facts that would confirm or eliminate it, one each.
+    settled_by: list[str] = []
+
+
+class ReadingOut(Model):
+    """The system's reading of an issue, in the parts it was written in.
+
+    The same sentences as ``content`` and nothing else - read back into their
+    parts so a screen can lay them out, because one block of them is a page an
+    auditor has to take apart before they can work it.
+    """
+
+    explanations: list[ExplanationOut] = []
+    ask_first: str = ""
+
+
 class NarrativeOut(Model):
     kind: str
     content: str
     model: str
     target: str
     prompt_version: str
+    #: ``content`` in its parts, where it reads as a hypothesis does. Absent
+    #: where it does not, and the screen shows the text as written.
+    reading: ReadingOut | None = None
+
+
+class BasisProvisionOut(Model):
+    """One provision cited as founding a check, or read against one.
+
+    Carries its own identifier and effective dates so a reader can resolve it
+    back to a page of a specific version rather than take the reference on
+    trust. A citation nobody can resolve is a claim, not a reference.
+
+    Named apart from :class:`ProvisionOut`, which is a provision as the corpus
+    returned it for a question. The difference is the dates: a basis has to say
+    which version was in force, because a provision that did not govern the
+    period does not found a check over it.
+    """
+
+    citation_id: str = ""
+    article: str = ""
+    #: The article's own heading, where the corpus gives it one.
+    title: str = ""
+    document: str = ""
+    document_code: str = ""
+    extract: str = ""
+    effective_from: str = ""
+    effective_to: str = ""
+
+
+class IssueBasisOut(Model):
+    """Which provision an issue rests on, and what the search returned for it.
+
+    Two lists, kept apart because a tax authority has to keep them apart.
+    ``provisions`` founds the issue: it was read against the check and found to
+    impose the requirement the check tests, or a person recorded it. ``retrieved``
+    is what the search returned and was read against it - the passages an
+    auditor can read for themselves, which may be the governing article and may
+    only share its vocabulary. Only the first is an article the issue rests on.
+    """
+
+    established: bool
+    #: Where the answer came from: RETRIEVED (read against the check), DECLARED
+    #: (recorded in the rule schedule), AUDITOR (an auditor's answer), or
+    #: NOT_ESTABLISHED (nobody has looked yet).
+    source: str
+    verdict: str
+    articles: list[str] = []
+    #: What the founding provisions require, in their own terms.
+    requirement: str = ""
+    #: Why they found the issue, or why nothing does.
+    reason: str = ""
+    provisions: list[BasisProvisionOut] = []
+    retrieved: list[BasisProvisionOut] = []
 
 
 class CitationOut(Model):
@@ -1864,6 +1937,10 @@ class FlagDetail(Model):
     narratives: list[NarrativeOut]
     citations: list[CitationOut]
     decision: dict | None
+    #: The provision this issue rests on, or what the search returned for it
+    #: and why none was established. Always present, so the screen can say
+    #: which of those it is rather than leave a blank.
+    basis: IssueBasisOut | None = None
 
 
 class FlagsView(Model):
@@ -4063,28 +4140,6 @@ class TaxpayerAliasBody(Model):
 
 
 # ------------------------------------- which provision founds a check, and how
-class BasisProvisionOut(Model):
-    """One provision cited as founding a check.
-
-    Carries its own identifier and effective dates so a reader can resolve it
-    back to a page of a specific version rather than take the reference on
-    trust. A citation nobody can resolve is a claim, not a reference.
-
-    Named apart from :class:`ProvisionOut`, which is a provision as the corpus
-    returned it for a question. The difference is the dates: a basis has to say
-    which version was in force, because a provision that did not govern the
-    period does not found a check over it.
-    """
-
-    citation_id: str = ""
-    article: str = ""
-    document: str = ""
-    document_code: str = ""
-    extract: str = ""
-    effective_from: str = ""
-    effective_to: str = ""
-
-
 class CheckBasisOut(Model):
     """What founds one check, or the reason nothing does."""
 

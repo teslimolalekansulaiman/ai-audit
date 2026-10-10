@@ -6,14 +6,16 @@ import {
   SEVERITY_STYLES, count, humanise, sar,
 } from '../../investigation/display'
 import type {
-  AskKind, AuditorDecisionKind, DocumentKindOption, FlagDetail, FlagRow, IssueAsk,
+  AskKind, AuditorDecisionKind, Citation, DocumentKindOption, FlagDetail, FlagRow, IssueAsk,
   Reassessment, RecommendedAction, Recommendation,
 } from '../../investigation/types'
 import { CloseIcon } from '../Icons'
 import { StateNotice } from '../StateNotice'
 import { AffectedLines } from './AffectedLines'
+import { IssueLaw } from './IssueLaw'
 import { PeriodStrip } from './PeriodStrip'
-import { Chip, Figure, ModelText } from './primitives'
+import { Chip, Figure } from './primitives'
+import { SystemReading } from './SystemReading'
 
 /**
  * One issue, opened beside the list rather than inside it.
@@ -75,6 +77,7 @@ export function IssueDetailPanel({
   }, [caseId, flag.flagId, round])
 
   const outcome = reassessment?.outcome
+  const articles = detail?.basis?.established ? detail.basis.articles.filter(Boolean).join(' · ') : ''
 
   const body = (
       <aside
@@ -108,7 +111,20 @@ export function IssueDetailPanel({
                   />
                 ) : null}
               </div>
-              <h2 className="mt-1.5 text-base font-semibold text-slate-900">{flag.title}</h2>
+              <h2 className="mt-1.5 text-base font-semibold text-slate-900">
+                {flag.title}
+                {/* The article the issue rests on, where one was established.
+                    Not what the search merely returned: that is shown below,
+                    labelled, and a title is not the place for a maybe. */}
+                {articles ? (
+                  <span
+                    className="ml-2 inline-block rounded-md bg-teal-50 px-1.5 py-0.5 align-middle text-[11px] font-medium text-teal-800 ring-1 ring-teal-200"
+                    title="The provision this issue rests on"
+                  >
+                    {articles}
+                  </span>
+                ) : null}
+              </h2>
               <p className="mt-1 text-sm text-slate-600">{flag.observation}</p>
             </div>
             {inline ? null : (
@@ -256,39 +272,21 @@ export function IssueDetailPanel({
                 </Step>
               ) : null}
 
-              {/* 3. Retrieved from the loaded corpus, never composed. Where
-                  nothing was retrieved the section is absent rather than
-                  carrying a plausible article nobody looked up. */}
-              {detail.citations.length > 0 ? (
-                <Step number={3} title="What the law says" aside="Retrieved, not recalled">
-                  {detail.citations.map((citation, index) => (
-                    <div key={index} className="mb-3 border-l-2 border-slate-300 pl-3 last:mb-0">
-                      <p className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs font-medium text-slate-800">{citation.article}</span>
-                        <Chip
-                          label={APPLICABILITY_LABELS[citation.applicability] ?? humanise(citation.applicability)}
-                          tone="bg-slate-100 text-slate-600 ring-slate-200"
-                        />
-                      </p>
-                      <p className="mt-1 leading-relaxed text-slate-600">{citation.extract}</p>
-                      {/* The corpus's own identifier leads the provenance line: it
-                          is what an auditor quotes to send somebody to the passage,
-                          and it survives re-ingestion when the rest does not. */}
-                      <p className="mt-1 text-[10px] text-slate-500">
-                        {citation.citationId ? (
-                          <span className="mr-2 rounded bg-slate-100 px-1 py-0.5 font-mono">
-                            {citation.citationId}
-                          </span>
-                        ) : null}
-                        {[citation.sourceDocument, citation.corpusVersion,
-                          citation.language ? citation.language.toUpperCase() : '',
-                          citation.paragraph ? `¶ ${citation.paragraph}` : '']
-                          .filter(Boolean).join(' · ')}
-                      </p>
-                    </div>
-                  ))}
-                </Step>
-              ) : null}
+              {/* 3. Retrieved from the loaded corpus, never composed - and
+                  always here. Where a provision founds the issue it is shown
+                  as that; where the search returned passages and none was
+                  established they are shown as that, with the reason; and
+                  where nothing was searched or found the section says which,
+                  rather than leaving a blank that reads the same either way. */}
+              <Step number={3} title="What the law says" aside="Retrieved from the regulations, not recalled">
+                {detail.basis ? (
+                  <IssueLaw basis={detail.basis} />
+                ) : detail.citations.length > 0 ? (
+                  <LegacyCitations citations={detail.citations} />
+                ) : (
+                  <IssueLaw basis={null} />
+                )}
+              </Step>
 
               {/* 4. Held, missing, asked for, and not covered - one section,
                   because they are four readings of one question and an auditor
@@ -349,10 +347,8 @@ export function IssueDetailPanel({
                     </h4>
                     <Chip label="Not a decision" tone="bg-violet-50 text-violet-700 ring-violet-200" />
                   </div>
-                  <div className="mt-1.5 text-xs leading-relaxed text-slate-600">
-                    {detail.narratives.map((narrative, index) => (
-                      <ModelText key={index} content={narrative.content} />
-                    ))}
+                  <div className="mt-2">
+                    <SystemReading narratives={detail.narratives} />
                   </div>
                 </div>
               ) : null}
@@ -672,6 +668,41 @@ function Step({
       </div>
       <div className="mt-1.5 text-xs leading-relaxed text-slate-700">{children}</div>
     </section>
+  )
+}
+
+/**
+ * Citations recorded on the issue, for a response that carries no basis.
+ *
+ * Every response from this version of the service carries one; this is what
+ * an issue showed before it did, kept so a mismatched deployment still shows
+ * what was recorded rather than nothing.
+ */
+function LegacyCitations({ citations }: { citations: Citation[] }) {
+  return (
+    <>
+      {citations.map((citation, index) => (
+        <div key={index} className="mb-3 border-l-2 border-slate-300 pl-3 last:mb-0">
+          <p className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-medium text-slate-800">{citation.article}</span>
+            <Chip
+              label={APPLICABILITY_LABELS[citation.applicability] ?? humanise(citation.applicability)}
+              tone="bg-slate-100 text-slate-600 ring-slate-200"
+            />
+          </p>
+          <p className="mt-1 leading-relaxed text-slate-600">{citation.extract}</p>
+          <p className="mt-1 text-[10px] text-slate-500">
+            {citation.citationId ? (
+              <span className="mr-2 rounded bg-slate-100 px-1 py-0.5 font-mono">{citation.citationId}</span>
+            ) : null}
+            {[citation.sourceDocument, citation.corpusVersion,
+              citation.language ? citation.language.toUpperCase() : '',
+              citation.paragraph ? `¶ ${citation.paragraph}` : '']
+              .filter(Boolean).join(' · ')}
+          </p>
+        </div>
+      ))}
+    </>
   )
 }
 

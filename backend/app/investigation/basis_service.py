@@ -185,7 +185,7 @@ async def _ensure(
             found[code] = _declared(check)
             continue
         row = held.get(code)
-        if row is not None:
+        if row is not None and not _kept_nothing_it_read(row):
             found[code] = basis_store.read(row, code)
             continue
         outstanding.append(check)
@@ -231,6 +231,22 @@ async def _ensure(
         await basis_store.remember(session, answer, surface=check.surface, key=key)
         found[check.code] = {**answer.as_dict(), "source": "RETRIEVED"}
     return found
+
+
+def _kept_nothing_it_read(row) -> bool:
+    """A basis read against passages it did not keep, from before it kept them.
+
+    Bases used to keep only what founds a check, so where nothing did, the
+    passages the search returned - the one thing an auditor could read for
+    themselves - were dropped, and the issue showed no article and no reason.
+    Such an answer is established once more to keep them. An answer that
+    already carries them, one that founds the check, and one where nothing was
+    retrieved are left as they are: the second costs nothing is a promise.
+    """
+    detail = row.detail or {}
+    if "retrieved_provisions" in detail:
+        return False
+    return row.verdict in (basis.Verdict.UNRELATED.value, basis.Verdict.NO_MODEL.value)
 
 
 def _declared(check: checks.Check) -> dict:

@@ -11,6 +11,7 @@ from sqlalchemy import and_, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
+from ..ai.agents import hypothesis_reading
 from ..ai.regulation import RegulationSource, is_configured, null_source
 from ..domain.documents import (
     ATTACHABLE_KINDS,
@@ -2373,7 +2374,12 @@ async def flag_detail(
 
     narratives = [
         S.NarrativeOut(
-            kind=n.kind, content=n.content, model=n.model, target=n.target, prompt_version=n.prompt_version
+            kind=n.kind,
+            content=n.content,
+            model=n.model,
+            target=n.target,
+            prompt_version=n.prompt_version,
+            reading=hypothesis_reading(n.content) if n.kind == "HYPOTHESIS" else None,
         )
         for n in (
             await session.execute(select(FlagNarrative).where(FlagNarrative.flag_state_id == state.id))
@@ -2395,6 +2401,7 @@ async def flag_detail(
         .limit(1)
     )
     return S.FlagDetail(
+        basis=await _issue_basis(session, case_id, flag.flag_code),
         row=_to_row(state, flag),
         observation=state.observation,
         why_flagged=state.why_flagged,
@@ -2407,6 +2414,40 @@ async def flag_detail(
         narratives=narratives,
         citations=citations,
         decision=_decision_dict(decision),
+    )
+
+
+async def _issue_basis(session: AsyncSession, case_id: uuid.UUID, code: str) -> S.IssueBasisOut:
+    """The provision an issue rests on, and what the search returned for it.
+
+    Read back, never established here: opening an issue must not put a model
+    call behind a page load. What a round established is on file against the
+    corpus the case's period resolves to, and where nothing is the answer says
+    so - which is itself something the screen has to be able to show.
+    """
+    from . import regulatory as reg
+
+    period_start, period_end = await reg.period_for(session, case_id)
+    answer = (
+        await basis_service.read_all(session, [code], period_start=period_start, period_end=period_end)
+    ).get(code) or {}
+    provisions = [S.BasisProvisionOut.model_validate(item) for item in answer.get("provisions") or []]
+    cited = {item.citation_id for item in provisions if item.citation_id}
+    return S.IssueBasisOut(
+        established=bool(answer.get("established")),
+        source=str(answer.get("source") or "NOT_ESTABLISHED"),
+        verdict=str(answer.get("verdict") or ""),
+        articles=[str(item) for item in answer.get("articles") or [] if str(item).strip()],
+        requirement=str(answer.get("requirement") or ""),
+        reason=str(answer.get("reason") or ""),
+        provisions=provisions,
+        # What the search returned beside what founds it - never the same
+        # passage twice, once as the basis and once as a search result.
+        retrieved=[
+            S.BasisProvisionOut.model_validate(item)
+            for item in answer.get("retrieved_provisions") or []
+            if item.get("citation_id") not in cited
+        ],
     )
 
 
