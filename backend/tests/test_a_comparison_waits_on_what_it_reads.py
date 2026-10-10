@@ -125,7 +125,7 @@ class TestTheFloorIsStillAPopulation:
         answer, it is an empty one."""
         found = _rule_17([account("5000", "Salaries", debit=D("300000.00"), role=None)])
         assert found.status is ReconciliationStatus.NOT_COMPARABLE
-        assert "no population" in found.blocked.says
+        assert "nothing to put against the other side" in found.blocked.says
 
     def test_and_the_decline_names_what_to_settle_rather_than_the_whole_chart(self):
         """It used to say "settle what each account is for" over a chart whose

@@ -38,17 +38,23 @@ decision forward would put a confirmation on something nobody confirmed.
 from __future__ import annotations
 
 import hashlib
+import logging
 import uuid
 from datetime import UTC, datetime
+from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..ai.account_roles import AccountToClassify, read_account_roles
+from ..ai.account_roles import AccountToClassify, read_account_roles, return_as_text
 from ..ai.agents import AccountRoleAgent
 from ..domain.accounts import ROLES, AccountRole, parse_role
+from ..domain.documents import DOCUMENT_KIND_LABELS
+from ..domain.vat_return import VAT_BOXES
+from ..llm import LLMService
 from ..models import AuditCase
 from . import schemas as S
+from .elsewhere import CaseWords, lines_of
 from .enums import DatasetKind, RoleSource
 from .models import CaseAccountRole, Dataset, LedgerAccount, TaxpayerAccountRole
 
@@ -58,10 +64,13 @@ __all__ = [
     "options",
     "pending",
     "propose",
+    "read_before_round",
     "readiness",
     "role_out",
     "work_view",
 ]
+
+logger = logging.getLogger(__name__)
 
 
 def name_fingerprint(name: object) -> str:
@@ -126,6 +135,68 @@ def _stated_role(account: LedgerAccount) -> AccountRole | None:
     return parse_role(account.account_type)
 
 
+def _balance(debit: Decimal | None, credit: Decimal | None) -> tuple[Decimal, str] | None:
+    """A balance and the side it stands on, or nothing where the file stated neither."""
+    if debit is None and credit is None:
+        return None
+    net = (debit or Decimal("0.00")) - (credit or Decimal("0.00"))
+    return abs(net), "Dr" if net > 0 else "Cr" if net < 0 else ""
+
+
+def figures_of(account: LedgerAccount) -> tuple[str, ...]:
+    """What the trial balance states one account at and moved by, labelled.
+
+    Balances on the side they stand on; the period's movement as the file
+    gives it - its debits and its credits where it separates them, sign
+    included, and its net movement where that is all it states. Nothing is
+    recomputed beyond putting a balance's two columns on one side, which is
+    what Dr and Cr say.
+    """
+    said: list[str] = []
+    opening = _balance(account.opening_debit, account.opening_credit)
+    if opening is not None:
+        said.append(_with_side("opening", *opening))
+    if account.period_debit is not None or account.period_credit is not None:
+        if account.period_debit is not None:
+            said.append(f"debits in the period {account.period_debit:,.2f}")
+        if account.period_credit is not None:
+            said.append(f"credits in the period {account.period_credit:,.2f}")
+    elif account.period_net is not None:
+        said.append(f"net movement in the period, debits less credits, {account.period_net:,.2f}")
+    closing = _balance(account.closing_debit, account.closing_credit)
+    if closing is not None:
+        said.append(_with_side("closing", *closing))
+    return tuple(said)
+
+
+def _with_side(label: str, amount: Decimal, side: str) -> str:
+    return f"{label} {amount:,.2f}{f' {side}' if side else ''}"
+
+
+async def _the_case(session: AsyncSession, case_id: uuid.UUID) -> tuple[CaseWords, str]:
+    """The case's own lines, counted, and the return as filed, for the reading.
+
+    Read through the same context a round runs under, so the reading sees
+    exactly the documents the checks see. Imported here because the context
+    reads the roles this module stores.
+    """
+    from .ingestion import DOCUMENT_TO_DATASET
+    from .orchestrator import build_rule_context
+
+    ctx = await build_rule_context(session, case_id)
+    named = {dataset: DOCUMENT_KIND_LABELS[document] for document, dataset in DOCUMENT_TO_DATASET.items()}
+    case_words = CaseWords(
+        lines_of((named.get(kind, kind.value), view) for kind, view in ctx.datasets.items())
+    )
+    filed = ctx.vat_return()
+    boxes = (
+        [(box.code, box.label, filed.amount(box.key), filed.vat(box.key)) for box in VAT_BOXES]
+        if filed is not None
+        else []
+    )
+    return case_words, return_as_text(boxes)
+
+
 async def propose(
     session: AsyncSession,
     case_id: uuid.UUID,
@@ -160,7 +231,7 @@ async def propose(
     # Only the accounts nothing already answers for are put to the model. A
     # chart of a thousand accounts that was confirmed last quarter costs
     # nothing on this one, which is the whole point of remembering.
-    to_read: list[AccountToClassify] = []
+    to_read: list[LedgerAccount] = []
     now = datetime.now(UTC)
 
     for account in accounts:
@@ -211,12 +282,25 @@ async def propose(
             row.proposed_reason = f"The trial balance states this account's type as {account.account_type!r}."
             continue
 
-        to_read.append(
-            AccountToClassify(code=code, name=name, stated_type=(account.account_type or "").strip())
-        )
+        to_read.append(account)
 
     if to_read and agent is not None:
-        reading = await read_account_roles(agent, case_id=case_number or str(case_id), accounts=to_read)
+        case_words, declared = await _the_case(session, case_id)
+        reading = await read_account_roles(
+            agent,
+            case_id=case_number or str(case_id),
+            accounts=[
+                AccountToClassify(
+                    code=(account.gl_account_code or "").strip(),
+                    name=(account.account_name or "").strip(),
+                    stated_type=(account.account_type or "").strip(),
+                    figures=figures_of(account),
+                    elsewhere=case_words.quoting(account.gl_account_code, account.account_name),
+                )
+                for account in to_read
+            ],
+            declared=declared,
+        )
         if reading.read:
             for proposal in reading.proposals:
                 row = stored.get(proposal.code)
@@ -227,13 +311,47 @@ async def propose(
                 row.proposed_reason = proposal.reason
         else:
             for candidate in to_read:
-                row = stored.get(candidate.code)
+                row = stored.get((candidate.gl_account_code or "").strip())
                 if row is not None and row.confirmed_role is None:
                     row.proposed_from = RoleSource.NONE
                     row.proposed_reason = reading.reason
 
     await session.flush()
     return sorted(stored.values(), key=lambda row: row.account_code)
+
+
+async def read_before_round(case_id: uuid.UUID, llm: LLMService) -> None:
+    """The chart read before the checks run, on a session of its own.
+
+    Before, for the reason the bank's credit side is read before: a books
+    comparison held for want of confirmed roles says which accounts it is
+    waiting on and what the proposals would show, and there are no proposals
+    until something has read the chart. Read only when the auditor opened the
+    classification screen, a first round said "nothing proposed" over a chart
+    nobody had been asked about, and the comparisons that would have shown a
+    figure showed a sentence.
+
+    Only accounts nothing already answers for are put to the model - see
+    :func:`propose` - so a second round costs nothing. Nothing is confirmed
+    here, and nothing a check concludes reads what this proposes.
+
+    A failure here does not take the round with it. A model that could not be
+    reached is already recorded against each account by :func:`propose`; what
+    is left is the throw nobody anticipated, which is logged by its type and
+    leaves the accounts as they were - unproposed, which the screen says.
+    """
+    from ..db import SessionLocal
+
+    async with SessionLocal() as apart:
+        case = await apart.get(AuditCase, case_id)
+        if case is None:
+            return
+        try:
+            await propose(apart, case_id, agent=AccountRoleAgent(llm), case_number=case.case_number)
+            await apart.commit()
+        except Exception as error:  # noqa: BLE001 - see the docstring
+            await apart.rollback()
+            logger.warning("The chart was not read before the round: %s", type(error).__name__)
 
 
 async def pending(

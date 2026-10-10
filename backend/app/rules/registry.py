@@ -12,7 +12,7 @@ UI, where it could not be tested.
 
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
 from enum import StrEnum
@@ -238,6 +238,13 @@ class LedgerAccountView:
     #: unsettled basis would report a chart nobody has read as a chart somebody
     #: half-read.
     settled: bool = True
+    #: What was proposed for this account and nobody has confirmed: a model's
+    #: reading, the file's own type, or an earlier case's confirmation waiting
+    #: to be accepted on this one. None where it is confirmed or nothing was
+    #: proposed. Never read by :meth:`LedgerView.by_role` - a check sees
+    #: :attr:`role` - and read only to say which accounts a held comparison is
+    #: waiting on and what it would show on them, labelled as that.
+    proposed: AccountRole | None = None
 
     @property
     def reference(self) -> str:
@@ -344,6 +351,40 @@ class LedgerView:
     def awaiting_a_role(self) -> list[LedgerAccountView]:
         """Accounts this round took nothing to be. What a declining rule counts."""
         return [account for account in self.accounts if account.role is None]
+
+    def proposed_as(self, *roles: AccountRole) -> list[LedgerAccountView]:
+        """Accounts nobody has confirmed whose proposal is one of these roles.
+
+        The accounts a comparison held for want of confirmed roles is actually
+        waiting on. Naming them is the difference between "no account has been
+        classified" - true, and no help with four hundred of them - and "VAT,
+        proposed as the input tax control, is waiting for you".
+        """
+        wanted = family(*roles)
+        return [account for account in self.accounts if account.role is None and account.proposed in wanted]
+
+    def on_proposals(self) -> "LedgerView":
+        """This chart with each unconfirmed proposal taken as the account's role.
+
+        For saying what a held comparison would show, never for concluding it.
+        Every account taken this way is unsettled, so a figure summed from it
+        says so; and the copy is detached from the recorder of the context it
+        came from, so reading it leaves nothing on what the checks rested on.
+        An account proposed as unclassified is left without a role, and travels
+        as value nobody has placed, exactly as it does on the chart itself.
+        """
+        return replace(
+            self,
+            accounts=[
+                replace(account, role=account.proposed, settled=False)
+                if account.role is None
+                and account.proposed is not None
+                and account.proposed is not AccountRole.UNCLASSIFIED
+                else account
+                for account in self.accounts
+            ],
+            unsettled=None,
+        )
 
     @property
     def taken_on_a_proposal(self) -> list[LedgerAccountView]:

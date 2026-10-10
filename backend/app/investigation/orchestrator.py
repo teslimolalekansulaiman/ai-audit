@@ -269,6 +269,10 @@ async def _build_views(
             # keeps proposals as proposals, because a confirmation is
             # remembered for this taxpayer and reused on their later cases.
             roles = await roles_taken(session, dataset.case_id, on_proposals=on_proposals)
+            # What was proposed and not confirmed, for the one thing a check may
+            # do with it on an ordinary round: say what a held comparison is
+            # waiting on and what it would show, labelled as resting on it.
+            offered = await roles_taken(session, dataset.case_id, on_proposals=True)
             views[dataset.kind] = LedgerView(
                 dataset_id=dataset.id,
                 accounts=[
@@ -287,6 +291,7 @@ async def _build_views(
                         period_net=a.period_net,
                         role=_role_of(roles, a.gl_account_code),
                         settled=_settled(roles, a.gl_account_code),
+                        proposed=_proposed(offered, a.gl_account_code),
                     )
                     for a in accounts
                 ],
@@ -557,6 +562,12 @@ def _role_of(taken: dict, code: str | None) -> object | None:
     """The role this round took one account to be, by its code."""
     found = taken.get((code or "").strip())
     return found[0] if found else None
+
+
+def _proposed(offered: dict, code: str | None) -> object | None:
+    """The role proposed for one account and not confirmed, where there is one."""
+    found = offered.get((code or "").strip())
+    return found[0] if found and not found[1] else None
 
 
 def _settled(taken: dict, code: str | None) -> bool:

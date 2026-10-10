@@ -149,9 +149,10 @@ export function AccountRoles({ caseId, onSettled }: { caseId: string; onSettled?
         <p className="text-xs leading-relaxed text-slate-600">
           Nothing that reads the books runs until these are settled. An account called
           &ldquo;Sales&rdquo; is sometimes a clearing account, and no file says which - so the
-          proposals below are read from the account&apos;s code and name and are not relied on
-          until you confirm them. What you confirm is remembered for this taxpayer&apos;s future
-          cases; an account renamed under the same code comes back.
+          proposals below are read from each account&apos;s code, name and figures, the return as
+          filed, and the lines elsewhere on the case that use a rare word of its name, and are not
+          relied on until you confirm them. What you confirm is remembered for this
+          taxpayer&apos;s future cases; an account renamed under the same code comes back.
           {view.carried > 0 ? (
             <>
               {' '}

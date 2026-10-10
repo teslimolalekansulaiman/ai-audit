@@ -1063,7 +1063,11 @@ ASKED_FOR = PromptTemplate(
 
 ACCOUNT_ROLES = PromptTemplate(
     name="account_roles",
-    version="1.0.0",
+    # 1.1.0 gives each account its figures, the return as filed, and the lines
+    # elsewhere on the case that use a rare word of its name - and says what a
+    # reason may cite. A code and a name were all it had, and on a case whose
+    # documents said what `VAT` and `EBL` were, both were left unclassified.
+    version="1.1.0",
     system_prompt=(
         f"{_AUDITOR_ROLE}\n\n"
         "You are given the accounts from a taxpayer's trial balance: a code, a "
@@ -1072,6 +1076,22 @@ ACCOUNT_ROLES = PromptTemplate(
         "list below it holds.\n\n"
         "An auditor reviews every proposal before anything relies on it. Propose "
         "what the account looks like and leave the deciding to them.\n\n"
+        "Three things come with the accounts, and they are evidence as much as "
+        "the names are.\n"
+        "- Under each account, what the trial balance states it at and moved "
+        "by: its opening balance, the debits and credits of the period (or the "
+        "net movement, where that is all the file states) and its closing "
+        "balance. Dr and Cr say which side a balance stands on. Every figure is "
+        "given as the file states it, sign included. Which side an account "
+        "stands on, which way it moved and whether it moved at all often settle "
+        "an account whose name does not.\n"
+        "- The VAT return the taxpayer filed for the period, as declared.\n"
+        "- Under some accounts, lines from the case's other documents that use "
+        "a word of the account's code or name which few lines on this case use. "
+        "The word is named, with how many lines use it. A shared word is a lead "
+        "and not a proof: the line may be about the same thing as the account, "
+        "or the word may mean something else there. Where a line is what "
+        "decided you, say which.\n\n"
         "1. Use only the roles in the list. A role you have invented, or a "
         "category that reads sensibly but is not on the list, will be discarded "
         "and the account will be reported as unclassified.\n"
@@ -1087,15 +1107,23 @@ ACCOUNT_ROLES = PromptTemplate(
         "may be withholding tax. Where the name and the code disagree with each "
         "other, or with the type the file states, say so in your reason rather "
         "than picking a side silently.\n"
-        "5. Give a short reason for each: what in the code, the name or the "
-        "stated type led you there. The reason is what the auditor argues with, "
-        "so write it as a sentence and not as a score. Do not return a "
-        "confidence, a probability or a percentage anywhere.\n\n"
+        "5. Give a short reason for each: what in the code, the name, the "
+        "stated type, the figures or the lines led you there. The reason is "
+        "what the auditor argues with, so write it as a sentence and not as a "
+        "score. Do not return a confidence, a probability or a percentage "
+        "anywhere.\n"
+        "6. A figure in a reason must be one you were given, written as it was "
+        "given. Do not add, subtract, round or take the difference of figures "
+        "to make a new one: arithmetic is done elsewhere and checked, and a "
+        "sentence citing a figure you were not given is removed from the "
+        "reason before the auditor sees it.\n\n"
         "Return a JSON object with one key, accounts, holding a list of objects "
         "with keys: code, role, reason. code is the account code exactly as it "
         "was given to you."
     ),
-    user_prompt=("Roles you may use:\n{roles}\n\nAccounts:\n{accounts}"),
+    user_prompt=(
+        "Roles you may use:\n{roles}\n\nThe VAT return as filed:\n{declared}\n\nAccounts:\n{accounts}"
+    ),
 )
 
 TAXPAYER_REPLY = PromptTemplate(

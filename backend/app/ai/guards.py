@@ -111,6 +111,7 @@ def _is_proportion(token: str, text: str, end: int) -> bool:
         return False
     return value.is_integer() and 0 <= value <= WHOLE
 
+
 #: Dates in the forms the platform emits them, skipped before number scanning.
 _DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}/\d{1,2}/\d{2,4}\b")
 
@@ -621,6 +622,18 @@ def check_generated(
     if frozen:
         report = report.merge(check_assertions(text, frozen))
     return report
+
+
+def figures_in(text: str) -> list[str]:
+    """The figures in a piece of text that this module would check.
+
+    For a caller holding what a model was given as text rather than as a
+    snapshot - a prompt it built itself - and checking an answer against that.
+    The same tokens the checks above examine, so what counts as a figure is
+    decided in one place: a date, a year, a share and a small count are prose
+    here exactly as they are there.
+    """
+    return _figures(text)
 
 
 # --------------------------------------------------------------------- helpers

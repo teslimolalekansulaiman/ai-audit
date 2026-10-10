@@ -85,9 +85,11 @@ class _Agent:
     def __init__(self, payload: str):
         self._payload = payload
         self.asked: list[str] = []
+        self.declared: list[str] = []
 
-    async def run(self, *, case_id: str, roles: str, accounts: str) -> str:
+    async def run(self, *, case_id: str, roles: str, accounts: str, declared: str) -> str:
         self.asked.append(accounts)
+        self.declared.append(declared)
         return self._payload
 
 

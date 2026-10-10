@@ -144,7 +144,8 @@ class TestWhatTheFileCouldNotSupply:
         books = ledger([account("4000", "Sales revenue", credit=D("1000.00"), role=None)])
         found = _books_vs_return(books)
         assert found.status is ReconciliationStatus.NOT_COMPARABLE
-        assert "no population to put against the other side" in found.blocked.says
+        assert "nothing to put against the other side" in found.blocked.says
+        assert "Its one account is still to be settled: 4000 Sales revenue" in found.blocked.says
 
 
 class TestSalesReturns:

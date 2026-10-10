@@ -146,7 +146,8 @@ class TestTheHarderGate:
         revenue = _result(results, ReconciliationKind.BOOKS_REVENUE)
         assert revenue.status is ReconciliationStatus.NOT_COMPARABLE
         assert revenue.blocked.blocker is Blocker.MAPPING
-        assert "classified" in revenue.blocked.says
+        assert "confirmed or proposed as anything this comparison reads" in revenue.blocked.says
+        assert "4000 Revenue" in revenue.blocked.says, "the decline names the account it waits on"
 
     def test_confirming_the_accounts_is_what_lets_the_books_be_read(self):
         books = ledger(

@@ -332,8 +332,8 @@ class AccountRoleAgent(Agent):
         requires=requires(Capability.JSON_OUTPUT),
     )
 
-    async def run(self, *, case_id: str, roles: str, accounts: str) -> str:
-        return await self._complete(case_id=case_id, roles=roles, accounts=accounts)
+    async def run(self, *, case_id: str, roles: str, accounts: str, declared: str) -> str:
+        return await self._complete(case_id=case_id, roles=roles, accounts=accounts, declared=declared)
 
 
 class CaseDraftAgent(Agent):

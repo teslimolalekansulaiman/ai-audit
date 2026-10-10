@@ -31,10 +31,10 @@ anything, which the reconciliation guide is explicit about.
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field, replace
 
-from ..domain.accounts import AccountRole
+from ..domain.accounts import AccountRole, label_for
 from ..domain.documents import DOCUMENT_KIND_LABELS, DocumentKind
 from ..domain.money import ZERO, quantise
 from ..investigation.classification import roles_for
@@ -48,7 +48,7 @@ from ..investigation.questions import DEDUCTIBILITY_QUESTION_KEY, GOODS_QUESTION
 from .recon_catalogue import CATALOGUE, ROLES_CONFIRMED, Asks, Blocker, Precondition, ReconSpec, lacks
 from .reconciliation import Bridge
 from .registry import RuleContext
-from .unsettled import Trusted
+from .unsettled import Trusted, Unsettled
 
 #: A builder takes the case and returns the two sides, or nothing where it
 #: cannot. Returning nothing is not an error - it is how a builder says the
@@ -468,7 +468,10 @@ def _attempt(ctx: RuleContext, spec: ReconSpec) -> Result:
         return Result(
             spec=spec,
             status=ReconciliationStatus.NOT_COMPARABLE,
-            blocked=Blocked(blocker=condition.blocker, says=condition.says),
+            blocked=Blocked(
+                blocker=condition.blocker,
+                says=_held_for_roles(ctx, spec) if condition.key == ROLES_CONFIRMED.key else condition.says,
+            ),
             bridge=_as_proposed(ctx, spec, condition),
         )
 
@@ -528,16 +531,138 @@ def _attempt(ctx: RuleContext, spec: ReconSpec) -> Result:
     return Result(spec=spec, status=status, bridge=bridge, notes=[note] if note else [])
 
 
+def _held_for_roles(ctx: RuleContext, spec: ReconSpec) -> str:
+    """Why a books comparison is held, naming the accounts it is waiting on.
+
+    "No account has been classified" was true on every case it was said on and
+    no help on any of them: an auditor facing a chart of nineteen accounts, or
+    four hundred, was told the comparison needed some of them and not which.
+    Where an account is proposed as something the comparison reads, it is
+    named with the proposal - that is the click that runs the comparison.
+    Where none is, the accounts still to be settled are named instead, because
+    the one the comparison needs is among them or the chart has none.
+    """
+    ledger = ctx.ledger()
+    if ledger is None or not ledger.accounts:
+        return ROLES_CONFIRMED.says
+    waiting = ledger.proposed_as(*roles_for(spec.kind))
+    if waiting:
+        them = "it" if len(waiting) == 1 else "them"
+        named = _some(
+            f"{account.reference}, proposed as {label_for(account.proposed)}"
+            for account in waiting
+            if account.proposed is not None
+        )
+        return (
+            "No account on the trial balance has been confirmed as anything this comparison reads. "
+            f"Proposed and waiting to be confirmed: {named}. Confirm or correct {them} under What each "
+            f"account is for and it runs on {them}."
+        )
+    unsettled = ledger.awaiting_a_role
+    total = len(ledger.accounts)
+    counted = (
+        f"{len(unsettled)} of its {total} accounts are"
+        if len(unsettled) < total
+        else "Its one account is"
+        if total == 1
+        else "Both its accounts are"
+        if total == 2
+        else f"All {total} of its accounts are"
+    )
+    return (
+        "No account on the trial balance has been confirmed or proposed as anything this comparison "
+        f"reads, so there is nothing to put against the other side. {counted} still to be settled: "
+        f"{_some(account.reference for account in unsettled)}. Settle "
+        f"{'it' if len(unsettled) == 1 else 'them'} and it runs on whatever holds what it reads."
+    )
+
+
+def _some(names: Iterable[str], shown: int = 4) -> str:
+    """A few names and how many more, for a sentence that cannot hold four hundred."""
+    listed = list(names)
+    head = "; ".join(listed[:shown])
+    return head if len(listed) <= shown else f"{head}; and {len(listed) - shown} more"
+
+
+def _on_proposed_roles(ctx: RuleContext, spec: ReconSpec) -> Bridge | None:
+    """What a held books comparison would show on the roles as proposed.
+
+    Held stays the status and nothing here concludes: no account it reads has
+    been confirmed. But the roles exist as proposals, and "this cannot run
+    until the accounts are settled" beside nothing left the auditor confirming
+    them blind - when what the confirmation would show is arithmetic, and
+    arithmetic is ours to do. So the comparison is drawn once more on a copy
+    of the chart with each proposal taken as its account's role, and every
+    figure from it travels beside the held result, labelled as resting on roles
+    nobody has confirmed.
+
+    The bridge carried has neither side set. Nothing was established on the
+    chart as confirmed, and a record whose figures were the proposals' would
+    read, anywhere it was summed or quoted, as the comparison's own.
+    """
+    ledger = ctx.ledger()
+    if ledger is None or ctx.on_proposals or not ledger.proposed_as(*roles_for(spec.kind)):
+        return None
+    builder = _BUILDERS.get(spec.kind)
+    if builder is None:
+        return None
+    proposed = replace(
+        ctx,
+        datasets={**ctx.datasets, DatasetKind.TRIAL_BALANCE: ledger.on_proposals()},
+        unsettled=Unsettled(),
+    )
+    if unmet(proposed, spec) is not None:
+        return None
+    drawn = builder(proposed)
+    if drawn is None or drawn.declared is None or drawn.reconstructed is None:
+        return None
+    _widen_for_unplaced_accounts(proposed, spec, drawn)
+    chart = proposed.ledger()
+    taken = [account for account in chart.accounts if account.reference in proposed.unsettled.roles]
+    figures: dict[str, object] = {
+        "declared": str(drawn.declared),
+        "reconstructed": str(drawn.reconstructed),
+        "difference": str(drawn.unexplained),
+        "declared_source": drawn.declared_source,
+        "reconstructed_source": drawn.reconstructed_source,
+        "accounts": [
+            {"reference": account.reference, "role": label_for(account.role)}
+            for account in taken
+            if account.role is not None
+        ],
+        "basis": "account roles proposed and not yet confirmed by the auditor",
+    }
+    if drawn.uncertain:
+        # Accounts nobody proposed anything for, or proposed as unclassified:
+        # the proposals leave them unplaced exactly as the chart does.
+        figures["unplaced"] = str(drawn.uncertain)
+        figures["concludes"] = _concludes(proposed, drawn)
+    held = Bridge(
+        kind=spec.kind,
+        label=drawn.label,
+        declared=None,
+        reconstructed=None,
+        declared_source="",
+        reconstructed_source="",
+    )
+    held.position["on_proposed_roles"] = figures
+    return held
+
+
 def _as_proposed(ctx: RuleContext, spec: ReconSpec, condition: Precondition) -> Bridge | None:
-    """The comparison held for want of agreed readings, with what the proposals show.
+    """The comparison held for want of agreed answers, with what the proposals show.
 
     Held is right and stays the status: nothing an auditor agreed places the
     credit side, so nothing concludes. But the readings exist as proposals,
     and "this cannot be compared until the credits are settled" beside
     nothing at all left the auditor deciding whether to settle them blind. The
     bridge is attached only where its builder states what the proposals would
-    show, and every figure in it is labelled as resting on them.
+    show, and every figure in it is labelled as resting on them. The accounts
+    of a trial balance are the same question asked of a chart, and are drawn
+    by :func:`_on_proposed_roles`.
     """
+    if condition.key == ROLES_CONFIRMED.key:
+        return _on_proposed_roles(ctx, spec)
     if condition.key != "RECEIPTS_CLASSIFIED" or not ctx.proposed_readings.get(RECEIPT_QUESTION_KEY):
         return None
     builder = _BUILDERS.get(spec.kind)

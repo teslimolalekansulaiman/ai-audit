@@ -1244,6 +1244,19 @@ interface AsProposed {
   wordingsNotConfirmed?: string
 }
 
+/** What a books comparison held for want of confirmed roles would put side by
+ *  side on the roles as proposed. */
+interface OnProposedRoles {
+  declared?: string
+  reconstructed?: string
+  difference?: string
+  declaredSource?: string
+  reconstructedSource?: string
+  accounts?: { reference: string; role: string }[]
+  unplaced?: string
+  concludes?: boolean
+}
+
 /**
  * What could not be placed, said beside the comparison and never inside it.
  *
@@ -1257,6 +1270,8 @@ function Band({ entry }: { entry: Reconciliation }) {
   const position = entry.position as Record<string, unknown>
   const band = (position.band ?? null) as BandFigures | null
   const proposed = (position.asProposed ?? null) as AsProposed | null
+  const roles = (position.onProposedRoles ?? null) as OnProposedRoles | null
+  if (roles) return <ProposedRoles roles={roles} />
   if (!band && !proposed) return null
   return (
     <div className="border-t border-amber-100 bg-amber-50/50 px-5 py-2.5 text-xs leading-relaxed text-amber-900">
@@ -1282,6 +1297,44 @@ function Band({ entry }: { entry: Reconciliation }) {
           comparison to conclude on them.
         </p>
       ) : null}
+    </div>
+  )
+}
+
+/**
+ * A books comparison held for want of confirmed roles, drawn on the proposals.
+ *
+ * Said as a sentence and not as the four-figure grid a drawn comparison gets,
+ * because it is not one: no account it reads has been confirmed, so nothing
+ * here is a difference anybody can put to a taxpayer. It is what confirming the
+ * proposals would show - which is the thing an auditor deciding whether to
+ * confirm them is entitled to see.
+ */
+function ProposedRoles({ roles }: { roles: OnProposedRoles }) {
+  const accounts = roles.accounts ?? []
+  const named = accounts.map((account) => `${account.reference} as ${account.role}`).join('; ')
+  const difference = Number(roles.difference ?? 0)
+  return (
+    <div className="mt-2 rounded border border-amber-100 bg-amber-50/50 px-3 py-2 text-xs leading-relaxed text-amber-900">
+      <p>
+        On the roles proposed and not yet confirmed{named ? ` - ${named} -` : ''} this comparison
+        would put SAR {sar(roles.declared ?? null)} against SAR {sar(roles.reconstructed ?? null)}
+        {/* A distance, so a magnitude: the two figures beside it already say
+            which is the larger, and a net position is negative on both. */}
+        {Math.abs(difference) < 1
+          ? ', and the two agree.'
+          : `, SAR ${sar(Math.abs(difference))} apart.`}{' '}
+        It rests on roles nobody has confirmed and concludes nothing until they are.
+      </p>
+      {roles.unplaced ? (
+        <p className="mt-1">
+          SAR {sar(roles.unplaced)} moved on accounts no proposal places
+          {roles.concludes ? '' : ', and the answer turns on where it belongs'}.
+        </p>
+      ) : null}
+      <p className="mt-1 text-[11px] text-amber-800/80">
+        {roles.declaredSource} against {roles.reconstructedSource}.
+      </p>
     </div>
   )
 }

@@ -746,6 +746,11 @@ async def run_investigation_round(
         llm, sink = build_traced_llm_service()
         progress.step(case_id, "deposits", "Reading the bank deposits")
         await hypothesis_service.read_deposits(case_id, llm)
+        # The chart, for the same reason: a books comparison held for want of
+        # confirmed roles names what it waits on and draws itself on the
+        # proposals, and there are none until something has read the accounts.
+        progress.step(case_id, "accounts", "Reading what each account is for")
+        await account_roles.read_before_round(case_id, llm)
 
         progress.step(case_id, "rules", "Running the validation rules and reconciling the registers")
         try:
