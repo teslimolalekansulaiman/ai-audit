@@ -29,6 +29,10 @@ case "${ENVIRONMENT}" in
     SEED_JOB=eaudit-seed
     MAX_INSTANCES=3
     # The sidecar. Stable moves when dev has shown the gateway holds up.
+    # The sidecar speaks the OpenAI protocol, so this is what it has always
+    # been - named now because dev is no longer the same, and a target left
+    # to a default is a target nobody chose.
+    LLM_TARGET=openai_compatible
     LLM_BASE_URL=""
     LLM_SECRET=""
     GENERATION_MODEL=gemma3:4b
@@ -71,6 +75,8 @@ case "${ENVIRONMENT}" in
     DRAFTING_MODEL=""
     CHAT_MODEL=""
     EMBEDDING_BASE_URL=""
+    # Blank: the sidecar is localhost and needs no credential.
+    EMBEDDING_SECRET=""
     EMBEDDING_MODEL=bge-m3
     EMBEDDING_DIMENSIONS=""
     # Ollama returns one vector per input for any batch, so neither of
@@ -98,12 +104,28 @@ case "${ENVIRONMENT}" in
     MIGRATE_JOB=eaudit-dev-migrate
     SEED_JOB=eaudit-dev-seed
     MAX_INSTANCES=1
-    # Generation through the corporate gateway; embeddings stay on the sidecar,
-    # where the corpus was built. The same protocol HUMAIN speaks, so that
-    # move is this block again rather than a change to any agent.
-    LLM_BASE_URL=https://pulse.deloitte.com
-    LLM_SECRET=eaudit-llm-api-key
-    GENERATION_MODEL=gpt-5
+    # Generation on Anthropic's own API; embeddings on Google's, because
+    # Anthropic serves no embedding endpoint and a corpus is bound to the model
+    # that produced its vectors. Two providers, one role each, and neither of
+    # them known to anything above the adapter layer.
+    #
+    # It was the corporate gateway - one OpenAI-shaped host fronting gpt-5,
+    # claude-sonnet-4-6 and gemini-embedding-2 together - until its credit ran
+    # out and every role failed at once. That is the argument for naming the
+    # target per environment rather than assuming one: the move is this block
+    # and the renderer's endpoint fragment, not a change to any agent.
+    LLM_TARGET=anthropic
+    # Blank deliberately. The SDK reaches Anthropic without a base URL, and the
+    # setting that would override it is ANTHROPIC_GATEWAY_URL - which exists
+    # only for routing through a gateway, and this no longer does.
+    LLM_BASE_URL=""
+    LLM_SECRET=eaudit-anthropic-api-key
+    # The counterpart to the gpt-5 it replaces. This serves AUDIT_REASONING,
+    # RAG_GENERATION and REPORT_GENERATION - the reasoning that produces
+    # findings an auditor signs - because the three role variables below are
+    # blank and follow it. claude-sonnet-5-5 is half the price and is the lever
+    # to pull if the bill is what matters, at a cost in the findings.
+    GENERATION_MODEL=claude-opus-5-5
     # Not optional against a reasoning model, and the reason is worth stating.
     # Reasoning tokens are spent from the same budget as the answer, so a
     # ceiling that looks generous for a reply can be consumed entirely before
@@ -159,7 +181,13 @@ case "${ENVIRONMENT}" in
     # reasoning_controls, a model that refuses it does not turn every call into
     # an error - the chat drops the tools, answers anyway, and records that it
     # could not look anything up.
-    CAPABILITIES=json_output,document_understanding,temperature,tool_calling
+    # temperature is gone, and its absence is the point. Current Anthropic
+    # models reject the parameter outright - a 400, not a lower-quality
+    # answer - so declaring it would fail every call rather than tune one.
+    # No agent asks for a temperature, and the service drops an undeclared
+    # one and records the omission in the trace, so removing it costs
+    # nothing and is visible where it happens.
+    CAPABILITIES=json_output,document_understanding,tool_calling
     REASONING_EFFORT=""
     # A model per role, and blank means "whichever LLM_DEFAULT_MODEL is".
     #
@@ -261,7 +289,20 @@ case "${ENVIRONMENT}" in
     # The cost is a re-ingestion. A corpus is bound to whichever model
     # produced its vectors, so the bge-m3 embeddings do not convert - they
     # stop being readable. Delete the versions and load the documents again.
-    EMBEDDING_BASE_URL=https://pulse.deloitte.com
+    # Google's OpenAI-compatible surface, because the corpus was embedded by
+    # gemini-embedding-2 and the model name is part of the retrieval key: a
+    # vector is found only by a query embedded under the same name, so keeping
+    # the name is what makes this a credential change rather than a
+    # re-ingestion. LiteLLM appends /embeddings to this, so it carries the
+    # OpenAI-compatible prefix and no further path.
+    #
+    # This one value could not be verified from the build: it is the only line
+    # here that has never been called. If embeddings come back unreachable,
+    # this is the line to check first.
+    EMBEDDING_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
+    # Its own key, and not LLM_SECRET. They are different providers now, and
+    # left to fall back the Google host would be sent the Anthropic key.
+    EMBEDDING_SECRET=eaudit-gemini-api-key
     EMBEDDING_MODEL=gemini-embedding-2
     # Blank, and not for want of trying: the gateway honours dimensions - 768,
     # 1536 and 3072 each come back at the size asked for - but LiteLLM will

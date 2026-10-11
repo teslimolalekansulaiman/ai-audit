@@ -66,6 +66,11 @@ substitutions:
   # The host only, with no path. LiteLLM appends /chat/completions itself, so a
   # URL that already ends in it produces a 404 that reads like the gateway is
   # down rather than like a setting that is wrong.
+  # Where generation runs: openai_compatible (a gateway, or the local sidecar)
+  # or anthropic (Anthropic's own API, which needs no base URL - only a key).
+  # Blank is read as openai_compatible, which is what every deployment was
+  # before a second target existed.
+  _LLM_TARGET: ''
   _LLM_BASE_URL: ''
   # Secret Manager secret holding the key for that gateway. Named here, never
   # valued: the key is read at start-up by the runtime service account, and
@@ -299,7 +304,12 @@ steps:
         # this is most of the build's wall-clock: the weights are gigabytes
         # and a fresh worker has no cache, so it re-pulls them every time to
         # produce an image no revision would reference.
-        if [ -n "${_LLM_BASE_URL}" ] && [ -n "${_EMBEDDING_BASE_URL}" ]; then
+        # Generation on Anthropic is remote with no base URL at all, so reading
+        # the URL here sent the build to fetch gigabytes of weights for an
+        # image no revision would reference - the one case this guard exists
+        # to catch.
+        if { [ -n "${_LLM_BASE_URL}" ] || [ "${_LLM_TARGET}" = "anthropic" ]; } \
+             && [ -n "${_EMBEDDING_BASE_URL}" ]; then
           echo "Generation and embeddings are both remote; no model image needed."
           exit 0
         fi
@@ -362,6 +372,7 @@ steps:
       - 'EMBEDDING_SECRET=${_EMBEDDING_SECRET}'
       - 'GENERATION_MODEL=${_GENERATION_MODEL}'
       - 'IAP=${_IAP}'
+      - 'LLM_TARGET=${_LLM_TARGET}'
       - 'LLM_BASE_URL=${_LLM_BASE_URL}'
       - 'LLM_SECRET=${_LLM_SECRET}'
       - 'MAX_INSTANCES=${_MAX_INSTANCES}'

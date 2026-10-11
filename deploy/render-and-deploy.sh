@@ -43,7 +43,43 @@ fi
 # to parse several minutes into a build.
 : > /workspace/llm-endpoint.yaml
 
-if [ -n "${LLM_BASE_URL}" ]; then
+# Generation is remote when a provider serves it over the network - which is no
+# longer the same question as "is a base URL set". Anthropic's SDK reaches its
+# own API without one, so a blank LLM_BASE_URL stopped meaning "serve it
+# locally" the moment a second target existed.
+#
+# Asked once here because three later decisions read it and all three were
+# wrong while they read the URL: the egress mode (a service on all-traffic
+# egress cannot reach a public endpoint), whether the ollama sidecar is
+# attached, and whether the model image is built at all. On Anthropic that
+# combination attached a multi-gigabyte sidecar to serve nothing, and sent the
+# build to fetch weights no revision would reference.
+LLM_TARGET="${LLM_TARGET:-openai_compatible}"
+if [ "${LLM_TARGET}" = "anthropic" ] || [ -n "${LLM_BASE_URL}" ]; then
+  GENERATION_REMOTE=true
+else
+  GENERATION_REMOTE=false
+fi
+echo "Generation: ${LLM_TARGET} (remote: ${GENERATION_REMOTE})"
+
+if [ "${LLM_TARGET}" = "anthropic" ]; then
+  if [ -z "${LLM_SECRET}" ]; then
+    echo "Refusing: LLM_TARGET=anthropic needs a key and _LLM_SECRET names none." >&2
+    echo "  read -rs -p 'key: ' K; echo" >&2
+    echo "  printf '%s' \"\$K\" | gcloud secrets create eaudit-anthropic-api-key --data-file=-" >&2
+    exit 1
+  fi
+  # No base URL: the SDK reaches Anthropic on its own, and the setting that
+  # would override it is ANTHROPIC_GATEWAY_URL - deliberately not named here,
+  # because a gateway is the thing this deployment stopped using.
+  printf '%s\n' \
+    "            - name: ANTHROPIC_API_KEY" \
+    "              valueFrom:" \
+    "                secretKeyRef:" \
+    "                  name: ${LLM_SECRET}" \
+    "                  key: latest" \
+    >> /workspace/llm-endpoint.yaml
+elif [ -n "${LLM_BASE_URL}" ]; then
   if [ -z "${LLM_SECRET}" ]; then
     echo "Refusing: a gateway needs a key and _LLM_SECRET names none." >&2
     echo "  read -rs -p 'key: ' K; echo" >&2
@@ -96,7 +132,7 @@ elif [ -n "${EMBEDDING_BASE_URL}" ]; then
     "                  name: $EMB_SECRET" \
     "                  key: latest" \
     >> /workspace/llm-endpoint.yaml
-elif [ -n "${LLM_BASE_URL}" ]; then
+elif [ "${GENERATION_REMOTE}" = true ]; then
   # Generation has moved and embeddings have not. Pinned explicitly,
   # because left to follow LLM_TARGET they would move too - and every
   # vector already in the corpus would become unreachable by the model
@@ -117,7 +153,7 @@ fi
 # reach it.
 EGRESS="${VPC_EGRESS}"
 if [ -z "$EGRESS" ]; then
-  if [ -n "${LLM_BASE_URL}" ] || [ -n "${EMBEDDING_BASE_URL}" ]; then
+  if [ "${GENERATION_REMOTE}" = true ] || [ -n "${EMBEDDING_BASE_URL}" ]; then
     EGRESS=private-ranges-only
   else
     EGRESS=all-traffic
@@ -127,8 +163,8 @@ echo "VPC egress: $EGRESS"
 
 # The sidecar, only where something local is still asked for.
 : > /workspace/ollama-container.yaml
-if [ -z "${LLM_BASE_URL}" ] || [ -z "${EMBEDDING_BASE_URL}" ]; then
-  if [ -n "${LLM_BASE_URL}" ]; then
+if [ "${GENERATION_REMOTE}" != true ] || [ -z "${EMBEDDING_BASE_URL}" ]; then
+  if [ "${GENERATION_REMOTE}" = true ]; then
     echo "Sidecar: serving embeddings."
   else
     echo "Sidecar: serving generation and embeddings."
@@ -218,7 +254,7 @@ spec:
             # layer - and why pointing this at HUMAIN later is this
             # same setting rather than a change to any agent.
             - name: LLM_TARGET
-              value: openai_compatible
+              value: ${LLM_TARGET}
             __LLM_ENDPOINT__
             # Generation. Every role that is not embeddings resolves to
             # this unless an operator overrides that role by name.
