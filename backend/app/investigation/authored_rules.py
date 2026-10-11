@@ -118,7 +118,7 @@ def questions() -> dict[str, object]:
     from . import readings
 
     found: dict[str, object] = {}
-    for card in (*readings.rules(), readings.classification()):
+    for card in readings.cards():
         for question in card.questions:
             found.setdefault(question.key, question)
     return found

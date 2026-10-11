@@ -52,6 +52,7 @@ from ..investigation import (
     line_parts,
     mappings,
     notice,
+    populations,
     progress,
     reading_groups,
     reading_service,
@@ -1723,6 +1724,9 @@ async def read_readings(case_id: uuid.UUID, session: AsyncSession = Depends(get_
         # Beside them and not among them. It is the question five of them stand
         # behind, and it is not a rule of the schedule.
         classification=await readings_service.classification_view(session, case_id),
+        # Rules 24 and 26's questions, of the declarations neither can take.
+        # Only where the case holds some.
+        unstated_imports=await readings_service.unstated_imports_view(session, case_id),
     )
 
 
@@ -1743,7 +1747,7 @@ async def _asking(session, case_id: uuid.UUID, number: str, key: str):
     readings are shared - one answer per wording, whichever rule wanted it -
     while the rows are not.
     """
-    cards = (*readings_service.rules(), readings_service.classification())
+    cards = readings_service.cards()
     rule = next((r for r in cards if r.number == str(number)), None)
     question = next((q for q in rule.questions if q.key == key), None) if rule is not None else None
     if question is None or question.population is None:
@@ -1959,11 +1963,11 @@ def _question_of(number: str, key: str):
     and rule 22's two questions have services of their own. A group is a group
     whichever service produced it.
     """
-    # The classification card, which is not one of the schedule's rules and is
-    # found by its code. Everything downstream treats the two alike - both hold
-    # questions with populations - so one lookup serves both, and the card does
-    # not need a second set of routes to be worked through.
-    cards = (*readings_service.rules(), readings_service.classification())
+    # The two cards that are not the schedule's rules are found by their codes.
+    # Everything downstream treats them and the rules alike - all hold
+    # questions with populations - so one lookup serves all of them, and a card
+    # does not need a second set of routes to be worked through.
+    cards = readings_service.cards()
     rule = next((r for r in cards if r.number == str(number)), None)
     question = next((q for q in rule.questions if q.key == key), None) if rule is not None else None
     if rule is None or question is None:
@@ -2001,7 +2005,9 @@ async def _why_empty(session, case_id: uuid.UUID, key: str, question) -> str:
         return found.reason or found.population.reason
     if key == receipts.RECEIPT_QUESTION_KEY:
         return "No bank statement is attached to this case, so there are no credits to group."
-    return question.population.absent if question.population is not None else ""
+    if question.population is None:
+        return ""
+    return await populations.why_empty(session, case_id, question.population)
 
 
 def _approvable(key: str) -> bool:

@@ -1496,6 +1496,18 @@ rule(
 
 
 # --------------------------------------------------- what the border brought in
+#: Each line's regime as the Article 50 finding states it, read the way every
+#: other import check reads it. It called every line not paid at the border
+#: "VAT deferred", a line stating no VAT figure among them - which is neither.
+_REGIME_SAID: dict[ImportRegime, str] = {
+    ImportRegime.PAID: "VAT paid at the border",
+    ImportRegime.DEFERRED: "VAT deferred",
+    ImportRegime.NOTHING_DUE: "no VAT due, as the file states",
+    ImportRegime.UNSTATED: "VAT not stated in the file",
+    ImportRegime.OTHER: "a negative VAT figure",
+}
+
+
 def _restricted_imports(ctx: RuleContext) -> RuleOutcome:
     """Declarations whose goods engage Article 50, from the auditor's readings.
 
@@ -1521,6 +1533,11 @@ def _restricted_imports(ctx: RuleContext) -> RuleOutcome:
     is stored against the wording, so a description settled under one regime is
     settled under the other, and two rules here would report the same decision
     twice.
+
+    **And the declarations under neither.** A file stating no VAT figure puts
+    its declarations under no regime; they are asked the same question on a
+    card of their own, and read here like the rest. What this reports for them
+    is the value and no tax, because the file states none.
     """
     view, declined = _view(ctx, IMPORTS)
     if declined is not None:
@@ -1545,6 +1562,10 @@ def _restricted_imports(ctx: RuleContext) -> RuleOutcome:
 
     unread = len(described) - classified
     value = quantise(sum((line.customs_value or ZERO for line in engaged), ZERO))
+    # The tax is summed over the lines that state it and the others are counted
+    # apart. A line whose file states no VAT figure carried none that anybody
+    # knows of, and adding it in as a nil would report a tax figure nobody gave.
+    unstated = [line for line in engaged if line.import_vat is None]
     tax = quantise(sum((line.import_vat or ZERO for line in engaged), ZERO))
     metrics = {
         "declarations": str(len(described)),
@@ -1553,6 +1574,7 @@ def _restricted_imports(ctx: RuleContext) -> RuleOutcome:
         "engaging_article_50": str(len(engaged)),
         "value_engaged": str(value),
         "import_vat_engaged": str(tax),
+        "engaged_vat_unstated": str(len(unstated)),
     }
 
     if not classified:
@@ -1578,11 +1600,23 @@ def _restricted_imports(ctx: RuleContext) -> RuleOutcome:
             **metrics,
         )
 
+    if not unstated:
+        carried = f"SAR {value:,} of customs value and SAR {tax:,} of tax at the border."
+    elif len(unstated) == len(engaged):
+        carried = (
+            f"SAR {value:,} of customs value. The file states no VAT on any of them, so what the "
+            "border collected or deferred on them is not something it says."
+        )
+    else:
+        carried = (
+            f"SAR {value:,} of customs value. SAR {tax:,} of tax at the border is stated on "
+            f"{len(engaged) - len(unstated)} of them, and the file states no VAT on the other "
+            f"{len(unstated)}."
+        )
     return RuleOutcome(
         RuleStatus.WARNING,
         f"{len(engaged)} import declaration(s) describe goods whose input tax Article 50 may "
-        f"restrict, carrying SAR {value:,} of customs value and SAR {tax:,} of tax at the "
-        "border." + unclassified,
+        f"restrict, carrying {carried}" + unclassified,
         records_evaluated=classified,
         exceptions=[
             ExceptionRecord(
@@ -1590,10 +1624,8 @@ def _restricted_imports(ctx: RuleContext) -> RuleOutcome:
                 {
                     "description": line.description or "",
                     "customs_value": str(line.customs_value),
-                    "import_vat": str(line.import_vat),
-                    "regime": "VAT paid at the border"
-                    if (line.import_vat or ZERO) > ZERO
-                    else "VAT deferred",
+                    "import_vat": str(line.import_vat) if line.import_vat is not None else "not stated",
+                    "regime": _REGIME_SAID[import_regime(line)],
                     "status": "READ AND AGREED",
                 },
                 amount=line.customs_value,

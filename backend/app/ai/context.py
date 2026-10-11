@@ -1453,8 +1453,14 @@ async def _readings(session: AsyncSession, case_id: uuid.UUID) -> tuple[ReadingF
 
     try:
         found = await readings_module.view(session, case_id)
+        # The imports stating no VAT figure, asked rules 24 and 26's questions
+        # on a card of their own where the case holds any. Their reference
+        # carries the card's code, which is never a rule number.
+        unstated = await readings_module.unstated_imports_view(session, case_id)
     except LookupError:
         return ()
+    if unstated is not None:
+        found = [*found, unstated]
 
     out = []
     for rule in found:

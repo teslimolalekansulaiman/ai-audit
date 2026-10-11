@@ -228,7 +228,7 @@ export function WordingsPanel({
                   <span className="text-slate-400">{isOpen ? '▾' : '▸'}</span>
                   <span className="text-xs font-semibold text-slate-800">{group.title}</span>
                   <span className="text-[11px] text-slate-500">
-                    {rows.length} · SAR {sar(total(rows))} tax
+                    {rows.length} · {summed(rows)}
                   </span>
                 </button>
                 {agreeable.length > 0 ? (
@@ -285,8 +285,8 @@ export function WordingsPanel({
                       onClick={() => setExpanded((was) => ({ ...was, [group.key]: true }))}
                       className="w-full border-t border-slate-100 px-3 py-2 text-[11px] font-medium text-slate-500 hover:bg-slate-50"
                     >
-                      Show the remaining {rows.length - visible.length} - SAR{' '}
-                      {sar(total(rows.slice(visible.length)))} of tax
+                      Show the remaining {rows.length - visible.length} -{' '}
+                      {summed(rows.slice(visible.length), true)}
                     </button>
                   ) : null}
                 </>
@@ -318,6 +318,27 @@ function total(rows: ReadingWording[]): number {
   return rows.reduce((sum, row) => sum + (Number(row.vat) || 0), 0)
 }
 
+/**
+ * Whether these wordings' rows state no tax at all.
+ *
+ * The server sends the tax empty rather than nil where the population says its
+ * rows carry none - an import declaration stating no VAT figure - because the
+ * zero they would sum to is a figure the file never gave.
+ */
+function taxUnstated(rows: ReadingWording[]): boolean {
+  return rows.length > 0 && rows.every((row) => row.vat === '')
+}
+
+/** What a set of wordings comes to: the tax where the rows state it, and the
+ *  value, said to be without its tax, where they do not. */
+function summed(rows: ReadingWording[], of = false): string {
+  if (taxUnstated(rows)) {
+    const value = rows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0)
+    return `SAR ${sar(value)}, tax not stated`
+  }
+  return `SAR ${sar(total(rows))}${of ? ' of' : ''} tax`
+}
+
 function Wording({
   row, labels, answers, busy, onLabel, onAgree,
 }: {
@@ -340,12 +361,26 @@ function Wording({
           {/* The money, promoted. It is what orders this list and what the
               argument will be about, and it used to sit in the same grey
               eleven-point line as the row count. */}
-          <p className="mt-0.5 text-sm font-semibold tabular-nums text-slate-700">
-            SAR {sar(row.vat)} tax
-            <span className="ms-2 text-[11px] font-normal text-slate-500">
-              on {row.lines} line(s) · SAR {sar(row.amount)}
-            </span>
-          </p>
+          {/* Spaced on both sides: on a row whose words run right to left the
+              figure and this line are still laid out left to right, so the
+              gap a start margin gives lands on the wrong side of the line. */}
+          {row.vat === '' ? (
+            /* The file states no tax on these lines, so the value leads and
+               the tax is said to be missing rather than printed as a nil. */
+            <p className="mt-0.5 text-sm font-semibold tabular-nums text-slate-700">
+              SAR {sar(row.amount)}
+              <span className="mx-2 text-[11px] font-normal text-slate-500">
+                on {row.lines} line(s) · tax not stated in the file
+              </span>
+            </p>
+          ) : (
+            <p className="mt-0.5 text-sm font-semibold tabular-nums text-slate-700">
+              SAR {sar(row.vat)} tax
+              <span className="mx-2 text-[11px] font-normal text-slate-500">
+                on {row.lines} line(s) · SAR {sar(row.amount)}
+              </span>
+            </p>
+          )}
           {row.reason ? (
             <p className="mt-1 text-[11px] leading-relaxed text-slate-500">{row.reason}</p>
           ) : null}

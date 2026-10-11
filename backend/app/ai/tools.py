@@ -870,7 +870,9 @@ async def _reading_answers(ctx: ToolContext, args: dict[str, Any]) -> dict[str, 
     if not number or not key:
         raise ToolError("rule_number and question_key are both required, as the readings tab shows them.")
 
-    rule = next((r for r in readings_module.rules() if r.number == number), None)
+    # Every card the tab asks, the two that are not rules among them, found by
+    # the handle the snapshot gives each.
+    rule = next((r for r in readings_module.cards() if r.number == number), None)
     question = next((q for q in rule.questions if q.key == key), None) if rule is not None else None
     if question is None:
         raise ToolError(f"Rule {number} asks no question under {key!r}.")

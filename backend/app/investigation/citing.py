@@ -62,13 +62,28 @@ def schedule_article(number: str) -> str:
     from ..domain import rule_schedule
 
     try:
-        row = rule_schedule.row(str(number).strip())
+        named = rule_schedule.row(str(number).strip()).articles
     except (KeyError, ValueError):
-        return ""
-    articles = [str(article).strip() for article in row.articles if str(article).strip()]
+        named = _card_articles(str(number).strip())
+    articles = [str(article).strip() for article in named if str(article).strip()]
     if not articles:
         return ""
     return f"{rule_schedule.INSTRUMENT}, {', '.join(articles)}"
+
+
+def _card_articles(code: str) -> tuple[str, ...]:
+    """What a Readings card that is not a rule cites, by its code.
+
+    Only what the schedule's own rows give it: the card for imports stating no
+    VAT figure asks rules 24 and 26's questions, both rules name the same
+    articles, and a request raised over its rows rests on them as surely as one
+    raised over either rule's. The trial balance card stands for no row and
+    cites nothing.
+    """
+    from .readings import ReadingCard, cards
+
+    card = next((found for found in cards() if found.number == code), None)
+    return card.articles if isinstance(card, ReadingCard) else ()
 
 
 def is_check_code(text: str) -> bool:

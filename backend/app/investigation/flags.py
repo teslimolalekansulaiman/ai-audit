@@ -353,8 +353,8 @@ FLAG_DEFINITIONS: tuple[FlagDefinition, ...] = (
         base_severity=Severity.MEDIUM,
         contributing_rules=("IMP-BLK-001",),
         observation="The import declarations carry goods whose description may fall under Article "
-        "50, on both regimes: declarations cleared with VAT paid at the border and declarations "
-        "cleared with it deferred.",
+        "50, however they were cleared: with VAT paid at the border, with it deferred, or in a way "
+        "the file does not say because it states no VAT figure.",
         why_flagged="Each distinct description was read against Article 50 and the auditor settled "
         "what it meant. Where the article reaches the goods, the tax charged at the border is not "
         "recoverable however it was cleared - so if these declarations are what they say and their "

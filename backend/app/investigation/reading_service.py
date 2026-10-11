@@ -36,7 +36,7 @@ from ..domain import article_50
 from ..llm.service import LLMService
 from ..models import AuditCase
 from . import group_store, reading_groups, receipts
-from .populations import Population, rows_of
+from .populations import Population, rows_of, why_empty
 
 
 class Outcome(StrEnum):
@@ -89,6 +89,12 @@ def _first_reason(verdicts: list) -> str:
     return "The model configured for classification could not answer the question it was asked."
 
 
+def _named(population: Population) -> str:
+    """A population's label inside a sentence: its first letter lowered and no
+    other, so a name carrying "VAT" does not come out as "vat"."""
+    return population.label[:1].lower() + population.label[1:]
+
+
 async def run(
     session: AsyncSession,
     llm: LLMService,
@@ -106,7 +112,7 @@ async def run(
         return {
             "ran": False,
             "outcome": Outcome.NOTHING_TO_READ.value,
-            "reason": population.absent,
+            "reason": await why_empty(session, case_id, population),
             "read": 0,
             "wordings": 0,
         }
@@ -146,14 +152,14 @@ async def run(
                 # to different places, and reporting the second for the first
                 # means checking a gateway that is working.
                 (
-                    f"No model is connected, so {population.label.lower()} cannot be read. "
+                    f"No model is connected, so {_named(population)} cannot be read. "
                     "Until one is, the check that needs these readings reports how much of "
                     "the population it could not classify."
                 )
                 if error.stand_in
                 else (
                     "A model was called and answered, but what came back could not be read, "
-                    f"so {population.label.lower()} were not classified. {error}"
+                    f"so {_named(population)} were not classified. {error}"
                 )
             ),
         }
@@ -453,7 +459,9 @@ async def view(session: AsyncSession, case_id: uuid.UUID, question: Criteria, po
                 "wording": wording.text,
                 "lines": wording.count,
                 "amount": str(money.amount),
-                "vat": str(money.tax),
+                # Empty, not a nil, where the rows state no tax: the zero the
+                # money sums to is a figure the file never gave.
+                "vat": str(money.tax) if population.states_tax else "",
                 "label": read.label.value if read else "",
                 "reason": read.reason if read else "",
                 "confirmed": bool(read and read.confirmed),
@@ -463,7 +471,9 @@ async def view(session: AsyncSession, case_id: uuid.UUID, question: Criteria, po
     # Ordered by the tax riding on each, because that is the order an auditor
     # wants to argue in: the medical-insurance contract before the
     # coffee-machine refill, whatever order the file happens to list them.
-    described.sort(key=lambda row: abs(Decimal(row["vat"])), reverse=True)
+    # By the value where the rows state no tax, which is the money they do state.
+    ranked = "vat" if population.states_tax else "amount"
+    described.sort(key=lambda row: abs(Decimal(row[ranked])), reverse=True)
     return {
         "wordings": described,
         "awaiting_review": sum(1 for row in described if row["label"] and not row["confirmed"]),

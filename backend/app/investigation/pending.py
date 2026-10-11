@@ -233,7 +233,7 @@ async def _readings(session: AsyncSession, case_id: uuid.UUID) -> list[Outstandi
 
     seen: set[tuple[str, str]] = set()
     found: list[Outstanding] = []
-    for card in (*readings.rules(), readings.classification()):
+    for card in readings.cards():
         for question in card.questions:
             key = (question.key, question.population.key if question.population else "")
             if key in seen:

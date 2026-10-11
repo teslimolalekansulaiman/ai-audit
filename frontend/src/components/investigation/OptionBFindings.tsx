@@ -407,10 +407,19 @@ interface Views {
  * screen that puts "how far this round reached" last has already invited the
  * reading it exists to prevent.
  */
+/**
+ * The reading cards this page lists: the schedule's rules, and the card for
+ * imports stating no VAT where the case holds some - it asks two of the rules'
+ * questions and is as much to decide as either.
+ */
+function readingCards(readings: ReadingsView): ReadingRule[] {
+  return [...readings.rules, ...(readings.unstatedImports ? [readings.unstatedImports] : [])]
+}
+
 function assemble(views: Views, lens: ValidationFilter): Section[] {
   const sections: Section[] = []
 
-  const rules = views.readings.rules
+  const rules = readingCards(views.readings)
   if (rules.length > 0) {
     sections.push({
       key: 'readings',
@@ -544,7 +553,7 @@ function Header({ views, boxes }: { views: Views; boxes: number }) {
   const exposure = views.flags.flags.reduce(
     (total, flag) => total + Math.abs(Number(flag.vatImpact ?? 0)), 0,
   )
-  const waiting = views.readings.rules.reduce(
+  const waiting = readingCards(views.readings).reduce(
     (sum, rule) => sum + rule.questions.reduce((n, question) => n + question.awaiting, 0), 0,
   )
 
@@ -620,7 +629,10 @@ function reads(box: Box): Line {
       const awaiting = box.rule.questions.reduce((n, question) => n + question.awaiting, 0)
       const blocked = box.rule.questions.every((question) => !question.available)
       return {
-        title: `Rule ${box.rule.number} - ${box.rule.title}`,
+        // Not every card is a rule. One that is not has a code for a number,
+        // and "Rule IMP-UNSTATED" would cite a rule nobody wrote.
+        title:
+          box.rule.numbered === false ? box.rule.title : `Rule ${box.rule.number} - ${box.rule.title}`,
         reference: box.rule.article || box.rule.instrument || 'no provision recorded',
         under: blocked
           ? 'waiting on a document'

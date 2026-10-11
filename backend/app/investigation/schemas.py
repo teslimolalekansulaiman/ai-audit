@@ -455,6 +455,10 @@ class ReadingRuleOut(Model):
     """One rule that reaches its answer by reading the file's own words."""
 
     number: str
+    #: Whether this is one of the schedule's rules, and so is cited by its
+    #: number. False on the two cards that are not - their `number` is a code
+    #: a route uses, and "Rule IMP-UNSTATED" would cite a rule nobody wrote.
+    numbered: bool = True
     title: str
     #: What the schedule applies the rule to, in its own words. The column that
     #: tells two rules apart when their text does not - rules 24 and 26 state
@@ -489,6 +493,11 @@ class ReadingsView(Model):
     #: rule nobody wrote. Its `instrument` and `article` are empty, which is what
     #: says on the screen who its words belong to.
     classification: ReadingRuleOut | None = None
+    #: The imports whose declarations state no VAT figure, asked rules 24 and
+    #: 26's questions because neither rule can take them. Absent on a case
+    #: holding none, where it would be a third empty card about imports - the
+    #: two rules already say on their own faces where such a declaration goes.
+    unstated_imports: ReadingRuleOut | None = None
 
 
 class PendingDecisions(Model):

@@ -221,6 +221,18 @@ _SETTLE = (
     ),
 )
 
+#: Rule 24's answers to the Article 50 question, said of a declaration whose
+#: file states no VAT. The finding takes its value and no tax, because the file
+#: gives none to take - and an answer promising "the tax on it" would be the
+#: screen claiming a figure the finding will not carry.
+_SETTLE_UNTAXED = (
+    replace(
+        _SETTLE[0],
+        effect="Joins the finding, with its value. The file states no tax on it, so the finding claims none.",
+    ),
+    *_SETTLE[1:],
+)
+
 #: What an auditor can say about an imported line, and what each answer buys.
 #:
 #: No finding among them, and that is not an oversight: saying what goods were
@@ -333,7 +345,7 @@ _REGIME_CAVEAT = (
     "Which declarations are under this regime is read from whether the border collected tax on "
     "them, which is a figure the file states. A declaration stating no VAT figure at all is "
     "under neither regime - the file has not said - and appears on neither card rather than "
-    "being folded into the larger one."
+    "being folded into the larger one. It is asked the same questions on a card of its own."
 )
 
 
@@ -375,17 +387,24 @@ _CLASSIFIED = (
 class ReadingCard:
     """Something the Readings tab asks that is not one of the schedule's rules.
 
-    One card so far: what each account in a trial balance is for. It is not a
-    rule and must not be dressed as one - the schedule has twenty-seven rules, a
-    twenty-eighth would be a rule the approved document does not contain, and
+    Two cards. What each account in a trial balance is for, and the imports
+    whose declarations state no VAT figure. Neither is a rule and neither may
+    be dressed as one - the schedule has twenty-seven rules, a twenty-eighth
+    would be a rule the approved document does not contain, and
     :class:`ReadingRule` holds its schedule row precisely so a screen cannot
     quote a rule that was written here instead of there.
 
-    What it is, is the question those rules stand behind. Five of them read the
-    books by the role an auditor confirmed each account as, so until this is
-    answered all five decline - correctly, and to nobody's benefit. So it sits
-    beside them, in the same grammar, and says in its own words what it is for
-    rather than borrowing a citation it does not have.
+    The first is the question five rules stand behind. They read the books by
+    the role an auditor confirmed each account as, so until it is answered all
+    five decline - correctly, and to nobody's benefit. So it sits beside them,
+    in the same grammar, and says in its own words what it is for rather than
+    borrowing a citation it does not have.
+
+    The second asks two rules' questions of rows neither rule can take. Rules
+    24 and 26 split imports by what the border did with the VAT, and a
+    declaration stating no VAT figure fits neither; the questions themselves do
+    not turn on that figure. It cites what both rules cite, because both cite
+    the same articles - see :attr:`stands_for`.
     """
 
     #: What its readings and its groups are filed under. Not a rule number, and
@@ -402,6 +421,16 @@ class ReadingCard:
     action: str
     questions: tuple[Question, ...]
     caveat: str = ""
+    #: The schedule's rows whose questions this card asks, where it asks a
+    #: rule's questions of rows the rule itself cannot take. Empty on a card
+    #: that asks something no rule does.
+    #:
+    #: What the card cites comes from here and only where every row agrees.
+    #: Rules 24 and 26 name the same two articles, so a declaration that could
+    #: be under either is under those articles whichever it is - and if the
+    #: schedule ever gave them different ones, the card would cite neither
+    #: rather than choose.
+    stands_for: tuple[rule_schedule.ScheduleRow, ...] = ()
 
     @property
     def number(self) -> str:
@@ -409,15 +438,28 @@ class ReadingCard:
         return self.code
 
     @property
+    def articles(self) -> tuple[str, ...]:
+        """The articles every row this card stands for names, or none."""
+        named = {row.articles for row in self.stands_for}
+        return next(iter(named)) if len(named) == 1 else ()
+
+    @property
     def instrument(self) -> str:
-        """None. What an account is for is not a question any article settles,
-        and an issue is allowed to have no regulatory basis - it is not allowed
-        to have one nobody wrote."""
-        return ""
+        """The schedule's instrument where the rows it stands for cite one, and
+        otherwise none. What an account is for is not a question any article
+        settles, and an issue is allowed to have no regulatory basis - it is not
+        allowed to have one nobody wrote."""
+        return rule_schedule.INSTRUMENT if self.articles else ""
 
     @property
     def article(self) -> str:
-        return ""
+        articles = self.articles
+        if not articles:
+            return ""
+        if len(articles) == 1:
+            return articles[0]
+        numbers = [a.removeprefix("Article ") for a in articles]
+        return f"Articles {' and '.join(numbers)}"
 
     @property
     def rule_text(self) -> str:
@@ -661,6 +703,77 @@ def rules() -> tuple[ReadingRule, ...]:
     )
 
 
+#: What the card for imports stating no VAT figure is filed under. A code, for
+#: the reason :data:`CLASSIFICATION_CODE` is one.
+UNSTATED_IMPORTS_CODE = "IMP-UNSTATED"
+
+
+@cache
+def unstated_imports() -> ReadingCard:
+    """Rules 24 and 26's questions, put to the declarations neither can take.
+
+    Which of the two rules a declaration is under is read from the VAT figure
+    its file states, and an extract carrying the value and the description and
+    no tax column states none - so every one of its declarations fell under
+    neither, both cards said they had nothing to read, and the Article 50
+    finding and the fixed-asset comparison, which read every declaration, went
+    on waiting for readings that no card asked for.
+
+    The questions are taken from rule 24's card rather than written again, so
+    the two cannot drift: what the goods are, whether Article 50 reaches them
+    and whether they fit what the taxpayer sells, each read from the
+    description and none of them turning on what the border did with the tax.
+    """
+    paid, deferred = rule_schedule.row("24"), rule_schedule.row("26")
+    regime = next(rule for rule in rules() if rule.number == paid.number)
+    return ReadingCard(
+        code=UNSTATED_IMPORTS_CODE,
+        title="Imports whose VAT the file does not state, against the business activity",
+        document="Import declarations that state no VAT figure, which neither rule 24 nor rule 26 can take",
+        purpose=(
+            "Rules 24 and 26 put the same questions to imports, one card for each way the border "
+            "dealt with the VAT, and which card a declaration belongs on is read from the VAT "
+            "figure its file states. These declarations state none, so neither rule can take "
+            "them. None of the questions turns on that figure. All three are read from the "
+            "description: whether Article 50 reaches the goods, whether they fit what the "
+            "taxpayer sells, and what kind of goods they are. So they are asked here rather than "
+            "not at all."
+        ),
+        # The schedule's own words where both rules state the same action, as
+        # they do; ours only if the schedule ever gives them different ones.
+        action=(
+            paid.action
+            if paid.action == deferred.action
+            else "Settle each group as rules 24 and 26 would, and raise what either would raise."
+        ),
+        questions=tuple(
+            replace(
+                question,
+                population=populations.IMPORTS_VAT_UNSTATED,
+                answers=_SETTLE_UNTAXED if question.answers == _SETTLE else question.answers,
+            )
+            for question in regime.questions
+        ),
+        caveat=(
+            "The file states no VAT on these declarations, so a restricted reading joins the "
+            "Article 50 finding with the customs value and no tax figure: whether VAT was paid at "
+            "the border, deferred to the return or claimed is not something this file says. An "
+            "extract with the VAT column places each declaration under rule 24 or rule 26."
+        ),
+        stands_for=(paid, deferred),
+    )
+
+
+def cards() -> tuple[ReadingRule | ReadingCard, ...]:
+    """Everything the Readings tab asks: the schedule's rules, then the two cards.
+
+    One list for every place that looks a card up by its handle or counts what
+    it waits on. It was written out in five of them, and a card added to the
+    tab and to none of those would draw its questions and refuse to read them.
+    """
+    return (*rules(), classification(), unstated_imports())
+
+
 def rules_for(key: str) -> tuple[ReadingRule, ...]:
     """Every rule that asks this question.
 
@@ -716,12 +829,16 @@ def what_was_trusted(rested_on: Iterable[object]) -> tuple[str, ...]:
 __all__ = [
     "Answer",
     "Question",
+    "ReadingCard",
     "ReadingRule",
     "SCHEDULE",
+    "UNSTATED_IMPORTS_CODE",
+    "cards",
     "question_for",
     "rule_for",
     "rules",
     "rules_for",
+    "unstated_imports",
     "what_was_trusted",
 ]
 
@@ -752,6 +869,24 @@ async def view(session, case_id) -> list:
     nobody can check.
     """
     return await _cards(session, case_id, rules())
+
+
+async def unstated_imports_view(session, case_id):
+    """The card for imports stating no VAT figure, where this case holds any. None otherwise.
+
+    Drawn only where it has something to ask, unlike the rules. A rule hidden
+    for want of its document is a check nobody can see was not run; this card
+    is not a check, and rules 24 and 26 already say on their own faces where a
+    declaration stating no VAT figure has gone. On a case with none it would be
+    a third empty card about imports.
+    """
+    # Asked of the rows first, which is one query on a case with no customs
+    # file at all - and that is most cases. Drawing the card to find it empty
+    # would build its three questions, one of them from the whole sales register.
+    if not await populations.rows_of(session, case_id, populations.IMPORTS_VAT_UNSTATED):
+        return None
+    found = (await _cards(session, case_id, (unstated_imports(),)))[0]
+    return found if any(question.available for question in found.questions) else None
 
 
 async def classification_view(session, case_id):
@@ -789,7 +924,7 @@ async def outstanding(session, case_id) -> int:
 
     seen: set[tuple[str, str]] = set()
     total = 0
-    for rule in (*rules(), classification()):
+    for rule in cards():
         for question in rule.questions:
             key = (question.key, question.population.key if question.population else "")
             if key in seen:
@@ -822,7 +957,16 @@ async def outstanding_for(session, case_id, question) -> int:
         return await counterparty.pending(session, case_id)
     if question.population is None:
         return await receipts_service.pending(session, case_id)
-    criteria = await criteria_for(session, case_id, question.key)
+    # A count reads the stored answers by the question's label and nothing
+    # else, so rule 16's question is taken bare here. Built for the case it
+    # loads the whole sales register, and a count is taken of every population
+    # it is put to, on every screen that shows a badge.
+    if question.key == COHERENCE_QUESTION_KEY:
+        from . import coherence
+
+        criteria = coherence.COHERENCE_QUESTION
+    else:
+        criteria = await criteria_for(session, case_id, question.key)
     return await reading_service.pending(session, case_id, criteria, question.population)
 
 
@@ -855,7 +999,14 @@ async def _cards(session, case_id, cards) -> list:
                 criteria = await criteria_for(session, case_id, question.key)
                 held = await reading_service.view(session, case_id, criteria, question.population)
                 waiting = await outstanding_for(session, case_id, question)
-                absent = question.population.absent
+                # Asked of the rows only where there are none to read. The
+                # document can be attached and still hold nothing this question
+                # is put to, and that is a different thing to tell an auditor.
+                absent = (
+                    ""
+                    if held.get("wordings")
+                    else await populations.why_empty(session, case_id, question.population)
+                )
             wordings = held.get("wordings") or []
             asked.append(
                 S.ReadingQuestionOut(
@@ -887,6 +1038,7 @@ async def _cards(session, case_id, cards) -> list:
         found.append(
             S.ReadingRuleOut(
                 number=rule.number,
+                numbered=isinstance(rule, ReadingRule),
                 title=rule.title,
                 document=rule.document,
                 instrument=rule.instrument,

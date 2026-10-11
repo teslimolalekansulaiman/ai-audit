@@ -575,7 +575,9 @@ def _readings_items(rules, net_vat: Decimal | None) -> tuple[Item, ...]:
                     state=state,
                     title=rule.title,
                     subtitle=question.asking,
-                    reference=f"Rule {rule.number}",
+                    # A card that is not one of the schedule's rules has a code,
+                    # and "Rule IMP-UNSTATED" would cite a rule nobody wrote.
+                    reference=f"Rule {rule.number}" if rule.numbered else "",
                     grade=built,
                     advice=_advice_for_reading(question),
                     measures="",
@@ -1069,6 +1071,11 @@ async def build(session: AsyncSession, case_id: uuid.UUID, round_number: int | N
     log = await service.exception_log(session, case_id, phase=None, rerun=True)
     reconciliation = await service.reconciliation_view(session, case_id, round_number)
     readings = await readings_service.view(session, case_id)
+    # The imports stating no VAT figure are asked rules 24 and 26's questions on
+    # a card of their own, and are as much to decide as anything on those two.
+    unstated = await readings_service.unstated_imports_view(session, case_id)
+    if unstated is not None:
+        readings = [*readings, unstated]
     hypotheses = await hypothesis_service.view(session, case_id, round_number)
     net_vat = await net_vat_declared(session, case_id)
 

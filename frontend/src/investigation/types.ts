@@ -2354,8 +2354,12 @@ export interface ReceiptWording {
  * was, or what pressing a button would produce.
  */
 export interface ReadingRule {
-  /** The auditor's number for it, as the rule schedule writes it. */
+  /** The auditor's number for it, as the rule schedule writes it - or, on the
+   *  two cards that are not rules, the code a route uses. */
   number: string
+  /** Whether this is one of the schedule's rules and is cited by its number.
+   *  False on the trial balance card and the card for imports stating no VAT. */
+  numbered?: boolean
   title: string
   /**
    * What the schedule applies the rule to, in its own words.
@@ -2460,6 +2464,13 @@ export interface ReadingsView {
    * empty, which is what says on the screen whose words these are.
    */
   classification: ReadingRule | null
+  /**
+   * The imports whose declarations state no VAT figure, asked rules 24 and
+   * 26's questions on a card of their own because neither rule can take them.
+   * Absent on a case holding none: the two rules already say on their own
+   * faces where such a declaration goes.
+   */
+  unstatedImports?: ReadingRule | null
 }
 
 /** What approving one group of accounts did. */

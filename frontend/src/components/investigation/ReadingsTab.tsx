@@ -117,7 +117,11 @@ export function ReadingsTab({
   if (error) return <StateNotice tone="error" title="Could not load" message={error} />
   if (!view) return <StateNotice tone="loading" title="Loading" message="Fetching the readings." />
 
-  const cards = view.classification ? [...view.rules, view.classification] : view.rules
+  const cards = [
+    ...view.rules,
+    ...(view.classification ? [view.classification] : []),
+    ...(view.unstatedImports ? [view.unstatedImports] : []),
+  ]
   const questions = cards.flatMap((rule) => rule.questions)
   const waiting = questions.reduce((sum, question) => sum + question.awaiting, 0)
   const workable = questions.some((question) => question.available)
@@ -170,6 +174,20 @@ export function ReadingsTab({
       {view.rules.map((rule) => (
         <RuleCard key={rule.number} rule={rule} caseId={caseId} onSettled={settled} />
       ))}
+
+      {/* After rules 24 and 26, whose questions it asks: the declarations
+          their file states no VAT figure on, which neither rule can take.
+          Drawn only on a case holding some, and not numbered - it is not one
+          of the schedule's rules, though it cites the articles both name. */}
+      {view.unstatedImports ? (
+        <RuleCard
+          key={view.unstatedImports.number}
+          rule={view.unstatedImports}
+          caseId={caseId}
+          onSettled={settled}
+          numbered={false}
+        />
+      ) : null}
     </div>
   )
 }
@@ -184,9 +202,11 @@ export function RuleCard({
    * Whether this is one of the schedule's rules, and so carries its number.
    *
    * False on the trial balance classification, which is the question five of the
-   * rules stand behind and is not one of them. The schedule holds twenty-seven
-   * rules; a card headed "Rule TB" would be the platform citing a rule nobody
-   * wrote, which is the one thing the transcription exists to prevent.
+   * rules stand behind and is not one of them, and on the card for imports
+   * stating no VAT, which asks two rules' questions and is neither rule. The
+   * schedule holds twenty-seven rules; a card headed "Rule TB" would be the
+   * platform citing a rule nobody wrote, which is the one thing the
+   * transcription exists to prevent.
    */
   numbered?: boolean
 }) {
