@@ -27,7 +27,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .capabilities import Capability, parse_capabilities
 from .errors import LLMConfigurationError
-from .roles import ModelRole
+from .roles import DEFAULT_EFFORT, ModelRole
 
 _BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
 #: Anchored to this file so every entry point reads the same settings. Later files win.
@@ -468,7 +468,20 @@ class LLMSettings(BaseSettings):
             capabilities=capabilities,
             temperature=override.get("temperature", self.llm_temperature),
             # Blank is absence, not an empty value to send.
-            reasoning_effort=(str(override.get("reasoning_effort", self.llm_reasoning_effort) or "") or None),
+            # Blank is absence, not an empty value to send. Resolved in the
+            # order the deployment would expect: this role's own override, then
+            # the deployment-wide setting, then what the role itself asks for.
+            # The role is last because it is a floor, not a policy - an
+            # operator who names an effort means it.
+            reasoning_effort=(
+                str(
+                    override.get("reasoning_effort")
+                    or self.llm_reasoning_effort
+                    or DEFAULT_EFFORT.get(role, "")
+                    or ""
+                )
+                or None
+            ),
             max_output_tokens=override.get("max_output_tokens", self.llm_max_output_tokens),
             timeout_seconds=float(override.get("timeout_seconds", self.llm_timeout_seconds)),
             max_retries=int(override.get("max_retries", self.llm_max_retries)),

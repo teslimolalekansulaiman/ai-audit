@@ -162,18 +162,18 @@ case "${ENVIRONMENT}" in
     # it in - see CAPABILITIES and REASONING_EFFORT above, which are built and
     # deliberately off until a model that takes such direction is configured.
     MAX_OUTPUT_TOKENS=8000
-    # Unchanged, and reasoning_controls is deliberately absent. The mechanism
-    # for directing a reasoning model's thinking is built and wired; it is off
-    # until the traces say the budget is what is failing, because the adapter
-    # does not drop what a model cannot use - so declaring the capability
-    # against a model that takes no such direction turns every call into an
-    # error, which is a worse outage than the one being fixed.
+    # reasoning_controls is on, and the condition this was waiting for is the
+    # reason. It was off because "the adapter does not drop what a model cannot
+    # use", and against a gateway fronting several vendors that was right: one
+    # model refusing the direction turned every call into an error. Every role
+    # here is now a Claude model and all of them take effort, so the capability
+    # describes what is deployed rather than hoping.
     #
-    # To turn it on, both of these move together:
-    #   CAPABILITIES=json_output,document_understanding,temperature,reasoning_controls
-    #   REASONING_EFFORT=low
-    # and the evidence to do it is finish_reason "length" with zero characters
-    # written, on /llm/usage.
+    # REASONING_EFFORT stays blank on purpose. It applies to every role at
+    # once, and the roles are not alike: DEFAULT_EFFORT in app/llm/roles.py
+    # asks for low on reading, classification, drafting and the chat, and
+    # leaves the roles that produce findings at the model's own default. An
+    # effort named here would flatten that distinction for all seven.
     #
     # tool_calling is a different matter and is on: it is what lets the case
     # chat measure a population or read a provision before answering, the model
@@ -187,7 +187,7 @@ case "${ENVIRONMENT}" in
     # No agent asks for a temperature, and the service drops an undeclared
     # one and records the omission in the trace, so removing it costs
     # nothing and is visible where it happens.
-    CAPABILITIES=json_output,document_understanding,tool_calling
+    CAPABILITIES=json_output,document_understanding,tool_calling,reasoning_controls
     REASONING_EFFORT=""
     # A model per role, and blank means "whichever LLM_DEFAULT_MODEL is".
     #

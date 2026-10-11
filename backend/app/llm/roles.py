@@ -79,6 +79,39 @@ class ModelRole(StrEnum):
     EMBEDDING = "EMBEDDING_MODEL"
 
 
+#: How much thinking a role is worth, where the model takes such direction and
+#: the deployment has not said otherwise.
+#:
+#: The roles exist precisely because these workloads are not alike, and depth is
+#: the axis they differ on most. Reading a column of purchase descriptions and
+#: reasoning about whether a narrative explains an anomaly away are both "a
+#: model call" and nothing else about them is the same: one applies a criterion
+#: to short text many times over, the other is the judgement an auditor signs.
+#:
+#: Named here rather than left to the model because the engine knows which it
+#: is asking for and the model does not. A reader thinking hard about a
+#: description is latency the round pays for every line and gets nothing back:
+#: the answer to "is this hospitality" does not improve with deliberation, and
+#: the figures that follow are summed in Python from the rows it named.
+#:
+#: Absent means the model's own default, which is what the roles that produce
+#: findings want. A deployment overrides any of it - LLM_ROLE_OVERRIDES, or
+#: REASONING_EFFORT for all of them - and this is only the floor under that.
+DEFAULT_EFFORT: dict[ModelRole, str] = {
+    #: Applying somebody else's criteria to many short strings.
+    ModelRole.CLASSIFICATION: "low",
+    #: Comprehending a register, a sheet, a narrative. Reading is not reasoning
+    #: - the deployment that first said so moved this role onto its own model
+    #: for exactly this reason, and effort is the other half of that move.
+    ModelRole.DOCUMENT_ANALYSIS: "low",
+    #: A fictitious taxpayer on a form, which nobody relies on.
+    ModelRole.SAMPLE_DRAFTING: "low",
+    #: An auditor waiting for an answer in a panel. The guards catch what it
+    #: invents, and they do not get better at it when the model thinks longer.
+    ModelRole.CASE_CHAT: "low",
+}
+
+
 #: Roles that produce text. EMBEDDING is handled by the embedding path instead.
 GENERATION_ROLES: tuple[ModelRole, ...] = (
     ModelRole.AUDIT_REASONING,

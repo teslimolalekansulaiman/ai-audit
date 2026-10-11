@@ -228,6 +228,15 @@ class AnthropicAdapter(LLMAdapter):
         # rather than being quietly ignored here.
         if request.temperature is not None:
             kwargs["temperature"] = request.temperature
+        # Effort, where the role asked for one and the deployment declared
+        # reasoning_controls. This was the half that was missing: the setting
+        # existed, the service resolved it per role and passed it down, and
+        # this adapter dropped it - so every call thought at the model's own
+        # default no matter what was configured. Reading a register at the same
+        # depth as reasoning about a finding is latency the round pays per line
+        # and gets nothing for.
+        if request.reasoning_effort:
+            kwargs["output_config"] = {"effort": request.reasoning_effort}
 
         client = self._client.with_options(timeout=request.timeout_seconds, max_retries=request.max_retries)
         try:
