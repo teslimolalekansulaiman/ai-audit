@@ -257,8 +257,21 @@ case "${ENVIRONMENT}" in
     # Watch the unclassified proportion after changing this. A cheap model
     # failing on Arabic descriptions does not error - it mislabels, quietly,
     # which is the failure rule 1 exists for.
-    CLASSIFY_MODEL=claude-sonnet-4-6
-    DRAFTING_MODEL=claude-sonnet-4-6
+    #
+    # Taken up: this is the lightest model the platform is pointed at, on the
+    # stage that is eighty per cent of a sweep's calls and the largest phase of
+    # a round. The trade above is the whole argument for it - labels, amounts
+    # stripped, the arithmetic done in Python from the rows it named, and the
+    # unclassified proportion reported rather than hidden.
+    #
+    # The signal to put it back is in that proportion, or in a pile on the
+    # readings desk that an auditor keeps having to correct. Neither shows up
+    # as an error.
+    CLASSIFY_MODEL=claude-haiku-5-5
+    # A fictitious taxpayer on a form, editable before a case exists. The role
+    # was separated out to say exactly this: worth the cheapest thing that
+    # returns JSON, and nothing here is relied on by anybody.
+    DRAFTING_MODEL=claude-haiku-5-5
     # The auditor's own questions about a case, answered while they wait.
     #
     # The one place in this platform where latency is felt rather than waited
